@@ -313,12 +313,20 @@ uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml --apply 
   compact before the action Flights (whose `OWNER` bakes their ids). Then every Flight is
   read back: source, requirements, config, secrets, size, runtime, schedule, chart, owner,
   no grantees. A second run plans `unchanged` for all.
+- **`cdc_ops.flights`:** after a clean read-back, the source's rows there are replaced with
+  each Flight's id, name, version and package, in one transaction, so the Dive and agents
+  find the Flights by source and command ([operations.md](operations.md#tables)). The JSON
+  line's `registry` says `written`, `skipped:no_database` (`cdc_ops` doesn't exist: create
+  it, then apply again; the script never creates it), `skipped:read_back_failed`, or
+  `failed:<exception type>` (then `result` is `registry_failed` and the exit code 1; the
+  Flights themselves are deployed, so apply again). An all-`unchanged` apply writes it too.
 - **Refusals:** a token signed in to another organization than the file's `org`
   (checked with `md_user_info()` before anything else); a missing Flights secret (by
   name); a same-named Flight someone else owns; a Flight with grantees; a same-named
   Flight that isn't this source's package stub of that command (`--adopt` takes it over,
   but never another source's Flight or a stub of another command).
-- **Never:** a grant, a run, a deleted Flight, or a change to another source's Flights.
+- **Never:** a grant, a run, a deleted Flight, or a change to another source's Flights or
+  `cdc_ops.flights` rows.
   Updates send only the changed fields; the chart goes with every source change.
 - **Ingest's schedule** (`*/3 * * * *`) is set only with `[ingest] enabled = true`, after
   the approval in setup.md. A file with `enabled = false` refuses to clear a live

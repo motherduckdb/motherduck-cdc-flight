@@ -173,9 +173,20 @@ SOURCES = {
 }
 
 
+# One row per (source, command), written only by scripts/deploy_flights.py --apply after a
+# clean read-back: each deployed Flight's id, so the Dive and agents find a source's
+# Flights without knowing their names. A deploy replaces its source's rows.
+FLIGHTS = {
+    "flights": "source_id VARCHAR,command VARCHAR,flight_id VARCHAR,flight_name VARCHAR,"
+    "flight_version INTEGER,package VARCHAR,package_version VARCHAR,written_at TIMESTAMPTZ,"
+    "written_by VARCHAR,PRIMARY KEY(source_id,command)"
+}
+
+
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
+    **FLIGHTS,
     **PREFLIGHT,
     **APPLY_V2,
     **BACKFILL_V2,

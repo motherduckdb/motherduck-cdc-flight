@@ -8,7 +8,9 @@ Without --apply it only prints the plan: each Flight is `create`, `update: <fiel
 `unchanged`, `opted out` or `REFUSE: <why>`, and the plan's digest. With --apply --expect
 <digest> it recomputes the plan, whose digest must equal the approved one, creates and updates the Flights in dependency order (apply before
 ingest, backfill and compact before the action Flights, which bake their ids), then reads
-every Flight back. A second run plans `unchanged` for all.
+every Flight back. After a clean read-back it replaces the source's rows in
+`cdc_ops.flights` (each Flight's id), which it never creates. A second run plans
+`unchanged` for all.
 
 - MotherDuck SQL functions (MD_CREATE_FLIGHT, MD_UPDATE_FLIGHT, MD_GET_FLIGHT, ...) over a
   `md:` connection with the token from the environment (motherduck_token). The token, DSNs
@@ -48,6 +50,7 @@ import build_flight  # noqa: E402
 
 from cdc_flight.chain import FLIGHT_CONFIG  # noqa: E402
 from cdc_flight.config import identifier  # noqa: E402
+from cdc_flight.ops_schema import FLIGHTS  # noqa: E402
 
 # Creation order: a Flight's dependencies come first (ingest bakes apply's id into its
 # config; the action Flights bake backfill's and compact's into their OWNER).
@@ -497,6 +500,41 @@ class MD:
     def user_info(self):
         row = self._rows("SELECT org_name, username FROM md_user_info()")[0]
         return row["org_name"], row["username"]
+
+    def register(self, source, rows, package, version, database="cdc_ops"):
+        """Replace `source`'s rows in `database`.main.flights with the read-back Flights,
+        in one transaction, then snapshot it for share readers. 'written', or
+        'skipped:no_database' when MotherDuck confirms the database doesn't exist (a
+        deploy never creates it: docs/setup.md, step 7)."""
+        from cdc_flight import ops
+        from cdc_flight.attach import attach_motherduck
+        from cdc_flight.config import quoted
+
+        store = self._rows("SELECT current_database() AS name")[0]["name"]
+        if not attach_motherduck(self.con, store, database):
+            return "skipped:no_database"
+        writer = ops.Ops(self.con, None, source, database)
+        writer._schema(FLIGHTS)
+        writer.execute("BEGIN TRANSACTION")
+        try:
+            writer.execute("DELETE FROM {o}flights WHERE source_id = ?", [source])
+            for row in rows:
+                writer.execute(
+                    "INSERT INTO {o}flights (source_id, command, flight_id, flight_name, "
+                    "flight_version, package, package_version, written_at, written_by) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, current_user)",
+                    [source, row["command"], row["id"], row["name"], row["version"],
+                     package, version],
+                )  # fmt: skip
+            writer.execute("COMMIT")
+        except BaseException:
+            writer.execute("ROLLBACK")
+            raise
+        try:
+            self.con.execute(f"CREATE SNAPSHOT OF {quoted(database)}")
+        except Exception:  # best effort: a share sees the rows at its next refresh
+            pass
+        return "written"
 
     def flights(self, owner_only):
         """Every visible Flight, in one page: MD_LIST_FLIGHTS has no stated order, so OFFSET
@@ -958,6 +996,16 @@ def main(argv=None, md=None, version=None):
     )
     ok, rows = read_back(md, src, version)
     summary.update(read_back=rows, result="ok" if ok else "read_back_failed")
+    # The Flight ids for the Dive and agents (cdc_ops.flights), only from a clean read-back.
+    summary["registry"] = "skipped:read_back_failed"
+    if ok:
+        try:
+            summary["registry"] = md.register(src.source, rows, src.package, version)
+        except Exception as exc:
+            summary.update(registry=f"failed:{type(exc).__name__}", result="registry_failed")
+            ok = False
+    if summary["registry"] == "skipped:no_database":
+        print("cdc_ops doesn't exist: create it (docs/setup.md, step 7) and apply again")
     print(json.dumps(summary))
     return 0 if ok else 1
 

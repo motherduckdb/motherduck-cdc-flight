@@ -319,7 +319,8 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    anything changed since the plan, its digest differs and nothing is changed: show the new
    plan instead. It creates the Flights in dependency order, then reads every one back
    (source, requirements, config, secrets, size, runtime, schedule, chart, owner, no
-   grantees) and ends with `"result": "ok"`. Its `read_back` rows carry each Flight's id
+   grantees) and ends with `"result": "ok"` and `"registry": "written"`: the ids are in
+   `cdc_ops.flights` too. Its `read_back` rows carry each Flight's id
    (step 10 needs the action Flights'). A second plan run must show `unchanged` for all.
    - **Two roles** (optional hardening, step 3): add `[postgres] membership_secret =
      "<the read-only role's secret>"` (`membership_key` defaults to `DSN`). Only

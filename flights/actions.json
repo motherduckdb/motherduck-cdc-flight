@@ -7,6 +7,7 @@
     "terminal": ["SUCCEEDED", "FAILED", "CANCELLED"],
     "log": "SELECT * FROM MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?, \"limit\" := 1, \"order\" := 'desc')",
     "audit": "SELECT * FROM cdc_ops.main.audit WHERE request_id = ?",
+    "find": "SELECT command, flight_id, flight_name FROM cdc_ops.main.flights WHERE source_id = ?",
     "values": "every config value is a string; \"\" means unset"
   },
   "preview_minutes": 15,
