@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { askAgent, COMMANDS, guideRows, guideSql, REFERENCE_URL, RULES } from './agent.ts';
+import { askAgent, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES } from './agent.ts';
+import { PLACEHOLDER } from './share.ts';
 import { FLIGHT_KEYS, PREVIEW_MINUTES } from './actions.ts';
 
 const ids = { table_action: '00000000-0000-0000-0000-000000000001', epoch: '00000000-0000-0000-0000-000000000004' };
@@ -36,6 +37,17 @@ test('the query quotes every value and reads no table', () => {
   assert.match(sql, /AS guide\(n, kind, name, value\)\nORDER BY n$/);
 });
 
-test('a cue always asks for a preview', () => {
-  assert.equal(askAgent({ verb: 'resync', target: 'public.orders' }), 'You can also ask the agent beside this Dive: “Preview resync on public.orders.”');
+test('the guide names the status database the deploy shared', () => {
+  assert.equal(opsDatabase(PLACEHOLDER), 'cdc_ops');
+  assert.equal(opsDatabase('md:_share/ops_prod/0f1e2d3c'), 'ops_prod');
+  assert.equal(opsDatabase('not a share'), 'cdc_ops');
+  const ctx = guideRows('shop', ids, 'ops_prod').find((r) => r.name === 'ops database')?.value ?? '';
+  assert.match(ctx, /^ops_prod \(this Dive reads its share as "ops"\); results are in ops_prod\.main\.audit$/);
+});
+
+test('a cue always asks for a preview, in words per action', () => {
+  const cue = (action: Parameters<typeof askAgent>[0]['action'], target: string) => askAgent({ action, source: 'shop', target });
+  assert.equal(cue('pause', 'public.orders'), 'You can also ask the agent beside this Dive: “Preview a pause of public.orders.”');
+  assert.equal(cue('resync-all', 'shop'), 'You can also ask the agent beside this Dive: “Preview resyncing the next queued table on shop.”');
+  assert.equal(cue('recover-slot', 'shop'), 'You can also ask the agent beside this Dive: “Preview recovering the slot for shop.”');
 });

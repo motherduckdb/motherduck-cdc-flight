@@ -1,11 +1,14 @@
 // The agent guide panel and the cues (src/agent.ts): owner only, and only for a source
 // with action Flights. Anyone else, or a read-only build, sees and issues nothing.
-import { useState } from 'react';
+import { createContext, useContext, useState } from 'react';
 import { askAgent, guideRows, guideSql } from '../agent';
-import { useActions } from '../action';
+import { useActions, type ActionSpec } from '../action';
 import { FLIGHTS } from '../flights';
 import { useRows } from '../kit';
 import { caps, CARD, INK, MONO, MUTED, RULE } from '../theme';
+
+/** The status database's name (src/index.tsx provides it from its share path). */
+export const OpsDatabase = createContext('cdc_ops');
 
 const hasFlights = (source: string) => Object.values(FLIGHTS[source] ?? {}).some(Boolean);
 
@@ -13,8 +16,9 @@ const hasFlights = (source: string) => Object.values(FLIGHTS[source] ?? {}).some
  * not, so the agent sees it with the rest of the Dive's queries. */
 export function AgentGuide({ source }: { source: string }) {
   const { readOnly } = useActions();
+  const db = useContext(OpsDatabase);
   const show = readOnly === null && hasFlights(source);
-  const g = useRows(guideSql(guideRows(source, FLIGHTS[source] ?? {})), { enabled: show });
+  const g = useRows(guideSql(guideRows(source, FLIGHTS[source] ?? {}, db)), { enabled: show });
   const [open, setOpen] = useState(false);
   if (!show) return null;
   return (
@@ -40,9 +44,10 @@ export function AgentGuide({ source }: { source: string }) {
   );
 }
 
-/** One muted line under an action: the same request, asked of the agent. */
-export function AgentCue({ spec }: { spec: { source: string; verb: string; target: string } | null | undefined }) {
-  const { readOnly } = useActions();
-  if (readOnly !== null || !spec || !hasFlights(spec.source)) return null;
+/** One muted line under an action: the same request, asked of the agent. Hidden whenever
+ * the action's button is (not the owner, no Flight, another run, a deleting source). */
+export function AgentCue({ spec }: { spec: ActionSpec | null | undefined }) {
+  const { readOnly, blocked } = useActions();
+  if (readOnly !== null || !spec || !hasFlights(spec.source) || blocked(spec)) return null;
   return <span style={{ fontSize: 12, color: MUTED }}>{askAgent(spec)}</span>;
 }

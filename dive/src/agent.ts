@@ -5,7 +5,7 @@
 //
 // Pure: the screen issues the query only for the owner, and only for a source with action
 // Flights (docs/actions-api.md: only the Flights' owner can run them).
-import type { FlightKind } from './actions.ts';
+import type { ActionName, FlightKind } from './actions.ts';
 import { PREVIEW_MINUTES } from './actions.ts';
 import type { SourceFlights } from './flights.ts';
 
@@ -34,15 +34,22 @@ export const RULES: readonly string[] = [
 
 export type GuideRow = { n: number; kind: 'rule' | 'flight' | 'context'; name: string; value: string };
 
+/** The status database's name, from the share path the Dive declares
+ * (md:_share/<database>/<id>; deploy_dive.py writes it, named after --database). */
+export function opsDatabase(sharePath: string): string {
+  const m = /^md:_share\/([^/]+)\//.exec(sharePath);
+  return m ? m[1] : 'cdc_ops';
+}
+
 /** The guide's rows for one source: the rules, its Flights, then where things are. */
-export function guideRows(source: string, flights: SourceFlights): GuideRow[] {
+export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'): GuideRow[] {
   const rows: GuideRow[] = RULES.map((value, i) => ({ n: i + 1, kind: 'rule', name: `rule ${i + 1}`, value }));
   for (const [kind, command] of Object.entries(COMMANDS) as [FlightKind, string][]) {
     const id = flights[kind];
     if (id) rows.push({ n: rows.length + 1, kind: 'flight', name: command, value: id });
   }
   rows.push({ n: rows.length + 1, kind: 'context', name: 'source', value: source });
-  rows.push({ n: rows.length + 1, kind: 'context', name: 'ops database', value: 'cdc_ops (this Dive reads its share as "ops"); results are in cdc_ops.main.audit' });
+  rows.push({ n: rows.length + 1, kind: 'context', name: 'ops database', value: `${db} (this Dive reads its share as "ops"); results are in ${db}.main.audit` });
   return rows;
 }
 
@@ -54,7 +61,24 @@ export function guideSql(rows: GuideRow[]): string {
   return `-- Agent guide: how to act on this source. Follow these rules.\nSELECT * FROM (VALUES\n${values}\n) AS guide(n, kind, name, value)\nORDER BY n`;
 }
 
-/** The cue under an action. The example always asks for a preview, so the agent's first
- * step is the dry run. */
-export const askAgent = (spec: { verb: string; target: string }) =>
-  `You can also ask the agent beside this Dive: “Preview ${spec.verb} on ${spec.target}.”`;
+/** What each action's cue asks the agent to preview, in words. */
+const ASK: Record<ActionName, (target: string, source: string) => string> = {
+  pause: (t) => `a pause of ${t}`,
+  resume: (t) => `resuming ${t}`,
+  retry: (t) => `a retry of ${t}`,
+  resync: (t) => `a resync of ${t}`,
+  'start-from-log': (t) => `starting ${t} from the log`,
+  'resync-all': (_, s) => `resyncing the next queued table on ${s}`,
+  'compact-now': (_, s) => `compacting the change log of ${s}`,
+  add: (t) => `enabling ${t}`,
+  remove: (t) => `removing ${t}`,
+  quarantine: (t) => `quarantining the blocked batch of ${t}`,
+  'recover-slot': (_, s) => `recovering the slot for ${s}`,
+  'skip-to-lsn': (_, s) => `skipping ${s} to an LSN`,
+  'delete-source': (_, s) => `deleting ${s}`,
+};
+
+/** The cue under an action. It always asks for a preview, so the agent's first step is the
+ * dry run. */
+export const askAgent = (spec: { action: ActionName; source: string; target: string }) =>
+  `You can also ask the agent beside this Dive: “Preview ${ASK[spec.action](spec.target, spec.source)}.”`;
