@@ -717,6 +717,25 @@ def test_deploy_checks_the_flights_the_dive_will_run(tmp_path, capsys):
     assert not any("CREATE" in sql for sql in fake.seen)  # refused before any write
 
 
+def test_the_dive_description_comes_from_the_dive_source(tmp_path):
+    """deploy_dive writes dive/src/meta.ts DESCRIPTION, so the description changes with the
+    code it describes; a meta.ts without that one line refuses the deploy."""
+    text = deploy_dive.description()
+    assert "open the Help tab and read the Agent guide first" in text
+    assert "come later" not in text
+    statements = deploy_dive.dive_statements(
+        SimpleNamespace(execute=lambda sql: SimpleNamespace(fetchall=lambda: [])),
+        "t",
+        "x",
+        "md:_share/cdc_ops/" + str(uuid.uuid4()),
+    )
+    assert deploy_dive.literal(text) in statements[0]
+    bad = tmp_path / "meta.ts"
+    bad.write_text("export const DESCRIPTION = 'single quotes';\n")
+    with pytest.raises(SystemExit, match="no one-line DESCRIPTION"):
+        deploy_dive.description(bad)
+
+
 def references(node, found, ctes):
     if isinstance(node, dict):
         if node.get("type") == "BASE_TABLE":

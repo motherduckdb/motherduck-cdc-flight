@@ -35,13 +35,15 @@ precheck. See [operations setup](operations.md#deploying).
 ## Screens
 
 The view (screen, source, open table, filters) is kept in the Dive's state, so a copied link
-reopens it. Tables, Activity and Help aren't designed yet and say so.
+reopens it. The tabs are Overview, Sources and Help; Tables and Activity are hidden until
+they're designed (an old link to either opens the Overview).
 
 | Screen | Shows | Reads |
 | --- | --- | --- |
 | **Overview** | "Status as of" (the newest status any Flight wrote); one card per source, problems first: its status and headline, last sync and its usual interval, WAL limit used; its tables, problems first, with status, details, Last updated, 28 sync marks of 6 h and changes over 7 days. Filters: one source, only issues. | `tableStatus`, `sourceStatus`, `syncMarks`, `statusAsOf` |
 | **Sources** | The same cards, collapsed. With one source, its Source page. | the same |
 | **Source page** | The pipeline (Postgres, Ingest, Change log, Apply, MotherDuck replica); WAL limit and slot, with every slot (current, pending, leftover: the last two keep retaining WAL) and 7 days of retained WAL; recovery progress while a recovery runs; the tables, then those not enabled; change log retention and its pins; the setup check (preflight, TLS); the danger zone's context. A read replica source (see [Read replica sources](#read-replica-sources)) also shows the Read replica card. | the above, `sourcePipeline`, `sourceSlots`, `walHistory`, `sourcePins`, `sourceSetup`, `tls`, `sourceStandby` |
+| **Help** | How actions work; operating through the agent, with the Agent guide's seven rules for every viewer and each source's full guide (its Flights, actions and placeholders) for the owner; a runbook per table status (what it means, from the drawer's help text, the first step and the other options); source problems and their runbooks. Text in `dive/src/runbook.ts`. | the agent guide query per source |
 | **Table drawer** | The table's status, details and fixed help text; its fix options (read-only); backfill progress; sync marks; gaps and quarantines over 30 days; its retention pin; its action history; technical details (epoch, generation, LSNs). | `tableStatus`, `syncMarks`, `tableGaps`, `tableHistory` |
 
 **Wording on screen:** "replica", never "mirror"; "Blocked", not "held"; "WAL limit", not
@@ -347,7 +349,8 @@ queries and their data.
     (`{next_epoch}`, `{unit_start_lsn}`, `{digest}`, …) gets a row saying where its value comes
     from.
   - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to.
-- **The Source page shows it** as a collapsed **Agent guide** panel, with the same rows, so
+- **The Help tab shows it** in full for each source with action Flights, and **the Source
+  page** as a collapsed **Agent guide** panel, with the same rows, so
   people see exactly what the agent is told. The query runs while the page is open, whether
   the panel is open or not.
 - **Cues:** under the table drawer's options, the Recovery panel's button and the Danger zone's
@@ -358,6 +361,10 @@ queries and their data.
 - **Owner only.** The guide and the cues follow the buttons: only the owner sees them, and
   only for a source with action Flights. Anyone else, or a read-only build, gets neither, and
   the query isn't run.
+- **Pointers for an agent:** the Dive's description (`dive/src/meta.ts` `DESCRIPTION`, which
+  `deploy_dive.py` writes on every deploy) says to open the Help tab and read the Agent guide
+  first, and the bundle starts with a `/*! … */` comment saying the same, for an agent that
+  reads the Dive's code.
 - **It isn't a guard.** The Flights still check the preview, the expected state and every
   confirmation, whoever runs them.
 
