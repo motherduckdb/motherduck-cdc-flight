@@ -53,7 +53,7 @@ def test_the_sdist_is_the_source_build_and_the_license_files(built):
     names = {m.name.split("/", 1)[1] for m in members}
     files = {m.name.split("/", 1)[1] for m in members if m.isfile()}
     expected = tracked("src/cdc_flight") | {
-        "README.md", "LICENSE", "NOTICE", "pyproject.toml", "PKG-INFO",
+        "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "pyproject.toml", "PKG-INFO",
         ".gitignore",  # hatchling always adds the root .gitignore
     }  # fmt: skip
     assert files == expected
