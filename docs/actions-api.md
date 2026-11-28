@@ -63,7 +63,15 @@ follows these steps every time:
 - **Names:** `cdc-<source>-<command>` by default, where the command is `table-action`,
   `quarantine`, `table-membership`, `epoch` or `delete-source`. The deploy file can override a
   name (`[flights.<command>] name`), so check the deploy file if a lookup finds nothing.
-- **Ids:**
+- **Ids:** `cdc_ops.flights` has one row per source and command, written by each deploy, so
+  a renamed Flight is found too:
+
+  ```sql
+  SELECT command, flight_id, flight_name FROM cdc_ops.main.flights WHERE source_id = 'shop';
+  ```
+
+  A source deployed before this table existed has no rows until its next deploy (an
+  all-`unchanged` apply writes them). Then look up the name:
 
   ```sql
   SELECT flight_id, flight_name FROM md_list_flights() WHERE flight_name = 'cdc-shop-table-action';

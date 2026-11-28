@@ -106,6 +106,26 @@ def test_the_framework_constants_match():
     assert set(SPEC["confirm_rules"]) == {"none", "both_runs", "real_run_only", "forced_only"}
 
 
+def test_the_find_query_reads_the_deployed_ids_by_command():
+    """cdc_ops.flights' commands are the spec's Flight names (deploy_flights writes them)."""
+    import duckdb
+
+    from cdc_flight.ops_schema import FLIGHTS as REGISTRY
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_ops")
+    con.execute(f"CREATE TABLE cdc_ops.main.flights ({REGISTRY['flights']})")
+    ids = {flight: str(uuid.uuid4()) for flight in FLIGHTS}
+    for flight, fid in ids.items():
+        con.execute(
+            "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name) "
+            "VALUES ('shop', ?, ?, ?)",
+            [flight, fid, FLIGHTS[flight]["default_name"].format(source="shop")],
+        )
+    rows = con.execute(SPEC["run"]["find"], ["shop"]).fetchall()
+    assert {command: fid for command, fid, _ in rows} == ids
+
+
 @pytest.mark.parametrize("flight", FLIGHTS)
 def test_each_flight_declares_exactly_the_spec_keys_and_actions(flight):
     f, spec = FLIGHTS[flight], PARSERS[flight]

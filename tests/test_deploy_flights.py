@@ -35,6 +35,8 @@ class FakeMD:
         self.flights_ = {}  # id -> dict(summary, versions)
         self.calls = []
         self.grants = {}
+        self.registered = []  # register() calls: (source, rows, package, version)
+        self.registry = "written"  # what register() returns, or an exception it raises
 
     def user_info(self):
         self.calls.append("user_info")
@@ -117,6 +119,13 @@ class FakeMD:
             v["metadata"] = {"chart": d.chart}
         f["versions"].append(v)
         f["summary"]["current_version"] += 1
+
+    def register(self, source, rows, package, version, user):
+        self.registered.append((source, rows, package, version))
+        assert user == self.user  # md_user_info()'s username, as the audit records it
+        if isinstance(self.registry, Exception):
+            raise self.registry
+        return self.registry
 
     def by_name(self, name):
         return next(fid for fid, f in self.flights_.items() if f["summary"]["flight_name"] == name)
@@ -634,6 +643,136 @@ def test_every_statement_binds_one_value_per_placeholder(tmp_path):
     assert "metadata" not in small[0] and "max_runtime_sec" in small[0]
     # No timestamp columns are fetched (DuckDB needs pytz for TIMESTAMPTZ).
     assert not any("SELECT *" in sql for sql, _ in con.statements)
-    # Never a grant, a run or a delete.
+    # Never a grant or a run, and no Flight is deleted.
     for sql, _ in con.statements:
         assert not re.search(r"GRANT|RUN_FLIGHT|DELETE", sql, re.I)
+
+
+# --- cdc_ops.flights (the Flight ids, written after a clean read-back) ---------------------
+
+
+def test_apply_registers_every_flight_after_a_clean_read_back(tmp_path, capsys):
+    md, path = FakeMD(), source_file(tmp_path)
+    code, out = run(md, path, "--apply", capsys=capsys)
+    summary = json.loads(out.splitlines()[-1])
+    assert code == 0 and summary["registry"] == "written", summary
+    [(source, rows, package, version)] = md.registered
+    assert (source, package, version) == ("shop", SHA, VERSION)
+    assert [r["command"] for r in rows] == ALL
+    for r in rows:
+        assert r["id"] == md.by_name(r["name"]) and r["version"] == 1
+    # An unchanged re-apply still registers: how an existing source gets its rows.
+    code, out = run(md, path, "--apply", capsys=capsys)
+    assert code == 0 and len(md.registered) == 2
+
+
+def test_a_plan_never_registers(tmp_path, capsys):
+    md = FakeMD()
+    assert run(md, source_file(tmp_path), capsys=capsys)[0] == 0
+    assert md.registered == []
+
+
+def test_a_failed_read_back_skips_the_registry(tmp_path, capsys, monkeypatch):
+    md = FakeMD()
+    monkeypatch.setattr(df, "read_back", lambda md, src, version: (False, []))
+    code, out = run(md, source_file(tmp_path), "--apply", capsys=capsys)
+    summary = json.loads(out.splitlines()[-1])
+    assert code == 1 and summary["result"] == "read_back_failed"
+    assert summary["registry"] == "skipped:read_back_failed" and md.registered == []
+
+
+def test_a_registry_failure_fails_the_deploy_by_type_only(tmp_path, capsys):
+    md = FakeMD()
+    md.registry = RuntimeError("secret detail")
+    code, out = run(md, source_file(tmp_path), "--apply", capsys=capsys)
+    summary = json.loads(out.splitlines()[-1])
+    assert code == 1 and summary["result"] == "registry_failed"
+    assert summary["registry"] == "failed:RuntimeError" and "secret detail" not in out
+
+
+def test_a_missing_cdc_ops_is_reported_not_created(tmp_path, capsys):
+    md = FakeMD()
+    md.registry = "skipped:no_database"
+    code, out = run(md, source_file(tmp_path), "--apply", capsys=capsys)
+    summary = json.loads(out.splitlines()[-1])
+    assert code == 0 and summary["registry"] == "skipped:no_database"
+    assert "cdc_ops doesn't exist" in out
+
+
+def test_register_replaces_only_its_sources_rows(tmp_path):
+    import duckdb
+
+    from cdc_flight.ops_schema import FLIGHTS
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_ops")
+    md = df.MD(con)
+
+    def row(command, version=1):
+        return dict(command=command, id=str(uuid.uuid4()), name=f"cdc-x-{command}", version=version)
+
+    assert md.register("other", [row("apply")], SHA, VERSION, "owner@example.com") == "written"
+    first = [row("apply"), row("epoch")]
+    assert md.register("shop", first, SHA, VERSION, "owner@example.com") == "written"
+    columns = [c for c, _ in (x.split(" ", 1) for x in
+               FLIGHTS["flights"].split(",PRIMARY KEY")[0].split(","))]  # fmt: skip
+    assert [r[0] for r in con.execute("DESCRIBE cdc_ops.main.flights").fetchall()] == columns
+    # Re-deployed without epoch (opted out), with a new apply version: replaced whole.
+    second = [row("apply", version=2)]
+    assert md.register("shop", second, OTHER_SHA, "0.0.2", "owner@example.com") == "written"
+    rows = con.execute(
+        "SELECT source_id, command, flight_id, flight_name, flight_version, package, "
+        "package_version, written_at IS NOT NULL, written_by = 'owner@example.com' "
+        "FROM cdc_ops.main.flights ORDER BY ALL"
+    ).fetchall()
+    other = con.execute("SELECT flight_id FROM cdc_ops.main.flights WHERE source_id='other'")
+    assert rows == [
+        ("other", "apply", other.fetchone()[0], "cdc-x-apply", 1, SHA, VERSION, True, True),
+        ("shop", "apply", second[0]["id"], "cdc-x-apply", 2, OTHER_SHA, "0.0.2", True, True),
+    ]
+
+
+def test_register_rolls_back_a_partial_write(tmp_path):
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_ops")
+    md = df.MD(con)
+    good = dict(command="apply", id=str(uuid.uuid4()), name="cdc-shop-apply", version=1)
+    md.register("shop", [good], SHA, VERSION, "owner@example.com")
+    with pytest.raises(duckdb.Error):  # the same command twice: the primary key refuses
+        md.register(
+            "shop",
+            [dict(good, version=2), dict(good, version=3)],
+            SHA,
+            VERSION,
+            "owner@example.com",
+        )
+    assert con.execute("SELECT flight_version FROM cdc_ops.main.flights").fetchall() == [(1,)]
+
+
+def test_register_reports_the_original_error_when_rollback_cannot_run():
+    """A COMMIT that fails ends the transaction; the ROLLBACK that follows would raise
+    "no transaction is active" and hide the COMMIT's error type."""
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_ops")
+
+    class Failing:
+        def __init__(self, con):
+            self.con = con
+
+        def execute(self, sql, params=()):
+            if sql == "COMMIT":
+                self.con.execute("ROLLBACK")  # the transaction is gone, as after a failed COMMIT
+                raise ConnectionError("commit lost")
+            return self.con.execute(sql, params)
+
+        def __getattr__(self, name):
+            return getattr(self.con, name)
+
+    md = df.MD(Failing(con))
+    row = dict(command="apply", id=str(uuid.uuid4()), name="cdc-shop-apply", version=1)
+    with pytest.raises(ConnectionError, match="commit lost"):
+        md.register("shop", [row], SHA, VERSION, "owner@example.com")
