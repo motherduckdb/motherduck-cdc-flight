@@ -39,6 +39,7 @@ from cdc_flight.action_base import (
     actor_of,
     decision,
     ensure_previews,
+    envelope,
     finish,
     parse,
     record_preview,
@@ -46,6 +47,7 @@ from cdc_flight.action_base import (
     spender,
     whois,
 )
+from cdc_flight.action_base import refusal as refusal_line
 from cdc_flight.action_types import Refused, parse_lsn
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.config import (
@@ -197,6 +199,7 @@ def _out(inputs, status, detail, *, run_id, observed=None, next_steps=(), **extr
     return dict(
         status=status,
         action=inputs.action,
+        table=None,
         detail=detail,
         next_steps=list(next_steps),
         observed=observed or {},
@@ -353,6 +356,7 @@ def perform(
             run_id=run_id,
             observed=observed,
             preview_id=run_id,
+            confirm=literal,
             next_steps=[RESYNC_ALL],
         )
 
@@ -468,7 +472,7 @@ def main(owner, environ=None):
     except InputError as exc:
         run.step("validate", "ok", branch="refused")
         run.step("invalid", "ok")
-        print(json.dumps(dict(status="refused", detail=str(exc))))
+        print(json.dumps(refusal_line(environ, EPOCH, str(exc))))
         return EXIT["refused"]
     run.step("validate", "ok", branch="ok")
     dsn = environ.get(owner.dsn_env, "")
@@ -515,6 +519,8 @@ def main(owner, environ=None):
             except Exception as exc:
                 explain.failed(run, exc)
                 raise
+        # Every result line has the envelope, whichever path built it.
+        out = envelope(out)
         finish(con, owner, inputs, out, run, started_by=started_by, tls=pg_ca.fields())
     finally:
         con.close()

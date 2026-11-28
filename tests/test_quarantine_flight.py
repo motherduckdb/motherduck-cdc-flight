@@ -15,6 +15,7 @@ import duckdb
 import pytest
 from flight_stub import assert_stub_ok, stub_env, stub_for
 from test_action_flight import OWNER_ONLY, SHIM, Trigger
+from test_actions_spec import enveloped
 from test_explainer import branches, drift
 from test_phase2 import Harness
 from test_table_actions import LOCAL, OTHER_T, caught_up_items, poisoned, row
@@ -56,14 +57,16 @@ def env_for(h, epoch=1, table=OTHER_T, **extra):
 
 def go(h, run=None, actor="flight:test", **env):
     environ = {f"CDC_{k.upper()}": v for k, v in env.items()}
-    return af.perform(
-        h.apply,
-        af.parse(environ, qf.QUARANTINE),
-        run_id=str(uuid.uuid4()),
-        actor=actor,
-        owner=owner(h),
-        trigger=Trigger(),
-        run=run,
+    return enveloped(
+        af.perform(
+            h.apply,
+            af.parse(environ, qf.QUARANTINE),
+            run_id=str(uuid.uuid4()),
+            actor=actor,
+            owner=owner(h),
+            trigger=Trigger(),
+            run=run,
+        )
     )
 
 
@@ -164,6 +167,7 @@ def test_a_dry_run_then_the_matching_real_run_quarantines_the_poison_commit(stor
     env = env_for(h)
     would = go(h, dry_run="1", **env)
     assert would["status"] == "would" and "may diverge until a resync" in would["detail"]
+    assert would["confirm"] == env["confirm"]  # the literal the real run repeats
     assert row(h, OTHER_T)[0] == "needs_action" and quarantine_rows(h) == []
     done = go(h, preview_id=would["preview_id"], actor="flight:test (started by alice)", **env)
     assert done["status"] == "done" and done["next_steps"] == [f"resync {OTHER_T}"], done

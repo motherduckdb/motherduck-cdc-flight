@@ -11,6 +11,7 @@ import psycopg2
 import pytest
 from flight_stub import assert_stub_ok, stub_env, stub_for
 from test_action_flight import OWNER_ONLY
+from test_actions_spec import enveloped
 from test_backfill import populated  # noqa: F401 (fixture)
 from test_epoch_pg import confirmed, crash, drop_slot, wal_lsn
 from test_explainer import branches, drift
@@ -44,16 +45,18 @@ def go(fixture, *, run=None, run_id=None, started_by=None, wait=0, **env):
     assert af.ensure_previews(fresh)
     fresh.initialize()
     environ = {f"CDC_{k.upper()}": v for k, v in env.items()}
-    return ef.perform(
-        fresh,
-        ingest,
-        af.parse(environ, ef.EPOCH),
-        run_id=run_id or str(uuid.uuid4()),
-        actor="flight:test" + (f" (started by {started_by})" if started_by else ""),
-        owner=owner_for(ingest),
-        run=run,
-        started_by=started_by,
-        wait=wait,
+    return enveloped(
+        ef.perform(
+            fresh,
+            ingest,
+            af.parse(environ, ef.EPOCH),
+            run_id=run_id or str(uuid.uuid4()),
+            actor="flight:test" + (f" (started by {started_by})" if started_by else ""),
+            owner=owner_for(ingest),
+            run=run,
+            started_by=started_by,
+            wait=wait,
+        )
     )
 
 
@@ -174,6 +177,7 @@ def test_recover_dry_run_then_real_run_begins_the_epoch(stores, populated):  # n
         before = log.position()
         would = go(populated, dry_run="1", **recover(ingest))
         assert would["status"] == "would" and new_slot in would["detail"], would
+        assert would["confirm"] == recover(ingest)["confirm"] and would["table"] is None
         assert log.position() == before and confirmed(source, new_slot) is None  # read only
         done = go(populated, preview_id=would["preview_id"], started_by="alice", **recover(ingest))
         assert done["status"] == "done" and done["epoch"] == 2 and done["slot"] == new_slot, done
@@ -234,6 +238,7 @@ def test_skip_abandons_the_range_and_records_it(stores, populated):  # noqa: F81
         checkpoint = log.position()[2]
         would = go(populated, dry_run="1", **skip(ingest, target))
         assert would["status"] == "would" and f"{target - checkpoint} bytes" in would["detail"]
+        assert would["confirm"] == f"SKIP {ingest.source_id} TO {lsn_text(target)}"
         done = go(populated, preview_id=would["preview_id"], **skip(ingest, target))
         assert done["status"] == "done" and done["abandoned"] == [
             lsn_text(checkpoint),
