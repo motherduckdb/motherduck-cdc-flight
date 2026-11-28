@@ -781,7 +781,9 @@ def test_register_reports_the_original_error_when_rollback_cannot_run():
 # --- a PyPI release as `package` --------------------------------------------------------
 
 
-def test_a_release_package_installs_from_pypi(tmp_path, capsys):
+def test_a_release_package_installs_from_pypi(tmp_path, capsys, monkeypatch):
+    checked = []
+    monkeypatch.setattr(df.build_flight, "on_pypi", checked.append)
     md, path = FakeMD(), source_file(tmp_path, **{SHA: "0.1.0"})
     assert df.load_source(path).package == "0.1.0"
     code, out = run(md, path, "--apply", capsys=capsys)
@@ -791,6 +793,18 @@ def test_a_release_package_installs_from_pypi(tmp_path, capsys):
         assert v["requirements_txt"] == "motherduck-pg-cdc-flight==0.1.0\n"
         assert "EXPECTED_SHA = None\n" in v["source_code"]
         assert "cdc_flight_pkg" not in v["flight_secret_names"]
+    assert set(checked) == {"0.1.0"}  # every plan checked PyPI
+
+
+def test_a_release_pypi_does_not_serve_is_refused_before_any_change(tmp_path, monkeypatch):
+    def unpublished(version):
+        raise ValueError(f"--package {version}: not on PyPI (HTTP 404); publish it first")
+
+    monkeypatch.setattr(df.build_flight, "on_pypi", unpublished)
+    md = FakeMD()
+    with pytest.raises(SystemExit, match="not on PyPI"):
+        run(md, source_file(tmp_path, **{SHA: "0.1.0"}))
+    assert md.flights_ == {} and "user_info" not in md.calls  # before connecting
 
 
 def test_a_release_package_takes_no_token_secret(tmp_path):

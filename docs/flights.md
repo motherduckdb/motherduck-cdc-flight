@@ -62,7 +62,9 @@ motherduck-pg-cdc-flight @ git+https://github.com/motherduckdb/motherduck-pg-cdc
 ```
 
 - A release pins the version only, not a hash: pip's hash checking would need a hash for
-  every dependency too. The stub checks the installed version (below).
+  every dependency too. The stub checks the installed version (below). The trade-off: "from
+  an index" means whichever index the Flights' installer uses; if it ever gained an extra
+  index, a same-versioned package there could satisfy `==X.Y.Z`.
 - The install is anonymous: the repository is public, so no token or secret is needed.
   A private copy of the repository needs one ([Installing from a private
   copy](#installing-from-a-private-copy)).
@@ -88,8 +90,9 @@ motherduck-pg-cdc-flight @ git+https://github.com/motherduckdb/motherduck-pg-cdc
 **Version numbers.** `pyproject.toml`'s version is bumped on each release merge. The
 stub's `EXPECTED_VERSION` is read from the pinned commit's `pyproject.toml` (for a release,
 its tag's, which must equal X.Y.Z). For a commit, the SHA is the integrity anchor; for a
-release, the version on PyPI, published from the tag by trusted publishing
-([DEVELOPING.md](../DEVELOPING.md)), and never replaceable.
+release, the version on PyPI. PyPI never replaces a file; only release.yml publishes, from a
+protected tag, after approval ([DEVELOPING.md](../DEVELOPING.md)). The build and the deploy
+plan refuse a release PyPI doesn't serve (not published yet, no files, or yanked).
 
 **Install time.** Each run builds a fresh environment, downloading the dependencies, before the
 stub runs. The package install adds about **1.0–1.3 s per run** at the median, measured on idle

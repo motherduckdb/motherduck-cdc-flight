@@ -446,3 +446,26 @@ def test_a_release_pin_is_its_tag_checked_out_and_merged(repo):
     _git(repo, "switch", "-q", "--detach", "v0.2.0")
     with pytest.raises(ValueError, match=f"pyproject says {VERSION}"):
         build_flight.pinned("0.2.0", repo, "main")
+
+
+def _pypi(status=200, files=1, yanked=False, body=None):
+    def fetch(url):
+        assert url == f"https://pypi.org/pypi/motherduck-pg-cdc-flight/{VERSION}/json"
+        data = dict(info=dict(version=VERSION, yanked=yanked), urls=[{}] * files)
+        return status, body if body is not None else json.dumps(data).encode()
+
+    return fetch
+
+
+def test_a_release_must_be_on_pypi_with_files_and_not_yanked():
+    build_flight.on_pypi(VERSION, fetch=_pypi())
+    for fetch, message in [
+        (_pypi(status=404), r"not on PyPI \(HTTP 404\); publish it first"),
+        (lambda url: (None, None), "couldn't be reached"),
+        (_pypi(files=0), "lists no files"),
+        (_pypi(yanked=True), "yanked"),
+        (_pypi(body=b"<html>"), "couldn't be read"),
+        (_pypi(body=b"[]"), "couldn't be read"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            build_flight.on_pypi(VERSION, fetch=fetch)

@@ -16,6 +16,8 @@ import re
 import subprocess
 import sys
 import tomllib
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
@@ -133,6 +135,40 @@ RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
 def released(package):
     """True for a PyPI release (X.Y.Z), False for a commit SHA."""
     return bool(RELEASE.fullmatch(package or ""))
+
+
+PYPI_JSON = "https://pypi.org/pypi/{package}/{version}/json"
+
+
+def _fetch(url):
+    """(status, body) of a GET; (None, None) when PyPI can't be reached."""
+    try:
+        with urllib.request.urlopen(url, timeout=15) as response:
+            return response.status, response.read()
+    except urllib.error.HTTPError as exc:
+        return exc.code, None
+    except (urllib.error.URLError, TimeoutError, OSError):
+        return None, None
+
+
+def on_pypi(version, fetch=_fetch):
+    """Refuse a release that PyPI doesn't serve: its tag can exist before (or without) the
+    publish, and a Flight pinned to it would fail its install on every run. PyPI must
+    return 200 for X.Y.Z, with at least one file, not yanked."""
+    status, body = fetch(PYPI_JSON.format(package=PACKAGE, version=version))
+    if status is None:
+        raise ValueError(f"--package {version}: PyPI couldn't be reached to check the release")
+    if status != 200:
+        raise ValueError(f"--package {version}: not on PyPI (HTTP {status}); publish it first")
+    try:
+        data = json.loads(body)
+        files, yanked = data.get("urls") or [], bool(data["info"].get("yanked"))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise ValueError(f"--package {version}: PyPI's answer couldn't be read") from None
+    if not files:
+        raise ValueError(f"--package {version}: PyPI lists no files for it")
+    if yanked:
+        raise ValueError(f"--package {version}: it is yanked on PyPI")
 
 
 def requirements(sha, token=None):
@@ -348,6 +384,8 @@ if __name__ == "__main__":
     }
     try:
         version = pinned(args.package)
+        if released(args.package):
+            on_pypi(args.package)
         token = args.token_secret
         if token is not None and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token):
             raise ValueError(f"--token-secret: {token!r} isn't a secret name")

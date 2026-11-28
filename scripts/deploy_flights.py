@@ -984,11 +984,13 @@ def main(argv=None, md=None, version=None):
         src = load_source(args.source_file)
     except SourceError as exc:
         raise SystemExit(f"{args.source_file}: {exc}") from None
-    if version is None:
-        try:
+    try:
+        if version is None:
             version = build_flight.pinned(src.package)
-        except ValueError as exc:
-            raise SystemExit(str(exc)) from None
+        if build_flight.released(src.package):
+            build_flight.on_pypi(src.package)  # a release must be installable before a plan
+    except ValueError as exc:
+        raise SystemExit(str(exc)) from None
     md = md or MD(connect())
     user = preconditions(md, src)
     steps = plan(md, src, version, adopt=args.adopt, disable_ingest=args.disable_ingest)
