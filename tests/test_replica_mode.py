@@ -381,3 +381,30 @@ def test_deploy_passes_the_heartbeat_interval_only_for_a_read_replica(tmp_path):
         load("heartbeat_interval_seconds = 300\n")
     with pytest.raises(df.SourceError, match="1..86400"):
         load('heartbeat_writer = "external"\nheartbeat_interval_seconds = 90000\n')
+
+
+def test_a_standby_safe_wal_size_is_rebased_on_replay():
+    """The RDS PostgreSQL 17 read replica (standby): 64 MiB segments, a 10 GB cap.
+    PostgreSQL reported 98582921216 (the absolute LSN of the limit) at replay
+    87845784648; the limit is about 10 GiB ahead of replay."""
+    from cdc_flight.ingest import observed_slots, standby_safe_wal_size
+
+    seg, replay, restart = 64 * 1024**2, 87845784648, 87845784648 - 66942816
+    assert standby_safe_wal_size(98582921216, restart, replay, seg, 10240, 0) == (
+        98582921216 - replay
+    )
+    assert 9.9 * 1024**3 < 98582921216 - replay <= 10 * 1024**3
+    # wal_keep_size counts when it's larger; 16 MiB segments.
+    assert standby_safe_wal_size(1, 0, 0, 16 * 1024**2, 64, 128) == 9 * 16 * 1024**2
+    # NULL stays NULL (no cap or no reservation), and so does anything unknown.
+    assert standby_safe_wal_size(None, restart, replay, seg, 10240, 0) is None
+    assert standby_safe_wal_size(5, restart, None, seg, 10240, 0) == 5
+    assert standby_safe_wal_size(5, restart, replay, seg, -1, 0) == 5
+    base = ("s", False, "reserved", 98582921216, restart + 1000, restart, replay)
+    (slot,) = observed_slots(Rows([(*base, "false", None, seg, 10240, 0)]), "s", "s", 1,
+                             role=STANDBY)  # fmt: skip
+    assert slot["safe_wal_size"] == 98582921216 - replay
+    assert slot["retained_bytes"] == replay - restart
+    # A primary's is PostgreSQL's own.
+    (slot,) = observed_slots(Rows([base]), "s", "s", 1)
+    assert slot["safe_wal_size"] == 98582921216

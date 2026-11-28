@@ -19,8 +19,9 @@ import pytest
 from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.config import IngestConfig
 from cdc_flight.delete_source import preview_delete
-from cdc_flight.ingest import run_once
+from cdc_flight.ingest import observed_slots, run_once
 from cdc_flight.pg_connect import PreflightError
+from cdc_flight.positions import STANDBY
 from cdc_flight.preflight import check
 from cdc_flight.runtime import _catalog
 from cdc_flight.standby import WaitingForPrimary
@@ -212,6 +213,25 @@ def test_a_missing_heartbeat_or_publication_prints_the_primary_sql_and_creates_n
 
 
 # Bootstrap: only the slot, bounded ------------------------------------------------------
+
+
+def test_a_standby_slots_safe_wal_size_is_within_max_slot_wal_keep_size(pair, stores):
+    """PostgreSQL's own safe_wal_size on a standby is the absolute LSN of the limit (its
+    WAL write position reads 0 in recovery); the Dive's copy is rebased on replay."""
+    dba_setup(pair)
+    with Snapshots(pair):
+        bootstrap_log(stores[0].con, config(pair, stores), create_objects=True)
+    query(pair["standby"], "ALTER SYSTEM SET max_slot_wal_keep_size='1GB'")
+    query(pair["standby"], "SELECT pg_reload_conf()")
+    try:
+        (segment,) = query(pair["standby"], "SELECT setting::bigint FROM pg_settings "
+                           "WHERE name='wal_segment_size'")[0]  # fmt: skip
+        (slot,) = observed_slots(pair["standby"], pair["slot"], pair["slot"], 1, role=STANDBY)
+        assert 0 < slot["safe_wal_size"] <= 1024**3 + segment, slot
+        assert slot["retained_bytes"] + slot["safe_wal_size"] <= 1024**3 + 2 * segment
+    finally:
+        query(pair["standby"], "ALTER SYSTEM RESET max_slot_wal_keep_size")
+        query(pair["standby"], "SELECT pg_reload_conf()")
 
 
 def test_external_preflight_creates_only_the_slot_and_records_the_mode(pair, stores):
