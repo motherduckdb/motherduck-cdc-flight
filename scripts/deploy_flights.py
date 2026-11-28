@@ -501,11 +501,12 @@ class MD:
         row = self._rows("SELECT org_name, username FROM md_user_info()")[0]
         return row["org_name"], row["username"]
 
-    def register(self, source, rows, package, version, database="cdc_ops"):
+    def register(self, source, rows, package, version, user, database="cdc_ops"):
         """Replace `source`'s rows in `database`.main.flights with the read-back Flights,
         in one transaction, then snapshot it for share readers. 'written', or
         'skipped:no_database' when MotherDuck confirms the database doesn't exist (a
-        deploy never creates it: docs/setup.md, step 7)."""
+        deploy never creates it: docs/setup.md, step 7). `user`: md_user_info()'s username,
+        as audit.token_user records it."""
         from cdc_flight import ops
         from cdc_flight.attach import attach_motherduck
         from cdc_flight.config import quoted
@@ -522,14 +523,17 @@ class MD:
                 writer.execute(
                     "INSERT INTO {o}flights (source_id, command, flight_id, flight_name, "
                     "flight_version, package, package_version, written_at, written_by) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, current_user)",
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, ?)",
                     [source, row["command"], row["id"], row["name"], row["version"],
-                     package, version],
+                     package, version, user],
                 )  # fmt: skip
             writer.execute("COMMIT")
         except BaseException:
-            writer.execute("ROLLBACK")
-            raise
+            try:  # a failed COMMIT or a lost connection has no transaction left to roll back
+                writer.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise  # the original error: its type is all the deploy reports
         try:
             self.con.execute(f"CREATE SNAPSHOT OF {quoted(database)}")
         except Exception:  # best effort: a share sees the rows at its next refresh
@@ -978,7 +982,7 @@ def main(argv=None, md=None, version=None):
         except ValueError as exc:
             raise SystemExit(str(exc)) from None
     md = md or MD(connect())
-    preconditions(md, src)
+    user = preconditions(md, src)
     steps = plan(md, src, version, adopt=args.adopt, disable_ingest=args.disable_ingest)
     print(f"source {src.source} in {src.org} at {src.package[:12]} (version {version}):")
     for step in steps:
@@ -1000,12 +1004,15 @@ def main(argv=None, md=None, version=None):
     summary["registry"] = "skipped:read_back_failed"
     if ok:
         try:
-            summary["registry"] = md.register(src.source, rows, src.package, version)
+            summary["registry"] = md.register(src.source, rows, src.package, version, user)
         except Exception as exc:
             summary.update(registry=f"failed:{type(exc).__name__}", result="registry_failed")
             ok = False
     if summary["registry"] == "skipped:no_database":
-        print("cdc_ops doesn't exist: create it (docs/setup.md, step 7) and apply again")
+        print(
+            "cdc_ops doesn't exist: create it (docs/setup.md, step 7), then plan and apply "
+            "again (an all-unchanged apply writes the rows)"
+        )
     print(json.dumps(summary))
     return 0 if ok else 1
 

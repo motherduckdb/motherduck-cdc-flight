@@ -120,8 +120,9 @@ class FakeMD:
         f["versions"].append(v)
         f["summary"]["current_version"] += 1
 
-    def register(self, source, rows, package, version):
+    def register(self, source, rows, package, version, user):
         self.registered.append((source, rows, package, version))
+        assert user == self.user  # md_user_info()'s username, as the audit records it
         if isinstance(self.registry, Exception):
             raise self.registry
         return self.registry
@@ -642,7 +643,7 @@ def test_every_statement_binds_one_value_per_placeholder(tmp_path):
     assert "metadata" not in small[0] and "max_runtime_sec" in small[0]
     # No timestamp columns are fetched (DuckDB needs pytz for TIMESTAMPTZ).
     assert not any("SELECT *" in sql for sql, _ in con.statements)
-    # Never a grant, a run or a delete.
+    # Never a grant or a run, and no Flight is deleted.
     for sql, _ in con.statements:
         assert not re.search(r"GRANT|RUN_FLIGHT|DELETE", sql, re.I)
 
@@ -710,18 +711,18 @@ def test_register_replaces_only_its_sources_rows(tmp_path):
     def row(command, version=1):
         return dict(command=command, id=str(uuid.uuid4()), name=f"cdc-x-{command}", version=version)
 
-    assert md.register("other", [row("apply")], SHA, VERSION) == "written"
+    assert md.register("other", [row("apply")], SHA, VERSION, "owner@example.com") == "written"
     first = [row("apply"), row("epoch")]
-    assert md.register("shop", first, SHA, VERSION) == "written"
+    assert md.register("shop", first, SHA, VERSION, "owner@example.com") == "written"
     columns = [c for c, _ in (x.split(" ", 1) for x in
                FLIGHTS["flights"].split(",PRIMARY KEY")[0].split(","))]  # fmt: skip
     assert [r[0] for r in con.execute("DESCRIBE cdc_ops.main.flights").fetchall()] == columns
     # Re-deployed without epoch (opted out), with a new apply version: replaced whole.
     second = [row("apply", version=2)]
-    assert md.register("shop", second, OTHER_SHA, "0.0.2") == "written"
+    assert md.register("shop", second, OTHER_SHA, "0.0.2", "owner@example.com") == "written"
     rows = con.execute(
         "SELECT source_id, command, flight_id, flight_name, flight_version, package, "
-        "package_version, written_at IS NOT NULL, written_by IS NOT NULL "
+        "package_version, written_at IS NOT NULL, written_by = 'owner@example.com' "
         "FROM cdc_ops.main.flights ORDER BY ALL"
     ).fetchall()
     other = con.execute("SELECT flight_id FROM cdc_ops.main.flights WHERE source_id='other'")
@@ -738,7 +739,40 @@ def test_register_rolls_back_a_partial_write(tmp_path):
     con.execute("ATTACH ':memory:' AS cdc_ops")
     md = df.MD(con)
     good = dict(command="apply", id=str(uuid.uuid4()), name="cdc-shop-apply", version=1)
-    md.register("shop", [good], SHA, VERSION)
+    md.register("shop", [good], SHA, VERSION, "owner@example.com")
     with pytest.raises(duckdb.Error):  # the same command twice: the primary key refuses
-        md.register("shop", [dict(good, version=2), dict(good, version=3)], SHA, VERSION)
+        md.register(
+            "shop",
+            [dict(good, version=2), dict(good, version=3)],
+            SHA,
+            VERSION,
+            "owner@example.com",
+        )
     assert con.execute("SELECT flight_version FROM cdc_ops.main.flights").fetchall() == [(1,)]
+
+
+def test_register_reports_the_original_error_when_rollback_cannot_run():
+    """A COMMIT that fails ends the transaction; the ROLLBACK that follows would raise
+    "no transaction is active" and hide the COMMIT's error type."""
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_ops")
+
+    class Failing:
+        def __init__(self, con):
+            self.con = con
+
+        def execute(self, sql, params=()):
+            if sql == "COMMIT":
+                self.con.execute("ROLLBACK")  # the transaction is gone, as after a failed COMMIT
+                raise ConnectionError("commit lost")
+            return self.con.execute(sql, params)
+
+        def __getattr__(self, name):
+            return getattr(self.con, name)
+
+    md = df.MD(Failing(con))
+    row = dict(command="apply", id=str(uuid.uuid4()), name="cdc-shop-apply", version=1)
+    with pytest.raises(ConnectionError, match="commit lost"):
+        md.register("shop", [row], SHA, VERSION, "owner@example.com")

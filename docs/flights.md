@@ -317,7 +317,7 @@ uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml --apply 
   each Flight's id, name, version and package, in one transaction, so the Dive and agents
   find the Flights by source and command ([operations.md](operations.md#tables)). The JSON
   line's `registry` says `written`, `skipped:no_database` (`cdc_ops` doesn't exist: create
-  it, then apply again; the script never creates it), `skipped:read_back_failed`, or
+  it, then plan and apply again; the script never creates it), `skipped:read_back_failed`, or
   `failed:<exception type>` (then `result` is `registry_failed` and the exit code 1; the
   Flights themselves are deployed, so apply again). An all-`unchanged` apply writes it too.
 - **Refusals:** a token signed in to another organization than the file's `org`
