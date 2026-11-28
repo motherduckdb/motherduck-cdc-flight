@@ -11,6 +11,15 @@ the publication) goes into one SQL file, the **DBA script**. The agent writes it
 runs it with their own client and their own credentials. The agent never asks for,
 fetches or stores a master or superuser password, even if one is within reach.
 
+**The agent never handles the CDC role's password or a DSN.** The human chooses the
+password, sets it (step 3) and writes the `CDC_PG_DSN` line into `.env` themselves. The
+agent never generates the password, writes it to a file, or builds the DSN line in a
+command (`printf`, `echo`, `cat >>`): a command line shows up in the transcript and in
+process lists. It never displays the line either, even with the password masked: to check
+that it's there, use `grep -c '^CDC_PG_DSN=' .env`, and to check that it works, run step 5's
+TLS check. The same goes for SQL: never pass a password in `psql -c` or `PGPASSWORD=`.
+`check_pg_tls.py` reads the DSN from the variable and prints neither it nor its host.
+
 The details live in the reference docs; this page only sets the order:
 [flights.md](flights.md) (building and creating Flights),
 [operations.md](operations.md) (running them, the table actions and their limits),
@@ -30,7 +39,9 @@ Names used below:
 - **MotherDuck reads:** prefer the MotherDuck MCP tools, once step 1 has confirmed they
   are signed in to the right org. Otherwise use local DuckDB with the `.env` token:
   `uv run --env-file .env python -c "import duckdb; ..."`. Both paths must point at the
-  same org.
+  same org. A local query that returns a timestamp fails with "Required module 'pytz'"
+  (the project leaves pytz out on purpose): cast it to text (`updated_at::varchar`), or run
+  that one command with `uv run --with pytz --env-file .env python ...`.
 - **MotherDuck writes**, never before step 1: the Flights through
   `scripts/deploy_flights.py` (step 7), `cdc_ops` and the share through SQL or the MCP
   tools. The human creates the secrets in the UI (step 4).
@@ -42,9 +53,21 @@ Names used below:
 - **AWS CLI**, if the human wants the agent to read the instance's settings: ask which
   profile to use (don't try each one), and pass it as an environment variable:
   `AWS_PROFILE=<profile> aws rds describe-db-instances --region <region> --db-instance-identifier <id>`.
-  Read-only calls only, and never `secretsmanager get-secret-value`.
+  Read-only calls by default, and never `secretsmanager get-secret-value`. The agent changes
+  a parameter group or reboots an instance only when the human explicitly asks it to, for
+  that change, after showing the exact commands
+  ([read-replica.md](read-replica.md#the-parameter-group-with-the-aws-cli) lists them).
+  Step 2 stays a STOP either way.
+- **Running a Flight:** the MCP tool `run_flight` (with `config`, every value a string), then
+  `get_flight_run` until the run is terminal (`SUCCEEDED`, `FAILED` or `CANCELLED`), then
+  `get_flight_logs`: its last line is the run's JSON result. Without the MCP tools, the
+  same in SQL with the `.env` token: `MD_RUN_FLIGHT`, `MD_GET_FLIGHT_RUN` and
+  `MD_GET_FLIGHT_LOGS` ([actions-api.md](actions-api.md#running-a-flight-and-reading-its-result)).
+  A Flight's id comes from `deploy_flights.py`'s `read_back` rows or `md_list_flights()`.
 - **Waiting** for a run: poll its status every minute or so, rather than one long sleep.
   An ingest run can take up to 15 min, a backfill run up to 30.
+- **Node.js 22** bundles the Dive (step 10). Without it, bundle in a container:
+  `docker run --rm --user "$(id -u):$(id -g)" -e HOME=/tmp -v "$PWD/dive:/w" -w /w node:22 sh -c "npm ci && npm run bundle"`.
 
 ## 0. Before you start
 
@@ -58,7 +81,8 @@ Ask the human for, and record (never in a tracked file):
 **The primary, or a read replica (standby).** By default CDC reads from the primary server:
 the slot, the publication and the heartbeat writes all live there, and preflight refuses a
 read replica. To capture from a read replica instead (PostgreSQL 16+), follow
-[read-replica.md](read-replica.md): its setup differs at steps 2, 3, 6 and 7. Use a
+[read-replica.md](read-replica.md#setup-step-by-step): its setup differs at steps 2, 3, 5,
+6, 7 and 8, and each of those steps below says how. Use a
 **direct** endpoint: on RDS the instance endpoint, on Aurora the cluster
 (writer) endpoint. RDS Proxy, PgBouncer and other poolers don't carry replication
 connections. Preflight's own pooler check only catches a host name containing `pooler`
@@ -100,10 +124,39 @@ for step 4's links.
 3. **Network.** The security group (or firewall) admits connections on 5432, to the
    direct endpoint, from MotherDuck's Flight egress addresses for the org's region. These
    are two fixed IPs per region, listed in MotherDuck's docs:
-   [How Flights are scoped](https://motherduck.com/docs/concepts/flights/#how-flights-are-scoped).
+   [Connecting to external systems](https://motherduck.com/docs/concepts/flights/#connecting-to-external-systems).
    Also admit the agent's own machine for step 5's read-only checks, or skip those and
    let preflight be the first network test. Either way, preflight (step 8) is the first
    connection from MotherDuck itself.
+
+**Read replica:** item 1 applies to both instances, item 2 to the read replica (it holds
+the slot), and the network rule admits the read replica's endpoint. Add `hot_standby_feedback = on` and, for the
+recommended pg_cron heartbeat, `pg_cron` in `shared_preload_libraries` and
+`cron.database_name = <database>`, all in the **same** change, so one reboot covers them.
+On RDS the primary and the read replica both need the custom parameter group and a
+reboot. See [read-replica.md](read-replica.md#setup-step-by-step), step 2.
+
+## Running the DBA script
+
+Steps 3 and 6 give the human SQL to run as an admin. The agent writes it to one file that
+starts with:
+
+```sql
+\set ON_ERROR_STOP on
+\connect <database>
+SELECT current_database();   -- shows where it runs
+```
+
+`ON_ERROR_STOP` stops at the first error, rather than running the rest. `\connect` puts it
+in the right database whatever the client defaulted to (often `postgres`, where the grants
+would land in the wrong database). Don't add a separate `-d <database>` to a psql call that
+already takes a connection string: psql's `-d` replaces the whole connection string.
+
+The human runs it with their own client, for example `psql "<their admin connection>" -f
+dba_<source>.sql`. If their psql runs in Docker, a local path given to `-f` doesn't exist
+inside the container, and stdin reaches it only with `docker run -i`. Mount the file's
+folder (`-v "$PWD:/w"`, then `-f /w/dba_<source>.sql`), or paste the file into an
+interactive psql session. Never pass the SQL with `-c` when it contains a password.
 
 ## 3. The DBA script, part 1: the role (STOP)
 
@@ -113,6 +166,8 @@ themselves.
 
 ```sql
 -- Part 1: the CDC role. Run as an admin (on RDS, the master user).
+\set ON_ERROR_STOP on
+\connect <database>
 CREATE ROLE <role> LOGIN;
 \password <role>                          -- psql; other clients: ALTER ROLE <role> PASSWORD '...'
 GRANT rds_replication TO <role>;          -- RDS and Aurora; elsewhere: ALTER ROLE <role> REPLICATION;
@@ -121,8 +176,15 @@ GRANT USAGE ON SCHEMA <schema> TO <role>;  -- each schema with captured tables
 GRANT SELECT ON <schema>.<table>, ... TO <role>;  -- every table that may be captured
 ```
 
+`\password` prompts on a terminal. A client without one (a script, psql in Docker without
+`-t`) sets the password in a separate interactive session.
+
 **One role does everything:** preflight, ingest, backfill and the table-membership Flight
 all connect as `<role>`, through one MotherDuck secret.
+
+**Read replica:** run part 1 **on the primary**; the read replica receives the role and its
+grants. Optionally add `GRANT pg_read_all_stats TO <role>;` for the diagnostics. The
+complete script for this mode is in [read-replica.md](read-replica.md#the-dba-script-on-the-primary).
 
 *Optional hardening:* a second, read-only role (`LOGIN`, `CONNECT`, `USAGE`, `SELECT` on the
 tables it may add, never replication) used only by the table-membership Flight, with its
@@ -132,7 +194,8 @@ takes it as `membership_secret` (step 7). Steps 4, 7 and 9 note where it changes
 
 **STOP.** Wait until the human has run part 1. Then the human puts the role's DSN in the
 agent's `.env` as `CDC_PG_DSN` (see step 4 for its form), without pasting it into the
-chat.
+chat. The agent may give the form with placeholders; it never fills in the password, and
+never writes the line itself. (Read replica: the DSN names the read replica's endpoint.)
 
 ## 4. MotherDuck secrets (STOP)
 
@@ -189,6 +252,13 @@ The agent runs these as `<role>`, with `CDC_PG_DSN` from its `.env`, never print
 2. **Server:** PostgreSQL 13 or later, `wal_level = logical`, `server_encoding = UTF8`, not
    a replica (`pg_is_in_recovery()` false), free slots and senders, and
    `max_slot_wal_keep_size` not `-1`. Report each value.
+
+   **Read replica:** the opposite of "not a replica": `pg_is_in_recovery()` must be **true**.
+   Also PostgreSQL 16 or later and `hot_standby_feedback = on`. The CDC role can't read
+   `shared_preload_libraries` or `cron.database_name` (InsufficientPrivilege), so check
+   the pg_cron setting through the provider (on RDS:
+   `aws rds describe-db-parameters --db-parameter-group-name <group> --source user`) or ask
+   the DBA.
 3. **Privileges:** the role can open a replication connection, and has `SELECT` on each
    candidate table.
 4. **Candidate tables.** For each table the human named (or every table in the schemas
@@ -238,7 +308,8 @@ Wait for the human's list: keyed tables, append tables (each with or without
 
 The agent appends part 2 to the same file. It runs as the **owner of the captured
 tables** (on RDS the master user owns them only if it created them; otherwise
-`SET ROLE <owner>;` first, as a member of that role). Only a table's owner can change its
+`SET ROLE <owner>;` first, as a member of that role; on PostgreSQL 16+ check
+`pg_has_role('<owner>', 'SET')`, see [read-replica.md](read-replica.md#the-dba-script-on-the-primary)). Only a table's owner can change its
 replica identity or put it in a publication: `<role>` can't, which is why this is the
 DBA's step. That role also needs `CREATE` on the database (for the publication) and on
 schema `public` (for the heartbeat: PostgreSQL 15 and later no longer grant it to
@@ -264,13 +335,20 @@ CREATE PUBLICATION md_cdc_<source>_pub
 - Preflight creates only the slot (step 8), since the slot should start retaining WAL only
   when ingest is about to run.
 
+**Read replica:** part 2 runs on the primary, and it differs: the heartbeat grant is
+`SELECT` only (the primary's scheduled job writes it, not `<role>`), and part 2 also creates
+that job. Use the complete script in
+[read-replica.md](read-replica.md#the-dba-script-on-the-primary) instead of the one above.
+It covers the usual RDS case where the tables' owner isn't the master user.
+
 **Objects that already exist.** If the source already has a publication or heartbeat
 table for CDC, reuse it under its own name only if it fits:
 - the publication lists exactly the keyed tables and the heartbeat, and publishes
   insert, update, delete and truncate through partition roots. Otherwise part 2 adjusts it
   (`ALTER PUBLICATION ... ADD/DROP TABLE`, as the owner), or creates a new one;
 - the heartbeat is exactly `id text PRIMARY KEY, marker text NOT NULL`, and `<role>` has
-  `SELECT, INSERT, UPDATE` on it (part 2 then holds only that `GRANT`);
+  `SELECT, INSERT, UPDATE` on it (read replica: `SELECT`; part 2 then holds only that
+  `GRANT`);
 - step 7 passes the names to every Flight that uses them.
 
 **STOP.** Wait until the human has run part 2. The agent re-checks it read-only: each
@@ -296,6 +374,8 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    - `[preflight]`: `tables`, the **keyed** tables only (the same as the publication's),
      and `create_objects = true` (preflight then creates only the slot);
    - `[ingest] enabled = false` (step 8 turns it on);
+   - read replica: `[postgres] heartbeat_writer = "external"`, and
+     `heartbeat_interval_seconds` if the job doesn't run every minute;
    - `[destructive] enabled`: `true` creates the epoch and delete-source Flights (the Dive's
      Danger zone, owner-only like the rest); `false` leaves them out.
 3. **The plan.** From a clean checkout of that commit (it must include `scripts/deploy_flights.py`; the token comes from `.env`):
@@ -312,8 +392,9 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    ([flights.md](flights.md#deploy-a-sources-flights) lists their schedules, runtimes and
    sizes), every one owner-only with no RUN grants, the PostgreSQL ones with the `cdc_pg`
    secret (table-membership: `membership_secret`, if set) and the CA, all with the package
-   secret. Ingest has no schedule yet. Wait for
-   approval.
+   secret. Creating them starts two schedules at once: apply every 10 minutes
+   (`*/10 * * * *`, its safety cron) and compact daily (`0 3 * * *`). Both find nothing to do
+   until ingest runs. Ingest has no schedule yet. Wait for approval.
 5. **Apply exactly the approved plan:**
    `uv run --env-file .env python scripts/deploy_flights.py <source file> --apply --expect <digest>`. If
    anything changed since the plan, its digest differs and nothing is changed: show the new
@@ -342,14 +423,21 @@ everything, creates the slot, and registers the tables; ingest then reads the sl
 3 minutes and hands each batch to apply. If a tool permission prompt is declined after the
 human approved, ask again: don't leave a new slot unread.
 
-1. **Run the preflight Flight.** It checks before it creates anything. Its result is
+1. **Run the preflight Flight** (see "Running a Flight" under [Tools](#tools); its deployed
+   config needs no overrides). It checks before it creates anything. Its result is
    `{"status": "ready", ...}` with a list of warnings.
+   - One warning is always there: it names what to do after a failover (on a primary) or
+     says that promotion and failover aren't supported (on a read replica). Report it;
+     nothing needs doing now.
    - "this role can't create the heartbeat table and publication; ask the tables' owner
      (the DBA) to run: …": part 2 of the DBA script didn't run, or used other names. The
      refusal lists the owner's statements; take them to the human, then go back to step 6's
      re-check. Nothing was created, so preflight simply runs again.
    - "grant SELECT,INSERT,UPDATE on the heartbeat table": the heartbeat's grant is
-     missing (step 6).
+     missing (step 6). A read replica asks for `SELECT` only.
+   - Read replica: `waiting_for_primary` (exit 3, the run shows FAILED) means the slot's
+     creation is waiting for the primary; nothing was registered, so run it again
+     ([read-replica.md](read-replica.md#slot-creation-and-waiting_for_primary)).
    - "publication membership differs from the configured tables and heartbeat": the
      publication and `CDC_TABLES` don't list the same keyed tables.
    - A `no_key` table fails the first registration. Its message carries the statement to
@@ -400,6 +488,8 @@ away from busy hours).
 
   After that dry run, check that `cdc-flight-tables releases` lists all five as stamped. (`--not-deployed` is
   only for a command this source has no Flight for; this runbook creates them all.)
+  It runs locally, with the source id set and the `.env` token:
+  `CDC_SOURCE_ID=<source> uv run --env-file .env cdc-flight-tables releases`.
   Then the human runs part 3 of the DBA script for each append table (after `REPLICA
   IDENTITY FULL`), and the next ingest run sees it (unmanaged). Add each with the
   table-membership Flight: `CDC_ACTION=add`, `CDC_MODE=append` (and `CDC_IGNORE_DELETES=1`
@@ -420,21 +510,36 @@ A table is applied once its backfill publishes; apply needs no separate step.
 
 1. **STOP: approval to share,** and whether the Dive and the share should be visible to
    the org or private to the owner. Ask before creating either. Create the share, named
-   after its database: `CREATE SHARE cdc_ops FROM cdc_ops ... UPDATE AUTOMATIC`.
-2. Write `flights.json` with the action Flights' ids,
-   `{"<source>": {"table_action": "<id>", "table_membership": "<id>", "quarantine": "<id>"}}`,
-   then preview:
+   after its database:
+   - visible to the org:
+     `CREATE SHARE cdc_ops FROM cdc_ops (ACCESS ORGANIZATION, VISIBILITY DISCOVERABLE, UPDATE AUTOMATIC)`;
+   - private to the owner: `CREATE SHARE cdc_ops FROM cdc_ops (ACCESS RESTRICTED, UPDATE AUTOMATIC)`.
+
+   Always give `UPDATE AUTOMATIC`: some clients default to `MANUAL`. The statement returns
+   the share's URL (`md:_share/cdc_ops/<id>`); `LIST SHARES` shows it again later.
+2. **Bundle the Dive:** `cd dive && npm ci && npm run bundle` (Node.js 22; without it, the
+   container under [Tools](#tools)).
+3. Write `flights.json` with all five action Flights' ids (from step 7's `read_back` rows):
+   `{"<source>": {"table_action": "<id>", "table_membership": "<id>", "quarantine": "<id>", "epoch": "<id>", "delete_source": "<id>"}}`.
+   A kind left out shows its buttons disabled (with `[destructive] enabled = false`, leave
+   out `epoch` and `delete_source`). Then preview:
    `uv run python scripts/deploy_dive.py --share md:_share/cdc_ops/<id> --expect-user <owner> --flights flights.json`
    (a dry run, connecting to nothing). Then the same with `--apply`.
-3. Make the Dive and the share viewable by the org, if the human approved sharing.
+4. If the human approved sharing with the org, make the Dive viewable by the org: in the
+   MotherDuck UI (the Dive's share settings). The MCP tool `grant_access` also does it where
+   it accepts Dives (`resource_type` `dive`, the Dive's id, grantee `organization`,
+   permission `read`). The
+   share is already org-visible from step 1.
 
 ## 11. Final checks
 
 Report each to the human:
 - **Builds (the fingerprints):** a plan run of `deploy_flights.py` shows `unchanged` for
   every Flight: each pins the approved SHA, the PostgreSQL ones carry the CA, the action
-  Flights their `OWNER`, and none has a RUN grant. `cdc-flight-tables releases` lists all
-  five keyed-path commands as stamped.
+  Flights their `OWNER`, and none has a RUN grant. `cdc-flight-tables releases` (step 9)
+  lists apply and backfill as stamped. Table-action, table-membership and quarantine stay
+  `missing` until they first run: expected for a source with only keyed tables. To stamp
+  them anyway, run step 9's dry runs.
 - **Slot:** retained and lag bytes are steady and well under `max_slot_wal_keep_size`.
 - **Tables:** each captured table is `live` and caught up in the Dive, and its mirror's
   row count matches the source within the lag.

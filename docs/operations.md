@@ -488,8 +488,9 @@ uv run python scripts/build_flight.py delete-source out/delete_source.py --packa
   [--database cdc_internal] [--ops-database cdc_ops]
 ```
 
-- **Inputs:** `CDC_EXPECTED_EPOCH`, and `CDC_CONFIRM` = `DELETE <source_id>`, exactly. Both
-  are required on every run, including the one that finishes a delete.
+- **Inputs:** `CDC_ACTION=delete-source`, `CDC_EXPECTED_EPOCH`, and `CDC_CONFIRM` =
+  `DELETE <source_id>`, exactly. All three are required on every run, including the one
+  that finishes a delete; plus the usual `CDC_DRY_RUN` and `CDC_PREVIEW_ID`.
 - **The dry run** is read only. It lists what would be dropped and the DDL left for the DBA.
 - **The real run** spends the preview in the transaction that marks the source `deleting`.
   It then drops what this code created, and marks the source `deleted`.

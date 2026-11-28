@@ -29,7 +29,7 @@ experimental release without official support. How to work in the repository is 
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
 - **PostgreSQL**: 13 to 18 ([docs/limits.md](docs/limits.md)); a read replica (standby) can be the source,
-  on PostgreSQL 16+, qualified on self-managed 16, 17 and 18 and on RDS for PostgreSQL 16.15
+  on PostgreSQL 16+, qualified on self-managed 16, 17 and 18 and on RDS for PostgreSQL 16.15 and 17.11
   ([docs/read-replica.md](docs/read-replica.md)).
 - **Performance**: measured on F16 in us-east-1 ([docs/performance.md](docs/performance.md)). TPC-C on
   format 2 sustains 4,500 tpmC on a 2-minute schedule, and 5,000 with little margin. The default ingest
