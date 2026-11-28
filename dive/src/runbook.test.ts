@@ -23,7 +23,7 @@ test('the runbook reads the Dive’s own per-status help', () => {
 test('the Help copy is the approved text', () => {
   assert.match(HOW_ACTIONS_WORK, /^Only the Flights’ owner can act\. Every action starts with a preview/);
   assert.match(THROUGH_THE_AGENT, /runs only after you approve in the chat\.$/);
-  assert.equal(guideOwnerOnly('carlin'), 'The full guide, with each source’s action Flights, is shown to carlin, who can run actions.');
+  assert.equal(guideOwnerOnly('alice'), 'The full guide, with each source’s action Flights, is shown to alice, who can run actions.');
 });
 
 test('the description points agents to the Help tab and the guide, on one double-quoted line', () => {
