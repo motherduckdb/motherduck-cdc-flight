@@ -21,10 +21,11 @@ every Flight back. After a clean read-back it replaces the source's rows in
   source's package stub of that command is refused unless --adopt.
 - The ingest schedule is set only when `[ingest] enabled = true`; an existing schedule is
   cleared only with --disable-ingest.
-- Every Flight is a package stub pinned to `package` (build_flight.py --package), so the
-  checkout must be clean at that merged commit. The install is anonymous unless
-  `[secrets] package` names the Flights secret of a read-only GitHub token (a private copy
-  of the repository).
+- Every Flight is a package stub pinned to `package` (build_flight.py --package): a merged
+  commit (installed from GitHub) or a PyPI release X.Y.Z (installed from PyPI; the checkout
+  is its tag vX.Y.Z). Either way the checkout must be clean at that commit. The install is
+  anonymous unless `[secrets] package` names the Flights secret of a read-only GitHub
+  token (a private copy of the repository; never with a release).
 
 The source file (TOML) holds names, never secrets; docs/deploy_flights.example.toml shows
 every key.
@@ -249,8 +250,10 @@ def load_source(path):
         if not org.strip():
             raise SourceError("org is required")
         package = text(raw.get("package"), "package")
-        if not re.fullmatch(r"[0-9a-f]{40}", package):
-            raise SourceError("package must be a full 40-hex commit SHA merged to main")
+        if not (re.fullmatch(r"[0-9a-f]{40}", package) or build_flight.released(package)):
+            raise SourceError(
+                "package must be a full 40-hex commit SHA merged to main, or a PyPI release X.Y.Z"
+            )
         pg_ca = raw.get("pg_ca")
         if pg_ca is not None:
             from cdc_flight import pg_ca as cas
@@ -302,6 +305,11 @@ def load_source(path):
             identifier(package_secret)
             if package_secret in (pg_secret, membership_secret):
                 raise SourceError("secrets.package must differ from the PostgreSQL secrets")
+            if build_flight.released(package):
+                raise SourceError(
+                    "secrets.package is for a private copy on GitHub; a PyPI release "
+                    "installs anonymously"
+                )
         pre = raw.get("preflight", {})
         tables = pre.get("tables", [])
         if (

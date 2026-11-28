@@ -127,26 +127,50 @@ MAIN_REF = "origin/main"
 CLEAN = ("src", "scripts", "flights", "pyproject.toml")
 
 
+RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+
+
+def released(package):
+    """True for a PyPI release (X.Y.Z), False for a commit SHA."""
+    return bool(RELEASE.fullmatch(package or ""))
+
+
 def requirements(sha, token=None):
     """The package Flight's requirements_txt: one line, the same for every command.
-    Anonymous, or with `token` (the secret's name; any name gives the same line) the
-    token is the password, under a fixed user name: when authentication
-    fails, git prints the URL's user name (a token there would be in the run's log),
-    never its password."""
+
+    A release (X.Y.Z) installs `==X.Y.Z` from PyPI, anonymously: its dependencies are
+    pinned exactly in its metadata. A commit installs from GitHub, anonymously or with
+    `token` (the secret's name; any name gives the same line): the token is the password,
+    under a fixed user name: when authentication fails, git prints the URL's user name
+    (a token there would be in the run's log), never its password."""
+    if released(sha):
+        if token:
+            raise ValueError("a PyPI release installs anonymously: no token secret")
+        return f"{PACKAGE}=={sha}\n"
     scheme, host, path = REPOSITORY
     userinfo = f"x-access-token:${{{TOKEN_KEY}}}@" if token else ""
     return f"{PACKAGE} @ git+{scheme}://{userinfo}{host}{path}@{sha}\n"
 
 
 def pinned(sha, repo=ROOT, main_ref=MAIN_REF):
-    """The package version at sha, a full commit SHA that is merged into main_ref and
-    checked out, clean, in repo: the stub's literals and config template come from this
-    checkout, so they must be the pinned commit's."""
-    if not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
-        raise ValueError("--package takes a full 40-hex commit SHA, never a tag or branch")
+    """The package version for `sha`: a full commit SHA, or a release X.Y.Z (its tag
+    vX.Y.Z's commit). The commit must be merged into main_ref and checked out, clean, in
+    repo: the stub's literals and config template come from this checkout, so they must be
+    the pinned commit's. A release's pyproject version must be X.Y.Z."""
 
     def git(*args):
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+
+    release = released(sha)
+    if release:
+        tag = git("rev-parse", "--verify", "-q", f"refs/tags/v{sha}^{{commit}}")
+        if tag.returncode:
+            raise ValueError(f"--package: no tag v{sha} in this checkout (git fetch --tags)")
+        version, sha = sha, tag.stdout.strip()
+    elif not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        raise ValueError(
+            "--package takes a full 40-hex commit SHA or a released version X.Y.Z, never a branch"
+        )
 
     if git("cat-file", "-e", f"{sha}^{{commit}}").returncode:
         raise ValueError(f"--package: {sha} isn't a commit in this checkout")
@@ -161,11 +185,13 @@ def pinned(sha, repo=ROOT, main_ref=MAIN_REF):
     project = tomllib.loads((Path(repo) / "pyproject.toml").read_text())["project"]
     if project["name"] != PACKAGE:
         raise ValueError(f"--package: pyproject names {project['name']!r}, not {PACKAGE!r}")
+    if release and project["version"] != version:
+        raise ValueError(f"--package: tag v{version}'s pyproject says {project['version']}")
     return project["version"]
 
 
 STUB = """# cdc_flight Flight stub. The code is the motherduck-pg-cdc-flight package, which this
-# Flight's requirements_txt installs from GitHub at EXPECTED_SHAINSTALL_HOW Built by scripts/build_flight.py --package.
+# Flight's requirements_txt installs INSTALL_FROMINSTALL_HOW Built by scripts/build_flight.py --package.
 import importlib.metadata, json, os, sys, urllib.parse
 from pathlib import Path
 
@@ -175,8 +201,9 @@ EXPECTED_VERSION = VERSION_VALUE
 OWNER_LINEPG_CA_LINEPOP_TOKEN
 
 def installed():
-    \"\"\"True if the installed package is EXPECTED_VERSION, from the expected GitHub
-    repository at EXPECTED_SHA (its PEP 610 direct_url.json), and is what imports.\"\"\"
+    \"\"\"True if the installed package is EXPECTED_VERSION and is what imports: from the
+    expected GitHub repository at EXPECTED_SHA (its PEP 610 direct_url.json), or, with no
+    EXPECTED_SHA (a PyPI release), from a package index (no direct_url.json).\"\"\"
     try:
         dist = importlib.metadata.distribution("motherduck-pg-cdc-flight")
         info = json.loads(dist.read_text("direct_url.json") or "{}")
@@ -188,7 +215,11 @@ def installed():
     # Compared without any userinfo (it may hold the token), and never printed.
     source = (url.scheme, url.netloc.rpartition("@")[2], url.path) == REPOSITORY
     found = dict(version=dist and dist.version, commit=vcs.get("commit_id"), vcs=vcs.get("vcs"))
-    ok = found == dict(version=EXPECTED_VERSION, commit=EXPECTED_SHA, vcs="git") and source
+    if EXPECTED_SHA is None:  # a PyPI release: any direct URL (VCS, file, local) isn't it
+        source = dist is not None and not info
+        ok = found["version"] == EXPECTED_VERSION and source
+    else:
+        ok = found == dict(version=EXPECTED_VERSION, commit=EXPECTED_SHA, vcs="git") and source
     if ok:
         import cdc_flight
 
@@ -197,7 +228,8 @@ def installed():
     status = "ok" if ok else "failed"
     fields = [f"{k}={v}" for k, v in found.items()] + [f"source={'ok' if source else 'mismatch'}"]
     if not ok:
-        fields += [f"expected_version={EXPECTED_VERSION}", f"expected_commit={EXPECTED_SHA}"]
+        where = f"expected_commit={EXPECTED_SHA}" if EXPECTED_SHA else "expected_source=index"
+        fields += [f"expected_version={EXPECTED_VERSION}", where]
     print(" ".join(["pg-cdc-flight-stub version_check", status, *fields]), flush=True)
     return ok
 
@@ -226,8 +258,8 @@ ANONYMOUS_STUB = (", anonymously.\n#", "\n")
 
 def stub(command, sha, version, owner=None, pg_ca=None, token=None):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
-    `sha` must come from pinned(). `token`: the name of the Flights secret the install's
-    token comes from (requirements() with token), so the stub hides the token; None, an
+    `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
+    the Flights secret the install's token comes from (requirements() with token), so the stub hides the token; None, an
     anonymous install, has nothing to hide."""
     owner = _settings(command, owner, pg_ca)
     owner_line, argv = "", ""
@@ -240,8 +272,14 @@ def stub(command, sha, version, owner=None, pg_ca=None, token=None):
         pg_ca_line = f"PG_CA = {pg_ca!r}\n"
         bake = "from cdc_flight import pg_ca\n\npg_ca.bake(PG_CA)\n"
     install_how, pop_token = TOKEN_STUB if token else ANONYMOUS_STUB
+    if released(sha):
+        if token:
+            raise ValueError("a PyPI release installs anonymously: no token secret")
+        install_from, sha = "from PyPI at EXPECTED_VERSION", None
+    else:
+        install_from = "from GitHub at EXPECTED_SHA"
     return fill(
-        fill(STUB, INSTALL_HOW=install_how, POP_TOKEN=pop_token),
+        fill(STUB, INSTALL_FROM=install_from, INSTALL_HOW=install_how, POP_TOKEN=pop_token),
         SECRET_NAME=token or TOKEN_SECRET,
         COMMAND_VALUE=repr(command),
         SHA_VALUE=repr(sha),
@@ -283,7 +321,8 @@ if __name__ == "__main__":
     parser.add_argument("output", type=Path)
     # A package Flight pinned to this commit (merged into main, checked out here): writes
     # the stub as output and its requirements_txt next to it. Required.
-    parser.add_argument("--package", metavar="SHA", required=True)
+    # Or a PyPI release X.Y.Z, built from a checkout of its tag vX.Y.Z (anonymous only).
+    parser.add_argument("--package", metavar="SHA|X.Y.Z", required=True)
     # A private copy of the repository: install with the read-only token in this Flights
     # secret (attach it to the Flight). Omitted, the install is anonymous.
     parser.add_argument("--token-secret", metavar="NAME")

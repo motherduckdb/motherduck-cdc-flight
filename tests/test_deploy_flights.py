@@ -776,3 +776,30 @@ def test_register_reports_the_original_error_when_rollback_cannot_run():
     row = dict(command="apply", id=str(uuid.uuid4()), name="cdc-shop-apply", version=1)
     with pytest.raises(ConnectionError, match="commit lost"):
         md.register("shop", [row], SHA, VERSION, "owner@example.com")
+
+
+# --- a PyPI release as `package` --------------------------------------------------------
+
+
+def test_a_release_package_installs_from_pypi(tmp_path, capsys):
+    md, path = FakeMD(), source_file(tmp_path, **{SHA: "0.1.0"})
+    assert df.load_source(path).package == "0.1.0"
+    code, out = run(md, path, "--apply", capsys=capsys)
+    assert code == 0, out
+    for command in ALL:
+        v = md.current(f"cdc-shop-{command}")
+        assert v["requirements_txt"] == "motherduck-pg-cdc-flight==0.1.0\n"
+        assert "EXPECTED_SHA = None\n" in v["source_code"]
+        assert "cdc_flight_pkg" not in v["flight_secret_names"]
+
+
+def test_a_release_package_takes_no_token_secret(tmp_path):
+    path = source_file(tmp_path, **{SHA: "0.1.0", **WITH_TOKEN})
+    with pytest.raises(df.SourceError, match="PyPI release installs anonymously"):
+        df.load_source(path)
+
+
+@pytest.mark.parametrize("package", ["0.1", "v0.1.0", "0.1.0rc1", "main"])
+def test_a_package_is_a_commit_or_a_release(tmp_path, package):
+    with pytest.raises(df.SourceError, match="or a PyPI release X.Y.Z"):
+        df.load_source(source_file(tmp_path, **{SHA: package}))
