@@ -51,10 +51,10 @@ export const PLACEHOLDERS = (db: string): Record<string, string> => ({
   table: 'the table, as schema.table',
   source: 'this source id',
   epoch: `the table's ${db}.main.apply_status.epoch (the CDC_EXPECTED_EPOCH you send)`,
-  unit_start_lsn: `the table's ${db}.main.apply_status.blocked_unit_start_lsn, as X/Y`,
-  unit_end_lsn: `the table's ${db}.main.apply_status.blocked_unit_end_lsn, as X/Y`,
+  unit_start_lsn: `the table's ${db}.main.apply_status.blocked_unit_start_lsn (a UBIGINT) as X/Y: printf('%X/%X', v >> 32, v & 4294967295)`,
+  unit_end_lsn: `the table's ${db}.main.apply_status.blocked_unit_end_lsn (a UBIGINT) as X/Y: printf('%X/%X', v >> 32, v & 4294967295)`,
   next_epoch: `${db}.main.ingest_status.epoch + 1 (CDC_EXPECTED_EPOCH is ingest_status.epoch)`,
-  to_lsn: 'the CDC_TO_LSN you send, as X/Y',
+  to_lsn: 'the CDC_TO_LSN you send, as X/Y in uppercase hex with no leading zeros (0/5a is written 0/5A)',
   digest: "returned by the dry run: send the dry run's whole confirm text, never build it",
 });
 
