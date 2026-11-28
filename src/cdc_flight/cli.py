@@ -34,6 +34,7 @@ from cdc_flight.config import (
 )
 from cdc_flight.config import table_name as split_table
 from cdc_flight.flightlog import Run
+from cdc_flight.ingest_common import NOT_SET_UP, NotSetUp
 
 
 def process_age():
@@ -431,6 +432,7 @@ def apply_main(args):
     con = duckdb.connect(f"md:{config.mirror_database}?attach_mode=single")
     started, results, run_id, failure = time.monotonic(), None, uuid.uuid4().hex, {}
     run = apply = None
+    idle = False  # a source preflight hasn't set up: nothing to apply, nothing to report
     try:
         run = Run()  # Flight Explainer lines; see flights/charts/apply.mmd
 
@@ -438,12 +440,20 @@ def apply_main(args):
             con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
             con.execute("SET TimeZone='UTC'")
             apply = ApplyRun(con, config)
-            apply.initialize()
+            try:
+                apply.initialize()
+            except NotSetUp:
+                if args.command != "apply":
+                    raise
+                return None  # the schedule starts at deploy, before preflight: idle
             record_release(apply.execute, "apply", os.environ)  # D5: inside a Flight only
             return apply
 
         apply = explain.step(run, "attach", attach)
-        if args.command == "start-from-log":
+        if apply is None:
+            print(json.dumps(dict(status="idle", detail=NOT_SET_UP)))
+            idle = True
+        elif args.command == "start-from-log":
             generation = apply.start_from_log(args.table, accept_incomplete=args.accept_incomplete)
             print(json.dumps(dict(status="published", table=args.table, generation=generation)))
         else:
@@ -465,7 +475,7 @@ def apply_main(args):
         raise
     finally:
         try:
-            if args.command == "apply":
+            if args.command == "apply" and not idle:
                 ops_apply.report_apply(
                     con,
                     config,
@@ -506,6 +516,12 @@ def compact_main():
             result = run_compaction(
                 config, con, on_event=explain.compaction_events(run), observe=observed
             )
+        except NotSetUp:
+            # The schedule starts at deploy, before preflight creates the store: nothing
+            # to compact and nothing to report (no cdc_ops row for a source not set up).
+            observed.clear()
+            print(json.dumps(dict(status="idle", detail=NOT_SET_UP)))
+            return
         except (FloorAboveCheckpoint, InvariantViolation) as exc:
             # An invariant broke: nothing was dropped or pruned past it, or a generation
             # expiry could not fail was left as it was (after the rest of the run). Exit 3,

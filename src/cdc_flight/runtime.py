@@ -10,7 +10,7 @@ from dataclasses import fields
 
 from cdc_flight.config import IngestConfig, quoted
 from cdc_flight.format2 import UnitConfig
-from cdc_flight.ingest_common import NOT_SET_UP, bound
+from cdc_flight.ingest_common import NOT_SET_UP, NotSetUp, bound
 from cdc_flight.ingest_log import SourceMismatch
 from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.unit_store import stored_binding
@@ -45,7 +45,7 @@ def open_log(con, config, *, create=False, binding=None, unit_config=None, serve
     catalog = _catalog(con, config)
     if "protocol_v2" not in catalog:
         if not catalog and not create:
-            raise SourceMismatch(NOT_SET_UP)
+            raise NotSetUp(NOT_SET_UP)
         if catalog:
             raise SourceMismatch("format 2 requires a fresh store; recreate and re-backfill")
         if binding is None or unit_config is None or server_major is None:

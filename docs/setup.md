@@ -393,8 +393,10 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    sizes), every one owner-only with no RUN grants, the PostgreSQL ones with the `cdc_pg`
    secret (table-membership: `membership_secret`, if set) and the CA, all with the package
    secret. Creating them starts two schedules at once: apply every 10 minutes
-   (`*/10 * * * *`, its safety cron) and compact daily (`0 3 * * *`). Both find nothing to do
-   until ingest runs. Ingest has no schedule yet. Wait for approval.
+   (`*/10 * * * *`, its safety cron) and compact daily (`0 3 * * *`). Until preflight (step 8)
+   creates the store, their runs finish idle: `{"status": "idle", "detail": "this source isn't
+   set up yet: run the preflight Flight, ..."}`, exit 0, no `cdc_ops` row. After that they
+   find nothing to do until ingest runs. Ingest has no schedule yet. Wait for approval.
 5. **Apply exactly the approved plan:**
    `uv run --env-file .env python scripts/deploy_flights.py <source file> --apply --expect <digest>`. If
    anything changed since the plan, its digest differs and nothing is changed: show the new

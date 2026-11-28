@@ -18,6 +18,7 @@ from cdc_flight.apply2 import Apply2, consumer_for
 from cdc_flight.apply_run import ApplyRun
 from cdc_flight.config import ApplyConfig, quoted
 from cdc_flight.format2 import UnitConfig
+from cdc_flight.ingest_common import NOT_SET_UP, NotSetUp
 from cdc_flight.ingest_log import SourceMismatch
 from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.retention2 import Retention2
@@ -540,7 +541,7 @@ class LocalMD:
 @pytest.mark.parametrize("legacy", [True, False])
 @pytest.mark.parametrize("command", ["apply", "backfill"])
 def test_the_cli_refuses_a_legacy_store_before_any_mirror_ddl(
-    tmp_path, monkeypatch, command, legacy
+    tmp_path, monkeypatch, capsys, command, legacy
 ):
     """cli.apply_main/backfill_main construct the format-2 consumers: a store without
     protocol_v2 fails the run with SourceMismatch and creates no `_cdc` schema."""
@@ -564,10 +565,19 @@ def test_the_cli_refuses_a_legacy_store_before_any_mirror_ddl(
     monkeypatch.setattr(cli.duckdb, "connect", LocalMD(tmp_path))
     args = SimpleNamespace(command=command, table="public.items", abandon=False)
     run = cli.apply_main if command == "apply" else cli.backfill_main
-    # An empty store is a source preflight hasn't set up yet: no "recreate" advice.
-    expected = "unsupported source protocol" if legacy else "isn't set up yet"
-    with pytest.raises(SourceMismatch, match=expected):
+    if command == "apply" and not legacy:
+        # Apply's schedule starts at deploy: before preflight it finishes idle (exit 0),
+        # with the advice in its result line and no cdc_ops row.
+        reports = []
+        monkeypatch.setattr("cdc_flight.ops_apply.report_apply", lambda *a, **k: reports.append(1))
         run(args)
+        line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+        assert line == dict(status="idle", detail=NOT_SET_UP) and reports == []
+    else:
+        # An empty store is a source preflight hasn't set up yet: no "recreate" advice.
+        expected = "unsupported source protocol" if legacy else "isn't set up yet"
+        with pytest.raises(SourceMismatch, match=expected):
+            run(args)
     with duckdb.connect(str(tmp_path / "legacy_mirror.duckdb")) as mirror:
         assert mirror.execute(
             "SELECT count(*) FROM duckdb_schemas() WHERE schema_name='_cdc'"
@@ -691,3 +701,44 @@ def test_the_poisoned_unit_env_holds_on_a_real_cast_and_quarantine_skips_it(stor
     assert con.execute(
         f"SELECT id FROM {env.apply.mirror}.public.others ORDER BY id"
     ).fetchall() == [("1",), ("2",)]
+
+
+def test_start_from_log_on_a_store_not_set_up_still_fails(tmp_path, monkeypatch):
+    """Only the scheduled apply is idle; an operator's start-from-log is told to run
+    preflight and fails."""
+    from types import SimpleNamespace
+
+    from cdc_flight import cli
+
+    duckdb.connect(str(tmp_path / "fresh_log.duckdb")).close()
+    for name, value in dict(
+        CDC_SOURCE_ID="fresh", CDC_TABLES='["public.items"]', CDC_DATABASE="fresh_log",
+        CDC_MIRROR_DATABASE="fresh_mirror", CDC_OPS_DATABASE="fresh_ops",
+    ).items():  # fmt: skip
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cli.duckdb, "connect", LocalMD(tmp_path))
+    args = SimpleNamespace(command="start-from-log", table="public.items", accept_incomplete=False)
+    with pytest.raises(NotSetUp, match="run the preflight Flight"):
+        cli.apply_main(args)
+
+
+def test_compact_on_a_store_not_set_up_is_idle(tmp_path, monkeypatch, capsys):
+    from cdc_flight import cli
+
+    duckdb.connect(str(tmp_path / "fresh_log.duckdb")).close()
+    monkeypatch.setenv("CDC_SOURCE_ID", "fresh")
+    monkeypatch.setenv("CDC_DATABASE", "fresh_log")
+    monkeypatch.setenv("CDC_OPS_DATABASE", "fresh_ops")
+    monkeypatch.setattr(cli.duckdb, "connect", LocalMD(tmp_path))
+    reports = []
+    monkeypatch.setattr(
+        "cdc_flight.ops_compact.report_compaction", lambda *a, **k: reports.append(1)
+    )
+    cli.compact_main()  # returns: exit 0
+    line = json.loads(capsys.readouterr().out.strip().splitlines()[-1])
+    assert line == dict(status="idle", detail=NOT_SET_UP) and reports == []
+    # A legacy layout still fails.
+    with duckdb.connect(str(tmp_path / "fresh_log.duckdb")) as store:
+        store.execute("CREATE SCHEMA fresh; CREATE TABLE fresh.source (id INTEGER)")
+    with pytest.raises(SourceMismatch, match="recreate and re-backfill"):
+        cli.compact_main()
