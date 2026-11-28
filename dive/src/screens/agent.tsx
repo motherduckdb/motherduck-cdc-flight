@@ -12,10 +12,11 @@ export const OpsDatabase = createContext('cdc_ops');
 /** The collapsed "Agent guide" panel. Its query runs while the panel is on screen, open or
  * not, so the agent sees it with the rest of the Dive's queries. */
 export function AgentGuide({ source, expanded = false }: { source: string; expanded?: boolean }) {
-  const { readOnly, flights } = useActions();
+  const { readOnly, flights, flightsLoading } = useActions();
   const db = useContext(OpsDatabase);
   const mine = flights[source] ?? {};
-  const show = readOnly === null && Object.values(mine).some(Boolean);
+  // not while the lookup runs: the injected ids it falls back on may be stale
+  const show = readOnly === null && !flightsLoading && Object.values(mine).some(Boolean);
   const g = useRows(guideSql(guideRows(source, mine, db)), { enabled: show });
   const [open, setOpen] = useState(expanded);
   if (!show) return null;

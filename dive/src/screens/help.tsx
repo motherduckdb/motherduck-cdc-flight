@@ -6,7 +6,7 @@ import { useActions } from '../action';
 import { Card, SectionTitle } from '../kit';
 import { who } from '../model';
 import { OWNER } from '../owner';
-import { HOW_ACTIONS_WORK, RUNBOOK, SOURCE_PROBLEMS, THROUGH_THE_AGENT, guideOwnerOnly } from '../runbook';
+import { HOW_ACTIONS_WORK, NO_FLIGHTS, RUNBOOK, SOURCE_PROBLEMS, THROUGH_THE_AGENT, guideOwnerOnly } from '../runbook';
 import { MUTED, RULE } from '../theme';
 import { AgentGuide } from './agent';
 
@@ -14,7 +14,7 @@ const PAD = { padding: '20px 22px', display: 'flex', flexDirection: 'column' as 
 const ROW = (cols: string) => ({ display: 'grid', gridTemplateColumns: cols, gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: `1px solid ${RULE}` });
 
 export function Help() {
-  const { readOnly, flights } = useActions();
+  const { readOnly, flights, flightsLoading } = useActions();
   const sources = Object.keys(flights).filter((s) => Object.values(flights[s]).some(Boolean)).sort();
   return (
     <>
@@ -30,7 +30,7 @@ export function Help() {
         </ol>
       </Card>
       {readOnly === null
-        ? sources.map((s) => <AgentGuide key={s} source={s} expanded />)
+        ? flightsLoading ? null : sources.length ? sources.map((s) => <AgentGuide key={s} source={s} expanded />) : <p style={{ margin: 0, color: MUTED }}>{NO_FLIGHTS}</p>
         : <p style={{ margin: 0, color: MUTED }}>{guideOwnerOnly(OWNER ? who(OWNER) : 'the Flights’ owner')}</p>}
       <Card label="Runbook: table statuses" style={PAD}>
         <SectionTitle>Runbook: table statuses</SectionTitle>

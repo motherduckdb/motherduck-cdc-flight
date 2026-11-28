@@ -28,7 +28,6 @@ import { N, S, formatTs, listOf, rowsOf } from './format';
 import { auditNext, consequence, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
 import { RefreshTick, useReadOnly, useRows } from './kit';
-import { OWNER } from './owner';
 import { sourceRow, who } from './model';
 import * as Q from './queries';
 import { caps, CARD, DISABLED, INK, MONO, MUTED, PAGE, STATUS } from './theme';
@@ -58,9 +57,11 @@ type Ctx = {
   readOnly: string | null;
   /** each source's action Flight ids (src/flights.ts mergeFlights) */
   flights: Record<string, SourceFlights>;
+  /** true while the owner's cdc_ops.flights lookup hasn't answered */
+  flightsLoading: boolean;
 };
 /** Exported for the dev copy gallery, which renders buttons without a runtime. */
-export const ActionContext = createContext<Ctx>({ open: () => {}, blocked: () => 'loading', readOnly: 'loading', flights: {} });
+export const ActionContext = createContext<Ctx>({ open: () => {}, blocked: () => 'loading', readOnly: 'loading', flights: {}, flightsLoading: false });
 
 /** Shown on a button while the Dive reads the source's action Flights. */
 export const FLIGHTS_LOADING = 'Looking up this source’s action Flights.';
@@ -82,12 +83,12 @@ function ActionRoot({ children, bump }: { children: ReactNode; bump: () => void 
   const readOnly = useReadOnly();
   const lifecycles: Record<string, string> = {};
   for (const r of useRows(Q.sourceStatus(Q.ALL)).rows.map(sourceRow)) if (r.lifecycle) lifecycles[r.source_id] = r.lifecycle;
-  // cdc_ops.flights, read for the owner only, once per page: without the refresh tick, so an
+  // cdc_ops.flights, read once the viewer is known to be the owner, once per page: without the refresh tick, so an
   // open panel's Flight never changes under it (a Flights redeploy shows after a reload). On
   // an ops db without the table (a preview, a status db the deploy DDL hasn't reached) the
   // query fails and the injected ids stand.
-  const fl = useSQLQuery(Q.actionFlights(), { enabled: OWNER !== null });
-  const flightsLoading = OWNER !== null && !fl.isError && !fl.data;
+  const fl = useSQLQuery(Q.actionFlights(), { enabled: readOnly === null });
+  const flightsLoading = readOnly === null && !fl.isError && !fl.data;
   const flights = mergeFlights(FLIGHTS, fl.isError ? [] : rowsOf<FlightRow>(fl.data));
   const blocked = useCallback(
     (s: Pick<ActionSpec, 'source' | 'action'>) =>
@@ -98,12 +99,12 @@ function ActionRoot({ children, bump }: { children: ReactNode; bump: () => void 
         : lifecycleBlocks(s.action, lifecycles[s.source]) ?? (busy ? 'Another action is running.' : null)),
     [readOnly, busy, flightsLoading, JSON.stringify(lifecycles), JSON.stringify(flights)], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const value: Ctx = { open: (s) => (blocked(s) ? undefined : setSpec(s)), blocked, readOnly, flights };
+  const value: Ctx = { open: (s) => (blocked(s) ? undefined : setSpec(s)), blocked, readOnly, flights, flightsLoading };
   return (
     <ActionContext.Provider value={value}>
       {children}
       {spec && !readOnly ? (
-        <ActionPanel key={`${spec.source}:${spec.action}:${JSON.stringify(spec.inputs)}`} spec={spec} flightId={flightIn(flights, spec.source, ACTIONS[spec.action].flight)!} close={() => setSpec(null)} onBusy={setBusy} onDone={bump} />
+        <ActionPanel key={`${spec.source}:${spec.action}:${JSON.stringify(spec.inputs)}:${flightIn(flights, spec.source, ACTIONS[spec.action].flight)}`} spec={spec} flightId={flightIn(flights, spec.source, ACTIONS[spec.action].flight)!} close={() => setSpec(null)} onBusy={setBusy} onDone={bump} />
       ) : null}
     </ActionContext.Provider>
   );

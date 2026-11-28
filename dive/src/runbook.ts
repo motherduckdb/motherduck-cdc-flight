@@ -12,6 +12,8 @@ export const THROUGH_THE_AGENT =
 export const guideOwnerOnly = (owner: string) =>
   `The full guide, with each source’s action Flights, is shown to ${owner}, who can run actions.`;
 
+export const NO_FLIGHTS = 'No source has action Flights yet, so there is no guide to show.';
+
 const meaning = (kind: string) => help({ kind } as TableRow);
 
 export type RunbookRow = { status: string; means: string; first: string; other: string };
