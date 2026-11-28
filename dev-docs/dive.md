@@ -89,7 +89,9 @@ The reasons behind choices the code alone doesn't explain. What each screen show
 - **The agent guide is a query, not a Guide.** The in-app agent is documented to see a Dive's
   queries and their data, so the guide's rules and Flight ids are rows of a constant query
   (`src/agent.ts`). It's versioned with the bundle and can't drift from it. The rules follow
-  `docs/actions-api.md`; changing them changes what the agent is told. A MotherDuck Guide
+  `docs/actions-api.md`; changing them changes what the agent is told. The per-action rows
+  are generated from `flights/actions.json` at build time, so they follow the spec (and
+  `npm test` pins a few of them). A MotherDuck Guide
   owned by the Dive's owner is the fallback, if the agent turns out not to read Dive queries.
 - **Copy link moves the view first.** The view lives in the Dive's state, so Copy link opens
   the page or drawer it names and then copies the address.

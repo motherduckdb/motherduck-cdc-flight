@@ -323,12 +323,21 @@ owner it can run the action Flights too. The Dive tells it how, in a place the a
 queries and their data.
 
 - **The guide is a query** (`dive/src/agent.ts`): constant SQL that reads no table. Its rows are
-  seven rules, the source's action Flight ids, the source id and where results are written.
+  seven rules, the source's action Flight ids, one row per action of those Flights, the source
+  id and where results are written.
   - **The rules:** act only through the action Flights, never by writing `cdc_ops` or the replica
     databases and never by changing a Flight. Every action is a dry run, then a real run with
     the same inputs within 15 minutes. Show the user the dry run's `detail`, `next_steps` and
     confirmation text. Start the real run, or send a confirmation, only after the user
     approves it in the chat. Read `status`, not the exit code.
+  - **The action rows** come from [`flights/actions.json`](../flights/actions.json), the spec
+    the Flights are tested against: each action's Flight, required and optional inputs, its
+    confirmation (none, on both runs, on the real run only, or only when forced) with the
+    literal's template, and the Flight it starts. An action the Dive has no button for
+    (`start-snapshot`, `accept-types`) says "(no Dive button; ask the agent)", and `add` notes
+    that its mode keys need a membership Flight built with insert-only support. Each placeholder those templates use
+    (`{next_epoch}`, `{unit_start_lsn}`, `{digest}`, …) gets a row saying where its value comes
+    from.
   - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to.
 - **The Source page shows it** as a collapsed **Agent guide** panel, with the same rows, so
   people see exactly what the agent is told. The query runs while the page is open, whether
