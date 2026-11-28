@@ -8,6 +8,7 @@
 import type { ActionName, FlightKind } from './actions.ts';
 import { PREVIEW_MINUTES } from './actions.ts';
 import type { SourceFlights } from './flights.ts';
+import SPEC from '../../flights/actions.json';
 
 export const REFERENCE_URL = 'https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/main/docs/actions-api.md';
 
@@ -32,7 +33,38 @@ export const RULES: readonly string[] = [
   `Full reference: ${REFERENCE_URL}`,
 ];
 
-export type GuideRow = { n: number; kind: 'rule' | 'flight' | 'context'; name: string; value: string };
+export type GuideRow = { n: number; kind: 'rule' | 'flight' | 'action' | 'context'; name: string; value: string };
+
+type SpecAction = { required: string[]; optional: string[]; confirm: string; literal?: string; triggers: string | null };
+
+const CONFIRM: Record<string, (literal: string) => string> = {
+  none: () => 'no confirmation',
+  both_runs: (l) => `confirmation on both runs, exactly: ${l}`,
+  real_run_only: (l) => `confirmation on the real run only, as the dry run returns it: ${l}`,
+  forced_only: (l) => `with CDC_FORCE=1, confirmation on both runs, exactly: ${l}`,
+};
+
+/** One row per action of each Flight the source has, from flights/actions.json (the spec
+ * the Flights are tested against): its inputs, its confirmation and what it starts. */
+export function actionRows(flights: SourceFlights): Omit<GuideRow, 'n'>[] {
+  const rows: Omit<GuideRow, 'n'>[] = [];
+  for (const [kind, command] of Object.entries(COMMANDS) as [FlightKind, string][]) {
+    if (!flights[kind]) continue;
+    const actions = (SPEC.flights as Record<string, { actions: Record<string, SpecAction> }>)[command].actions;
+    for (const [action, a] of Object.entries(actions)) {
+      const parts = [
+        `${command} Flight`,
+        `CDC_ACTION=${action}`,
+        a.required.length ? `needs ${a.required.join(', ')}` : 'no other inputs',
+        ...(a.optional.length ? [`optional ${a.optional.join(', ')}`] : []),
+        CONFIRM[a.confirm](a.literal ?? ''),
+        ...(a.triggers ? [`starts the ${a.triggers} Flight`] : []),
+      ];
+      rows.push({ kind: 'action', name: action, value: parts.join('; ') });
+    }
+  }
+  return rows;
+}
 
 /** The status database's name, from the share path the Dive declares
  * (md:_share/<database>/<id>; deploy_dive.py writes it, named after --database). */
@@ -48,6 +80,7 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
     const id = flights[kind];
     if (id) rows.push({ n: rows.length + 1, kind: 'flight', name: command, value: id });
   }
+  for (const r of actionRows(flights)) rows.push({ n: rows.length + 1, ...r });
   rows.push({ n: rows.length + 1, kind: 'context', name: 'source', value: source });
   rows.push({ n: rows.length + 1, kind: 'context', name: 'ops database', value: `${db} (this Dive reads its share as "ops"); results are in ${db}.main.audit` });
   return rows;

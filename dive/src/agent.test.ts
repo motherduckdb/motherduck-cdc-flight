@@ -1,17 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { askAgent, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES } from './agent.ts';
+import { actionRows, askAgent, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES } from './agent.ts';
 import { PLACEHOLDER } from './share.ts';
 import { FLIGHT_KEYS, PREVIEW_MINUTES } from './actions.ts';
 
 const ids = { table_action: '00000000-0000-0000-0000-000000000001', epoch: '00000000-0000-0000-0000-000000000004' };
 
-test('the guide holds the seven rules, then only the Flights the source has, then where things are', () => {
+test('the guide holds the seven rules, then only the Flights the source has and their actions, then where things are', () => {
   const rows = guideRows('shop', ids);
   assert.deepEqual(rows.map((r) => r.n), rows.map((_, i) => i + 1));
   assert.deepEqual(rows.filter((r) => r.kind === 'rule').map((r) => r.value), [...RULES]);
   assert.deepEqual(rows.filter((r) => r.kind === 'flight').map((r) => [r.name, r.value]), [['table-action', ids.table_action], ['epoch', ids.epoch]]);
   assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database']);
+  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(9).fill('action'), 'action', 'action', 'context', 'context']);
   assert.equal(rows.find((r) => r.name === 'source')?.value, 'shop');
 });
 
@@ -51,4 +52,17 @@ test('a cue always asks for a preview, in words per action', () => {
   assert.equal(cue('resync-all', 'shop'), 'You can also ask the agent beside this Dive: “Preview resyncing the next queued table on shop.”');
   assert.equal(cue('skip-to-lsn', 'shop'), 'You can also ask the agent beside this Dive: “Preview skipping shop\'s slot to a new position.”');
   assert.equal(cue('recover-slot', 'shop'), 'You can also ask the agent beside this Dive: “Preview recovering the slot for shop.”');
+});
+
+test('each action row comes from flights/actions.json, for the Flights the source has', () => {
+  const all = actionRows({ table_action: 'a', quarantine: 'b', table_membership: 'c', epoch: 'd', delete_source: 'e' });
+  assert.deepEqual(all.map((r) => r.name), ['pause', 'resume', 'retry', 'resync', 'start-from-log', 'start-snapshot', 'accept-types', 'resync-all', 'compact-now', 'quarantine', 'add', 'remove', 'recover-slot', 'skip-to-lsn', 'delete-source']);
+  const row = (name: string) => all.find((r) => r.name === name)?.value;
+  assert.equal(row('pause'), 'table-action Flight; CDC_ACTION=pause; needs CDC_TABLE, CDC_EXPECTED_STATE; no confirmation');
+  assert.equal(row('resync-all'), 'table-action Flight; CDC_ACTION=resync-all; no other inputs; no confirmation; starts the backfill Flight');
+  assert.equal(row('quarantine'), 'quarantine Flight; CDC_ACTION=quarantine; needs CDC_TABLE, CDC_EXPECTED_EPOCH, CDC_CONFIRM; confirmation on both runs, exactly: QUARANTINE {table} UNIT {epoch} {unit_start_lsn}..{unit_end_lsn}');
+  assert.equal(row('accept-types'), 'table-action Flight; CDC_ACTION=accept-types; needs CDC_TABLE; optional CDC_CONFIRM; confirmation on the real run only, as the dry run returns it: ACCEPT TYPES {table} {digest}');
+  assert.equal(row('remove'), 'table-membership Flight; CDC_ACTION=remove; needs CDC_TABLE; optional CDC_FORCE, CDC_CONFIRM; with CDC_FORCE=1, confirmation on both runs, exactly: REMOVE {table}');
+  assert.deepEqual(actionRows({ epoch: 'd' }).map((r) => r.name), ['recover-slot', 'skip-to-lsn']);
+  assert.deepEqual(actionRows({}), []);
 });
