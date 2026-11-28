@@ -43,11 +43,8 @@ export function AgentGuide({ source, expanded = false }: { source: string; expan
   );
 }
 
-/** The Overview's note under its heading: owner only, like the cues (only the owner can
- * act, so it would mislead anyone else). */
+/** The Overview's note under its heading, for every viewer. */
 export function AiChatNote() {
-  const { readOnly } = useActions();
-  if (readOnly !== null) return null;
   return <p style={{ margin: 0, fontSize: 14, color: MUTED }}>{AI_CHAT_NOTE}</p>;
 }
 

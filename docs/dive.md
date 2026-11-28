@@ -353,8 +353,8 @@ queries and their data.
   page** as a collapsed **Agent guide** panel, with the same rows, so
   people see exactly what the agent is told. The query runs while the page is open, whether
   the panel is open or not.
-- **The Overview's note:** under the heading, the owner sees "Use AI Chat to trigger
-  maintenance operations. Instruct the AI agent to follow this dive’s Agent guide."
+- **The Overview's note:** under the heading, every viewer sees "Use AI Chat to trigger
+  maintenance operations. Instruct the AI agent to follow this Dive’s Agent guide."
 - **Cues:** under the table drawer's options, the Recovery panel's button and the Danger zone's
   recommended card, one line suggests the same request to the agent, for example *You can also
   ask the agent beside this Dive: "Preview resyncing public.orders."* It always asks for a

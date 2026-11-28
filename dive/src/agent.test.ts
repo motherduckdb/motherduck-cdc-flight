@@ -80,5 +80,5 @@ test('every placeholder in a confirmation template is defined for the agent', ()
 });
 
 test('the Overview note is the approved text', () => {
-  assert.equal(AI_CHAT_NOTE, 'Use AI Chat to trigger maintenance operations. Instruct the AI agent to follow this dive’s Agent guide.');
+  assert.equal(AI_CHAT_NOTE, 'Use AI Chat to trigger maintenance operations. Instruct the AI agent to follow this Dive’s Agent guide.');
 });

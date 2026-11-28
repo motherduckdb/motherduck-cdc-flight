@@ -14,8 +14,8 @@ import SPEC from '../../flights/actions.json';
 
 export const REFERENCE_URL = 'https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/main/docs/actions-api.md';
 
-/** Under the Overview's heading, for the owner (approved text). */
-export const AI_CHAT_NOTE = 'Use AI Chat to trigger maintenance operations. Instruct the AI agent to follow this dive’s Agent guide.';
+/** Under the Overview's heading, for every viewer (approved text). */
+export const AI_CHAT_NOTE = 'Use AI Chat to trigger maintenance operations. Instruct the AI agent to follow this Dive’s Agent guide.';
 
 /** The rules, as approved. Changing them changes what the agent is told: keep them in step
  * with docs/actions-api.md §Operating a source as an agent. */
