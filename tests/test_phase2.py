@@ -34,7 +34,7 @@ from cdc_flight.mirror import (
     reconcile,
 )
 from cdc_flight.pgoutput import Cell, Event, Relation, normalize
-from cdc_flight.preflight import PreflightError, check, query
+from cdc_flight.preflight import FAILOVER_EXTERNAL, FAILOVER_PRIMARY, PreflightError, check, query
 from cdc_flight.source import Source
 from cdc_flight.spool2 import Spool as Spool2
 
@@ -1043,6 +1043,8 @@ def adjacent_commits(log):
 def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase2, request):
     source, ingest_config, apply_config = pg_phase2
     log, info = bootstrap_log(stores[0].con, ingest_config, create_objects=True)
+    assert FAILOVER_PRIMARY in info.warnings
+    assert FAILOVER_EXTERNAL not in info.warnings
     apply = ApplyRun(stores[0].con, apply_config)
     apply.initialize()
     for table in apply_config.tables:
