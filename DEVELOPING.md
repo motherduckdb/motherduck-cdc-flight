@@ -156,6 +156,8 @@ version must also be new.
 - In the repository's settings, create the environments `pypi` and `testpypi`, each with
   required reviewers (the people who approve a publish) and, for `pypi`, deployment tags `v*`
   only.
+- Already in place: the tag ruleset `release-tags-admin-only` lets only admins create, move
+  or delete a `v*` tag, so pushing a release tag is itself an authorised act.
 - After the first publish, check the project's owners on PyPI.
 
 **Rotating the RDS CA bundle.** AWS adds roots to the global bundle when it opens a region or a CA
