@@ -26,7 +26,7 @@ FAILOVER_PRIMARY = (
 )
 FAILOVER_EXTERNAL = (
     "promotion or failover of this read replica (standby) isn't supported: after one, "
-    "recreate the source against a read replica and backfill it"
+    "recreate the source against a new read replica and backfill it"
 )
 
 
