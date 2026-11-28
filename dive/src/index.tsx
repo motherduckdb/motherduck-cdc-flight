@@ -12,8 +12,9 @@ import { OpsDatabase } from './screens/agent';
 import { opsDatabase } from './agent';
 import { Overview, Sources } from './screens/overview';
 import { SourcePage } from './screens/source';
+import { Help } from './screens/help';
 import { useView, type View } from './kit';
-import { caps, CSS, MUTED, navTab, RULE } from './theme';
+import { caps, CSS, navTab } from './theme';
 
 // The cdc_ops share, declared as a share, as a literal (src/share.test.ts checks it against
 // share.ts); scripts/deploy_dive.py replaces the placeholder with the share's URL.
@@ -22,24 +23,12 @@ export const REQUIRED_DATABASES = [{ type: 'share', path: 'md:_share/cdc_ops/REP
 const TABS: { key: View; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'sources', label: 'Sources' },
-  { key: 'tables', label: 'Tables' },
-  { key: 'activity', label: 'Activity' },
   { key: 'help', label: 'Help' },
 ];
 
-/** Tabs not designed yet (open items): say so rather than invent them. */
-function NotDesigned({ name }: { name: string }) {
-  return (
-    <div style={{ border: `2px dashed ${RULE}`, borderRadius: 14, padding: '28px 24px', color: MUTED }}>
-      <p style={{ margin: 0, ...caps(12, 0.12) }}>{name}</p>
-      <p style={{ margin: '8px 0 0' }}>Not designed yet. Overview and the Source pages show every source and table.</p>
-    </div>
-  );
-}
-
 export default function CdcOperations() {
   const v = useView();
-  const tab = v.view === 'source' ? 'sources' : v.view;
+  const tab = v.view === 'source' ? 'sources' : v.view === 'tables' || v.view === 'activity' ? 'overview' : v.view;
   return (
     <div className="ops">
       <style>{CSS}</style>
@@ -55,12 +44,10 @@ export default function CdcOperations() {
           </nav>
         </header>
         <ErrorBoundary key={`${v.view}:${v.source ?? ''}`}>
-          {v.view === 'overview' ? <Overview /> : null}
+          {v.view === 'overview' || v.view === 'tables' || v.view === 'activity' ? <Overview /> : null}
           {v.view === 'sources' ? <Sources /> : null}
           {v.view === 'source' ? <SourcePage /> : null}
-          {v.view === 'tables' ? <NotDesigned name="Tables" /> : null}
-          {v.view === 'activity' ? <NotDesigned name="Activity" /> : null}
-          {v.view === 'help' ? <NotDesigned name="Help" /> : null}
+          {v.view === 'help' ? <Help /> : null}
         </ErrorBoundary>
       </div>
       <ErrorBoundary key={v.table ?? ''}>

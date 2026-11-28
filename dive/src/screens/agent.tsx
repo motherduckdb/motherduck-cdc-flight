@@ -11,25 +11,25 @@ export const OpsDatabase = createContext('cdc_ops');
 
 /** The collapsed "Agent guide" panel. Its query runs while the panel is on screen, open or
  * not, so the agent sees it with the rest of the Dive's queries. */
-export function AgentGuide({ source }: { source: string }) {
+export function AgentGuide({ source, expanded = false }: { source: string; expanded?: boolean }) {
   const { readOnly, flights } = useActions();
   const db = useContext(OpsDatabase);
   const mine = flights[source] ?? {};
   const show = readOnly === null && Object.values(mine).some(Boolean);
   const g = useRows(guideSql(guideRows(source, mine, db)), { enabled: show });
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(expanded);
   if (!show) return null;
   return (
-    <section aria-labelledby="agent-h" style={{ background: CARD, border: `2px solid ${INK}`, borderRadius: 14, overflow: 'hidden' }}>
-      <h3 id="agent-h" style={{ margin: 0 }}>
-        <button type="button" aria-expanded={open} aria-controls="agent-body" onClick={() => setOpen(!open)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '16px 22px', background: CARD, border: 'none', color: INK, textAlign: 'left' }}>
+    <section aria-labelledby={`agent-h-${source}`} style={{ background: CARD, border: `2px solid ${INK}`, borderRadius: 14, overflow: 'hidden' }}>
+      <h3 id={`agent-h-${source}`} style={{ margin: 0 }}>
+        <button type="button" aria-expanded={open} aria-controls={`agent-body-${source}`} onClick={() => setOpen(!open)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '16px 22px', background: CARD, border: 'none', color: INK, textAlign: 'left' }}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ transform: `rotate(${open ? 0 : -90}deg)` }}><path d="M4 6l4 4 4-4" fill="none" stroke={INK} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
           <span style={{ ...caps(13, 0.14), fontWeight: 400 }}>Agent guide</span>
-          <span style={{ fontSize: 13, color: MUTED }}>What the agent beside this Dive is told about acting on {source}</span>
+          <span style={{ fontSize: 13, color: MUTED }}>{expanded ? source : ''}{expanded ? ' · ' : ''}What the agent beside this Dive is told about acting on {source}</span>
         </button>
       </h3>
       {open ? (
-        <div id="agent-body" style={{ borderTop: `2px solid ${INK}`, padding: '16px 22px', display: 'flex', flexDirection: 'column' }}>
+        <div id={`agent-body-${source}`} style={{ borderTop: `2px solid ${INK}`, padding: '16px 22px', display: 'flex', flexDirection: 'column' }}>
           {g.fallback ?? g.rows.map((r) => (
             <div key={String(r.n)} style={{ display: 'grid', gridTemplateColumns: '150px minmax(0, 1fr)', gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: Number(r.n) > 1 ? `1px solid ${RULE}` : undefined }}>
               <span style={{ fontSize: 12, color: MUTED }}>{String(r.name)}</span>

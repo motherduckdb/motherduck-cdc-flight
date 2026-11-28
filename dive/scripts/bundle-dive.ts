@@ -9,6 +9,7 @@
 import * as esbuild from 'esbuild';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { PLACEHOLDER } from '../src/share.ts';
+import { AGENT_POINTER } from '../src/meta.ts';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -28,6 +29,8 @@ esbuild.buildSync({
   format: 'esm',
   external: EXTERNALS,
   logLevel: 'info',
+  // first in the bundle, for an agent reading the Dive's code (src/meta.ts)
+  banner: { js: `/*! ${AGENT_POINTER} */` },
 });
 
 const source = readFileSync(out, 'utf-8');
@@ -36,6 +39,7 @@ const hasDefault = /export\s+default\s/.test(source) || /export\s*\{[^}]*\bas\s+
 const hasRequired = /export\s+const\s+REQUIRED_DATABASES/.test(source) || /export\s*\{[^}]*\bREQUIRED_DATABASES\b[^}]*\}/.test(source);
 if (!hasDefault) throw new Error('bundled Dive is missing a default export');
 if (!hasRequired) throw new Error('bundled Dive is missing REQUIRED_DATABASES');
+if (!source.startsWith(`/*! ${AGENT_POINTER} */`)) throw new Error('bundled Dive must start with the agent pointer (src/meta.ts)');
 if (!source.includes(PLACEHOLDER)) throw new Error(`bundled Dive is missing the ${PLACEHOLDER} placeholder`);
 // scripts/deploy_dive.py --flights replaces this quoted placeholder (src/flights.ts). A
 // read-only build bundles no action code, so no placeholder: deploy_dive then refuses --flights.

@@ -40,12 +40,18 @@ BUNDLE = ROOT / "dive" / ".build" / "index.tsx"
 PLACEHOLDER = "md:_share/cdc_ops/REPLACE_WITH_SHARE_ID"  # dive/src/share.ts
 ALIAS = "ops"
 TITLE = "CDC operations"
-DESCRIPTION = (
-    "Postgres to MotherDuck replication status from the ops share: every source with its "
-    "tables, problems first; a source page (pipeline, WAL limit and slots, recovery, "
-    "retention, setup check); a drawer per table. Read-only; owner-only actions come later. "
-    "Metadata only."
-)
+META = ROOT / "dive" / "src" / "meta.ts"
+
+
+def description(path=None):
+    """The Dive's description: DESCRIPTION in dive/src/meta.ts, one double-quoted line."""
+    text = Path(path or META).read_text()
+    match = re.search(r'^export const DESCRIPTION = ("(?:[^"\\]|\\.)*");$', text, re.M)
+    if not match:
+        raise SystemExit(f"{path or META}: no one-line DESCRIPTION")
+    return json.loads(match.group(1))
+
+
 SHARE = re.compile(r"md:_share/[A-Za-z0-9_]+/[0-9a-fA-F-]{36}")
 # Every table the Dive reads, with the writers' own format-2 DDL (columns are only ever
 # added): the deploy creates any missing table or column, so every query runs on an empty
@@ -256,11 +262,11 @@ def dive_statements(con, title, content, share):
             f"SELECT count(*) FROM MD_UPDATE_DIVE_CONTENT(id = {dive}::UUID, "
             f"content = {literal(content)}, api_version = 1, required_resources = {resources})",
             f"SELECT count(*) FROM MD_UPDATE_DIVE_METADATA(id = {dive}::UUID, "
-            f"title = {literal(title)}, description = {literal(DESCRIPTION)})",
+            f"title = {literal(title)}, description = {literal(description())})",
         ]
     return [
         f"SELECT id FROM MD_CREATE_DIVE(title = {literal(title)}, content = {literal(content)}, "
-        f"description = {literal(DESCRIPTION)}, api_version = 1, required_resources = {resources})"
+        f"description = {literal(description())}, api_version = 1, required_resources = {resources})"
     ]
 
 
