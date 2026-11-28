@@ -6,7 +6,7 @@
 // Pure: the screen issues the query only for the owner, and only for a source with action
 // Flights (docs/actions-api.md: only the Flights' owner can run them).
 import type { ActionName, FlightKind } from './actions.ts';
-import { PREVIEW_MINUTES } from './actions.ts';
+import { ACTIONS, PREVIEW_MINUTES } from './actions.ts';
 import type { SourceFlights } from './flights.ts';
 import SPEC from '../../flights/actions.json';
 
@@ -61,6 +61,11 @@ export const PLACEHOLDERS = (db: string): Record<string, string> => ({
 /** The {placeholders} a template uses. */
 export const placeholdersOf = (template: string): string[] => [...template.matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1]);
 
+/** What an action's row adds to the spec. */
+const NOTES: Record<string, string> = {
+  add: 'CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support (an older one refuses them)',
+};
+
 /** One row per action of each Flight the source has, from flights/actions.json (the spec
  * the Flights are tested against): its inputs, its confirmation and what it starts. */
 export function actionRows(flights: SourceFlights): Omit<GuideRow, 'n'>[] {
@@ -76,8 +81,10 @@ export function actionRows(flights: SourceFlights): Omit<GuideRow, 'n'>[] {
         ...(a.optional.length ? [`optional ${a.optional.join(', ')}`] : []),
         CONFIRM[a.confirm](a.literal ?? ''),
         ...(a.triggers ? [`starts the ${a.triggers} Flight`] : []),
+        ...(NOTES[action] ? [NOTES[action]] : []),
       ];
-      rows.push({ kind: 'action', name: action, value: parts.join('; ') });
+      const button = action in ACTIONS ? '' : ' (no Dive button; ask the agent)';
+      rows.push({ kind: 'action', name: action, value: parts.join('; ') + button });
     }
   }
   return rows;
