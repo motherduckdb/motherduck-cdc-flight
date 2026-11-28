@@ -10,6 +10,7 @@ import uuid
 import psycopg2
 import pytest
 from psycopg2.extras import LogicalReplicationConnection
+from test_actions_spec import enveloped
 from test_backfill import drive, populated  # noqa: F401 (fixture)
 from test_epoch_flight import go as epoch_go
 from test_epoch_flight import previews, recover
@@ -51,15 +52,17 @@ def go(fixture, *, run=None, run_id=None, wait=0, **env):
     assert af.ensure_previews(fresh)
     fresh.initialize()
     environ = {f"CDC_{k.upper()}": v for k, v in env.items()}
-    return df.perform(
-        fresh,
-        ingest,
-        af.parse(environ, df.DELETE),
-        run_id=run_id or str(uuid.uuid4()),
-        actor="flight:test",
-        owner=owner_for(ingest),
-        run=run,
-        wait=wait,
+    return enveloped(
+        df.perform(
+            fresh,
+            ingest,
+            af.parse(environ, df.DELETE),
+            run_id=run_id or str(uuid.uuid4()),
+            actor="flight:test",
+            owner=owner_for(ingest),
+            run=run,
+            wait=wait,
+        )
     )
 
 

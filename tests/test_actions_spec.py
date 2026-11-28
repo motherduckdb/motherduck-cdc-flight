@@ -145,6 +145,23 @@ MAINS = {
 }
 
 
+def enveloped(out):
+    """A Flight's result, asserted to carry the envelope (and `confirm` on a `would`): the
+    other Flight test modules pass every result through this."""
+    missing = [k for k in base.ENVELOPE if k not in out]
+    assert not missing, (missing, out)
+    assert out["status"] != "would" or "confirm" in out, out
+    return out
+
+
+def test_enveloped_catches_a_partial_line():
+    with pytest.raises(AssertionError):
+        enveloped(dict(status="done", detail="x"))
+    with pytest.raises(AssertionError):
+        enveloped(base.envelope(dict(status="done")) | dict(status="would"))
+    assert enveloped(base.envelope(dict(status="would")))["confirm"] is None
+
+
 def test_the_envelope_is_the_codes():
     assert SPEC["result_envelope"] == list(base.ENVELOPE)
     for name, flight in FLIGHTS.items():

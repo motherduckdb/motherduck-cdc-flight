@@ -16,6 +16,7 @@ from dataclasses import replace
 import pytest
 from flight_stub import BACKFILL_FLIGHT, assert_stub_ok, stub_env, stub_for
 from test_action_flight import OWNER_ONLY, SHIM, FakeCon, Trigger
+from test_actions_spec import enveloped
 from test_backfill import drive
 from test_explainer import branches, drift
 from test_phase2 import Harness
@@ -53,17 +54,19 @@ def go(fixture, *, trigger=None, run=None, run_id=None, wait=0, **env):
     fresh = IngestLog(log.con, replace(ingest, tables=()))
     assert mf.ensure_previews(fresh)  # main's attach step
     environ = {f"CDC_{k.upper()}": v for k, v in env.items()}
-    return mf.perform(
-        fresh,
-        apply,
-        lambda: source.con,
-        af.parse(environ, mf.MEMBERSHIP),
-        run_id=run_id or str(uuid.uuid4()),
-        actor="flight:test",
-        owner=owner,
-        trigger=trigger or Trigger(),
-        run=run,
-        wait=wait,
+    return enveloped(
+        mf.perform(
+            fresh,
+            apply,
+            lambda: source.con,
+            af.parse(environ, mf.MEMBERSHIP),
+            run_id=run_id or str(uuid.uuid4()),
+            actor="flight:test",
+            owner=owner,
+            trigger=trigger or Trigger(),
+            run=run,
+            wait=wait,
+        )
     )
 
 

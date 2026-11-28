@@ -15,6 +15,7 @@ import duckdb
 import pytest
 from flight_stub import assert_stub_ok, stub_env, stub_for
 from test_action_flight import OWNER_ONLY, SHIM, Trigger
+from test_actions_spec import enveloped
 from test_explainer import branches, drift
 from test_phase2 import Harness
 from test_table_actions import LOCAL, OTHER_T, caught_up_items, poisoned, row
@@ -56,14 +57,16 @@ def env_for(h, epoch=1, table=OTHER_T, **extra):
 
 def go(h, run=None, actor="flight:test", **env):
     environ = {f"CDC_{k.upper()}": v for k, v in env.items()}
-    return af.perform(
-        h.apply,
-        af.parse(environ, qf.QUARANTINE),
-        run_id=str(uuid.uuid4()),
-        actor=actor,
-        owner=owner(h),
-        trigger=Trigger(),
-        run=run,
+    return enveloped(
+        af.perform(
+            h.apply,
+            af.parse(environ, qf.QUARANTINE),
+            run_id=str(uuid.uuid4()),
+            actor=actor,
+            owner=owner(h),
+            trigger=Trigger(),
+            run=run,
+        )
     )
 
 

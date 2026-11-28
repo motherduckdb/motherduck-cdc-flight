@@ -21,6 +21,7 @@ from flight_stub import (
     stub_env,
     stub_for,
 )
+from test_actions_spec import enveloped
 from test_explainer import branches, drift
 from test_phase2 import OTHER, Harness, relation_message
 from test_table_actions import LOCAL, OTHER_T, act, caught_up_items, poisoned, row
@@ -72,14 +73,16 @@ class Trigger:
 def go(h, trigger=None, run=None, run_id=None, **env):
     """One table-action run on the harness: env keys are CDC_<NAME> without the prefix."""
     environ = {f"CDC_{k.upper()}": v for k, v in env.items()}
-    return af.perform(
-        h.apply,
-        af.parse(environ),
-        run_id=run_id or str(uuid.uuid4()),
-        actor="flight:test",
-        owner=owner(h),
-        trigger=trigger or Trigger(),
-        run=run,
+    return enveloped(
+        af.perform(
+            h.apply,
+            af.parse(environ),
+            run_id=run_id or str(uuid.uuid4()),
+            actor="flight:test",
+            owner=owner(h),
+            trigger=trigger or Trigger(),
+            run=run,
+        )
     )
 
 

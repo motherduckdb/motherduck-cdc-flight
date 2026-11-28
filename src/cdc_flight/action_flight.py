@@ -728,6 +728,8 @@ def main(owner, environ=None, spec=None, *, fault=None, command="table-action"):
         except Exception as exc:
             explain.failed(run, exc)
             raise
+        # Every result line has the envelope, whichever path built it.
+        out = base.envelope(out)
         finish(con, owner, inputs, out, run, started_by=started_by)
     finally:
         con.close()

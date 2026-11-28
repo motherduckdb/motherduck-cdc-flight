@@ -11,6 +11,7 @@ import psycopg2
 import pytest
 from flight_stub import assert_stub_ok, stub_env, stub_for
 from test_action_flight import OWNER_ONLY
+from test_actions_spec import enveloped
 from test_backfill import populated  # noqa: F401 (fixture)
 from test_epoch_pg import confirmed, crash, drop_slot, wal_lsn
 from test_explainer import branches, drift
@@ -44,16 +45,18 @@ def go(fixture, *, run=None, run_id=None, started_by=None, wait=0, **env):
     assert af.ensure_previews(fresh)
     fresh.initialize()
     environ = {f"CDC_{k.upper()}": v for k, v in env.items()}
-    return ef.perform(
-        fresh,
-        ingest,
-        af.parse(environ, ef.EPOCH),
-        run_id=run_id or str(uuid.uuid4()),
-        actor="flight:test" + (f" (started by {started_by})" if started_by else ""),
-        owner=owner_for(ingest),
-        run=run,
-        started_by=started_by,
-        wait=wait,
+    return enveloped(
+        ef.perform(
+            fresh,
+            ingest,
+            af.parse(environ, ef.EPOCH),
+            run_id=run_id or str(uuid.uuid4()),
+            actor="flight:test" + (f" (started by {started_by})" if started_by else ""),
+            owner=owner_for(ingest),
+            run=run,
+            started_by=started_by,
+            wait=wait,
+        )
     )
 
 
