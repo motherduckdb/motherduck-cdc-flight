@@ -911,6 +911,13 @@ export const lastTransition = (f: Filters) => `
   QUALIFY row_number() OVER (PARTITION BY source_id ORDER BY written_at DESC) = 1
   ORDER BY source_id`;
 
+/** Every source's deployed Flights, by command (cdc_ops.flights, written by
+ * deploy_flights.py --apply): the action buttons and the agent guide take their Flight ids
+ * from here (src/flights.ts mergeFlights). Every source, whatever the filter. */
+export const actionFlights = () => `
+  SELECT source_id, command, flight_id FROM ${T('flights')}
+  ORDER BY source_id, command`;
+
 const STANDBY_COLUMNS = ['source_id', 'replay_lsn', 'replay_lag_bytes', 'replay_age_s', 'receiver_status', 'contact_age_s',
   'heartbeat_age_s', 'heartbeat_interval_s', 'heartbeat_stale', 'observed_at_s',
   'heartbeat_job', 'heartbeat_job_span_s'];
@@ -928,6 +935,7 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
       'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
   },
   opsColumns: { sql: opsColumns, columns: ['col'] },
+  actionFlights: { sql: () => actionFlights(), columns: ['source_id', 'command', 'flight_id'] },
   syncMarks: { sql: syncMarks, columns: ['source_id', 'table_name', 'marks'] },
   sourceStatus: {
     sql: sourceStatus,

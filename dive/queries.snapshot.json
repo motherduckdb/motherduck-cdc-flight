@@ -102,6 +102,15 @@
       "all": "\n  SELECT table_name || '.' || column_name AS col FROM duckdb_columns()\n  WHERE database_name = 'ops' AND schema_name = 'main'\n    AND table_name || '.' || column_name IN ('apply_status.hold_code', 'apply_status.capture_mode', 'apply_status.ignore_deletes', 'apply_status.deletes_ignored', 'apply_status.last_truncate_lsn', 'backfill_status.pin_lsn', 'backfill_runs.detail', 'ingest_status.standby', 'ingest_runs.standby')",
       "source": "\n  SELECT table_name || '.' || column_name AS col FROM duckdb_columns()\n  WHERE database_name = 'ops' AND schema_name = 'main'\n    AND table_name || '.' || column_name IN ('apply_status.hold_code', 'apply_status.capture_mode', 'apply_status.ignore_deletes', 'apply_status.deletes_ignored', 'apply_status.last_truncate_lsn', 'backfill_status.pin_lsn', 'backfill_runs.detail', 'ingest_status.standby', 'ingest_runs.standby')"
     },
+    "actionFlights": {
+      "columns": [
+        "source_id",
+        "command",
+        "flight_id"
+      ],
+      "all": "\n  SELECT source_id, command, flight_id FROM \"ops\".\"main\".\"flights\"\n  ORDER BY source_id, command",
+      "source": "\n  SELECT source_id, command, flight_id FROM \"ops\".\"main\".\"flights\"\n  ORDER BY source_id, command"
+    },
     "syncMarks": {
       "columns": [
         "source_id",

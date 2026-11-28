@@ -170,7 +170,7 @@ function snaps(e: Entry): Snap[] {
 
 // ── Page ────────────────────────────────────────────────────────────────────────────────
 
-const OPEN = { open() {}, blocked: () => null, readOnly: null };
+const OPEN = { open() {}, blocked: () => null, readOnly: null, flights: {} };
 
 // ── Changed copy: marked in yellow, so a reviewer reads only the changes ──────────────────
 /** Whole texts that are new in this round (exact match). */
