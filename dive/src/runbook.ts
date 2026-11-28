@@ -29,10 +29,10 @@ export const RUNBOOK: RunbookRow[] = [
   { status: 'Stale / Waiting', means: `${meaning('stale')} ${meaning('waiting')}`, first: 'No table action: the cause shows on the source', other: '' },
   { status: 'Not enabled', means: meaning('not_enabled'), first: 'Enable', other: '', kind: 'not_enabled' },
   { status: 'Insert-only table had a row changed or deleted', means: meaning('append_changed'), first: 'Resync', other: 'Quarantine (the inserts in that batch become a recorded gap until a resync), Start from log, Remove', kind: 'append_changed', append: true },
-  { status: 'Source table changed (catalog)', means: meaning('catalog_changed'), first: 'Resync', other: 'Remove; for an insert-only table, also Start from log', kind: 'catalog_changed' },
-  { status: 'Column type changed', means: meaning('type_changed'), first: 'Resync', other: 'Accept types (no Dive button; ask the agent), then Retry; Remove', kind: 'type_changed' },
+  { status: 'Source table changed (catalog)', means: meaning('catalog_changed'), first: 'Resync', other: 'Remove, plus Start from log for an insert-only table', kind: 'catalog_changed' },
+  { status: 'Column type changed', means: meaning('type_changed'), first: 'Resync', other: 'Accept types (no Dive button; ask the agent), then Retry, and Remove', kind: 'type_changed' },
   { status: 'Source table changed; the pipeline won’t guess', means: meaning('registry'), first: 'Remove', other: 'Resync is refused while the source table is held', kind: 'registry' },
-  { status: 'Insert-only setup not valid', means: meaning('append_invalid'), first: 'Remove (or fix the source: for REPLICA IDENTITY FULL the hold clears by itself)', other: '', kind: 'append_invalid', append: true },
+  { status: 'Insert-only setup not valid', means: meaning('append_invalid'), first: 'Remove (or fix the source; for REPLICA IDENTITY FULL the hold clears by itself)', other: '', kind: 'append_invalid', append: true },
 ];
 
 export const SOURCE_PROBLEMS: { problem: string; step: string }[] = [
