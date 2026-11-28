@@ -9,6 +9,7 @@ import * as Q from '../queries';
 import { caps, card, CARD, INK, MONO, MUTED, PAGE, pill, RULE, SOURCE_STATUS, STATUS, walColor, type SourceStatus } from '../theme';
 import { LastSync, rowActionLabel, StatusAsOf } from './overview';
 import { ActionButton, type ActionSpec } from '../action';
+import { AgentCue, AgentGuide } from './agent';
 import { finishRecovery, fixOptions } from '../fixes';
 
 const day = (d: unknown) => { const s = S(d); return /^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : s; };
@@ -108,6 +109,8 @@ export function SourcePage() {
         <RetentionCard s={s} p={p} />
         <SetupCard s={s} />
       </div>
+
+      <AgentGuide source={s.source_id} />
 
       <DangerZone s={s} open={danger} toggle={() => setDangerOpen(!danger)} tables={enabled} readOnly={reason !== null} />
 
@@ -363,6 +366,7 @@ function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: n
             spec={resyncNextSpec(s.source_id)}
           />
           <span style={{ fontSize: 12, color: MUTED }}>Starts one rebuild per run; {rec.queued.length + rec.failed.length} left.</span>
+          <AgentCue spec={resyncNextSpec(s.source_id)} />
         </div>
       ) : null}
       {rec.insertOnly.length ? <p style={{ margin: 0, fontSize: 13 }}>Insert-only tables aren’t in the queue: resync each one, or start it from the log, from its drawer.</p> : null}
@@ -466,6 +470,7 @@ function DangerZone({ s, open, toggle, tables, readOnly }: { s: SourceRow; open:
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 18 }}>
             {cards.map((d) => <DangerCard key={d.name} d={d} readOnly={readOnly} owner={owner} />)}
           </div>
+          <AgentCue spec={cards.find((d) => d.recommended)?.spec} />
           <p style={{ margin: 0, fontSize: 13, color: MUTED }}>Every action starts with a preview. Nothing changes until you confirm, and the run re-checks Postgres and the change log before it acts.</p>
         </div>
       ) : null}

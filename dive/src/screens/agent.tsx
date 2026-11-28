@@ -1,0 +1,48 @@
+// The agent guide panel and the cues (src/agent.ts): owner only, and only for a source
+// with action Flights. Anyone else, or a read-only build, sees and issues nothing.
+import { useState } from 'react';
+import { askAgent, guideRows, guideSql } from '../agent';
+import { useActions } from '../action';
+import { FLIGHTS } from '../flights';
+import { useRows } from '../kit';
+import { caps, CARD, INK, MONO, MUTED, RULE } from '../theme';
+
+const hasFlights = (source: string) => Object.values(FLIGHTS[source] ?? {}).some(Boolean);
+
+/** The collapsed "Agent guide" panel. Its query runs while the panel is on screen, open or
+ * not, so the agent sees it with the rest of the Dive's queries. */
+export function AgentGuide({ source }: { source: string }) {
+  const { readOnly } = useActions();
+  const show = readOnly === null && hasFlights(source);
+  const g = useRows(guideSql(guideRows(source, FLIGHTS[source] ?? {})), { enabled: show });
+  const [open, setOpen] = useState(false);
+  if (!show) return null;
+  return (
+    <section aria-labelledby="agent-h" style={{ background: CARD, border: `2px solid ${INK}`, borderRadius: 14, overflow: 'hidden' }}>
+      <h3 id="agent-h" style={{ margin: 0 }}>
+        <button type="button" aria-expanded={open} aria-controls="agent-body" onClick={() => setOpen(!open)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '16px 22px', background: CARD, border: 'none', color: INK, textAlign: 'left' }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ transform: `rotate(${open ? 0 : -90}deg)` }}><path d="M4 6l4 4 4-4" fill="none" stroke={INK} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
+          <span style={{ ...caps(13, 0.14), fontWeight: 400 }}>Agent guide</span>
+          <span style={{ fontSize: 13, color: MUTED }}>What the agent beside this Dive is told about acting on {source}</span>
+        </button>
+      </h3>
+      {open ? (
+        <div id="agent-body" style={{ borderTop: `2px solid ${INK}`, padding: '16px 22px', display: 'flex', flexDirection: 'column' }}>
+          {g.fallback ?? g.rows.map((r) => (
+            <div key={String(r.n)} style={{ display: 'grid', gridTemplateColumns: '150px minmax(0, 1fr)', gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: Number(r.n) > 1 ? `1px solid ${RULE}` : undefined }}>
+              <span style={{ fontSize: 12, color: MUTED }}>{String(r.name)}</span>
+              <span style={{ fontSize: 13, fontFamily: r.kind === 'rule' ? undefined : MONO, overflowWrap: 'anywhere' }}>{String(r.value)}</span>
+            </div>
+          ))}
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
+/** One muted line under an action: the same request, asked of the agent. */
+export function AgentCue({ spec }: { spec: { source: string; verb: string; target: string } | null | undefined }) {
+  const { readOnly } = useActions();
+  if (readOnly !== null || !spec || !hasFlights(spec.source)) return null;
+  return <span style={{ fontSize: 12, color: MUTED }}>{askAgent(spec)}</span>;
+}

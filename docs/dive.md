@@ -313,6 +313,33 @@ the viewer.
   RUN grants, so only their owner can start them. The deploy refuses a wired Flight with a RUN
   grant to anyone else.
 
+## Agent guide
+
+MotherDuck's in-app agent can work beside a Dive. It acts as the chatting user, so for the
+owner it can run the action Flights too. The Dive tells it how, in a place the agent reads: its
+queries and their data.
+
+- **The guide is a query** (`dive/src/agent.ts`): constant SQL that reads no table. Its rows are
+  seven rules, the source's action Flight ids, the source id and where results are written.
+  - **The rules:** act only through the action Flights, never by writing `cdc_ops` or the replica
+    databases and never by changing a Flight. Every action is a dry run, then a real run with
+    the same inputs within 15 minutes. Show the user the dry run's `detail`, `next_steps` and
+    confirmation text. Start the real run, or send a confirmation, only after the user
+    approves it in the chat. Read `status`, not the exit code.
+  - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to.
+- **The Source page shows it** as a collapsed **Agent guide** panel, with the same rows, so
+  people see exactly what the agent is told. The query runs while the page is open, whether
+  the panel is open or not.
+- **Cues:** under the table drawer's options, the Recovery panel's button and the Danger zone's
+  recommended card, one line suggests the same request to the agent, for example *You can also
+  ask the agent beside this Dive: "Preview resync on public.orders."* It always asks for a
+  preview, so the agent starts with the dry run.
+- **Owner only.** The guide and the cues follow the buttons: only the owner sees them, and
+  only for a source with action Flights. Anyone else, or a read-only build, gets neither, and
+  the query isn't run.
+- **It isn't a guard.** The Flights still check the preview, the expected state and every
+  confirmation, whoever runs them.
+
 ## Deploy
 
 Run this as the owner of `cdc_ops` and its Flights, only with approval:

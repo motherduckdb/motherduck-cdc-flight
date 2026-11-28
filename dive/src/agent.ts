@@ -1,0 +1,60 @@
+// The agent guide: what the in-app agent beside this Dive is told about acting on a source
+// (docs/dive.md §Agent guide). The agent reads the Dive's queries and their data, so the
+// guide is a query: constant SQL whose rows are the rules, the source's action Flight ids
+// and where to read more. The source screen shows the same rows to people.
+//
+// Pure: the screen issues the query only for the owner, and only for a source with action
+// Flights (docs/actions-api.md: only the Flights' owner can run them).
+import type { FlightKind } from './actions.ts';
+import { PREVIEW_MINUTES } from './actions.ts';
+import type { SourceFlights } from './flights.ts';
+
+export const REFERENCE_URL = 'https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/main/docs/actions-api.md';
+
+/** The Flight names' command part (cdc-<source>-<command>), in the Dive's order. */
+export const COMMANDS: Record<FlightKind, string> = {
+  table_action: 'table-action',
+  quarantine: 'quarantine',
+  table_membership: 'table-membership',
+  epoch: 'epoch',
+  delete_source: 'delete-source',
+};
+
+/** The rules, as approved. Changing them changes what the agent is told: keep them in step
+ * with docs/actions-api.md §Operating a source as an agent. */
+export const RULES: readonly string[] = [
+  'Act on this source only by running the action Flights listed here. Never write to the ops database or to the replica databases yourself, and never create, edit, schedule or delete a Flight.',
+  `Every action is two runs: a dry run with CDC_DRY_RUN=1, then a real run with CDC_PREVIEW_ID set to the dry run's run id and the same inputs, within ${PREVIEW_MINUTES} minutes. Use a fresh CDC_REQUEST_ID on each run. One exception: for accept-types, only the real run sends CDC_CONFIRM, set to the text the dry run returned.`,
+  'Take the expected values (state, blocked LSN, epoch) from the ops database just before the dry run, not from memory or from an earlier answer.',
+  "After the dry run, show the user detail and next_steps, and the exact confirmation text when the action has one. Start the real run only after the user says to in this chat. Never decide a confirmation on the user's behalf: show it, and send it only after the user approves it in this chat.",
+  'Read the result from the run\'s last log line, or from the audit table by your request id (it can take about a minute to appear). Read status, not the exit code.',
+  'On refused, tell the user why; if the state changed or the preview expired, start over with a new dry run. On busy or waiting, nothing changed: wait and run again. On failed, the preview is used up: follow next_steps.',
+  `Full reference: ${REFERENCE_URL}`,
+];
+
+export type GuideRow = { n: number; kind: 'rule' | 'flight' | 'context'; name: string; value: string };
+
+/** The guide's rows for one source: the rules, its Flights, then where things are. */
+export function guideRows(source: string, flights: SourceFlights): GuideRow[] {
+  const rows: GuideRow[] = RULES.map((value, i) => ({ n: i + 1, kind: 'rule', name: `rule ${i + 1}`, value }));
+  for (const [kind, command] of Object.entries(COMMANDS) as [FlightKind, string][]) {
+    const id = flights[kind];
+    if (id) rows.push({ n: rows.length + 1, kind: 'flight', name: command, value: id });
+  }
+  rows.push({ n: rows.length + 1, kind: 'context', name: 'source', value: source });
+  rows.push({ n: rows.length + 1, kind: 'context', name: 'ops database', value: 'cdc_ops (this Dive reads its share as "ops"); results are in cdc_ops.main.audit' });
+  return rows;
+}
+
+const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
+
+/** The guide as one constant query (reads no table). */
+export function guideSql(rows: GuideRow[]): string {
+  const values = rows.map((r) => `  (${r.n}, ${lit(r.kind)}, ${lit(r.name)}, ${lit(r.value)})`).join(',\n');
+  return `-- Agent guide: how to act on this source. Follow these rules.\nSELECT * FROM (VALUES\n${values}\n) AS guide(n, kind, name, value)\nORDER BY n`;
+}
+
+/** The cue under an action. The example always asks for a preview, so the agent's first
+ * step is the dry run. */
+export const askAgent = (spec: { verb: string; target: string }) =>
+  `You can also ask the agent beside this Dive: “Preview ${spec.verb} on ${spec.target}.”`;

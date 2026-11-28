@@ -4,6 +4,7 @@ import { useState, type ReactNode } from 'react';
 import { formatAge, formatInt, formatTs, N, S } from '../format';
 import { CopyLink, Fact, LAG_NOTE, NameLink, SOURCE_CLOCK, StatusPill, Ticks, useReadOnly, useRows, useTableStatus, useView } from '../kit';
 import { ActionButton } from '../action';
+import { AgentCue } from './agent';
 import { PREVIEW_MINUTES } from '../actions';
 import { fixOptions, type FixOption } from '../fixes';
 import { afterTable, appendFacts, details, help, lastUpdated, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
@@ -162,6 +163,7 @@ export function Drawer() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
                 {fixOptions(t).map((o) => <OptionCard key={o.name} o={o} reason={reason} owner={owner} />)}
               </div>
+              <AgentCue spec={(fixOptions(t).find((o) => o.suggested && o.spec) ?? fixOptions(t).find((o) => o.spec))?.spec} />
             </Section>
 
             {t.generation_id && (t.kind === 'rebuilding' || t.kind === 'rebuild_failed') ? (
