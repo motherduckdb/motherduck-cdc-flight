@@ -6,12 +6,26 @@ requires-python = ">=3.11"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
 authors = [{ name = "Carlin Eng" }]
+# README.md, with its relative links made absolute for PyPI (tool.hatch.metadata.hooks below).
+dynamic = ["readme"]
+keywords = ["postgresql", "cdc", "logical-replication", "motherduck", "duckdb"]
+# No License :: classifier: `license` is an SPDX expression (PEP 639), which replaces it.
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "Intended Audience :: System Administrators",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Database",
+]
 dependencies = ["duckdb==1.5.6", "psycopg2-binary==2.9.11", "psycopg[binary]==3.3.7", "pyarrow==23.0.1"]
 
 [project.urls]
 Homepage = "https://github.com/motherduckdb/motherduck-pg-cdc-flight"
 Repository = "https://github.com/motherduckdb/motherduck-pg-cdc-flight"
-Issues = "https://github.com/motherduckdb/motherduck-pg-cdc-flight/issues"
+Documentation = "https://github.com/motherduckdb/motherduck-pg-cdc-flight/tree/main/docs"
 
 [project.scripts]
 cdc-flight = "cdc_flight.cli:main"
@@ -28,11 +42,28 @@ dev = [
 ]
 
 [build-system]
-requires = ["hatchling==1.33.0"]
+requires = ["hatchling==1.33.0", "hatch-fancy-pypi-readme==25.1.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cdc_flight"]
+
+# The sdist holds what a source build needs, and the license files: no tests (they need
+# PostgreSQL and MotherDuck fixtures), Dive, docs or scripts. tests/test_dist.py checks both
+# artifacts' file lists.
+[tool.hatch.build.targets.sdist]
+only-include = ["src/cdc_flight", "README.md", "LICENSE", "NOTICE"]
+
+[tool.hatch.metadata.hooks.fancy-pypi-readme]
+content-type = "text/markdown"
+
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.fragments]]
+path = "README.md"
+
+# PyPI doesn't resolve relative links: point them at the repository.
+[[tool.hatch.metadata.hooks.fancy-pypi-readme.substitutions]]
+pattern = '\]\((?!https?://|#)([^)]+)\)'
+replacement = '](https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/main/\1)'
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
