@@ -11,7 +11,7 @@ import re
 from cdc_flight import lifecycle_commands as lc
 from cdc_flight.config import quoted
 from cdc_flight.format2 import uint
-from cdc_flight.ingest_common import SourceMismatch
+from cdc_flight.ingest_common import SourceMismatch, store_mismatch
 from cdc_flight.retention_common import (
     CompactionBusy,
     DropResult,
@@ -41,7 +41,10 @@ class Retention2(RetentionBase):
 
     def initialize(self):
         if "protocol_v2" not in self.catalog():
-            raise SourceMismatch("retention requires a format-2 store; recreate and re-backfill")
+            raise store_mismatch(
+                self.con, *self.names,
+                "retention requires a format-2 store; recreate and re-backfill",
+            )  # fmt: skip
         row = self.execute(
             "SELECT format_version,min_reader FROM {s}protocol_v2 WHERE id=1"
         ).fetchone()

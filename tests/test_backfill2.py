@@ -136,6 +136,12 @@ def test_backfill_for_dispatches_on_the_stored_format(stores):
     assert type(got) is Backfill2 and got.format_version == 2
     other = replace(env.bconfig, source_id="absent_v1", mirror_database="absent_v1_m")
     calls = []
+    with pytest.raises(SourceMismatch, match="isn't set up yet: run the preflight Flight"):
+        backfill_for(env.store.con, other, retention_v2=lambda: calls.append(1))
+    env.store.con.execute(
+        f"CREATE SCHEMA {other.database}.absent_v1; "
+        f"CREATE TABLE {other.database}.absent_v1.source (id INTEGER)"
+    )  # a legacy layout
     with pytest.raises(SourceMismatch, match="unsupported source protocol"):
         backfill_for(env.store.con, other, retention_v2=lambda: calls.append(1))
     assert calls == []

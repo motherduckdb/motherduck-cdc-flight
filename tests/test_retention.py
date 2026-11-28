@@ -435,3 +435,15 @@ def test_initialize_retries_once_after_a_concurrent_initializer():
     assert len(reads) == 3
     assert retention.statements(retention.catalog()) == []
     assert con.execute('SELECT count(*) FROM "memory"."rt".retention').fetchone() == (1,)
+
+
+def test_initialize_on_an_unset_store_says_run_preflight_not_recreate():
+    """Compact's schedule starts at deploy: before preflight the store is empty, which is
+    a source not set up yet, not a legacy store to recreate."""
+    con = duckdb.connect()
+    with pytest.raises(SourceMismatch, match="isn't set up yet: run the preflight Flight"):
+        Retention(con, "memory", "rt").initialize()
+    con.execute('CREATE SCHEMA "memory"."rt"')
+    con.execute('CREATE TABLE "memory"."rt".source (id INTEGER)')  # a legacy layout
+    with pytest.raises(SourceMismatch, match="recreate and re-backfill"):
+        Retention(con, "memory", "rt").initialize()
