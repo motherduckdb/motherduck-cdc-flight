@@ -14,19 +14,25 @@ export const guideOwnerOnly = (owner: string) =>
 
 export const NO_FLIGHTS = 'No source has action Flights yet, so there is no guide to show.';
 
-const meaning = (kind: string) => help({ kind } as TableRow);
+const meaning = (kind: string, capture_mode: string | null = null) => help({ kind, capture_mode } as TableRow);
 
-export type RunbookRow = { status: string; means: string; first: string; other: string };
+/** `kind` (and `append`): the drawer state whose suggested option (or only option) `first`
+ * names; runbook.test.ts pins it to fixes.ts. */
+export type RunbookRow = { status: string; means: string; first: string; other: string; kind?: string; append?: boolean };
 
 export const RUNBOOK: RunbookRow[] = [
-  { status: 'Needs action (a failed batch)', means: meaning('blocked'), first: 'Retry', other: 'Quarantine (rows in that batch may be wrong or missing until a resync), Resync, Remove' },
-  { status: 'Paused', means: meaning('paused'), first: 'Resume', other: 'Remove' },
-  { status: 'Needs resync', means: meaning('needs_resync'), first: 'Resync', other: 'Remove' },
+  { status: 'Needs action (a failed batch)', means: meaning('blocked'), first: 'Retry', other: 'Quarantine (rows in that batch may be wrong or missing until a resync), Resync, Remove', kind: 'blocked' },
+  { status: 'Paused', means: meaning('paused'), first: 'Resume', other: 'Remove', kind: 'paused' },
+  { status: 'Needs resync', means: meaning('needs_resync'), first: 'Resync', other: 'Remove', kind: 'needs_resync' },
   { status: 'Rebuilding / rebuild failed', means: `${meaning('rebuilding')} ${meaning('rebuild_failed')}`, first: 'Wait; if the rebuild failed, Resync', other: 'Resync starts again: chunks done so far are discarded' },
   { status: 'Queued', means: meaning('queued'), first: 'Resync next queued table (Source page)', other: '' },
   { status: 'Stale / Waiting', means: `${meaning('stale')} ${meaning('waiting')}`, first: 'No table action: the cause shows on the source', other: '' },
-  { status: 'Not enabled', means: meaning('not_enabled'), first: 'Enable', other: '' },
-  { status: 'Held by a source change (catalog, type, insert-only)', means: meaning('catalog_changed'), first: 'Resync', other: 'Start from log or Accept types, where offered' },
+  { status: 'Not enabled', means: meaning('not_enabled'), first: 'Enable', other: '', kind: 'not_enabled' },
+  { status: 'Insert-only table had a row changed or deleted', means: meaning('append_changed'), first: 'Resync', other: 'Quarantine (the inserts in that batch become a recorded gap until a resync), Start from log, Remove', kind: 'append_changed', append: true },
+  { status: 'Source table changed (catalog)', means: meaning('catalog_changed'), first: 'Resync', other: 'Remove; for an insert-only table, also Start from log', kind: 'catalog_changed' },
+  { status: 'Column type changed', means: meaning('type_changed'), first: 'Resync', other: 'Accept types (no Dive button; ask the agent), then Retry; Remove', kind: 'type_changed' },
+  { status: 'Source table changed; the pipeline won’t guess', means: meaning('registry'), first: 'Remove', other: 'Resync is refused while the source table is held', kind: 'registry' },
+  { status: 'Insert-only setup not valid', means: meaning('append_invalid'), first: 'Remove (or fix the source: for REPLICA IDENTITY FULL the hold clears by itself)', other: '', kind: 'append_invalid', append: true },
 ];
 
 export const SOURCE_PROBLEMS: { problem: string; step: string }[] = [
