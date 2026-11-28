@@ -37,7 +37,11 @@ def main():
         raise SystemExit(f"{variable} is not set")
     pg_ca.bake(ca)
     config = IngestConfig("tlscheck", "unused", "unused", ("public.unused",), dsn=dsn)
-    host = parse_dsn(dsn).get("host", "")
+    try:
+        host = parse_dsn(dsn).get("host", "")
+    except psycopg2.ProgrammingError:
+        # Its message quotes part of the string, which can be the password.
+        raise SystemExit(f"{variable} is not a valid DSN (its value is never shown)") from None
     if not host or host.replace(".", "").isdigit():
         raise SystemExit("the DSN's host must be a host name (the check replaces it with its IP)")
     ok = True
@@ -72,5 +76,16 @@ def main():
     raise SystemExit(0 if ok else 1)
 
 
+def guarded(run=main):
+    """main(), with any unexpected error reduced to its type: a driver or resolver message
+    can quote the DSN."""
+    try:
+        run()
+    except SystemExit:
+        raise
+    except Exception as exc:
+        raise SystemExit(f"FAIL: {type(exc).__name__} (its message isn't shown)") from None
+
+
 if __name__ == "__main__":
-    main()
+    guarded()
