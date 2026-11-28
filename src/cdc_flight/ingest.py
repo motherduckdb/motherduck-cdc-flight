@@ -237,6 +237,25 @@ def record_catalog_keys(log, regular, info, boundary, role=PRIMARY):
 GAP_FOR_XACT_AGE = 1024**3  # read the oldest open transaction's age past this restart gap
 
 
+def standby_safe_wal_size(raw, restart, now, segment, slot_keep_mb, keep_mb):
+    """A standby slot's safe_wal_size, rebased on the replay position `now`.
+
+    PostgreSQL computes safe_wal_size as the LSN at which the slot's WAL would be removed
+    minus the server's WAL write position. Recovery never advances that position (it
+    reads 0), so a standby reports the absolute LSN instead: tens of GiB more than
+    max_slot_wal_keep_size. A standby removes WAL at restartpoints, behind replay, so the
+    same limit is rebased on replay, as retained_bytes is. PostgreSQL's own formula:
+    (restart's segment + max(max_slot_wal_keep_size, wal_keep_size) in segments + 1)
+    segments. `raw` NULL (no cap, or no reservation) stays NULL; so does anything unknown."""
+    if raw is None or None in (restart, now, segment, slot_keep_mb) or slot_keep_mb < 0:
+        return raw
+    segment_mb = segment // (1024 * 1024)
+    if segment_mb <= 0:
+        return raw
+    keep = max(slot_keep_mb // segment_mb, max(keep_mb or 0, 0) // segment_mb)
+    return (restart // segment + keep + 1) * segment - now
+
+
 def observed_slots(regular, base, current, epoch, extra=(), role=PRIMARY):
     """The current slot and any pending `<base>_e<n>` slot (an interrupted recovery),
     for the operations Dive: one query, matched exactly in Python. Best effort.
@@ -252,8 +271,13 @@ def observed_slots(regular, base, current, epoch, extra=(), role=PRIMARY):
             "SELECT slot_name,active,wal_status,safe_wal_size,"
             "confirmed_flush_lsn-'0/0'::pg_lsn,restart_lsn-'0/0'::pg_lsn,"
             f"{slots_now(role)},"
-            "to_jsonb(s)->>'conflicting',to_jsonb(s)->>'invalidation_reason' "
-            "FROM pg_replication_slots s",
+            "to_jsonb(s)->>'conflicting',to_jsonb(s)->>'invalidation_reason',"
+            # safe_wal_size's inputs (standby_safe_wal_size): bytes, MB, MB.
+            + ",".join(
+                f"(SELECT setting::bigint FROM pg_settings WHERE name='{name}')"
+                for name in ("wal_segment_size", "max_slot_wal_keep_size", "wal_keep_size")
+            )
+            + " FROM pg_replication_slots s",
         )
     else:
         rows = query(
@@ -280,6 +304,9 @@ def observed_slots(regular, base, current, epoch, extra=(), role=PRIMARY):
             slot_epoch = epoch - 1 if epoch else None
         number = lambda v: None if v is None else int(v)  # noqa: E731
         confirmed, restart, now = number(confirmed), number(restart), number(now)
+        safe = number(safe)
+        if role == STANDBY and len(row) > 9:
+            safe = standby_safe_wal_size(safe, restart, now, *row[9:12])
         slots.append(
             dict(
                 name=name,
@@ -287,7 +314,7 @@ def observed_slots(regular, base, current, epoch, extra=(), role=PRIMARY):
                 is_current=name == current,
                 active=active,
                 wal_status=status,
-                safe_wal_size=number(safe),
+                safe_wal_size=safe,
                 retained_bytes=None if now is None or restart is None else now - restart,
                 lag_bytes=None if now is None or confirmed is None else now - confirmed,
                 restart_gap_bytes=None

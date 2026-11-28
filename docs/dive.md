@@ -121,6 +121,9 @@ what moves a table between them, are in [tables.md](tables.md#table-states).
   slot: `safe_wal_size` is what Postgres can still retain before it invalidates the slot. NULL
   `safe_wal_size` is no cap ("disk is the limit"); `wal_status` `lost` or `missing` reads Lost,
   `unreserved` an alarm. It is read once per ingest run; the card shows its age.
+  On a read replica (standby) source, `safe_wal_size` and `retained_bytes` are measured from
+  the replay position: PostgreSQL's own `safe_wal_size` there is the absolute LSN of the
+  limit, because a standby's WAL write position reads 0 ([read-replica.md](read-replica.md#diagnostics)).
 - **Sync marks:** per table, 28 marks of 6 h: ok (only ok apply results), some failed, all
   failed, or nothing synced. A failed apply run reached no table, so it counts for every table
   of its source.

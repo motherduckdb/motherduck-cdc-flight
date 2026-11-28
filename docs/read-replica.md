@@ -90,6 +90,13 @@ run in `ingest_runs.standby`), a JSON object (`"v": 1`, then):
 | `heartbeat_interval_s` | the declared job interval | |
 | `observed_ts` | when the run read these | read replica |
 
+The slot's own entry in `slots` is measured from `replay_lsn` too: `retained_bytes` and
+`safe_wal_size`. PostgreSQL computes `safe_wal_size` against the server's WAL write position,
+which reads 0 on a read replica (standby), so `pg_replication_slots` there shows the absolute
+LSN of the limit (about the LSN plus `max_slot_wal_keep_size`); ingest subtracts the replay
+position, which is where a read replica removes WAL from. Builds before this fix recorded
+PostgreSQL's value.
+
 `standby_as_of` is when the record was read: a run that fails before reading it keeps the previous
 record, so show its age with it. **All of it is advisory.** No run reads these values to decide anything. A heartbeat older than 3 ×
 its interval is shown as "stale or upstream unreachable", never as "down": without primary
