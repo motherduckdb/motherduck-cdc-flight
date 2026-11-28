@@ -5,7 +5,7 @@
     "start": "SELECT run_id, run_number FROM MD_RUN_FLIGHT(flight_id := ?::UUID, config := map(?::VARCHAR[], ?::VARCHAR[]))",
     "poll": "SELECT status, exit_code FROM MD_GET_FLIGHT_RUN(flight_id := ?::UUID, run_number := ?)",
     "terminal": ["SUCCEEDED", "FAILED", "CANCELLED"],
-    "log": "SELECT * FROM MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?, \"limit\" := 2000, \"order\" := 'asc')",
+    "log": "SELECT * FROM MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?, \"limit\" := 1, \"order\" := 'desc')",
     "audit": "SELECT * FROM cdc_ops.main.audit WHERE request_id = ?",
     "values": "every config value is a string; \"\" means unset"
   },

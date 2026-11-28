@@ -1,7 +1,9 @@
 """flights/actions.json (the action Flights' machine-readable API) against the code.
 
-Every input, action, confirmation rule and literal, decision field and status in the spec
-is checked here against the Flights' own parsers and constants, so the spec can't drift.
+Every input, action, confirmation rule and literal and decision field in the spec is checked
+here against the Flights' own parsers and constants, so the spec can't drift. Statuses and
+result fields are only checked to be known statuses here; each Flight's result shape is
+checked with the result envelope.
 No store and no connection: each check runs a Flight's parser or a pure function.
 """
 

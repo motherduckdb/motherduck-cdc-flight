@@ -31,7 +31,8 @@ skip-to-lsn, delete-source and a forced remove, lose data or stop capture for go
 follows these steps every time:
 
 1. **Read the current state** from `cdc_ops` ([below](#where-the-expected-inputs-come-from)).
-   The expected values you send come from it.
+   The expected values you send come from it. (`cdc_ops` is the default operations database;
+   if the owner configured another one, use that name wherever this page says `cdc_ops`.)
 2. **Dry run first**, with `CDC_DRY_RUN=1` and a fresh `CDC_REQUEST_ID`. A dry run changes
    nothing but its own preview row.
 3. **Show the user the preview** before anything else: `detail`, `next_steps`, the relevant
@@ -95,14 +96,16 @@ Then read the result. There are two places:
    - The Flight runs `CREATE SNAPSHOT OF cdc_ops` after writing it. A reader on a share runs
      `REFRESH DATABASE` to see it. The snapshot is best effort: if the row doesn't show,
      use the log.
-2. **The run's log:** the last line of `MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?)`
-   is the same JSON result. Lines starting `@flight-run` are progress, not results.
+2. **The run's log:** the last line of the run's log is the same JSON result:
+   `MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?, "limit" := 1, "order" := 'desc')`.
+   If that line isn't JSON, the run crashed. Lines starting `@flight-run` are progress, not results.
 
-**No audit row is written** in three cases, so the log is the only record:
+**No audit row is written** in four cases, so the log is the only record:
 - an input was refused before the Flight connected (exit 2; the line has only `status` and
   `detail`);
 - the run crashed (exit 1, a traceback, no result line);
-- `cdc_ops` doesn't exist yet.
+- `cdc_ops` doesn't exist yet;
+- writing the audit row itself failed. It's best effort: the run's status is unaffected.
 
 ## Inputs every action Flight takes
 
@@ -220,7 +223,8 @@ Each confirmation is compared exactly. There are three kinds:
 3. **When a preview is spent:**
    - Actions that change one database (`pause`, `resume`, `retry`, `quarantine`, `accept-types`,
      `start-from-log`, `add`, `remove`) spend it in the change's own transaction. A `busy` or a
-     failure leaves it unspent.
+     refusal leaves it unspent. (An `add` whose backfill start then fails is `failed`: the
+     registration is committed and the preview is spent.)
    - Actions that start another Flight (`resync`, `start-snapshot`, `resync-all`,
      `compact-now`) spend it, then start the Flight. If the start fails, it's spent.
    - `recover-slot`, `skip-to-lsn` and `delete-source` spend it before changing PostgreSQL. If
@@ -271,7 +275,7 @@ applicable, `table`. Examples: a source that isn't initialized, or one being del
 | `already` | 0 | Nothing to do. |
 | `waiting` | 0 | `epoch`, `delete-source`: nothing (more) changed yet. Run again. |
 | `refused` | 2 | Invalid, stale or not allowed. `detail` says why. |
-| `busy` | 3 | Another run holds the table or source. Run again later. |
+| `busy` | 3 | Another run holds the table or source, or (membership) an open unit must drain first (`result: drain_required`). Run again later. |
 | `failed` | 1 | The change was made, but starting the next Flight failed. The preview is spent; follow `next_steps`. |
 | (none) | 1 | The run crashed: there's no result line and no audit row. See the log. A membership Flight without its PostgreSQL secret fails this way. |
 
