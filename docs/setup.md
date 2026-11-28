@@ -131,8 +131,8 @@ for step 4's links.
 
 **Read replica:** item 1 applies to both instances, item 2 to the read replica (it holds
 the slot), and the network rule admits the read replica's endpoint. Add `hot_standby_feedback = on` and, for the
-recommended pg_cron heartbeat, `pg_cron` in `shared_preload_libraries` (on RDS also
-`cron.database_name = <database>`), all in the **same** change, so one reboot covers them.
+recommended pg_cron heartbeat, `pg_cron` in `shared_preload_libraries` and
+`cron.database_name = <database>`, all in the **same** change, so one reboot covers them.
 On RDS the primary and the read replica both need the custom parameter group and a
 reboot. See [read-replica.md](read-replica.md#setup-step-by-step), step 2.
 
@@ -308,7 +308,8 @@ Wait for the human's list: keyed tables, append tables (each with or without
 
 The agent appends part 2 to the same file. It runs as the **owner of the captured
 tables** (on RDS the master user owns them only if it created them; otherwise
-`SET ROLE <owner>;` first, as a member of that role). Only a table's owner can change its
+`SET ROLE <owner>;` first, as a member of that role; on PostgreSQL 16+ check
+`pg_has_role('<owner>', 'SET')`, see [read-replica.md](read-replica.md#the-dba-script-on-the-primary)). Only a table's owner can change its
 replica identity or put it in a publication: `<role>` can't, which is why this is the
 DBA's step. That role also needs `CREATE` on the database (for the publication) and on
 schema `public` (for the heartbeat: PostgreSQL 15 and later no longer grant it to
@@ -525,8 +526,9 @@ A table is applied once its backfill publishes; apply needs no separate step.
    `uv run python scripts/deploy_dive.py --share md:_share/cdc_ops/<id> --expect-user <owner> --flights flights.json`
    (a dry run, connecting to nothing). Then the same with `--apply`.
 4. If the human approved sharing with the org, make the Dive viewable by the org: in the
-   MotherDuck UI (the Dive's share settings), or with the MCP tool `grant_access`
-   (`resource_type` `dive`, the Dive's id, grantee `organization`, permission `read`). The
+   MotherDuck UI (the Dive's share settings). The MCP tool `grant_access` also does it where
+   it accepts Dives (`resource_type` `dive`, the Dive's id, grantee `organization`,
+   permission `read`). The
    share is already org-visible from step 1.
 
 ## 11. Final checks

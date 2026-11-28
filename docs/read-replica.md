@@ -15,7 +15,7 @@ Follow [setup.md](setup.md) in order. These steps change:
 
 | Step | What changes for a read replica |
 |---|---|
-| 2. Server | On **both** instances: `rds.logical_replication = 1` (elsewhere `wal_level = logical`). On the **read replica**, which holds the slot: `max_slot_wal_keep_size`, free slots and senders, and `hot_standby_feedback = on`. On the **primary**, for the pg_cron heartbeat: `pg_cron` in `shared_preload_libraries` (on RDS also `cron.database_name = <database>`). Make every static change in **one** parameter change, so each instance reboots once. On RDS one custom parameter group serves both instances ([below](#amazon-rds-for-postgresql)). The network rule admits the read replica's endpoint. |
+| 2. Server | On **both** instances: `rds.logical_replication = 1` (elsewhere `wal_level = logical`). On the **read replica**, which holds the slot: `max_slot_wal_keep_size`, free slots and senders, and `hot_standby_feedback = on`. On the **primary**, for the pg_cron heartbeat: `pg_cron` in `shared_preload_libraries` and `cron.database_name = <database>`. Make every static change in **one** parameter change, so each instance reboots once. On RDS one custom parameter group serves both instances ([below](#amazon-rds-for-postgresql)). The network rule admits the read replica's endpoint. |
 | 3. Role | Part 1 runs on the **primary**. The DSN names the read replica's own endpoint. |
 | 5. Checks | `pg_is_in_recovery()` must be **true** (setup.md's "not a replica" is for a primary), PostgreSQL 16+, `hot_standby_feedback = on`. The CDC role can't read `shared_preload_libraries` or `cron.database_name`: check them through the provider or the DBA. |
 | 6. Part 2 | On the **primary**: [the complete script below](#the-dba-script-on-the-primary). The heartbeat grant is `SELECT` only, and part 2 also schedules the heartbeat job. |
@@ -50,8 +50,12 @@ database, as the master user (`rds_superuser` on RDS) or another admin; see
 [setup.md](setup.md#running-the-dba-script) for how to run it.
 
 This is the complete script for the common RDS case: the captured tables belong to an
-application role (`<owner>`), not to the master user, and the master user is a member of
-`<owner>` (if it isn't, `<owner>` or an admin first runs `GRANT <owner> TO <master user>;`). If the master user owns
+application role (`<owner>`), not to the master user. The master user must be able to
+`SET ROLE` to `<owner>` and inherit its privileges. Membership alone isn't enough on
+PostgreSQL 16+: a role created by a `CREATEROLE` user (such as the RDS master user) gives its
+creator only the `ADMIN` option. Check as the master user:
+`SELECT pg_has_role('<owner>', 'SET'), pg_has_role('<owner>', 'USAGE');`. Unless both are
+true, the master user first runs `GRANT <owner> TO <master user>;`. If the master user owns
 the tables, leave out `SET ROLE` and `RESET ROLE`. Both parts are shown together; the human
 runs part 1 at setup.md step 3 and part 2 at step 6, after the tables are chosen.
 
@@ -71,7 +75,8 @@ GRANT pg_read_all_stats TO <role>;        -- optional: the diagnostics' upstream
 
 -- Part 2.
 CREATE EXTENSION IF NOT EXISTS pg_cron;   -- as rds_superuser; needs pg_cron preloaded (step 2)
-SET ROLE <owner>;                         -- only the tables' owner can do the next three
+SET ROLE <owner>;                         -- identity and publication need the tables' owner;
+                                          -- the heartbeat too: a publication's owner must own every table in it
 ALTER TABLE <schema>.<table> REPLICA IDENTITY FULL;   -- each table setup.md step 5 marked
 CREATE TABLE public.md_cdc_heartbeat (id text PRIMARY KEY, marker text NOT NULL);
 GRANT SELECT ON public.md_cdc_heartbeat TO <role>;    -- SELECT only: the job writes it
@@ -97,14 +102,15 @@ display the heartbeat's freshness.
 
 **pg_cron is the recommended scheduler.** It runs inside the primary, so the job lives and
 dies with the database it writes to.
-- **Preload it** (step 2): `shared_preload_libraries` includes `pg_cron`, and on RDS
-  `cron.database_name = <database>` (static, default `postgres`): `CREATE EXTENSION pg_cron`
+- **Preload it** (step 2): `shared_preload_libraries` includes `pg_cron`, and
+  `cron.database_name = <database>` (static, default `postgres`; on RDS, in the parameter group): `CREATE EXTENSION pg_cron`
   works only in that database. Put both in the same parameter change as the other static
   settings, so one reboot covers them.
 - **Create the extension** as `rds_superuser` (or a superuser): `CREATE EXTENSION pg_cron;`.
-- **The job runs as the role that scheduled it,** so that role needs `INSERT` and `UPDATE` on
-  the heartbeat. In the script above it's the master user, through its membership in
-  `<owner>`. Otherwise: `GRANT INSERT, UPDATE ON public.md_cdc_heartbeat TO <that role>;`.
+- **The job runs as the role that scheduled it,** so that role needs `SELECT`, `INSERT` and
+  `UPDATE` on the heartbeat (the upsert reads the row it updates). In the script above it's
+  the master user, inheriting them from `<owner>`. Otherwise:
+  `GRANT SELECT, INSERT, UPDATE ON public.md_cdc_heartbeat TO <that role>;`.
 - **pg_cron already serves another database** (`cron.database_name` names it): don't change
   it. Leave `CREATE EXTENSION` and `cron.schedule` out of part 2, connect to that
   database and schedule the job in this one:
@@ -113,13 +119,14 @@ dies with the database it writes to.
 - **Its run history** grows by one row per run in `cron.job_run_details` (1,440 a day at one
   minute). Purge it with a daily job, for example
   `SELECT cron.schedule('purge_cron_history', '0 4 * * *', $$DELETE FROM cron.job_run_details WHERE end_time < now() - interval '7 days'$$);`,
-  or turn the history off with `cron.log_run = off` (in the parameter group on RDS).
+  or turn the history off with `cron.log_run = off` (static: a restart; on RDS, the parameter
+  group and a reboot).
 - **Check it** on the primary: `SELECT jobid, jobname, schedule, active FROM cron.job;`, and
   that `SELECT marker FROM public.md_cdc_heartbeat` advances every interval (also on the read
   replica).
 
 **Another scheduler** (an external cron host, a cloud scheduler) works too. It connects to
-the **primary**, as a role with `INSERT` and `UPDATE` on the heartbeat, and runs this one
+the **primary**, as a role with `SELECT`, `INSERT` and `UPDATE` on the heartbeat, and runs this one
 statement every interval:
 
 ```sql
@@ -205,7 +212,8 @@ Found while qualifying RDS for PostgreSQL 16.15 (2026-11-15) and 17.11 (2026-11-
   given at creation), but only **at creation**. An existing read replica keeps its own group
   (often `default.postgres<N>`) when the primary moves to another. So attach the custom group
   to **both** instances and reboot both. One group then sets the same values on each: one
-  `max_slot_wal_keep_size` covers the read replica, where the slot lives.
+  `max_slot_wal_keep_size` covers the read replica, where the slot lives, and on the primary
+  it also caps the physical slot RDS keeps for the read replica. Size it for both.
 - **After the read replica's reboot,** RDS shows its replication as `error` ("Replication has
   stopped") for about 3 minutes, then "Replication for the Read Replica resumed". Wait for
   that before step 5.
@@ -222,13 +230,17 @@ Found while qualifying RDS for PostgreSQL 16.15 (2026-11-15) and 17.11 (2026-11-
 
 The human makes these changes, or asks the agent to run them (setup.md's
 [Tools](setup.md#tools)). Each instance reboots once, so plan a maintenance window.
-`<N>` is the major version, `<group>` a new group's name; `max_slot_wal_keep_size` is in MB.
-Keep the libraries `shared_preload_libraries` already lists (read them from the instance's
-current group first) and add `pg_cron`:
+`<group>` is the custom group; `max_slot_wal_keep_size` is in MB.
+
+**If the primary already uses a custom group, modify that group** (skip the first command):
+a new group would drop its other settings. Otherwise copy the primary's current group
+(`<current>`, usually `default.postgres<N>`), so the new one starts from its values. Keep
+the libraries `shared_preload_libraries` already lists (`describe-db-parameters` on the
+current group) and add `pg_cron`:
 
 ```sh
-aws rds create-db-parameter-group --db-parameter-group-name <group> \
-  --db-parameter-group-family postgres<N> --description "CDC from a read replica"
+aws rds copy-db-parameter-group --source-db-parameter-group-identifier <current> \
+  --target-db-parameter-group-identifier <group> --target-db-parameter-group-description "CDC from a read replica"
 aws rds modify-db-parameter-group --db-parameter-group-name <group> --parameters \
   "ParameterName=rds.logical_replication,ParameterValue=1,ApplyMethod=pending-reboot" \
   "ParameterName=shared_preload_libraries,ParameterValue='<current list>,pg_cron',ApplyMethod=pending-reboot" \

@@ -342,8 +342,8 @@ Run this as the owner of `cdc_ops` and its Flights, only with approval:
    - It creates every status table and column the Dive reads (add-only, the writers' own
      DDL), so the Dive never names a missing table, even before the first Flight run.
    - It then creates the Dive titled "CDC operations", or updates the one with that title.
-5. Make the Dive viewable by the whole org, if that was approved: in the MotherDuck UI, or
-   with the MCP tool `grant_access` (`resource_type` `dive`, grantee `organization`,
-   permission `read`). An org share from step 1 is already visible.
+5. Make the Dive viewable by the whole org, if that was approved: in the MotherDuck UI (or
+   the MCP tool `grant_access`, where it accepts Dives: `resource_type` `dive`, grantee
+   `organization`, permission `read`). An org share from step 1 is already visible.
 
 **Updating:** re-run steps 2–4. The same title updates the Dive in place.
