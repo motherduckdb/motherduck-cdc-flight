@@ -19,6 +19,16 @@ from cdc_flight.pg_connect import (  # noqa: F401
     query,
 )
 
+# The failover warning, by source mode (docs/how-it-works.md, docs/read-replica.md).
+FAILOVER_PRIMARY = (
+    "a failover or major upgrade can leave the new server without this slot: then run the "
+    "epoch Flight's recover-slot and resync every table"
+)
+FAILOVER_EXTERNAL = (
+    "promotion or failover of this read replica (standby) isn't supported: after one, "
+    "recreate the source against a new read replica and backfill it"
+)
+
 
 @dataclass
 class SourceInfo:
@@ -930,9 +940,7 @@ def check(config, *, create_objects=False, slot=None, fault=None, registry=None,
             warnings.append(
                 "max_slot_wal_keep_size is unlimited; size source WAL retention explicitly"
             )
-        warnings.append(
-            "verify failover slot synchronization separately before production failover"
-        )
+        warnings.append(FAILOVER_EXTERNAL if external else FAILOVER_PRIMARY)
         warnings += standby_warnings
         return SourceInfo(
             (system_id, database_oid),

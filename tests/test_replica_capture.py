@@ -22,7 +22,7 @@ from cdc_flight.delete_source import preview_delete
 from cdc_flight.ingest import observed_slots, run_once
 from cdc_flight.pg_connect import PreflightError
 from cdc_flight.positions import STANDBY
-from cdc_flight.preflight import check
+from cdc_flight.preflight import FAILOVER_EXTERNAL, FAILOVER_PRIMARY, check
 from cdc_flight.runtime import _catalog
 from cdc_flight.standby import WaitingForPrimary
 
@@ -243,6 +243,8 @@ def test_external_preflight_creates_only_the_slot_and_records_the_mode(pair, sto
     (timeline,) = query(pair["standby"], "SELECT timeline_id FROM pg_control_checkpoint()")[0]
     assert source_row(log) == ("external", timeline, True, False, False)
     assert not any("reusing the existing slot" in w for w in info.warnings)
+    assert FAILOVER_EXTERNAL in info.warnings
+    assert FAILOVER_PRIMARY not in info.warnings
     # delete-source owns and drops only the standby slot; the rest is the DBA's, on the
     # primary.
     preview = preview_delete(log.config, log)
