@@ -8,15 +8,17 @@ MotherDuck account, and they cost compute.
 ## Build
 
 Every Flight is a **package Flight**. Its `requirements_txt` installs the
-`motherduck-pg-cdc-flight` package from GitHub at one merged commit, and its source is a
-short stub.
-
-**Build** from a clean checkout of a commit that is merged into `main`:
+`motherduck-pg-cdc-flight` package, and its source is a short stub. `--package` names what
+it installs:
+- **a PyPI release, `X.Y.Z`:** `motherduck-pg-cdc-flight==X.Y.Z` from PyPI. Build from a
+  clean checkout of its tag `vX.Y.Z`, which must be on `main`;
+- **a commit, `<SHA>`:** from GitHub at that commit. Build from a clean checkout of a
+  commit merged into `main`.
 
 ```sh
-git fetch origin && git switch --detach <SHA>
+git fetch origin --tags && git switch --detach v0.1.0     # or: <SHA>
 for c in preflight ingest apply backfill; do
-  uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package <SHA>
+  uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.1.0  # or <SHA>
 done
 ```
 
@@ -50,9 +52,19 @@ stub carries as an `OWNER` literal instead of config. See
 **requirements_txt**, one line, the same for every command:
 
 ```
+motherduck-pg-cdc-flight==X.Y.Z
+```
+
+for a release, or for a commit:
+
+```
 motherduck-pg-cdc-flight @ git+https://github.com/motherduckdb/motherduck-pg-cdc-flight@<SHA>
 ```
 
+- A release pins the version only, not a hash: pip's hash checking would need a hash for
+  every dependency too. The stub checks the installed version (below). The trade-off: "from
+  an index" means whichever index the Flights' installer uses; if it ever gained an extra
+  index, a same-versioned package there could satisfy `==X.Y.Z`.
 - The install is anonymous: the repository is public, so no token or secret is needed.
   A private copy of the repository needs one ([Installing from a private
   copy](#installing-from-a-private-copy)).
@@ -61,18 +73,26 @@ motherduck-pg-cdc-flight @ git+https://github.com/motherduckdb/motherduck-pg-cdc
   (`hatchling==1.33.0`); its own dependencies are not.
 
 **The stub, at start, before any work:**
-1. It checks the install: the package version is the stub's `EXPECTED_VERSION`, and its
-   PEP 610 `direct_url.json` says a git install from
-   `https://github.com/motherduckdb/motherduck-pg-cdc-flight` (compared without userinfo) at
-   `EXPECTED_SHA`. The `cdc_flight` that imports must be that installed package.
-2. It logs `pg-cdc-flight-stub version_check ok version=... commit=... vcs=git source=ok`, or
-   `failed` with the expected values, then exits 1. It never prints the URL or the
+1. It checks the install: the package version is the stub's `EXPECTED_VERSION`, and
+   - for a commit, its PEP 610 `direct_url.json` says a git install from
+     `https://github.com/motherduckdb/motherduck-pg-cdc-flight` (compared without userinfo)
+     at `EXPECTED_SHA`;
+   - for a release (`EXPECTED_SHA = None`), there is no `direct_url.json`: it came from a
+     package index, not from a URL, a file or a directory.
+
+   The `cdc_flight` that imports must be that installed package.
+2. It logs `pg-cdc-flight-stub version_check ok version=... commit=... vcs=... source=ok`, or
+   `failed` with the expected values (`expected_commit`, or `expected_source=index` for a
+   release), then exits 1. It never prints the URL or the
    environment. It's a plain log line, not an `@flight-run` line: it isn't in the charts.
 3. It runs the command, with `--owner OWNER` and `pg_ca.bake(PG_CA)` when the stub carries them.
 
 **Version numbers.** `pyproject.toml`'s version is bumped on each release merge. The
-stub's `EXPECTED_VERSION` is read from the pinned commit's `pyproject.toml`. The SHA is the
-integrity anchor; the version is for people.
+stub's `EXPECTED_VERSION` is read from the pinned commit's `pyproject.toml` (for a release,
+its tag's, which must equal X.Y.Z). For a commit, the SHA is the integrity anchor; for a
+release, the version on PyPI. PyPI never replaces a file; only release.yml publishes, from a
+protected tag, after approval ([DEVELOPING.md](../DEVELOPING.md)). The build and the deploy
+plan refuse a release PyPI doesn't serve (not published yet, no files, or yanked).
 
 **Install time.** Each run builds a fresh environment, downloading the dependencies, before the
 stub runs. The package install adds about **1.0–1.3 s per run** at the median, measured on idle
@@ -82,12 +102,13 @@ sources.
 - **The default ingest schedule is `*/3`** for headroom: each run's fixed setup (install, connect,
   attach) is spread over 180 s. See [performance.md](performance.md) for what a schedule sustains.
 
-**Pinning and rollback.** A Flight version maps to one commit: the SHA in its
-`requirements_txt` and the stub's `EXPECTED_SHA` must match (check both when reading a
-version back). **Rolling back is deploying the previous merged commit:** run
-`deploy_flights.py` with the older `package` SHA (or update a Flight to an older Flight
-version). It only works while that commit can still be fetched, so `main` must be
-protected against force-pushes, deletion and history rewrites.
+**Pinning and rollback.** A Flight version maps to one release or one commit: the version
+or SHA in its `requirements_txt` and the stub's `EXPECTED_VERSION` / `EXPECTED_SHA` must
+match (check both when reading a version back). **Rolling back is deploying the previous
+release (or merged commit):** run `deploy_flights.py` with the older `package` (or update a
+Flight to an older Flight version). A release stays installable as long as PyPI serves it;
+a commit only while it can still be fetched, so `main` must be protected against
+force-pushes, deletion and history rewrites.
 
 **When installs fail.** A GitHub outage, a rate limit, a network failure or a commit
 GitHub no longer serves all fail the install before any code runs: the run is FAILED with
@@ -99,8 +120,9 @@ WAL grows toward `max_slot_wal_keep_size`.
   row. The Flight's status turns **stale** once its newest run is older than the stale
   limit ([dive.md](dive.md)), not failed. There's no separate install-failure alert; a
   Flight's run list or logs show the FAILED runs and uv's error line.
-- **There is no fallback that avoids the install** until the package is on PyPI. A rollback to an older commit fails
-  the same way, since it installs from the same host. Fix the cause (wait out the
+- **A commit and a release install from different hosts** (GitHub, PyPI): when one fails,
+  a `package` of the other kind may still install. A rollback to an older package of the
+  same kind fails the same way. Fix the cause (wait out the
   outage; with a token, rotate it) and watch the Dive's time since the last successful
   ingest run.
 
@@ -294,7 +316,7 @@ file, through MotherDuck's SQL functions (`MD_CREATE_FLIGHT`, `MD_UPDATE_FLIGHT`
 the owner's token (`motherduck_token`):
 
 ```sh
-git fetch origin && git switch --detach <SHA>     # the file's `package`, merged to main
+git fetch origin --tags && git switch --detach <SHA>   # the file's `package` (a release: v<X.Y.Z>)
 uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml            # the plan and its digest
 uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml --apply --expect <digest>
 ```
@@ -338,7 +360,7 @@ uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml --apply 
 - **The destructive Flights** (epoch, delete-source: the Dive's Danger zone) are created
   by default. `[destructive] enabled = false` leaves them out; existing ones are left
   alone, never deleted.
-- **Rollback:** run it again with the previous `package` (it must still install: the commit reachable, and the token valid if there is one).
+- **Rollback:** run it again with the previous `package` (it must still install: the release on PyPI, or the commit reachable and the token valid if there is one).
 
 The defaults (`[flights.<command>]` overrides `name`, `schedule`, `instance`,
 `max_runtime_sec`; names default to `cdc-<source>-<command>`):

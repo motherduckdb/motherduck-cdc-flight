@@ -4,7 +4,8 @@
 
 org = "my-org"                 # must equal md_user_info()'s org_name for the token used
 source = "shop"                # CDC_SOURCE_ID: lowercase letters, digits, underscores
-package = "0123456789abcdef0123456789abcdef01234567"  # a full commit SHA merged to main
+package = "0123456789abcdef0123456789abcdef01234567"  # a full commit SHA merged to main,
+# or a PyPI release such as "0.1.0" (build from a checkout of its tag v0.1.0)
 pg_ca = "rds-global"           # verify-full TLS for the PostgreSQL Flights (omit: none)
 
 [postgres]

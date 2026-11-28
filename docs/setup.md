@@ -209,7 +209,8 @@ clients"):
   A Flight reads it as `cdc_pg_DSN`. With the optional read-only role, a second secret
   (for example `cdc_pg_ro`, key `DSN`) holds that role's DSN.
 
-The Flights install the package from GitHub anonymously, so no install token is needed.
+The Flights install the package anonymously, from PyPI (a release) or GitHub (a commit),
+so no install token is needed.
 Only a private copy of the repository needs one: a fine-grained GitHub token with
 Contents: read on that repository only, in the secret from
 `https://app.motherduck.com/org/<slug>/settings/secrets?action=create&type=flights&name=cdc_flight_pkg&params=CDC_FLIGHT_GITHUB_TOKEN`
@@ -364,8 +365,9 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    step 10.
 2. **Write the source file** outside the repository (it names the org), from
    [deploy_flights.example.toml](deploy_flights.example.toml):
-   - `org`: the org name step 1 confirmed; `source`; `package`: the full SHA of a commit
-     merged to `main`; `pg_ca = "rds-global"` (any RDS region);
+   - `org`: the org name step 1 confirmed; `source`; `package`: a PyPI release `X.Y.Z`
+     (installed from PyPI), or the full SHA of a commit merged to `main` (installed from
+     GitHub); `pg_ca = "rds-global"` (any RDS region);
    - `[postgres]`: `secret = "cdc_pg"`, `key = "DSN"` (the role's secret from step 4),
      `membership_secret` only for the optional read-only role (7.5), and
      `publication`, `heartbeat` or `slot` only if step 6 kept other names;
@@ -381,7 +383,7 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
 3. **The plan.** From a clean checkout of that commit (it must include `scripts/deploy_flights.py`; the token comes from `.env`):
 
    ```sh
-   git fetch origin && git switch --detach <package SHA>
+   git fetch origin --tags && git switch --detach <package SHA, or vX.Y.Z for a release>
    uv run --env-file .env python scripts/deploy_flights.py <source file>
    ```
 

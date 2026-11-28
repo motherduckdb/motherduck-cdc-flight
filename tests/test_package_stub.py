@@ -360,3 +360,112 @@ def test_an_owner_setting_that_spells_a_placeholder_is_kept_as_written(tmp_path,
     result = _run(tmp_path, build_flight.stub("table-membership", SHA, VERSION, owner))
     assert result.returncode == 0, result.stderr
     assert json.loads(_main(result)["argv"][-1])["dsn_env"] == f"X_{word}_DSN"
+
+
+# A PyPI release (--package X.Y.Z) -----------------------------------------------------------
+
+
+def test_a_release_installs_its_version_from_pypi_anonymously():
+    assert build_flight.requirements(VERSION) == f"motherduck-pg-cdc-flight=={VERSION}\n"
+    with pytest.raises(ValueError, match="anonymously"):
+        build_flight.requirements(VERSION, token="cdc_flight_pkg")
+    with pytest.raises(ValueError, match="anonymously"):
+        build_flight.stub("preflight", VERSION, VERSION, token="cdc_flight_pkg")
+
+
+@pytest.mark.parametrize("command", sorted(build_flight.ENTRY))
+def test_a_release_stub_runs_the_index_install_of_its_version(tmp_path, command):
+    _install(tmp_path / "site", direct_url=False)  # from an index: no direct_url.json
+    owner = None
+    if command in build_flight.ACTION_COMMANDS:
+        module = importlib.import_module(f"cdc_flight.{build_flight.ACTION_COMMANDS[command]}")
+        names = {f.name for f in dataclasses.fields(module.Owner)}
+        owner = {k: v for k, v in dict(
+            source_id="shop", backfill_flight=BACKFILL_FLIGHT, compact_flight=BACKFILL_FLIGHT,
+            dsn_env="cdc_pg_DSN").items() if k in names}  # fmt: skip
+    source = build_flight.stub(command, VERSION, VERSION, owner)
+    assert "EXPECTED_SHA = None\n" in source and "from PyPI at EXPECTED_VERSION" in source
+    assert len(source.encode()) < build_flight.LIMIT
+    result = _run(tmp_path, source, secret=None)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.startswith(
+        f"pg-cdc-flight-stub version_check ok version={VERSION} commit=None vcs=None source=ok"
+    )
+    assert _main(result)["argv"][1] == command
+
+
+@pytest.mark.parametrize(
+    ("case", "version", "direct_url"),
+    [
+        ("another version", "0.2.0", False),
+        ("a GitHub install", VERSION, None),
+        ("a local directory", VERSION, {"url": "file:///src", "dir_info": {}}),
+        ("a wheel file", VERSION, {"url": "file:///x.whl", "archive_info": {}}),
+    ],
+)
+def test_a_release_stub_refuses_anything_but_the_index_install(tmp_path, case, version, direct_url):
+    _install(tmp_path / "site", version, direct_url)
+    result = _run(tmp_path, build_flight.stub("preflight", VERSION, VERSION), secret=None)
+    assert result.returncode == 1 and _main(result) is None, case
+    (line,) = result.stdout.splitlines()
+    assert line.startswith("pg-cdc-flight-stub version_check failed ")
+    assert line.endswith(f"expected_version={VERSION} expected_source=index"), line
+
+
+def test_a_release_stub_refuses_no_package_and_a_shadowing_cdc_flight(tmp_path):
+    (tmp_path / "site").mkdir()
+    result = _run(tmp_path, build_flight.stub("preflight", VERSION, VERSION), secret=None)
+    assert result.returncode == 1
+    (tmp_path / "site").rmdir()
+    _install(tmp_path / "site", direct_url=False)
+    shadow = tmp_path / "flight" / "cdc_flight"
+    shadow.mkdir(parents=True)
+    (shadow / "__init__.py").write_text("")
+    result = _run(tmp_path, build_flight.stub("preflight", VERSION, VERSION), secret=None)
+    assert result.returncode == 1 and _main(result) is None
+
+
+def test_a_release_pin_is_its_tag_checked_out_and_merged(repo):
+    repo, merged, unmerged = repo
+    with pytest.raises(ValueError, match=f"no tag v{VERSION}"):
+        build_flight.pinned(VERSION, repo, "main")
+    _git(repo, "tag", "-a", f"v{VERSION}", "-m", "release", merged)
+    with pytest.raises(ValueError, match="checkout of"):  # HEAD is topic, not the tag
+        build_flight.pinned(VERSION, repo, "main")
+    _git(repo, "switch", "-q", "--detach", f"v{VERSION}")
+    assert build_flight.pinned(VERSION, repo, "main") == VERSION
+    for bad in ("0.1", "v0.1.0", "0.1.0rc1", "main"):
+        with pytest.raises(ValueError, match="40-hex commit SHA or a released version"):
+            build_flight.pinned(bad, repo, "main")
+    # A tag on an unmerged commit, and one whose pyproject names another version.
+    _git(repo, "tag", "-a", "v0.3.0", "-m", "x", unmerged)
+    _git(repo, "switch", "-q", "--detach", "v0.3.0")
+    with pytest.raises(ValueError, match="isn't merged"):
+        build_flight.pinned("0.3.0", repo, "main")
+    _git(repo, "tag", "-a", "v0.2.0", "-m", "x", merged)
+    _git(repo, "switch", "-q", "--detach", "v0.2.0")
+    with pytest.raises(ValueError, match=f"pyproject says {VERSION}"):
+        build_flight.pinned("0.2.0", repo, "main")
+
+
+def _pypi(status=200, files=1, yanked=False, body=None):
+    def fetch(url):
+        assert url == f"https://pypi.org/pypi/motherduck-pg-cdc-flight/{VERSION}/json"
+        data = dict(info=dict(version=VERSION, yanked=yanked), urls=[{}] * files)
+        return status, body if body is not None else json.dumps(data).encode()
+
+    return fetch
+
+
+def test_a_release_must_be_on_pypi_with_files_and_not_yanked():
+    build_flight.on_pypi(VERSION, fetch=_pypi())
+    for fetch, message in [
+        (_pypi(status=404), r"not on PyPI \(HTTP 404\); publish it first"),
+        (lambda url: (None, None), "couldn't be reached"),
+        (_pypi(files=0), "lists no files"),
+        (_pypi(yanked=True), "yanked"),
+        (_pypi(body=b"<html>"), "couldn't be read"),
+        (_pypi(body=b"[]"), "couldn't be read"),
+    ]:
+        with pytest.raises(ValueError, match=message):
+            build_flight.on_pypi(VERSION, fetch=fetch)
