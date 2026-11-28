@@ -4,10 +4,25 @@ CDC can read from a **read replica (standby)** instead of the primary: a physica
 replica running PostgreSQL 16 or newer. The Flights connect only to that read replica. The
 primary is touched once, by the DBA, to create the heartbeat table, the publication and a
 scheduled heartbeat job. This page is the read replica's part of [setup.md](setup.md) (steps 2,
-3, 6 and 7 differ), its diagnostics, its runbooks and the providers it has been qualified on.
+3, 5, 6, 7 and 8 differ), its diagnostics, its runbooks and the providers it has been qualified on.
 
 The mode is `CDC_HEARTBEAT_WRITER=external` (`[postgres] heartbeat_writer = "external"` in the
 deploy file). It is recorded when the source registers; changing it later is refused.
+
+## Setup, step by step
+
+Follow [setup.md](setup.md) in order. These steps change:
+
+| Step | What changes for a read replica |
+|---|---|
+| 2. Server | On **both** instances: `rds.logical_replication = 1` (elsewhere `wal_level = logical`). On the **read replica**, which holds the slot: `max_slot_wal_keep_size`, free slots and senders, and `hot_standby_feedback = on`. On the **primary**, for the pg_cron heartbeat: `pg_cron` in `shared_preload_libraries` (on RDS also `cron.database_name = <database>`). Make every static change in **one** parameter change, so each instance reboots once. On RDS one custom parameter group serves both instances ([below](#amazon-rds-for-postgresql)). The network rule admits the read replica's endpoint. |
+| 3. Role | Part 1 runs on the **primary**. The DSN names the read replica's own endpoint. |
+| 5. Checks | `pg_is_in_recovery()` must be **true** (setup.md's "not a replica" is for a primary), PostgreSQL 16+, `hot_standby_feedback = on`. The CDC role can't read `shared_preload_libraries` or `cron.database_name`: check them through the provider or the DBA. |
+| 6. Part 2 | On the **primary**: [the complete script below](#the-dba-script-on-the-primary). The heartbeat grant is `SELECT` only, and part 2 also schedules the heartbeat job. |
+| 7. Flights | `[postgres] heartbeat_writer = "external"`, and `heartbeat_interval_seconds` if the job's interval isn't 60 s. |
+| 8. Preflight | It may report [`waiting_for_primary`](#slot-creation-and-waiting_for_primary): run it again. Its failover warning says promotion and failover aren't supported. |
+
+The other steps are the same as for a primary.
 
 ## Requirements
 
@@ -29,23 +44,90 @@ primary**; the read replica receives them.
 ## The DBA script, on the primary
 
 The read replica can't be written, so preflight never creates the heartbeat table or the
-publication there. If either is missing, it refuses with this SQL:
+publication there. If either is missing, it refuses and prints the statements to run on the
+primary. The DBA script does it all up front. Run it on the **primary**, in the source
+database, as the master user (`rds_superuser` on RDS) or another admin; see
+[setup.md](setup.md#running-the-dba-script) for how to run it.
+
+This is the complete script for the common RDS case: the captured tables belong to an
+application role (`<owner>`), not to the master user, and the master user is a member of
+`<owner>` (if it isn't, `<owner>` or an admin first runs `GRANT <owner> TO <master user>;`). If the master user owns
+the tables, leave out `SET ROLE` and `RESET ROLE`. Both parts are shown together; the human
+runs part 1 at setup.md step 3 and part 2 at step 6, after the tables are chosen.
 
 ```sql
+\set ON_ERROR_STOP on
+\connect <database>
+SELECT current_database();
+
+-- Part 1: the CDC role.
+CREATE ROLE <role> LOGIN;
+\password <role>                          -- or, in a separate session: ALTER ROLE <role> PASSWORD '...'
+GRANT rds_replication TO <role>;          -- elsewhere: ALTER ROLE <role> REPLICATION;
+GRANT CONNECT ON DATABASE <database> TO <role>;
+GRANT USAGE ON SCHEMA <schema> TO <role>;
+GRANT SELECT ON <schema>.<table>, ... TO <role>;
+GRANT pg_read_all_stats TO <role>;        -- optional: the diagnostics' upstream status
+
+-- Part 2.
+CREATE EXTENSION IF NOT EXISTS pg_cron;   -- as rds_superuser; needs pg_cron preloaded (step 2)
+SET ROLE <owner>;                         -- only the tables' owner can do the next three
+ALTER TABLE <schema>.<table> REPLICA IDENTITY FULL;   -- each table setup.md step 5 marked
 CREATE TABLE public.md_cdc_heartbeat (id text PRIMARY KEY, marker text NOT NULL);
-CREATE PUBLICATION md_cdc_<source>_pub FOR TABLE <tables>, public.md_cdc_heartbeat
+GRANT SELECT ON public.md_cdc_heartbeat TO <role>;    -- SELECT only: the job writes it
+CREATE PUBLICATION md_cdc_<source>_pub
+  FOR TABLE <the keyed tables>, public.md_cdc_heartbeat
   WITH (publish_via_partition_root = true);
--- any scheduler; pg_cron shown. One minute is the portable default.
+RESET ROLE;                               -- schedule the job as the master user
 SELECT cron.schedule('md_cdc_heartbeat_<source>', '* * * * *', $$
   INSERT INTO public.md_cdc_heartbeat (id, marker)
   VALUES ('external:<source>', clock_timestamp()::text)
   ON CONFLICT (id) DO UPDATE SET marker = excluded.marker $$);
 ```
 
+`<owner>` also needs `CREATE` on the database (the publication) and on schema `public` (the
+heartbeat), as in setup.md step 6.
+
+## The heartbeat job
+
 The job does that upsert and nothing else. It is liveness only: it guarantees that a quiet
 source still produces a commit, so ingest runs and backfills can finish. Set
 `[postgres] heartbeat_interval_seconds` to the job's interval (default 60). It is used only to
 display the heartbeat's freshness.
+
+**pg_cron is the recommended scheduler.** It runs inside the primary, so the job lives and
+dies with the database it writes to.
+- **Preload it** (step 2): `shared_preload_libraries` includes `pg_cron`, and on RDS
+  `cron.database_name = <database>` (static, default `postgres`): `CREATE EXTENSION pg_cron`
+  works only in that database. Put both in the same parameter change as the other static
+  settings, so one reboot covers them.
+- **Create the extension** as `rds_superuser` (or a superuser): `CREATE EXTENSION pg_cron;`.
+- **The job runs as the role that scheduled it,** so that role needs `INSERT` and `UPDATE` on
+  the heartbeat. In the script above it's the master user, through its membership in
+  `<owner>`. Otherwise: `GRANT INSERT, UPDATE ON public.md_cdc_heartbeat TO <that role>;`.
+- **pg_cron already serves another database** (`cron.database_name` names it): don't change
+  it. Leave `CREATE EXTENSION` and `cron.schedule` out of part 2, connect to that
+  database and schedule the job in this one:
+  `SELECT cron.schedule_in_database('md_cdc_heartbeat_<source>', '* * * * *', $$ <the upsert> $$, '<database>');`.
+  The job's role still needs the grant above, in `<database>`.
+- **Its run history** grows by one row per run in `cron.job_run_details` (1,440 a day at one
+  minute). Purge it with a daily job, for example
+  `SELECT cron.schedule('purge_cron_history', '0 4 * * *', $$DELETE FROM cron.job_run_details WHERE end_time < now() - interval '7 days'$$);`,
+  or turn the history off with `cron.log_run = off` (in the parameter group on RDS).
+- **Check it** on the primary: `SELECT jobid, jobname, schedule, active FROM cron.job;`, and
+  that `SELECT marker FROM public.md_cdc_heartbeat` advances every interval (also on the read
+  replica).
+
+**Another scheduler** (an external cron host, a cloud scheduler) works too. It connects to
+the **primary**, as a role with `INSERT` and `UPDATE` on the heartbeat, and runs this one
+statement every interval:
+
+```sql
+INSERT INTO public.md_cdc_heartbeat (id, marker) VALUES ('external:<source>', clock_timestamp()::text)
+  ON CONFLICT (id) DO UPDATE SET marker = excluded.marker;
+```
+
+Its credentials are the scheduler's to keep; never the CDC role's (it has no write rights).
 
 ## Slot creation and `waiting_for_primary`
 
@@ -116,18 +198,57 @@ clock and the observation time from the read replica's, so clock skew shows up a
 
 ## Amazon RDS for PostgreSQL
 
-Found while qualifying RDS for PostgreSQL 16.15 (2026-11-15):
+Found while qualifying RDS for PostgreSQL 16.15 (2026-11-15) and 17.11 (2026-11-28):
 - **A read replica can't be created from a source that uses the RDS-managed master password**
   (`ManageMasterUserPassword`). Use an unmanaged master password on a source you replicate.
-- A read replica takes its source's parameter group (one can't be given at creation). Set
-  `rds.logical_replication = 1` and `hot_standby_feedback = 1` there.
+- **Parameter group:** a new read replica takes its source's parameter group (one can't be
+  given at creation), but only **at creation**. An existing read replica keeps its own group
+  (often `default.postgres<N>`) when the primary moves to another. So attach the custom group
+  to **both** instances and reboot both. One group then sets the same values on each: one
+  `max_slot_wal_keep_size` covers the read replica, where the slot lives.
+- **After the read replica's reboot,** RDS shows its replication as `error` ("Replication has
+  stopped") for about 3 minutes, then "Replication for the Read Replica resumed". Wait for
+  that before step 5.
 - The master user (`rds_superuser`) has no `REPLICATION`: `GRANT rds_replication TO <role>;` on the
   primary. `pg_log_standby_snapshot()` is allowed for `rds_superuser`.
 - The read replica has `primary_slot_name` set by RDS.
 - The RDS primary is never idle, yet a slot's creation still waited past 120 s without the
   heartbeat job or `pg_log_standby_snapshot()`.
-- `pg_read_all_stats` / `pg_monitor`: granted by `rds_superuser` per AWS's documentation; not
-  tested.
+- `pg_read_all_stats`: `rds_superuser` can grant it, on the primary (done in the 17.11 setup).
+- **Settings the CDC role can't read** (`shared_preload_libraries`, `cron.database_name`):
+  check them in the parameter group (`describe-db-parameters`, below) or ask the DBA.
+
+### The parameter group with the AWS CLI
+
+The human makes these changes, or asks the agent to run them (setup.md's
+[Tools](setup.md#tools)). Each instance reboots once, so plan a maintenance window.
+`<N>` is the major version, `<group>` a new group's name; `max_slot_wal_keep_size` is in MB.
+Keep the libraries `shared_preload_libraries` already lists (read them from the instance's
+current group first) and add `pg_cron`:
+
+```sh
+aws rds create-db-parameter-group --db-parameter-group-name <group> \
+  --db-parameter-group-family postgres<N> --description "CDC from a read replica"
+aws rds modify-db-parameter-group --db-parameter-group-name <group> --parameters \
+  "ParameterName=rds.logical_replication,ParameterValue=1,ApplyMethod=pending-reboot" \
+  "ParameterName=shared_preload_libraries,ParameterValue='<current list>,pg_cron',ApplyMethod=pending-reboot" \
+  "ParameterName=cron.database_name,ParameterValue=<database>,ApplyMethod=pending-reboot" \
+  "ParameterName=hot_standby_feedback,ParameterValue=1,ApplyMethod=immediate" \
+  "ParameterName=max_slot_wal_keep_size,ParameterValue=<MB>,ApplyMethod=immediate"
+aws rds describe-db-parameters --db-parameter-group-name <group> --source user \
+  --query 'Parameters[].[ParameterName,ParameterValue]' --output text
+# attach it to both instances
+aws rds modify-db-instance --db-instance-identifier <primary> --db-parameter-group-name <group> --apply-immediately
+aws rds modify-db-instance --db-instance-identifier <replica> --db-parameter-group-name <group> --apply-immediately
+# when both show ParameterApplyStatus pending-reboot: the primary first, then the replica
+aws rds reboot-db-instance --db-instance-identifier <primary>
+aws rds reboot-db-instance --db-instance-identifier <replica>
+```
+
+Between steps, poll
+`aws rds describe-db-instances --db-instance-identifier <id> --query 'DBInstances[0].[DBInstanceStatus,DBParameterGroups[0].ParameterApplyStatus,StatusInfos]'`
+until it shows `available` and `in-sync` (and, for the read replica, `replicating`). Use
+the profile and region the human names (`AWS_PROFILE=... AWS_REGION=...`).
 
 ## Provider qualification
 
@@ -135,7 +256,8 @@ Found while qualifying RDS for PostgreSQL 16.15 (2026-11-15):
 |---|---|---|---|
 | Self-managed PostgreSQL (streaming replica) | 16.15, 17.12, 18.6 | Yes (2026-11-16) | the compose `replica` fixture: every replica test; CI runs 16 |
 | Amazon RDS for PostgreSQL (read replica) | 16.15 | Yes (2026-11-15) | the slot, snapshot and exactly-once tests, on RDS |
-| Amazon RDS for PostgreSQL | 17, 18 | Not qualified | untested |
+| Amazon RDS for PostgreSQL (read replica) | 17.11 | Yes (2026-11-28) | a fresh end-to-end setup following [setup.md](setup.md) and this page: preflight `ready`, backfill, ingest and apply under a background write load, the pg_cron heartbeat, and the Dive |
+| Amazon RDS for PostgreSQL | 18 | Not qualified | untested |
 | Aurora PostgreSQL | — | Not qualified | untested; its readers aren't physical streaming replicas, and its cluster and reader endpoints are refused |
 | Google Cloud SQL, Azure Database for PostgreSQL, Supabase, Neon, Crunchy Bridge, others | — | Not qualified | untested |
 
