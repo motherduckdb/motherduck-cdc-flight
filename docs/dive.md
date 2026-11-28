@@ -332,7 +332,7 @@ queries and their data.
   the panel is open or not.
 - **Cues:** under the table drawer's options, the Recovery panel's button and the Danger zone's
   recommended card, one line suggests the same request to the agent, for example *You can also
-  ask the agent beside this Dive: "Preview a resync of public.orders."* It always asks for a
+  ask the agent beside this Dive: "Preview resyncing public.orders."* It always asks for a
   preview, so the agent starts with the dry run, and it's hidden whenever its button is
   disabled (another run, a deleting source).
 - **Owner only.** The guide and the cues follow the buttons: only the owner sees them, and

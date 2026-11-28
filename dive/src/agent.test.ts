@@ -47,7 +47,8 @@ test('the guide names the status database the deploy shared', () => {
 
 test('a cue always asks for a preview, in words per action', () => {
   const cue = (action: Parameters<typeof askAgent>[0]['action'], target: string) => askAgent({ action, source: 'shop', target });
-  assert.equal(cue('pause', 'public.orders'), 'You can also ask the agent beside this Dive: “Preview a pause of public.orders.”');
+  assert.equal(cue('pause', 'public.orders'), 'You can also ask the agent beside this Dive: “Preview pausing public.orders.”');
   assert.equal(cue('resync-all', 'shop'), 'You can also ask the agent beside this Dive: “Preview resyncing the next queued table on shop.”');
+  assert.equal(cue('skip-to-lsn', 'shop'), 'You can also ask the agent beside this Dive: “Preview skipping shop\'s slot to a new position.”');
   assert.equal(cue('recover-slot', 'shop'), 'You can also ask the agent beside this Dive: “Preview recovering the slot for shop.”');
 });

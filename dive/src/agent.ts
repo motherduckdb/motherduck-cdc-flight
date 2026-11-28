@@ -63,18 +63,18 @@ export function guideSql(rows: GuideRow[]): string {
 
 /** What each action's cue asks the agent to preview, in words. */
 const ASK: Record<ActionName, (target: string, source: string) => string> = {
-  pause: (t) => `a pause of ${t}`,
+  pause: (t) => `pausing ${t}`,
   resume: (t) => `resuming ${t}`,
-  retry: (t) => `a retry of ${t}`,
-  resync: (t) => `a resync of ${t}`,
+  retry: (t) => `retrying ${t}`,
+  resync: (t) => `resyncing ${t}`,
   'start-from-log': (t) => `starting ${t} from the log`,
   'resync-all': (_, s) => `resyncing the next queued table on ${s}`,
   'compact-now': (_, s) => `compacting the change log of ${s}`,
   add: (t) => `enabling ${t}`,
   remove: (t) => `removing ${t}`,
-  quarantine: (t) => `quarantining the blocked batch of ${t}`,
+  quarantine: (t) => `quarantining the blocked change of ${t}`,
   'recover-slot': (_, s) => `recovering the slot for ${s}`,
-  'skip-to-lsn': (_, s) => `skipping ${s} to an LSN`,
+  'skip-to-lsn': (_, s) => `skipping ${s}'s slot to a new position`,
   'delete-source': (_, s) => `deleting ${s}`,
 };
 
