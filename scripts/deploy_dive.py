@@ -104,11 +104,44 @@ def inject_owner(source, owner):
     return source.replace(OWNER_PLACEHOLDER, json.dumps(owner))
 
 
-# Actions are owner-only, enforced by RUN: the grant check guards the Flights a deploy wires
-# into the Dive. A read-only deploy wires none, so it has nothing to check (and says so).
+# Actions are owner-only, enforced by RUN: the grant check guards every Flight the Dive can
+# run. The Dive reads each source's action Flights from cdc_ops.flights at runtime (rows
+# written by deploy_flights.py --apply), falling back to the ids --flights injects for a
+# source without rows (dive/src/flights.ts mergeFlights); --apply checks the same set. With
+# neither there is nothing to check (and it says so).
 NO_ACTIONS = (
-    "no --flights: no action Flights wired, so the RUN grant check is skipped (read-only Dive)"
+    "no action Flights: neither --flights nor cdc_ops.flights names one, so the RUN grant "
+    "check is skipped (read-only Dive)"
 )
+KIND_OF = {command: kind for kind, command in FLIGHT_KINDS.items()}
+
+
+def registered_flights(con, database):
+    """{source: {kind: id}} from `database`.main.flights, or {} where the database or the
+    table doesn't exist yet (a source deployed before it: --flights covers it)."""
+    import duckdb
+
+    try:
+        rows = con.execute(
+            f"SELECT source_id, command, flight_id FROM {quoted(database)}.main.flights"
+        ).fetchall()
+    except (duckdb.CatalogException, duckdb.BinderException):  # no table / no database
+        return {}
+    found = {}
+    for source, command, flight in rows:
+        kinds = found.setdefault(source, {})
+        if command in KIND_OF and flight:
+            kinds[KIND_OF[command]] = flight
+    return found
+
+
+def effective_flights(injected, registered):
+    """What the Dive runs: a source with cdc_ops.flights rows uses those only; any other
+    keeps its --flights ids (dive/src/flights.ts mergeFlights)."""
+    out = {source: dict(kinds) for source, kinds in registered.items()}
+    for source, kinds in (injected or {}).items():
+        out.setdefault(source, dict(kinds))
+    return {source: kinds for source, kinds in out.items() if kinds}
 
 
 def check_flights(con, flights, owner):
@@ -242,8 +275,9 @@ def deploy(con, *, share, title, expect_user, database, content, flights=None):
     user = con.execute("SELECT current_user").fetchone()[0]
     if user != expect_user:
         raise SystemExit(f"connected as {user!r}, not --expect-user {expect_user!r}: refusing")
-    if flights:
-        for warning in check_flights(con, flights, expect_user):
+    runnable = effective_flights(flights, registered_flights(con, database))
+    if runnable:
+        for warning in check_flights(con, runnable, expect_user):
             print(f"warning: {warning}")
     else:
         print(NO_ACTIONS)
@@ -279,16 +313,21 @@ def main(argv=None):
         print(f"  {len(content) / 1024:.1f} KB of Dive source from {BUNDLE.relative_to(ROOT)}")
         print(f"  then: CREATE DATABASE IF NOT EXISTS {args.database}, ATTACH it")
         print(f"  then: the add-only DDL for {', '.join(TABLES)} on {args.database}")
-        if flights:
-            for source, kinds in sorted(flights.items()):
-                for kind, flight in sorted(kinds.items()):
-                    print(f"  action Flight {source}.{kind} = {flight} (checked with --apply)")
-        else:
-            print(f"  {NO_ACTIONS}")
-        if args.expect_user and flights:
-            print(f"  actions: {args.expect_user} only; read-only for every other viewer")
-        elif args.expect_user:
-            print(f"  owner: {args.expect_user}; no actions wired, so read-only for every viewer")
+        print(
+            f"  action Flights: read from {args.database}.main.flights at runtime, per source "
+            "(checked with --apply)"
+        )
+        for source, kinds in sorted((flights or {}).items()):
+            for kind, flight in sorted(kinds.items()):
+                print(
+                    f"  action Flight {source}.{kind} = {flight}, for a source without rows "
+                    "there (checked with --apply)"
+                )
+        if args.expect_user:
+            print(
+                f"  actions: {args.expect_user} only, where a source has action Flights; "
+                "read-only for every other viewer"
+            )
         else:
             print("  no --expect-user: read-only for every viewer")
         print("  then: MD_CREATE_DIVE, or MD_UPDATE_DIVE_CONTENT if the title exists")

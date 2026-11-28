@@ -7,19 +7,12 @@
 // Flights (docs/actions-api.md: only the Flights' owner can run them).
 import type { ActionName, FlightKind } from './actions.ts';
 import { ACTIONS, PREVIEW_MINUTES } from './actions.ts';
-import type { SourceFlights } from './flights.ts';
+import { COMMANDS, type SourceFlights } from './flights.ts';
+
+export { COMMANDS };
 import SPEC from '../../flights/actions.json';
 
 export const REFERENCE_URL = 'https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/main/docs/actions-api.md';
-
-/** The Flight names' command part (cdc-<source>-<command>), in the Dive's order. */
-export const COMMANDS: Record<FlightKind, string> = {
-  table_action: 'table-action',
-  quarantine: 'quarantine',
-  table_membership: 'table-membership',
-  epoch: 'epoch',
-  delete_source: 'delete-source',
-};
 
 /** The rules, as approved. Changing them changes what the agent is told: keep them in step
  * with docs/actions-api.md §Operating a source as an agent. */

@@ -310,11 +310,19 @@ the viewer.
 - **Everyone else** sees "Read-only: actions are run by <owner>", no action buttons, and Copy
   link instead. So does a viewer the Dive can't identify (the query failed or is still
   loading), and everyone when the Dive was deployed without an owner.
-- **A source without an action Flight** (`--flights` without that kind) shows the button
-  disabled, saying so. So does a deleting or deleted source, except Delete source to finish.
+- **Where the Flight ids come from:** each source's rows in `cdc_ops.flights`, which
+  `deploy_flights.py --apply` writes after a clean read-back ([flights.md](flights.md)). The
+  Dive reads them for the owner, once per page load, so a Flights redeploy needs no Dive
+  redeploy, only a reload. A source with
+  no rows there (deployed before the table existed) uses the ids `deploy_dive.py --flights`
+  injected. While the lookup runs, the buttons say "Looking up this source’s action Flights."
+- **A source without an action Flight** (no row for it, or for a source without rows,
+  `--flights` without that kind) shows the button disabled, saying so. So does a deleting or
+  deleted source, except Delete source to finish.
 - **The enforcement is MotherDuck's RUN permission,** not the Dive: the action Flights have no
-  RUN grants, so only their owner can start them. The deploy refuses a wired Flight with a RUN
-  grant to anyone else.
+  RUN grants, so only their owner can start them. The deploy refuses any action Flight the
+  Dive would run (from `cdc_ops.flights` or `--flights`) with a RUN grant to anyone else, and
+  `deploy_flights.py` refuses a Flight with grantees.
 
 ## Agent guide
 
@@ -364,15 +372,20 @@ Run this as the owner of `cdc_ops` and its Flights, only with approval:
    it, bundle in a `node:22` container ([setup.md](setup.md#tools)).
 3. Dry run: `uv run python scripts/deploy_dive.py --share md:_share/cdc_ops/<id>`. It prints the
    plan and connects to nothing.
-4. Deploy: `uv run python scripts/deploy_dive.py --share … --flights flights.json --expect-user <owner> --apply`.
-   - `flights.json` is `{"<source>": {"table_action": "<uuid>", "table_membership": "<uuid>",
-     "quarantine": "<uuid>", "epoch": "<uuid>", "delete_source": "<uuid>"}}`; a kind left out
-     shows its buttons disabled.
-   - Each wired Flight must be the owner's, declare exactly its inputs and have no RUN grant
-     to anyone else, or the deploy refuses. So **redeploy the action Flights before the Dive**
-     when their inputs change: the deploy compares them with this checkout's.
-   - Without `--flights`, nothing is wired: every action button is disabled, and the RUN grant
-     check is skipped ("no action Flights wired").
+4. Deploy: `uv run python scripts/deploy_dive.py --share … --expect-user <owner> --apply`.
+   - **The action Flights need no flag** when `deploy_flights.py --apply` has written the
+     source's rows to `cdc_ops.flights`: the Dive reads them at runtime.
+   - **A source deployed before `cdc_ops.flights` existed** has no rows until its next
+     `deploy_flights.py --apply` (an all-`unchanged` one writes them too). Until then, pass
+     `--flights flights.json`: `{"<source>": {"table_action": "<uuid>", "table_membership": "<uuid>",
+     "quarantine": "<uuid>", "epoch": "<uuid>", "delete_source": "<uuid>"}}`. A kind left out
+     shows its buttons disabled. A source with rows ignores its `--flights` entry.
+   - Every action Flight the Dive would run must be the owner's, declare exactly its inputs
+     and have no RUN grant to anyone else, or the deploy refuses. So **redeploy the action
+     Flights before the Dive** when their inputs change: the deploy compares them with this
+     checkout's.
+   - With neither rows nor `--flights`, every action button is disabled, and the RUN grant
+     check is skipped ("no action Flights").
    - `--expect-user` is injected as the owner, the only viewer the Dive lets act.
    - It checks that the token is set and that the connection is `--expect-user`.
    - It refuses a share whose name isn't `--database` (default `cdc_ops`): its DDL must reach

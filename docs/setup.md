@@ -526,12 +526,16 @@ A table is applied once its backfill publishes; apply needs no separate step.
    the share's URL (`md:_share/cdc_ops/<id>`); `LIST SHARES` shows it again later.
 2. **Bundle the Dive:** `cd dive && npm ci && npm run bundle` (Node.js 22; without it, the
    container under [Tools](#tools)).
-3. Write `flights.json` with all five action Flights' ids (from step 7's `read_back` rows):
-   `{"<source>": {"table_action": "<id>", "table_membership": "<id>", "quarantine": "<id>", "epoch": "<id>", "delete_source": "<id>"}}`.
-   A kind left out shows its buttons disabled (with `[destructive] enabled = false`, leave
-   out `epoch` and `delete_source`). Then preview:
-   `uv run python scripts/deploy_dive.py --share md:_share/cdc_ops/<id> --expect-user <owner> --flights flights.json`
-   (a dry run, connecting to nothing). Then the same with `--apply`.
+3. Preview: `uv run python scripts/deploy_dive.py --share md:_share/cdc_ops/<id> --expect-user <owner>`
+   (a dry run, connecting to nothing). Then the same with `--apply`. The Dive finds the
+   action Flights in `cdc_ops.flights`, which step 7's apply wrote (its JSON line's
+   `registry` says `written`), so it needs no list of ids.
+   - **Only if `registry` didn't say `written`** (or for a source deployed before
+     `cdc_ops.flights` existed), add `--flights flights.json` with the action Flights' ids
+     from step 7's `read_back` rows:
+     `{"<source>": {"table_action": "<id>", "table_membership": "<id>", "quarantine": "<id>", "epoch": "<id>", "delete_source": "<id>"}}`.
+     A kind left out shows its buttons disabled (with `[destructive] enabled = false`, leave
+     out `epoch` and `delete_source`). Better: fix the registry and apply step 7 again.
 4. If the human approved sharing with the org, make the Dive viewable by the org: in the
    MotherDuck UI (the Dive's share settings). The MCP tool `grant_access` also does it where
    it accepts Dives (`resource_type` `dive`, the Dive's id, grantee `organization`,

@@ -65,6 +65,15 @@ The reasons behind choices the code alone doesn't explain. What each screen show
     tell what the owner can do.
   - The real enforcement is the Flights' RUN grant. The deploy refuses an action Flight that
     grants RUN to anyone but its owner.
+- **Flight ids come from `cdc_ops.flights` first.** The Dive reads them at runtime
+  (`Q.actionFlights`, merged in `src/flights.ts`), once per page and without the refresh
+  tick (an open panel's Flight never changes under it), so a Flights redeploy reaches the
+  buttons on the next reload, without a Dive redeploy. A source with any row there uses its rows only: a deploy replaces
+  all of a source's rows, so a missing command means that Flight isn't deployed, and an
+  injected id may be stale. A source without rows falls back to the injected ids.
+  `deploy_dive.py --apply` checks the same merged set, before it writes anything. Until the
+  lookup answers, the buttons are disabled; if the query fails (an ops db without the
+  table), the injected ids stand.
 - **A read-only build carries no Flights placeholder.** `deploy_dive.py` then refuses
   `--flights`. The deploy also refuses a share of any database other than the one the Dive
   reads, because the share's DDL has to reach that database.

@@ -634,6 +634,89 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
     assert all(rows == [] for rows in screens.values())
 
 
+def test_the_dive_reads_each_sources_flights_from_cdc_ops(tmp_path):
+    """actionFlights reads the rows deploy_flights.py --apply writes (one per source and
+    command), every source whatever the filter; dive/src/flights.ts maps the commands."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        for source, command, flight in [
+            ("shop", "table-action", "ta"),
+            ("shop", "apply", "ap"),
+            ("other", "epoch", "ep"),
+        ]:
+            con.execute(
+                "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name) "
+                "VALUES (?, ?, ?, ?)",
+                [source, command, flight, f"cdc-{source}-{command}"],
+            )
+    for which in ("all", "source"):
+        names, rows = read(path, "actionFlights", which)
+        assert names == ["source_id", "command", "flight_id"]
+        assert [tuple(r.values()) for r in rows] == [
+            ("other", "epoch", "ep"),
+            ("shop", "apply", "ap"),
+            ("shop", "table-action", "ta"),
+        ]
+
+
+def test_deploy_checks_the_flights_the_dive_will_run(tmp_path, capsys):
+    """--apply checks what the Dive runs: cdc_ops.flights rows for a source that has them
+    (an injected id for that source is never run, so never checked), --flights for the rest.
+    A missing table or database reads as no rows."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        assert deploy_dive.registered_flights(con, "cdc_ops") == {}  # no database
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        assert deploy_dive.registered_flights(con, "cdc_ops") == {}  # no table
+        deploy_dive.create_schema(con)
+        for source, command, flight in [("shop", "table-action", "ta"), ("shop", "apply", "ap")]:
+            con.execute(
+                "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id) VALUES (?, ?, ?)",
+                [source, command, flight],
+            )
+        registered = deploy_dive.registered_flights(con, "cdc_ops")
+    assert registered == {"shop": {"table_action": "ta"}}
+    injected = {"shop": {"table_action": "stale", "epoch": "stale"}, "old": {"quarantine": "q"}}
+    assert deploy_dive.effective_flights(injected, registered) == {
+        "shop": {"table_action": "ta"},
+        "old": {"quarantine": "q"},
+    }
+    assert deploy_dive.effective_flights(None, {"shop": {}}) == {}  # only non-action rows
+
+    flight = str(uuid.uuid4())
+
+    class Fake:
+        def __init__(self):
+            self.seen = []
+
+        def execute(self, sql):
+            self.seen.append(sql)
+            if sql == "SELECT current_user":
+                rows = [("alice",)]
+            elif ".main.flights" in sql:
+                rows = [("shop", "table-action", flight)]
+            elif "MD_GET_FLIGHT(" in sql:
+                rows = [("alice", 1)]
+            elif "MD_GET_FLIGHT_VERSION" in sql:
+                rows = [(list(deploy_dive.FLIGHT_CONFIG["table-action"]),)]
+            elif "MD_LIST_FLIGHT_GRANTEES" in sql:
+                rows = [("ORGANIZATION", None, "RUN")]
+            else:
+                rows = []
+            return SimpleNamespace(fetchall=lambda: rows, fetchone=lambda: rows[0])
+
+    share = "md:_share/cdc_ops/" + str(uuid.uuid4())
+    fake = Fake()
+    with pytest.raises(SystemExit, match="shop.table_action: granted RUN to organization"):
+        deploy_dive.deploy(
+            fake, share=share, title="t", expect_user="alice", database="cdc_ops", content="x"
+        )
+    assert any(flight in sql for sql in fake.seen)
+    assert not any("CREATE" in sql for sql in fake.seen)  # refused before any write
+
+
 def references(node, found, ctes):
     if isinstance(node, dict):
         if node.get("type") == "BASE_TABLE":
@@ -693,11 +776,11 @@ def test_deploy_dry_run_connects_to_nothing(tmp_path, monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "dry run" in out and "UPDATE AUTOMATIC" in out
     assert "no --expect-user: read-only for every viewer" in out
-    assert deploy_dive.NO_ACTIONS in out
+    assert "action Flights: read from cdc_ops.main.flights at runtime" in out
     assert deploy_dive.main(["--share", share, "--expect-user", "owner"]) == 0
-    assert (
-        "owner: owner; no actions wired, so read-only for every viewer" in capsys.readouterr().out
-    )
+    out = capsys.readouterr().out
+    assert "actions: owner only, where a source has action Flights" in out
+    assert "action Flights: read from cdc_ops.main.flights at runtime" in out
     with pytest.raises(SystemExit, match="MOTHERDUCK_TOKEN is not set"):
         deploy_dive.main(["--share", share, "--apply", "--expect-user", "owner"])
     with pytest.raises(SystemExit, match="must look like"):
