@@ -129,6 +129,35 @@ pinned commit. Rollback is deploying the previous merged commit. It works only w
 installs: the commit is reachable (and a private copy's token is valid), so `main` stays protected against
 force-pushes and history rewrites. Until the package is on PyPI, an install failure has no fallback.
 
+## Releasing
+
+A release publishes the package to PyPI from a tag, through `.github/workflows/release.yml`.
+It uses PyPI's trusted publishing (OIDC), so no token is stored anywhere.
+
+1. **Bump and note.** In a PR: set `pyproject.toml`'s `version` (X.Y.Z) and add its section to
+   [CHANGELOG.md](CHANGELOG.md). Merge it.
+2. **Tag the merge commit** on `main` and push the tag:
+   `git tag -a vX.Y.Z -m "vX.Y.Z" <merge commit>` then `git push origin vX.Y.Z`.
+3. **The workflow builds** the wheel and sdist with uv, runs `twine check --strict`, and refuses a
+   tag that isn't `v` + the version or isn't on a commit merged into `main`.
+4. **Approve the publish.** The `pypi` job waits on the `pypi` environment's required reviewer.
+   It publishes with attestations.
+5. **Check** <https://pypi.org/project/motherduck-pg-cdc-flight/> shows X.Y.Z.
+
+A version is published once: PyPI never accepts the same version again, even after a delete,
+so a bad release is fixed by the next version. To try the pipeline first, run the workflow by
+hand with `testpypi` checked: it publishes the chosen ref's build to TestPyPI, where its
+version must also be new.
+
+**One-time setup (the PyPI owner, the MotherDuck account):**
+- On PyPI, add a *pending publisher* for `motherduck-pg-cdc-flight`: owner `motherduckdb`,
+  repository `motherduck-pg-cdc-flight`, workflow `release.yml`, environment `pypi`. Do the same
+  on TestPyPI with environment `testpypi`.
+- In the repository's settings, create the environments `pypi` and `testpypi`, each with
+  required reviewers (the people who approve a publish) and, for `pypi`, deployment tags `v*`
+  only.
+- After the first publish, check the project's owners on PyPI.
+
 **Rotating the RDS CA bundle.** AWS adds roots to the global bundle when it opens a region or a CA
 generation. To pick them up:
 - fetch `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem` again;
