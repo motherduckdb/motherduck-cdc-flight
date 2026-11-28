@@ -53,7 +53,8 @@ def test_open_refuses_untagged_store_before_any_creation(database, legacy):
     if legacy:
         con.execute("CREATE SCHEMA f2; CREATE TABLE f2.source (id INTEGER)")
     before = con.execute("SELECT table_name FROM duckdb_tables() ORDER BY table_name").fetchall()
-    with pytest.raises(SourceMismatch, match="fresh store"):
+    # An empty store hasn't been set up (preflight creates it); a legacy one is refused.
+    with pytest.raises(SourceMismatch, match="fresh store" if legacy else "isn't set up yet"):
         runtime.open_log(con, cfg)
     assert (
         con.execute("SELECT table_name FROM duckdb_tables() ORDER BY table_name").fetchall()

@@ -189,6 +189,13 @@ def test_consumer_for_dispatches_on_the_stored_format(env):
     assert type(got) is ApplyRun and got.format_version == 2
     other = replace(env.config, source_id="absent_v1", mirror_database="absent_v1_m")
     calls = []
+    # Nothing in the store yet: preflight hasn't run (not "recreate").
+    with pytest.raises(SourceMismatch, match="isn't set up yet: run the preflight Flight"):
+        consumer_for(env.store.con, other, retention_v2=lambda: calls.append(1))
+    env.store.con.execute(
+        f"CREATE SCHEMA {other.database}.absent_v1; "
+        f"CREATE TABLE {other.database}.absent_v1.source (id INTEGER)"
+    )  # a legacy layout
     with pytest.raises(SourceMismatch, match="unsupported source protocol"):
         consumer_for(env.store.con, other, retention_v2=lambda: calls.append(1))
     assert calls == []  # refused before any Retention2 is built
@@ -530,15 +537,20 @@ class LocalMD:
         return Con()
 
 
+@pytest.mark.parametrize("legacy", [True, False])
 @pytest.mark.parametrize("command", ["apply", "backfill"])
-def test_the_cli_refuses_a_legacy_store_before_any_mirror_ddl(tmp_path, monkeypatch, command):
+def test_the_cli_refuses_a_legacy_store_before_any_mirror_ddl(
+    tmp_path, monkeypatch, command, legacy
+):
     """cli.apply_main/backfill_main construct the format-2 consumers: a store without
     protocol_v2 fails the run with SourceMismatch and creates no `_cdc` schema."""
     from types import SimpleNamespace
 
     from cdc_flight import cli
 
-    duckdb.connect(str(tmp_path / "legacy_log.duckdb")).close()  # a store with no protocol_v2
+    with duckdb.connect(str(tmp_path / "legacy_log.duckdb")) as store:  # no protocol_v2
+        if legacy:
+            store.execute("CREATE SCHEMA legacy; CREATE TABLE legacy.source (id INTEGER)")
     for name, value in dict(
         CDC_SOURCE_ID="legacy",
         CDC_TABLES='["public.items"]',
@@ -552,7 +564,9 @@ def test_the_cli_refuses_a_legacy_store_before_any_mirror_ddl(tmp_path, monkeypa
     monkeypatch.setattr(cli.duckdb, "connect", LocalMD(tmp_path))
     args = SimpleNamespace(command=command, table="public.items", abandon=False)
     run = cli.apply_main if command == "apply" else cli.backfill_main
-    with pytest.raises(SourceMismatch, match="unsupported source protocol"):
+    # An empty store is a source preflight hasn't set up yet: no "recreate" advice.
+    expected = "unsupported source protocol" if legacy else "isn't set up yet"
+    with pytest.raises(SourceMismatch, match=expected):
         run(args)
     with duckdb.connect(str(tmp_path / "legacy_mirror.duckdb")) as mirror:
         assert mirror.execute(

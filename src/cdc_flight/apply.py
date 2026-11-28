@@ -17,7 +17,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from cdc_flight.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
-from cdc_flight.ingest_common import SourceMismatch, append_refusal
+from cdc_flight.ingest_common import append_refusal, store_mismatch
 from cdc_flight.mirror import Blocked, Column, cast_sql, float_keys, fold, reconcile
 from cdc_flight.retention import (
     PinMissing,
@@ -331,7 +331,10 @@ class Apply:
             return self.reader.head()
         except duckdb.CatalogException as exc:
             # No source registry or no protocol_v2 at all: not a format-2 store.
-            raise SourceMismatch("unsupported source protocol; recreate and re-backfill") from exc
+            raise store_mismatch(
+                self.con, self.config.database, self.config.source_id,
+                "unsupported source protocol; recreate and re-backfill",
+            ) from exc  # fmt: skip
 
     def initialize(self):
         """Create whatever is missing in one mirror transaction (nothing on an existing

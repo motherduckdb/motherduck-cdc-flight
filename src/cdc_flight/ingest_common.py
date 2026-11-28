@@ -220,6 +220,20 @@ class SourceMismatch(RuntimeError):
     pass
 
 
+NOT_SET_UP = "this source isn't set up yet: run the preflight Flight, which creates its store"
+
+
+def store_mismatch(con, database, schema, legacy):
+    """The SourceMismatch for a store without protocol_v2. An empty schema is a source
+    preflight hasn't set up yet (the schedules start at deploy), not a legacy store:
+    recreating it would be the wrong advice."""
+    tables = con.execute(
+        "SELECT count(*) FROM duckdb_tables() WHERE database_name=? AND schema_name=?",
+        [database, schema],
+    ).fetchone()[0]
+    return SourceMismatch(legacy if tables else NOT_SET_UP)
+
+
 class LogBase:
     format_version = 2
 
