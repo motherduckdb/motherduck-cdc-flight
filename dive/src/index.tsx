@@ -8,7 +8,7 @@
 import { ActionProvider } from './action';
 import { ErrorBoundary, ErrorPanel } from './errors';
 import { Drawer } from './screens/drawer';
-import { OpsDatabase } from './screens/agent';
+import { AiChatNote, OpsDatabase } from './screens/agent';
 import { opsDatabase } from './agent';
 import { Overview, Sources } from './screens/overview';
 import { SourcePage } from './screens/source';
@@ -36,7 +36,10 @@ export default function CdcOperations() {
       <ActionProvider>
       <div style={{ maxWidth: 1360, margin: '0 auto', padding: '28px 40px 72px', display: 'flex', flexDirection: 'column', gap: 22 }}>
         <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
-          <h1 style={{ margin: 0, fontWeight: 400, ...caps(15, 0.16) }}>Postgres → MotherDuck replication</h1>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <h1 style={{ margin: 0, fontWeight: 400, ...caps(15, 0.16) }}>Postgres → MotherDuck replication</h1>
+            {tab === 'overview' ? <AiChatNote /> : null}
+          </div>
           <nav aria-label="Sections" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {TABS.map((t) => (
               <button key={t.key} type="button" aria-current={tab === t.key ? 'page' : undefined} onClick={() => v.go(t.key)} style={navTab(tab === t.key)}>{t.label}</button>

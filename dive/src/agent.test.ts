@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionRows, askAgent, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES } from './agent.ts';
+import { actionRows, AI_CHAT_NOTE, askAgent, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES } from './agent.ts';
 import { PLACEHOLDER } from './share.ts';
 import { FLIGHT_KEYS, PREVIEW_MINUTES } from './actions.ts';
 
@@ -77,4 +77,8 @@ test('every placeholder in a confirmation template is defined for the agent', ()
   assert.deepEqual([...used].sort(), Object.keys(PLACEHOLDERS('cdc_ops')).sort());
   assert.match(PLACEHOLDERS('ops_prod').next_epoch, /^ops_prod\.main\.ingest_status\.epoch \+ 1/);
   assert.deepEqual(guideRows('shop', { table_action: 'a' }).filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{digest}']);
+});
+
+test('the Overview note is the approved text', () => {
+  assert.equal(AI_CHAT_NOTE, 'Use AI Chat to trigger maintenance operations. Instruct the AI agent to follow this Dive’s Agent guide.');
 });
