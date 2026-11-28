@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { askAgent, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES } from './agent.ts';
+import { PLACEHOLDER } from './share.ts';
+import { FLIGHT_KEYS, PREVIEW_MINUTES } from './actions.ts';
+
+const ids = { table_action: '00000000-0000-0000-0000-000000000001', epoch: '00000000-0000-0000-0000-000000000004' };
+
+test('the guide holds the seven rules, then only the Flights the source has, then where things are', () => {
+  const rows = guideRows('shop', ids);
+  assert.deepEqual(rows.map((r) => r.n), rows.map((_, i) => i + 1));
+  assert.deepEqual(rows.filter((r) => r.kind === 'rule').map((r) => r.value), [...RULES]);
+  assert.deepEqual(rows.filter((r) => r.kind === 'flight').map((r) => [r.name, r.value]), [['table-action', ids.table_action], ['epoch', ids.epoch]]);
+  assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database']);
+  assert.equal(rows.find((r) => r.name === 'source')?.value, 'shop');
+});
+
+test('every Flight kind has a command name', () => {
+  assert.deepEqual(Object.keys(COMMANDS).sort(), Object.keys(FLIGHT_KEYS).sort());
+});
+
+test('the rules carry the approved protocol', () => {
+  assert.equal(RULES.length, 7);
+  assert.match(RULES[0], /only by running the action Flights/);
+  assert.match(RULES[1], new RegExp(`within ${PREVIEW_MINUTES} minutes`));
+  assert.match(RULES[1], /for accept-types, only the real run sends CDC_CONFIRM/);
+  assert.equal(RULES[3], "After the dry run, show the user detail and next_steps, and the exact confirmation text when the action has one. Start the real run only after the user says to in this chat. Never decide a confirmation on the user's behalf: show it, and send it only after the user approves it in this chat.");
+  assert.match(RULES[4], /Read status, not the exit code/);
+  assert.ok(RULES[6].endsWith(REFERENCE_URL));
+});
+
+test('the query quotes every value and reads no table', () => {
+  const sql = guideSql(guideRows("o'brien", ids));
+  assert.match(sql, /'o''brien'/);
+  assert.match(sql, /'After the dry run[^']*user''s behalf/);
+  assert.doesNotMatch(sql, /"ops"\./);
+  assert.match(sql, /AS guide\(n, kind, name, value\)\nORDER BY n$/);
+});
+
+test('the guide names the status database the deploy shared', () => {
+  assert.equal(opsDatabase(PLACEHOLDER), 'cdc_ops');
+  assert.equal(opsDatabase('md:_share/ops_prod/0f1e2d3c'), 'ops_prod');
+  assert.equal(opsDatabase('not a share'), 'cdc_ops');
+  const ctx = guideRows('shop', ids, 'ops_prod').find((r) => r.name === 'ops database')?.value ?? '';
+  assert.match(ctx, /^ops_prod \(this Dive reads its share as "ops"\); results are in ops_prod\.main\.audit$/);
+});
+
+test('a cue always asks for a preview, in words per action', () => {
+  const cue = (action: Parameters<typeof askAgent>[0]['action'], target: string) => askAgent({ action, source: 'shop', target });
+  assert.equal(cue('pause', 'public.orders'), 'You can also ask the agent beside this Dive: “Preview pausing public.orders.”');
+  assert.equal(cue('resync-all', 'shop'), 'You can also ask the agent beside this Dive: “Preview resyncing the next queued table on shop.”');
+  assert.equal(cue('skip-to-lsn', 'shop'), 'You can also ask the agent beside this Dive: “Preview skipping shop\'s slot to a new position.”');
+  assert.equal(cue('recover-slot', 'shop'), 'You can also ask the agent beside this Dive: “Preview recovering the slot for shop.”');
+});

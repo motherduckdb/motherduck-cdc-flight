@@ -8,6 +8,8 @@
 import { ActionProvider } from './action';
 import { ErrorBoundary, ErrorPanel } from './errors';
 import { Drawer } from './screens/drawer';
+import { OpsDatabase } from './screens/agent';
+import { opsDatabase } from './agent';
 import { Overview, Sources } from './screens/overview';
 import { SourcePage } from './screens/source';
 import { useView, type View } from './kit';
@@ -41,6 +43,7 @@ export default function CdcOperations() {
   return (
     <div className="ops">
       <style>{CSS}</style>
+      <OpsDatabase.Provider value={opsDatabase(REQUIRED_DATABASES[0].path)}>
       <ActionProvider>
       <div style={{ maxWidth: 1360, margin: '0 auto', padding: '28px 40px 72px', display: 'flex', flexDirection: 'column', gap: 22 }}>
         <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
@@ -64,6 +67,7 @@ export default function CdcOperations() {
         <Drawer />
       </ErrorBoundary>
       </ActionProvider>
+      </OpsDatabase.Provider>
       <ErrorPanel />
     </div>
   );
