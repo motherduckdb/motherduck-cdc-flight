@@ -1,7 +1,7 @@
 // The agent guide panel and the cues (src/agent.ts): owner only, and only for a source
 // with action Flights. Anyone else, or a read-only build, sees and issues nothing.
 import { createContext, useContext, useState } from 'react';
-import { askAgent, guideRows, guideSql } from '../agent';
+import { AI_CHAT_NOTE, askAgent, guideRows, guideSql } from '../agent';
 import { useActions, type ActionSpec } from '../action';
 import { useRows } from '../kit';
 import { caps, CARD, INK, MONO, MUTED, RULE } from '../theme';
@@ -41,6 +41,14 @@ export function AgentGuide({ source, expanded = false }: { source: string; expan
       ) : null}
     </section>
   );
+}
+
+/** The Overview's note under its heading: owner only, like the cues (only the owner can
+ * act, so it would mislead anyone else). */
+export function AiChatNote() {
+  const { readOnly } = useActions();
+  if (readOnly !== null) return null;
+  return <p style={{ margin: 0, fontSize: 14, color: MUTED }}>{AI_CHAT_NOTE}</p>;
 }
 
 /** One muted line under an action: the same request, asked of the agent. Hidden whenever
