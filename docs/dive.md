@@ -330,7 +330,9 @@ queries and their data.
   - **The action rows** come from [`flights/actions.json`](../flights/actions.json), the spec
     the Flights are tested against: each action's Flight, required and optional inputs, its
     confirmation (none, on both runs, on the real run only, or only when forced) with the
-    literal's template, and the Flight it starts.
+    literal's template, and the Flight it starts. Each placeholder those templates use
+    (`{next_epoch}`, `{unit_start_lsn}`, `{digest}`, …) gets a row saying where its value comes
+    from.
   - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to.
 - **The Source page shows it** as a collapsed **Agent guide** panel, with the same rows, so
   people see exactly what the agent is told. The query runs while the page is open, whether

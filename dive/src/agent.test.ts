@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionRows, askAgent, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES } from './agent.ts';
+import { actionRows, askAgent, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES } from './agent.ts';
 import { PLACEHOLDER } from './share.ts';
 import { FLIGHT_KEYS, PREVIEW_MINUTES } from './actions.ts';
 
@@ -12,7 +12,8 @@ test('the guide holds the seven rules, then only the Flights the source has and 
   assert.deepEqual(rows.filter((r) => r.kind === 'rule').map((r) => r.value), [...RULES]);
   assert.deepEqual(rows.filter((r) => r.kind === 'flight').map((r) => [r.name, r.value]), [['table-action', ids.table_action], ['epoch', ids.epoch]]);
   assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database']);
-  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(9).fill('action'), 'action', 'action', 'context', 'context']);
+  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(9).fill('action'), 'action', 'action', ...Array(5).fill('placeholder'), 'context', 'context']);
+  assert.deepEqual(rows.filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{source}', '{next_epoch}', '{to_lsn}', '{digest}']);
   assert.equal(rows.find((r) => r.name === 'source')?.value, 'shop');
 });
 
@@ -65,4 +66,12 @@ test('each action row comes from flights/actions.json, for the Flights the sourc
   assert.equal(row('remove'), 'table-membership Flight; CDC_ACTION=remove; needs CDC_TABLE; optional CDC_FORCE, CDC_CONFIRM; with CDC_FORCE=1, confirmation on both runs, exactly: REMOVE {table}');
   assert.deepEqual(actionRows({ epoch: 'd' }).map((r) => r.name), ['recover-slot', 'skip-to-lsn']);
   assert.deepEqual(actionRows({}), []);
+});
+
+test('every placeholder in a confirmation template is defined for the agent', () => {
+  const all = actionRows({ table_action: 'a', quarantine: 'b', table_membership: 'c', epoch: 'd', delete_source: 'e' });
+  const used = new Set(all.flatMap((r) => placeholdersOf(r.value)));
+  assert.deepEqual([...used].sort(), Object.keys(PLACEHOLDERS('cdc_ops')).sort());
+  assert.match(PLACEHOLDERS('ops_prod').next_epoch, /^ops_prod\.main\.ingest_status\.epoch \+ 1/);
+  assert.deepEqual(guideRows('shop', { table_action: 'a' }).filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{digest}']);
 });

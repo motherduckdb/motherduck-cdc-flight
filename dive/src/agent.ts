@@ -33,7 +33,7 @@ export const RULES: readonly string[] = [
   `Full reference: ${REFERENCE_URL}`,
 ];
 
-export type GuideRow = { n: number; kind: 'rule' | 'flight' | 'action' | 'context'; name: string; value: string };
+export type GuideRow = { n: number; kind: 'rule' | 'flight' | 'action' | 'placeholder' | 'context'; name: string; value: string };
 
 type SpecAction = { required: string[]; optional: string[]; confirm: string; literal?: string; triggers: string | null };
 
@@ -43,6 +43,23 @@ const CONFIRM: Record<string, (literal: string) => string> = {
   real_run_only: (l) => `confirmation on the real run only, as the dry run returns it: ${l}`,
   forced_only: (l) => `with CDC_FORCE=1, confirmation on both runs, exactly: ${l}`,
 };
+
+/** What each placeholder in a confirmation template stands for (docs/actions-api.md
+ * §Where the expected inputs come from). `db` is the status database. LSNs are written X/Y
+ * in uppercase hex with no leading zeros. */
+export const PLACEHOLDERS = (db: string): Record<string, string> => ({
+  table: 'the table, as schema.table',
+  source: 'this source id',
+  epoch: `the table's ${db}.main.apply_status.epoch (the CDC_EXPECTED_EPOCH you send)`,
+  unit_start_lsn: `the table's ${db}.main.apply_status.blocked_unit_start_lsn, as X/Y`,
+  unit_end_lsn: `the table's ${db}.main.apply_status.blocked_unit_end_lsn, as X/Y`,
+  next_epoch: `${db}.main.ingest_status.epoch + 1 (CDC_EXPECTED_EPOCH is ingest_status.epoch)`,
+  to_lsn: 'the CDC_TO_LSN you send, as X/Y',
+  digest: "returned by the dry run: send the dry run's whole confirm text, never build it",
+});
+
+/** The {placeholders} a template uses. */
+export const placeholdersOf = (template: string): string[] => [...template.matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1]);
 
 /** One row per action of each Flight the source has, from flights/actions.json (the spec
  * the Flights are tested against): its inputs, its confirmation and what it starts. */
@@ -81,6 +98,10 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
     if (id) rows.push({ n: rows.length + 1, kind: 'flight', name: command, value: id });
   }
   for (const r of actionRows(flights)) rows.push({ n: rows.length + 1, ...r });
+  const used = new Set(actionRows(flights).flatMap((r) => placeholdersOf(r.value)));
+  for (const [name, value] of Object.entries(PLACEHOLDERS(db))) {
+    if (used.has(name)) rows.push({ n: rows.length + 1, kind: 'placeholder', name: `{${name}}`, value });
+  }
   rows.push({ n: rows.length + 1, kind: 'context', name: 'source', value: source });
   rows.push({ n: rows.length + 1, kind: 'context', name: 'ops database', value: `${db} (this Dive reads its share as "ops"); results are in ${db}.main.audit` });
   return rows;
