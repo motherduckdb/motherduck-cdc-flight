@@ -1,7 +1,7 @@
 // The agent guide panel and the cues (src/agent.ts): owner only, and only for a source
 // with action Flights. Anyone else, or a read-only build, sees and issues nothing.
 import { createContext, useContext, useState } from 'react';
-import { AI_CHAT_NOTE, askAgent, guideRows, guideSql } from '../agent';
+import { AI_CHAT_NOTE, askAgent, askTypeChange, guideRows, guideSql } from '../agent';
 import { useActions, type ActionSpec } from '../action';
 import { useRows } from '../kit';
 import { caps, CARD, INK, MONO, MUTED, RULE } from '../theme';
@@ -34,7 +34,7 @@ export function AgentGuide({ source, expanded = false }: { source: string; expan
           {g.fallback ?? g.rows.map((r) => (
             <div key={String(r.n)} style={{ display: 'grid', gridTemplateColumns: '150px minmax(0, 1fr)', gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: Number(r.n) > 1 ? `1px solid ${RULE}` : undefined }}>
               <span style={{ fontSize: 12, color: MUTED }}>{String(r.name)}</span>
-              <span style={{ fontSize: 13, fontFamily: r.kind === 'rule' ? undefined : MONO, overflowWrap: 'anywhere' }}>{String(r.value)}</span>
+              <span style={{ fontSize: 13, fontFamily: r.kind === 'rule' || r.kind === 'advice' ? undefined : MONO, overflowWrap: 'anywhere' }}>{String(r.value)}</span>
             </div>
           ))}
         </div>
@@ -54,4 +54,12 @@ export function AgentCue({ spec }: { spec: ActionSpec | null | undefined }) {
   const { readOnly, blocked } = useActions();
   if (readOnly !== null || !spec || blocked(spec)) return null;
   return <span style={{ fontSize: 12, color: MUTED }}>{askAgent(spec)}</span>;
+}
+
+/** A type change's cue: which fix fits is the agent's question to answer (its guide's advice
+ * row), shown when the owner could act on the table (its table-action Flight is set up). */
+export function TypeChangeCue({ source, table }: { source: string; table: string }) {
+  const { readOnly, blocked } = useActions();
+  if (readOnly !== null || blocked({ source, action: 'retry' })) return null;
+  return <span style={{ fontSize: 12, color: MUTED }}>{askTypeChange(table)}</span>;
 }

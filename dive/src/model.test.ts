@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFacts, byProblem, conflictReason, details, lastSuccessLine, noSuccess, REPLICA_WAITS, standbyView, type StandbyRow, slotRole, tlsText, isIssue, recovery, sourceHeadline, type SourceRow, type TableRow, usually, wal } from './model.ts';
+import { appendFacts, byProblem, typeChangeText, typeChanges, conflictReason, details, lastSuccessLine, noSuccess, REPLICA_WAITS, standbyView, type StandbyRow, slotRole, tlsText, isIssue, recovery, sourceHeadline, type SourceRow, type TableRow, usually, wal } from './model.ts';
 
 const T0 = Date.UTC(2026, 10, 9, 21, 6, 41) / 1000;
 const table = (o: Partial<TableRow>): TableRow => ({
@@ -220,4 +220,19 @@ test('a read replica backfill wait reads its line and fix; a conflict slot its r
   assert.equal(conflictReason(source({ wal_status: 'lost', slot_conflict: 'rows_removed' })), 'rows_removed');
   assert.equal(conflictReason(source({ wal_status: 'lost', slot_conflict: 'lost' })), '');
   assert.equal(conflictReason(source({ wal_status: 'lost' })), null);
+});
+
+test('a type change names old → new types from schema_diff, else the plain line', () => {
+  const diff = (changed: unknown) => JSON.stringify({ schema_version: '1', changed });
+  const detail = "column 'note' changed type in PostgreSQL (from text to character varying(10000)); ...";
+  assert.deepEqual(typeChanges(diff([{ column: 'note', old: 'text', new: 'character varying(10000)', mirror_type: 'VARCHAR' }])),
+    [{ column: 'note', old: 'text', new: 'character varying(10000)' }]);
+  assert.equal(typeChangeText({ detail, schema_diff: diff([{ column: 'note', old: 'text', new: 'character varying(10000)' }]) }),
+    'A column changed type: note (text → character varying(10000))');
+  assert.equal(typeChangeText({ detail, schema_diff: diff([{ column: 'a', old: 'integer', new: 'bigint' }, { column: 'b', old: 'text', new: 'character varying' }]) }),
+    'Columns changed type: a (integer → bigint), b (text → character varying)');
+  // NULL (an older writer), no changed list (a schema_changed diff), not JSON, or no types: the plain line
+  for (const schema_diff of [null, undefined, JSON.stringify({ missing: [['x', 'VARCHAR']] }), 'not json', 'null', diff([]), diff([{ column: 'note' }])])
+    assert.equal(typeChangeText({ detail, schema_diff }), 'A column changed type: note');
+  assert.equal(typeChangeText({ detail: null, schema_diff: null }), 'A column changed type: a source column');
 });

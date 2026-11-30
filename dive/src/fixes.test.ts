@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { finishRecovery, fixOptions } from './fixes.ts';
+import { cueSpec, finishRecovery, fixOptions } from './fixes.ts';
 import type { TableRow } from './model.ts';
 
 const t = (o: Partial<TableRow>): TableRow => ({
@@ -63,16 +63,16 @@ test('finish recovery repeats the recorded transition, else the recover-slot tha
   assert.equal(finishRecovery('demo', 1, null), null); // epoch 1: nothing to finish
 });
 
-test('insert-only and catalog holds: Resync first, never Retry on an append hold', () => {
+test('insert-only and catalog holds: Resync first, never Retry on an append hold; a type change suggests nothing', () => {
   const held = { status: 'needs_action', state: 'needs_action', capture_mode: 'append', blocked_commit_lsn: '1/10', blocked_unit: '1/0..1/20' };
   assert.deepEqual(names(fixOptions(t({ ...held, kind: 'append_changed', reason: 'append_update' }))), ['Resync *', 'Quarantine', 'Start from log', 'Remove']);
   assert.deepEqual(names(fixOptions(t({ ...held, kind: 'catalog_changed', reason: 'partitions_changed' }))), ['Resync *', 'Start from log', 'Remove']);
   assert.deepEqual(names(fixOptions(t({ status: 'needs_action', kind: 'catalog_changed', state: 'needs_resync', reason: 'pk_replaced' }))), ['Resync *', 'Remove']);
   const typed = fixOptions(t({ status: 'needs_action', kind: 'type_changed', state: 'needs_action', reason: 'type_changed', blocked_commit_lsn: '1/10' }));
-  assert.deepEqual(names(typed), ['Resync *', 'Accept types', 'Retry', 'Remove']);
+  assert.deepEqual(names(typed), ['Resync', 'Confirm type change', 'Retry', 'Remove']);
   assert.equal(typed[1].spec, undefined);
   assert.match(typed[1].cli?.[1] ?? '', /^cdc-flight-tables accept-types --table public\.t --dry-run$/);
-  assert.deepEqual(names(fixOptions(t({ ...held, kind: 'type_changed', reason: 'type_changed' }))), ['Resync *', 'Accept types', 'Retry', 'Start from log', 'Remove']);
+  assert.deepEqual(names(fixOptions(t({ ...held, kind: 'type_changed', reason: 'type_changed' }))), ['Resync', 'Confirm type change', 'Retry', 'Start from log', 'Remove']);
   assert.deepEqual(names(fixOptions(t({ status: 'needs_action', kind: 'append_invalid', state: null }))), ['Remove']);
   const start = fixOptions(t({ ...held, kind: 'append_changed' }))[2].spec;
   assert.deepEqual([start?.action, start?.inputs], ['start-from-log', { table: 'public.t' }]);
@@ -105,4 +105,14 @@ test('a keyed not-started table is never pointed at Start from log', () => {
   assert.doesNotMatch(keyed[0].na ?? '', /from the log/);
   const append = fixOptions(t({ status: 'needs_action', kind: 'not_started', state: null, capture_mode: 'append', detail: null }));
   assert.match(append[0].na ?? '', /start it from the log/);
+});
+
+test('the agent cue: the suggested option’s action, none for a type change', () => {
+  const typed = t({ status: 'needs_action', kind: 'type_changed', state: 'needs_action', reason: 'type_changed', blocked_commit_lsn: '1/10' });
+  assert.equal(cueSpec(typed, fixOptions(typed)), undefined);
+  const blocked = t({ status: 'needs_action', kind: 'blocked', state: 'needs_action', blocked_commit_lsn: '1/10' });
+  assert.equal(cueSpec(blocked, fixOptions(blocked))?.action, 'retry');
+  // another hold with nothing suggested keeps the first option with an action
+  const fresh = t({ status: 'needs_action', kind: 'not_started', state: null, capture_mode: 'append', detail: null });
+  assert.equal(cueSpec(fresh, fixOptions(fresh))?.action, 'start-from-log');
 });

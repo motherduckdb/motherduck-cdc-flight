@@ -21,6 +21,8 @@ export type TableRow = {
   capture_mode: string | null; ignore_deletes: boolean | null; deletes_ignored: number | null;
   last_truncate_lsn: string | null; log_start_lsn: string | null; kept_aside: string | null;
   rebuild_error: string | null; refused_detail: string | null; waits_for_ingest: boolean | null;
+  /** the held schema change, as JSON (apply_status.schema_diff); NULL from an older writer */
+  schema_diff?: string | null;
 };
 
 export type SourceRow = {
@@ -194,7 +196,7 @@ export function details(t: TableRow, tz?: string): { why: string; since: string 
         since: t.waits_for_ingest ? 'Resync waits for the next ingest run' : t.since_at_s ? `Since ${ts(t.since_at_s)} (${formatAge(t.held_for_s)})` : '',
       };
     case 'type_changed':
-      return { why: `A column changed type: ${typedColumn(t.detail) ?? 'a source column'}`, since: `Blocked since ${ts(t.since_at_s)} (${formatAge(t.held_for_s)})` };
+      return { why: typeChangeText(t), since: `Blocked since ${ts(t.since_at_s)} (${formatAge(t.held_for_s)})` };
     case 'append_invalid':
       return { why: `Can’t capture as insert-only: ${t.reason === 'append_keyed_frames' ? 'its change log carries a key' : t.reason === 'append_partitioned' || /partitioned/.test(S(t.detail)) ? 'the table is partitioned' : 'its replica identity isn’t FULL'}`, since: t.since_at_s ? `Since ${ts(t.since_at_s)}` : '' };
     case 'not_started':
@@ -214,6 +216,26 @@ const CATALOG_TEXT: Record<string, string> = {
   column_rewrite: 'a column was added while the table was rewritten',
 };
 /** The column a type hold names (mirror.py: `column 'c' changed type …`). */
+/** The columns a type_changed hold names in schema_diff, with their old and new source
+ * types; empty when it has none (NULL from an older writer, or not valid JSON). An entry
+ * without both types is left out. */
+export function typeChanges(diff: string | null | undefined): { column: string; old: string; new: string }[] {
+  try {
+    const changed = (JSON.parse(S(diff)) as { changed?: unknown }).changed;
+    return Array.isArray(changed)
+      ? changed.filter((c) => c && typeof c.column === 'string' && c.old && c.new).map((c) => ({ column: c.column, old: S(c.old), new: S(c.new) }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+/** "A column changed type: name (old → new)", from schema_diff; the plain line without it. */
+export function typeChangeText(t: Pick<TableRow, 'detail' | 'schema_diff'>): string {
+  const cs = typeChanges(t.schema_diff);
+  if (!cs.length) return `A column changed type: ${typedColumn(t.detail) ?? 'a source column'}`;
+  const list = cs.map((c) => `${c.column} (${c.old} → ${c.new})`).join(', ');
+  return cs.length === 1 ? `A column changed type: ${list}` : `Columns changed type: ${list}`;
+}
 export const typedColumn = (detail: string | null): string | null => /^column '(.+?)' changed type/.exec(S(detail))?.[1] ?? null;
 /** A backfill refusal without its leading `<table>: `. */
 export const afterTable = (detail: string): string => detail.replace(/^[^\s:]+\.[^\s:]+: /, '');
@@ -264,7 +286,7 @@ export function help(t: TableRow): string {
         ? 'The source table changed in a way the change log doesn’t carry, so this table stopped updating. Resync takes an exact re-snapshot; Start from log continues from now, without the rows before it. The replica table keeps its data as of Last updated.'
         : 'The source table changed in a way the change log doesn’t carry, so the replica table may differ from it. It must be rebuilt from a fresh snapshot. The replica table keeps its data as of Last updated.';
     case 'type_changed':
-      return 'A source column changed type but the replica column kept its type, so values may differ. Resync rebuilds the table; if the values are fine, accept the new types and retry.';
+      return 'A source column changed type but the replica column kept its type, so values may differ. Resync rebuilds the table; if the values are fine, confirm the type change and retry.';
     case 'append_invalid':
       if (t.reason === 'append_keyed_frames') return 'This insert-only table’s change log carries a key, so append mode can’t apply it. Remove the table and add it again.';
       return t.reason === 'append_partitioned' || /partitioned/.test(S(t.detail))
