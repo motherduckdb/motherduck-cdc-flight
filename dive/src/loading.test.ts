@@ -105,3 +105,25 @@ test('the WAL card has no OK pill until its slots are read', () => {
   assert.match(loading, /Slots Loading…/);
   assert.match(render('source', { ...base, sourceSlots: { data: [] } }), /WAL limit and slot OK/);
 });
+
+test('a lost-columns hold: its line in code style, and the dropped columns with the setting', () => {
+  const held = {
+    ...TABLE, status: 'needs_action', kind: 'blocked', state: 'needs_action', reason: 'schema_changed', blocked_commit_lsn: '0/5A',
+    schema_diff: JSON.stringify({ schema_version: 3, missing: [['name', 'VARCHAR', 'text']], added: [['full_name', 'VARCHAR', 'text']] }),
+    retired_columns: JSON.stringify([['note', 'VARCHAR', 25, -1, 90, '2026-11-30T16:00:00+00:00'], ['tag', 'VARCHAR', 25, -1, 80]]),
+    dropped_columns: 'remove', dropped_columns_source: 'table',
+  };
+  const raw = (() => {
+    const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
+    const answers: Partial<Record<Name, StubAnswer>> = { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [held] } };
+    g.__answer = (sql) => answers[nameOf(sql)] ?? { data: [] };
+    g.__diveState = { view: 'source', source: 'shop', table: 'public.orders' };
+    return mod.exports.render('drawer');
+  })();
+  assert.match(raw, /Column <code[^>]*>name<\/code> no longer exists in PostgreSQL\. New column <code[^>]*>full_name<\/code> detected\./);
+  const text = raw.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(text, /Dropped columns note · dropped at the source 2026-11-30 16:00:00 UTC; old values kept/);
+  assert.match(text, /tag · dropped at the source; old values kept/);
+  assert.match(text, /Dropped columns: remove them from MotherDuck \(set for this table\)/);
+  assert.match(text, /Map columns .* Retry .* Resync .* Remove/);
+});

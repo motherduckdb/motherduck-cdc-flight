@@ -2,12 +2,13 @@
 // action panel), backfill, sync history, gaps, retention pin, history and technical details.
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatInt, formatTs, N, S } from '../format';
-import { CopyLink, Fact, LAG_NOTE, NameLink, SOURCE_CLOCK, StatusPill, Ticks, useReadOnly, useRows, useTableStatus, useView } from '../kit';
+import { CopyLink, Fact, LAG_NOTE, NameLink, SOURCE_CLOCK, StatusPill, Ticks, useReadOnly, useRows, useTableStatus, useView, renderCode } from '../kit';
 import { ActionButton } from '../action';
-import { AgentCue, TypeChangeCue } from './agent';
+import { AgentCue, QuestionCue } from './agent';
+import { askLostColumns, askTypeChange } from '../agent';
 import { PREVIEW_MINUTES } from '../actions';
 import { cueSpec, fixOptions, type FixOption } from '../fixes';
-import { afterTable, appendFacts, details, help, lastUpdated, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
+import { afterTable, appendFacts, details, help, lastUpdated, mapsColumns, retiredColumns, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
 import { OWNER } from '../owner';
 import * as Q from '../queries';
 import { caps, CARD, DISABLED, INK, MONO, MUTED, PAGE, RULE, STATUS } from '../theme';
@@ -23,6 +24,48 @@ export function openPreview(history: Record<string, unknown>[], nowS: number): {
   const ageS = nowS - N(newest.at_s);
   const leftS = (PREVIEW_MINUTES - 1) * 60 - ageS;
   return leftS > 0 ? { action: S(newest.action), actor: who(S(newest.actor)), ageS, leftS } : null;
+}
+
+const SETTING: Record<string, string> = { retire: 'keep old values', remove: 'remove them from MotherDuck' };
+const CHOICES: [string, string][] = [['retire', 'Keep old values'], ['remove', 'Remove from MotherDuck'], ['default', 'Use the source default']];
+
+/** Columns dropped at the source and kept with their old values, and the table's setting for
+ * the next drop, with a control (set-dropped-columns). Approved wording (D). Shown once the
+ * table has a dropped column or its apply reports the setting. */
+function DroppedColumns({ t }: { t: TableRow }) {
+  const [changing, setChanging] = useState(false);
+  const retired = retiredColumns(t.retired_columns);
+  if (!retired.length && t.dropped_columns == null) return null;
+  // NULL from an older writer: keep old values, the source's default
+  const setting = SETTING[t.dropped_columns ?? 'retire'] ?? SETTING.retire;
+  const own = t.dropped_columns_source === 'table';
+  return (
+    <Section title="Dropped columns">
+      {retired.map((c) => (
+        <div key={c.name} style={{ padding: '6px 0', borderTop: `1px solid ${RULE}`, fontSize: 14 }}>
+          <code style={{ fontFamily: MONO }}>{c.name}</code> · dropped at the source{c.at ? ` ${formatTs(Date.parse(c.at) / 1000)}` : ''}; old values kept
+        </div>
+      ))}
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 12px', alignItems: 'center' }}>
+        <span>Dropped columns: {setting} {own ? '(set for this table)' : '(this source’s default)'}</span>
+        <button type="button" className="linkish" aria-expanded={changing} onClick={() => setChanging(!changing)}>Change</button>
+      </div>
+      {changing ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+            {CHOICES.map(([value, label]) => (
+              <ActionButton
+                key={value}
+                label={label}
+                spec={{ source: t.source_id, target: t.table_name, action: 'set-dropped-columns', verb: 'change the setting', title: 'Dropped columns', would: `Dropped columns: ${value === 'default' ? 'this source’s default' : SETTING[value]}. Applies to columns dropped from now on; columns already dropped stay as they are.`, inputs: { table: t.table_name, droppedColumns: value } }}
+              />
+            ))}
+          </div>
+          <span style={{ fontSize: 12, color: MUTED }}>Applies to columns dropped from now on; columns already dropped stay as they are.</span>
+        </div>
+      ) : null}
+    </Section>
+  );
 }
 
 function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
@@ -128,7 +171,7 @@ export function Drawer() {
 
             <section aria-label="Status" style={{ display: 'flex', flexDirection: 'column', gap: 8, background: PAGE, border: `2px solid ${INK}`, borderRadius: 14, padding: '16px 18px' }}>
               <h3 style={{ margin: 0, fontWeight: 400, ...caps(12, 0.14), color: MUTED }}>Status</h3>
-              <p style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{d.why === '—' ? 'Replicating · caught up' : d.why}</p>
+              <p style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{d.why === '—' ? 'Replicating · caught up' : renderCode(d.why)}</p>
               {d.since ? <p style={{ margin: 0, fontSize: 14 }}>{d.since}</p> : null}
               <p style={{ margin: 0, fontSize: 14 }}>{help(t)}</p>
               {t.rebuild_error ? <p style={{ margin: 0, fontSize: 14 }}><strong style={{ fontWeight: 600 }}>Rebuild failed:</strong> {t.rebuild_error} The replica table keeps its current data.</p> : null}
@@ -163,7 +206,9 @@ export function Drawer() {
               <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
                 {fixOptions(t).map((o) => <OptionCard key={o.name} o={o} reason={reason} owner={owner} />)}
               </div>
-              {t.kind === 'type_changed' ? <TypeChangeCue source={t.source_id} table={t.table_name} /> : <AgentCue spec={cueSpec(t, fixOptions(t))} />}
+              {t.kind === 'type_changed' ? <QuestionCue source={t.source_id} text={askTypeChange(t.table_name)} />
+                : mapsColumns(t) ? <QuestionCue source={t.source_id} text={askLostColumns(t.table_name)} />
+                : <AgentCue spec={cueSpec(t, fixOptions(t))} />}
             </Section>
 
             {t.generation_id && (t.kind === 'rebuilding' || t.kind === 'rebuild_failed') ? (
@@ -190,6 +235,8 @@ export function Drawer() {
                 </div>
               )) : <p style={{ margin: 0, color: MUTED }}>None in the last 30 days.</p>)}
             </Section>
+
+            <DroppedColumns t={t} />
 
             <Section title="Change log retention">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>

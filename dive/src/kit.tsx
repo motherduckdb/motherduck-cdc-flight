@@ -187,3 +187,9 @@ export function Fact({ k, v, mono = true }: { k: ReactNode; v: ReactNode; mono?:
 
 export const LAG_NOTE = 'Status is read from operational logs that can lag or miss runs; actions always re-check before changing anything.';
 export const SOURCE_CLOCK = 'Commit time on the source database.';
+
+/** Text with `names` in code style (the hold lines that name columns); plain text otherwise. */
+export function renderCode(text: string): ReactNode {
+  if (!text.includes('`')) return text;
+  return text.split(/`([^`]+)`/).map((part, i) => (i % 2 ? <code key={i} style={{ fontFamily: MONO, fontSize: '0.92em' }}>{part}</code> : part));
+}

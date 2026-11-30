@@ -237,6 +237,11 @@ WOULD = {
     "it is never ingested; every mirror then needs a resync",
     "delete-source": "delete source: stop capturing it; drop 2 object(s) this code created; "
     "1 left for the DBA; mirrors and the log are kept",
+    "map-columns": "map 1 rename(s) and 1 drop(s) (retire) of public.example: choose rename only "
+    "if you ran RENAME COLUMN: a drop followed by an add is a drop (a rename keeps the old "
+    "values under the new name)",
+    "set-dropped-columns": "public.example: dropped columns remove from now on (remove); "
+    "retired ones stay",
 }
 EXAMPLES = (
     """
@@ -246,7 +251,10 @@ INSERT INTO audit BY NAME
          'example' AS action, '{"table":"public.example"}' AS inputs, true AS dry_run,
          json_object('status', 'would', 'detail', d, 'next_steps', []::VARCHAR[],
                      'drop', CASE WHEN a = 'delete-source' THEN ['publication md_cdc_logs_pub', 'role md_cdc_logs_ingest'] END,
-                     'dba', CASE WHEN a = 'delete-source' THEN ['DROP ROLE md_cdc_logs_owner;'] END) AS result,
+                     'dba', CASE WHEN a = 'delete-source' THEN ['DROP ROLE md_cdc_logs_owner;'] END,
+                     -- the real-run-only actions' dry runs return their confirmation
+                     'confirm', CASE a WHEN 'map-columns' THEN 'MAP COLUMNS public.example 0123456789ab'
+                                       WHEN 'set-dropped-columns' THEN 'SET DROPPED COLUMNS public.example remove' END) AS result,
          'alice@example.com' AS started_by, 'dive-example-would-' || a AS request_id
   FROM (VALUES """
     + ", ".join(f"('{a}', '{d.replace(chr(39), chr(39) * 2)}')" for a, d in WOULD.items())

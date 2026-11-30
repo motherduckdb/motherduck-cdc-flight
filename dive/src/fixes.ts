@@ -5,7 +5,7 @@
 import type { ActionSpec } from './action';
 import { RESYNC_COST } from './actions';
 import { formatInt } from './format';
-import type { TableRow } from './model';
+import { lostColumns, mapsColumns, retiredColumns, type TableRow } from './model';
 
 export type FixOption = {
   name: string;
@@ -146,6 +146,31 @@ export function fixOptions(t: TableRow): FixOption[] {
   });
   const na = (o: FixOption, why: string): FixOption => ({ ...o, na: why, spec: undefined, suggested: false });
 
+  // A schema change that loses columns: the owner says what happened to each (approved, D).
+  // Nothing suggested: only the owner knows whether a column was renamed or dropped.
+  if (mapsColumns(t)) {
+    const { missing, added } = lostColumns(t.schema_diff);
+    const mapCols: FixOption = {
+      name: 'Map columns',
+      does: 'Tell the pipeline what happened to each missing column: renamed to a new column, or dropped. Then retry.',
+      cost: 'Choose renamed only if you ran RENAME COLUMN; a drop followed by an add is a drop. A wrong answer leaves wrong values in the replica until a resync.',
+      spec: {
+        ...base,
+        action: 'map-columns',
+        verb: 'map columns',
+        would: 'Tell the pipeline what happened to each missing column: renamed to a new column, or dropped. Then retry.',
+        inputs: { table: t.table_name },
+        columns: {
+          missing,
+          added,
+          retired: retiredColumns(t.retired_columns).map((c) => c.name),
+          defaultDrop: t.dropped_columns === 'remove' ? 'remove' : 'retire',
+        },
+      },
+    };
+    return [mapCols, retry(), resync(), remove()];
+  }
+
   switch (t.kind) {
     // Insert-only and catalog holds: Resync first.
     case 'append_changed':
@@ -256,7 +281,7 @@ export const NO_DEFAULT_FIX: ReadonlySet<string> = new Set(['type_changed']);
 
 /** The action the drawer's agent cue names for a table: the suggested option's if it has one,
  * else the first option that does; none for a hold with no default fix. */
-export function cueSpec(t: Pick<TableRow, 'kind'>, opts: FixOption[]): ActionSpec | undefined {
-  if (NO_DEFAULT_FIX.has(t.kind)) return undefined;
+export function cueSpec(t: Pick<TableRow, 'kind' | 'reason' | 'schema_diff'>, opts: FixOption[]): ActionSpec | undefined {
+  if (NO_DEFAULT_FIX.has(t.kind) || mapsColumns(t)) return undefined;
   return (opts.find((o) => o.suggested && o.spec) ?? opts.find((o) => o.spec))?.spec;
 }

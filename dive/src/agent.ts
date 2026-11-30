@@ -142,6 +142,8 @@ const ASK: Record<ActionName, (target: string, source: string) => string> = {
   retry: (t) => `retrying ${t}`,
   resync: (t) => `resyncing ${t}`,
   'start-from-log': (t) => `starting ${t} from the log`,
+  'map-columns': (t) => `mapping the missing columns of ${t}`,
+  'set-dropped-columns': (t) => `setting ${t}'s dropped columns`,
   'resync-all': (_, s) => `resyncing the next queued table on ${s}`,
   'compact-now': (_, s) => `compacting the change log of ${s}`,
   add: (t) => `enabling ${t}`,
@@ -160,3 +162,7 @@ export const askAgent = (spec: { action: ActionName; source: string; target: str
 /** The cue for a type change (approved): no action named, since the fix depends on the change. */
 export const askTypeChange = (table: string) =>
   `You can also ask the agent beside this Dive: “Which fix fits this type change on ${table}?”`;
+
+/** The cue for a schema change that loses columns (approved, D): only the owner knows which. */
+export const askLostColumns = (table: string) =>
+  `You can also ask the agent beside this Dive: “Which columns of ${table} were renamed or dropped?”`;
