@@ -630,7 +630,7 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
         assert again == []  # idempotent: nothing on a current schema
     screens = every(path)
     assert screens.pop("statusAsOf") == [{"as_of_at_s": None}]  # an aggregate: no status yet
-    assert len(screens.pop("opsColumns")) == 13  # the probe: every optional column exists
+    assert len(screens.pop("opsColumns")) == 15  # the probe: every optional column exists
     assert all(rows == [] for rows in screens.values())
 
 
@@ -1035,32 +1035,34 @@ def test_the_logs_screens_filters(logged):
 
 
 def test_the_logs_setting_reads_flights_with_or_without_its_columns(tmp_path):
-    """logsSetting: NULL (unknown) on an ops db without flights.logs_enabled/logs_days (the
-    deploy DDL today) or before a redeploy; the deployed values once the columns exist."""
+    """logsSetting: the deployed values (deploy_flights writes true/N or false/NULL); NULL,
+    read as unknown, for a row written before a redeploy, and (logsSettingOld) on an older
+    ops db without flights.logs_enabled/logs_days."""
     path = tmp_path / "cdc_ops.duckdb"
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{path}' AS cdc_ops")
         deploy_dive.create_schema(con)
-        for source in (SOURCE, "other"):
+        for source, enabled, days in [
+            (SOURCE, True, 7),
+            ("off", False, None),
+            ("other", None, None),
+        ]:
             con.execute(
-                "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id) VALUES (?, 'ingest', ?)",
-                [source, f"{source}-f"],
+                "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, logs_enabled, logs_days) "
+                "VALUES (?, 'ingest', ?, ?, ?)",
+                [source, f"{source}-f", enabled, days],
             )
+    want = [("off", False, None), ("other", None, None), (SOURCE, True, 7)]
     _, rows = read(path, "logsSetting")
-    assert [tuple(r.values()) for r in rows] == [("other", None, None), (SOURCE, None, None)]
-    with duckdb.connect() as con:
+    assert [tuple(r.values()) for r in rows] == want
+    _, rows = read(path, "logsSetting", "source")
+    assert [tuple(r.values()) for r in rows] == [(SOURCE, True, 7)]
+    with duckdb.connect() as con:  # an older ops db: the columns not there yet
         con.execute(f"ATTACH '{path}' AS cdc_ops")
-        con.execute("ALTER TABLE cdc_ops.main.flights ADD COLUMN logs_enabled BOOLEAN")
-        con.execute("ALTER TABLE cdc_ops.main.flights ADD COLUMN logs_days INTEGER")
-        con.execute(
-            "UPDATE cdc_ops.main.flights SET logs_enabled = true, logs_days = 7 WHERE source_id = ?",
-            [SOURCE],
-        )
-    with duckdb.connect() as con:
-        con.execute(f"ATTACH '{path}' AS ops (READ_ONLY)")
-        full = SNAPSHOT["with_columns"]["logsSetting"]
-        assert con.execute(full["all"]).fetchall() == [("other", None, None), (SOURCE, True, 7)]
-        assert con.execute(full["source"]).fetchall() == [(SOURCE, True, 7)]
+        con.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN logs_enabled")
+        con.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN logs_days")
+    _, rows = read(path, "logsSettingOld")
+    assert [tuple(r.values()) for r in rows] == [(s, None, None) for s, _, _ in want]
 
 
 def test_the_last_runs_are_the_newest_ingest_and_apply_runs(tmp_path):
@@ -2242,7 +2244,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
             deploy_dive.create_schema(con)
     _, rows = read(full, "opsColumns")
     names = {r["col"] for r in rows}
-    assert len(names) == 13  # every optional column is one the deploy creates
+    assert len(names) == 15  # every optional column is one the deploy creates
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{old}' AS cdc_ops")
         con.execute("USE cdc_ops")
