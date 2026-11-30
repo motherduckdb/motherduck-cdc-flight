@@ -26,15 +26,37 @@ export function useView() {
  * refreshed share (src/action.tsx provides it). */
 export const RefreshTick = createContext(0);
 
+/**
+ * What a query has answered so far. `loading` means no answer yet: still running, or not
+ * started (a disabled query, or the first render before the fetch begins, report neither
+ * loading nor done), so an empty `rows` never reads as "nothing there" until the query has
+ * succeeded. `fallback` is what to render instead: the error, or Loading.
+ */
+export type Answer = { rows: Record<string, unknown>[]; loading: boolean; error: string | null; fallback: ReactNode };
+
+export const Loading = () => <p role="status" style={{ margin: 0, color: MUTED, fontSize: 14 }}>Loading…</p>;
+const QueryError = ({ message }: { message: string }) => (
+  <p role="alert" style={{ margin: 0, color: '#B3261E', fontSize: 13 }}>Couldn’t read the status: {message}</p>
+);
+
+/** A useSQLQuery result as an Answer. Rows of a previous answer stay while a new one loads. */
+export function answerOf(r: { data: unknown; isError: boolean; error?: unknown }): Answer {
+  const error = r.isError ? String((r.error as { message?: unknown } | null)?.message ?? r.error) : null;
+  const loading = !r.isError && r.data === undefined;
+  return { rows: rowsOf(r.data), loading, error, fallback: error !== null ? <QueryError message={error} /> : loading ? <Loading /> : null };
+}
+
+const NOT_YET: Answer = answerOf({ data: undefined, isError: false });
+
+/** What to render until every answer is in: the first error, else Loading; null when all are. */
+export function waitFor(...answers: Answer[]): ReactNode {
+  return answers.find((a) => a.error !== null)?.fallback ?? answers.find((a) => a.loading)?.fallback ?? null;
+}
+
 /** Rows of a query, with what to render instead while it loads or fails. */
-export function useRows(sql: string, opts: { enabled?: boolean } = {}) {
+export function useRows(sql: string, opts: { enabled?: boolean } = {}): Answer {
   const tick = useContext(RefreshTick);
-  const r = useSQLQuery(tick ? `${sql}\n/* refresh ${tick} */` : sql, { enabled: opts.enabled ?? true });
-  const rows = rowsOf(r.data);
-  const fallback: ReactNode = r.isError
-    ? <p role="alert" style={{ margin: 0, color: '#B3261E', fontSize: 13 }}>Couldn’t read the status: {String(r.error?.message ?? r.error)}</p>
-    : r.isLoading && !r.data ? <div className="skeleton" /> : null;
-  return { rows, fallback, loading: r.isLoading && !r.data };
+  return answerOf(useSQLQuery(tick ? `${sql}\n/* refresh ${tick} */` : sql, { enabled: opts.enabled ?? true }));
 }
 
 /**
@@ -42,23 +64,24 @@ export function useRows(sql: string, opts: { enabled?: boolean } = {}) {
  * writer's lacks some: queries.ts OPTIONAL_COLUMNS). A failed probe reads as none present,
  * which is always safe: the status then decides from the stored texts.
  */
-export function useTableStatus() {
+export function useTableStatus(): Answer {
   // once per page, without the refresh tick: a schema doesn't change between refreshes
   const probe = useSQLQuery(Q.opsColumns());
   const ready = probe.isSuccess || probe.isError;
   const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
   const t = useRows(Q.tableStatus(Q.ALL, has), { enabled: ready });
-  return ready ? t : { rows: [] as Record<string, unknown>[], fallback: <div className="skeleton" />, loading: true };
+  return ready ? t : NOT_YET;
 }
 
 /** Read replica sources' diagnostics, by source (queries.ts sourceStandby), after the same
  * column probe: an ops db without `standby` has no read replica source. */
-export function useSourceStandby(): Map<string, StandbyRow> {
+export function useSourceStandby(): Answer & { bySource: Map<string, StandbyRow> } {
   const probe = useSQLQuery(Q.opsColumns());
   const ready = probe.isSuccess || probe.isError;
   const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
   const t = useRows(Q.sourceStandby(Q.ALL, has), { enabled: ready });
-  return new Map((ready ? t.rows : []).map((r) => { const x = standbyRow(r); return [x.source_id, x]; }));
+  const a = ready ? t : NOT_YET;
+  return { ...a, bySource: new Map(a.rows.map((r) => { const x = standbyRow(r); return [x.source_id, x]; })) };
 }
 
 /** Who may act: the owner injected at deploy, compared with the viewer (owner.ts). */

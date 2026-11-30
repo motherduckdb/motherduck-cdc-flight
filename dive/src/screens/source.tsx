@@ -2,7 +2,7 @@
 // retention, setup check and danger zone (read-only until phase 2 brings the actions).
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
-import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, useSourceStandby, useTableStatus, useView } from '../kit';
+import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
 import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow } from '../model';
 import { OWNER } from '../owner';
 import * as Q from '../queries';
@@ -24,7 +24,10 @@ export function SourcePage() {
   const standby = useSourceStandby();
   const [dangerOpen, setDangerOpen] = useState<boolean | null>(null);
   const s = src.rows.map(sourceRow).find((x) => x.source_id === v.source);
-  if (src.fallback) return <>{src.fallback}</>;
+  // Nothing until every query the page counts from has answered: an unread table list
+  // would show as "0 enabled" and "0 of 0 tables caught up".
+  const wait = waitFor(src, tbl, pipe, standby);
+  if (wait) return <>{wait}</>;
   if (!s) return <p style={{ margin: 0, color: MUTED }}>No status for source {v.source ?? '—'}.</p>;
   const tables = tbl.rows.map(tableRow).filter((t) => t.source_id === s.source_id);
   const shown = tables.filter(visible).sort(byProblem);
@@ -34,7 +37,7 @@ export function SourcePage() {
   const rec = recovery(s, shown);
   const p = pipe.rows.find((r) => r.source_id === s.source_id) ?? {};
   const w = wal(s);
-  const replica = standby.get(s.source_id) ?? null;
+  const replica = standby.bySource.get(s.source_id) ?? null;
   const conflict = conflictReason(s);
   const danger = dangerOpen ?? w.lost;
   const summary = [...new Set(enabled.map((t) => shownStatus(t)))]
@@ -264,13 +267,15 @@ function ReplicaCard({ r, lastRun }: { r: StandbyRow; lastRun: string | null }) 
 
 function WalCard({ s }: { s: SourceRow }) {
   const w = wal(s);
-  const hist = useRows(Q.walHistory(Q.ALL)).rows.filter((r) => r.source_id === s.source_id);
+  const walHist = useRows(Q.walHistory(Q.ALL));
+  const hist = walHist.rows.filter((r) => r.source_id === s.source_id);
   const limit = s.retained_bytes != null && s.safe_wal_size != null ? N(s.retained_bytes) + N(s.safe_wal_size) : null;
   const now = Date.now() / 1000;
   const x0 = now - 7 * 86400;
   const peak = Math.max(limit ?? 0, ...hist.map((r) => N(r.retained_bytes)), 1);
   const pts = hist.filter((r) => r.retained_bytes != null).map((r) => `${(((N(r.at_s) - x0) / (7 * 86400)) * 560).toFixed(1)},${(122 - (N(r.retained_bytes) / peak) * 110).toFixed(1)}`).join(' ');
-  const slots = useRows(Q.sourceSlots(Q.ALL)).rows.filter((r) => r.source_id === s.source_id).map((r) => ({ ...r, retained_bytes: r.retained_bytes == null ? null : N(r.retained_bytes), epoch: r.epoch == null ? null : N(r.epoch) }) as unknown as SlotRow);
+  const slotQ = useRows(Q.sourceSlots(Q.ALL));
+  const slots = slotQ.rows.filter((r) => r.source_id === s.source_id).map((r) => ({ ...r, retained_bytes: r.retained_bytes == null ? null : N(r.retained_bytes), epoch: r.epoch == null ? null : N(r.epoch) }) as unknown as SlotRow);
   const others = extraSlots(slots);
   // Finish recovery: the newest completed transition again (fixes.ts finishRecovery).
   const last = useRows(Q.lastTransition(Q.ALL)).rows.find((r) => r.source_id === s.source_id);
@@ -308,6 +313,7 @@ function WalCard({ s }: { s: SourceRow }) {
       </dl>
       <div style={{ display: 'flex', flexDirection: 'column' }}>
         <div style={{ ...caps(11, 0.12), color: MUTED, paddingBottom: 6 }}>Slots</div>
+        {slotQ.fallback}
         {slots.map((x) => (
           <div key={x.slot_name} style={{ display: 'grid', gridTemplateColumns: '200px minmax(0, 1fr) 120px', gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: `1px solid ${RULE}` }}>
             <span style={{ fontFamily: MONO, fontSize: 13, overflowWrap: 'anywhere' }}>{x.slot_name}</span>
@@ -324,7 +330,7 @@ function WalCard({ s }: { s: SourceRow }) {
           {limit ? <line x1="0" y1={122 - (limit / peak) * 110} x2="560" y2={122 - (limit / peak) * 110} stroke="#E23F35" strokeWidth="1.5" strokeDasharray="4 4" /> : null}
           {pts ? <polyline points={pts} fill="none" stroke={INK} strokeWidth="2.5" strokeLinejoin="round" /> : null}
         </svg>
-        {!pts ? <span style={{ fontSize: 12, color: MUTED }}>No ingest runs in the last 7 days.</span> : null}
+        {walHist.fallback ?? (!pts ? <span style={{ fontSize: 12, color: MUTED }}>No ingest runs in the last 7 days.</span> : null)}
       </figure>
     </Card>
   );
@@ -378,7 +384,8 @@ function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: n
 }
 
 function RetentionCard({ s, p }: { s: SourceRow; p: Record<string, unknown> }) {
-  const pins = useRows(Q.sourcePins(Q.ALL)).rows.filter((r) => r.source_id === s.source_id);
+  const pinQ = useRows(Q.sourcePins(Q.ALL));
+  const pins = pinQ.rows.filter((r) => r.source_id === s.source_id);
   const v = useView();
   const keep = p.keep_hours != null ? formatAge(N(p.keep_hours) * 3600) : '—';
   const reasonOf = (r: Record<string, unknown>) =>
@@ -404,7 +411,7 @@ function RetentionCard({ s, p }: { s: SourceRow; p: Record<string, unknown> }) {
             <span style={{ fontSize: 12, color: MUTED, textAlign: 'right' }}>est. expiry <span style={{ fontFamily: MONO, color: INK }}>{r.expires_at_s != null ? formatTs(r.expires_at_s) : 'none'}</span></span>
           </div>
         ))}
-        {!pins.length ? <p style={{ margin: 0, padding: '10px 0', borderTop: `1px solid ${RULE}`, color: MUTED }}>No pins reported.</p> : null}
+        {pinQ.fallback ?? (!pins.length ? <p style={{ margin: 0, padding: '10px 0', borderTop: `1px solid ${RULE}`, color: MUTED }}>No pins reported.</p> : null)}
       </div>
       <p style={{ margin: 0, fontSize: 13, color: MUTED }}>A pin keeps changes a table still needs. When a pinned change reaches the retention limit, that table needs a resync.</p>
     </Card>
@@ -412,8 +419,11 @@ function RetentionCard({ s, p }: { s: SourceRow; p: Record<string, unknown> }) {
 }
 
 function SetupCard({ s }: { s: SourceRow }) {
-  const r = useRows(Q.sourceSetup(Q.ALL)).rows.find((x) => x.source_id === s.source_id);
-  const tls = useRows(Q.tls(Q.ALL)).rows.find((x) => x.source_id === s.source_id);
+  const setup = useRows(Q.sourceSetup(Q.ALL));
+  const tlsQ = useRows(Q.tls(Q.ALL));
+  const r = setup.rows.find((x) => x.source_id === s.source_id);
+  const tls = tlsQ.rows.find((x) => x.source_id === s.source_id);
+  const wait = waitFor(setup, tlsQ);
   const warnings = listOf(r?.warnings).map(S);
   const Check = ({ ok, children, detail }: { ok: boolean; children: ReactNode; detail?: string }) => (
     <li style={{ display: 'grid', gridTemplateColumns: '22px minmax(0, 1fr)', gap: 10, alignItems: 'start', padding: '9px 0', borderTop: `1px solid ${RULE}` }}>
@@ -428,6 +438,7 @@ function SetupCard({ s }: { s: SourceRow }) {
   return (
     <Card label="Setup check" style={{ flex: '1 1 460px', minWidth: 0, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 14 }}>
       <SectionTitle>Setup check</SectionTitle>
+      {wait ?? <>
       <p style={{ margin: 0, fontSize: 13, color: MUTED }}>
         {r ? <>Last checked <span style={{ fontFamily: MONO, color: INK }}>{formatTs(r.at_s)}</span> · {S(r.status)} · {warnings.length} warning{warnings.length === 1 ? '' : 's'}</> : 'No setup check reported yet.'}
       </p>
@@ -438,6 +449,7 @@ function SetupCard({ s }: { s: SourceRow }) {
         {warnings.map((w) => <Check key={w} ok={false}>{w}</Check>)}
         {tls ? <Check ok={!tls.warn} detail={tlsText(tls.breakdown)}>TLS: {S(tls.tls)}</Check> : null}
       </ul>
+      </>}
     </Card>
   );
 }
