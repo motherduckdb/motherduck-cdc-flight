@@ -3,11 +3,12 @@
 import { useState } from 'react';
 import { useDiveState } from '@motherduck/react-sql-query';
 import { formatInt, formatTs } from '../format';
-import { CopyLink, LAG_NOTE, NameLink, ReadOnlyNotice, SOURCE_CLOCK, SourcePill, StatusPill, TickLegend, Ticks, useReadOnly, useRows, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
+import { CopyLink, LAG_NOTE, NameLink, ReadOnlyNotice, SOURCE_CLOCK, SourcePill, StatusPill, TickLegend, Ticks, useReadOnly, useRows, usePackages, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
 import { byProblem, details, isIssue, lastUpdated, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, ticksOf, usually, visible, wal, type SourceRow, type TableRow } from '../model';
 import * as Q from '../queries';
 import { ActionText } from '../action';
 import { actionsOf } from '../fixes';
+import { availableText, type SourcePackage } from '../release';
 import { caps, card, CARD, INK, LABEL, MONO, MUTED, PAGE, RULE, STATUS, toggle, walColor, type Tick } from '../theme';
 
 
@@ -17,6 +18,7 @@ export function useSources() {
   const tbl = useTableStatus();
   const mk = useRows(Q.syncMarks(Q.ALL));
   const standby = useSourceStandby();
+  const packages = usePackages(); // never waited for: no package or no flag until it answers
   // No card until every query has answered: a source's tables, marks and replica badge are
   // never shown as empty while they load (a "0 tables" that only means "not read yet").
   const fallback = waitFor(src, tbl, mk, standby);
@@ -24,7 +26,7 @@ export function useSources() {
   const marks = new Map(mk.rows.map((r) => [`${r.source_id}\u0000${r.table_name}`, ticksOf(r.marks)]));
   const list = src.rows.map(sourceRow).map((s) => {
     const own = tables.filter((t) => t.source_id === s.source_id);
-    return { s, tables: own.filter(visible).sort(byProblem), head: sourceHeadline(s, own), replica: standby.bySource.has(s.source_id) };
+    return { s, tables: own.filter(visible).sort(byProblem), head: sourceHeadline(s, own), replica: standby.bySource.has(s.source_id), pkg: packages.get(s.source_id) ?? null };
   });
   list.sort((a, b) => a.head.rank - b.head.rank || sourceName(a.s).localeCompare(sourceName(b.s)));
   return { list: fallback ? [] : list, marks, fallback, loading: fallback !== null };
@@ -108,18 +110,19 @@ export function WalMeter({ s }: { s: SourceRow }) {
   );
 }
 
-export function LastSync({ s, failed = false }: { s: SourceRow; failed?: boolean }) {
+export function LastSync({ s, failed = false, extra = null }: { s: SourceRow; failed?: boolean; extra?: string | null }) {
   const every = usually(s);
   return (
     <span style={{ fontSize: 13, color: MUTED }}>
       Last sync <span style={{ fontFamily: MONO, fontSize: 12, color: INK }}>{formatTs(s.last_sync_at_s)}{failed && s.last_sync_status === 'failed' ? ' (failed)' : ''}</span>
       {every ? ` · ${every}` : ''}
+      {extra ?? ''}
     </span>
   );
 }
 
-function SourceCard({ s, tables, head, marks, only, readOnly, collapsedOnly = false, replica = false }: {
-  replica?: boolean;
+function SourceCard({ s, tables, head, marks, only, readOnly, collapsedOnly = false, replica = false, pkg = null }: {
+  replica?: boolean; pkg?: SourcePackage | null;
   s: SourceRow; tables: TableRow[]; head: ReturnType<typeof sourceHeadline>; marks: Map<string, Tick[]>;
   only: boolean; readOnly: boolean; collapsedOnly?: boolean;
 }) {
@@ -150,7 +153,7 @@ function SourceCard({ s, tables, head, marks, only, readOnly, collapsedOnly = fa
           <span style={{ fontSize: 14, minWidth: 0 }}>{head.headline}</span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 18px', alignItems: 'center' }}>
-          <LastSync s={s} />
+          <LastSync s={s} extra={availableText(pkg)} />
           <WalMeter s={s} />
           {head.rank === 0 && readOnly ? <CopyLink select={() => v.go('source', s.source_id)} /> : null}
           {wal(s).lost && !readOnly ? (

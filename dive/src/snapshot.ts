@@ -3,6 +3,7 @@
 import { ACTIONS, EXAMPLES, FLIGHT_KEYS, PREVIEW_MINUTES, RESYNC_COST, buildConfig, type ActionName } from './actions.ts';
 import * as Q from './queries.ts';
 import { ALL, QUERIES } from './queries.ts';
+import { PYPI_JSON } from './release.ts';
 
 export const SNAPSHOT_SOURCE = 'phase2';
 export const SNAPSHOT_PREVIEW = '00000000-0000-4000-8000-000000000001';
@@ -31,6 +32,8 @@ export function render(): string {
       {
         source: SNAPSHOT_SOURCE,
         queries: Object.fromEntries(entries),
+        // the one query that reads outside the ops share (docs/dive.md): checked offline
+        outside: { latestRelease: { url: PYPI_JSON, sql: Q.latestRelease() } },
         actions,
         flight_keys: FLIGHT_KEYS,
         resync_cost: RESYNC_COST,

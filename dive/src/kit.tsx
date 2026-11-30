@@ -7,6 +7,7 @@ import { rowsOf } from './format';
 import { OWNER, readOnlyReason, VIEWER_SQL } from './owner';
 import * as Q from './queries';
 import { standbyRow, type StandbyRow } from './model';
+import { latestOf, sourcePackage, type PackageRow, type SourcePackage } from './release';
 import { card, caps, CARD, INK, MONO, MUTED, pill, RULE, SOURCE_STATUS, STATUS, TICK, type SourceStatus, type Status, type Tick } from './theme';
 
 /** Where the viewer is: kept in the Dive's state, so a copied link reopens the same view. */
@@ -77,6 +78,23 @@ export function useTableStatus(): Answer {
   const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
   const t = useRows(Q.tableStatus(Q.ALL, has), { enabled: ready });
   return ready ? t : NOT_YET;
+}
+
+/** Each source's deployed package, with PyPI's newer release when there is one
+ * (src/release.ts). Never part of a screen's wait or error: without the flights rows a
+ * source shows no package, and without PyPI's answer no flag. PyPI is read once per page,
+ * without the refresh tick. */
+export function usePackages(): Map<string, SourcePackage> {
+  const rows = useRows(Q.sourcePackages(Q.ALL));
+  const pypi = useSQLQuery(Q.latestRelease());
+  const latest = pypi.isError ? null : latestOf(rowsOf<{ latest?: unknown }>(pypi.data));
+  const out = new Map<string, SourcePackage>();
+  if (rows.error !== null) return out;
+  for (const r of rows.rows as PackageRow[]) {
+    const p = sourcePackage(r, latest);
+    if (p) out.set(r.source_id, p);
+  }
+  return out;
 }
 
 /** Read replica sources' diagnostics, by source (queries.ts sourceStandby), after the same
