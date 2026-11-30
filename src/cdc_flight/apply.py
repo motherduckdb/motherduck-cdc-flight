@@ -24,6 +24,7 @@ from cdc_flight.mirror import (
     SCHEMA_CHANGED,
     Blocked,
     Column,
+    ColumnMap,
     MirrorColumns,
     RetiredColumn,
     cast_sql,
@@ -151,6 +152,39 @@ def _retired_in_batch(columns):
     """The columns this batch retired whose pre-drop cells it still writes (none for a
     plain list)."""
     return columns.retired_in_batch() if isinstance(columns, MirrorColumns) else []
+
+
+def column_maps(rows):
+    """{schema_version: ColumnMap} from head's column_maps list."""
+    maps = {}
+    for row in rows or ():
+        renames, drops = maps.setdefault(row["v"], ([], []))
+        if row["k"] == "rename":
+            renames.append((row["o"], row["n"]))
+        else:
+            drops.append((row["o"], row["m"]))
+    return {v: ColumnMap(tuple(sorted(r)), tuple(sorted(d))) for v, (r, d) in maps.items()}
+
+
+def translate_renamed(events, columns, steps):
+    """An owner's rename (map-columns) at step k: the events of earlier steps carry the
+    old name, read as the new one (the same column, renamed at the source)."""
+    renamed = getattr(columns, "renamed", ())
+    if not renamed:
+        return events
+    out = []
+    for event, step in zip(events, steps, strict=True):
+        names = {old: new for old, new, k, _ in renamed if step < k}
+        if names and event["payload"]:
+            payload = {
+                side: None
+                if image is None
+                else {names.get(name, name): image[name] for name in image}
+                for side, image in event["payload"].items()
+            }
+            event = dict(event, payload=payload)
+        out.append(event)
+    return out
 
 
 def strip_readded(events, columns, steps):
@@ -350,6 +384,13 @@ class Apply:
         "previews": "CREATE TABLE IF NOT EXISTS {m}previews (id VARCHAR PRIMARY KEY, "
         "action VARCHAR, inputs_hash VARCHAR, created_at TIMESTAMPTZ, used_at TIMESTAMPTZ, "
         "used_by VARCHAR, actor VARCHAR)",
+        # An owner's answer to an ambiguous schema change (the table-action map-columns),
+        # per generation and schema version: what each missing column became. Apply reads
+        # it when it reconciles that version (dev-docs/apply.md, dropped columns).
+        "column_maps": "CREATE TABLE IF NOT EXISTS {m}column_maps (relation_id UINTEGER, "
+        "generation_id VARCHAR, schema_version VARCHAR, old_name VARCHAR, new_name VARCHAR, "
+        "kind VARCHAR, mode VARCHAR, run_id VARCHAR, actor VARCHAR, created_at TIMESTAMPTZ, "
+        "PRIMARY KEY(relation_id, generation_id, schema_version, old_name))",
     }
     # The source key version the mirror was built under (see key_limit).
     # held_since: when the table first left `live` (kept across held-to-held
@@ -382,6 +423,10 @@ class Apply:
                 # The table's own dropped-columns mode (retire | remove; NULL: the source's
                 # default, drop_mode.py), set by the table-action set-dropped-columns.
                 ("dropped_columns", "VARCHAR"),
+                # A schema hold's columns (missing and added, the version), for the
+                # operations Dive's map-columns form: written with every state change, so
+                # NULL unless the current hold is one (reconcile's Blocked.diff).
+                ("schema_diff", "VARCHAR"),
             ),
         }
     )
@@ -782,10 +827,13 @@ class Apply:
             "WHERE relation_id=(SELECT relation_id FROM r)) ORDER BY version LIMIT 1),"
             + self.SKIP_QUERY
             + ",(SELECT list({'c':command,'g':keyless_guard,'n':not_deployed_by}) "
-            "FROM {s}releases)",
+            "FROM {s}releases)"
+            ",(SELECT list({'v':c.schema_version,'o':c.old_name,'n':c.new_name,'k':c.kind,"
+            "'m':c.mode}) FROM {m}column_maps c JOIN {m}apply_state a "
+            "USING (relation_id,generation_id) WHERE c.relation_id=(SELECT relation_id FROM r))",
             [schema, name],
         ).fetchone()
-        relation_id, source, key, state, change, pin, append_hold, skip, releases = row
+        relation_id, source, key, state, change, pin, append_hold, skip, releases, maps = row
         # The next key change's cut, and its catalog reason (catalog_checks; None: a key).
         cut, cut_reason = (change["cut"], change["reason"]) if change else (None, None)
         if relation_id is None:
@@ -796,6 +844,7 @@ class Apply:
             current = self._state_dict(values[:14])
             current["detail"], held = values[14], values[15]
             current["retire"] = retire_active(releases)
+            current["maps"] = column_maps(maps)
         return dict(
             relation_id=relation_id,
             source=source,
@@ -905,7 +954,18 @@ class Apply:
         return count == 1
 
     def _set_state(
-        self, relation_id, token, expected, *, boundary, columns, state, detail, commit, code
+        self,
+        relation_id,
+        token,
+        expected,
+        *,
+        boundary,
+        columns,
+        state,
+        detail,
+        commit,
+        code,
+        diff=None,
     ):
         """The guarded checkpoint update. While held on a commit, the checkpoint is that
         commit's unit start, recorded as blocked_unit_start_lsn (never inferred later).
@@ -913,7 +973,7 @@ class Apply:
         count = self.execute(
             "UPDATE {m}apply_state SET applied_through_lsn=?,columns=?,state=?,detail=?,"
             "blocked_commit_lsn=?,blocked_unit_start_lsn=?," + HELD_SINCE + ","
-            "hold_code=?,hold_code_at=current_timestamp,"
+            "hold_code=?,hold_code_at=current_timestamp,schema_diff=?,"
             "updated_at=current_timestamp WHERE relation_id=? AND token=? "
             "AND generation_id=? AND epoch=? AND applied_through_lsn=?",
             [
@@ -925,6 +985,7 @@ class Apply:
                 boundary if commit is not None else None,
                 state,
                 code,
+                None if diff is None else json.dumps(diff, sort_keys=True),
                 relation_id,
                 token,
                 expected["generation"],
@@ -941,7 +1002,7 @@ class Apply:
         Each irreversible step gets a runs row too: a retired column's frozen values
         discarded by its re-add, and a column remove mode dropped from the mirror."""
         unchanged = tuple(columns.retired) == tuple(current.get("retired", ()))
-        if unchanged and not columns.removed and not columns.readded:
+        if unchanged and not columns.removed and not columns.readded and not columns.renamed:
             return
         removed = (*current.get("removed", ()), *columns.removed)
         self.execute(
@@ -950,26 +1011,39 @@ class Apply:
         )
         before = {r.column.name: r for r in current.get("retired", ())}
         live = {c.name for c in columns}
-        audit = [
-            (
-                "column_readded",
-                name,
-                f"dropped at commit {before[name].at}"
-                if name in before
-                else "dropped in this batch",
-                "back at the source: its old values were discarded; existing rows read NULL",
-            )
-            for name in columns.readded
-        ] + [
-            (
-                "column_removed",
-                r.column.name,
-                f"dropped at commit {r.at}",
-                "removed from the mirror",
-            )
-            for r in columns.removed
-            if r.column.name not in live
-        ]
+        audit = (
+            [
+                (
+                    "column_readded",
+                    name,
+                    f"dropped at commit {before[name].at}"
+                    if name in before
+                    else "dropped in this batch",
+                    "back at the source: its old values were discarded; existing rows read NULL",
+                )
+                for name in columns.readded
+            ]
+            + [
+                (
+                    "column_renamed",
+                    old,
+                    f"renamed to {new!r} by the owner's mapping",
+                    "its values are kept under the new name"
+                    + ("; the retired column of that name was discarded" if discards else ""),
+                )
+                for old, new, _, discards in columns.renamed
+            ]
+            + [
+                (
+                    "column_removed",
+                    r.column.name,
+                    f"dropped at commit {r.at}",
+                    "removed from the mirror",
+                )
+                for r in columns.removed
+                if r.column.name not in live
+            ]
+        )
         run = current.get("run_id") or uuid.uuid4().hex
         for status, name, when, what in audit:
             self.execute(
@@ -1000,6 +1074,7 @@ class Apply:
                 detail=blocked.reason,
                 commit=blocked.commit_lsn,
                 code=blocked.code,
+                diff=getattr(blocked, "diff", None),
             )
 
     # Reading the log (format 2: UnitReader pages complete units) -----------------
@@ -1098,14 +1173,19 @@ class Apply:
                             retire=event["commit_lsn"] if retire else None,
                             step=len(seen) - 1,
                             remove=current.get("drop_mode") == "remove",
+                            mapping=current.get("maps", {}).get(version) if retire else None,
                         )
                         if not retire:
                             _back_below_the_level(columns, current)
                     except Blocked as exc:
                         exc.commit_lsn = event["commit_lsn"]
+                        if getattr(exc, "diff", None) is not None:
+                            exc.diff["schema_version"] = version
                         raise
                 if retire:
-                    usable = strip_readded(usable, columns, steps)
+                    usable = strip_readded(
+                        translate_renamed(usable, columns, steps), columns, steps
+                    )
                 for event in usable:
                     version = event["schema_version"]
                     if event["op"] == "truncate":
@@ -1185,6 +1265,7 @@ class Apply:
                 detail=blocked.reason if blocked else None,
                 commit=blocked.commit_lsn if blocked else None,
                 code=blocked.code if blocked else None,
+                diff=getattr(blocked, "diff", None),
             )
             if isinstance(columns, MirrorColumns):
                 self._set_retired(relation_id, token, current, columns, boundary)
@@ -1257,7 +1338,15 @@ class Apply:
         # Re-added in this batch: fresh even when it was live when the batch began (a
         # drop and a re-add in one page).
         readded = getattr(columns, "readded", {})
-        added = [c for c in columns if c.name not in stored or c.name in readded]
+        renamed = [
+            (old, new, discards) for old, new, _, discards in getattr(columns, "renamed", ())
+        ]
+        targets = {new for _, new, _ in renamed}
+        added = [
+            c
+            for c in columns
+            if (c.name not in stored or c.name in readded) and c.name not in targets
+        ]
         final = {c.name for c in columns}
         removed = [
             r.column.name for r in getattr(columns, "removed", ()) if r.column.name not in final
@@ -1274,6 +1363,10 @@ class Apply:
                     "the table's dropped columns to retire, then retry",
                     code="drop_failed",
                 ) from None
+        for old, new, discards in renamed:  # an owner's mapping: before any ADD or write
+            if discards:  # the target was a retired column: its frozen values go
+                self.execute(f"ALTER TABLE {target} DROP COLUMN IF EXISTS {quoted(new)}")
+            self.execute(f"ALTER TABLE {target} RENAME COLUMN {quoted(old)} TO {quoted(new)}")
         if not added:
             return
         physical = {row[0] for row in self.con.execute(f"DESCRIBE {target}").fetchall()}

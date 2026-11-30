@@ -203,7 +203,7 @@ mirror statement set both, so a later state change by an older build never shows
 | `append_update`, `append_delete` | needs_action | an UPDATE or DELETE on an insert-only table; resync, quarantine its unit, start-from-log, or remove it |
 | `append_keyed_frames` | needs_action | an insert-only table's frames carry a key; remove the table and add it again |
 | `type_changed` | needs_action | a column's source type changed under the same mirror type; `tables accept-types` (a benign widening) or resync |
-| `schema_changed` | needs_action | a column was renamed or retyped in the mirror, dropped together with another column change (or dropped at all before dropped-column handling is active, below), the replica identity is missing, NOTHING or differs, a reserved prefix, or duplicate names; repair the mirror and retry, or resync |
+| `schema_changed` | needs_action | a column was renamed or retyped in the mirror, dropped together with another column change (or dropped at all before dropped-column handling is active, below), the replica identity is missing, NOTHING or differs, a reserved prefix, or duplicate names; for a missing column, `map-columns` (`apply_status.schema_diff` lists the missing and added columns) then retry; otherwise repair the mirror and retry, or resync |
 | `source_mismatch` | needs_action | the reader refused the stored binding or protocol |
 | `poison` | needs_action | one unit's data error; quarantine the unit, or repair and retry |
 | `missing_baseline` | needs_action | an update of a row absent from the mirror without a full image; repair and retry, or resync |
@@ -237,6 +237,18 @@ retires unless given `--dropped-columns remove`. Rolling back one of those Fligh
 older release after a column was retired is safe for retired columns, except that a retired column
 added back at the source then fails the older apply on every run (it adds a column that exists):
 roll forward.
+
+**Renamed columns (`map-columns`).** A column renamed at the source, or dropped together with
+another change, holds the table `schema_changed`. `apply_status.schema_diff` (JSON:
+`schema_version`, `missing` and `added`, each `[name, mirror type]`) shows what changed. The table
+action `map-columns` takes the owner's answer: `CDC_RENAMES=old:new[,...]` for each column that was
+renamed, and `CDC_DROPS=name[,...]` for each that was dropped (`CDC_DROP_MODE` `retire` or `remove`;
+blank: the table's setting). Its dry run checks the answer against the held change exactly as the next
+`retry` applies it, and returns the `MAP COLUMNS <table> <digest>` confirmation; the real run records
+it (`_cdc.column_maps`). Then `retry`. A rename keeps the column's values under the new name: choose
+it only for a `RENAME COLUMN`. A column dropped and a new one added is a drop and an add; mapping it as
+a rename would carry the old values into the new column (resync to undo). A key column can't be
+mapped; resync.
 
 **Stale rows.** `apply_status` is upserted, never deleted. A row whose `as_of` is older than the newest full
 snapshot's `as_of` for the source wasn't rewritten by it, so its table is no longer reported. The newest full

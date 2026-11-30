@@ -27,6 +27,7 @@ The guards stop mis-clicks and stale screens, not an owner who means it.
 import json
 import logging
 import os
+import re
 import uuid
 from dataclasses import asdict, dataclass, fields
 
@@ -91,6 +92,10 @@ USES = {
     # What apply does with this table's columns dropped at the source (CDC_CONFIRM: the
     # real run's literal).
     "set-dropped-columns": ("CDC_TABLE", "CDC_DROPPED_COLUMNS"),
+    # The owner's answer to a hold on a dropped or renamed column: what each missing
+    # column became (CDC_RENAMES, CDC_DROPS, CDC_DROP_MODE optional; CDC_CONFIRM: the
+    # real run's literal). Retry applies it.
+    "map-columns": ("CDC_TABLE",),
     "resync-all": (),
     "compact-now": (),
 }
@@ -129,6 +134,15 @@ DECISION_FIELDS = {
     "start-snapshot": ("generation", "active_generation", "capture_mode", "source_held"),
     "accept-types": ("state", "generation", "epoch", "blocked", *UNIT_FIELDS, "type_digest"),
     "set-dropped-columns": ("generation", "format_version", "generation_id", "dropped_columns"),
+    "map-columns": (
+        "state",
+        "generation",
+        "epoch",
+        "blocked",
+        *UNIT_FIELDS,
+        "column_digest",
+        "dropped_columns",
+    ),
     "compact-now": (),
     # The quarantine Flight: observe() fields that decide it. The poison match on the
     # detail is re-checked by the library under the lease.
@@ -202,6 +216,43 @@ def _confirm(text):
     return "confirm", text
 
 
+# A column name in CDC_RENAMES / CDC_DROPS: anything PostgreSQL allows but the two
+# separators (a name with a comma or colon can't be mapped: resync instead).
+_COLUMN = re.compile(r"[^,:\s][^,:]{0,62}")
+
+
+def _column(text, key):
+    name = text.strip()
+    if not _COLUMN.fullmatch(name) or name != text:
+        raise InputError(f"{key}: {text!r} isn't a column name (no comma, colon or edge space)")
+    return name
+
+
+def _renames(text):
+    pairs = []
+    for item in text.split(","):
+        old, sep, new = item.partition(":")
+        if not sep:
+            raise InputError("CDC_RENAMES must be old:new[,old:new]")
+        pairs.append((_column(old, "CDC_RENAMES"), _column(new, "CDC_RENAMES")))
+    if len({o for o, _ in pairs}) != len(pairs):
+        raise InputError("CDC_RENAMES names a column twice")
+    return "renames", tuple(pairs)
+
+
+def _drops(text):
+    names = tuple(_column(name, "CDC_DROPS") for name in text.split(","))
+    if len(set(names)) != len(names):
+        raise InputError("CDC_DROPS names a column twice")
+    return "drops", names
+
+
+def _drop_mode(text):
+    if text not in ("retire", "remove"):
+        raise InputError("CDC_DROP_MODE must be retire or remove")
+    return "drop_mode", text
+
+
 def _dropped(text):
     if text not in table_actions.DROPPED_VALUES:
         values = ", ".join(table_actions.DROPPED_VALUES)
@@ -217,8 +268,15 @@ TABLE_ACTION = Spec(
         "CDC_EXPECTED_BLOCKED_LSN": _blocked,
         "CDC_CONFIRM": _confirm,
         "CDC_DROPPED_COLUMNS": _dropped,
+        "CDC_RENAMES": _renames,
+        "CDC_DROPS": _drops,
+        "CDC_DROP_MODE": _drop_mode,
     },
-    optional={"accept-types": ("CDC_CONFIRM",), "set-dropped-columns": ("CDC_CONFIRM",)},
+    optional={
+        "accept-types": ("CDC_CONFIRM",),
+        "set-dropped-columns": ("CDC_CONFIRM",),
+        "map-columns": ("CDC_RENAMES", "CDC_DROPS", "CDC_DROP_MODE", "CDC_CONFIRM"),
+    },
 )
 
 
@@ -566,7 +624,7 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
         # typed-first one (quarantine) is the one this run checked.
         confirm = (
             result.observed.get("confirm")
-            if action in ("accept-types", "set-dropped-columns")
+            if action in ("accept-types", "set-dropped-columns", "map-columns")
             else inputs.values.get("confirm")
         )
         return _out(inputs, result, run_id, preview_id=run_id, confirm=confirm, **extra)

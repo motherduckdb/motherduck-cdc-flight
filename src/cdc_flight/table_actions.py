@@ -50,7 +50,12 @@ SCHEMA_HOLD = re.compile(
     r"|replica identity column missing from relation"
     r"|replica identity NOTHING cannot be applied"
     r"|replica identity columns differ from registered key"
-    r"|column .* (dropped or renamed|changed type( \(.*)?))$"
+    r"|column .* (dropped or renamed|changed type( \(.*)?)"
+    # dropped-column handling: a mapping that no longer fits, a retired column back below
+    # the release level, a mirror column apply doesn't track (map-columns, or repair)
+    r"|the column mapping doesn't fit: .*"
+    r"|column .* was dropped and is back; .*"
+    r"|mirror column .* exists but apply doesn't track it; .*)$"
 )
 
 
@@ -981,6 +986,206 @@ def set_dropped_columns(
     return ActionResult("done", table, what, [], shown)
 
 
+# map-columns ------------------------------------------------------------------------------
+
+MAP_WARNING = (
+    "choose rename only if you ran RENAME COLUMN: a drop followed by an add is a drop "
+    "(a rename keeps the old values under the new name)"
+)
+
+
+def _blocked_unit(apply, relation_id, observed):
+    """The blocked unit's events and descriptors, as apply's fold reads them."""
+    start, end = observed.get("unit_start_lsn"), observed.get("unit_end_lsn")
+    if start is None or end is None or observed["blocked"] is None:
+        return None, None
+    reader = apply.reader
+    page = reader.units(observed["epoch"], start, end)
+    events = reader.events(page, relation_id, high=end)
+    return apply._present(events, reader.descriptors(page, high=end), relation_id)
+
+
+def map_confirmation(table, observed, version, mapping):
+    data = [
+        table,
+        observed.get("unit_start_lsn"),
+        observed.get("unit_end_lsn"),
+        observed.get("unit_digest"),
+        version,
+        [list(r) for r in mapping.renames],
+        [list(d) for d in mapping.drops],
+    ]
+    digest = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()[:12]
+    return f"MAP COLUMNS {table} {digest}", digest
+
+
+def map_columns(
+    apply,
+    table,
+    *,
+    run_id,
+    actor,
+    renames=(),
+    drops=(),
+    drop_mode=None,
+    dry_run=False,
+    confirm=None,
+    consume=None,
+    fault=None,
+    **_,
+):
+    """Answer a hold on a dropped or renamed column (an ambiguous schema change): say
+    which missing column was renamed to which new one, and which were dropped (retired or
+    removed: `drop_mode`, else the table's). Recorded in _cdc.column_maps for the blocked
+    unit's schema version; the next Retry applies it (apply does the column DDL in its own
+    transaction). The dry run folds the blocked unit with the mapping exactly as Retry
+    will, so a mapping that doesn't fit is refused here. The table stays needs_action."""
+    from cdc_flight.mirror import ColumnMap
+
+    relation_id, observed, refused = _start(apply, table)
+    if refused:
+        return refused
+    shown = _shown(observed)
+    if observed["state"] != "needs_action" or observed.get("hold_code") not in (
+        None,
+        "schema_changed",
+    ):
+        detail = "map-columns answers only a hold on a dropped or renamed column"
+        return ActionResult("refused", table, detail, [], shown)
+    current = apply.head(table)["current"]
+    if not current.get("retire"):
+        detail = (
+            "map-columns needs dropped-column handling, active once every Flight runs its "
+            "release; until then, resync"
+        )
+        return ActionResult("refused", table, detail, [f"resync {table}"], shown)
+    presented, descriptors = _blocked_unit(apply, relation_id, observed)
+    if presented is None:
+        return ActionResult("refused", table, "the hold has no complete blocked unit", [], shown)
+    _, _, _, held = apply.fold_batch(relation_id, current, presented, descriptors=descriptors)
+    diff = getattr(held, "diff", None) if held is not None else None
+    if diff is None and current.get("maps"):
+        # Every step is mapped already: the owner replaces a recorded mapping (before Retry).
+        bare = dict(current, maps={})
+        _, _, _, held = apply.fold_batch(relation_id, bare, presented, descriptors=descriptors)
+        diff = getattr(held, "diff", None) if held is not None else None
+    if diff is None:
+        detail = "the blocked unit has no missing column to map; retry or resync"
+        return ActionResult("refused", table, detail, [f"retry {table}", f"resync {table}"], shown)
+    version = diff["schema_version"]
+    mode = drop_mode or current["drop_mode"]
+    mapping = ColumnMap(
+        tuple(sorted(tuple(r) for r in renames)), tuple(sorted((d, mode) for d in drops))
+    )
+    trial = dict(current, maps={**current.get("maps", {}), version: mapping})
+    _, _, _, again = apply.fold_batch(relation_id, trial, presented, descriptors=descriptors)
+    retired = {r.column.name for r in current.get("retired", ())}
+    text, digest = map_confirmation(table, observed, version, mapping)
+    observed.update(
+        schema_version=version,
+        missing=diff["missing"],
+        added=diff["added"],
+        mapping=dict(
+            renames=[list(r) for r in mapping.renames], drops=[list(d) for d in mapping.drops]
+        ),
+        discarded=sorted(new for _, new in mapping.renames if new in retired),
+        column_digest=digest,
+        dropped_columns=mode,
+        confirm=text,
+    )
+    shown = _shown(observed)
+    if again is not None and again.commit_lsn == held.commit_lsn:
+        return ActionResult("refused", table, again.reason, [], shown)
+    later = f"; then the unit holds again at a later change: {again.reason}" if again else ""
+    stored = sorted(
+        (old, new, kind, m)
+        for old, new, kind, m in apply.execute(
+            "SELECT old_name,new_name,kind,mode FROM {m}column_maps WHERE relation_id=? "
+            "AND generation_id=? AND schema_version=?",
+            [relation_id, observed["generation"], version],
+        ).fetchall()
+    )
+    rows = sorted(
+        [(old, new, "rename", None) for old, new in mapping.renames]
+        + [(name, None, "drop", m) for name, m in mapping.drops]
+    )
+    if stored == rows:
+        return ActionResult(
+            "already", table, "this mapping is recorded; retry", [f"retry {table}"], shown
+        )
+    what = (
+        f"map {len(mapping.renames)} rename(s) and {len(mapping.drops)} drop(s) ({mode}) of "
+        f"{table}: {MAP_WARNING}"
+        + (
+            f"; the retired column(s) {', '.join(observed['discarded'])} are discarded"
+            if observed["discarded"]
+            else ""
+        )
+        + later
+    )
+    if dry_run:
+        return ActionResult("would", table, what, [f"type exactly: {text}"], shown)
+    if confirm != text:
+        return ActionResult("refused", table, f"type exactly: {text}", [], shown)
+    columns_json = apply.execute(
+        "SELECT columns FROM {m}apply_state WHERE relation_id=?", [relation_id]
+    ).fetchone()[0]
+    try:
+        token = apply.acquire(relation_id, run_id, token=observed["token"])
+    except LeaseBusy:
+        return ActionResult("busy", table, "an apply run holds this table; retry", [], shown)
+    try:
+        with apply.transaction():
+            apply.guard(relation_id, token)
+            if consume is not None:
+                consume(observed)
+            count = apply.execute(
+                "SELECT count(*) FROM {m}apply_state WHERE relation_id=? AND token=? "
+                "AND state='needs_action' AND columns IS NOT DISTINCT FROM ? "
+                "AND blocked_commit_lsn IS NOT DISTINCT FROM ? AND generation_id=?",
+                [relation_id, token, columns_json, observed["blocked"], observed["generation"]],
+            ).fetchone()[0]
+            if count != 1:
+                raise _Moved
+            apply.execute(
+                "DELETE FROM {m}column_maps WHERE relation_id=? AND generation_id=? "
+                "AND schema_version=?",
+                [relation_id, observed["generation"], version],
+            )
+            for old, new, kind, m in rows:
+                apply.execute(
+                    "INSERT INTO {m}column_maps (relation_id,generation_id,schema_version,"
+                    "old_name,new_name,kind,mode,run_id,actor,created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,current_timestamp)",
+                    [
+                        relation_id,
+                        observed["generation"],
+                        version,
+                        old,
+                        new,
+                        kind,
+                        m,
+                        run_id,
+                        actor,
+                    ],
+                )
+            apply.execute(
+                "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
+                "VALUES (?,?,?,?,?,current_timestamp)",
+                [run_id, relation_id, "map-columns", observed["applied"], f"{text} by {actor}"],
+            )
+            if fault:
+                fault("before_action_commit")
+    except _Moved:
+        detail = "the table's state changed since it was read; run a new dry run"
+        return ActionResult("refused", table, detail, [], shown)
+    except Refused as exc:
+        return ActionResult("refused", table, str(exc), [], shown)
+    finally:
+        apply.release(relation_id, token)
+    return ActionResult("done", table, f"mapped: {what}", [f"retry {table}"], shown)
+
+
 def start_from_log(apply, table, **options):
     """An append (insert-only) table's first generation, from the log at S
     (append_action, imported only here)."""
@@ -997,4 +1202,5 @@ ACTIONS = {
     "start-from-log": start_from_log,
     "accept-types": accept_types,
     "set-dropped-columns": set_dropped_columns,
+    "map-columns": map_columns,
 }

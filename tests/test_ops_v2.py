@@ -115,6 +115,17 @@ def test_format2_apply_backfill_and_compaction_fields(stores, tmp_path, ops_db):
         third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
         got = third["retired_columns"]
         assert (json.loads(got) if got else None) == expected, owner
+    # A schema hold's diff: shown while the table is needs_action, NULL otherwise.
+    diff = {"schema_version": "v2", "missing": [["b", "VARCHAR"]], "added": [["c", "VARCHAR"]]}
+    for state, expected in (("needs_action", diff), ("live", None)):
+        h.store.con.execute(
+            f"UPDATE {m}.apply_state SET state=?,schema_diff=? WHERE relation_id=?",
+            [state, json.dumps(diff), rel],
+        )
+        ops_apply.report_table(ops_db, h.config, f"d-{state}", "public.third", format_version=2)
+        third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+        got = third["schema_diff"]
+        assert (json.loads(got) if got else None) == expected, state
     Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
     assert ops_apply.report_backfill(ops_db, h.config, "b2", format_version=2, units=9) == "written"
     fold = {"sql": 3, "fallback:truncate": 1, "fallback:layouts": 2, "redo:ConversionException": 1}

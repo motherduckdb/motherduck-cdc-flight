@@ -110,6 +110,17 @@ def _retired(ops, config):
     )
 
 
+def _schema_diff(ops, config):
+    """apply_status.schema_diff: the mirror's, while the table is held needs_action (a
+    state change apply didn't write, such as a retry, leaves it behind otherwise)."""
+    have = ops.con.execute(
+        "SELECT count(*) FROM duckdb_columns() WHERE database_name=? AND schema_name='_cdc' "
+        "AND table_name='apply_state' AND column_name='schema_diff'",
+        [config.mirror_database],
+    ).fetchone()[0]
+    return "CASE WHEN s.state='needs_action' THEN s.schema_diff END" if have else "NULL"
+
+
 def snapshot(ops, table, key, columns, select, source, params, keep=()):
     """INSERT … SELECT from the stores; each row replaced only by a newer read.
     `keep`: columns a run may not know (NULL), which then keep their stored value."""
@@ -144,7 +155,7 @@ def apply_snapshot(ops, config, run_id, table=None, *, format_version=2, times=N
             + ",".join(_THROUGH)
             + ","
             + ",".join(_APPEND)
-            + ",hold_code,retired_columns"
+            + ",hold_code,retired_columns,schema_diff"
             if v2
             else ""
         ),
@@ -159,6 +170,8 @@ def apply_snapshot(ops, config, run_id, table=None, *, format_version=2, times=N
             + _HOLD_CODE
             + ","
             + _retired(ops, config)
+            + ","
+            + _schema_diff(ops, config)
             if v2
             else ""
         ),
