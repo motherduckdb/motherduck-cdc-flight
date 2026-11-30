@@ -29,11 +29,12 @@ const out = esbuild.buildSync({
 const mod = { exports: {} as { render: (name: string) => string } };
 new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
 
-type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'other';
+type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'sourceSlots' | 'other';
 const SQL: [string, Name][] = [
   [Q.sourceStatus(Q.ALL), 'sourceStatus'],
   [Q.tableStatus(Q.ALL, new Set()), 'tableStatus'],
   [Q.tableHistory(Q.ALL), 'tableHistory'],
+  [Q.sourceSlots(Q.ALL), 'sourceSlots'],
 ];
 const nameOf = (sql: string): Name => SQL.find(([s]) => s === sql)?.[1] ?? 'other';
 
@@ -95,4 +96,12 @@ test('the drawer history: Loading, then its rows or "No actions", or the error',
   assert.doesNotMatch(loading, /No actions on this table/);
   assert.match(render('drawer', { ...base, tableHistory: { data: [] } }), /History No actions on this table in the last 30 days\./);
   assert.match(render('drawer', { ...base, tableHistory: { error: new Error('boom') } }), /History Couldn’t read the status: boom/);
+});
+
+test('the WAL card has no OK pill until its slots are read', () => {
+  const base = { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] } };
+  const loading = render('source', { ...base, sourceSlots: PENDING });
+  assert.match(loading, /WAL limit and slot WAL limit used/);
+  assert.match(loading, /Slots Loading…/);
+  assert.match(render('source', { ...base, sourceSlots: { data: [] } }), /WAL limit and slot OK/);
 });

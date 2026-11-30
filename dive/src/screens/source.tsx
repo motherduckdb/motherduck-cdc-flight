@@ -278,8 +278,10 @@ function WalCard({ s }: { s: SourceRow }) {
   const slots = slotQ.rows.filter((r) => r.source_id === s.source_id).map((r) => ({ ...r, retained_bytes: r.retained_bytes == null ? null : N(r.retained_bytes), epoch: r.epoch == null ? null : N(r.epoch) }) as unknown as SlotRow);
   const others = extraSlots(slots);
   // Finish recovery: the newest completed transition again (fixes.ts finishRecovery).
-  const last = useRows(Q.lastTransition(Q.ALL)).rows.find((r) => r.source_id === s.source_id);
-  const finish: ActionSpec | null = finishRecovery(
+  const lastQ = useRows(Q.lastTransition(Q.ALL));
+  const last = lastQ.rows.find((r) => r.source_id === s.source_id);
+  // not before the newest transition is read: its fallback epoch would build a different spec
+  const finish: ActionSpec | null = lastQ.fallback ? null : finishRecovery(
     s.source_id,
     s.epoch == null ? null : N(s.epoch),
     last ? { action: S(last.action), expected_epoch: N(last.expected_epoch), to_lsn: last.to_lsn ? S(last.to_lsn) : null, confirm: S(last.confirm) } : null,
@@ -289,7 +291,8 @@ function WalCard({ s }: { s: SourceRow }) {
     <Card label="WAL limit and slot" style={{ flex: '1 1 560px', minWidth: 0, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 16 }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, alignItems: 'baseline' }}>
         <SectionTitle>WAL limit and slot</SectionTitle>
-        <span style={pill(SOURCE_STATUS[status].bg)}>{w.lost ? 'Invalidated' : status === 'healthy' ? 'OK' : others.length && !w.alarm && (w.pct ?? 0) < 50 ? 'Extra slot' : SOURCE_STATUS[status].label}</span>
+        {/* "OK" or "Extra slot" counts the slots: no pill until they are read */}
+        {slotQ.fallback && !w.lost ? null : <span style={pill(SOURCE_STATUS[status].bg)}>{w.lost ? 'Invalidated' : status === 'healthy' ? 'OK' : others.length && !w.alarm && (w.pct ?? 0) < 50 ? 'Extra slot' : SOURCE_STATUS[status].label}</span>}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px 28px', alignItems: 'center' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
