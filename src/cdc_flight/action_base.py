@@ -514,7 +514,8 @@ def flush_logs(con, owner, command, out, inputs=None, *, mirror=None):
     """The run logs (run_logs.py), in the action Flight's `finally`, before the
     connection closes: a no-op unless the stub baked logs on; never raises. The result
     row keeps the envelope's action, status, table, dry_run and exit code, and for a
-    refusal only its kind, never its text."""
+    refusal only its kind, never its text. No remaining budget is passed (as for the
+    audit copy): an action's run budget isn't tracked; the write's own watchdog bounds it."""
     try:
         status = out.get("status") if isinstance(out, dict) else None
         run_logs.flush(

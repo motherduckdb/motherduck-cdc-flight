@@ -199,29 +199,26 @@ def _unrelated(form):
     flightlog.emit("table", "ok", detail=OTHER[form])
 
 
-# (path, what feeds it, the expected outcome): "redacted" adds to `redacted`; "dropped"
-# never lets the value reach the redactor, so it adds nothing.
+# (path, what feeds it, the exact `redacted` count): a field holding the whole DSN is one
+# replacement (the DSN is a known value, replaced before its parts); a dropped value never
+# reaches the redactor, so it adds nothing. No host is left to count in either case.
 PATHS = [
-    ("event", _event, "redacted"),
-    ("timing", _timing, "redacted"),
-    ("held note", _held_note, "redacted"),
-    ("warning args", _warning, "dropped"),
-    ("expiry exception", _expiry, "dropped"),
+    ("event", _event, 1),
+    ("timing", _timing, 1),
+    ("held note", _held_note, 1),
+    ("warning args", _warning, 0),
+    ("expiry exception", _expiry, 0),
 ]
 
 
-@pytest.mark.parametrize("name,path,outcome", PATHS, ids=[p[0] for p in PATHS])
-def test_each_captured_path_writes_no_secret(logs_on, ops_con, form, name, path, outcome):
+@pytest.mark.parametrize("name,path,redacted", PATHS, ids=[p[0] for p in PATHS])
+def test_each_captured_path_writes_no_secret(logs_on, ops_con, form, name, path, redacted):
     with redirect_stdout(NoWrite()):
         path(dsn(form))
     assert flush(ops_con) == "written"
     assert_clean(ops_con, form)
-    counts = meta(ops_con)
-    if outcome == "redacted":
-        assert counts["redacted"] >= 1, name
-        assert REDACTED in everything(ops_con)
-    else:
-        assert counts["redacted"] == 0, name
+    assert meta(ops_con) == dict(dropped=0, redacted=redacted, redacted_names=0), name
+    assert (REDACTED in everything(ops_con)) is bool(redacted)
 
 
 def test_bare_secret_values_are_caught_by_the_known_values_layer(logs_on, ops_con, form):
@@ -680,3 +677,67 @@ def test_stderr_is_byte_identical_with_logs_on_and_off(host):
     # Logs on adds the capture handler, plus the stderr one only on a bare chain.
     assert off.stdout.strip() == b"0"
     assert on.stdout.strip() == (b"2" if host == "bare" else b"1")
+
+
+# A failing logs write changes neither the run's exit code nor its status or audit row ---------
+
+
+class FailingLogs(Kept):
+    """The local connection, except that the run logs' INSERT fails."""
+
+    def execute(self, sql, *args):
+        if "INSERT INTO" in sql and "run_logs" in sql:
+            raise duckdb.IOException("disk gone")
+        return self.con.execute(sql, *args)
+
+
+def test_a_failing_logs_write_leaves_the_cli_runs_exit_and_status(logs_on, ops_con, monkeypatch):
+    from cdc_flight import bootstrap, ops_ingest
+    from cdc_flight.standby import WaitingForPrimary
+
+    for key, value in dict(
+        CDC_SOURCE_ID="s", CDC_TABLES='["public.t"]', CDC_HEARTBEAT_WRITER="external"
+    ).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.setattr(sys, "argv", ["cdc-flight", "preflight"])
+    monkeypatch.setattr(
+        cli.duckdb,
+        "connect",
+        lambda path, **k: NoStore() if path == "md:" else FailingLogs(ops_con),
+    )
+    monkeypatch.setattr(
+        bootstrap, "bootstrap_log", lambda *a, **k: (_ for _ in ()).throw(WaitingForPrimary("x"))
+    )
+    reported = []
+    monkeypatch.setattr(
+        ops_ingest,
+        "report_preflight",
+        lambda con, config, run_id, status, **k: reported.append(status),
+    )
+    with redirect_stdout(io.StringIO()), pytest.raises(SystemExit) as exited:
+        cli.main()
+    assert exited.value.code == 3 and reported == ["waiting_for_primary"]
+    assert not ops_con.execute("SELECT count(*) FROM cdc_ops.main.run_logs").fetchone()[0]
+
+
+def test_a_failing_logs_write_leaves_the_action_runs_exit_and_audit(
+    logs_on, ops_con, form, monkeypatch
+):
+    monkeypatch.setattr(epoch_flight.duckdb, "connect", lambda *a, **k: FailingLogs(ops_con))
+    monkeypatch.setattr(
+        epoch_flight, "open_log", lambda *a, **k: (_ for _ in ()).throw(SourceMismatch("x"))
+    )
+    environ = dict(
+        os.environ,
+        CDC_ACTION="recover-slot",
+        CDC_EXPECTED_EPOCH="1",
+        CDC_CONFIRM="RECOVER s EPOCH 2",
+        CDC_DRY_RUN="1",
+        MOTHERDUCK_FLIGHT_RUN_ID="00000000-0000-0000-0000-00000000000b",
+    )
+    with redirect_stdout(io.StringIO()):
+        code = epoch_flight.main(epoch_flight.Owner(source_id="s", dsn_env=DSN_ENV), environ)
+    assert code == 2
+    audit = ops_con.execute("SELECT action, dry_run FROM cdc_ops.main.audit").fetchall()
+    assert audit == [("recover-slot", True)]
+    assert not ops_con.execute("SELECT count(*) FROM cdc_ops.main.run_logs").fetchone()[0]
