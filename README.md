@@ -28,16 +28,17 @@ To change the code, start with [DEVELOPING.md](DEVELOPING.md).
 
 ## Build and deploy
 
-To build the Flights (package stubs pinned to a merged commit) and deploy the preflight,
+To build the Flights (package stubs pinned to a release on PyPI, or a merged commit) and deploy the preflight,
 ingest, apply and backfill Flights (secret, config, schedules, chaining and size: F16 is
 recommended for ingest and apply), see [docs/flights.md](docs/flights.md):
 
 ```sh
-for c in preflight ingest apply backfill; do uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package <SHA>; done
+for c in preflight ingest apply backfill; do uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.1.0; done
 ```
 
 For a remote source, add `--pg-ca rds-global` to the PostgreSQL Flights (preflight, ingest, backfill) to force `verify-full`
-TLS; see [PostgreSQL TLS](docs/flights.md#postgresql-tls-verify-full).
+TLS; see [PostgreSQL TLS](docs/flights.md#postgresql-tls-verify-full). To move a source to a new release, see
+[upgrading](docs/upgrading.md#upgrading-to-a-new-release).
 
 ## License
 

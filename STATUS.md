@@ -85,9 +85,12 @@ experimental release without official support. How to work in the repository is 
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
    Next: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
    would also catch a same-name drop and re-add.
-10. **Deferred:** the notifier, and the operator drill (the destructive Flights get dry runs only until
+10. **Upgrade experience.** Ship the deploy tools as package commands (for example `cdc-flight-deploy` for
+   `deploy_flights.py` and `deploy_dive.py`), so an upgrade is `pip install -U` plus one command without a
+   repository checkout; and show each source's package version in the Dive, flagging a newer release on PyPI.
+11. **Deferred:** the notifier, and the operator drill (the destructive Flights get dry runs only until
    then). Not planned: a separate source/mirror verifier.
-11. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
+12. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
    mapping a registration conflict before lease acquisition to busy (today it fails loudly and can be
    retried); measure the named metadata projections in-region before claiming a gain; still unconverted to
    typed specs: the other `apply_state` writers, ingest's hot-path source writes and the registry's
