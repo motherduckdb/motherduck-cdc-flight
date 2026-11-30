@@ -5,7 +5,7 @@
  * opens the drawer. The view lives in useDiveState, so a copied link reopens it.
  * Only the Flights' owner can act, through the action panel (src/action.tsx).
  */
-import { ActionProvider } from './action';
+import { ActionProvider, RefreshLine } from './action';
 import { ErrorBoundary, ErrorPanel } from './errors';
 import { Drawer } from './screens/drawer';
 import { AiChatNote, OpsDatabase } from './screens/agent';
@@ -39,6 +39,7 @@ export default function CdcOperations() {
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <h1 style={{ margin: 0, fontWeight: 400, ...caps(15, 0.16) }}>Postgres → MotherDuck replication</h1>
             {tab === 'overview' ? <AiChatNote /> : null}
+            <RefreshLine />
           </div>
           <nav aria-label="Sections" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             {TABS.map((t) => (

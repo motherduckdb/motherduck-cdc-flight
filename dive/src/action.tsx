@@ -27,6 +27,7 @@ import {
 import { N, S, formatTs, listOf, rowsOf } from './format';
 import { auditNext, consequence, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
+import { CHECK_MS, clock, manualAllowed, refreshDue } from './refresh';
 import { RefreshTick, useReadOnly, useRows } from './kit';
 import { sourceRow, who } from './model';
 import * as Q from './queries';
@@ -69,9 +70,10 @@ export const useActions = () => useContext(ActionContext);
 
 export function ActionProvider({ children }: { children: ReactNode }) {
   const [tick, setTick] = useState(0);
+  const bump = useCallback(() => setTick((t) => t + 1), []);
   return (
     <RefreshTick.Provider value={tick}>
-      <ActionRoot bump={() => setTick((t) => t + 1)}>{children}</ActionRoot>
+      <ActionRoot bump={bump}>{children}</ActionRoot>
     </RefreshTick.Provider>
   );
 }
@@ -80,6 +82,7 @@ export function ActionProvider({ children }: { children: ReactNode }) {
 function ActionRoot({ children, bump }: { children: ReactNode; bump: () => void }) {
   const [spec, setSpec] = useState<ActionSpec | null>(null);
   const [busy, setBusy] = useState(false);
+  const auto = useAutoRefresh(busy, bump);
   const readOnly = useReadOnly();
   const lifecycles: Record<string, string> = {};
   for (const r of useRows(Q.sourceStatus(Q.ALL)).rows.map(sourceRow)) if (r.lifecycle) lifecycles[r.source_id] = r.lifecycle;
@@ -102,11 +105,74 @@ function ActionRoot({ children, bump }: { children: ReactNode; bump: () => void 
   const value: Ctx = { open: (s) => (blocked(s) ? undefined : setSpec(s)), blocked, readOnly, flights, flightsLoading };
   return (
     <ActionContext.Provider value={value}>
-      {children}
-      {spec && !readOnly ? (
-        <ActionPanel key={`${spec.source}:${spec.action}:${JSON.stringify(spec.inputs)}:${flightIn(flights, spec.source, ACTIONS[spec.action].flight)}`} spec={spec} flightId={flightIn(flights, spec.source, ACTIONS[spec.action].flight)!} close={() => setSpec(null)} onBusy={setBusy} onDone={bump} />
-      ) : null}
+      <Refresh.Provider value={auto.state}>
+        {children}
+        {spec && !readOnly ? (
+          <ActionPanel key={`${spec.source}:${spec.action}:${JSON.stringify(spec.inputs)}:${flightIn(flights, spec.source, ACTIONS[spec.action].flight)}`} spec={spec} flightId={flightIn(flights, spec.source, ACTIONS[spec.action].flight)!} close={() => setSpec(null)} onBusy={setBusy} onDone={auto.actionDone} />
+        ) : null}
+      </Refresh.Provider>
     </ActionContext.Provider>
+  );
+}
+
+/** When the screens last re-read the share, and a manual refresh (the "Updated · Refresh" line). */
+type RefreshCtx = { updatedAt: number; refresh: () => void; refreshing: boolean; allowed: boolean };
+const Refresh = createContext<RefreshCtx>({ updatedAt: Date.now(), refresh: () => {}, refreshing: false, allowed: false });
+
+/**
+ * Every minute while the tab is visible, re-read the share (REFRESH DATABASE, then the
+ * refresh tick), the same path as after an action. Paused while hidden; on return, once if a
+ * minute has passed. Never while an action previews, runs or polls its audit row (`busy`).
+ * The rules are refresh.ts refreshDue, tested there.
+ */
+function useAutoRefresh(busy: boolean, bump: () => void) {
+  const [pass, setPass] = useState(0);
+  const [lastAt, setLastAt] = useState(() => Date.now());
+  const [inFlight, setInFlight] = useState(false);
+  const r = useSQLQuery(`REFRESH DATABASE "ops" /* auto ${pass} */`, { enabled: pass > 0 });
+  const settled = useRef(0);
+  useEffect(() => {
+    if (pass === 0 || settled.current === pass || !(r.isSuccess || r.isError)) return;
+    settled.current = pass;
+    setInFlight(false);
+    setLastAt(Date.now());
+    bump(); // every screen re-reads (rows stay on screen until they answer: kit.tsx useRows)
+  }, [pass, r.isSuccess, r.isError, bump]);
+  const start = useCallback(() => {
+    setInFlight(true);
+    setPass((p) => p + 1);
+  }, []);
+  const check = useCallback(() => {
+    const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
+    if (refreshDue({ visible, busy, inFlight, lastAt, now: Date.now() })) start();
+  }, [busy, inFlight, lastAt, start]);
+  useEffect(() => {
+    const t = setInterval(check, CHECK_MS);
+    document.addEventListener('visibilitychange', check);
+    return () => {
+      clearInterval(t);
+      document.removeEventListener('visibilitychange', check);
+    };
+  }, [check]);
+  const allowed = manualAllowed({ busy, inFlight });
+  return {
+    state: { updatedAt: lastAt, refresh: () => (allowed ? start() : undefined), refreshing: inFlight, allowed },
+    // an action's run re-read the share itself (the panel's REFRESH): the clock restarts
+    actionDone: useCallback(() => {
+      setLastAt(Date.now());
+      bump();
+    }, [bump]),
+  };
+}
+
+/** "Updated <HH:MM> · Refresh" (approved): when the share was last re-read, and a manual refresh. */
+export function RefreshLine() {
+  const r = useContext(Refresh);
+  return (
+    <span style={{ fontSize: 12, color: MUTED }}>
+      Updated {clock(r.updatedAt)} ·{' '}
+      <button type="button" className="linkish" onClick={r.refresh} disabled={!r.allowed} aria-busy={r.refreshing}>Refresh</button>
+    </span>
   );
 }
 

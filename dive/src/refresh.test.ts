@@ -1,0 +1,47 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { CHECK_MS, clock, keepRows, manualAllowed, refreshDue, REFRESH_MS } from './refresh.ts';
+
+const at = 1_000_000;
+const state = (o: Partial<Parameters<typeof refreshDue>[0]> = {}) => ({ visible: true, busy: false, inFlight: false, lastAt: at, now: at, ...o });
+
+test('the timer: a refresh every minute while visible', () => {
+  assert.equal(REFRESH_MS, 60_000);
+  assert.ok(CHECK_MS < REFRESH_MS);
+  assert.equal(refreshDue(state({ now: at + REFRESH_MS - 1 })), false);
+  assert.equal(refreshDue(state({ now: at + REFRESH_MS })), true);
+  // a refresh just finished (lastAt moves): the next one is a minute later
+  assert.equal(refreshDue(state({ lastAt: at + REFRESH_MS, now: at + REFRESH_MS + 1 })), false);
+});
+
+test('paused while hidden; once on return if a minute has passed', () => {
+  assert.equal(refreshDue(state({ visible: false, now: at + 10 * REFRESH_MS })), false);
+  // back after ten minutes: due at once (the visibility check runs it)
+  assert.equal(refreshDue(state({ visible: true, now: at + 10 * REFRESH_MS })), true);
+  // back within the minute: not yet
+  assert.equal(refreshDue(state({ visible: true, now: at + 20_000 })), false);
+});
+
+test('never over an action or another refresh', () => {
+  assert.equal(refreshDue(state({ busy: true, now: at + 5 * REFRESH_MS })), false);
+  assert.equal(refreshDue(state({ inFlight: true, now: at + 5 * REFRESH_MS })), false);
+  assert.equal(manualAllowed({ busy: true, inFlight: false }), false);
+  assert.equal(manualAllowed({ busy: false, inFlight: true }), false);
+  assert.equal(manualAllowed({ busy: false, inFlight: false }), true);
+});
+
+test('rows already shown stay during the re-read; new rows or an error replace them', () => {
+  const prev = { key: 'SELECT 1', data: [{ a: 1 }] };
+  assert.deepEqual(keepRows(prev, 'SELECT 1', { data: undefined, isError: false }), [{ a: 1 }]);
+  assert.deepEqual(keepRows(prev, 'SELECT 1', { data: [{ a: 2 }], isError: false }), [{ a: 2 }]);
+  assert.deepEqual(keepRows(prev, 'SELECT 1', { data: [], isError: false }), []);
+  assert.equal(keepRows(prev, 'SELECT 1', { data: undefined, isError: true }), undefined);
+  // another query (another source's filter): nothing to keep, so it loads
+  assert.equal(keepRows(prev, 'SELECT 2', { data: undefined, isError: false }), undefined);
+  assert.equal(keepRows(null, 'SELECT 1', { data: undefined, isError: false }), undefined);
+});
+
+test('"Updated HH:MM" is the viewer’s clock, 24 h', () => {
+  assert.equal(clock(Date.UTC(2026, 10, 30, 17, 5, 59), 'UTC'), '17:05');
+  assert.equal(clock(Date.UTC(2026, 10, 30, 0, 0), 'UTC'), '00:00');
+});

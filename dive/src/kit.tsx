@@ -1,6 +1,7 @@
 // Building blocks of the redesign's screens: pills, cards, the read-only notice, links that
 // change the view, and the loading / error / empty states every query shares.
-import { createContext, useContext, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useRef, type CSSProperties, type ReactNode } from 'react';
+import { keepRows } from './refresh';
 import { useDiveState, useSQLQuery } from '@motherduck/react-sql-query';
 import { rowsOf } from './format';
 import { OWNER, readOnlyReason, VIEWER_SQL } from './owner';
@@ -56,7 +57,12 @@ export function waitFor(...answers: Answer[]): ReactNode {
 /** Rows of a query, with what to render instead while it loads or fails. */
 export function useRows(sql: string, opts: { enabled?: boolean } = {}): Answer {
   const tick = useContext(RefreshTick);
-  return answerOf(useSQLQuery(tick ? `${sql}\n/* refresh ${tick} */` : sql, { enabled: opts.enabled ?? true }));
+  const r = useSQLQuery(tick ? `${sql}\n/* refresh ${tick} */` : sql, { enabled: opts.enabled ?? true });
+  // a refresh changes the query's text: keep the rows on screen until the re-read answers
+  const kept = useRef<{ key: string; data: unknown } | null>(null);
+  const data = keepRows(kept.current, sql, r);
+  if (r.data !== undefined && !r.isError) kept.current = { key: sql, data: r.data };
+  return answerOf({ data, isError: r.isError, error: r.error });
 }
 
 /**
