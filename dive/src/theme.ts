@@ -99,6 +99,43 @@ export const navTab = (on: boolean): CSSProperties => ({
   color: on ? CARD : INK,
 });
 
+/**
+ * The two table lists (the Overview's source cards, the Source page's tables). Wide, one
+ * row per table, every column with a real minimum, so Details never collapses (the grid
+ * overflows and scrolls instead). When the list itself is narrower than that (a sidebar or
+ * the AI Chat panel open), a container query stacks each row: status, table and action,
+ * then the details, then a line with Last updated (and the sync marks and changes). Class
+ * rules, not inline styles, because only CSS can query a container's width.
+ */
+/** The wide layout's minimum width per list: its columns' minimums, the gaps and the row
+ * padding (theme.test.ts checks the sums). Below it, plus a little slack, rows stack. */
+export const TABLE_WIDE_MIN = { overview: 1276, source: 968 } as const;
+export const TABLE_COLUMNS = {
+  overview: '150px minmax(140px, 230px) minmax(260px, 1fr) 180px 190px 100px 120px',
+  source: '150px minmax(140px, 220px) minmax(260px, 1fr) 190px 120px',
+} as const;
+export const TABLE_PADDING = { overview: 40, source: 44 } as const;
+const STACKED = `grid-template-columns: 140px minmax(0, 1fr) auto; grid-template-areas: "status table action" ". details details" ". meta meta";`;
+export const TABLE_CSS = `
+  .ops .tbl { container-type: inline-size; overflow-x: auto; }
+  .ops .tbl-ov { container-name: tbl-ov; }
+  .ops .tbl-sp { container-name: tbl-sp; }
+  .ops .trow { display: grid; column-gap: 16px; row-gap: 4px; align-items: center; }
+  .ops .tbl-ov .trow { grid-template-columns: ${TABLE_COLUMNS.overview}; grid-template-areas: "status table details updated syncs changes action"; }
+  .ops .tbl-sp .trow { grid-template-columns: ${TABLE_COLUMNS.source}; grid-template-areas: "status table details updated action"; }
+  .ops .tbl .stacked-only { display: none; }
+  @container tbl-ov (max-width: ${TABLE_WIDE_MIN.overview + 23}px) {
+    .ops .tbl-ov .trow { ${STACKED} }
+    .ops .tbl-ov .wide-only { display: none; }
+    .ops .tbl-ov .stacked-only { display: flex; }
+  }
+  @container tbl-sp (max-width: ${TABLE_WIDE_MIN.source + 21}px) {
+    .ops .tbl-sp .trow { ${STACKED} }
+    .ops .tbl-sp .wide-only { display: none; }
+    .ops .tbl-sp .stacked-only { display: flex; }
+  }
+`;
+
 export const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Cousine:wght@400;700&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
   .ops { font-family: ${SANS}; color: ${INK}; font-size: 14px; line-height: 1.45; background: ${PAGE}; min-height: 100vh; }
@@ -110,4 +147,5 @@ export const CSS = `
   .ops .linkish { background: none; border: none; padding: 0; color: ${INK}; text-decoration: underline; font-size: 13px; }
   .ops .skeleton { background: ${HOVER}; border-radius: 10px; height: 48px; animation: ops-pulse 1.4s ease-in-out infinite; }
   @keyframes ops-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+  ${TABLE_CSS}
 `;

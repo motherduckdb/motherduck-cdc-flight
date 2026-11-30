@@ -28,7 +28,8 @@ npm run dump-queries                           # after changing src/queries.ts
 - **What the code may use:**
   - only the Dive runtime's libraries: React, Recharts, d3, lucide-react and
     `@motherduck/react-sql-query`;
-  - inline styles only;
+  - inline styles only, except the class rules in `src/theme.ts` `CSS`: hover, focus, the
+    skeleton's animation and the table lists' container queries, which inline styles can't express;
   - times as epoch seconds from SQL, formatted in the browser in the viewer's zone.
 
 ## Design decisions
@@ -108,5 +109,11 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   its own text, and `scripts/bundle-dive.ts` puts `AGENT_POINTER` first in the bundle as a
   `/*! */` comment, which esbuild keeps. The in-app agent answered from the code and the
   visible screens, so both point it to the Help tab and the guide.
+- **The table lists stack when narrow.** The Overview's source cards and the Source page's
+  tables are grids whose columns all have a real minimum (Details at least 260px), so Details
+  never collapses to a word per line. When a list is narrower than its wide layout (a
+  MotherDuck sidebar or the AI Chat panel open), a container query stacks each row: status,
+  table and action; then the details; then Last updated (with the sync marks and changes on
+  the Overview). `theme.test.ts` keeps the thresholds equal to the columns' sums.
 - **Copy link moves the view first.** The view lives in the Dive's state, so Copy link opens
   the page or drawer it names and then copies the address.

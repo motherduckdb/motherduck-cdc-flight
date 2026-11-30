@@ -8,7 +8,6 @@ import { byProblem, details, isIssue, lastUpdated, shownStatus, sourceHeadline, 
 import * as Q from '../queries';
 import { caps, card, CARD, INK, LABEL, MONO, MUTED, PAGE, RULE, STATUS, toggle, walColor, type Tick } from '../theme';
 
-const GRID = '150px 230px minmax(0, 1fr) 200px 190px 100px 120px';
 
 /** Every source with its tables and marks, read once, sorted problems first. */
 export function useSources() {
@@ -154,29 +153,36 @@ function SourceCard({ s, tables, head, marks, only, readOnly, collapsedOnly = fa
       </div>
       {head.detail ? <p style={{ margin: 0, padding: '0 20px 14px 50px', fontSize: 14 }}>{head.detail}</p> : null}
       {expanded ? (
-        <div style={{ overflowX: 'auto', borderTop: `2px solid ${INK}` }}>
-          <div style={{ minWidth: 1120 }}>
-            <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 16, alignItems: 'center', padding: '8px 20px', background: PAGE, ...caps(11, 0.13) }}>
-              <span>Status</span><span>Table</span><span>Details</span>
-              <span title={SOURCE_CLOCK} style={{ cursor: 'help', borderBottom: `1px dotted ${INK}`, justifySelf: 'start' }}>Last updated</span>
-              <span>Syncs, last 7 days</span><span style={{ textAlign: 'right' }}>Changes, 7 d</span><span />
+        <div className="tbl tbl-ov" style={{ borderTop: `2px solid ${INK}` }}>
+          <div>
+            <div className="trow" style={{ padding: '8px 20px', background: PAGE, ...caps(11, 0.13) }}>
+              <span style={{ gridArea: 'status' }}>Status</span><span style={{ gridArea: 'table' }}>Table</span><span className="wide-only" style={{ gridArea: 'details' }}>Details</span>
+              <span className="wide-only" title={SOURCE_CLOCK} style={{ gridArea: 'updated', cursor: 'help', borderBottom: `1px dotted ${INK}`, justifySelf: 'start' }}>Last updated</span>
+              <span className="wide-only" style={{ gridArea: 'syncs' }}>Syncs, last 7 days</span><span className="wide-only" style={{ gridArea: 'changes', textAlign: 'right' }}>Changes, 7 d</span><span style={{ gridArea: 'action' }} />
             </div>
             {rows.map((t) => {
               const st = shownStatus(t);
               const d = details(t);
               const quiet = st === 'ok' || st === 'waiting';
+              const ticks = marks.get(`${s.source_id}\u0000${t.table_name}`) ?? [];
+              const changes = t.kind === 'not_enabled' ? '—' : formatInt(t.changes_7d);
               return (
-                <div key={t.table_name} className="rowhover" style={{ display: 'grid', gridTemplateColumns: GRID, gap: 16, alignItems: 'center', padding: `${quiet ? 7 : 12}px 20px`, borderTop: `1px solid ${RULE}`, color: st === 'waiting' ? MUTED : INK }}>
-                  <span>{st === 'unknown' ? <span style={{ ...pillUnknown }}>Unknown</span> : <StatusPill status={st} />}</span>
-                  <span style={{ minWidth: 0 }}><NameLink onClick={() => v.openTable(s.source_id, t.table_name)}>{t.table_name}</NameLink></span>
-                  <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+                <div key={t.table_name} className="rowhover trow" style={{ padding: `${quiet ? 7 : 12}px 20px`, borderTop: `1px solid ${RULE}`, color: st === 'waiting' ? MUTED : INK }}>
+                  <span style={{ gridArea: 'status' }}>{st === 'unknown' ? <span style={{ ...pillUnknown }}>Unknown</span> : <StatusPill status={st} />}</span>
+                  <span style={{ gridArea: 'table', minWidth: 0 }}><NameLink onClick={() => v.openTable(s.source_id, t.table_name)}>{t.table_name}</NameLink></span>
+                  <span style={{ gridArea: 'details', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, overflowWrap: 'anywhere' }}>
                     <span>{d.why}</span>
                     {d.since ? <span style={{ fontSize: 12, color: MUTED }}>{d.since}</span> : null}
                   </span>
-                  <span style={{ fontFamily: MONO, fontSize: 12 }}>{lastUpdated(t)}</span>
-                  <Ticks ticks={marks.get(`${s.source_id}\u0000${t.table_name}`) ?? []} label={`Sync results over the last 7 days for ${t.table_name}`} />
-                  <span style={{ fontFamily: MONO, fontSize: 13, textAlign: 'right' }}>{t.kind === 'not_enabled' ? '—' : formatInt(t.changes_7d)}</span>
-                  <span style={{ textAlign: 'right' }}>
+                  <span className="wide-only" style={{ gridArea: 'updated', fontFamily: MONO, fontSize: 12, whiteSpace: 'nowrap' }}>{lastUpdated(t)}</span>
+                  <span className="wide-only" style={{ gridArea: 'syncs' }}><Ticks ticks={ticks} label={`Sync results over the last 7 days for ${t.table_name}`} /></span>
+                  <span className="wide-only" style={{ gridArea: 'changes', fontFamily: MONO, fontSize: 13, textAlign: 'right' }}>{changes}</span>
+                  <span className="stacked-only" style={{ gridArea: 'meta', flexWrap: 'wrap', alignItems: 'center', gap: '4px 14px', fontSize: 12, color: MUTED }}>
+                    <span>Last updated <span title={SOURCE_CLOCK} style={{ fontFamily: MONO, color: INK, whiteSpace: 'nowrap' }}>{lastUpdated(t)}</span></span>
+                    <Ticks ticks={ticks} label={`Sync results over the last 7 days for ${t.table_name}`} />
+                    <span><span style={{ fontFamily: MONO, color: INK }}>{changes}</span> changes, 7 d</span>
+                  </span>
+                  <span style={{ gridArea: 'action', textAlign: 'right' }}>
                     {isIssue(st) && readOnly ? <CopyLink select={() => v.openTable(s.source_id, t.table_name)} /> : null}
                     {isIssue(st) && !readOnly ? (
                       <button type="button" onClick={() => v.openTable(s.source_id, t.table_name)} style={rowAction(st)}>{rowActionLabel(t)}</button>

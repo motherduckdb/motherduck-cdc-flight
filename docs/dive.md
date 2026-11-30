@@ -36,7 +36,9 @@ precheck. See [operations setup](operations.md#deploying).
 
 The view (screen, source, open table, filters) is kept in the Dive's state, so a copied link
 reopens it. The tabs are Overview, Sources and Help; Tables and Activity are hidden until
-they're designed (an old link to either opens the Overview).
+they're designed (an old link to either opens the Overview). When the Dive is narrow (a
+MotherDuck sidebar or the AI Chat panel open), each table row stacks: status, table and
+action, then the details, then Last updated.
 
 | Screen | Shows | Reads |
 | --- | --- | --- |
