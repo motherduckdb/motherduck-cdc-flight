@@ -1,6 +1,7 @@
 """Apply's and backfill's operations status (see ops.py): snapshots of the mirror,
 read inside the write, newest read wins per row."""
 
+from cdc_flight import drop_mode
 from cdc_flight.config import quoted
 from cdc_flight.ingest_common import managed
 from cdc_flight.ops import Ops, commit_time_sql, prune_window
@@ -128,6 +129,41 @@ def _schema_diff(ops, config):
     )
 
 
+# What apply does with a column dropped at the source (drop_mode.py): the table's
+# setting resolved, where it comes from, and whether dropped-column handling is active.
+_DROPPED = ("dropped_columns", "dropped_columns_source", "dropped_columns_active")
+# releases.RELEASE_STAMPED, at mirror.COLUMN_RETIRE or declared not deployed (apply.retire_active).
+_ACTIVE = (
+    "(SELECT count(*)={n} FROM {log}releases WHERE command IN ({commands}) AND "
+    "(keyless_guard>={level} OR (keyless_guard IS NULL AND not_deployed_by IS NOT NULL)))"
+)
+
+
+def _dropped(ops, config, log, default):
+    """The _DROPPED select. The setting resolves only where the source's default is known:
+    apply's own report (its stub bakes it); another writer reports NULL, and the stored
+    value stays (snapshot `keep`). The activation is read from the change log."""
+    from cdc_flight.mirror import COLUMN_RETIRE
+    from cdc_flight.releases import RELEASE_STAMPED  # = apply.RETIRE_COMMANDS (tested)
+
+    commands = ",".join(f"'{c}'" for c in RELEASE_STAMPED)
+    active = _ACTIVE.format(log=log, level=COLUMN_RETIRE, n=len(RELEASE_STAMPED), commands=commands)
+    if default is None:
+        return f"NULL,NULL,{active}"
+    have = ops.con.execute(
+        "SELECT count(*) FROM duckdb_columns() WHERE database_name=? AND schema_name='_cdc' "
+        "AND table_name='apply_state' AND column_name='dropped_columns'",
+        [config.mirror_database],
+    ).fetchone()[0]
+    if not have:  # a mirror no new apply initialized: nothing could have set a table value
+        return f"'{default}','source',{active}"
+    return (
+        f"coalesce(s.dropped_columns,'{default}'),"
+        "CASE WHEN s.dropped_columns IS NOT NULL THEN 'table' ELSE 'source' END,"
+        f"{active}"
+    )
+
+
 def snapshot(ops, table, key, columns, select, source, params, keep=()):
     """INSERT … SELECT from the stores; each row replaced only by a newer read.
     `keep`: columns a run may not know (NULL), which then keep their stored value."""
@@ -142,7 +178,9 @@ def snapshot(ops, table, key, columns, select, source, params, keep=()):
     )
 
 
-def apply_snapshot(ops, config, run_id, table=None, *, format_version=2, times=None):
+def apply_snapshot(
+    ops, config, run_id, table=None, *, format_version=2, times=None, drop_default=None
+):
     """Every table's state (or one table's, `schema.table`) and its quarantined commits,
     read from the mirror inside the write (one statement). `format_version=2`: also
     the format-2 mirror's blocked unit (only a format-2 mirror has the column)."""
@@ -162,7 +200,8 @@ def apply_snapshot(ops, config, run_id, table=None, *, format_version=2, times=N
             + ",".join(_THROUGH)
             + ","
             + ",".join(_APPEND)
-            + ",hold_code,retired_columns,schema_diff"
+            + ",hold_code,retired_columns,schema_diff,"
+            + ",".join(_DROPPED)
             if v2
             else ""
         ),
@@ -179,6 +218,8 @@ def apply_snapshot(ops, config, run_id, table=None, *, format_version=2, times=N
             + _retired(ops, config)
             + ","
             + _schema_diff(ops, config)
+            + ","
+            + _dropped(ops, config, log, drop_default)
             if v2
             else ""
         ),
@@ -209,7 +250,7 @@ def apply_snapshot(ops, config, run_id, table=None, *, format_version=2, times=N
         + joins
         + (" WHERE s.schema_name||'.'||s.table_name=?" if table else ""),
         [config.source_id, run_id] + through_params + ([table] if table else []),
-        keep=_THROUGH if v2 else (),
+        keep=(*_THROUGH, *_DROPPED[:2]) if v2 else (),
     )
 
 
@@ -234,7 +275,14 @@ def report_apply(
     v2 = format_version == 2
 
     def write():
-        apply_snapshot(ops, config, run_id, format_version=format_version, times=times)
+        apply_snapshot(
+            ops,
+            config,
+            run_id,
+            format_version=format_version,
+            times=times,
+            drop_default=drop_mode.effective(None, getattr(config, "dropped_columns", "")),
+        )
         rows = [(None, status, None, None, error, step) + ((2, None) if v2 else ())] + [
             (r.table, r.status, r.events, r.boundary, None, None) + ((2, r.units) if v2 else ())
             for r in results or ()
@@ -284,14 +332,20 @@ def report_apply(
     return ops.report(APPLY_V2 if v2 else APPLY, write, remaining)
 
 
-def report_table(con, config, run_id, table, database="cdc_ops", *, format_version=2):
+def report_table(
+    con, config, run_id, table, database="cdc_ops", *, format_version=2, drop_default=None
+):
     """One table's apply_status row, refreshed by an action that changed its state
-    (pause, resume, retry) so the Dive shows it before the next apply run. 2 MotherDuck
+    (pause, resume, retry, set-dropped-columns) so the Dive shows it before the next apply
+    run. `drop_default`: the source's dropped-columns default when the caller knows it
+    (a table-action stub carries it); None keeps the stored setting. 2 MotherDuck
     statements with the ATTACH; best effort, never raises."""
     ops = Ops(con, config.database, config.source_id, database)
     return ops.report(
         APPLY_V2 if format_version == 2 else APPLY,
-        lambda: apply_snapshot(ops, config, run_id, table, format_version=format_version),
+        lambda: apply_snapshot(
+            ops, config, run_id, table, format_version=format_version, drop_default=drop_default
+        ),
     )
 
 

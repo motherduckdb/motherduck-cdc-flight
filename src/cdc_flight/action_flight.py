@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, fields
 import duckdb
 
 from cdc_flight import action_base as base
-from cdc_flight import explain, ops, ops_apply, table_actions
+from cdc_flight import drop_mode, explain, ops, ops_apply, table_actions
 from cdc_flight.action_base import (  # noqa: F401 (re-exported)
     EXIT,
     FRAMEWORK,
@@ -241,10 +241,17 @@ def _renames(text):
 
 
 def _drops(text):
-    names = tuple(_column(name, "CDC_DROPS") for name in text.split(","))
-    if len(set(names)) != len(names):
+    """name[:retire|remove][,...]: each dropped column, with its own mode or none (then
+    CDC_DROP_MODE, else the table's setting)."""
+    drops = []
+    for item in text.split(","):
+        name, sep, mode = item.partition(":")
+        if sep and mode not in ("retire", "remove"):
+            raise InputError("CDC_DROPS: a column's mode must be retire or remove (name:retire)")
+        drops.append((_column(name, "CDC_DROPS"), mode or None))
+    if len({name for name, _ in drops}) != len(drops):
         raise InputError("CDC_DROPS names a column twice")
-    return "drops", names
+    return "drops", tuple(drops)
 
 
 def _drop_mode(text):
@@ -387,7 +394,7 @@ def checker(store, inputs, table=MIRROR_PREVIEWS, fields=None):
 
 # Actions whose done changes a table's apply_status row, refreshed in cdc_ops by finish
 # (quarantine runs through finish too).
-REFRESHES = ("pause", "resume", "retry", "quarantine", "start-from-log")
+REFRESHES = ("pause", "resume", "retry", "quarantine", "start-from-log", "set-dropped-columns")
 
 
 def finish(con, owner, inputs, out, run, *, audit=ops.write_audit, started_by=None, tls=None):
@@ -398,8 +405,16 @@ def finish(con, owner, inputs, out, run, *, audit=ops.write_audit, started_by=No
     if out.get("status") == "done" and inputs.action in REFRESHES and inputs.table:
 
         def refresh():
+            # The table-action stub carries the source's dropped-columns default (the deploy
+            # file's key, as apply's); the quarantine stub doesn't, so it leaves it as is.
+            default = None if inputs.action == "quarantine" else drop_mode.effective(None, "")
             ops_apply.report_table(
-                con, owner, out["run_id"], inputs.table, database=owner.ops_database
+                con,
+                owner,
+                out["run_id"],
+                inputs.table,
+                database=owner.ops_database,
+                drop_default=default,
             )
 
     base.finish(

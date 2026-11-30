@@ -10,6 +10,7 @@ import tempfile
 import uuid
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import duckdb
@@ -95,16 +96,32 @@ def column_json(columns):
     return None if columns is None else json.dumps([list(asdict(c).values()) for c in columns])
 
 
+_PG_EPOCH = datetime(2000, 1, 1, tzinfo=timezone.utc)  # exact: no float seconds
+
+
+def _retired_entry(r):
+    """[name, mirror type, type oid, typmod, the dropping commit's LSN, its time (ISO, UTC;
+    only when known)]."""
+    entry = [*asdict(r.column).values(), r.at]
+    if r.ts is not None:
+        entry.append((_PG_EPOCH + timedelta(microseconds=r.ts)).isoformat())
+    return entry
+
+
+def _retired_column(entry):
+    ts = None
+    if len(entry) > 5 and entry[5]:
+        ts = (datetime.fromisoformat(entry[5]) - _PG_EPOCH) // timedelta(microseconds=1)
+    return RetiredColumn(Column(*entry[:4]), entry[4], ts)
+
+
 def retired_json(generation, retired, removed=()):
     """apply_state.retired_columns: the retired columns of one generation (a resync's new
     generation starts with none, so no publish path has to clear it), and, as a record,
     the ones remove mode dropped from the mirror table."""
-    out = {
-        "generation_id": generation,
-        "columns": [[*asdict(r.column).values(), r.at] for r in retired],
-    }
+    out = {"generation_id": generation, "columns": [_retired_entry(r) for r in retired]}
     if removed:
-        out["removed"] = [[*asdict(r.column).values(), r.at] for r in removed]
+        out["removed"] = [_retired_entry(r) for r in removed]
     return json.dumps(out)
 
 
@@ -115,7 +132,7 @@ def removed_from(value, generation):
     stored = json.loads(value)
     if stored.get("generation_id") != generation:
         return ()
-    return tuple(RetiredColumn(Column(*e[:4]), e[4]) for e in stored.get("removed", ()))
+    return tuple(_retired_column(e) for e in stored.get("removed", ()))
 
 
 def retired_from(value, generation, columns=None):
@@ -127,11 +144,7 @@ def retired_from(value, generation, columns=None):
     if stored.get("generation_id") != generation:
         return ()
     live = {c.name for c in columns or ()}
-    return tuple(
-        RetiredColumn(Column(*entry[:4]), entry[4])
-        for entry in stored["columns"]
-        if entry[0] not in live
-    )
+    return tuple(_retired_column(entry) for entry in stored["columns"] if entry[0] not in live)
 
 
 def _back_below_the_level(columns, current):
@@ -1178,6 +1191,7 @@ class Apply:
                             retire=event["commit_lsn"] if retire else None,
                             step=len(seen) - 1,
                             remove=current.get("drop_mode") == "remove",
+                            retire_ts=event.get("commit_ts_us"),
                             mapping=current.get("maps", {}).get((version, event["commit_lsn"]))
                             if retire
                             else None,

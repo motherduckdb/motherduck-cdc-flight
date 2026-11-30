@@ -165,10 +165,13 @@ def type_kept(old, new):
 @dataclass(frozen=True)
 class RetiredColumn:
     """A column dropped at the source and kept in the mirror, its values frozen
-    (dev-docs/apply.md, dropped columns). `at`: the commit whose schema dropped it."""
+    (dev-docs/apply.md, dropped columns). `at`: the commit whose schema dropped it; `ts`:
+    that commit's time (microseconds since 2000-01-01, PostgreSQL's epoch), None when
+    unknown (an entry an earlier build recorded)."""
 
     column: Column
     at: int
+    ts: int | None = None
 
 
 class MirrorColumns(list):
@@ -252,7 +255,16 @@ def _lost_check(columns, kept_names, incoming):
 
 
 def reconcile(
-    columns, descriptor, keys, *, retire=None, step=0, remove=False, mapping=None, append=False
+    columns,
+    descriptor,
+    keys,
+    *,
+    retire=None,
+    step=0,
+    remove=False,
+    mapping=None,
+    append=False,
+    retire_ts=None,
 ):
     """Return the mirror columns after accepting descriptor, or raise Blocked.
 
@@ -333,8 +345,14 @@ def reconcile(
         )
         # What the hold shows, and what map-columns answers (apply_status.schema_diff).
         blocked.diff = dict(
-            missing=[[c.name, c.dtype] for c in lost],
-            added=[[c.name, c.dtype] for c in incoming if c.name not in known],
+            # [name, mirror type, PostgreSQL type]: a rename keeps the mirror type and a
+            # source type that keeps every value (type_kept).
+            missing=[[c.name, c.dtype, source_type_text(c.type_oid, c.typmod)] for c in lost],
+            added=[
+                [c.name, c.dtype, source_type_text(c.type_oid, c.typmod)]
+                for c in incoming
+                if c.name not in known
+            ],
         )
         raise blocked
     kept, retyped = [], []
@@ -411,10 +429,12 @@ def reconcile(
     default = "remove" if remove else "retire"
     dropped = [c for c in lost if c.name not in renames]
     removing = [
-        RetiredColumn(c, retire) for c in dropped if (drops.get(c.name) or default) == "remove"
+        RetiredColumn(c, retire, retire_ts)
+        for c in dropped
+        if (drops.get(c.name) or default) == "remove"
     ]
     removed_names = {r.column.name for r in removing}
-    retiring = [RetiredColumn(c, retire) for c in dropped if c.name not in removed_names]
+    retiring = [RetiredColumn(c, retire, retire_ts) for c in dropped if c.name not in removed_names]
     return MirrorColumns(
         kept + added,
         retired + retiring,

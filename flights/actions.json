@@ -41,7 +41,7 @@
     "mode": {"enum": ["keyed", "append"], "invalid": ["insert"]},
     "dropped_columns": {"enum": ["retire", "remove", "default"], "invalid": ["keep", "Remove", ""]},
     "renames": {"description": "old:new[,old:new]: column names without comma, colon or edge spaces, each old once", "valid": ["price:list_price", "a:b,c:d"], "invalid": ["price", "a:b,a:c", "a: b"]},
-    "drops": {"description": "name[,name]: column names without comma, colon or edge spaces, each once", "valid": ["note", "a,b"], "invalid": ["a,a", "a:b", " a"]},
+    "drops": {"description": "name[:retire|remove][,...]: column names without comma, colon or edge spaces, each once, each with its own mode or none (then CDC_DROP_MODE, else the table's setting)", "valid": ["note", "a,b", "a:retire,b:remove", "a,b:remove"], "invalid": ["a,a", "a:b", " a", "a:keep", "a:retire,a:remove"]},
     "drop_mode": {"enum": ["retire", "remove"], "invalid": ["keep", "default"]},
     "text": {"description": "free text, compared exactly", "valid": ["anything"], "invalid": []},
     "text200": {"description": "free text up to 200 characters, compared exactly", "max_length": 200, "valid": ["anything"], "invalid": []}

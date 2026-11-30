@@ -115,6 +115,56 @@ def test_format2_apply_backfill_and_compaction_fields(stores, tmp_path, ops_db):
         third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
         got = third["retired_columns"]
         assert (json.loads(got) if got else None) == expected, owner
+    # The dropped-columns setting: resolved by apply's own report (its default), kept by
+    # another writer's; and whether handling is active (every stamped command at level 3).
+    results = [TableResult("public.items", "caught_up", 5, events=3, units=2)]
+    ops_apply.report_apply(ops_db, h.config, "dc1", results, format_version=2)
+    third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+    assert (third["dropped_columns"], third["dropped_columns_source"]) == ("retire", "source")
+    assert third["dropped_columns_active"] is False
+    h.store.con.execute(
+        f"UPDATE {m}.apply_state SET dropped_columns='remove' WHERE relation_id=?", [rel]
+    )
+    for command in ("apply", "backfill", "table-action", "table-membership", "quarantine"):
+        h.store.con.execute(
+            f"INSERT INTO {h.log.prefix}releases (command,keyless_guard,flight_id,recorded_at) "
+            "VALUES (?,3,'f',current_timestamp) ON CONFLICT (command) DO UPDATE SET keyless_guard=3",
+            [command],
+        )
+    ops_apply.report_apply(ops_db, h.config, "dc2", results, format_version=2)
+    third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+    assert (third["dropped_columns"], third["dropped_columns_source"]) == ("remove", "table")
+    assert third["dropped_columns_active"] is True
+    ops_apply.report_table(ops_db, h.config, "dc3", "public.third", format_version=2)
+    third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+    assert (third["dropped_columns"], third["dropped_columns_source"]) == ("remove", "table")
+
+    def active(run):
+        ops_apply.report_table(ops_db, h.config, run, "public.third", format_version=2)
+        return [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0][
+            "dropped_columns_active"
+        ]
+
+    releases = f"{h.log.prefix}releases"
+    h.store.con.execute(f"UPDATE {releases} SET keyless_guard=2 WHERE command='backfill'")
+    assert active("dc4") is False  # one command below the level
+    h.store.con.execute(f"UPDATE {releases} SET keyless_guard=3 WHERE command='backfill'")
+    h.store.con.execute(f"DELETE FROM {releases} WHERE command='quarantine'")
+    assert active("dc5") is False  # one command with no row
+    h.store.con.execute(
+        f"INSERT INTO {releases} (command,keyless_guard,recorded_at,not_deployed_by,"
+        "not_deployed_at) VALUES ('quarantine',NULL,current_timestamp,'cli:o',current_timestamp)"
+    )
+    assert active("dc6") is True  # declared not deployed counts
+    # A table-action's refresh knows the source's default (its stub carries it).
+    h.store.con.execute(
+        f"UPDATE {m}.apply_state SET dropped_columns=NULL WHERE relation_id=?", [rel]
+    )
+    ops_apply.report_table(
+        ops_db, h.config, "dc7", "public.third", format_version=2, drop_default="remove"
+    )
+    third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+    assert (third["dropped_columns"], third["dropped_columns_source"]) == ("remove", "source")
     # A schema hold's diff: shown while the table is needs_action, NULL otherwise.
     diff = {"schema_version": "v2", "missing": [["b", "VARCHAR"]], "added": [["c", "VARCHAR"]]}
     for state, code, expected in (

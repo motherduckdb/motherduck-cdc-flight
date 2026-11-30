@@ -226,7 +226,10 @@ mirror statement set both, so a later state change by an older build never shows
 **Dropped columns.** A column dropped at the source, with nothing else renamed or added between
 the same two writes, is applied without a hold ([tables.md](tables.md#source-ddl)): it stays in the
 mirror with its values at the drop, and `apply_status.retired_columns` lists it (JSON:
-`[name, mirror type, type oid, typmod, the dropping commit's LSN]` per column; NULL when none). This
+`[name, mirror type, type oid, typmod, the dropping commit's LSN, its commit time]` per column, the time
+in ISO UTC when known; NULL when none). `apply_status.dropped_columns` is the table's setting (`retire` or
+`remove`), `dropped_columns_source` says whether it's the table's own (`table`) or the source's default
+(`source`), and `dropped_columns_active` whether dropped-column handling is on for the source. This
 is active only once every stamped Flight (apply, backfill, table-action, table-membership, quarantine)
 runs a release that has it: each records its release on every run (`cdc-flight-tables releases`; a
 command with no Flight is declared with `--not-deployed`). An on-demand Flight records it only when it
@@ -240,10 +243,11 @@ roll forward.
 
 **Renamed columns (`map-columns`).** A column renamed at the source, or dropped together with
 another change, holds the table `schema_changed`. `apply_status.schema_diff` (JSON:
-`schema_version`, `missing` and `added`, each `[name, mirror type]`) shows what changed. The table
+`schema_version`, `missing` and `added`, each `[name, mirror type, PostgreSQL type]`) shows what changed. The table
 action `map-columns` takes the owner's answer: `CDC_RENAMES=old:new[,...]` for each column that was
-renamed, and `CDC_DROPS=name[,...]` for each that was dropped (`CDC_DROP_MODE` `retire` or `remove`;
-blank: the table's setting). Its dry run checks the answer against the held change exactly as the next
+renamed, and `CDC_DROPS=name[,...]` for each that was dropped. A drop can name its own mode
+(`CDC_DROPS=a:retire,b:remove`); one that doesn't takes `CDC_DROP_MODE` (`retire` or `remove`), else the
+table's setting. Its dry run checks the answer against the held change exactly as the next
 `retry` applies it, and returns the `MAP COLUMNS <table> <digest>` confirmation; the real run records
 it (`_cdc.column_maps`). Then `retry`. A rename keeps the column's values under the new name: choose
 it only for a `RENAME COLUMN`. A column dropped and a new one added is a drop and an add; mapping it as

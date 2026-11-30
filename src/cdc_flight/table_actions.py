@@ -1079,9 +1079,13 @@ def map_columns(
         return ActionResult("refused", table, detail, [f"retry {table}", f"resync {table}"], shown)
     version = diff["schema_version"]
     mode = drop_mode or current["drop_mode"]
-    mapping = ColumnMap(
-        tuple(sorted(tuple(r) for r in renames)), tuple(sorted((d, mode) for d in drops))
-    )
+    # Each drop's own mode (CDC_DROPS name:mode), else CDC_DROP_MODE, else the table's;
+    # stored resolved, so the confirmation and the map name exactly what will happen.
+    resolved = []
+    for drop in drops:
+        name, own = (drop, None) if isinstance(drop, str) else drop
+        resolved.append((name, own or mode))
+    mapping = ColumnMap(tuple(sorted(tuple(r) for r in renames)), tuple(sorted(resolved)))
     step = held.commit_lsn  # the step's first commit: the map answers this step only
     trial = dict(current, maps={**current.get("maps", {}), (version, step): mapping})
     _, _, _, again = apply.fold_batch(relation_id, trial, presented, descriptors=descriptors)
@@ -1120,7 +1124,8 @@ def map_columns(
             "already", table, "this mapping is recorded; retry", [f"retry {table}"], shown
         )
     what = (
-        f"map {len(mapping.renames)} rename(s) and {len(mapping.drops)} drop(s) ({mode}) of "
+        f"map {len(mapping.renames)} rename(s) and {len(mapping.drops)} drop(s) "
+        f"({', '.join(f'{n}: {m}' for n, m in mapping.drops) or 'none'}) of "
         f"{table}: {MAP_WARNING}"
         + (
             f"; the retired column(s) {', '.join(observed['discarded'])} are discarded"

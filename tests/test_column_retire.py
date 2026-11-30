@@ -762,7 +762,8 @@ def test_a_rename_holds_then_map_columns_keeps_the_values_under_the_new_name(tmp
     assert held["state"] == "needs_action"
     assert any(d and d.startswith("column 'b' dropped or renamed") for _, d in held["results"])
     diff = json.loads(held["schema_diff"])
-    assert diff["missing"] == [["b", "VARCHAR"]] and diff["added"] == [["c", "VARCHAR"]]
+    assert diff["missing"] == [["b", "VARCHAR", "text"]]
+    assert diff["added"] == [["c", "VARCHAR", "text"]]
     out = same(
         drive(
             tmp_path / "mapped",
@@ -940,3 +941,100 @@ def test_a_mapping_answers_only_its_own_step(tmp_path):
         "3": None,
         "4": None,
     }
+
+
+def test_a_retired_column_records_when_it_was_dropped(tmp_path):
+    from datetime import datetime
+
+    (tmp_path / "t").mkdir()
+    side = Side(tmp_path / "t", "t", "python", AB, max_commits=1, apply_options={})
+    try:
+        stamp(side)
+        for lsn, msgs in ((100, [I("1", "a1", "b1")]), (110, [rel(A_ONLY), I("2", "a2")])):
+            side.feed(
+                [
+                    pgstream.begin(lsn, -5 + lsn * 1_000_003, 7),
+                    *msgs,
+                    pgstream.commit(lsn, lsn + 5, lsn * 1_000_003 + 7),
+                ]
+            )
+            side.apply.run(tables=(TABLE,), run_id=f"r{lsn}")
+        (stored,) = side.con.execute(
+            f"SELECT retired_columns FROM {side.apply.mirror}._cdc.apply_state "
+            f"WHERE relation_id={OID}"
+        ).fetchone()
+        ((name, _, _, _, at, when),) = json.loads(stored)["columns"]
+        assert name == "b" and at > 0
+        # The drop's commit time, as the commit message sent it (PostgreSQL's epoch).
+        assert datetime.fromisoformat(when).year == 2000
+        (retired,) = side.apply.state(OID)["retired"]
+        assert retired.ts == 110 * 1_000_003 - 5  # BEGIN's commit time, through the ISO text
+    finally:
+        side.con.close()
+
+
+def test_each_drop_can_name_its_own_mode(tmp_path):
+    """CDC_DROPS=a:retire,b:remove: per column; a bare name takes CDC_DROP_MODE, else the
+    table's setting. The confirmation names each mode."""
+    abx = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "b", 25, -1), (0, "x", 25, -1))
+    only_id_c = ((1, "id", 25, -1), (0, "c", 25, -1))
+    script = [
+        ("commit", [rel(abx), I("1", "a1", "b1", "x1")]),
+        ("apply",),
+        ("commit", [rel(only_id_c), I("2", "c2")]),  # a, b and x gone, c new
+        ("apply",),
+        ("map", dict(drops=[("a", "retire"), ("b", "remove"), "x"], drop_mode="remove")),
+        ("retry",),
+        ("apply",),
+    ]
+    out = same(drive(tmp_path, script))
+    assert [a[1] for a in out["actions"]] == ["done", "done"], out["actions"]
+    assert out["maps"] == [
+        ("a", None, "drop", "retire"),
+        ("b", None, "drop", "remove"),
+        ("x", None, "drop", "remove"),
+    ]
+    assert out["retired"] == ["a"] and sorted(out["removed"]) == ["b", "x"]
+    assert out["columns"] == ["id", "a", "c"]
+    assert "a: retire, b: remove, x: remove" in out["actions"][0][2]
+
+
+def test_set_dropped_columns_refreshes_the_tables_status():
+    from cdc_flight.action_flight import REFRESHES
+
+    assert "set-dropped-columns" in REFRESHES
+
+
+@pytest.mark.parametrize(
+    "action,baked,expected",
+    [
+        ("set-dropped-columns", "remove", "remove"),
+        ("pause", None, "retire"),
+        ("quarantine", "remove", None),
+    ],
+)
+def test_an_actions_refresh_reports_the_stubs_dropped_columns_default(
+    monkeypatch, action, baked, expected
+):
+    """finish's refresh passes the table-action stub's baked default to report_table (so
+    the Dive shows a just-set setting and its source); quarantine's stub has none."""
+    from types import SimpleNamespace
+
+    from cdc_flight import action_flight as af
+    from cdc_flight import drop_mode
+
+    calls = []
+    monkeypatch.setattr(af.ops_apply, "report_table", lambda *a, **kw: calls.append(kw))
+    monkeypatch.setattr(drop_mode, "_baked", None)
+    if baked:
+        drop_mode.bake(baked)
+    owner = SimpleNamespace(database="cdc_internal", source_id="shop", ops_database="cdc_ops")
+    inputs = SimpleNamespace(
+        action=action, table="public.t", dry_run=False, request_id=None, shown=lambda: {}
+    )
+    out = {"status": "done", "run_id": "r1"}
+    from cdc_flight.flightlog import Run
+
+    af.finish(None, owner, inputs, out, Run(), audit=lambda *a, **kw: False)
+    ((kw,),) = [calls]
+    assert kw["drop_default"] == expected
