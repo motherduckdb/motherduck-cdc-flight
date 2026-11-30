@@ -291,8 +291,13 @@ From release level `COLUMN_RETIRE` (`releases.py`), apply handles a dropped colu
 without a resync. It is active only once every stamped Flight command (apply,
 backfill, table-action, table-membership, quarantine) runs that level or later, or
 is declared not deployed; below it every dropped column holds as before. Apply reads
-the level each step (`Apply.head`). An on-demand Flight records its level only when
-it runs: after the deploy, a dry run of any table action stamps table-action.
+the level each step (`Apply.head`). `deploy_flights.py --apply` records each deployed
+command's level after a clean read-back (`releases.record_deployed`), as that Flight's
+first run would; each run records its own. A run of an older build (one that started
+before the deploy, or a rollback) records its lower level and closes the gate again until
+that command's next run at the new level: the gate can close early, never open early.
+Below the level, a lost column's hold names the way out (redeploy, then Retry; or the
+"Resolve missing columns" or "Resync" action).
 
 - **An unambiguous drop** (`mirror.reconcile`, per step, in event order): columns
   are lost, no column name is new in the same step, the survivors keep their relative

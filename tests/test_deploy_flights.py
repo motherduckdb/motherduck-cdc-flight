@@ -37,6 +37,8 @@ class FakeMD:
         self.grants = {}
         self.registered = []  # register() calls: (source, rows, package, version)
         self.registry = "written"  # what register() returns, or an exception it raises
+        self.recorded = []  # record_releases() calls: (source, [commands])
+        self.releases = "written"  # what record_releases() returns, or an exception
 
     def user_info(self):
         self.calls.append("user_info")
@@ -119,6 +121,12 @@ class FakeMD:
             v["metadata"] = {"chart": d.chart}
         f["versions"].append(v)
         f["summary"]["current_version"] += 1
+
+    def record_releases(self, source, rows):
+        self.recorded.append((source, [r["command"] for r in rows]))
+        if isinstance(self.releases, Exception):
+            raise self.releases
+        return self.releases
 
     def register(self, source, rows, package, version, user):
         self.registered.append((source, rows, package, version))
@@ -840,3 +848,32 @@ def test_the_dropped_columns_default_is_baked_into_apply_and_table_action_only(t
     bad = {'# [apply]\n# dropped_columns = "retire"': '[apply]\ndropped_columns = "drop"'}
     with pytest.raises(df.SourceError, match="apply.dropped_columns must be one of"):
         df.load_source(source_file(tmp_path, name="bad.toml", **bad))
+
+
+# --- the release levels (recorded after a clean read-back) --------------------------------
+
+
+def test_apply_records_every_deployed_flights_release_level(tmp_path, capsys):
+    md, path = FakeMD(), source_file(tmp_path)
+    code, out = run(md, path, "--apply", capsys=capsys)
+    summary = json.loads(out.splitlines()[-1])
+    assert code == 0 and summary["releases"] == "written", summary
+    assert md.recorded == [("shop", ALL)]  # record_deployed skips the unstamped ones
+    assert run(md, path, capsys=capsys)[0] == 0 and len(md.recorded) == 1  # a plan: none
+
+
+def test_a_failed_read_back_records_no_release_level(tmp_path, capsys, monkeypatch):
+    md = FakeMD()
+    monkeypatch.setattr(df, "read_back", lambda md, src, version: (False, []))
+    code, out = run(md, source_file(tmp_path), "--apply", capsys=capsys)
+    summary = json.loads(out.splitlines()[-1])
+    assert code == 1 and summary["releases"] == "skipped:read_back_failed" and md.recorded == []
+
+
+def test_a_release_record_failure_fails_the_deploy_by_type_only(tmp_path, capsys):
+    md = FakeMD()
+    md.releases = RuntimeError("secret detail")
+    code, out = run(md, source_file(tmp_path), "--apply", capsys=capsys)
+    summary = json.loads(out.splitlines()[-1])
+    assert code == 1 and summary["result"] == "releases_failed"
+    assert summary["releases"] == "failed:RuntimeError" and "secret detail" not in out

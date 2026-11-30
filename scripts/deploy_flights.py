@@ -568,6 +568,43 @@ class MD:
             pass
         return "written"
 
+    def record_releases(self, source, rows, database="cdc_internal"):
+        """Record each deployed stamped command's release level in the source's change log
+        (releases.record_deployed), in one transaction: 'written', or 'skipped:no_store'
+        when the source has no change log yet (its first preflight creates it, and its
+        Flights' runs record their levels)."""
+        from cdc_flight.attach import attach_motherduck
+        from cdc_flight.config import quoted
+        from cdc_flight.releases import record_deployed
+
+        store = self._rows("SELECT current_database() AS name")[0]["name"]
+        if not attach_motherduck(self.con, store, database):
+            return "skipped:no_store"
+        exists = self.con.execute(
+            "SELECT count(*) FROM duckdb_tables() WHERE database_name=? AND schema_name=? "
+            "AND table_name='releases'",
+            [database, source],
+        ).fetchone()[0]
+        if not exists:
+            return "skipped:no_store"
+        prefix = f"{quoted(database)}.{quoted(source)}."
+
+        def execute(sql, params):
+            return self.con.execute(sql.replace("{s}", prefix), params)
+
+        self.con.execute("BEGIN TRANSACTION")
+        try:
+            for row in rows:
+                record_deployed(execute, row["command"], row["id"])
+            self.con.execute("COMMIT")
+        except BaseException:
+            try:
+                self.con.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
+        return "written"
+
     def flights(self, owner_only):
         """Every visible Flight, in one page: MD_LIST_FLIGHTS has no stated order, so OFFSET
         paging could skip a row (and a skipped Flight would be created twice)."""
@@ -1037,6 +1074,15 @@ def main(argv=None, md=None, version=None):
             summary["registry"] = md.register(src.source, rows, src.package, version, user)
         except Exception as exc:
             summary.update(registry=f"failed:{type(exc).__name__}", result="registry_failed")
+            ok = False
+    # Each deployed Flight's release level, so a gated feature activates on the deploy
+    # (releases.record_deployed); only from a clean read-back, only the Flights read back.
+    summary["releases"] = "skipped:read_back_failed"
+    if ok:
+        try:
+            summary["releases"] = md.record_releases(src.source, rows)
+        except Exception as exc:
+            summary.update(releases=f"failed:{type(exc).__name__}", result="releases_failed")
             ok = False
     if summary["registry"] == "skipped:no_database":
         print(

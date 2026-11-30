@@ -342,6 +342,13 @@ uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml --apply 
   it, then plan and apply again; the script never creates it), `skipped:read_back_failed`, or
   `failed:<exception type>` (then `result` is `registry_failed` and the exit code 1; the
   Flights themselves are deployed, so apply again). An all-`unchanged` apply writes it too.
+- **Release levels:** after a clean read-back, each deployed Flight's release is recorded in
+  the source's change log (`cdc_internal.<source>.releases`), as that Flight's own run would
+  record it, so a feature gated on every Flight's release (such as dropped-column handling)
+  activates with the deploy instead of waiting for each on-demand Flight to run. The JSON
+  line's `releases` says `written`, `skipped:no_store` (the source has no change log yet:
+  its first preflight creates it), `skipped:read_back_failed`, or `failed:<exception type>`
+  (then `result` is `releases_failed` and the exit code 1; apply again).
 - **Refusals:** a token signed in to another organization than the file's `org`
   (checked with `md_user_info()` before anything else); a missing Flights secret (by
   name); a same-named Flight someone else owns; a Flight with grantees; a same-named

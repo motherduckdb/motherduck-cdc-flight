@@ -332,3 +332,37 @@ def test_an_append_row_is_held_no_key_refused_by_add_and_still_removable(
     removed = remove_table(log, apply, table, force=True)  # captured again: as for keyed
     assert removed.status == "removed", removed
     assert held_row(log, oid)[0] == "removed"
+
+
+@LOCAL
+def test_a_deploy_records_the_release_level_and_an_older_run_lowers_it(stores):
+    """releases.record_deployed: the deployed code's level, the Flight id, a not-deployed
+    declaration cleared; an unstamped command is ignored. A run of an older build that
+    stamps after the deploy (it started before it) records its lower level: the gate
+    closes until that command's next run, never opens early."""
+    from cdc_flight.releases import RELEASE_STAMPED, declare_not_deployed, record_deployed
+
+    env = Env(stores)
+    execute = env.apply.execute
+    declare_not_deployed(execute, "quarantine", "cli:owner")
+    for command in (*RELEASE_STAMPED, "compact"):
+        record_deployed(execute, command, f"id-{command}")
+    rows = {
+        c: (g, f, by)
+        for c, g, f, by in execute(
+            "SELECT command,keyless_guard,flight_id,not_deployed_by FROM {s}releases"
+        ).fetchall()
+    }
+    assert set(rows) == set(RELEASE_STAMPED)
+    assert all(rows[c] == (STAMP[c], f"id-{c}", None) for c in RELEASE_STAMPED), rows
+    # The older run's own stamp, as its record_release writes it (a lower level).
+    execute(
+        "UPDATE {s}releases SET keyless_guard=1,recorded_at=current_timestamp "
+        "WHERE command='backfill'"
+    )
+    from cdc_flight.apply import retire_active
+
+    levels = execute(
+        "SELECT command AS c,keyless_guard AS g,not_deployed_by AS n FROM {s}releases"
+    ).fetchall()
+    assert not retire_active([{"c": c, "g": g, "n": n} for c, g, n in levels])

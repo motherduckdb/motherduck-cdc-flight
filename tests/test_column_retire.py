@@ -397,6 +397,7 @@ def test_a_drop_with_a_new_name_holds(tmp_path):
     )
     assert out["state"] == "needs_action" and out["retired"] == []
     assert out["results"][-1][1].startswith("column 'b' dropped or renamed")
+    assert "redeployed" not in out["results"][-1][1]  # the gate is open: an ambiguous change
 
 
 @pytest.mark.parametrize("level", [None, COLUMN_RETIRE - 1])
@@ -410,6 +411,14 @@ def test_below_the_release_level_a_drop_holds(tmp_path, level):
     )
     assert out["state"] == "needs_action" and out["retired"] == []
     assert out["live"] == ["id", "a", "b"]
+    # The hold says why it isn't handled, and the three ways out (actions by their labels).
+    (held,) = {d for _, d in out["results"] if d}
+    assert held == (
+        "column 'b' dropped or renamed; it can't be handled automatically until this "
+        "source's Flights are redeployed. To fix it, either: (1) redeploy, then use the "
+        '"Retry" action; (2) use the "Resolve missing columns" action to say whether it was '
+        'renamed or dropped; or (3) use the "Resync" action.'
+    )
 
 
 def test_page_cuts_change_nothing_but_a_re_inserted_keys_frozen_value(tmp_path):
