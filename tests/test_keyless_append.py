@@ -668,3 +668,37 @@ def test_a_done_start_from_log_refreshes_apply_status(stores, tmp_path):
     ).fetchone()
     current = env.apply.state(env.apply.registered(OTHER_TABLE, append_ok=True)[0])
     assert (generation, state, mode, run_id) == (current["generation"], "live", "append", "s")
+
+
+@LOCAL
+@pytest.mark.parametrize("fold", ["sql", "python"])
+def test_a_source_retype_on_an_insert_only_table_names_its_ways_out(stores, fold):
+    """An insert-only table's type hold names both types and ends with its own ways out
+    (an exact re-snapshot, or start-from-log); the diff lists the column."""
+    import json
+
+    env = append_env(stores, fold=fold)
+    env.commit(ins("1", "a"))
+    env.commit(ins("2", "b"))
+    retyped = ((1, "id", 25, -1), (0, "v", 1043, 24))  # text -> varchar(20)
+    env.commit(pgstream.relation(OTHER, "public", "others", "f", retyped), ins("3", "c"))
+    env.commit(ins("4", "d"))
+    result = apply(env)
+    assert result.status == "needs_action"
+    assert result.detail == (
+        "column 'v' changed type in PostgreSQL (from text to character varying(20)); the "
+        "mirror's type in MotherDuck is unchanged. If the change didn't alter any values, "
+        "confirm the type change (no reload needed), then Retry. If values changed, Resync "
+        "the table (an exact re-snapshot) or start it again from the log (start-from-log)."
+    )
+    code, diff = env.store.con.execute(
+        f"SELECT hold_code,schema_diff FROM {env.apply.mirror}._cdc.apply_state "
+        "WHERE relation_id=?",
+        [OTHER],
+    ).fetchone()
+    assert code == "type_changed"
+    diff = json.loads(diff)
+    assert diff["changed"] == [
+        dict(column="v", old="text", new="character varying(20)", mirror_type="VARCHAR")
+    ]
+    assert diff["schema_version"]

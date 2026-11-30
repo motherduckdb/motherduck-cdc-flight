@@ -78,6 +78,8 @@ def append_batch(apply, relation_id, current, events, descriptors):
                 columns = reconcile(columns, dict(value, identity="f"), (), append=True)
             except Blocked as exc:
                 exc.commit_lsn = commit
+                if getattr(exc, "diff", None) is not None:
+                    exc.diff["schema_version"] = version
                 return _append_cut(apply, relation_id, current, events, exc, descriptors)
             names = [c.name for c in columns]
         if op == "delete" and current.get("ignore_deletes"):

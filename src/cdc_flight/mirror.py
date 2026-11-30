@@ -50,7 +50,9 @@ def source_type_text(type_oid, typmod):
     if type_oid in (1042, 1043) and typmod >= 4:
         return f"{name}({typmod - 4})"
     if type_oid == 1700 and typmod >= 4:
-        precision, scale = ((typmod - 4) >> 16) & 0xFFFF, (typmod - 4) & 0xFFFF
+        # The scale is 11-bit signed (PostgreSQL 15 allows a negative one).
+        precision = ((typmod - 4) >> 16) & 0xFFFF
+        scale = (((typmod - 4) & 0x7FF) ^ 1024) - 1024
         return f"numeric({precision},{scale})"
     if type_oid in (1560, 1562):
         return f"{name}({typmod})"

@@ -122,6 +122,7 @@ def test_the_report_lists_a_retype_and_accept_rewrites_only_after_its_dry_run(
         (1042, 5, "character(1)"),
         (1700, ((12 << 16) | 2) + 4, "numeric(12,2)"),
         (1700, -1, "numeric"),
+        (1700, ((5 << 16) | ((-2) & 0x7FF)) + 4, "numeric(5,-2)"),
         (23, -1, "integer"),
         (20, -1, "bigint"),
         (1184, -1, "timestamp with time zone"),
