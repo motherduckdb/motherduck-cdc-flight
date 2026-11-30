@@ -28,8 +28,8 @@ npm run dump-queries                           # after changing src/queries.ts
 - **What the code may use:**
   - only the Dive runtime's libraries: React, Recharts, d3, lucide-react and
     `@motherduck/react-sql-query`;
-  - inline styles only, except the class rules in `src/theme.ts` `CSS`: hover, focus, the
-    skeleton's animation and the table lists' container queries, which inline styles can't express;
+  - inline styles only, except the class rules in `src/theme.ts` `CSS`: hover, focus and the
+    table lists' container queries, which inline styles can't express;
   - times as epoch seconds from SQL, formatted in the browser in the viewer's zone.
 
 ## Design decisions
@@ -47,6 +47,11 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   - "Behind by" reads unknown, never stale, when a commit time isn't at its row's own
     position;
   - the Recovery panel's start reads "not recorded yet", because no audit row records it.
+- **No answer is not no rows.** A query that hasn't answered (still running, or not
+  started) reads as Loading, and a failed one shows its error; a count or an empty text
+  ("0 tables", "No pins reported.") shows only after the query answered with no rows.
+  `useRows` in `src/kit.tsx` returns that answer, and `waitFor` holds a screen until every
+  query it counts from is in. `src/loading.test.ts` renders the screens in each state.
 
   Removed tables are left off every screen.
 - **Some fields read narrower than they look.**
