@@ -660,8 +660,10 @@ advice: the unique-index statement first, otherwise the FULL statement.
   - While an open unit holds durable frames, `add` and `remove` report `busy` (result
     `drain_required`, exit 3) and change nothing: no preview is recorded on a dry run, and
     none is spent on a real one. Let ingest drain the unit, then run a new dry run.
-  - The preview also covers the source's unit position: a unit completing in between
-    needs a new dry run.
+  - The preview covers the source's epoch and its configuration revision, not its
+    checkpoint: ingest runs completing units between the dry run and the real run (every
+    run on a syncing source) don't stale it. The real run checks the boundary itself, under
+    the ingest lease, and registers at it.
 
 ### Config is input, and owner settings aren't config
 

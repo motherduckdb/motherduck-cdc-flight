@@ -69,10 +69,14 @@ WAIT = 120  # seconds to wait for the ingest lease; below max_runtime_sec
 PREVIEWS = "{s}previews"
 # What a preview promises (hashed): add's branch depends on both registry rows it
 # reads, by OID and by name, and on what PostgreSQL says now.
-# A change activates only at a complete-unit boundary, so the preview also promises the
-# source's unit position it was decided at; an open unit completing or opening in
-# between makes it stale.
-POSITION = ("format_version", "source_epoch", "checkpoint", "partial", "open_unit_anchor")
+# A change activates only at a complete-unit boundary. The real run enforces that itself:
+# under the ingest lease it refuses a partial unit (drain_required) and re-checks the
+# boundary inside its guarded transaction, where a re-key records that read's position.
+# So the preview promises the format and epoch, and that no unit was open, but not the
+# checkpoint: on a syncing source every ingest run moves it, and a promise on it made add
+# and remove fail whenever ingest ran between the dry run and the real run. (A preview's
+# open_unit_anchor is always NULL: `would` needs partial false.)
+POSITION = ("format_version", "source_epoch", "partial")
 DECISION_FIELDS = {
     "add": ("oid", "published", "by_oid", "holder", *POSITION, "config_revision"),
     "remove": ("row", "active_generation", *POSITION, "config_revision"),
@@ -314,7 +318,14 @@ def perform(log, apply, pg, inputs, *, run_id, actor, owner, trigger, run=None, 
         confirm = inputs.values.get("confirm")
         return _out(inputs, result, run_id, preview_id=run_id, confirm=confirm)
     run.step("decide", "ok", branch="act")
-    run.step("act", "ok", effect=f"table:{owner.database}.{owner.source_id}.tables")
+    # The registry is named as the effect only when the run changed it: a refusal (a stale
+    # preview), busy, drain_required or already wrote nothing.
+    wrote = result.status in DONE
+    run.step(
+        "act",
+        "ok",
+        **({"effect": f"table:{owner.database}.{owner.source_id}.tables"} if wrote else {}),
+    )
     outcome = "done" if result.status in DONE else result.status
     # An append add's snapshot needs a backfill release stamped APPEND_SNAPSHOT.
     append = inputs.values.get("mode") == "append"

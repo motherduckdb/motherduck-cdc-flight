@@ -757,10 +757,8 @@ def test_a_real_run_while_a_unit_is_open_spends_nothing(member_core):
 @pytest.mark.parametrize(
     "field,delta",
     [
-        ("checkpoint", 0x40),
         ("source_epoch", 1),
         ("config_revision", 1),
-        ("open_unit_anchor", None),  # an anchor recorded without a durable prefix yet
     ],
 )
 def test_a_moved_unit_position_makes_the_membership_preview_stale(member_core, field, delta):
@@ -951,19 +949,36 @@ def test_an_add_after_the_drain_spends_its_preview(add_core):
     assert add_core.added() and add_core.previews() == [(dry["preview_id"], True)]
 
 
-@pytest.mark.parametrize("move", ["unit_completes", "config_revision"])
-def test_an_add_preview_goes_stale_when_the_unit_position_moves(add_core, move):
+def test_an_add_preview_goes_stale_when_the_config_revision_moves(add_core):
     dry = add(add_core, dry_run=True)
     assert dry["status"] == "would", dry.get("detail")
-    if move == "unit_completes":
-        add_core.complete_unit()
-    else:
-        add_core.set(config_revision=99)
+    add_core.set(config_revision=99)
     out = add(add_core, dry_run=False, preview=dry["preview_id"])
-    assert out["status"] == "refused", (move, out)
+    assert out["status"] == "refused", out
     if add_core.kind == "fake":
         assert af.NO_PREVIEW in out["detail"], out
     assert not add_core.added() and add_core.previews() == [(dry["preview_id"], False)]
+
+
+def test_an_add_preview_survives_a_unit_completing_before_the_real_run(add_core):
+    """Ingest moving the checkpoint between the dry run and the real run (every */3 run
+    on a syncing source) doesn't stale the preview: the real run re-checks the boundary
+    itself and registers at it."""
+    dry = add(add_core, dry_run=True)
+    assert dry["status"] == "would", dry.get("detail")
+    add_core.complete_unit()
+    done = add(add_core, dry_run=False, preview=dry["preview_id"])
+    assert done["status"] == "done", done
+    assert add_core.added() and add_core.previews() == [(dry["preview_id"], True)]
+
+
+def test_a_remove_preview_survives_the_checkpoint_moving(member_core):
+    dry = remove(member_core, dry_run=True)
+    current = member_core.log.unit_position() if member_core.kind == "real" else position()
+    member_core.set(checkpoint=current["checkpoint"] + 0x40)
+    out = remove(member_core, dry_run=False, preview=dry["preview_id"])
+    assert out["status"] == "done", out
+    assert member_core.previews() == [(dry["preview_id"], True)]
 
 
 def test_membership_decision_fields_are_pinned():

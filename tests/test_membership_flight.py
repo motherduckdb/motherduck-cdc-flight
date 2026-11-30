@@ -515,7 +515,7 @@ def test_remove_lines_match_the_chart_and_the_cli_agrees(stores, schema_source, 
     source, ingest, log, _, apply = schema_source
     s = source.schema
     capsys.readouterr()
-    taken = set()
+    taken, texts = set(), []
 
     def lines(**env):
         run = Run()
@@ -524,7 +524,12 @@ def test_remove_lines_match_the_chart_and_the_cli_agrees(stores, schema_source, 
         text = capsys.readouterr().out
         assert not drift("table-membership", text, required=["validate", "decide"]), text
         taken.update(branches(text))
+        texts.append(text)
         return out
+
+    def act_line():
+        (line,) = [x for x in texts[-1].splitlines() if x.startswith("@flight-run act ")]
+        return line
 
     table = f"{s}.t_trunc"
     live = lines(dry_run="1", action="remove", table=table)
@@ -534,7 +539,9 @@ def test_remove_lines_match_the_chart_and_the_cli_agrees(stores, schema_source, 
     env = dict(action="remove", table=table, force="1", confirm=f"REMOVE {table}")
     preview = lines(dry_run="1", **env)["preview_id"]
     assert lines(preview_id=str(uuid.uuid4()), **env)["status"] == "refused"
+    assert "effect=" not in act_line()  # a refusal changed nothing: no effect named
     assert lines(preview_id=preview, **env)["status"] == "done"
+    assert "effect=table:" in act_line() and ".tables" in act_line()
     assert lines(preview_id=preview, **env)["status"] == "already"
     assert taken >= {
         ("decide", "would"),
