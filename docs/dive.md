@@ -294,6 +294,15 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
    changed: preview again), waiting (run again later), an open batch to drain first
    (membership), or failed. Then `REFRESH DATABASE` once, and every screen re-reads the share.
 
+**Periodic refresh:** every minute while the tab is visible, the Dive re-reads the share
+(`REFRESH DATABASE`, then every screen re-reads), the same path as after an action. It pauses
+while the tab is hidden, and on return refreshes once if a minute has passed. It never runs
+while an action previews, runs or reads its audit row. A refresh with no answer after 30 s is
+given up ("Updated" stays), and the next one comes a minute after it started. Rows already on screen stay until the
+re-read answers (`useRows`), so a refresh never blanks a screen to Loading. The header reads
+"Updated <HH:MM> · Refresh", in the viewer's time; Refresh re-reads now. The rules are
+`dive/src/refresh.ts`.
+
 **How the panel reads a run:**
 - **The exit code** (from `useFlightRun`) is authoritative: 0 done, already or would; 2 refused;
   3 busy; 1 failed.
