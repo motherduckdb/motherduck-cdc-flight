@@ -1776,7 +1776,11 @@ def test_append_and_catalog_hold_states(tmp_path):
     assert by["chg"]["schema_diff"] is None
     # the dropped columns and the setting, for the drawer; NULL from an older writer
     t = by["typ"]
-    assert (t["retired_columns"], t["dropped_columns"], t["dropped_columns_source"]) == (RETIRED, "remove", "table")
+    assert (t["retired_columns"], t["dropped_columns"], t["dropped_columns_source"]) == (
+        RETIRED,
+        "remove",
+        "table",
+    )
     assert (by["chg"]["retired_columns"], by["chg"]["dropped_columns"]) == (None, None)
     assert "over the append snapshot limit" in by["new"]["detail"]
     assert by["first"]["detail"] == "the snapshot copy was interrupted; start over"
