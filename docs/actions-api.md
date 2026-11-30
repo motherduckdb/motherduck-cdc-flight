@@ -139,7 +139,8 @@ Formats: a table is `schema.table`. A state is `live`, `paused`, `needs_action` 
 ### `table-action`
 
 Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_EXPECTED_STATE`, `CDC_EXPECTED_BLOCKED_LSN`,
-`CDC_CONFIRM`, `CDC_DRY_RUN`, `CDC_PREVIEW_ID`, `CDC_REQUEST_ID`. No PostgreSQL connection.
+`CDC_DROPPED_COLUMNS`, `CDC_CONFIRM`, `CDC_DRY_RUN`, `CDC_PREVIEW_ID`, `CDC_REQUEST_ID`. No
+PostgreSQL connection.
 
 | Action | Inputs | Confirmation | Starts | Effect |
 | --- | --- | --- | --- | --- |
@@ -150,6 +151,7 @@ Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_EXPECTED_STATE`, `CDC_EXPECTED_BLOCKED_LSN
 | `start-from-log` | `CDC_TABLE` | – | – | an append table's first mirror generation, from the log |
 | `start-snapshot` | `CDC_TABLE` | – | backfill | a registered table's first snapshot |
 | `accept-types` | `CDC_TABLE`; `CDC_CONFIRM` on the real run | from the dry run | – | accepts a held source type change under the same mirror type; `retry` next |
+| `set-dropped-columns` | `CDC_TABLE`, `CDC_DROPPED_COLUMNS` (`retire`, `remove` or `default`); `CDC_CONFIRM` on the real run | from the dry run | – | what apply does from now on with the table's columns dropped at the source: keep them with their values frozen (`retire`), drop them from the mirror (`remove`), or the source's default; columns already retired stay; the table's state is unchanged |
 | `resync-all` | none | – | backfill | resyncs one `needs_resync` table, the one held longest, and reports `remaining` |
 | `compact-now` | none | – | compact | compaction with the owner's settings |
 
@@ -207,9 +209,10 @@ Each confirmation is compared exactly. There are three kinds:
     right one. That happens only after the epoch (and, for quarantine, the blocked unit) are
     checked: if those have moved, the refusal says "state changed" instead.
   - A blank `CDC_CONFIRM` is refused before the Flight connects, with no literal.
-- **From the dry run** (`accept-types`): the dry run takes no `CDC_CONFIRM` and returns the
-  literal `ACCEPT TYPES <schema.table> <digest>` in `confirm` (also in `observed.confirm` and
-  `next_steps`).
+- **From the dry run** (`accept-types`, `set-dropped-columns`): the dry run takes no
+  `CDC_CONFIRM` and returns the literal in `confirm` (also in `observed.confirm` and
+  `next_steps`): `ACCEPT TYPES <schema.table> <digest>`, or `SET DROPPED COLUMNS
+  <schema.table> <value>`.
   Only the real run sends it. Its digest names the exact change, so a moved state needs a new
   dry run.
 - **None:** every other action. `CDC_CONFIRM` stays blank.
@@ -240,7 +243,8 @@ without one. For a typed-first action it's the literal the dry run checked.
    recorded by an older build has no stored decision, so it gets the reason without `<what>`.
 3. **When a preview is spent:**
    - Actions that change one database (`pause`, `resume`, `retry`, `quarantine`, `accept-types`,
-     `start-from-log`, `add`, `remove`) spend it in the change's own transaction. A `busy` or a
+     `set-dropped-columns`, `start-from-log`, `add`, `remove`) spend it in the change's own
+     transaction. A `busy` or a
      refusal leaves it unspent. (An `add` whose backfill start then fails is `failed`: the
      registration is committed and the preview is spent.)
    - Actions that start another Flight (`resync`, `start-snapshot`, `resync-all`,

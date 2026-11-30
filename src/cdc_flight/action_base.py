@@ -212,7 +212,7 @@ def merged(observed, extra):
 # so only the real run carries it. Its digest and the type_digest decision field already
 # bind the change, and the library compares the literal exactly. A typed-first literal
 # (quarantine, epoch, delete-source, a forced remove) is sent on both runs and stays hashed.
-UNHASHED = {"accept-types": ("confirm",)}
+UNHASHED = {"accept-types": ("confirm",), "set-dropped-columns": ("confirm",)}
 
 
 def preview_payload(inputs, decided):

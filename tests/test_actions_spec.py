@@ -62,6 +62,7 @@ def literal(flight, action):
         unit_end_lsn=lsn_text(END),
         to_lsn=lsn_text(parse_lsn("0/5a")),
         digest="0123456789ab",
+        dropped_columns="retire",
     )
 
 
@@ -349,6 +350,9 @@ def test_the_literals_are_the_flights_own():
     text, digest = table_actions.accept_confirmation(TABLE, 2, observed, [["v", [25, -1]]])
     template = FLIGHTS["table-action"]["actions"]["accept-types"]["literal"]
     assert text == template.format(table=TABLE, digest=digest) and len(digest) == 12
+    assert literal("table-action", "set-dropped-columns") == table_actions.dropped_confirmation(
+        TABLE, "retire"
+    )
 
 
 # The reference ---------------------------------------------------------------------

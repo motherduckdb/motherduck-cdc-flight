@@ -976,7 +976,8 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
     assert flights_used == set(names)
     # start-snapshot and accept-types reach the Dive in a follow-up
     # that wires their panel forms; until then they run through MD_RUN_FLIGHT or the CLI.
-    not_yet_rendered = {"start-snapshot", "accept-types"}
+    # (set-dropped-columns: the Dive's table detail, with map-columns)
+    not_yet_rendered = {"start-snapshot", "accept-types", "set-dropped-columns"}
     assert (
         set(SNAPSHOT["actions"])
         == (set(action_flight.USES) | {a for spec in list(specs.values())[1:] for a in spec.uses})

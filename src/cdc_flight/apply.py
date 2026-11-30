@@ -16,6 +16,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from cdc_flight import drop_mode
 from cdc_flight.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
 from cdc_flight.ingest_common import append_refusal, store_mismatch
 from cdc_flight.mirror import (
@@ -93,15 +94,27 @@ def column_json(columns):
     return None if columns is None else json.dumps([list(asdict(c).values()) for c in columns])
 
 
-def retired_json(generation, retired):
+def retired_json(generation, retired, removed=()):
     """apply_state.retired_columns: the retired columns of one generation (a resync's new
-    generation starts with none, so no publish path has to clear it)."""
-    return json.dumps(
-        {
-            "generation_id": generation,
-            "columns": [[*asdict(r.column).values(), r.at] for r in retired],
-        }
-    )
+    generation starts with none, so no publish path has to clear it), and, as a record,
+    the ones remove mode dropped from the mirror table."""
+    out = {
+        "generation_id": generation,
+        "columns": [[*asdict(r.column).values(), r.at] for r in retired],
+    }
+    if removed:
+        out["removed"] = [[*asdict(r.column).values(), r.at] for r in removed]
+    return json.dumps(out)
+
+
+def removed_from(value, generation):
+    """The current generation's record of columns remove mode dropped."""
+    if not value:
+        return ()
+    stored = json.loads(value)
+    if stored.get("generation_id") != generation:
+        return ()
+    return tuple(RetiredColumn(Column(*e[:4]), e[4]) for e in stored.get("removed", ()))
 
 
 def retired_from(value, generation, columns=None):
@@ -301,7 +314,13 @@ def with_v2_columns(added):
     }
 
 
-OPTIONAL_STATE = ("capture_mode", "ignore_deletes", "hold_code", "retired_columns")
+OPTIONAL_STATE = (
+    "capture_mode",
+    "ignore_deletes",
+    "hold_code",
+    "retired_columns",
+    "dropped_columns",
+)
 
 
 class Apply:
@@ -360,6 +379,9 @@ class Apply:
                 # Columns dropped at the source and kept with frozen values (retired_json:
                 # generation-scoped). Written only by a build with dropped-column handling.
                 ("retired_columns", "VARCHAR"),
+                # The table's own dropped-columns mode (retire | remove; NULL: the source's
+                # default, drop_mode.py), set by the table-action set-dropped-columns.
+                ("dropped_columns", "VARCHAR"),
             ),
         }
     )
@@ -742,7 +764,8 @@ class Apply:
             "'key_version':coalesce(key_version,0),'token':token,"
             f"'capture_mode':{optional['capture_mode']},"
             f"'ignore_deletes':{optional['ignore_deletes']},"
-            f"'retired_columns':{optional['retired_columns']},'detail':detail,"
+            f"'retired_columns':{optional['retired_columns']},"
+            f"'dropped_columns':{optional['dropped_columns']},'detail':detail,"
             "'held':coalesce(expires_at>current_timestamp,false)} "
             "FROM {m}apply_state WHERE relation_id=(SELECT relation_id FROM r)),"
             "(SELECT {'cut':cut_lsn,'reason':reason} FROM {s}key_changes "
@@ -770,8 +793,8 @@ class Apply:
         current = held = None
         if state is not None:
             values = list(state.values())
-            current = self._state_dict(values[:13])
-            current["detail"], held = values[13], values[14]
+            current = self._state_dict(values[:14])
+            current["detail"], held = values[14], values[15]
             current["retire"] = retire_active(releases)
         return dict(
             relation_id=relation_id,
@@ -803,7 +826,7 @@ class Apply:
             "SELECT generation_id,epoch,applied_through_lsn,columns,state,key_columns,"
             "schema_name,table_name,coalesce(key_version,0),token,"
             f"{optional['capture_mode']},{optional['ignore_deletes']},"
-            f"{optional['retired_columns']} "
+            f"{optional['retired_columns']},{optional['dropped_columns']} "
             "FROM {m}apply_state WHERE relation_id=?",
             [relation_id],
         ).fetchone()
@@ -815,6 +838,7 @@ class Apply:
         ]
         mode, ignore_deletes = row[10:12] if len(row) > 10 else (None, None)
         retired = row[12] if len(row) > 12 else None
+        dropped = row[13] if len(row) > 13 else None
         columns = None if columns is None else [Column(*c) for c in json.loads(columns)]
         return dict(
             capture_mode=mode,  # None: keyed; "append": keyless insert-only
@@ -824,6 +848,9 @@ class Apply:
             applied=applied,
             columns=columns,
             retired=retired_from(retired, generation, columns),
+            removed=removed_from(retired, generation),
+            dropped_columns=dropped,  # the table's own setting (NULL: the source's)
+            drop_mode=drop_mode.effective(dropped, self.config.dropped_columns),
             retire=False,  # dropped-column handling; head() sets it from the release level
             state=state,
             keys=tuple(json.loads(keys)),
@@ -911,11 +938,12 @@ class Apply:
     def _set_retired(self, relation_id, token, current, columns):
         """The batch's retired columns, in the checkpoint's transaction (after it: the
         fence has passed). Only when they changed, so a steady run writes nothing more."""
-        if tuple(columns.retired) == tuple(current.get("retired", ())):
+        if tuple(columns.retired) == tuple(current.get("retired", ())) and not columns.removed:
             return
+        removed = (*current.get("removed", ()), *columns.removed)
         self.execute(
             "UPDATE {m}apply_state SET retired_columns=? WHERE relation_id=? AND token=?",
-            [retired_json(current["generation"], columns.retired), relation_id, token],
+            [retired_json(current["generation"], columns.retired, removed), relation_id, token],
         )
 
     def hold(self, relation_id, token, current, blocked):
@@ -1029,6 +1057,7 @@ class Apply:
                             current["keys"],
                             retire=event["commit_lsn"] if retire else None,
                             step=len(seen) - 1,
+                            remove=current.get("drop_mode") == "remove",
                         )
                         if not retire:
                             _back_below_the_level(columns, current)
@@ -1189,9 +1218,24 @@ class Apply:
         # drop and a re-add in one page).
         readded = getattr(columns, "readded", {})
         added = [c for c in columns if c.name not in stored or c.name in readded]
+        final = {c.name for c in columns}
+        removed = [
+            r.column.name for r in getattr(columns, "removed", ()) if r.column.name not in final
+        ]
+        target = current["target"]
+        for name in removed:  # remove mode: before any write to the table
+            try:
+                self.execute(f"ALTER TABLE {target} DROP COLUMN IF EXISTS {quoted(name)}")
+            except duckdb.Error as exc:
+                raise Blocked(
+                    "needs_action",
+                    f"column {name!r} was dropped at the source but can't be removed from the "
+                    f"mirror ({str(exc).splitlines()[0]}); drop what depends on it, or set "
+                    "the table's dropped columns to retire, then retry",
+                    code="drop_failed",
+                ) from None
         if not added:
             return
-        target = current["target"]
         physical = {row[0] for row in self.con.execute(f"DESCRIBE {target}").fetchall()}
         retired = {r.column.name for r in current.get("retired", ())}
         for column in added:

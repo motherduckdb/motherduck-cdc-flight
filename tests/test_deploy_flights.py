@@ -817,3 +817,26 @@ def test_a_release_package_takes_no_token_secret(tmp_path):
 def test_a_package_is_a_commit_or_a_release(tmp_path, package):
     with pytest.raises(df.SourceError, match="or a PyPI release X.Y.Z"):
         df.load_source(source_file(tmp_path, **{SHA: package}))
+
+
+def test_the_dropped_columns_default_is_baked_into_apply_and_table_action_only(tmp_path):
+    """[apply] dropped_columns: absent or "retire" leaves every stub as before; "remove"
+    bakes it into the apply and table-action stubs, never a config key; anything else is
+    refused before any network call."""
+    plain = df.load_source(source_file(tmp_path))
+    assert plain.dropped_columns == "retire"
+    uncommented = {'# [apply]\n# dropped_columns = "retire"': '[apply]\ndropped_columns = "remove"'}
+    removed = df.load_source(source_file(tmp_path, name="remove.toml", **uncommented))
+    assert removed.dropped_columns == "remove"
+    ids = {c: str(uuid.UUID(int=i + 1)) for i, c in enumerate(df.ORDER)}
+    for command in df.ORDER:
+        before = df.desired(plain, command, ids, VERSION)
+        after = df.desired(removed, command, ids, VERSION)
+        baked = command in ("apply", "table-action")
+        assert ("DROPPED_COLUMNS = 'remove'" in after.source_code) is baked, command
+        assert (before.source_code == after.source_code) is not baked, command
+        assert "DROPPED_COLUMNS" not in before.source_code
+        assert before.config == after.config  # never a Flight config key
+    bad = {'# [apply]\n# dropped_columns = "retire"': '[apply]\ndropped_columns = "drop"'}
+    with pytest.raises(df.SourceError, match="apply.dropped_columns must be one of"):
+        df.load_source(source_file(tmp_path, name="bad.toml", **bad))

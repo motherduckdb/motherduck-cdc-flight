@@ -251,8 +251,9 @@ cannot commit. Then it repeats:
    unchanged. A renamed or retyped column, or a changed replica identity, holds the
    table. A dropped column holds it too, unless dropped-column handling is active
    (the release level, see Dropped columns) and the step is an unambiguous drop: the
-   dropped columns are then retired. With it active, a retired column back in a step
-   that drops nothing is a new column.
+   dropped columns are then retired, or removed under the table's remove mode. With it
+   active, a retired or removed column back in a step that drops nothing is a new
+   column.
 4. Fold events in `(commit_lsn, event_ordinal)` order into one image per key.
    SQL NULL, unchanged TOAST and a column absent from the event's schema version
    are distinct. Unchanged cells inherit from an earlier image in the batch, then
@@ -266,8 +267,9 @@ cannot commit. Then it repeats:
    versions before its return.
 5. Stage images as Parquet (the Python fold), or fold in the MERGE's source (the SQL
    fold, format 2's default; see Where apply folds), then in one mirror transaction:
-   guard, create the table, or ADD each column not in the stored list (by name;
-   a re-added retired column is dropped and added again), verify every partial
+   guard, DROP each column the batch removes (remove mode), create the table, or ADD
+   each column not in the stored list (by name; a re-added retired column is dropped
+   and added again), verify every partial
    image has a mirror row, MERGE (delete, update known columns, insert complete
    images; a column retired in this batch is written only where known), and advance
    the checkpoint by compare-and-set on generation, epoch and the previous checkpoint.
@@ -314,6 +316,16 @@ it runs: after the deploy, a dry run of any table action stamps table-action.
   `schema_changed`; apply never adopts it.
 - **Below the level after activation** (a stamp fell back): a retired column back at
   the source holds `schema_changed` instead of being folded into the frozen column.
+- **Remove mode:** what a dropped column becomes is the table's setting
+  (`apply_state.dropped_columns`, set by the table-action `set-dropped-columns`), else
+  the source's default (the deploy file's `[apply] dropped_columns`, baked into the
+  apply and table-action stubs: `drop_mode.py`), else retire. Under `remove`, an
+  unambiguous drop runs `ALTER TABLE ... DROP COLUMN` in the batch's transaction,
+  before any write; the page holding it folds over the live columns only, so a pre-drop
+  value in that page goes with the column. If the mirror refuses the DROP (an index
+  depends on the column), the batch rolls back and the table holds `drop_failed`. The
+  column is recorded under `retired_columns`' `removed` list. Remove mode has no
+  carve-out. Changing a table's setting affects later drops only.
 - **Back alone:** a retired name reappearing in a step that loses nothing is a fresh
   ADD COLUMN: the physical column is dropped and added again (existing rows NULL), and
   it leaves `retired_columns`. Back together with another column's loss, it holds.

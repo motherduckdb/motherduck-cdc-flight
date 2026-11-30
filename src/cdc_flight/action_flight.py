@@ -88,6 +88,9 @@ USES = {
     "start-snapshot": ("CDC_TABLE",),
     # A held source retype's stored type, accepted (CDC_CONFIRM: the real run's literal).
     "accept-types": ("CDC_TABLE",),
+    # What apply does with this table's columns dropped at the source (CDC_CONFIRM: the
+    # real run's literal).
+    "set-dropped-columns": ("CDC_TABLE", "CDC_DROPPED_COLUMNS"),
     "resync-all": (),
     "compact-now": (),
 }
@@ -125,6 +128,7 @@ DECISION_FIELDS = {
     "start-from-log": ("capture_mode", "generation", "format_version"),
     "start-snapshot": ("generation", "active_generation", "capture_mode", "source_held"),
     "accept-types": ("state", "generation", "epoch", "blocked", *UNIT_FIELDS, "type_digest"),
+    "set-dropped-columns": ("generation", "format_version", "generation_id", "dropped_columns"),
     "compact-now": (),
     # The quarantine Flight: observe() fields that decide it. The poison match on the
     # detail is re-checked by the library under the lease.
@@ -198,11 +202,23 @@ def _confirm(text):
     return "confirm", text
 
 
+def _dropped(text):
+    if text not in table_actions.DROPPED_VALUES:
+        values = ", ".join(table_actions.DROPPED_VALUES)
+        raise InputError(f"CDC_DROPPED_COLUMNS must be one of {values}")
+    return "dropped_columns", text
+
+
 TABLE_ACTION = Spec(
     KEYS,
     USES,
-    {"CDC_EXPECTED_STATE": _state, "CDC_EXPECTED_BLOCKED_LSN": _blocked, "CDC_CONFIRM": _confirm},
-    optional={"accept-types": ("CDC_CONFIRM",)},
+    {
+        "CDC_EXPECTED_STATE": _state,
+        "CDC_EXPECTED_BLOCKED_LSN": _blocked,
+        "CDC_CONFIRM": _confirm,
+        "CDC_DROPPED_COLUMNS": _dropped,
+    },
+    optional={"accept-types": ("CDC_CONFIRM",), "set-dropped-columns": ("CDC_CONFIRM",)},
 )
 
 
@@ -550,7 +566,7 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
         # typed-first one (quarantine) is the one this run checked.
         confirm = (
             result.observed.get("confirm")
-            if action == "accept-types"
+            if action in ("accept-types", "set-dropped-columns")
             else inputs.values.get("confirm")
         )
         return _out(inputs, result, run_id, preview_id=run_id, confirm=confirm, **extra)

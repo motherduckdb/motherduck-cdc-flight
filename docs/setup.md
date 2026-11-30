@@ -379,7 +379,11 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    - read replica: `[postgres] heartbeat_writer = "external"`, and
      `heartbeat_interval_seconds` if the job doesn't run every minute;
    - `[destructive] enabled`: `true` creates the epoch and delete-source Flights (the Dive's
-     Danger zone, owner-only like the rest); `false` leaves them out.
+     Danger zone, owner-only like the rest); `false` leaves them out;
+   - optional, `[apply] dropped_columns`: what the replica does with a column dropped at the
+     source. `"retire"` (the default) keeps it with each row's value at the drop; `"remove"`
+     drops it from the replica table. One table can differ (`set-dropped-columns`,
+     [tables.md](tables.md#source-ddl)).
 3. **The plan.** From a clean checkout of that commit (it must include `scripts/deploy_flights.py`; the token comes from `.env`):
 
    ```sh

@@ -360,6 +360,11 @@ uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml --apply 
 - **The destructive Flights** (epoch, delete-source: the Dive's Danger zone) are created
   by default. `[destructive] enabled = false` leaves them out; existing ones are left
   alone, never deleted.
+- **`[apply] dropped_columns`** (`"retire"`, the default, or `"remove"`): the source's
+  default for a column dropped at the source, baked into the apply and table-action stubs
+  (only when `"remove"`, so a default stub is unchanged). It isn't a Flight config key, so
+  nobody who can only run the Flight can change it. A table's own setting
+  (`set-dropped-columns`) overrides it.
 - **Rollback:** run it again with the previous `package` (it must still install: the release on PyPI, or the commit reachable and the token valid if there is one).
 
 The defaults (`[flights.<command>]` overrides `name`, `schedule`, `instance`,

@@ -169,6 +169,14 @@ def drive(tmp_path, script, *, folds=("python", "sql"), level=COLUMN_RETIRE, max
                         [step[2], step[1]],
                     )
                 continue
+            if step[0] == "set":  # the table's own dropped-columns setting
+                for side in sides:
+                    side.con.execute(
+                        f"UPDATE {side.apply.mirror}._cdc.apply_state SET dropped_columns=? "
+                        f"WHERE relation_id={OID}",
+                        [step[1]],
+                    )
+                continue
             if step[0] == "mirror_sql":  # a hand change to the mirror
                 for side in sides:
                     side.con.execute(step[1].format(m=side.apply.mirror))
@@ -208,6 +216,9 @@ def drive(tmp_path, script, *, folds=("python", "sql"), level=COLUMN_RETIRE, max
                     state=state,
                     live=[c[0] for c in json.loads(columns)],
                     retired=[c[0] for c in json.loads(retired)["columns"]] if retired else [],
+                    removed=[c[0] for c in json.loads(retired).get("removed", [])]
+                    if retired
+                    else [],
                     fold=dict(side.apply.fold_stats),
                 )
             )
@@ -505,3 +516,160 @@ def test_an_untracked_mirror_column_is_never_adopted(tmp_path):
     )
     assert out["state"] == "needs_action"
     assert "mirror column 'c' exists but apply doesn't track it" in out["results"][-1][1]
+
+
+# Remove mode -----------------------------------------------------------------------------
+
+REMOVE = dict(dropped_columns="remove")
+
+
+def test_remove_mode_drops_the_column_from_the_mirror(tmp_path):
+    out = same(
+        drive(
+            tmp_path,
+            [
+                ("commit", [I("1", "a1", "b1")]),
+                ("apply",),
+                ("commit", [UPD(("1", "a1", "b2"))]),  # in the drop's page: discarded with it
+                ("commit", [rel(A_ONLY), UPD(("1", "a9")), I("2", "a2")]),
+            ],
+            **REMOVE,
+        )
+    )
+    assert out["state"] == "live" and out["columns"] == ["id", "a"] and out["live"] == ["id", "a"]
+    assert out["retired"] == [] and out["removed"] == ["b"]
+    assert out["rows"] == [dict(id="1", a="a9"), dict(id="2", a="a2")]
+
+
+def test_a_removed_column_back_is_a_new_column(tmp_path):
+    for between in (True, False):
+        out = same(
+            drive(
+                tmp_path / str(between),
+                [
+                    ("commit", [I("1", "a1", "b1")]),
+                    ("apply",),
+                    ("commit", [rel(A_ONLY), I("2", "a2")]),
+                    *([("apply",)] if between else []),
+                    ("commit", [rel(AB["columns"]), I("3", "a3", "b3")]),
+                ],
+                **REMOVE,
+            )
+        )
+        assert out["state"] == "live" and out["live"] == ["id", "a", "b"], between
+        assert out["rows"] == [
+            dict(id="1", a="a1", b=None),
+            dict(id="2", a="a2", b=None),
+            dict(id="3", a="a3", b="b3"),
+        ], between
+
+
+def test_a_table_setting_overrides_the_source_default(tmp_path):
+    for setting, source, removed in (("remove", {}, True), ("retire", REMOVE, False)):
+        out = same(
+            drive(
+                tmp_path / setting,
+                [
+                    ("commit", [I("1", "a1", "b1")]),
+                    ("apply",),
+                    ("set", setting),
+                    ("commit", [rel(A_ONLY), I("2", "a2")]),
+                ],
+                **source,
+            )
+        )
+        assert out["state"] == "live"
+        assert ("b" in out["columns"]) is not removed and (out["removed"] == ["b"]) is removed
+
+
+def test_a_column_the_mirror_cant_drop_holds_drop_failed(tmp_path):
+    out = same(
+        drive(
+            tmp_path,
+            [
+                ("commit", [I("1", "a1", "b1")]),
+                ("apply",),
+                ("mirror_sql", "CREATE INDEX ix_b ON {m}.public.items(b)"),
+                ("commit", [rel(A_ONLY), I("2", "a2")]),
+            ],
+            **REMOVE,
+        )
+    )
+    assert out["state"] == "needs_action" and out["live"] == ["id", "a", "b"]
+    assert "'b' was dropped at the source but can't be removed" in out["results"][-1][1]
+    assert out["rows"] == [dict(id="1", a="a1", b="b1")]  # nothing of the batch applied
+
+
+# set-dropped-columns ---------------------------------------------------------------------
+
+
+def test_set_dropped_columns_previews_confirms_and_writes(tmp_path):
+    from cdc_flight import table_actions
+
+    (tmp_path / "s").mkdir()
+    side = Side(tmp_path / "s", "s", "python", AB, max_commits=1, apply_options={})
+    try:
+        act = table_actions.set_dropped_columns
+        common = dict(run_id="r1", actor="owner")
+        dry = act(side.apply, TABLE, dropped_columns="remove", dry_run=True, **common)
+        assert dry.status == "would" and dry.observed["dropped_columns"] == "default"
+        assert dry.observed["effective_dropped_columns"] == "remove"
+        literal = dry.observed["confirm"]
+        assert literal == f"SET DROPPED COLUMNS {TABLE} remove"
+        wrong = act(side.apply, TABLE, dropped_columns="remove", confirm="nope", **common)
+        assert wrong.status == "refused" and literal in wrong.detail
+        done = act(side.apply, TABLE, dropped_columns="remove", confirm=literal, **common)
+        assert done.status == "done", done
+        assert side.apply.state(OID)["dropped_columns"] == "remove"
+        assert side.apply.state(OID)["drop_mode"] == "remove"
+        again = act(side.apply, TABLE, dropped_columns="remove", dry_run=True, **common)
+        assert again.status == "already"
+        back = act(
+            side.apply,
+            TABLE,
+            dropped_columns="default",
+            confirm=f"SET DROPPED COLUMNS {TABLE} default",
+            **dict(common, run_id="r2"),
+        )
+        assert back.status == "done" and side.apply.state(OID)["dropped_columns"] is None
+        runs = side.con.execute(
+            f"SELECT status FROM {side.apply.mirror}._cdc.runs WHERE relation_id={OID} "
+            "AND status='set-dropped-columns'"
+        ).fetchall()
+        assert len(runs) == 2
+    finally:
+        side.con.close()
+
+
+def test_the_source_default_is_baked_once():
+    import ast
+    import importlib.util
+    from pathlib import Path
+
+    from cdc_flight import drop_mode
+
+    try:
+        assert drop_mode.source_default() == "retire"
+        assert drop_mode.effective(None, "") == "retire"
+        drop_mode.bake("remove")
+        drop_mode.bake("remove")  # the same: a no-op
+        with pytest.raises(drop_mode.DropModeError):
+            drop_mode.bake("retire")
+        assert drop_mode.effective(None, "") == "remove"
+        assert drop_mode.effective("retire", "") == "retire"  # the table's own wins
+        assert drop_mode.effective(None, "retire") == "retire"  # a config's (tests, CLI)
+    finally:
+        drop_mode._baked = None
+    path = Path(__file__).resolve().parents[1] / "scripts/build_flight.py"
+    spec = importlib.util.spec_from_file_location("build_flight", path)
+    bf = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(bf)
+    sha, version = "0" * 40, "0.1.0"
+    plain = bf.stub("apply", sha, version)
+    assert bf.stub("apply", sha, version, dropped_columns="retire") == plain
+    baked = bf.stub("apply", sha, version, dropped_columns="remove")
+    ast.parse(baked)
+    assert "DROPPED_COLUMNS = 'remove'" in baked and "drop_mode.bake(DROPPED_COLUMNS)" in baked
+    assert baked.index("drop_mode.bake") < baked.index("from cdc_flight.cli import main")
+    with pytest.raises(ValueError, match="doesn't apply dropped columns"):
+        bf.stub("ingest", sha, version, dropped_columns="remove")

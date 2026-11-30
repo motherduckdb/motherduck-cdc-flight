@@ -211,6 +211,7 @@ mirror statement set both, so a later state change by an older build never shows
 | `unsupported_change` | needs_action | a change kind apply doesn't support |
 | `key_cell` | needs_action | a replica identity cell isn't a value |
 | `key_change_ambiguous` | needs_action | a key change with unchanged columns and no full old image |
+| `drop_failed` | needs_action | a column dropped at the source can't be removed from the mirror (the table's dropped columns are `remove`, and something depends on the column, such as an index); drop what depends on it, or set the table's dropped columns to `retire` (`set-dropped-columns`), then retry |
 | `pin_invariant` | needs_action | completing the table's retention pin transfer found the registry inconsistent (an InvariantViolation, rolled back): inspect `_cdc.tables` and `retention_pins` for the table, repair, then retry; the other tables keep applying |
 | `key_changed` | needs_resync | the source's replica identity key changed |
 | `epoch_changed` | needs_resync | the source epoch changed |
