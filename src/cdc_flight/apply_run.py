@@ -224,6 +224,8 @@ class ApplyRun(SqlWrite, Apply):
         Returns a finished TableResult, or the _Open state of a table to step. A finished
         table with a mirror state counts 0 units (it paged nothing)."""
         head = self.head(table)  # before the lease
+        if head["current"] is not None:
+            head["current"]["run_id"] = run_id  # the audit rows of a dropped column's discard
         state = self._open_head(head, table, run_id)
         if isinstance(state, TableResult) and head["current"] is not None:
             state = replace(state, units=0)

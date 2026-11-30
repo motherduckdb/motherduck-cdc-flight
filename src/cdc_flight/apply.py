@@ -935,16 +935,56 @@ class Apply:
         if count != 1:
             raise FenceLost("apply checkpoint changed underneath this run")
 
-    def _set_retired(self, relation_id, token, current, columns):
+    def _set_retired(self, relation_id, token, current, columns, boundary):
         """The batch's retired columns, in the checkpoint's transaction (after it: the
-        fence has passed). Only when they changed, so a steady run writes nothing more."""
-        if tuple(columns.retired) == tuple(current.get("retired", ())) and not columns.removed:
+        fence has passed). Only when they changed, so a steady run writes nothing more.
+        Each irreversible step gets a runs row too: a retired column's frozen values
+        discarded by its re-add, and a column remove mode dropped from the mirror."""
+        unchanged = tuple(columns.retired) == tuple(current.get("retired", ()))
+        if unchanged and not columns.removed and not columns.readded:
             return
         removed = (*current.get("removed", ()), *columns.removed)
         self.execute(
             "UPDATE {m}apply_state SET retired_columns=? WHERE relation_id=? AND token=?",
             [retired_json(current["generation"], columns.retired, removed), relation_id, token],
         )
+        before = {r.column.name: r for r in current.get("retired", ())}
+        live = {c.name for c in columns}
+        audit = [
+            (
+                "column_readded",
+                name,
+                f"dropped at commit {before[name].at}"
+                if name in before
+                else "dropped in this batch",
+                "back at the source: its old values were discarded; existing rows read NULL",
+            )
+            for name in columns.readded
+        ] + [
+            (
+                "column_removed",
+                r.column.name,
+                f"dropped at commit {r.at}",
+                "removed from the mirror",
+            )
+            for r in columns.removed
+            if r.column.name not in live
+        ]
+        run = current.get("run_id") or uuid.uuid4().hex
+        for status, name, when, what in audit:
+            self.execute(
+                "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
+                "VALUES (?,?,?,?,?,current_timestamp) ON CONFLICT DO UPDATE SET "
+                "status=excluded.status,boundary=excluded.boundary,detail=excluded.detail,"
+                "updated_at=excluded.updated_at",
+                [
+                    f"{run}:{status}:{name}",
+                    relation_id,
+                    status,
+                    boundary,
+                    f"column {name!r} ({when}): {what}",
+                ],
+            )
 
     def hold(self, relation_id, token, current, blocked):
         """Record a held state without applying anything further."""
@@ -1147,7 +1187,7 @@ class Apply:
                 code=blocked.code if blocked else None,
             )
             if isinstance(columns, MirrorColumns):
-                self._set_retired(relation_id, token, current, columns)
+                self._set_retired(relation_id, token, current, columns, boundary)
 
         self._write(
             current,

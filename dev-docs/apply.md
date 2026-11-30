@@ -333,6 +333,8 @@ it runs: after the deploy, a dry run of any table action stamps table-action.
   one back) folds in Python (`sql_path.decide` falls back as `column_set`), even a
   single-version page that starts at the drop; later pages take the SQL fold, which
   never writes a retired column.
+- **Append (insert-only) tables:** a drop holds as before (`append_batch` reconciles
+  without dropped-column handling); not in this release.
 - **Backfill catch-up** doesn't retire: a drop during a resync's catch-up fails the
   generation, as before, and the retried resync snapshots the new schema.
 - **Residual misdetection** (no attnum in pgoutput): a shift of names along

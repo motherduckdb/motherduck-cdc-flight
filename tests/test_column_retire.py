@@ -219,6 +219,12 @@ def drive(tmp_path, script, *, folds=("python", "sql"), level=COLUMN_RETIRE, max
                     removed=[c[0] for c in json.loads(retired).get("removed", [])]
                     if retired
                     else [],
+                    audit=sorted(
+                        side.con.execute(
+                            f"SELECT status,detail FROM {m}._cdc.runs WHERE relation_id={OID} "
+                            "AND status LIKE 'column_%'"
+                        ).fetchall()
+                    ),
                     fold=dict(side.apply.fold_stats),
                 )
             )
@@ -313,6 +319,10 @@ def test_a_retired_column_back_alone_is_a_fresh_add(tmp_path):
         )
         assert out["state"] == "live" and out["live"] == ["id", "a", "b"], between
         assert out["retired"] == []
+        # The discard is recorded: the one irreversible step of retire mode.
+        ((status, detail),) = out["audit"]
+        assert status == "column_readded" and detail.startswith("column 'b' (dropped ")
+        assert ("in this batch" in detail) is not between, detail
         # No frozen value survives (not even b2x, written in the same page before the drop).
         assert out["rows"] == [
             dict(id="1", a="a1", b=None),
@@ -372,9 +382,12 @@ def test_page_cuts_change_nothing_but_a_re_inserted_keys_frozen_value(tmp_path):
         ("commit", [I("4", "a4")]),
         ("commit", [I("5", "a5new")]),
     ]
-    small = drive(tmp_path / "small", script, folds=("python",), max_commits=1, max_batch_events=1)
-    large = drive(tmp_path / "large", script, folds=("python",), max_commits=1)
-    small, large = small[0], large[0]
+    # Many small pages: the post-drop ones are single-version, so the SQL fold takes them
+    # (as in production) and must equal the Python fold's, retired cells included.
+    pages = drive(tmp_path / "small", script, max_commits=1, max_batch_events=1)
+    small = same(pages)
+    assert pages[1]["fold"].get("sql", 0) >= 3, pages[1]["fold"]  # post-drop pages in SQL
+    large = drive(tmp_path / "large", script, folds=("python",), max_commits=1)[0]
     assert small["state"] == large["state"] == "live"
     assert small["live"] == large["live"] and small["retired"] == large["retired"] == ["b"]
 
@@ -539,6 +552,8 @@ def test_remove_mode_drops_the_column_from_the_mirror(tmp_path):
     assert out["state"] == "live" and out["columns"] == ["id", "a"] and out["live"] == ["id", "a"]
     assert out["retired"] == [] and out["removed"] == ["b"]
     assert out["rows"] == [dict(id="1", a="a9"), dict(id="2", a="a2")]
+    ((status, detail),) = out["audit"]
+    assert status == "column_removed" and detail.startswith("column 'b' (dropped at commit ")
 
 
 def test_a_removed_column_back_is_a_new_column(tmp_path):
