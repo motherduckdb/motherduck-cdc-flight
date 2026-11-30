@@ -841,6 +841,256 @@ def test_the_dive_reads_each_sources_package_from_cdc_ops(tmp_path):
     assert [r["source_id"] for r in rows] == [SOURCE]
 
 
+def _log_run(con, monkeypatch, command, run_id, flight, emit, result):
+    """One run's lines, through the real capture and writer (run_logs.flush)."""
+    from contextlib import redirect_stdout
+    from io import StringIO
+
+    from cdc_flight import run_logs
+
+    monkeypatch.setenv("MOTHERDUCK_FLIGHT_ID", flight)
+    monkeypatch.setenv("MOTHERDUCK_FLIGHT_RUN_ID", f"{flight}-run-0001")
+    with redirect_stdout(StringIO()):
+        emit()
+    outcome = run_logs.flush(
+        con, command=command, store="cdc_internal", source_id=SOURCE, database="cdc_ops",
+        run_id=run_id, result=result,
+    )  # fmt: skip
+    assert outcome == "written", outcome
+
+
+@pytest.fixture
+def logged(tmp_path, monkeypatch):
+    """A cdc_ops with run_logs rows the real writer wrote: an ingest run (event, timing,
+    note, warning, result), a failed apply run, an action run, an ingest run two hours old,
+    one that dropped lines, and another source's run."""
+    import logging
+
+    from cdc_flight import flightlog, run_logs
+
+    path = tmp_path / "cdc_ops.duckdb"
+    run_logs._reset()
+    assert run_logs.bake(7) is True
+    try:
+        with duckdb.connect() as con:
+            con.execute(f"ATTACH '{path}' AS cdc_ops")
+            deploy_dive.create_schema(con)
+            for command, flight in [
+                ("ingest", "fl-ingest"),
+                ("apply", "fl-apply"),
+                ("table-action", "fl-ta"),
+            ]:
+                con.execute(
+                    "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name) VALUES (?, ?, ?, ?)",
+                    [SOURCE, command, flight, f"cdc-{SOURCE}-{command}"],
+                )  # fmt: skip
+
+            def ingest():
+                flightlog.emit("table", "ok", key="public.orders", rows=3)
+                flightlog.timing("append", n=1, wall=0.25)
+                flightlog.note("append_durable", "append batch 1 is durable", n=1)
+                logging.getLogger("cdc_flight.test").warning("retrying %s", "public.orders")
+
+            _log_run(
+                con,
+                monkeypatch,
+                "ingest",
+                "run-old",
+                "fl-ingest",
+                lambda: flightlog.emit("table", "ok", key="public.items"),
+                run_logs.result_of({"status": "drained"}),
+            )
+            con.execute(
+                "UPDATE cdc_ops.main.run_logs SET written_at = written_at - INTERVAL 2 HOUR, ts = ts - INTERVAL 2 HOUR"
+            )
+            _log_run(
+                con,
+                monkeypatch,
+                "ingest",
+                "run-ingest",
+                "fl-ingest",
+                ingest,
+                run_logs.result_of({"status": "drained", "transactions": 9}),
+            )
+            _log_run(
+                con,
+                monkeypatch,
+                "apply",
+                "run-apply",
+                "fl-apply",
+                lambda: flightlog.emit("apply_unit", "ok", key="public.orders"),
+                run_logs.result_of({"status": "failed"}, error="OperationalError"),
+            )
+            _log_run(
+                con,
+                monkeypatch,
+                "table-action",
+                "fl-ta-run-0001",
+                "fl-ta",
+                lambda: flightlog.emit("pause", "ok", table="public.items"),
+                run_logs.action_result({"status": "done", "action": "pause"}),
+            )
+            _log_run(
+                con, monkeypatch, "apply", "run-ancient", "fl-apply",
+                lambda: flightlog.emit("apply_unit", "ok", key="public.items"),
+                run_logs.result_of({"status": "failed"}, error="OperationalError"),
+            )  # fmt: skip
+            con.execute(
+                "UPDATE cdc_ops.main.run_logs SET written_at = written_at - INTERVAL 10 DAY, "
+                "ts = ts - INTERVAL 10 DAY WHERE run_id = 'run-ancient'"
+            )
+            monkeypatch.setattr(run_logs, "MAX_ROWS", 2)
+
+            def many():
+                for i in range(4):
+                    flightlog.emit("append", "ok", n=i)
+
+            _log_run(con, monkeypatch, "backfill", "run-full", "fl-bf", many, None)
+            monkeypatch.setattr(run_logs, "MAX_ROWS", 10_000)
+            con.execute(
+                "INSERT INTO cdc_ops.main.run_logs (source_id, command, run_id, seq, ts, written_at, kind, fields) "
+                "VALUES ('other', 'ingest', 'run-other', 0, now(), now(), 'event', '{}')"
+            )  # fmt: skip
+    finally:
+        run_logs._reset()
+    return path
+
+
+def logs(path, name):
+    with duckdb.connect() as con:
+        con.execute("SET TimeZone='Pacific/Auckland'")
+        con.execute(f"ATTACH '{path}' AS ops (READ_ONLY)")
+        cursor = con.execute(SNAPSHOT["log_queries"][name])
+        names = [d[0] for d in cursor.description]
+        return [dict(zip(names, r)) for r in cursor.fetchall()]
+
+
+def test_the_logs_screen_reads_the_real_writers_rows(logged):
+    """runLogs over rows run_logs.flush wrote: grouped by run (newest first, seq order),
+    each run's header from all its lines, the Flight's name from flights, one source."""
+    assert SNAPSHOT["queries"]["runLogs"]["columns"] == list(logs(logged, "default")[0])
+    rows = logs(logged, "default")
+    assert {r["source_id"] for r in rows} == {SOURCE}  # never another source's
+    order = [r["run_id"] for r in rows]
+    assert "run-old" in order  # two hours old: inside 24 h
+    assert order == sorted(order, key=order.index)  # each run's lines together
+    by = {}
+    for r in rows:
+        by.setdefault(r["run_id"], []).append(r)
+    runs = list(by)
+    assert runs.index("run-full") < runs.index("run-old")  # newest run first
+    ingest = by["run-ingest"]
+    assert [r["kind"] for r in ingest] == ["event", "note", "warning", "result"]  # timings hidden
+    assert [r["seq"] for r in ingest] == sorted(r["seq"] for r in ingest)
+    head = ingest[0]
+    assert (
+        head["flight_name"] == f"cdc-{SOURCE}-ingest"
+        and head["flight_run_id"] == "fl-ingest-run-0001"
+    )
+    assert head["run_status"] == "drained" and head["run_lines"] == 5  # all five, the timing too
+    assert ingest[0]["table_name"] == "public.orders" and json.loads(ingest[0]["fields"]) == {
+        "key": "public.orders",
+        "rows": 3,
+    }
+    warning = json.loads(ingest[2]["fields"])
+    assert warning["template"] == "retrying %s" and ingest[2]["level"] == "WARNING"
+    assert by["run-apply"][0]["run_status"] == "failed"
+    full = by["run-full"]
+    assert [r["kind"] for r in full] == ["event", "event"]  # the meta row is the header's
+    assert full[0]["dropped"] == 2 and full[0]["redacted"] == 0 and full[0]["run_lines"] == 2
+    assert full[0]["flight_name"] is None  # no flights row: the screen falls back to the command
+    assert {r["dropped"] for r in rows if r["run_id"] != "run-full"} == {0}
+
+
+def test_the_logs_screens_filters(logged):
+    runs = lambda name: list(dict.fromkeys(r["run_id"] for r in logs(logged, name)))  # noqa: E731
+    assert [r["kind"] for r in logs(logged, "timings") if r["run_id"] == "run-ingest"] == [
+        "event",
+        "timing",
+        "note",
+        "warning",
+        "result",
+    ]
+    assert runs("failed") == ["run-apply"]
+    table = logs(logged, "table")
+    assert {r["table_name"] for r in table} == {"public.orders"}
+    assert set(runs("table")) == {"run-ingest", "run-apply"}
+    assert table[0]["run_lines"] > 1  # the header still counts the run's every line
+    assert runs("run") == ["run-apply"]
+    assert runs("apply") == ["run-apply"]
+    assert runs("actions") == ["fl-ta-run-0001"]
+    by_action = logs(logged, "actions")
+    assert (
+        by_action[0]["flight_name"] == f"cdc-{SOURCE}-table-action"
+        and by_action[0]["run_status"] == "done"
+    )
+    assert "run-old" not in runs("hour")  # outside the last hour
+    assert logs(logged, "older") == []  # one page holds them all
+    # a run opened by its id is found whatever its age: older than any window, within retention
+    assert "run-ancient" not in runs("default") + runs("failed")
+    ancient = logs(logged, "ancient")
+    assert {r["run_id"] for r in ancient} == {"run-ancient"} and ancient[0][
+        "run_status"
+    ] == "failed"
+
+
+def test_the_logs_setting_reads_flights_with_or_without_its_columns(tmp_path):
+    """logsSetting: NULL (unknown) on an ops db without flights.logs_enabled/logs_days (the
+    deploy DDL today) or before a redeploy; the deployed values once the columns exist."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        for source in (SOURCE, "other"):
+            con.execute(
+                "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id) VALUES (?, 'ingest', ?)",
+                [source, f"{source}-f"],
+            )
+    _, rows = read(path, "logsSetting")
+    assert [tuple(r.values()) for r in rows] == [("other", None, None), (SOURCE, None, None)]
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        con.execute("ALTER TABLE cdc_ops.main.flights ADD COLUMN logs_enabled BOOLEAN")
+        con.execute("ALTER TABLE cdc_ops.main.flights ADD COLUMN logs_days INTEGER")
+        con.execute(
+            "UPDATE cdc_ops.main.flights SET logs_enabled = true, logs_days = 7 WHERE source_id = ?",
+            [SOURCE],
+        )
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS ops (READ_ONLY)")
+        full = SNAPSHOT["with_columns"]["logsSetting"]
+        assert con.execute(full["all"]).fetchall() == [("other", None, None), (SOURCE, True, 7)]
+        assert con.execute(full["source"]).fetchall() == [(SOURCE, True, 7)]
+
+
+def test_the_last_runs_are_the_newest_ingest_and_apply_runs(tmp_path):
+    """lastRuns: each source's newest ingest run and newest finished apply run (not a busy
+    one, not a per-table row), with their run ids as run_logs carries them."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        for run_id, status, ago in [("i-old", "failed", 20), ("i-new", "drained", 10)]:
+            con.execute(
+                "INSERT INTO cdc_ops.main.ingest_runs (source_id, run_id, status, written_at) "
+                f"VALUES (?, ?, ?, now() - INTERVAL {ago} MINUTE)",
+                [SOURCE, run_id, status],
+            )
+        for run_id, table, status, ago in [
+            ("a-done", None, "done", 9),
+            ("a-busy", None, "busy", 1),
+            ("a-table", "public.orders", "done", 2),
+        ]:
+            con.execute(
+                "INSERT INTO cdc_ops.main.apply_runs (source_id, run_id, table_name, status, written_at) "
+                f"VALUES (?, ?, ?, ?, now() - INTERVAL {ago} MINUTE)",
+                [SOURCE, run_id, table, status],
+            )
+    for which in ("all", "source"):
+        _, rows = read(path, "lastRuns", which)
+        assert [tuple(r.values()) for r in rows] == [(SOURCE, "i-new", "drained", "a-done", "done")]
+
+
 def test_deploy_dry_run_connects_to_nothing(tmp_path, monkeypatch, capsys):
     bundle = tmp_path / "index.tsx"
     bundle.write_text(

@@ -11,8 +11,8 @@ test('the guide holds the seven rules, then only the Flights the source has and 
   assert.deepEqual(rows.map((r) => r.n), rows.map((_, i) => i + 1));
   assert.deepEqual(rows.filter((r) => r.kind === 'rule').map((r) => r.value), [...RULES]);
   assert.deepEqual(rows.filter((r) => r.kind === 'flight').map((r) => [r.name, r.value]), [['table-action', ids.table_action], ['epoch', ids.epoch]]);
-  assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database']);
-  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(11).fill('action'), 'action', 'action', 'advice', 'advice', 'advice', ...Array(6).fill('placeholder'), 'context', 'context']);
+  assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database', 'log lines']);
+  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(11).fill('action'), 'action', 'action', 'advice', 'advice', 'advice', ...Array(6).fill('placeholder'), 'context', 'context', 'context']);
   assert.deepEqual(rows.filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{source}', '{next_epoch}', '{to_lsn}', '{digest}', '{dropped_columns}']);
   assert.equal(rows.find((r) => r.name === 'source')?.value, 'shop');
 });
@@ -117,4 +117,10 @@ test('the package row: where the version and the latest release are, then the ap
   assert.match(row.value, /ops_db\.main\.flights/);
   assert.match(row.value, /https:\/\/pypi\.org\/pypi\/motherduck-pg-cdc-flight\/json/);
   assert.ok(row.value.endsWith('. When a newer release is available, see docs/upgrading.md for upgrade instructions'));
+});
+
+test('the log lines row (approved): where run_logs is and how to read it', () => {
+  const row = guideRows('shop', {}, 'ops_db').find((r) => r.name === 'log lines')!;
+  assert.equal(row.kind, 'context');
+  assert.equal(row.value, 'Log lines: ops_db.main.run_logs, one row per line, by (source_id, run_id); fields is JSON.');
 });
