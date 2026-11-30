@@ -22,7 +22,7 @@ from cdc_flight.backfill import Backfill
 from cdc_flight.config import BackfillConfig
 from cdc_flight.membership import add_table
 from cdc_flight.preflight import query
-from cdc_flight.releases import APPEND_SNAPSHOT, KEYLESS_GUARD, STAMP
+from cdc_flight.releases import APPEND_SNAPSHOT, COLUMN_RETIRE, KEYLESS_GUARD, STAMP
 
 PG = pytest.mark.postgres
 
@@ -33,8 +33,10 @@ PG = pytest.mark.postgres
 def test_lsn_text_and_stamps():
     assert ab.lsn_int("0/0") == 0
     assert ab.lsn_int("1/9C4FF18") == (1 << 32) + 0x9C4FF18
-    # Only the backfill release stamps 2; the add rule (>= 1) still holds for it.
-    assert STAMP == {"backfill": APPEND_SNAPSHOT} and APPEND_SNAPSHOT > KEYLESS_GUARD
+    # Levels are cumulative: every stamped command records the current one, which passes
+    # both the add rule (>= KEYLESS_GUARD) and the append snapshot's (>= APPEND_SNAPSHOT).
+    assert set(STAMP.values()) == {COLUMN_RETIRE}
+    assert COLUMN_RETIRE > APPEND_SNAPSHOT > KEYLESS_GUARD
 
 
 def test_config_limits():

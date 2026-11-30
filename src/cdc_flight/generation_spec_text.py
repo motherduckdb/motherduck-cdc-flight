@@ -288,6 +288,7 @@ APPLY_STATE: Mapping[str, tuple[str, int]] = {
     "apply:Apply.guard": ("out_of_scope", 1),
     "apply:Apply.release": ("out_of_scope", 1),
     "apply:Apply._set_state": ("out_of_scope", 1),  # holds, the checkpoint
+    "apply:Apply._set_retired": ("out_of_scope", 1),  # retired columns, with the checkpoint
     "apply:Apply.set_state": ("out_of_scope", 1),
     "append_apply:write_append": ("out_of_scope", 1),
     "membership:_fence_apply": ("out_of_scope", 1),

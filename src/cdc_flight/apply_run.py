@@ -524,7 +524,12 @@ class ApplyRun(SqlWrite, Apply):
                 if facts is None:
                     return self._fallback("layouts")
         reason, columns, layout = decide(
-            relation_id, facts, plan.descriptors, current["columns"], current["keys"]
+            relation_id,
+            facts,
+            plan.descriptors,
+            current["columns"],
+            current["keys"],
+            {r.column.name for r in current.get("retired", ())},
         )
         if reason is not None:
             return self._fallback(reason)

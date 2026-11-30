@@ -100,6 +100,21 @@ def test_format2_apply_backfill_and_compaction_fields(stores, tmp_path, ops_db):
     assert (runs["public.items"]["units_applied"], runs["public.items"]["format_version"]) == (2, 2)
     assert runs[None]["units_applied"] is None and runs[None]["format_version"] == 2
     assert ops_apply.report_table(ops_db, h.config, "t", "public.third", format_version=2)
+    # Retired columns: the current generation's list; another generation's reads NULL.
+    third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+    assert third["retired_columns"] is None
+    (generation,) = h.store.con.execute(
+        f"SELECT generation_id FROM {m}.apply_state WHERE relation_id=?", [rel]
+    ).fetchone()
+    for owner, expected in ((generation, [["b", "VARCHAR", 25, -1, 77]]), ("old", None)):
+        h.store.con.execute(
+            f"UPDATE {m}.apply_state SET retired_columns=? WHERE relation_id=?",
+            [json.dumps({"generation_id": owner, "columns": [["b", "VARCHAR", 25, -1, 77]]}), rel],
+        )
+        ops_apply.report_table(ops_db, h.config, f"t-{owner}", "public.third", format_version=2)
+        third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+        got = third["retired_columns"]
+        assert (json.loads(got) if got else None) == expected, owner
     Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
     assert ops_apply.report_backfill(ops_db, h.config, "b2", format_version=2, units=9) == "written"
     fold = {"sql": 3, "fallback:truncate": 1, "fallback:layouts": 2, "redo:ConversionException": 1}

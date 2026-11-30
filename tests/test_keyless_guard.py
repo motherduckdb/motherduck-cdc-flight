@@ -28,6 +28,7 @@ from cdc_flight.membership import add_table, remove_table
 from cdc_flight.releases import (
     KEYLESS_GUARD,
     RELEASE_STAMPED,
+    STAMP,
     record_release,
 )
 from cdc_flight.store import Store, ident
@@ -260,7 +261,7 @@ def test_the_release_stamp_is_written_inside_a_flight_only_and_when_it_differs(s
     assert stamps() == []
     assert record_release(execute, "apply", {"MOTHERDUCK_FLIGHT_ID": "f1"})
     (first,) = stamps()
-    assert first[:3] == ("apply", KEYLESS_GUARD, "f1")
+    assert first[:3] == ("apply", STAMP["apply"], "f1") and STAMP["apply"] >= KEYLESS_GUARD
     assert not record_release(execute, "apply", {"MOTHERDUCK_FLIGHT_ID": "f1"})  # equal: no write
     assert stamps() == [first]  # unchanged: not rewritten
     record_release(execute, "apply", {"MOTHERDUCK_FLIGHT_ID": "f2"})

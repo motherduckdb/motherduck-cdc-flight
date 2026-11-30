@@ -127,7 +127,11 @@ APPLY_V2 = extended(
         "last_truncate_lsn UBIGINT,"
         # Why the table is held, as a stable code (hold_codes.HOLD_CODES; operations.md).
         # NULL: live, or held with no current code (an older writer): unknown.
-        "hold_code VARCHAR",
+        "hold_code VARCHAR,"
+        # Columns dropped at the source and kept with frozen values: JSON
+        # [[name, mirror type, type oid, typmod, retired at commit lsn], ...] of the
+        # current generation; NULL when none (or a mirror an older build wrote).
+        "retired_columns VARCHAR",
         # Per table: the time at the row's applied_lsn (NULL when unknown or the run's row).
         "apply_runs": "format_version INTEGER,units_applied BIGINT,"
         "applied_through_commit_ts TIMESTAMPTZ",

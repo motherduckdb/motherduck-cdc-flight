@@ -248,8 +248,11 @@ cannot commit. Then it repeats:
    or below H.
 3. Reconcile each schema version in event order. Identical columns and appended
    columns are accepted. Varchar widening is accepted because the mirror type is
-   unchanged. A dropped, renamed or retyped column, or a changed replica identity,
-   holds the table.
+   unchanged. A renamed or retyped column, or a changed replica identity, holds the
+   table. A dropped column holds it too, unless dropped-column handling is active
+   (the release level, see Dropped columns) and the step is an unambiguous drop: the
+   dropped columns are then retired. With it active, a retired column back in a step
+   that drops nothing is a new column.
 4. Fold events in `(commit_lsn, event_ordinal)` order into one image per key.
    SQL NULL, unchanged TOAST and a column absent from the event's schema version
    are distinct. Unchanged cells inherit from an earlier image in the batch, then
@@ -257,16 +260,58 @@ cannot commit. Then it repeats:
    key and upserts the new one; a TOASTed key unchanged on the new tuple is
    recovered from the FULL old image. A key-only old tuple is used only for its
    key cells, because pgoutput sends NULL placeholders for its other columns.
+   A column retired in this batch folds like any cell, but is known only where an
+   event of a version before its drop set it; completeness is over the live columns
+   only. A retired column re-added in this batch is absent from the events of the
+   versions before its return.
 5. Stage images as Parquet (the Python fold), or fold in the MERGE's source (the SQL
    fold, format 2's default; see Where apply folds), then in one mirror transaction:
-   guard, create or ALTER ADD COLUMN, verify every partial image has a mirror row,
-   MERGE (delete, update known columns, insert complete images), and advance the
-   checkpoint by compare-and-set on generation, epoch and the previous checkpoint.
+   guard, create the table, or ADD each column not in the stored list (by name;
+   a re-added retired column is dropped and added again), verify every partial
+   image has a mirror row, MERGE (delete, update known columns, insert complete
+   images; a column retired in this batch is written only where known), and advance
+   the checkpoint by compare-and-set on generation, epoch and the previous checkpoint.
 
 A table with no events in the range still advances to `H`. Rerunning any range
 yields the same mirror: a crash before commit changes nothing, and a lost commit
-response leaves a checkpoint that makes the retry a no-op.
+response leaves a checkpoint that makes the retry a no-op. The one exception is
+a retired column's value on a key deleted and re-inserted after the column was
+retired: it depends on whether the delete and the insert fold in one batch.
 <!-- frozen:apply-protocol end -->
+
+## Dropped columns
+
+From release level `COLUMN_RETIRE` (`releases.py`), apply handles a dropped column
+without a resync. It is active only once the apply, backfill and table-action
+Flights all run that level or later (or are declared not deployed); below it every
+dropped column holds as before. Apply reads the level each step (`Apply.head`).
+
+- **An unambiguous drop** (`mirror.reconcile`, per step, in event order): columns
+  are lost, no column name is new in the same step, the survivors keep their relative
+  order, mirror type and kept source type, and no key column is lost. Several columns
+  in one step count as one drop. A drop together with a new name may be a rename, so
+  it holds `schema_changed`.
+- **Retired:** the column leaves `apply_state.columns` for
+  `apply_state.retired_columns` (JSON, scoped to the generation, so a new generation
+  starts with none), and stays in the mirror table. No later update writes it. A key
+  first inserted after the drop gets NULL. The page holding the drop writes each key's
+  last pre-drop value, so the frozen value is the source's at the drop.
+- **Not page-cut invariant for one case:** a key deleted and re-inserted after the
+  drop gets NULL when the delete and the insert fold in different batches, and keeps
+  its frozen value when they fold in one (both folds net them to an update). This is
+  the carve-out in the rerun rule above. Every other cell is the same under any page
+  cuts (`tests/test_column_retire.py`).
+- **Back alone:** a retired name reappearing in a step that loses nothing is a fresh
+  ADD COLUMN: the physical column is dropped and added again (existing rows NULL), and
+  it leaves `retired_columns`. Back together with another column's loss, it holds.
+- **Which fold:** a page that retires or re-adds a column folds in Python (the SQL
+  fold's reconcile falls back); later pages take the SQL fold, which never writes a
+  retired column.
+- **Backfill catch-up** doesn't retire: a drop during a resync's catch-up fails the
+  generation, as before, and the retried resync snapshots the new schema.
+- **Residual misdetection** (no attnum in pgoutput): a shift of names along
+  consecutive columns of the same mirror type ending in a drop (`DROP a; RENAME b TO
+  a` between two writes) reads as a drop of the last name. See limits.md.
 
 ## Key changes
 
