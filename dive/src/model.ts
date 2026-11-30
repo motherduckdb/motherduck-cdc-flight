@@ -150,7 +150,7 @@ export const byProblem = (a: TableRow, b: TableRow): number =>
 
 /** A user name as the design writes it: the part before the @ ("alice"). */
 export const who = (user: string | null | undefined): string => (user ? S(user).split('@')[0] : 'someone');
-const ACTION_LABEL: Record<string, string> = { resync: 'resync', add: 'enable', 'resync-all': 'resync all', 'recover-slot': 'recover slot', pause: 'pause' };
+const ACTION_LABEL: Record<string, string> = { resync: 'Resync', add: 'Enable', 'resync-all': 'Resync next queued table', 'recover-slot': 'Recover slot', pause: 'Pause' };
 
 /** The time left before a date, coarse ("9 h", "6 d"). */
 const left = (s: number | null) => (s == null ? null : formatAge(Math.max(0, s)).replace(/ \d+ (min|h)$/, ''));
@@ -200,7 +200,7 @@ export function details(t: TableRow, tz?: string): { why: string; since: string 
     case 'catalog_changed':
       return {
         why: `Source table changed: ${CATALOG_TEXT[S(t.reason)] ?? 'a change the change log doesn’t carry'}`,
-        since: t.waits_for_ingest ? 'Resync waits for the next ingest run' : t.since_at_s ? `Since ${ts(t.since_at_s)} (${formatAge(t.held_for_s)})` : '',
+        since: t.waits_for_ingest ? 'The "Resync" action waits for the next ingest run' : t.since_at_s ? `Since ${ts(t.since_at_s)} (${formatAge(t.held_for_s)})` : '',
       };
     case 'type_changed':
       return { why: typeChangeText(t), since: `Blocked since ${ts(t.since_at_s)} (${formatAge(t.held_for_s)})` };
@@ -318,7 +318,7 @@ export function help(t: TableRow): string {
     case 'blocked':
       return 'One batch of changes for this table failed, so newer changes for it wait in the change log behind that batch. Other tables on this source keep updating. The replica table keeps its data as of Last updated.';
     case 'paused':
-      return 'Changes for this table are kept in the change log but not applied. If the oldest kept change reaches the retention limit before you resume, the table needs a resync.';
+      return 'Changes for this table are kept in the change log but not applied. If the oldest kept change reaches the retention limit before you use the "Resume" action, the table needs the "Resync" action.';
     case 'rebuild_failed':
       return 'This table’s rebuild stopped. Until it is rebuilt, the replica table keeps the data it had before.';
     case 'rebuilding':
@@ -334,20 +334,20 @@ export function help(t: TableRow): string {
     case 'waiting':
       return 'The source’s sync has stopped, so no new changes arrive for this table. The cause shows on the source.';
     case 'not_enabled':
-      return 'This table is in the publication, but no one has enabled it, so it isn’t replicated.';
+      return 'This table is in the publication, but no one has used the "Enable" action on it, so it isn’t replicated.';
     case 'append_changed':
-      return 'This table is insert-only (append mode), but the source changed or deleted a row, which append mode can’t apply. Newer changes for it wait in the change log. Resync takes an exact re-snapshot, which holds again if rows keep changing. The replica table keeps its data as of Last updated.';
+      return 'This table is insert-only (append mode), but the source changed or deleted a row, which append mode can’t apply. Newer changes for it wait in the change log. The "Resync" action takes an exact re-snapshot, which holds again if rows keep changing. The replica table keeps its data as of Last updated.';
     case 'catalog_changed':
       return t.capture_mode === 'append'
-        ? 'The source table changed in a way the change log doesn’t carry, so this table stopped updating. Resync takes an exact re-snapshot; Start from log continues from now, without the rows before it. The replica table keeps its data as of Last updated.'
+        ? 'The source table changed in a way the change log doesn’t carry, so this table stopped updating. The "Resync" action takes an exact re-snapshot; the "Start from log" action continues from now, without the rows before it. The replica table keeps its data as of Last updated.'
         : 'The source table changed in a way the change log doesn’t carry, so the replica table may differ from it. It must be rebuilt from a fresh snapshot. The replica table keeps its data as of Last updated.';
     case 'type_changed':
-      return 'A source column changed type but the replica column kept its type, so values may differ. Resync rebuilds the table; if the values are fine, confirm the type change and retry.';
+      return 'A source column changed type but the replica column kept its type, so values may differ. The "Resync" action rebuilds the table; if the values are fine, use the "Confirm type change" action and then the "Retry" action.';
     case 'append_invalid':
-      if (t.reason === 'append_keyed_frames') return 'This insert-only table’s change log carries a key, so append mode can’t apply it. Remove the table and add it again.';
+      if (t.reason === 'append_keyed_frames') return 'This insert-only table’s change log carries a key, so append mode can’t apply it. Use the "Remove" action on the table, then the "Enable" action to add it again.';
       return t.reason === 'append_partitioned' || /partitioned/.test(S(t.detail))
-        ? 'A partitioned table without a key can’t be captured as insert-only. Remove it, or give it a primary key, then remove it and add it again (keyed).'
-        : 'Insert-only (append mode) needs REPLICA IDENTITY FULL on the source table. The hold clears by itself once it is FULL again, with no resync.';
+        ? 'A partitioned table without a key can’t be captured as insert-only. Use the "Remove" action, or give it a primary key, then use the "Remove" action and the "Enable" action to add it again (keyed).'
+        : 'Insert-only (append mode) needs REPLICA IDENTITY FULL on the source table. The hold clears by itself once it is FULL again, without the "Resync" action.';
     case 'not_started':
       return 'This table is enabled, but its first copy hasn’t started, so it isn’t in the replica yet.';
     case 'unknown':
@@ -374,7 +374,7 @@ export function slotRole(x: SlotRow, slots: SlotRow[]): string {
   if (x.is_current) return 'current';
   const current = slots.find((y) => y.is_current)?.epoch;
   const leftover = x.role === 'leftover' || (x.role !== 'pending' && x.epoch != null && current != null && x.epoch <= current);
-  return leftover ? 'leftover from an earlier epoch: drop it by finishing the recovery' : 'pending: a recovery was interrupted';
+  return leftover ? 'leftover from an earlier epoch: drop it with the "Finish recovery" action' : 'pending: a recovery was interrupted';
 }
 
 export const ticksOf = (marks: unknown): Tick[] => S(marks).split(',').filter(Boolean) as Tick[];

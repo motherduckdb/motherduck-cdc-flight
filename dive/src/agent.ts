@@ -79,6 +79,7 @@ export const placeholdersOf = (template: string): string[] => [...template.match
 const OWNER_LABEL: Record<string, string> = {
   ...Object.fromEntries(Object.entries(ACTIONS).map(([a, x]) => [a, x.label])),
   'accept-types': 'Confirm type change',
+  'start-snapshot': 'Start first copy',
 };
 
 /** Naming actions to the user (DEVELOPING.md "Docs rules"). */
@@ -153,22 +154,22 @@ export function guideSql(rows: GuideRow[]): string {
 
 /** What each action's cue asks the agent to preview, in words. */
 const ASK: Record<ActionName, (target: string, source: string) => string> = {
-  pause: (t) => `pausing ${t}`,
-  resume: (t) => `resuming ${t}`,
-  retry: (t) => `retrying ${t}`,
-  resync: (t) => `resyncing ${t}`,
-  'start-from-log': (t) => `starting ${t} from the log`,
+  pause: (t) => `the "Pause" action on ${t}`,
+  resume: (t) => `the "Resume" action on ${t}`,
+  retry: (t) => `the "Retry" action on ${t}`,
+  resync: (t) => `the "Resync" action on ${t}`,
+  'start-from-log': (t) => `the "Start from log" action on ${t}`,
   // approved (D): the rule's form, the action's label in quotes
   'map-columns': (t) => `the "Resolve missing columns" action on ${t}`,
   'set-dropped-columns': (t) => `the "Change dropped-columns setting" action on ${t}`,
-  'resync-all': (_, s) => `resyncing the next queued table on ${s}`,
-  'compact-now': (_, s) => `compacting the change log of ${s}`,
-  add: (t) => `enabling ${t}`,
-  remove: (t) => `removing ${t}`,
-  quarantine: (t) => `quarantining the blocked change of ${t}`,
-  'recover-slot': (_, s) => `recovering the slot for ${s}`,
-  'skip-to-lsn': (_, s) => `skipping ${s}'s slot to a new position`,
-  'delete-source': (_, s) => `deleting ${s}`,
+  'resync-all': (_, s) => `the "Resync next queued table" action on ${s}`,
+  'compact-now': (_, s) => `the "Compact now" action on ${s}`,
+  add: (t) => `the "Enable" action on ${t}`,
+  remove: (t) => `the "Remove" action on ${t}`,
+  quarantine: (t) => `the "Quarantine" action on ${t}`,
+  'recover-slot': (_, s) => `the "Recover slot" action on ${s}`,
+  'skip-to-lsn': (_, s) => `the "Skip to LSN" action on ${s}`,
+  'delete-source': (_, s) => `the "Delete source" action on ${s}`,
 };
 
 /** The cue under an action. It always asks for a preview, so the agent's first step is the

@@ -50,12 +50,12 @@ test('the guide names the status database the deploy shared', () => {
   assert.match(ctx, /^ops_prod \(this Dive reads its share as "ops"\); results are in ops_prod\.main\.audit$/);
 });
 
-test('a cue always asks for a preview, in words per action', () => {
+test('a cue always asks for a preview, naming the action by its label', () => {
   const cue = (action: Parameters<typeof askAgent>[0]['action'], target: string) => askAgent({ action, source: 'shop', target });
-  assert.equal(cue('pause', 'public.orders'), 'You can also ask the agent beside this Dive: “Preview pausing public.orders.”');
-  assert.equal(cue('resync-all', 'shop'), 'You can also ask the agent beside this Dive: “Preview resyncing the next queued table on shop.”');
-  assert.equal(cue('skip-to-lsn', 'shop'), 'You can also ask the agent beside this Dive: “Preview skipping shop\'s slot to a new position.”');
-  assert.equal(cue('recover-slot', 'shop'), 'You can also ask the agent beside this Dive: “Preview recovering the slot for shop.”');
+  assert.equal(cue('pause', 'public.orders'), 'You can also ask the agent beside this Dive: “Preview the "Pause" action on public.orders.”');
+  assert.equal(cue('resync-all', 'shop'), 'You can also ask the agent beside this Dive: “Preview the "Resync next queued table" action on shop.”');
+  assert.equal(cue('skip-to-lsn', 'shop'), 'You can also ask the agent beside this Dive: “Preview the "Skip to LSN" action on shop.”');
+  assert.equal(cue('recover-slot', 'shop'), 'You can also ask the agent beside this Dive: “Preview the "Recover slot" action on shop.”');
 });
 
 test('each action row comes from flights/actions.json, for the Flights the source has', () => {
@@ -66,7 +66,7 @@ test('each action row comes from flights/actions.json, for the Flights the sourc
   assert.equal(row('resync-all'), 'table-action Flight; CDC_ACTION=resync-all; no other inputs; no confirmation; starts the backfill Flight; the owner sees it as the "Resync next queued table" action');
   assert.equal(row('quarantine'), 'quarantine Flight; CDC_ACTION=quarantine; needs CDC_TABLE, CDC_EXPECTED_EPOCH, CDC_CONFIRM; confirmation on both runs, exactly: QUARANTINE {table} UNIT {epoch} {unit_start_lsn}..{unit_end_lsn}; the owner sees it as the "Quarantine" action');
   assert.equal(row('accept-types'), 'table-action Flight; CDC_ACTION=accept-types; needs CDC_TABLE; optional CDC_CONFIRM; confirmation on the real run only, as the dry run returns it: ACCEPT TYPES {table} {digest}; the owner sees it as the "Confirm type change" action (no Dive button; ask the agent)');
-  assert.equal(row('start-snapshot'), 'table-action Flight; CDC_ACTION=start-snapshot; needs CDC_TABLE; no confirmation; starts the backfill Flight (no Dive button; ask the agent)');
+  assert.equal(row('start-snapshot'), 'table-action Flight; CDC_ACTION=start-snapshot; needs CDC_TABLE; no confirmation; starts the backfill Flight; the owner sees it as the "Start first copy" action (no Dive button; ask the agent)');
   assert.deepEqual(all.filter((r) => r.value.endsWith('(no Dive button; ask the agent)')).map((r) => r.name), ['start-snapshot', 'accept-types']);
   assert.equal(row('add'), 'table-membership Flight; CDC_ACTION=add; needs CDC_TABLE; optional CDC_MODE, CDC_IGNORE_DELETES; no confirmation; starts the backfill Flight; CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support (an older one refuses them); the owner sees it as the "Enable" action');
   assert.equal(row('remove'), 'table-membership Flight; CDC_ACTION=remove; needs CDC_TABLE; optional CDC_FORCE, CDC_CONFIRM; with CDC_FORCE=1, confirmation on both runs, exactly: REMOVE {table}; the owner sees it as the "Remove" action');
