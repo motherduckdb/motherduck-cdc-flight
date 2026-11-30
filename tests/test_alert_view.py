@@ -513,16 +513,76 @@ def test_every_rule_is_covered():
 def test_install_never_downgrades(tmp_path):
     con = duckdb.connect()
     con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
-    ops.Ops(con, None, None, "cdc_ops")._schema({}, bootstrap=True)
     assert alert_view.install(con, "cdc_ops") == "created"
     assert alert_view.install(con, "cdc_ops") == "current"
-    con.execute(
-        f"COMMENT ON VIEW cdc_ops.main.alerts IS '{alert_view.COMMENT_PREFIX}{alert_view.VERSION + 1}'"
-    )
+    newer = alert_view.VERSION + 1
+    con.execute(f"CREATE OR REPLACE VIEW cdc_ops.main.alerts AS SELECT {newer} AS alerts_version")
+    assert alert_view.installed_version(con, "cdc_ops") == newer
     assert alert_view.install(con, "cdc_ops") == "newer"  # a rolled-back build leaves it
-    con.execute("COMMENT ON VIEW cdc_ops.main.alerts IS NULL")
+    con.execute("CREATE OR REPLACE VIEW cdc_ops.main.alerts AS SELECT 1 AS x")
     assert alert_view.install(con, "cdc_ops") == "replaced"  # an unversioned view is older
+    assert alert_view.installed_version(con, "cdc_ops") == alert_view.VERSION
     assert con.execute("SELECT current_database()").fetchone()[0] == "memory"
+
+
+def test_install_on_an_older_releases_cdc_ops(tmp_path):
+    """An existing cdc_ops whose writers haven't run this build: tables and columns the view
+    reads are missing until install bootstraps them (DuckDB binds a view at CREATE)."""
+    from cdc_flight.ops_schema import TABLES_V2
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
+    newer = {"standby", "hold_code", "applied_through_commit_ts", "applied_through_epoch",
+             "applied_through_lsn", "limits", "schedule", "interval_s", "schedule_since"}  # fmt: skip
+    for table, ddl in TABLES_V2.items():
+        if table in ("alert_observations", "alert_settings"):
+            continue
+        body = re.sub(r",PRIMARY KEY\([^)]*\)", "", ddl)
+        cols = [c for c in body.split(",") if c.split(" ")[0] not in newer]
+        con.execute(f"CREATE TABLE cdc_ops.main.{table} ({','.join(cols)})")
+    con.execute("INSERT INTO cdc_ops.main.ingest_status (source_id) VALUES ('s')")
+    assert alert_view.install(con, "cdc_ops") == "created"
+    assert con.execute("SELECT count(*) FROM cdc_ops.main.alerts").fetchone()[0] == 0
+    assert con.execute("SELECT count(*) FROM cdc_ops.main.ingest_status").fetchone()[0] == 1
+
+
+def test_a_redeploy_does_not_reset_the_absence_clock(db):
+    """schedule_since, not written_at: a deploy with the same schedule keeps it."""
+    deploy(db)
+    ingest(db, ok=ago(minutes=20))
+    db.con.execute(
+        "UPDATE flights SET written_at = ?, schedule_since = ?", [ago(minutes=1), ago(days=3)]
+    )
+    assert db.rules() == ["ingest_absent"]
+
+
+def test_backfill_failed_only_for_a_current_generation_of_a_managed_table(db):
+    ingest(db, ok=NOW)
+    apply_run(db)
+    for gen, state in (("g1", "abandoned"), ("g2", "failed")):
+        db.add("backfill_status", source_id="s", generation_id=gen, table_name=f"public.{gen}",
+               state=state, created_at=ago(hours=1), updated_at=ago(hours=1))  # fmt: skip
+        db.add("backfill_runs", source_id="s", run_id=f"r{gen}", generation_id=gen, table_name=f"public.{gen}",
+               written_at=ago(minutes=5), status="failed", error="SystemExit")  # fmt: skip
+    assert [a["table_name"] for a in db.alerts() if a["rule"] == "backfill_failed"] == ["public.g2"]
+    table(db, "public.g2", state="removed", hold_code="removed")
+    assert "backfill_failed" not in db.rules()
+
+
+def test_a_needs_action_table_behind_the_epoch_points_to_resync(db):
+    ingest(db, ok=NOW, epoch=2)
+    apply_run(db)
+    table(
+        db, "public.a", state="needs_action", hold_code="poison", epoch=1, held_since=ago(minutes=1)
+    )
+    a = db.one("table_needs_action")
+    assert a["action"] == 'the "Resync" action (the table is behind the source\'s new epoch)'
+
+
+def test_a_held_table_without_an_ingest_row_still_alerts(db):
+    apply_run(db)
+    table(db, "public.a", state="needs_resync", hold_code="truncate", held_since=ago(hours=1))
+    assert db.rules() == ["table_held"]
 
 
 def test_the_notifiers_own_alert_has_no_source(db):

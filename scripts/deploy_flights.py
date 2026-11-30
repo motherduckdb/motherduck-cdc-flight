@@ -435,6 +435,8 @@ def alert_settings(raw):
                     + (">= 0" if ceiling == math.inf else f"from 0 to {ceiling:g}")
                     + f" ({unit})"
                 )
+            if unit == "runs" and threshold != int(threshold):
+                raise SourceError(f"alerts.{key}.threshold must be a whole number of runs")
             threshold = float(threshold)
         enabled = value.get("enabled", True)
         if not isinstance(enabled, bool):
@@ -662,15 +664,25 @@ class MD:
         writer._schema({**FLIGHTS, **ALERT_SETTINGS})
         writer.execute("BEGIN TRANSACTION")
         try:
+            # A schedule unchanged since the last deploy keeps its schedule_since (kept in
+            # SQL: a TIMESTAMPTZ fetched into Python needs pytz).
+            writer.execute(
+                "CREATE OR REPLACE TEMP TABLE cdc_deploy_prev AS SELECT command, schedule, "
+                "schedule_since FROM {o}flights WHERE source_id = ?",
+                [source],
+            )
             writer.execute("DELETE FROM {o}flights WHERE source_id = ?", [source])
             for row in rows:
                 writer.execute(
                     "INSERT INTO {o}flights (source_id, command, flight_id, flight_name, "
                     "flight_version, package, package_version, written_at, written_by, "
-                    "schedule, interval_s) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, ?, ?, ?)",
+                    "schedule, interval_s, schedule_since) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, ?, ?, ?, coalesce(("
+                    "SELECT p.schedule_since FROM cdc_deploy_prev p WHERE p.command = ? "
+                    "AND p.schedule = ?), current_timestamp))",
                     [source, row["command"], row["id"], row["name"], row["version"],
-                     package, version, user, row.get("schedule"), row.get("interval_s")],
+                     package, version, user, row.get("schedule"), row.get("interval_s"),
+                     row["command"], row.get("schedule")],
                 )  # fmt: skip
             writer.execute("DELETE FROM {o}alert_settings WHERE source_id = ?", [source])
             for rule, threshold, enabled, muted_until in alerts:

@@ -200,6 +200,9 @@ FLIGHTS = {
     # [ingest] enabled = false, an action Flight). NULL: unknown (a row a deploy wrote before
     # these columns). interval_s: seconds between runs when evenly spaced, else NULL.
     "schedule VARCHAR,interval_s INTEGER,"
+    # Since when the schedule has been what it is: a redeploy with the same schedule keeps
+    # it, so a late ingest isn't forgiven by an unrelated deploy (the alerts view).
+    "schedule_since TIMESTAMPTZ,"
     "PRIMARY KEY(source_id,command)"
 }
 

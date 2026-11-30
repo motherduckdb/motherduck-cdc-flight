@@ -1007,6 +1007,7 @@ def test_alerts_parse_into_settings_rows(tmp_path):
         ("[alerts.mirror_behind]\nthreshold = inf", "finite"),
         ("[alerts.wal_retained]\nthreshold = 7", "from 0 to 1 "),
         ("[alerts.storage_budget]\nthreshold = 150", "from 0 to 100 "),
+        ("[alerts.ingest_failing]\nthreshold = 2.5", "whole number of runs"),
     ],
 )
 def test_bad_alerts_are_refused_before_any_network_call(tmp_path, extra, message):
@@ -1124,3 +1125,29 @@ def test_install_alerts_view_on_a_local_cdc_ops(tmp_path):
     assert con.execute("SELECT current_database()").fetchone()[0] == "memory"
     assert alert_view.installed_version(con, "cdc_ops") == alert_view.VERSION
     assert con.execute("SELECT count(*) FROM cdc_ops.main.alerts").fetchone()[0] == 0
+
+
+def test_register_keeps_schedule_since_while_the_schedule_is_unchanged(tmp_path):
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_ops")
+    md = df.MD(con)
+
+    def row(schedule):
+        return dict(
+            command="ingest", id="i", name="n", version=1, schedule=schedule, interval_s=None
+        )
+
+    def since():
+        return con.execute("SELECT epoch(schedule_since) FROM cdc_ops.main.flights").fetchone()[0]
+
+    md.register("shop", [row("none")], SHA, VERSION, "owner")
+    con.execute(
+        "UPDATE cdc_ops.main.flights SET schedule_since = TIMESTAMPTZ '2026-01-01 00:00:00+00'"
+    )
+    first = since()
+    md.register("shop", [row("none")], SHA, VERSION, "owner")
+    assert since() == first  # unchanged: kept
+    md.register("shop", [row("*/3 * * * *")], SHA, VERSION, "owner")
+    assert since() > first  # none -> cron: now

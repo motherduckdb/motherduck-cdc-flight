@@ -12,7 +12,9 @@ deploy, never by a status report.
   new_epoch → recovery_stuck); only the more severe row is returned.
 No runtime imports: the notifier's single-file build inlines this module."""
 
-from cdc_flight import alert_rules
+import re
+
+from cdc_flight import alert_rules, ops_schema
 
 VIEW = "alerts"
 # Bumped whenever the view's SQL changes: the notifier replaces the view only when its own
@@ -67,7 +69,8 @@ def sql():
     now = "epoch(current_timestamp)"
     fresh = f"current_timestamp - INTERVAL {OBSERVATION_FRESH_MIN} MINUTE"
     return f"""
-WITH rules(rule, severity, rank, default_threshold) AS (VALUES
+WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version from here
+), rules(rule, severity, rank, default_threshold) AS (VALUES
     {rules}
 ), hold_next(code, next_step) AS (VALUES
     {hold_next}
@@ -101,7 +104,7 @@ WITH rules(rule, severity, rank, default_threshold) AS (VALUES
         SELECT source_id, slots_as_of, {items("slots")} AS i FROM ingest_status)
     WHERE (i ->> 'is_current')::BOOLEAN
 ), fl AS (
-    SELECT source_id, schedule, interval_s, epoch(written_at) AS deployed_s
+    SELECT source_id, schedule, interval_s, epoch(coalesce(schedule_since, written_at)) AS deployed_s
     FROM flights WHERE command = 'ingest' AND source_id <> '*'
 ), cadence AS (
     SELECT source_id, count(*) AS runs, quantile_cont(gap, 0.75) AS gap_s FROM (
@@ -151,11 +154,12 @@ WITH rules(rule, severity, rank, default_threshold) AS (VALUES
            coalesce(r.table_name, a.table_name) AS table_name,
            CASE WHEN r.code IS NOT NULL THEN 'registry' ELSE a.state END AS kind,
            coalesce(r.code, a.hold_code) AS code, coalesce(r.detail, a.detail) AS detail,
-           coalesce(r.held_since, a.held_since) AS held_since, a.generation_id
+           coalesce(r.held_since, a.held_since) AS held_since, a.generation_id,
+           coalesce(a.epoch < i.epoch, false) AS behind_epoch
     FROM (SELECT * FROM apply_cur WHERE state IN ('needs_action', 'needs_resync')) a
     FULL JOIN registry r ON r.source_id = a.source_id AND r.table_name = a.table_name
     LEFT JOIN ing i ON i.source_id = coalesce(r.source_id, a.source_id)
-    WHERE NOT (r.code IS NULL AND a.state = 'needs_resync' AND a.epoch < i.epoch)
+    WHERE NOT coalesce(r.code IS NULL AND a.state = 'needs_resync' AND a.epoch < i.epoch, false)
 ), run_streak AS (
     SELECT 'ingest' AS flight, source_id, run_id, status, written_at FROM ingest_runs WHERE status <> 'busy'
     UNION ALL
@@ -315,7 +319,10 @@ WITH rules(rule, severity, rank, default_threshold) AS (VALUES
                                        WHEN 'needs_resync' THEN ' needs a resync'
                                        ELSE ' is held by the source' END
              || coalesce(': ' || h.code, '') || coalesce(' (' || left(h.detail, 200) || ')', ''),
-           coalesce(n.next_step, 'see the table in the Dive'),
+           CASE WHEN h.behind_epoch AND h.kind = 'needs_action'
+                -- held at an older epoch: its unit predates the recovery, so retrying is moot
+                THEN 'the "Resync" action (the table is behind the source''s new epoch)'
+                ELSE coalesce(n.next_step, 'see the table in the Dive') END,
            epoch(h.held_since) + c.threshold * 60, {now} - epoch(h.held_since), c.threshold * 60,
            NULL, NULL, json_object('kind', h.kind, 'hold_code', h.code)
     FROM held h
@@ -330,7 +337,15 @@ WITH rules(rule, severity, rank, default_threshold) AS (VALUES
            'open the backfill Flight''s run log; the "Resync" action starts it again',
            epoch(r.written_at), NULL, NULL, NULL, r.run_id, json_object('generation_id', g.generation_id)
     FROM gen g JOIN gen_run r USING (source_id, generation_id)
-    WHERE r.status = 'failed' AND g.state NOT IN ('published', 'replaced')
+    WHERE r.status = 'failed' AND g.state IN ({active}, 'failed')
+      -- not for a table no longer managed (the Dive's own rule)
+      AND NOT EXISTS (SELECT 1 FROM apply_cur a WHERE a.source_id = g.source_id
+                      AND a.table_name = g.table_name AND (a.state = 'removed'
+                      OR coalesce(a.hold_code, '') IN ('removed', 'unmanaged')))
+      AND NOT EXISTS (SELECT 1 FROM (SELECT source_id, (i ->> 'table') AS t, (i ->> 'reason') AS reason
+                      FROM (SELECT source_id, {items("holds")} AS i FROM ingest_status)) h
+                      WHERE h.source_id = g.source_id AND h.t = g.table_name
+                      AND h.reason IN ('removed', 'unmanaged'))
     UNION ALL
     SELECT 'backfill_stalled', g.source_id, g.table_name, 'bf_stall|' || g.source_id || '|' || g.generation_id,
            'The backfill of ' || g.table_name || ' made no progress for ' || {dur(f"{now} - epoch(g.updated_at)")},
@@ -446,37 +461,62 @@ def create_statement():
     return f"CREATE OR REPLACE VIEW {VIEW} AS {sql()}"
 
 
-COMMENT_PREFIX = "cdc-flight alerts v"
+VERSION_IN_SQL = re.compile(r"SELECT (\d+) AS alerts_version")
 
 
 def installed_version(con, database):
-    """The stored view's version (from its comment), 0 when it has none, None when absent."""
+    """The stored view's version (from its own SQL, so it survives CREATE OR REPLACE and
+    needs no COMMENT support), 0 for a view without one, None when absent."""
     row = con.execute(
-        "SELECT comment FROM duckdb_views() WHERE database_name = ? AND schema_name = 'main' "
+        "SELECT sql FROM duckdb_views() WHERE database_name = ? AND schema_name = 'main' "
         "AND view_name = ?",
         [database, VIEW],
     ).fetchone()
     if row is None:
         return None
-    comment = row[0] or ""
-    tail = comment[len(COMMENT_PREFIX) :] if comment.startswith(COMMENT_PREFIX) else ""
-    return int(tail) if tail.isdigit() else 0
+    found = VERSION_IN_SQL.search(row[0] or "")
+    return int(found.group(1)) if found else 0
+
+
+def bootstrap(con, database):
+    """Every cdc_ops table and column the view reads, before it's created (DuckDB binds a
+    view at CREATE): missing tables from the writers' shared DDL, and missing columns added
+    to every table (additive only, as ops_init does). On an existing cdc_ops, a writer that
+    hasn't run on this build yet would otherwise leave a column the view names missing."""
+    have = {}
+    for table, column in con.execute(
+        "SELECT table_name, column_name FROM duckdb_columns() WHERE database_name = ? "
+        "AND schema_name = 'main'",
+        [database],
+    ).fetchall():
+        have.setdefault(table, set()).add(column)
+    q = '"' + database.replace('"', '""') + '"'
+    for table, ddl in ops_schema.TABLES_V2.items():
+        if table not in have:
+            con.execute(f"CREATE TABLE IF NOT EXISTS {q}.main.{table} ({ddl})")
+            continue
+        body = re.sub(r",PRIMARY KEY\([^)]*\)", "", ddl)
+        for name, kind in (c.split(" ", 1) for c in body.split(",")):
+            if name not in have[table]:
+                con.execute(
+                    f"ALTER TABLE {q}.main.{table} ADD COLUMN IF NOT EXISTS {name} {kind.split(' ')[0]}"
+                )
 
 
 def install(con, database):
     """Create or replace `database`.main.alerts when this build's VERSION is newer than the
-    stored one; never downgrade. The tables it reads must exist (the ops bootstrap).
-    Returns 'created', 'replaced', 'current' or 'newer'. The body binds unqualified, so it's
-    created with `database` as the current database, then the previous one is restored."""
+    stored one; never downgrade. Bootstraps the tables first. Returns 'created',
+    'replaced', 'current' or 'newer'. The body binds unqualified, so it's created with
+    `database` as the current database, then the previous one is restored."""
     have = installed_version(con, database)
     if have is not None and have >= VERSION:
         return "current" if have == VERSION else "newer"
+    bootstrap(con, database)
     before = con.execute("SELECT current_database()").fetchone()[0]
     quoted = '"' + database.replace('"', '""') + '"'
     con.execute(f"USE {quoted}")
     try:
         con.execute(create_statement())
-        con.execute(f"COMMENT ON VIEW {VIEW} IS '{COMMENT_PREFIX}{VERSION}'")
     finally:
         con.execute('USE "' + before.replace('"', '""') + '"')
     return "created" if have is None else "replaced"

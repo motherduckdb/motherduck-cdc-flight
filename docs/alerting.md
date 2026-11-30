@@ -33,8 +33,10 @@ FROM cdc_ops.main.alerts ORDER BY severity, since;
 | `details` | JSON with the rule's extra fields |
 
 - **Created by the source deploy:** `scripts/deploy_flights.py --apply` installs or upgrades
-  the view after it writes `cdc_ops.flights` (the summary's `alerts_view`). The view
-  carries a version in its comment, and an older build never replaces a newer view.
+  the view after it writes `cdc_ops.flights` (the summary's `alerts_view`). It first adds
+  any table or column the view reads that's still missing (a writer that hasn't run on
+  this build yet), additively. The view carries its version in its own SQL, and an older
+  build never replaces a newer view.
 - **Times compare two clocks.** "Behind the source" is MotherDuck's time minus the source's
   commit time, so it's approximate, and right only while the source commits a heartbeat.
 - **One row per key:** a rule that escalates keeps its key. `mirror_behind` becomes
@@ -42,6 +44,15 @@ FROM cdc_ops.main.alerts ORDER BY severity, since;
   shown.
 - **No alerts for a deleted source,** for a paused, removed or not-started table, or for a
   table queued in a recovery (the `new_epoch` alert covers those).
+- **Held tables are the current ones:** rows of `apply_status` that the newest apply run
+  didn't write are left out, for every state. That's stricter than the Dive, which drops only
+  stale not-started rows.
+- **The read replica's heartbeat alerts where the Dive's card is quiet,** on purpose: a
+  missing or stale heartbeat, or the job not running, is worth a message even when the card
+  only warns.
+- **Absent ingest counts from the schedule's start:** `flights.schedule_since` is when the
+  schedule became what it is. A redeploy with the same schedule keeps it, so a deploy never
+  forgives a late ingest.
 
 ## Severities
 
@@ -111,6 +122,9 @@ enabled = false
   `flight_missing`) refuse one.
 - Each deploy replaces the source's rows: a rule left out of the file goes back to its
   default.
+- A global mute (`muted_until` with source `*` and rule `*`) silences every alert, the
+  notifier's own `notifier_failing` included.
+- A `runs` threshold is a whole number.
 
 ## What the rules read
 
