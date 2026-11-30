@@ -50,7 +50,7 @@ the old one, and replaces the old one in a single step when it publishes.
 | Paused | Paused | The owner paused apply for this table. The change log keeps its changes, up to the retention limit. | Use the "Resume" action. The Dive shows Needs action when the pause's retention runs out within 24 hours ([retention.md](retention.md#consumer-expiry)). |
 | Needs action | Needs action (Rebuilding while its resync runs) | Apply stopped at a change it can't apply safely. The hold code says why ([operations.md](operations.md#hold-codes)). | The hold code's fix, in the table's drawer: the "Retry" action after a repair; the "Confirm type change" or "Resolve missing columns" action, then the "Retry" action; the "Quarantine" action for a poison unit; or the "Resync" action. |
 | Needs resync | Needs action, or Queued after a slot recovery, or Rebuilding while its resync runs | The mirror can't be caught up from the log any more: its key or partitions changed, the table was truncated, history was lost, the source moved to a new epoch, or retention expired. | Use the "Resync" action on this table, or the "Resync next queued table" action after a slot recovery. |
-| Removed | Not shown | The table was removed. Its mirror and its logged changes are kept. | Use the "Enable" action again to replicate it (it reloads; for an insert-only table, ask the agent). |
+| Removed | Not shown | The table was removed. Its mirror and its logged changes are kept. | Use the "Enable" action again to replicate it (it reloads). The "Enable" action adds a table keyed; to add an insert-only table again, ask the agent. |
 
 Retention expires a table only when expiry is on ([retention.md](retention.md#consumer-expiry)).
 
