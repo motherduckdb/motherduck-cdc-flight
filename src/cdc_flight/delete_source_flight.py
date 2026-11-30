@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass, fields
 
 import duckdb
 
-from cdc_flight import explain, ops, pg_ca
+from cdc_flight import explain, ops, ops_cleanup, pg_ca
 from cdc_flight.action_base import (
     EXIT,
     InputError,
@@ -263,6 +263,42 @@ def perform(log, config, inputs, *, run_id, actor, owner, run=None, started_by=N
     )
 
 
+def cleanup_ops(con, owner, inputs, out, run):
+    """The source's cdc_ops rows (ops_cleanup.py). A dry run (`would`, or `already` for a
+    deleted source) counts them per table: shown, never promised (ingest moves them). A
+    real run whose source reads deleted (`done`, `already`) writes the tombstone and
+    removes them; a cut or an error is `partial:<Type>`, and running again continues. Best
+    effort: the status and exit code stay the deletion's."""
+    status = out.get("status")
+    if inputs.dry_run and status in ("would", "already"):
+        rows = ops_cleanup.counts(con, owner.database, owner.source_id, owner.ops_database)
+        if rows is None:
+            return out
+        tables = sum(1 for n in rows.values() if n)
+        detail = (
+            f"{out['detail']}; {sum(rows.values())} cdc_ops row(s) in {tables} table(s) removed"
+        )
+        return dict(out, detail=detail, ops_rows=rows)
+    if inputs.dry_run or status not in ("done", "already"):
+        return out
+    run.step("cleanup", "running", effect=f"table:{owner.ops_database}.main.deleted_sources")
+    outcome, removed = ops_cleanup.remove(
+        con, owner.database, owner.source_id, owner.ops_database, out.get("run_id")
+    )
+    kind = outcome.split(":", 1)
+    if kind[0] == "done":
+        run.step("cleanup", "ok", rows=sum(removed.values()))
+    elif kind[0] == "skipped":
+        run.step("cleanup", "skipped", branch=kind[1])
+    else:
+        run.step("cleanup", "failed", error=kind[1], rows=sum(removed.values()))
+    out = dict(out, ops_cleanup=outcome, ops_rows_removed=removed)
+    if kind[0] == "partial":
+        steps = list(out.get("next_steps") or [])
+        out["next_steps"] = steps + ["run delete-source again to finish removing its cdc_ops rows"]
+    return out
+
+
 def main(owner, environ=None):
     """Exit codes: 0 done, already, would or waiting; 2 refused; 1 failed."""
     environ = os.environ if environ is None else environ
@@ -319,9 +355,10 @@ def main(owner, environ=None):
                 explain.failed(run, exc)
                 raise
         # Every result line has the envelope, whichever path built it.
-        out = envelope(out)
+        out = cleanup_ops(con, owner, inputs, envelope(out), run)
         finish(con, owner, inputs, out, run, started_by=started_by, tls=pg_ca.fields())
     finally:
+        # Skipped once the cleanup has written the tombstone: the audit row carries this run.
         flush_logs(con, owner, "delete-source", out, inputs)
         con.close()
     print(json.dumps(out, default=str))

@@ -27,6 +27,7 @@ the authoritative stores.
 | `alert_observations` | the notifier Flight | one per check per notifier run | what only the notifier can see (a deployed Flight gone or stuck, ingest runs that succeed without reporting, its own failing channels), read by the `alerts` view while fresh. See [alerting.md](alerting.md). |
 | `alert_state`, `alert_outbox`, `notifier_status`, `alerts_heartbeat` | the notifier Flight | per alert episode; per message per channel; one; one | the notifier's state: episodes with their resolution, each message's delivery, the lease and last digest, and when the alerts were last evaluated. See [alerting.md](alerting.md#the-notifier-flight). |
 | `run_logs` | every Flight, when its stub bakes logs on | one per captured log line, `logs_days` days | each run's structured log lines, tagged with the source, command, Flight, run, table, slot, epoch and mirror. See [Run logs](#run-logs). |
+| `deleted_sources` | the delete-source Flight | one per deleted source, never removed (`deploy_flights.py --reuse-deleted-source` clears one) | the tombstone: `source_id`, `deleted_at`, `run_id`. Every writer skips a source listed here. The Dive doesn't read it. See [the delete-source Flight](#the-delete-source-flight). |
 | `audit` | action Flights | one per action | `token_user` (the Flight owner's token), `started_by` (who started the run, when the run could read it), run id, action, inputs, dry run, result, PostgreSQL TLS for the actions that connect to it, and `request_id` (the caller's `CDC_REQUEST_ID`, NULL when not given) |
 
 JSON items carry a format version `v`; keys are only ever added.
@@ -327,14 +328,17 @@ run killed before it finishes (its time limit, out of memory) and a run that fai
 before connecting to MotherDuck have none. A source that isn't set up yet writes none.
 
 **Retention:** each Flight deletes its own source's rows older than `logs_days`, on runs
-that start 00:00-01:00 UTC, like `ingest_runs`. A deleted source's last rows stay.
+that start 00:00-01:00 UTC, like `ingest_runs`. Deleting a source removes its rows
+([the delete-source Flight](#the-delete-source-flight)).
 
 ## Cost
 
-One attach plus one or two statements per run: apply and backfill write 3
-MotherDuck statements once the tables exist (4 on a run that prunes history, which only runs starting
-00:00–01:00 UTC do), compaction and preflight 2. Ingest writes 4: the same 3 plus the source
-label's read, and a fifth (its write) only on a run where the published label changes.
+One attach plus a few statements per run: apply and backfill write 4
+MotherDuck statements once the tables exist (5 on a run that prunes history, which only runs starting
+00:00–01:00 UTC do), compaction and preflight 3. Ingest writes 5: the same 4 plus the source
+label's read, and a sixth (its write) only on a run where the published label changes. Each
+count includes one read of `deleted_sources` just before the write (a deleted source's
+runs write nothing; see [the delete-source Flight](#the-delete-source-flight)).
 The label read added 16 ms per run (median of 30, from an AWS host to MotherDuck), and
 the write 18 ms more. The write is skipped when less than 15 s of
 the run's budget remains, and interrupted after 5 s. A fresh database adds one
@@ -600,8 +604,32 @@ uv run python scripts/build_flight.py delete-source out/delete_source.py --packa
 - **`waiting`** means an ingest reader is still attached to the slot (it's refused from then
   on), or ingest held the lease past the wait. The source stays `deleting`, and running the
   Flight again finishes it, with no new preview.
+- **Its `cdc_ops` rows go too.** The dry run counts them per table (`ops_rows`; shown,
+  not part of the preview's promise: every ingest run moves them). Once the source is
+  `deleted`, the real run:
+  1. records the source in `deleted_sources`, the tombstone. From then on every writer skips
+     it (status writes, run logs, the notifier's alerts), checked just before each write, so
+     a run that started before the deletion can't bring its rows back;
+  2. removes its rows from every per-source table: the status and run tables, `sources`,
+     `flights`, the alerting tables (`alert_settings`, `alert_observations`, `alert_state`,
+     `alert_outbox`) and `run_logs` (last). Each table is one statement, so progress survives
+     a cut. It keeps `audit` (the action history, this deletion's record included), the
+     tombstone, and every `*` row (defaults and the notifier's own).
+
+  The result says `ops_cleanup` (`done`, `partial:<Type>`, or `skipped:<why>`) and
+  `ops_rows_removed` per table. A `partial` cleanup leaves the source deleted; running the
+  Flight again (`already`) continues it. The source disappears from the Dive; its deletion
+  stays in the audit. The deletion's own run writes no log lines (the tombstone is in by
+  then): its audit row has the result.
 - **The secret:** a role with `REPLICATION` that owns the publication and the heartbeat. Use
-  `max_runtime_sec` 600. Afterwards, remove the source's crons and grants.
+  `max_runtime_sec` 600. Afterwards, remove the source from your deploy files and remove its
+  Flights' crons and grants.
+- **Reusing the id** (not recommended: a deleted source id is final): `deploy_flights.py`
+  refuses a deleted source. Drop the source's store schema and recreate it (preflight
+  registers it again) first. Then `--reuse-deleted-source <id>` clears the tombstone with the
+  deploy's `cdc_ops.flights` write, after the plan shows `clear deleted-source record for
+  <id>` (in its digest too). The deploy refuses while the store still reads `deleted`, or
+  when it can't read the store.
 
 - **The change log is kept:** the drop list is unchanged, PostgreSQL
   objects only; the change log and every mirror are kept. The preview also covers the

@@ -241,12 +241,13 @@ def test_format2_reports_cost_the_same_statements(
     ops_apply.report_apply(ops_db, h.config, "r", [], format_version=2)
     con = Statements(ops_db)
     ops_ingest.report_ingest(con, ingest_config(h), dict(seen, run_id="2", as_of=101))
-    assert len([s for s in con.seen if "duckdb_" not in s]) == 2 + prune  # + history prune
+    # the deleted-source check and two writes, + history prune
+    assert len([s for s in con.seen if "duckdb_" not in s]) == 3 + prune
     con = Statements(ops_db)
     results = [TableResult("public.items", "caught_up", 5, events=1, units=1)]
     ops_apply.report_apply(con, h.config, "r2", results, format_version=2)
     # + the history prune and the stale not_started prune
-    assert len([s for s in con.seen if "duckdb_" not in s]) == 2 + 2 * prune
+    assert len([s for s in con.seen if "duckdb_" not in s]) == 3 + 2 * prune
 
 
 @pytest.mark.parametrize("stores", ["local"], indirect=True)
