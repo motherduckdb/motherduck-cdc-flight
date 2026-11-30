@@ -41,6 +41,9 @@ class FakeMD:
         self.notify_id = ""  # the deployed notifier's Flight id (cdc_ops.flights '*')
         self.recorded = []  # record_releases() calls: (source, [commands])
         self.releases = "written"  # what record_releases() returns, or an exception
+        self.deleted = False  # deleted_source(): in delete-source's tombstone, or an exception
+        self.lifecycle = "absent"  # store_lifecycle(), or an exception
+        self.reused = []  # register()'s reuse flags
 
     def user_info(self):
         self.calls.append("user_info")
@@ -139,8 +142,19 @@ class FakeMD:
             raise self.view
         return self.view
 
-    def register(self, source, rows, package, version, user, alerts=()):
+    def deleted_source(self, source):
+        if isinstance(self.deleted, Exception):
+            raise self.deleted
+        return self.deleted
+
+    def store_lifecycle(self, source):
+        if isinstance(self.lifecycle, Exception):
+            raise self.lifecycle
+        return self.lifecycle
+
+    def register(self, source, rows, package, version, user, alerts=(), reuse=False):
         self.registered.append((source, rows, package, version))
+        self.reused.append(reuse)
         self.alerts = alerts
         assert user == self.user  # md_user_info()'s username, as the audit records it
         if isinstance(self.registry, Exception):
@@ -1263,3 +1277,118 @@ def test_register_records_the_logs_setting(tmp_path):
         "SELECT source_id, logs_enabled, logs_days FROM cdc_ops.flights ORDER BY ALL"
     ).fetchall()
     assert got == [("lake", False, None), ("shop", True, 7)]
+
+
+# --- a deleted source id (delete-source's tombstone) ---------------------------------------------
+
+
+def test_a_deleted_source_is_refused_and_names_the_flag(tmp_path, capsys):
+    md, path = FakeMD(), source_file(tmp_path)
+    md.deleted = True
+    with pytest.raises(SystemExit, match="--reuse-deleted-source shop"):
+        run(md, path, capsys=capsys)
+    assert md.flights_ == {} and md.registered == []
+    md.deleted = RuntimeError("cdc_ops unreachable")
+    with pytest.raises(SystemExit, match="couldn't read cdc_ops.deleted_sources"):
+        run(md, path, capsys=capsys)
+
+
+def test_reusing_a_deleted_id_is_in_the_plan_and_its_digest(tmp_path, capsys):
+    md, path = FakeMD(), source_file(tmp_path)
+    code, plain = run(md, path, capsys=capsys)
+    assert code == 0 and "clear deleted-source record" not in plain
+    md.deleted = True
+    code, out = run(md, path, "--reuse-deleted-source", "shop", capsys=capsys)
+    assert code == 0 and "  clear deleted-source record for shop\n" in out
+    digest_of = lambda text: re.search(r"^plan digest: (\w+)$", text, re.M).group(1)  # noqa: E731
+    assert digest_of(out) != digest_of(plain)
+    assert json.loads(out.splitlines()[-1])["clear_deleted_source"] == "shop"
+    # A digest approved without the flag doesn't apply it (and vice versa).
+    with pytest.raises(SystemExit, match="plan differs"):
+        df.main(
+            [str(path), "--apply", "--expect", digest_of(plain), "--reuse-deleted-source", "shop"],
+            md=md,
+            version=VERSION,
+        )
+    code, _ = run(md, path, "--apply", "--reuse-deleted-source", "shop", capsys=capsys)
+    assert code == 0 and md.reused == [True]
+
+
+@pytest.mark.parametrize(
+    "lifecycle,refused",
+    [
+        ("deleted", "store still reads deleted"),
+        (RuntimeError("timeout"), "couldn't read the source's store"),
+    ],
+)
+def test_reuse_is_refused_while_the_store_reads_deleted_or_cant_be_read(
+    tmp_path, capsys, lifecycle, refused
+):
+    md, path = FakeMD(), source_file(tmp_path)
+    md.deleted, md.lifecycle = True, lifecycle
+    with pytest.raises(SystemExit, match=refused):
+        run(md, path, "--reuse-deleted-source", "shop", capsys=capsys)
+
+
+@pytest.mark.parametrize("lifecycle", ["absent", None])  # gone, or recreated (registered)
+def test_reuse_is_allowed_once_the_store_is_gone_or_recreated(tmp_path, capsys, lifecycle):
+    md, path = FakeMD(), source_file(tmp_path)
+    md.deleted, md.lifecycle = True, lifecycle
+    code, out = run(md, path, "--reuse-deleted-source", "shop", capsys=capsys)
+    assert code == 0 and "clear deleted-source record for shop" in out
+
+
+def test_the_flag_must_name_this_files_deleted_source(tmp_path, capsys):
+    md, path = FakeMD(), source_file(tmp_path)
+    md.deleted = True
+    with pytest.raises(SystemExit, match="other isn't this file's source"):
+        run(
+            md,
+            path,
+            "--reuse-deleted-source",
+            "shop",
+            "--reuse-deleted-source",
+            "other",
+            capsys=capsys,
+        )
+    md.deleted = False
+    with pytest.raises(SystemExit, match="isn't a deleted source"):
+        run(md, path, "--reuse-deleted-source", "shop", capsys=capsys)
+
+
+def test_register_clears_the_tombstone_and_writers_resume_only_then(tmp_path):
+    """MD.register(reuse=True) deletes the tombstone row in the registry's transaction;
+    until then every Ops writer skips the source."""
+    import duckdb
+
+    from cdc_flight.ops import Ops
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
+    assert Ops(con, "memory", "x").report({}, lambda: None) == "written"  # the bootstrap
+    con.execute("INSERT INTO cdc_ops.main.deleted_sources VALUES ('shop', current_timestamp, 'r')")
+    md = df.MD(con)
+    assert md.deleted_source("shop") and not md.deleted_source("lake")
+    assert Ops(con, "memory", "shop").report({}, lambda: None) == "skipped:deleted"
+    src = df.load_source(source_file(tmp_path))
+    rows = df.registry_rows(src, [dict(command="ingest", id="i", name="n-i", version=1)])
+    assert md.register("shop", rows, SHA, VERSION, "owner", reuse=True) == "written"
+    assert not md.deleted_source("shop")
+    assert Ops(con, "memory", "shop").report({}, lambda: None) == "written"
+
+
+def test_store_lifecycle_reads_absent_or_the_lifecycle(tmp_path):
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{tmp_path / 'store.duckdb'}' AS cdc_internal")
+    md = df.MD(con)
+    md._rows = lambda sql, params=(): (
+        [dict(x=1)] if "md_all_databases" in sql else df.MD._rows(md, sql, params)
+    )
+    assert md.store_lifecycle("shop") == "absent"  # no schema
+    con.execute("CREATE SCHEMA cdc_internal.shop")
+    con.execute("CREATE TABLE cdc_internal.shop.source (id INTEGER, lifecycle VARCHAR)")
+    assert md.store_lifecycle("shop") == "absent"  # no row
+    con.execute("INSERT INTO cdc_internal.shop.source VALUES (1, 'deleted')")
+    assert md.store_lifecycle("shop") == "deleted"

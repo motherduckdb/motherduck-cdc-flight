@@ -244,6 +244,17 @@ RUN_LOGS = {
 }
 
 
+# Deleted sources: the tombstone delete-source writes before it removes a source's rows,
+# never removed (only deploy_flights --reuse-deleted-source clears one). Every cdc_ops
+# writer skips a source listed here (Ops.report; the notifier's NOT_DELETED), so a run
+# that started before the deletion can't bring its rows back. The Dive never reads it.
+DELETED_SOURCES = {
+    "deleted_sources": "source_id VARCHAR PRIMARY KEY,deleted_at TIMESTAMPTZ,run_id VARCHAR"
+}
+# A writer's guard: one bound parameter (the source id); `{o}` is the database prefix.
+NOT_DELETED = "NOT EXISTS (SELECT 1 FROM {o}deleted_sources d WHERE d.source_id = ?)"
+
+
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
@@ -256,4 +267,36 @@ TABLES_V2 = {
     **COMPACTION_V2,
     **AUDIT,
     **RUN_LOGS,
+    **DELETED_SOURCES,
+}
+
+
+# What delete-source removes for a deleted source (ops_cleanup.py), in this order: one
+# idempotent DELETE per table, `WHERE <condition>` with the source id bound once. The small
+# tables first, then flights (the notifier observes the sources listed there), run_logs
+# last (the largest, on its own budget). Includes the notifier's tables (notifier.py
+# NOTIFIER_TABLES, created by the notifier: a missing table is skipped). A source id is never
+# '*', so the defaults and the notifier's own rows ('*') are never matched.
+PER_SOURCE = {
+    "ingest_status": "source_id = ?",
+    "ingest_runs": "source_id = ?",
+    "preflight_status": "source_id = ?",
+    "apply_status": "source_id = ?",
+    "apply_runs": "source_id = ?",
+    "backfill_status": "source_id = ?",
+    "backfill_runs": "source_id = ?",
+    "compaction_status": "source_id = ?",
+    "sources": "source_id = ?",
+    "alert_settings": "source_id = ?",
+    "alert_observations": "source_id = ?",
+    "alert_state": "source_id = ?",
+    # No source_id: every alert key's second '|' field is its source (digest keys never match).
+    "alert_outbox": "split_part(alert_key, '|', 2) = ?",
+    "flights": "source_id = ?",
+    "run_logs": "source_id = ?",
+}
+# Tables with per-source rows that delete-source keeps, and why.
+KEPT = {
+    "audit": "the action history, including the deletion's own record",
+    "deleted_sources": "the tombstone",
 }

@@ -360,6 +360,11 @@ uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml --apply 
   name); a same-named Flight someone else owns; a Flight with grantees; a same-named
   Flight that isn't this source's package stub of that command (`--adopt` takes it over,
   but never another source's Flight or a stub of another command).
+- **A deleted source** (delete-source's tombstone in `cdc_ops.deleted_sources`) is refused.
+  `--reuse-deleted-source <id>` clears it, once the source's store has been recreated
+  ([operations.md](operations.md#the-delete-source-flight)): the plan shows `clear
+  deleted-source record for <id>`, in its digest too, and `--apply` clears it with the
+  `cdc_ops.flights` write.
 - **Never:** a grant, a run, a deleted Flight, or a change to another source's Flights or
   `cdc_ops.flights` rows.
   Updates send only the changed fields; the chart goes with every source change.

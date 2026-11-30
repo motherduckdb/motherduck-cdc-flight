@@ -109,6 +109,6 @@ def test_a_primary_sources_ops_statements_are_unchanged(stores, tmp_path, ops_db
     con = Statements(ops_db)
     ops_ingest.report_ingest(con, ingest_config(h), observed(run_id="2", as_of=101, **POSITION))
     written = [s for s in con.seen if "duckdb_" not in s]
-    assert len(written) == 2 + ops_ingest.prune_window()
+    assert len(written) == 3 + ops_ingest.prune_window()  # with the deleted-source check
     assert not any("standby" in s for s in written)
     assert row(ops_db, "ingest_status")[0]["standby"] is None

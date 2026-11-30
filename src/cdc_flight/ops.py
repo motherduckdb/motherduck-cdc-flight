@@ -140,10 +140,28 @@ class Ops:
                 except duckdb.TransactionException:
                     pass  # a concurrent first write created it; heals next run
 
-    def report(self, tables, write, remaining=None):
+    def deleted(self):
+        """Whether the source is in the tombstone (ops_schema.DELETED_SOURCES), read just
+        before a write. Fails open: no table yet, or a failed read, writes as usual."""
+        if "deleted_sources" not in self.columns:
+            return False
+        try:
+            return (
+                self.execute(
+                    "SELECT count(*) FROM {o}deleted_sources WHERE source_id=?", [self.source_id]
+                ).fetchone()[0]
+                > 0
+            )
+        except Exception:
+            return False
+
+    def report(self, tables, write, remaining=None, *, skip_deleted=True):
         """`write()` after attaching and creating `tables`; never raises. Skipped
         with under MARGIN seconds of budget left; interrupted after WATCHDOG.
-        Writers build their values inside `write`, so nothing escapes this guard."""
+        Writers build their values inside `write`, so nothing escapes this guard.
+        `skip_deleted`: skipped (`skipped:deleted`) when the source is in the tombstone,
+        checked at write time, so a run that started before delete-source can't bring
+        its rows back; only the audit copy and the cleanup itself pass False."""
         if remaining is not None and remaining < MARGIN:
             self.outcome = "skipped:time"
             return self.outcome
@@ -156,6 +174,9 @@ class Ops:
                 self.outcome = "skipped:local" if attached == "local" else "skipped:no_database"
                 return self.outcome
             self._schema(tables, bootstrap=True)
+            if skip_deleted and self.deleted():
+                self.outcome = "skipped:deleted"
+                return self.outcome
             write()
             self.outcome = "written"
         except Exception as exc:  # best effort: the run's result stands
@@ -231,4 +252,5 @@ def write_audit(
             + [request_id],
         )
 
-    return ops.report(AUDIT, write) == "written"
+    # The deletion's own audit row (and any action's on a deleted source) is still written.
+    return ops.report(AUDIT, write, skip_deleted=False) == "written"
