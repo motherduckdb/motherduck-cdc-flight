@@ -1,7 +1,6 @@
 # Alerting
 
-> Being built for 0.2.0. This page grows with it. The immediate kicks from the other
-> Flights come next; until then the notifier runs on its schedule only.
+> New in 0.2.0.
 
 Alerting is two parts:
 - **An `alerts` view in `cdc_ops`:** one row per active alert, with its severity, source,
@@ -217,6 +216,40 @@ Slack, PagerDuty, your webhook or your email provider. Use `ids` to keep them in
 - A run killed mid-send leaves the message `sending`; it's due again after its backoff.
   A run killed while recording an alert records neither the alert nor its messages, so the
   next run does both.
+
+### Immediate kicks
+
+The notifier runs every 5 minutes. On top of that, the Flights that make a change worth an
+immediate alert start it at once, after their status report:
+
+| Flight | starts the notifier when the run |
+|---|---|
+| ingest | found the slot lost, missing or invalidated, and the stored status didn't say so yet |
+| apply | moved a table into Needs action or needs-resync, or failed for the 3rd time in a row (once per streak) |
+| backfill | failed (a failed backfill run never re-triggers itself) |
+| epoch ("Recover slot", "Skip to LSN") | registered a new epoch |
+
+- **Only on a transition the run made:** a run that finds an existing hold or a lost slot
+  doesn't start it again.
+- **Best effort:** a failed start never fails or changes the run, and it's skipped with less
+  than 15 s of the run's budget left. A start that never happens costs latency only: the
+  notifier's schedule finds the alert within 5 minutes.
+- **Runs at once when busy:** a notifier already running records the start and evaluates
+  once more before it finishes. Deduplication makes a double start harmless.
+- **How they find it:** the source deploy reads the notifier's id from `cdc_ops.flights`
+  (source `*`) into `CDC_NOTIFY_FLIGHT_ID` (ingest, apply, backfill) and the epoch Flight's
+  `OWNER`. Deploy the notifier first, then the sources; a source deployed before the notifier
+  has no kicks until its next deploy. **Recreating the notifier** (a new Flight id) means
+  deploying each source again; until then its kicks go to the old id and fail harmlessly.
+- Registry holds, retention expiry and the threshold alerts (lag, WAL) have no kick: the
+  schedule finds them.
+
+| Alert class | Time to a message |
+|---|---|
+| a lost slot, a new epoch | the ingest or epoch run that sees it, plus about a minute |
+| a table newly held, apply or backfill failing | the apply or backfill run, plus about a minute |
+| thresholds (lag, WAL, the read replica) | the data's age, plus up to 5 minutes |
+| absent ingest | 5 × its schedule's interval, plus up to 5 minutes |
 
 ### When the notifier itself stops
 

@@ -63,6 +63,11 @@
           "target": "apply",
           "source": "config",
           "key": "CDC_APPLY_FLIGHT_ID"
+        },
+        {
+          "target": "notify",
+          "source": "config",
+          "key": "CDC_NOTIFY_FLIGHT_ID"
         }
       ],
       "network": [
@@ -95,7 +100,13 @@
           "SCHEMA"
         ]
       },
-      "triggers": [],
+      "triggers": [
+        {
+          "target": "notify",
+          "source": "config",
+          "key": "CDC_NOTIFY_FLIGHT_ID"
+        }
+      ],
       "network": [
         "motherduck",
         "github_install"
@@ -134,6 +145,11 @@
           "target": "backfill",
           "source": "runtime",
           "key": "MOTHERDUCK_FLIGHT_ID"
+        },
+        {
+          "target": "notify",
+          "source": "config",
+          "key": "CDC_NOTIFY_FLIGHT_ID"
         }
       ],
       "network": [
@@ -301,7 +317,13 @@
         },
         "create": []
       },
-      "triggers": [],
+      "triggers": [
+        {
+          "target": "notify",
+          "source": "owner",
+          "key": "notify_flight"
+        }
+      ],
       "network": [
         "postgres",
         "motherduck",
@@ -1149,16 +1171,16 @@
       "token": "MD_RUN_FLIGHT",
       "effect": "executes",
       "commands": [
+        "apply",
         "backfill",
+        "epoch",
         "ingest",
         "table-action",
         "table-membership"
       ],
       "not_executed": {
-        "apply": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain",
         "compact": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain",
         "delete-source": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain",
-        "epoch": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain",
         "preflight": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain",
         "quarantine": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain"
       }
