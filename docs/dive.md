@@ -360,8 +360,9 @@ queries and their data.
   - **The action rows** come from [`flights/actions.json`](../flights/actions.json), the spec
     the Flights are tested against: each action's Flight, required and optional inputs, its
     confirmation (none, on both runs, on the real run only, or only when forced) with the
-    literal's template, and the Flight it starts. An action the Dive has no button for
-    (`start-snapshot`, `accept-types`) says "(no Dive button; ask the agent)", and `add` notes
+    literal's template, and the Flight it starts. The actions the Dive has no button for, the
+    "Start first copy" action (`start-snapshot`) and the "Confirm type change" action
+    (`accept-types`), say "(no Dive button; ask the agent)", and `add` notes
     that its mode keys need a membership Flight built with insert-only support. Each placeholder those templates use
     (`{next_epoch}`, `{unit_start_lsn}`, `{digest}`, …) gets a row saying where its value comes
     from.
