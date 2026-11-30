@@ -346,19 +346,21 @@ def test_statements_per_report(stores, tmp_path, ops_db):
     con = Statements(ops_db)
     ops_ingest.report_ingest(con, ingest_config(h), observed(run_id="2", as_of=101))
     remote = [s for s in con.seen if "duckdb_" not in s]
-    assert len(remote) == 2 + ops_ingest.prune_window()  # upsert, history (+ prune)
+    # the deleted-source check, upsert, history (+ prune)
+    assert len(remote) == 3 + ops_ingest.prune_window()
     con = Statements(ops_db)
     results = [TableResult("public.items", "caught_up", 5, events=1)]  # the real type
     ops_apply.report_apply(con, h.config, "r2", results)
     remote = [s for s in con.seen if "duckdb_" not in s]
-    assert len(remote) == 2 + 2 * ops_apply.prune_window()  # + history and stale not_started
+    # the deleted-source check, 2 writes, + history and stale not_started
+    assert len(remote) == 3 + 2 * ops_apply.prune_window()
 
 
 @pytest.mark.md_gate
 def test_two_sources_and_two_connections_write_cdc_ops_concurrently(stores):
     """The behaviour the Dive depends on, on the real server: two sources' ingest
-    reports, on two connections at once, both land, and each is two statements once
-    the tables exist (the ATTACH adds one in a Flight). The fixture's mirror database
+    reports, on two connections at once, both land, and each is three statements once
+    the tables exist (the deleted-source check, the upsert, the history row) (the ATTACH adds one in a Flight). The fixture's mirror database
     stands in for cdc_ops, so the fixture drops it."""
     import threading
 
@@ -401,7 +403,7 @@ def test_two_sources_and_two_connections_write_cdc_ops_concurrently(stores):
     con = Statements(s.con)
     ops_ingest.report_ingest(con, configs[0], observed(run_id="n", as_of=11), database=database)
     remote = [x for x in con.seen if "duckdb_" not in x]
-    assert len(remote) == 2 + ops_ingest.prune_window()
+    assert len(remote) == 3 + ops_ingest.prune_window()  # with the deleted-source check
 
 
 @pytest.mark.parametrize("stores", ["local"], indirect=True)

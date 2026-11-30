@@ -670,7 +670,9 @@ class MD:
         row = self._rows("SELECT org_name, username FROM md_user_info()")[0]
         return row["org_name"], row["username"]
 
-    def register(self, source, rows, package, version, user, alerts=(), database="cdc_ops"):
+    def register(
+        self, source, rows, package, version, user, alerts=(), database="cdc_ops", reuse=False
+    ):
         """Replace `source`'s rows in `database`.main.flights with the read-back Flights
         (each row's `schedule` and `interval_s` too: registry_rows), and its
         alert_settings rows with `alerts` (Source.alerts), in one transaction, then
@@ -711,6 +713,8 @@ class MD:
                      row["command"], row.get("schedule"), row.get("max_runtime_sec"),
                      row.get("logs_enabled"), row.get("logs_days")],
                 )  # fmt: skip
+            if reuse:  # --reuse-deleted-source: approved in the plan, cleared with the registry
+                writer.execute("DELETE FROM {o}deleted_sources WHERE source_id = ?", [source])
             writer.execute("DELETE FROM {o}alert_settings WHERE source_id = ?", [source])
             for rule, threshold, enabled, muted_until in alerts:
                 writer.execute(
@@ -731,6 +735,51 @@ class MD:
         except Exception:  # best effort: a share sees the rows at its next refresh
             pass
         return "written"
+
+    def deleted_source(self, source, database="cdc_ops"):
+        """Whether `source` is in `database`.main.deleted_sources (delete-source's tombstone).
+        False when the database or the table doesn't exist; a failed read raises."""
+        from cdc_flight.attach import attach_motherduck
+        from cdc_flight.config import quoted
+
+        store = self._rows("SELECT current_database() AS name")[0]["name"]
+        if not attach_motherduck(self.con, store, database):
+            return False
+        have = self._rows(
+            "SELECT 1 AS x FROM duckdb_tables() WHERE database_name=? AND schema_name='main' "
+            "AND table_name='deleted_sources'",
+            [database],
+        )
+        if not have:
+            return False
+        return bool(
+            self._rows(
+                f"SELECT 1 AS x FROM {quoted(database)}.main.deleted_sources WHERE source_id=?",
+                [source],
+            )
+        )
+
+    def store_lifecycle(self, source, database="cdc_internal"):
+        """The source store's lifecycle (`deleting`, `deleted` or None), or "absent" when the
+        database, the source's schema or its `source` table isn't in the catalog. Fails
+        closed: any read error raises (the caller refuses)."""
+        from cdc_flight.config import quoted
+
+        listed = self._rows("SELECT 1 AS x FROM md_all_databases() WHERE alias=?", [database])
+        if not listed:
+            return "absent"
+        self.con.execute(f"ATTACH IF NOT EXISTS 'md:{database}' AS {quoted(database)}")
+        have = self._rows(
+            "SELECT 1 AS x FROM duckdb_tables() WHERE database_name=? AND schema_name=? "
+            "AND table_name='source'",
+            [database, source],
+        )
+        if not have:
+            return "absent"
+        rows = self._rows(
+            f"SELECT lifecycle FROM {quoted(database)}.{quoted(source)}.source WHERE id=1"
+        )
+        return rows[0]["lifecycle"] if rows else "absent"
 
     def install_alerts_view(self, database="cdc_ops"):
         """Create or upgrade `database`.main.alerts (alert_view.install), then snapshot it
@@ -1030,7 +1079,7 @@ def alert_lines(alerts):
     return out
 
 
-def digest(org, steps, alerts=()):
+def digest(org, steps, alerts=(), reuse=None):
     """The approval handle: --apply --expect must match the printed plan's digest. The org
     is in it too: a plan of creates only has no Flight ids to tie it to one. The [alerts]
     rows are in it when the file has any, so a mute or a disabled rule is approved like a
@@ -1038,6 +1087,8 @@ def digest(org, steps, alerts=()):
     key = [org, *(s.key() for s in steps)]
     if alerts:  # exact values (repr), not the plan's rounded text
         key.append(["alerts", [[r, repr(t), e, m and m.isoformat()] for r, t, e, m in alerts]])
+    if reuse:  # --reuse-deleted-source: only then, so every other plan keeps its digest
+        key.append(["reuse_deleted_source", reuse])
     text = json.dumps(key)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
@@ -1155,15 +1206,52 @@ def preconditions(md, src):
     return user
 
 
+def deleted_check(md, src, reuse_ids):
+    """The source id this deploy clears from the tombstone (--reuse-deleted-source), or
+    None. A deleted source is refused unless the flag names it and its store no longer
+    reads `deleted` (else a scheduled Flight's status write would bring its rows back);
+    that store check fails closed."""
+    for other in sorted(set(reuse_ids) - {src.source}):
+        raise SystemExit(f"refused: --reuse-deleted-source {other} isn't this file's source")
+    try:
+        deleted = md.deleted_source(src.source)
+    except Exception as exc:
+        raise SystemExit(
+            f"refused: couldn't read cdc_ops.deleted_sources ({type(exc).__name__}); retry"
+        ) from None
+    if not deleted:
+        if reuse_ids:
+            raise SystemExit(f"refused: source {src.source} isn't a deleted source; drop the flag")
+        return None
+    if src.source not in reuse_ids:
+        raise SystemExit(
+            f"refused: source {src.source} was deleted (delete-source); a deleted source id is "
+            "final. To reuse the id once its store has been dropped and recreated, pass "
+            f"--reuse-deleted-source {src.source}"
+        )
+    try:
+        lifecycle = md.store_lifecycle(src.source)
+    except Exception as exc:
+        raise SystemExit(
+            f"refused: couldn't read the source's store ({type(exc).__name__}); retry"
+        ) from None
+    if lifecycle == "deleted":
+        raise SystemExit(
+            f"refused: source {src.source}'s store still reads deleted: drop and recreate it "
+            "(then preflight) before reusing the id"
+        )
+    return src.source
+
+
 # --- apply and read back -----------------------------------------------------------------
 
 
-def apply(md, src, version, expect, *, adopt=False, disable_ingest=False):
+def apply(md, src, version, expect, *, adopt=False, disable_ingest=False, reuse=None):
     """Create/update in ORDER, recomputing each Flight with the ids created so far. The plan
     (actions, fields, Flight ids and the desired content) must hash to `expect`, the digest
     the approved plan printed, or nothing is changed."""
     again = plan(md, src, version, adopt=adopt, disable_ingest=disable_ingest)
-    if digest(src.org, again, src.alerts) != expect:
+    if digest(src.org, again, src.alerts, reuse) != expect:
         raise SystemExit("refused: the plan differs from the approved one (digest); plan again")
     done = []
     for step in again:
@@ -1260,6 +1348,13 @@ def main(argv=None, md=None, version=None):
         "--disable-ingest", action="store_true", help="clear a live ingest schedule"
     )
     parser.add_argument("--expect", help="with --apply: the approved plan's digest")
+    parser.add_argument(
+        "--reuse-deleted-source",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="clear delete-source's record of this source id (its store recreated first)",
+    )
     args = parser.parse_args(argv)
     if args.apply and not args.expect:
         raise SystemExit("--apply needs --expect <digest>: the digest the approved plan printed")
@@ -1276,6 +1371,7 @@ def main(argv=None, md=None, version=None):
         raise SystemExit(str(exc)) from None
     md = md or MD(connect())
     user = preconditions(md, src)
+    reuse = deleted_check(md, src, args.reuse_deleted_source)
     steps = plan(md, src, version, adopt=args.adopt, disable_ingest=args.disable_ingest)
     print(f"source {src.source} in {src.org} at {src.package[:12]} (version {version}):")
     for step in steps:
@@ -1283,16 +1379,26 @@ def main(argv=None, md=None, version=None):
     refused = [s for s in steps if s.action == "REFUSE"]
     for line in alert_lines(src.alerts):
         print("  " + line)
-    print(f"plan digest: {digest(src.org, steps, src.alerts)}")
-    summary = dict(source=src.source, org=src.org, package=src.package, digest=digest(src.org, steps, src.alerts),
+    if reuse:
+        print(f"  clear deleted-source record for {reuse}")
+    print(f"plan digest: {digest(src.org, steps, src.alerts, reuse)}")
+    summary = dict(source=src.source, org=src.org, package=src.package, digest=digest(src.org, steps, src.alerts, reuse),
                    plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields) for s in steps],
                    alerts=alert_lines(src.alerts))  # fmt: skip
+    if reuse:
+        summary["clear_deleted_source"] = reuse
     if refused or not args.apply:
         summary["result"] = "refused" if refused else "plan"
         print(json.dumps(summary))
         return 1 if refused else 0
     summary["applied"] = apply(
-        md, src, version, args.expect, adopt=args.adopt, disable_ingest=args.disable_ingest
+        md,
+        src,
+        version,
+        args.expect,
+        adopt=args.adopt,
+        disable_ingest=args.disable_ingest,
+        reuse=reuse,
     )
     ok, rows = read_back(md, src, version)
     summary.update(read_back=rows, result="ok" if ok else "read_back_failed")
@@ -1301,7 +1407,13 @@ def main(argv=None, md=None, version=None):
     if ok:
         try:
             summary["registry"] = md.register(
-                src.source, registry_rows(src, rows), src.package, version, user, src.alerts
+                src.source,
+                registry_rows(src, rows),
+                src.package,
+                version,
+                user,
+                src.alerts,
+                reuse=bool(reuse),
             )
         except Exception as exc:
             summary.update(registry=f"failed:{type(exc).__name__}", result="registry_failed")
