@@ -459,6 +459,9 @@ class Apply:
     def __init__(self, con, config, *, retention=None):
         self.con, self.config = con, config
         self._state_columns = None
+        # Tables this run moved into a held state (needs_action, needs_resync): a transition
+        # the run made itself, so it starts the notifier at once (chain.kick_notifier).
+        self.new_holds = []
         self.mirror = quoted(config.mirror_database)
         self.prefixes = {
             "{m}": f"{self.mirror}._cdc.",
@@ -1021,6 +1024,8 @@ class Apply:
         ).fetchone()[0]
         if count != 1:
             raise FenceLost("apply checkpoint changed underneath this run")
+        if state in ("needs_action", "needs_resync") and expected.get("state") != state:
+            self.new_holds.append(relation_id)
 
     def _set_retired(self, relation_id, token, current, columns, boundary):
         """The batch's retired columns, in the checkpoint's transaction (after it: the

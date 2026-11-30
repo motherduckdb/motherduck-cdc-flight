@@ -742,3 +742,21 @@ def test_compact_on_a_store_not_set_up_is_idle(tmp_path, monkeypatch, capsys):
         store.execute("CREATE SCHEMA fresh; CREATE TABLE fresh.source (id INTEGER)")
     with pytest.raises(SourceMismatch, match="recreate and re-backfill"):
         cli.compact_main()
+
+
+@pytest.mark.parametrize("stores", ["local"], indirect=True)
+def test_a_new_hold_is_recorded_once_for_the_notifier_kick(stores):
+    """Apply.new_holds lists the tables this run moved into a held state (the immediate
+    kick, docs/alerting.md): the run that holds the table, not a later run that sees it."""
+    env = Env(stores, fold="python")
+    env.feed(
+        [pgstream.relation(OID, "public", "items", "f", ((1, "id", 25, -1), (0, "v", 23, -1)))]
+    )
+    env.apply.start_from_log(TABLE)
+    env.commit(ins("1", "1"))
+    env.commit(ins("2", "not-a-number"))
+    assert env.apply.apply_table(TABLE, "run").status == "needs_action"
+    assert len(env.apply.new_holds) == 1
+    env.apply.new_holds.clear()
+    assert env.apply.apply_table(TABLE, "run").status == "needs_action"
+    assert env.apply.new_holds == []

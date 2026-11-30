@@ -39,14 +39,17 @@ _SOURCE = (
     "CDC_HEARTBEAT_INTERVAL_SECONDS",
 )
 _MIRROR = ("CDC_MIRROR_DATABASE",)
+# The notifier Flight's id (docs/alerting.md): ingest, apply and backfill start it at once
+# on a state transition they made. Set by the deploy from cdc_ops.flights; "" = no kick.
+NOTIFY_KEY = "CDC_NOTIFY_FLIGHT_ID"
 
 # Declared Flight config per command; build_flight.py writes these as the template.
 FLIGHT_CONFIG = {
     "preflight": _SHARED + _SOURCE + ("CDC_SLOT", "CDC_PUBLICATION", "CDC_CREATE_OBJECTS"),
     "ingest": _SHARED
     + _SOURCE
-    + ("CDC_SLOT", "CDC_PUBLICATION", "CDC_APPLY_FLIGHT_ID", "CDC_CHAIN_APPLY"),
-    "apply": _SHARED + _MIRROR,
+    + ("CDC_SLOT", "CDC_PUBLICATION", "CDC_APPLY_FLIGHT_ID", "CDC_CHAIN_APPLY", NOTIFY_KEY),
+    "apply": _SHARED + _MIRROR + (NOTIFY_KEY,),
     # Compaction reads no table list and no PostgreSQL.
     # Owner-only settings: never passed through from a runner (Phase 3 plan M3).
     "compact": (
@@ -76,6 +79,7 @@ FLIGHT_CONFIG = {
         "CDC_BACKFILL_STALLED_RUNS",
         "CDC_BACKFILL_WAITING_RUNS",
         "CDC_BACKFILL_LAST_PROGRESS",
+        NOTIFY_KEY,
     ),
     # An action Flight (action_flight.py) declares only its action's inputs: owner
     # settings are baked into its stub, so no runner can override them.
@@ -310,6 +314,28 @@ def after_ingest(result, before, chain, trigger):
         emit(event="trigger_failed", target="apply", error=type(exc).__name__)
         return "trigger_failed"
     emit(event="triggered", target="apply", run=run)
+    return "triggered"
+
+
+def notify_flight(environ=None):
+    """The notifier Flight's id from config, validated; "" when unset."""
+    return flight_id(os.environ if environ is None else environ, "CDC_NOTIFY_FLIGHT_ID")
+
+
+def kick_notifier(target, trigger, reason):
+    """Start the notifier Flight now: this run made a transition worth an immediate alert
+    (docs/alerting.md, kicks). Only on a transition the run made itself, never for a state
+    it merely saw. Best effort: a failed kick never fails or changes the run, and costs
+    only latency (the notifier's schedule finds the alert within 5 minutes). Returns the
+    outcome for logging and tests."""
+    if not target:
+        return "disabled"
+    try:
+        run = trigger(target, {})
+    except Exception as exc:
+        emit(event="trigger_failed", target="notify", reason=reason, error=type(exc).__name__)
+        return "trigger_failed"
+    emit(event="triggered", target="notify", reason=reason, run=run)
     return "triggered"
 
 

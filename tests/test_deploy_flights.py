@@ -38,6 +38,7 @@ class FakeMD:
         self.registered = []  # register() calls: (source, rows, package, version)
         self.registry = "written"  # what register() returns, or an exception it raises
         self.view = "created"  # what install_alerts_view() returns, or an exception
+        self.notify_id = ""  # the deployed notifier's Flight id (cdc_ops.flights '*')
         self.recorded = []  # record_releases() calls: (source, [commands])
         self.releases = "written"  # what record_releases() returns, or an exception
         self.deleted = False  # deleted_source(): in delete-source's tombstone, or an exception
@@ -131,6 +132,9 @@ class FakeMD:
         if isinstance(self.releases, Exception):
             raise self.releases
         return self.releases
+
+    def notify_flight_id(self):
+        return self.notify_id
 
     def install_alerts_view(self):
         self.calls.append("install_alerts_view")
@@ -1165,6 +1169,41 @@ def test_register_keeps_schedule_since_while_the_schedule_is_unchanged(tmp_path)
     assert since() == first  # unchanged: kept
     md.register("shop", [row("*/3 * * * *")], SHA, VERSION, "owner")
     assert since() > first  # none -> cron: now
+
+
+def test_the_notifier_id_reaches_the_kicking_flights(tmp_path, capsys):
+    """Ingest, apply and backfill get CDC_NOTIFY_FLIGHT_ID in config, epoch gets it in its
+    OWNER; with no notifier deployed, none does. It's desired content, so in the digest."""
+    md, path = FakeMD(), source_file(tmp_path)
+    _, out = run(md, path, capsys=capsys)
+    plain = re.search(r"^plan digest: (\w+)$", out, re.M).group(1)
+    notify = str(uuid.uuid4())
+    md.notify_id = notify
+    _, out = run(md, path, capsys=capsys)
+    assert re.search(r"^plan digest: (\w+)$", out, re.M).group(1) != plain
+    code, out = run(md, path, "--apply", capsys=capsys)
+    assert code == 0
+    for command in ("ingest", "apply", "backfill"):
+        assert md.current(f"cdc-shop-{command}")["config"]["CDC_NOTIFY_FLIGHT_ID"] == notify
+    assert notify in md.current("cdc-shop-epoch")["source_code"]
+    assert "CDC_NOTIFY_FLIGHT_ID" not in md.current("cdc-shop-compact")["config"]
+
+
+def test_notify_flight_id_reads_cdc_ops(tmp_path):
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
+    md = df.MD(con)
+    assert md.notify_flight_id() == ""  # no flights table yet
+    con.execute(
+        "CREATE TABLE cdc_ops.main.flights (source_id VARCHAR, command VARCHAR, flight_id VARCHAR)"
+    )
+    assert md.notify_flight_id() == ""
+    con.execute(
+        "INSERT INTO cdc_ops.main.flights VALUES ('shop', 'apply', 'a'), ('*', 'notify', 'n')"
+    )
+    assert md.notify_flight_id() == "n"
 
 
 # --- [logs]: the run logs' setting, baked into every stub -----------------------------------
