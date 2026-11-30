@@ -73,7 +73,8 @@ run has none at all. The screen says so under its heading.
   opened from "Logs" on the Source page's line under the name; "Last run’s log lines" on the
   Pipeline card's Ingest and Apply boxes (the newest run of each); "Log lines for this table,
   last 24 h" in the table drawer; and "This run’s lines" on each action in the drawer's History.
-  A run opened from elsewhere is looked for in the widest window the source keeps.
+  A run opened from elsewhere is found whatever its age, within the source's retention: the
+  window doesn't apply to a run.
 - **Filters:** Window (1 h, 24 h by default, or 7 d, capped at the source's retention),
   Command (All, ingest, apply, backfill, compact, actions, preflight), Show (Events, Warnings,
   Results, Notes; Timings off by default), "Failed runs only", and a removable chip for the

@@ -930,6 +930,15 @@ def logged(tmp_path, monkeypatch):
                 lambda: flightlog.emit("pause", "ok", table="public.items"),
                 run_logs.action_result({"status": "done", "action": "pause"}),
             )
+            _log_run(
+                con, monkeypatch, "apply", "run-ancient", "fl-apply",
+                lambda: flightlog.emit("apply_unit", "ok", key="public.items"),
+                run_logs.result_of({"status": "failed"}, error="OperationalError"),
+            )  # fmt: skip
+            con.execute(
+                "UPDATE cdc_ops.main.run_logs SET written_at = written_at - INTERVAL 10 DAY, "
+                "ts = ts - INTERVAL 10 DAY WHERE run_id = 'run-ancient'"
+            )
             monkeypatch.setattr(run_logs, "MAX_ROWS", 2)
 
             def many():
@@ -1017,6 +1026,12 @@ def test_the_logs_screens_filters(logged):
     )
     assert "run-old" not in runs("hour")  # outside the last hour
     assert logs(logged, "older") == []  # one page holds them all
+    # a run opened by its id is found whatever its age: older than any window, within retention
+    assert "run-ancient" not in runs("default") + runs("failed")
+    ancient = logs(logged, "ancient")
+    assert {r["run_id"] for r in ancient} == {"run-ancient"} and ancient[0][
+        "run_status"
+    ] == "failed"
 
 
 def test_the_logs_setting_reads_flights_with_or_without_its_columns(tmp_path):

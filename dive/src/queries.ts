@@ -977,7 +977,8 @@ export const lastRuns = (f: Filters) => `
     FROM ${T('apply_runs')} WHERE table_name IS NULL AND status <> 'busy' AND run_id IS NOT NULL${bySource(f)} GROUP BY source_id)
   GROUP BY source_id ORDER BY source_id`;
 
-/** The Logs screen (src/logs.ts): a source's run_logs lines in a window, grouped by run,
+/** The Logs screen (src/logs.ts): a source's run_logs lines in a window (or, for one run,
+ * whatever its age: retention bounds it, and a run's id is exact), grouped by run,
  * newest run first and each run's lines in seq order. A run's header (its command, Flight,
  * status from its result line, line count, and the meta line's dropped and redacted counts)
  * comes from all its lines in the window, whatever the kinds shown. */
@@ -994,7 +995,7 @@ export const runLogs = (x: LogQuery) => {
   return `
   WITH win AS (
     SELECT * FROM ${T('run_logs')}
-    WHERE written_at > current_timestamp - to_hours(${Math.max(1, Math.round(x.hours))})${x.source ? ` AND source_id = ${q(x.source)}` : ''}${lines}
+    WHERE ${x.runId ? 'true' : `written_at > current_timestamp - to_hours(${Math.max(1, Math.round(x.hours))})`}${x.source ? ` AND source_id = ${q(x.source)}` : ''}${lines}
   ), runs AS (
     SELECT source_id, run_id, any_value(command) AS command, max(flight_id) AS flight_id, max(flight_run_id) AS flight_run_id,
            ${epochS('min(ts)')} AS run_at_s, count(*) FILTER (WHERE kind <> 'meta') AS run_lines,

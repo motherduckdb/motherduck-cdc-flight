@@ -13,6 +13,8 @@ const LOG_FILTERS: Record<string, Partial<LogFilter>> = {
   failed: { failedOnly: true },
   table: { table: 'public.orders' },
   run: { run: { id: 'run-apply', status: null } },
+  // a run older than any window (retention can be 30 days): found by its id
+  ancient: { run: { id: 'run-ancient', status: 'failed' } },
   apply: { command: 'apply' },
   actions: { command: 'actions' },
   hour: { window: '1h' },

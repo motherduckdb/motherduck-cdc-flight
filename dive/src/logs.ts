@@ -35,8 +35,6 @@ export function windowsFor(days: number | null): typeof WINDOWS {
   const keep = days ?? 7;
   return WINDOWS.filter((w) => w.hours <= keep * 24 || w.key === '1h');
 }
-/** The widest window a source offers: a run opened from elsewhere is looked for in it. */
-export const widest = (days: number | null): LogWindow => windowsFor(days).at(-1)!.key;
 
 /** The commands each Command choice covers (run_logs.command). "All" covers every one. */
 export const COMMANDS: { key: LogCommand; label: string; commands: string[] | null }[] = [

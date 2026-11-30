@@ -2,7 +2,7 @@
 // retention, setup check and danger zone (read-only until phase 2 brings the actions).
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
-import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useLogsSettings, useOpenLogs, Available, OutLink, useTableStatus, useView, waitFor } from '../kit';
+import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useOpenLogs, Available, OutLink, useTableStatus, useView, waitFor } from '../kit';
 import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow } from '../model';
 import { OWNER } from '../owner';
 import { packageHead, UPGRADE_URL, type SourcePackage } from '../release';
@@ -25,7 +25,6 @@ export function SourcePage() {
   const standby = useSourceStandby();
   const packages = usePackages(); // never waited for: the line shows once it answers
   const runs = useRows(Q.lastRuns(Q.ALL)); // never waited for: the links show once it answers
-  const logs = useLogsSettings();
   const openLogs = useOpenLogs();
   const [dangerOpen, setDangerOpen] = useState<boolean | null>(null);
   const s = src.rows.map(sourceRow).find((x) => x.source_id === v.source);
@@ -45,8 +44,7 @@ export function SourcePage() {
   const replica = standby.bySource.get(s.source_id) ?? null;
   const pkg = packages.get(s.source_id) ?? null;
   const last = (runs.rows.find((r) => r.source_id === s.source_id) ?? {}) as Record<string, unknown>;
-  const days = logs.bySource.get(s.source_id)?.days ?? null;
-  const runLines = (id: unknown, status: unknown) => (id ? () => openLogs(s.source_id, { run: { id: String(id), status: status == null ? null : String(status) } }, days) : null);
+  const runLines = (id: unknown, status: unknown) => (id ? () => openLogs(s.source_id, { run: { id: String(id), status: status == null ? null : String(status) } }) : null);
   const conflict = conflictReason(s);
   const danger = dangerOpen ?? w.lost;
   const summary = [...new Set(enabled.map((t) => shownStatus(t)))]

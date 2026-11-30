@@ -2,7 +2,7 @@
 // action panel), backfill, sync history, gaps, retention pin, history and technical details.
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatInt, formatTs, N, S } from '../format';
-import { CopyLink, Fact, LAG_NOTE, NameLink, SOURCE_CLOCK, StatusPill, Ticks, useReadOnly, useRows, useTableStatus, useView, useLogsSettings, useOpenLogs } from '../kit';
+import { CopyLink, Fact, LAG_NOTE, NameLink, SOURCE_CLOCK, StatusPill, Ticks, useReadOnly, useRows, useTableStatus, useView, useOpenLogs } from '../kit';
 import { ActionButton, ActionText } from '../action';
 import { AgentCue, QuestionCue } from './agent';
 import { askLostColumns, askTypeChange } from '../agent';
@@ -131,10 +131,8 @@ export function Drawer() {
   const hist = useRows(Q.tableHistory(Q.ALL));
   const gaps = useRows(Q.tableGaps(Q.ALL));
   const [tech, setTech] = useState(false);
-  const logs = useLogsSettings();
   const openLogs = useOpenLogs();
   if (!v.table || !v.source) return null;
-  const days = logs.bySource.get(v.source)?.days ?? null;
   const source = v.source;
   const match = (r: Record<string, unknown>) => r.source_id === v.source && r.table_name === v.table;
   const raw = tbl.rows.find(match);
@@ -260,7 +258,7 @@ export function Drawer() {
                   <span style={{ fontFamily: MONO, fontSize: 12 }}>{formatTs(a.at_s)}</span>
                   <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                     <span>{who(S(a.actor))} {a.dry_run ? `previewed the "${actionLabel(S(a.action))}" action` : AUDIT_VERB[S(a.action)] ?? `used the "${actionLabel(S(a.action))}" action`}</span>
-                    {a.run_id ? <button type="button" className="linkish" onClick={() => openLogs(source, { run: { id: S(a.run_id), status: a.status == null ? null : S(a.status) } }, days)} style={{ alignSelf: 'flex-start', fontSize: 12 }}>This run’s lines</button> : null}
+                    {a.run_id ? <button type="button" className="linkish" onClick={() => openLogs(source, { run: { id: S(a.run_id), status: a.status == null ? null : S(a.status) } })} style={{ alignSelf: 'flex-start', fontSize: 12 }}>This run’s lines</button> : null}
                   </span>
                   <span style={{ fontSize: 12, color: MUTED, textAlign: 'right' }}>{RESULT_LABEL[S(a.status)] ?? S(a.status)}</span>
                 </div>

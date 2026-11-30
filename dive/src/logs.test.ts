@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   byRun, dropped, emptyText, fieldsText, LOG_DEFAULTS, logQuery, LOGS_NOTE, LOGS_OFF, NO_LINES, NO_LINES_UNKNOWN, PAGE_LINES, REDACTED,
-  RUN_NO_LINES, runParts, WARNING_DETAILS, warningText, widest, windowsFor, type LogRow,
+  RUN_NO_LINES, runParts, WARNING_DETAILS, warningText, windowsFor, type LogRow,
 } from './logs.ts';
 
 test('the approved copy, exactly', () => {
@@ -34,8 +34,6 @@ test('windows: 1 h, 24 h (the default), 7 d, capped at the retention', () => {
   assert.deepEqual(windowsFor(7).map((w) => w.label), ['1 h', '24 h', '7 d']);
   assert.deepEqual(windowsFor(3).map((w) => w.label), ['1 h', '24 h']);
   assert.deepEqual(windowsFor(1).map((w) => w.label), ['1 h', '24 h']);
-  assert.equal(widest(30), '7d');
-  assert.equal(widest(2), '24h');
 });
 
 test('the query: commands, kinds (timings off by default), one more line than a page', () => {

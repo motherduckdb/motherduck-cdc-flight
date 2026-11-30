@@ -7,7 +7,7 @@ import { rowsOf } from './format';
 import { OWNER, readOnlyReason, VIEWER_SQL } from './owner';
 import * as Q from './queries';
 import { standbyRow, type StandbyRow } from './model';
-import { LOG_DEFAULTS, widest, type LogFilter } from './logs';
+import { LOG_DEFAULTS, type LogFilter } from './logs';
 import { availableLabel, latchedLatest, latestOf, PYPI_GIVE_UP_MS, pypiStep, releaseUrl, sourcePackage, type PackageRow, type PypiLatch, type SourcePackage } from './release';
 import { card, caps, CARD, INK, MONO, MUTED, pill, RULE, SOURCE_STATUS, STATUS, TICK, type SourceStatus, type Status, type Tick } from './theme';
 
@@ -31,12 +31,12 @@ export function useLogFilter() {
 }
 
 /** Opens a source's Logs screen with a fresh filter: `patch` over the defaults. A run is
- * looked for in the widest window the source keeps. */
+ * found whatever its age (the query skips the window for a run id). */
 export function useOpenLogs() {
   const v = useView();
   const [, setFilter] = useLogFilter();
-  return (source: string, patch: Partial<LogFilter> = {}, days: number | null = null) => {
-    setFilter({ ...LOG_DEFAULTS, ...(patch.run ? { window: widest(days) } : {}), ...patch });
+  return (source: string, patch: Partial<LogFilter> = {}) => {
+    setFilter({ ...LOG_DEFAULTS, ...patch });
     v.go('logs', source);
   };
 }
