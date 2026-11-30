@@ -44,6 +44,7 @@ from cdc_flight.action_base import (
     ensure_previews,
     envelope,
     finish,
+    flush_logs,
     merged,
     parse,
     record_preview,
@@ -404,6 +405,7 @@ def main(owner, environ=None):
         return pg_con
 
     con = duckdb.connect(f"md:{owner.mirror_database}?attach_mode=single")
+    out = None
     try:
 
         def attach():
@@ -463,6 +465,7 @@ def main(owner, environ=None):
         out = envelope(out)
         finish(con, owner, inputs, out, run, started_by=started_by, tls=pg_ca.fields())
     finally:
+        flush_logs(con, owner, "table-membership", out, inputs, mirror=owner.mirror_database)
         if pg_con is not None:
             pg_con.close()
         con.close()

@@ -5,8 +5,10 @@
     "preflight": {
       "secrets": [
         "config",
+        "flight_id",
         "motherduck_token",
-        "pg_dsn"
+        "pg_dsn",
+        "run_id"
       ],
       "postgres": {
         "connect": "replication",
@@ -38,8 +40,10 @@
     "ingest": {
       "secrets": [
         "config",
+        "flight_id",
         "motherduck_token",
-        "pg_dsn"
+        "pg_dsn",
+        "run_id"
       ],
       "postgres": {
         "connect": "replication",
@@ -73,7 +77,8 @@
       "secrets": [
         "config",
         "flight_id",
-        "motherduck_token"
+        "motherduck_token",
+        "run_id"
       ],
       "postgres": {
         "connect": "none",
@@ -103,7 +108,8 @@
         "config",
         "flight_id",
         "motherduck_token",
-        "pg_dsn"
+        "pg_dsn",
+        "run_id"
       ],
       "postgres": {
         "connect": "replication",
@@ -141,7 +147,9 @@
     "compact": {
       "secrets": [
         "config",
-        "motherduck_token"
+        "flight_id",
+        "motherduck_token",
+        "run_id"
       ],
       "postgres": {
         "connect": "none",
@@ -1154,6 +1162,48 @@
         "preflight": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain",
         "quarantine": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain"
       }
+    },
+    {
+      "kind": "env",
+      "module": "run_logs",
+      "function": "flush",
+      "token": "MOTHERDUCK_FLIGHT_ID",
+      "slot": "flight_id",
+      "effect": "reads",
+      "commands": [
+        "apply",
+        "backfill",
+        "compact",
+        "delete-source",
+        "epoch",
+        "ingest",
+        "preflight",
+        "quarantine",
+        "table-action",
+        "table-membership"
+      ],
+      "note": "the run log rows' tags, only when the stub baked logs on"
+    },
+    {
+      "kind": "env",
+      "module": "run_logs",
+      "function": "flush",
+      "token": "MOTHERDUCK_FLIGHT_RUN_ID",
+      "slot": "run_id",
+      "effect": "reads",
+      "commands": [
+        "apply",
+        "backfill",
+        "compact",
+        "delete-source",
+        "epoch",
+        "ingest",
+        "preflight",
+        "quarantine",
+        "table-action",
+        "table-membership"
+      ],
+      "note": "the run log rows' tags, only when the stub baked logs on"
     }
   ]
 }

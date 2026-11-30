@@ -6,7 +6,9 @@ the source; node ids are the join key. Emitting never fails or slows a run:
 - every error is swallowed. After a broken stdout (BrokenPipeError, OSError) emitting
   turns itself off and points the stdout descriptor at /dev/null, so the interpreter's
   exit-time flush can't turn a successful run into exit status 120;
-- no I/O other than that write.
+- no I/O other than that write;
+- with run logs on (run_logs.py), each structured line is also handed to the capture,
+  from its fields, under the same lock.
 
 Lines carry node ids, statuses, counts, table names, run numbers and exception type
 names only: never messages, hosts, DSNs or tokens.
@@ -16,6 +18,8 @@ import os
 import sys
 import threading
 from datetime import datetime, timezone
+
+from cdc_flight import run_logs
 
 STATUSES = ("running", "ok", "failed", "skipped")
 
@@ -56,19 +60,31 @@ def _disable():
         pass
 
 
-def write(text):
-    """Write one complete line and flush it, or nothing. Never raises."""
-    if not _enabled:
-        return
+def _capture(record):
+    """Hand a structured record to the run logs (run_logs.py), when they are on."""
+    capture = run_logs.active()
+    if capture is not None and record is not None:
+        kind, ts, fields = record
+        node, status = fields.pop("node", None), fields.pop("status", None)
+        capture.add(kind, node=node, status=status, fields=fields, ts=ts)
+
+
+def write(text, record=None):
+    """Write one complete line and flush it, or nothing. Never raises. `record`
+    (kind, ts, fields): the line's structured form for the run logs, captured under the
+    same lock so their order is the printed order, whether or not stdout still works."""
     try:
         with _lock:
-            out = sys.stdout
-            if out is None:
-                return
-            out.write(text + "\n")
-            out.flush()
-    except OSError:  # BrokenPipeError included
-        _disable()
+            try:
+                out = sys.stdout
+                if _enabled and out is not None:
+                    out.write(text + "\n")
+                    out.flush()
+            except OSError:  # BrokenPipeError included
+                _disable()
+            except Exception:
+                pass
+            _capture(record)
     except Exception:
         pass
 
@@ -85,15 +101,29 @@ def timing(kind, **fields):
             if isinstance(value, float):
                 value = f"{value:.4f}"
             parts.append(f"{name}={_quote(value)}")
-        parts.append(f"ts={now()}")
-        write(" ".join(parts))
+        ts = now()
+        parts.append(f"ts={ts}")
+        write(" ".join(parts), ("timing", ts, dict(fields, node=kind)))
+    except Exception:
+        pass
+
+
+def note(name, text, **fields):
+    """One fixed `@flight-log <text>` line, captured as a `note` record from `fields`
+    (never from the text). Never raises."""
+    try:
+        write(f"@flight-log {text}", ("note", now(), dict(fields, node=name)))
     except Exception:
         pass
 
 
 def emit(node, status, **fields):
     try:
-        write(line(node, status, **fields, ts=now()))
+        ts = now()
+        write(
+            line(node, status, **fields, ts=ts),
+            ("event", ts, dict(fields, node=node, status=status)),
+        )
     except Exception:
         pass
 

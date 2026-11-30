@@ -229,6 +229,16 @@ ALERT_OBSERVATIONS = {
 }
 
 
+# Each run's structured log lines (run_logs.py), written only when the owner baked logs
+# on; one row per line, insert only, pruned by each writer after its retention.
+RUN_LOGS = {
+    "run_logs": "source_id VARCHAR,command VARCHAR,flight_id VARCHAR,flight_run_id VARCHAR,"
+    "run_id VARCHAR,seq INTEGER,ts TIMESTAMPTZ,written_at TIMESTAMPTZ,kind VARCHAR,"
+    "node VARCHAR,status VARCHAR,level VARCHAR,table_name VARCHAR,slot VARCHAR,"
+    "epoch INTEGER,mirror VARCHAR,package_version VARCHAR,fields VARCHAR"
+}
+
+
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
@@ -240,4 +250,5 @@ TABLES_V2 = {
     **BACKFILL_V2,
     **COMPACTION_V2,
     **AUDIT,
+    **RUN_LOGS,
 }

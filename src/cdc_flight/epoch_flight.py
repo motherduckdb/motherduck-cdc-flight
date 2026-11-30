@@ -41,6 +41,7 @@ from cdc_flight.action_base import (
     ensure_previews,
     envelope,
     finish,
+    flush_logs,
     parse,
     record_preview,
     run_id_from,
@@ -480,7 +481,7 @@ def main(owner, environ=None):
         raise SystemExit(f"the Flight's PostgreSQL secret ({owner.dsn_env}) is not set")
     run_id, config = run_id_from(environ), owner.ingest_config(dsn)
     con = duckdb.connect(f"md:{owner.database}?attach_mode=single")
-    started_by = None
+    started_by = out = None
     try:
 
         def attach():
@@ -523,6 +524,7 @@ def main(owner, environ=None):
         out = envelope(out)
         finish(con, owner, inputs, out, run, started_by=started_by, tls=pg_ca.fields())
     finally:
+        flush_logs(con, owner, "epoch", out, inputs)
         con.close()
     print(json.dumps(out, default=str))
     return EXIT.get(out["status"], 1)

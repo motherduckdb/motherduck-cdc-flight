@@ -88,7 +88,7 @@ def ingest_stages(run, config):
 
     def after_append(r, count):
         r.step("append", "ok", effect=changes())
-        flightlog.write(f"@flight-log append batch {count} is durable")
+        flightlog.note("append_durable", f"append batch {count} is durable", n=count)
 
     def before_finish(r, _c):
         if r.running("stream"):
@@ -123,7 +123,12 @@ def tables_held(run, log, info):
             }
         run.step("held", "ok", branch="held" if held else "all", rows=len(held))
         for oid, (reason, _detail) in sorted(held.items()):
-            flightlog.write(f"@flight-log held {names.get(oid, oid)} {reason}")
+            flightlog.note(
+                "held",
+                f"held {names.get(oid, oid)} {reason}",
+                table=names.get(oid, oid),
+                reason=reason,
+            )
     except Exception:
         pass
 
@@ -362,7 +367,12 @@ def backfill(run, gen, total, target, run_table, *, start=True):
                 extra.update(done=result.chunks)
             run.step(node, status, **extra)
             if status == "ok" and result.status != "published":
-                flightlog.write(f"@flight-log {node} {result.status}; the next run resumes here")
+                flightlog.note(
+                    "resume",
+                    f"{node} {result.status}; the next run resumes here",
+                    at=node,
+                    result=result.status,
+                )
     return result
 
 

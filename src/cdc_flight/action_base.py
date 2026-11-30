@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 
 import duckdb
 
-from cdc_flight import ops
+from cdc_flight import ops, run_logs
 from cdc_flight.action_types import Refused, lsn_or_none
 from cdc_flight.chain import ConfigError, flag
 from cdc_flight.config import quoted
@@ -508,3 +508,29 @@ def finish(
     except Exception as exc:
         logger.warning("snapshot failed (%s)", type(exc).__name__)
         run.step("snapshot", "failed", error=type(exc).__name__)
+
+
+def flush_logs(con, owner, command, out, inputs=None, *, mirror=None):
+    """The run logs (run_logs.py), in the action Flight's `finally`, before the
+    connection closes: a no-op unless the stub baked logs on; never raises. The result
+    row keeps the envelope's action, status, table, dry_run and exit code, and for a
+    refusal only its kind, never its text."""
+    try:
+        status = out.get("status") if isinstance(out, dict) else None
+        run_logs.flush(
+            con,
+            command=command,
+            store=owner.database,
+            source_id=owner.source_id,
+            database=owner.ops_database,
+            run_id=out.get("run_id") if isinstance(out, dict) else None,
+            result=run_logs.action_result(
+                out,
+                exit_code=EXIT.get(status, 1),
+                dry_run=getattr(inputs, "dry_run", None),
+            ),
+            slot=getattr(owner, "slot", None) or None,
+            mirror=mirror,
+        )
+    except Exception as exc:
+        logger.warning("run logs write failed (%s)", type(exc).__name__)

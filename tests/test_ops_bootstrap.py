@@ -24,6 +24,7 @@ EXPECTED = {
     "flights",  # written only by deploy_flights.py, created empty here
     "alert_settings",  # written only by deploy_flights.py, created empty here
     "alert_observations",  # written only by the notifier, created empty here
+    "run_logs",  # written only when a stub baked logs on, created empty here
 }
 CONFIG = SimpleNamespace(database="memory", source_id="fresh")
 
