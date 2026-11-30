@@ -224,7 +224,7 @@ def test_a_moved_decision_field_refuses_and_rolls_back(stores, tmp_path):
         [rel],
     )
     out = go(h, preview_id=preview, **env)
-    assert out["status"] == "refused" and out["detail"] == af.NO_PREVIEW, out
+    assert out["status"] == "refused" and out["detail"].startswith(af.NO_PREVIEW), out
     assert quarantine_rows(h) == [] and preview_used(h) == [(False, None)]
 
 

@@ -215,9 +215,9 @@ def merged(observed, extra):
 UNHASHED = {"accept-types": ("confirm",)}
 
 
-def preview_hash(inputs, decided):
-    """sha256 of the canonical JSON of the inputs and the decision fields:
-    LSNs as integers, so 0/5a and 0/5A hash alike."""
+def preview_payload(inputs, decided):
+    """What a preview promises: the action, the table, the hashed inputs (LSNs as
+    integers, so 0/5a and 0/5A hash alike) and the decision fields, as canonical JSON."""
     skip = UNHASHED.get(inputs.action, ())
     payload = dict(
         action=inputs.action,
@@ -225,8 +225,12 @@ def preview_hash(inputs, decided):
         inputs={k: v for k, v in inputs.values.items() if k not in skip},
         decision=decided,
     )
-    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode()).hexdigest()
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
+
+
+def preview_hash(inputs, decided):
+    """sha256 of preview_payload."""
+    return hashlib.sha256(preview_payload(inputs, decided).encode()).hexdigest()
 
 
 # The previews table of the database an action mutates: the mirror for table-action,
@@ -239,8 +243,14 @@ def record_preview(store, preview_id, inputs, decided, table=MIRROR_PREVIEWS):
     older than a day are pruned in their own statement, best effort: two overlapping
     dry runs may both try, and the loser's conflict must not fail its dry run."""
     store.execute(
-        f"INSERT INTO {table} (id,action,inputs_hash,created_at) VALUES (?,?,?,current_timestamp)",
-        [preview_id, inputs.action, preview_hash(inputs, decided)],
+        f"INSERT INTO {table} (id,action,inputs_hash,decided,created_at) "
+        "VALUES (?,?,?,?,current_timestamp)",
+        [
+            preview_id,
+            inputs.action,
+            preview_hash(inputs, decided),
+            preview_payload(inputs, decided),
+        ],
     )
     try:
         store.execute(f"DELETE FROM {table} WHERE created_at<current_timestamp-INTERVAL 1 DAY")
@@ -257,8 +267,10 @@ MATCHING = (
 PREVIEWS_DDL = (
     "CREATE TABLE IF NOT EXISTS {s}previews (id VARCHAR PRIMARY KEY, action VARCHAR, "
     "inputs_hash VARCHAR, created_at TIMESTAMPTZ, used_at TIMESTAMPTZ, used_by VARCHAR, "
-    "actor VARCHAR)"
+    "actor VARCHAR, decided VARCHAR)"
 )
+# A previews table from before `decided` (what the preview promised, for the refusal text).
+PREVIEWS_ADDED = "ALTER TABLE {s}previews ADD COLUMN IF NOT EXISTS decided VARCHAR"
 
 
 def ensure_previews(log):
@@ -270,11 +282,11 @@ def ensure_previews(log):
         catalog = log.catalog()
         if not catalog:
             return False
-        if "previews" in catalog:
+        if "decided" in catalog.get("previews", ()):
             return True
         try:
             with log.transaction():
-                log.execute(PREVIEWS_DDL)
+                log.execute(PREVIEWS_ADDED if "previews" in catalog else PREVIEWS_DDL)
             return True
         except duckdb.TransactionException:
             if attempt:
@@ -359,9 +371,70 @@ def _match(inputs, observed, fields, store):
     ]
 
 
+def _value(value):
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    return text if len(text) <= 60 else text[:57] + "..."
+
+
+def _changes(stored, now):
+    """What differs between a preview's stored payload and this run's, or None when the
+    preview has none (an older build wrote it). Inputs are named, not shown; decision
+    fields show both values."""
+    try:
+        before, after = json.loads(stored), json.loads(now)
+    except (TypeError, ValueError):
+        return None
+    if not isinstance(before, dict):
+        return None
+    parts = []
+    if before.get("table") != after.get("table"):
+        parts.append("the table")
+    inputs = (before.get("inputs") or {}, after.get("inputs") or {})
+    parts += [f"input {k}" for k in sorted(set(inputs[0]) | set(inputs[1]))
+              if inputs[0].get(k) != inputs[1].get(k)]  # fmt: skip
+    decided = (before.get("decision") or {}, after.get("decision") or {})
+    parts += [
+        f"{k} {_value(decided[0].get(k))} -> {_value(decided[1].get(k))}"
+        for k in sorted(set(decided[0]) | set(decided[1]))
+        if decided[0].get(k) != decided[1].get(k)
+    ]
+    return "; ".join(parts[:6]) + ("; ..." if len(parts) > 6 else "")
+
+
+def stale_reason(store, table, inputs, observed, fields):
+    """Why the named preview can't be spent, after the compare-and-set found none: no such
+    preview, another action's, already spent, expired, or what changed since the dry run.
+    The text starts with NO_PREVIEW, as it always has."""
+    preview = inputs.preview_id
+    try:
+        row = store.execute(
+            f"SELECT action,used_at IS NOT NULL,used_by,"
+            f"created_at>current_timestamp-INTERVAL {PREVIEW_MINUTES} MINUTE,decided "
+            f"FROM {table} WHERE id=?",
+            [preview],
+        ).fetchone()
+    except duckdb.Error:
+        return NO_PREVIEW
+    if row is None:
+        why = f"there is no preview {preview}"
+    elif row[0] != inputs.action:
+        why = f"preview {preview} is for {row[0]}, not {inputs.action}"
+    elif row[1]:
+        why = f"preview {preview} was already spent by run {row[2]}"
+    elif not row[3]:
+        why = f"preview {preview} is older than {PREVIEW_MINUTES} minutes"
+    else:
+        now = preview_payload(inputs, decision(inputs.action, observed, fields, store))
+        changed = _changes(row[4], now)
+        why = "the inputs or the state changed since the dry run" + (
+            f": {changed}" if changed else ""
+        )
+    return f"{NO_PREVIEW} ({why})"
+
+
 def spender(store, inputs, run_id, actor, table, fields):
     """The `consume` hook: spend the named preview if it matches what this run observes,
-    inside the caller's transaction; else raise Refused (which rolls it back)."""
+    inside the caller's transaction; else raise Refused (which rolls it back), saying why."""
 
     def consume(observed):
         count = store.execute(
@@ -369,7 +442,7 @@ def spender(store, inputs, run_id, actor, table, fields):
             [run_id, actor, *_match(inputs, observed, fields, store)],
         ).fetchone()[0]
         if count != 1:
-            raise Refused(NO_PREVIEW)
+            raise Refused(stale_reason(store, table, inputs, observed, fields))
 
     return consume
 
@@ -384,7 +457,7 @@ def checker(store, inputs, table, fields):
             f"SELECT count(*) FROM {table} {MATCHING}", _match(inputs, observed, fields, store)
         ).fetchone()[0]
         if count != 1:
-            raise Refused(NO_PREVIEW)
+            raise Refused(stale_reason(store, table, inputs, observed, fields))
 
     return check
 

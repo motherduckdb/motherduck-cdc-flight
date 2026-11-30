@@ -390,7 +390,7 @@ def test_a_moved_holder_row_refuses_the_add_it_previewed(stores, schema_source):
     before = registry(schema_source, table)
     trigger = Trigger()
     out = go(schema_source, trigger=trigger, action="add", table=table, preview_id=preview)
-    assert out["status"] == "refused" and out["detail"] == af.NO_PREVIEW, out
+    assert out["status"] == "refused" and out["detail"].startswith(af.NO_PREVIEW), out
     assert registry(schema_source, table) == before and trigger.calls == []
     assert not previews(schema_source)[0][2]
 
@@ -408,7 +408,7 @@ def test_a_forced_remove_with_a_stale_preview_writes_nothing(stores, schema_sour
     elsewhere = dry(schema_source, **dict(env, table=other, confirm=f"REMOVE {other}"))
     for preview in (str(uuid.uuid4()), elsewhere):
         out = go(schema_source, preview_id=preview, **env)
-        assert out["status"] == "refused" and out["detail"] == af.NO_PREVIEW, out
+        assert out["status"] == "refused" and out["detail"].startswith(af.NO_PREVIEW), out
         assert mirror_state(schema_source, table) == fenced
         assert registry(schema_source, table) == registered
     preview = dry(schema_source, **env)
@@ -430,7 +430,7 @@ def test_a_relabel_with_a_stale_preview_leaves_the_mirror_alone(stores, schema_s
     preview = dry(schema_source, action="add", table=table)
     before = mirror_state(schema_source, f"{s}.t_rename")
     stale = go(schema_source, action="add", table=table, preview_id=str(uuid.uuid4()))
-    assert stale["status"] == "refused" and stale["detail"] == af.NO_PREVIEW
+    assert stale["status"] == "refused" and stale["detail"].startswith(af.NO_PREVIEW)
     assert mirror_state(schema_source, f"{s}.t_rename") == before  # not renamed
     trigger = Trigger()
     out = go(schema_source, trigger=trigger, action="add", table=table, preview_id=preview)

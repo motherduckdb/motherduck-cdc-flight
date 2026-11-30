@@ -272,7 +272,7 @@ def test_the_claim_comes_first_and_a_failed_step_still_spends_the_preview(
         assert previews(log, ingest)[0][1]  # spent: claimed before the slot step
         assert log.position()[0] == 1
         refused = go(populated, preview_id=preview, **recover(ingest))
-        assert refused["status"] == "refused" and refused["detail"] == af.NO_PREVIEW
+        assert refused["status"] == "refused" and refused["detail"].startswith(af.NO_PREVIEW)
         fresh = go(populated, dry_run="1", **recover(ingest))["preview_id"]
         assert go(populated, preview_id=fresh, **recover(ingest))["status"] == "done"
     finally:

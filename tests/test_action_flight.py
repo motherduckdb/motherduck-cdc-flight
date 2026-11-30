@@ -384,7 +384,10 @@ def test_a_preview_is_spent_once_by_the_matching_real_run(stores, tmp_path):
     # resume it, then try the spent preview again: refused, nothing written.
     assert act(h, "resume", ITEMS_T).status == "done"
     again = go(h, **real)
-    assert again["status"] == "refused" and again["detail"] == af.NO_PREVIEW
+    assert again["status"] == "refused"
+    assert (
+        again["detail"] == f"{af.NO_PREVIEW} (preview {preview} was already spent by run {run_id})"
+    )
     assert row(h, ITEMS_T)[0] == "live"
 
 
@@ -404,12 +407,16 @@ def test_an_unknown_old_or_mismatched_preview_is_refused(stores, tmp_path):
     h = Harness(stores, tmp_path)
     caught_up_items(h)
     pause = dict(action="pause", table=ITEMS_T, expected_state="live")
-    unknown = go(h, preview_id=str(uuid.uuid4()), **pause)
-    assert unknown["status"] == "refused" and unknown["detail"] == af.NO_PREVIEW
+    missing = str(uuid.uuid4())
+    unknown = go(h, preview_id=missing, **pause)
+    assert unknown["status"] == "refused"
+    assert unknown["detail"] == f"{af.NO_PREVIEW} (there is no preview {missing})"
     # Previewed for one action, used for another with the same inputs.
     preview = dry(h, **pause)
     other = dict(pause, action="resync")
-    assert go(h, preview_id=preview, **other)["detail"] == af.NO_PREVIEW
+    assert go(h, preview_id=preview, **other)["detail"] == (
+        f"{af.NO_PREVIEW} (preview {preview} is for pause, not resync)"
+    )
     # Previewed for one table, used for another.
     assert act(h, "resume", ITEMS_T).status == "already"
     w = h.wire
@@ -417,7 +424,10 @@ def test_an_unknown_old_or_mismatched_preview_is_refused(stores, tmp_path):
     h.ingest(w.txn(rel_other, w.insert(2, ("1", "t", "x"))))
     assert h.run("other").status == "caught_up"
     wrong = go(h, preview_id=preview, **dict(pause, table=OTHER_T))
-    assert wrong["status"] == "refused" and wrong["detail"] == af.NO_PREVIEW
+    assert wrong["status"] == "refused"
+    assert wrong["detail"].startswith(
+        f"{af.NO_PREVIEW} (the inputs or the state changed since the dry run: the table"
+    ), wrong
     # Older than 15 minutes.
     mirror_sql(
         h,
@@ -425,7 +435,8 @@ def test_an_unknown_old_or_mismatched_preview_is_refused(stores, tmp_path):
         [timedelta(minutes=af.PREVIEW_MINUTES, seconds=1), preview],
     )
     old = go(h, preview_id=preview, **pause)
-    assert old["status"] == "refused" and old["detail"] == af.NO_PREVIEW
+    assert old["status"] == "refused"
+    assert old["detail"] == f"{af.NO_PREVIEW} (preview {preview} is older than 15 minutes)"
     assert row(h, ITEMS_T)[0] == "live"
     assert all(not used for _, _, used, _, _ in previews(h))
 
@@ -482,7 +493,7 @@ def test_a_moved_decision_field_refuses_and_rolls_back(stores, tmp_path, action,
     if (action, column) == ("retry", "epoch"):
         assert out["status"] == "refused" and out["detail"].startswith("state changed"), out
     else:
-        assert out["status"] == "refused" and out["detail"] == af.NO_PREVIEW, out
+        assert out["status"] == "refused" and out["detail"].startswith(af.NO_PREVIEW), out
     assert (row(h, table, "state,detail,blocked_commit_lsn"), runs_rows(h)) == before
     assert not previews(h)[0][2]
 

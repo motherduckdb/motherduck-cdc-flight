@@ -232,7 +232,12 @@ without one. For a typed-first action it's the literal the dry run checked.
      the table's state, generation, epoch and blocked unit (per action in the spec).
 
    Otherwise it's `refused`: "no matching unused preview from the last 15 minutes; run a dry
-   run again".
+   run again (<reason>)". That prefix is unchanged from earlier builds; the text in parentheses says why: `there is no preview <id>`, `preview <id> is for
+   <action>, not <action>`, `preview <id> was already spent by run <run>`, `preview <id> is
+   older than 15 minutes`, or `the inputs or the state changed since the dry run: <what>`,
+   where `<what>` names a changed table or input and each changed decision field with its
+   preview and current values (for example `generation "a1..." -> "b2..."`). A preview
+   recorded by an older build has no stored decision, so it gets the reason without `<what>`.
 3. **When a preview is spent:**
    - Actions that change one database (`pause`, `resume`, `retry`, `quarantine`, `accept-types`,
      `start-from-log`, `add`, `remove`) spend it in the change's own transaction. A `busy` or a
