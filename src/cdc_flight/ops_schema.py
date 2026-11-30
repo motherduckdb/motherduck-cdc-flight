@@ -136,7 +136,13 @@ APPLY_V2 = extended(
         # (schema_changed), missing / added: [[name, mirror type]], what the table-action
         # map-columns answers; for a source retype (type_changed), changed: [{column, old,
         # new, mirror_type}] with the PostgreSQL types before and after. NULL otherwise.
-        "schema_diff VARCHAR",
+        "schema_diff VARCHAR,"
+        # What apply does with this table's columns dropped at the source: retire or
+        # remove (resolved: the table's own setting, else the source's default), whether
+        # that is the table's setting ('table') or the default ('source'), and whether
+        # dropped-column handling is active for the source (every Flight at its release).
+        # The first two are NULL until apply reports them (an older writer: retire).
+        "dropped_columns VARCHAR,dropped_columns_source VARCHAR,dropped_columns_active BOOLEAN",
         # Per table: the time at the row's applied_lsn (NULL when unknown or the run's row).
         "apply_runs": "format_version INTEGER,units_applied BIGINT,"
         "applied_through_commit_ts TIMESTAMPTZ",

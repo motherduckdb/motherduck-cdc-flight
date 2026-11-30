@@ -762,7 +762,8 @@ def test_a_rename_holds_then_map_columns_keeps_the_values_under_the_new_name(tmp
     assert held["state"] == "needs_action"
     assert any(d and d.startswith("column 'b' dropped or renamed") for _, d in held["results"])
     diff = json.loads(held["schema_diff"])
-    assert diff["missing"] == [["b", "VARCHAR"]] and diff["added"] == [["c", "VARCHAR"]]
+    assert diff["missing"] == [["b", "VARCHAR", "text"]]
+    assert diff["added"] == [["c", "VARCHAR", "text"]]
     out = same(
         drive(
             tmp_path / "mapped",
@@ -940,3 +941,33 @@ def test_a_mapping_answers_only_its_own_step(tmp_path):
         "3": None,
         "4": None,
     }
+
+
+def test_a_retired_column_records_when_it_was_dropped(tmp_path):
+    from datetime import datetime
+
+    (tmp_path / "t").mkdir()
+    side = Side(tmp_path / "t", "t", "python", AB, max_commits=1, apply_options={})
+    try:
+        stamp(side)
+        for lsn, msgs in ((100, [I("1", "a1", "b1")]), (110, [rel(A_ONLY), I("2", "a2")])):
+            side.feed(
+                [
+                    pgstream.begin(lsn, -5 + lsn * 1_000_003, 7),
+                    *msgs,
+                    pgstream.commit(lsn, lsn + 5, lsn * 1_000_003 + 7),
+                ]
+            )
+            side.apply.run(tables=(TABLE,), run_id=f"r{lsn}")
+        (stored,) = side.con.execute(
+            f"SELECT retired_columns FROM {side.apply.mirror}._cdc.apply_state "
+            f"WHERE relation_id={OID}"
+        ).fetchone()
+        ((name, _, _, _, at, when),) = json.loads(stored)["columns"]
+        assert name == "b" and at > 0
+        # The drop's commit time, as the commit message sent it (PostgreSQL's epoch).
+        assert datetime.fromisoformat(when).year == 2000
+        (retired,) = side.apply.state(OID)["retired"]
+        assert retired.ts == 110 * 1_000_003 - 5  # BEGIN's commit time, through the ISO text
+    finally:
+        side.con.close()

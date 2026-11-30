@@ -115,6 +115,29 @@ def test_format2_apply_backfill_and_compaction_fields(stores, tmp_path, ops_db):
         third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
         got = third["retired_columns"]
         assert (json.loads(got) if got else None) == expected, owner
+    # The dropped-columns setting: resolved by apply's own report (its default), kept by
+    # another writer's; and whether handling is active (every stamped command at level 3).
+    results = [TableResult("public.items", "caught_up", 5, events=3, units=2)]
+    ops_apply.report_apply(ops_db, h.config, "dc1", results, format_version=2)
+    third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+    assert (third["dropped_columns"], third["dropped_columns_source"]) == ("retire", "source")
+    assert third["dropped_columns_active"] is False
+    h.store.con.execute(
+        f"UPDATE {m}.apply_state SET dropped_columns='remove' WHERE relation_id=?", [rel]
+    )
+    for command in ("apply", "backfill", "table-action", "table-membership", "quarantine"):
+        h.store.con.execute(
+            f"INSERT INTO {h.log.prefix}releases (command,keyless_guard,flight_id,recorded_at) "
+            "VALUES (?,3,'f',current_timestamp) ON CONFLICT (command) DO UPDATE SET keyless_guard=3",
+            [command],
+        )
+    ops_apply.report_apply(ops_db, h.config, "dc2", results, format_version=2)
+    third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+    assert (third["dropped_columns"], third["dropped_columns_source"]) == ("remove", "table")
+    assert third["dropped_columns_active"] is True
+    ops_apply.report_table(ops_db, h.config, "dc3", "public.third", format_version=2)
+    third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+    assert (third["dropped_columns"], third["dropped_columns_source"]) == ("remove", "table")
     # A schema hold's diff: shown while the table is needs_action, NULL otherwise.
     diff = {"schema_version": "v2", "missing": [["b", "VARCHAR"]], "added": [["c", "VARCHAR"]]}
     for state, code, expected in (
