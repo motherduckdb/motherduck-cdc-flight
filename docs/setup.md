@@ -565,7 +565,7 @@ Report each to the human:
 - **Caught up means every logged change is applied, not that the mirror equals the source.**
   Some DDL changes rows without writing WAL (for example `ADD COLUMN ... DEFAULT` filling
   existing rows). See [operations.md](operations.md#current-as-of) and
-  [how-it-works.md](how-it-works.md#what-the-log-cant-capture). Catalog checks hold the tables they can detect; resync after such DDL.
+  [how-it-works.md](how-it-works.md#what-the-log-cant-capture). Catalog checks hold the tables they can detect; use the "Resync" action after such DDL.
 - **Each table is caught up on its own.** A transaction touching two tables can be visible
   in one mirror before the other: there's no cross-table atomicity.
 - An append table's snapshot holds the source's xmin horizon for the whole copy, and a

@@ -32,9 +32,9 @@ follows each ingest run.
 - **Backfill** (on demand) loads a table, or reloads it (a resync), from a snapshot, catches it up
   from the log, and then publishes it in one step. It re-triggers itself until done.
 - **Compaction** (daily) drops whole sealed log days that no table still needs.
-- **Preflight** checks the source before anything is created; the **action Flights** (pause, resume,
-  retry, resync, quarantine, add or remove a table, recover a lost slot, delete a source) are run by
-  the owner from the Dive.
+- **Preflight** checks the source before anything is created; the **action Flights** (the "Pause",
+  "Resume", "Retry", "Resync", "Quarantine", "Enable", "Remove", "Recover slot" and "Delete source"
+  actions, among others) are run by the owner from the Dive.
 
 [flights.md](flights.md) covers building, deploying and chaining them.
 
@@ -116,7 +116,7 @@ coerced.
 | --- | --- | --- |
 | WAL retention | An unread slot retains WAL: the source disk fills, or `max_slot_wal_keep_size` invalidates the slot and every table needs a resync | Keep ingest running; watch retained bytes in the Dive; runbook R1 |
 | Long-running transactions | An open transaction holds back the slot's restart position, so WAL is retained | The Dive shows the gap; end the transaction |
-| Failover or a major upgrade | The slot doesn't survive on the new server | Recover with the epoch Flight, then resync ([runbooks.md](runbooks.md)) |
+| Failover or a major upgrade | The slot doesn't survive on the new server | Use the "Recover slot" action, then the "Resync next queued table" action ([runbooks.md](runbooks.md)) |
 | Connection poolers | PgBouncer and similar poolers don't speak the replication protocol | Connect to the server directly |
 | TOAST | Unchanged large values are omitted from updates | Preflight requires `REPLICA IDENTITY FULL` on tables with TOAST-able columns |
 | Large transactions | One transaction larger than the cap (1 GiB by default) | The source stops at that transaction ([limits.md](limits.md)) |

@@ -51,18 +51,19 @@ or a successful drain clears it. Size the runtime and transaction limits from th
 source's own transactions.
 
 A transaction beyond the 1 GiB cap stops that source at the same transaction on
-every run until an operator changes the limits or resyncs ([runbooks.md](runbooks.md)).
+every run until an operator changes the limits or uses the "Resync" action ([runbooks.md](runbooks.md)).
 During remote rollback after a crash, lease-acquisition write conflicts return `busy`,
 just like a still-active lease.
 
 ## Tables and schema changes
 
 - **A held table keeps its change log retained** (its retention pin) until
-  `remove-table` or a relabel. The PostgreSQL slot still advances.
+  the "Remove" action or a relabel. The PostgreSQL slot still advances.
 - **A table moved to another schema** can't be relabelled (a DuckDB rename keeps the
-  schema): `remove-table`, then `add-table` and a backfill.
-- **ALTER COLUMN TYPE is resolved by a resync,** or, when the source type changed but no
-  value did, by `cdc-flight-tables accept-types` (a dry run, then its typed confirmation).
+  schema): the "Remove" action, then the "Enable" action and a backfill.
+- **ALTER COLUMN TYPE is resolved by the "Resync" action,** or, when the source type changed but
+  no value did, by the "Confirm type change" action (a dry run, then its typed confirmation; no
+  Dive button yet: ask the agent, or run `cdc-flight-tables accept-types`).
   Widening the mirror column in place isn't supported.
 - **Some DDL writes no logical changes for existing rows.** The catalog checks hold most of
   it ([tables.md](tables.md#source-ddl)). What they don't see, the table keeps reading caught
@@ -73,7 +74,7 @@ just like a still-active lease.
   - a leaf detached and re-attached between two ingest runs;
   - on an append table, a new column's fill (existing rows stay NULL; a warning);
   - DDL between a resync's snapshot and the next ingest read is covered by the snapshot.
-  After such DDL, resync the table.
+  After such DDL, use the "Resync" action on the table.
 - **A dropped column is kept, not removed,** once dropped-column handling is active
   ([tables.md](tables.md#source-ddl)): it stays in the mirror with each row's value at the
   drop. A row deleted (before or after the drop) and inserted again after it may keep its
@@ -82,12 +83,12 @@ just like a still-active lease.
   identity, so `DROP COLUMN a; RENAME COLUMN b TO a` with no write between them, `a` and
   `b` side by side and of the same mirror type, looks like "b dropped": the mirror's `a`
   then mixes `a`'s old values with `b`'s. The same holds for a shift of names along
-  neighbouring columns ending in a drop. After such DDL, resync the table.
+  neighbouring columns ending in a drop. After such DDL, use the "Resync" action on the table.
 - **`ADD COLUMN ... DEFAULT`** holds a keyed table at the catalog check (`needs_resync`)
   instead of leaving existing mirror rows NULL; an append table's rows stay NULL (a
-  warning). A resync fixes it.
+  warning). The "Resync" action fixes it.
 - **Neither table command alters the publication.** The DBA adds or removes tables
-  there; a table missing from it is refused (`add-table`) or held (`unpublished`).
+  there; a table missing from it is refused (by the "Enable" action) or held (`unpublished`).
 - **Deletes are hard deletes** in the mirror; there is no soft-delete mode.
 - **Keyless tables are insert-only** (append mode): an UPDATE holds the table, and a DELETE
   holds it unless `ignore_deletes` is set.
@@ -108,7 +109,8 @@ just like a still-active lease.
   retained for the whole backfill.
 - **Catch-up can run out of MotherDuck memory.** Catch-up folds on MotherDuck, and units are
   never split, so a very large unit costs MotherDuck memory. An out-of-memory error fails the
-  generation: resync on a larger MotherDuck instance, or when the source's write load is lower.
+  generation: use the "Resync" action on a larger MotherDuck instance, or when the source's write
+  load is lower.
 
 ## Apply
 

@@ -491,7 +491,7 @@ The other keys are optional:
   resync and epoch run from the read replica: each generation records the source's mode, and
   finality is the first change-log unit past the read replica's replay position. A keyed scan
   retries a recovery conflict up to 3 times per run, halving the chunk; an append snapshot
-  fails on one (resync). Epoch's skip
+  fails on one (use the "Resync" action). Epoch's skip
   clamps to the replay position) and `CDC_SLOT_WAIT_SECONDS` (default 90: how long
   preflight (and an append snapshot's or epoch's slot) waits for a read replica slot's creation
   before reporting `waiting_for_primary`

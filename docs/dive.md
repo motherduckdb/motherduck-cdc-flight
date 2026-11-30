@@ -189,7 +189,7 @@ All of it is advisory: no status but the card's own reads it. The heartbeat is s
 older than 3 × its declared interval, or missing, and reads "stale or upstream unreachable"
 (the card warns; the source's status doesn't change). When no WAL receiver is visible (it isn't
 running, or the role lacks `pg_read_all_stats`) the upstream reads "unknown", never "unreachable". A slot invalidated by a recovery conflict
-(`invalidated_by_conflict`) names its reason in the banner and leads to Recover slot. The read
+(`invalidated_by_conflict`) names its reason in the banner and leads to the "Recover slot" action. The read
 replica's backfill waits are `waiting_for_replay` and `waiting_past_replay` (ok) and
 `waiting_for_primary` (attention: the primary's DBA may need to act); a table shows each wait
 with its fix, and the setup check shows preflight's `waiting_for_primary`.
@@ -263,36 +263,37 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
 
 | Where | Actions |
 | --- | --- |
-| Table drawer → options | Retry, Quarantine, Resync, Resume, Pause, Remove; for a table not enabled, Enable. An option that doesn't apply says why. |
-| Table drawer → an insert-only or catalog hold | Resync first (for an insert-only table an exact re-snapshot; the current replica is kept aside), then Quarantine (a changed row's batch), Start from log (`start-from-log`: no snapshot, rows before it are missing), Remove. Never Retry on an insert-only hold. A changed column type suggests no option, because the fix depends on the change: its line names each column's old and new source type when `apply_status.schema_diff` has them. It offers Resync, Confirm type change (the `accept-types` action: the table-action Flight takes it, but the panel doesn't send it yet, so the card shows the owner's `cdc-flight-tables` commands), then Retry. Its agent cue names no action: it suggests asking the agent which fix fits this type change. A not-started table's first copy (`start-snapshot`) isn't sent from the panel either; meanwhile an insert-only table's card offers Start from log, and a keyed one waits for the backfill Flight. |
-| Table drawer → a column dropped or renamed at the source | The hold line names the missing and new columns (`apply_status.schema_diff`). Resolve missing columns (`map-columns`) opens a form before the preview: for each missing column, renamed to a new column of the same type, dropped keeping its old values in MotherDuck (new rows get NULL), or dropped and removed with its values. A new column dropped earlier is marked: a rename onto it discards its kept values. A column whose name has a comma or a colon, or starts or ends with a space, can't be sent to the Flight: the form says so and points to Resync. The dry run checks the mapping exactly as the next Retry applies it and returns the confirmation the real run sends. Then Retry, Resync, Remove; nothing suggested. |
-| Table drawer → Dropped columns | The columns dropped at the source whose old values the replica keeps (`apply_status.retired_columns`), and the table's setting for the next drop: keep old values or remove them from MotherDuck, set for the table or the source's default. "Change dropped-columns setting" (`set-dropped-columns`) offers: keep old values, remove from MotherDuck, or use the source default. |
-| Overview and Source page rows | Fix / Resume / Enable / Progress open the table's drawer; Source page → Not enabled → Enable opens the panel. |
-| Source page → Change log retention | Compact now |
-| Source page → Recovery | Resync next queued table (one rebuild per run; it says how many remain) |
-| Source page → WAL limit and slot → a leftover slot | Finish recovery: the newest completed transition again, exactly (`lastTransition`), which drops the old slot and never begins another epoch. With no recorded transition (the audit copy is best effort), the recover-slot that began the current epoch E (expected E − 1, `RECOVER <source> EPOCH E`); if E began with a skip instead, the run is refused (nothing changes), and the skip is repeated with the epoch Flight and its original LSN |
-| Source page → Danger zone | Recover slot (while the slot is lost or missing), Skip to LSN, Delete source |
+| Table drawer → options | "Retry", "Quarantine", "Resync", "Resume", "Pause", "Remove"; for a table not enabled, "Enable". An option that doesn't apply says why. |
+| Table drawer → an insert-only or catalog hold | The "Resync" action first (for an insert-only table an exact re-snapshot; the current replica is kept aside), then the "Quarantine" action (a changed row's batch), the "Start from log" action (no snapshot, rows before it are missing), the "Remove" action. Never the "Retry" action on an insert-only hold. A changed column type suggests no option, because the fix depends on the change: its line names each column's old and new source type when `apply_status.schema_diff` has them. It offers the "Resync" action, the "Confirm type change" action (the table-action Flight takes it, but the panel doesn't send it yet, so the card shows the owner's `cdc-flight-tables` commands), then the "Retry" action. Its agent cue names no action: it suggests asking the agent which fix fits this type change. A not-started table's first copy (the "Start first copy" action) isn't sent from the panel either; meanwhile an insert-only table's card offers the "Start from log" action, and a keyed one waits for the backfill Flight. |
+| Table drawer → a column dropped or renamed at the source | The hold line names the missing and new columns (`apply_status.schema_diff`). The "Resolve missing columns" action opens a form before the preview: for each missing column, renamed to a new column of the same type, dropped keeping its old values in MotherDuck (new rows get NULL), or dropped and removed with its values. A new column dropped earlier is marked: a rename onto it discards its kept values. A column whose name has a comma or a colon, or starts or ends with a space, can't be sent to the Flight: the form says so and points to the "Resync" action. The dry run checks the mapping exactly as the next "Retry" action applies it and returns the confirmation the real run sends. Then the "Retry", "Resync" and "Remove" actions; nothing suggested. |
+| Table drawer → Dropped columns | The columns dropped at the source whose old values the replica keeps (`apply_status.retired_columns`), and the table's setting for the next drop: keep old values or remove them from MotherDuck, set for the table or the source's default. The "Change dropped-columns setting" action offers: keep old values, remove from MotherDuck, or use the source default. |
+| Overview and Source page rows | Fix / Resume / Enable / Progress open the table's drawer; Source page → Not enabled → Enable opens the panel for the "Enable" action. |
+| Source page → Change log retention | "Compact now" |
+| Source page → Recovery | "Resync next queued table" (one rebuild per run; it says how many remain) |
+| Source page → WAL limit and slot → a leftover slot | Finish recovery: the newest completed transition again, exactly (`lastTransition`), which drops the old slot and never begins another epoch. With no recorded transition (the audit copy is best effort), the "Recover slot" action that began the current epoch E (expected E − 1, `RECOVER <source> EPOCH E`); if E began with a skip instead, the run is refused (nothing changes), and the skip is repeated with the epoch Flight and its original LSN |
+| Source page → Danger zone | "Recover slot" (while the slot is lost or missing), "Skip to LSN", "Delete source" |
 
 **What the panel does:**
 1. **Preview:** a dry run (`CDC_DRY_RUN=1`). It starts when the panel opens, except for the
-   actions whose exact confirmation the Flight checks on every run: quarantine
-   (`QUARANTINE <schema.table> UNIT <epoch> <X/Y>..<X/Y>`, from the drawer's blocked batch),
-   recover slot (`RECOVER <source> EPOCH <n+1>`), skip to LSN (`SKIP <source> TO <X/Y>`, after
-   the LSN is typed) and delete source (`DELETE <source>`). For those it is typed first.
+   actions whose exact confirmation the Flight checks on every run: the "Quarantine" action
+   (`QUARANTINE <schema.table> UNIT <epoch> <X/Y>..<X/Y>`, from the drawer's blocked batch), the
+   "Recover slot" action (`RECOVER <source> EPOCH <n+1>`), the "Skip to LSN" action (`SKIP
+   <source> TO <X/Y>`, after the LSN is typed) and the "Delete source" action (`DELETE
+   <source>`). For those it is typed first.
    Finish recovery carries the earlier transition's literal, so nothing is typed.
-   Resolve missing columns waits for its form. It and the dropped-columns setting
-   (`map-columns`, `set-dropped-columns`) take their confirmation on the real run only: the
-   dry run returns it (`audit.result.confirm`), and Run sends it back. Nothing is typed.
+   The "Resolve missing columns" action waits for its form. It and the "Change dropped-columns
+   setting" action take their confirmation on the real run only: the dry run returns it
+   (`audit.result.confirm`), and Run sends it back. Nothing is typed.
 2. **Preview result, then Confirm:** the finished preview stays on the Preview step, showing what it would do, the Flight's own detail and what the
-   preview saw (`audit.result.observed`). Delete source also lists what it drops itself
+   preview saw (`audit.result.observed`). The "Delete source" action also lists what it drops itself
    (`result.drop`, and after a real run what it dropped, `result.dropped`; nothing, for a
    source set up before the pipeline recorded what it created) and the statements it leaves
    for a DBA (`result.dba`), shown once. **Continue to confirm** opens the Confirm step (Back
    returns to the preview). Run unlocks 3 s after reaching Confirm. No countdown is shown: after
    14 of the preview's 15 minutes, Continue to confirm and Run give way to **Re-run Preview** (a
    fresh dry run), with "Preview expired, re-run preview to continue.", so a stale preview is
-   never run. A forced remove needs `REMOVE <schema.table>` typed, and a resync of a
-   table that serves data (live, paused, blocked) its name.
+   never run. A forced "Remove" action needs `REMOVE <schema.table>` typed, and a "Resync"
+   action on a table that serves data (live, paused, blocked) its name.
 3. **Run:** the real run, with `CDC_PREVIEW_ID` the dry run's run id and exactly the inputs the
    preview covered. The Flight spends the preview only if nothing it decided on changed.
 4. **Result:** done, started (a backfill or compaction Flight), busy, refused (the table
@@ -336,7 +337,7 @@ the viewer.
   injected. While the lookup runs, the buttons say "Looking up this source’s action Flights."
 - **A source without an action Flight** (no row for it, or for a source without rows,
   `--flights` without that kind) shows the button disabled, saying so. So does a deleting or
-  deleted source, except Delete source to finish.
+  deleted source, except the "Delete source" action, to finish.
 - **The enforcement is MotherDuck's RUN permission,** not the Dive: the action Flights have no
   RUN grants, so only their owner can start them. The deploy refuses any action Flight the
   Dive would run (from `cdc_ops.flights` or `--flights`) with a RUN grant to anyone else, and
@@ -359,8 +360,9 @@ queries and their data.
   - **The action rows** come from [`flights/actions.json`](../flights/actions.json), the spec
     the Flights are tested against: each action's Flight, required and optional inputs, its
     confirmation (none, on both runs, on the real run only, or only when forced) with the
-    literal's template, and the Flight it starts. An action the Dive has no button for
-    (`start-snapshot`, `accept-types`) says "(no Dive button; ask the agent)", and `add` notes
+    literal's template, and the Flight it starts. The actions the Dive has no button for, the
+    "Start first copy" action (`start-snapshot`) and the "Confirm type change" action
+    (`accept-types`), say "(no Dive button; ask the agent)", and `add` notes
     that its mode keys need a membership Flight built with insert-only support. Each placeholder those templates use
     (`{next_epoch}`, `{unit_start_lsn}`, `{digest}`, …) gets a row saying where its value comes
     from.
@@ -370,7 +372,7 @@ queries and their data.
     detail or a result as a chip that opens that action, where the table offers it.
   - **A column type change** has its own row, with a table-action Flight: no default fix. The
     agent names each column's old and new source type (from `apply_status.schema_diff`, or the
-    hold's detail), recommends the "Confirm type change" action (`accept-types`), then the "Retry" action, when the
+    hold's detail), recommends the "Confirm type change" action, then the "Retry" action, when the
     change can't have changed a value, and the "Resync" action when it can or it can't tell. It says it can't
     see whether the ALTER used a USING expression, and asks the owner to confirm before any dry run.
   - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to.

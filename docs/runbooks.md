@@ -31,8 +31,8 @@ with `CDC_DRY_RUN=1`, then `CDC_PREVIEW_ID` = the dry run's run id
 - **waiting:** the source or its slot is busy (ingest's lease, a reader on the slot). Click
   **Run again** later; if the preview was already spent, preview again.
 
-**Typed first:** recover slot, skip to LSN, quarantine and delete source take their exact
-confirmation **before** the preview (`RECOVER <source> EPOCH <n+1>`, `SKIP <source> TO
+**Typed first:** the "Recover slot", "Skip to LSN", "Quarantine" and "Delete source" actions take
+their exact confirmation **before** the preview (`RECOVER <source> EPOCH <n+1>`, `SKIP <source> TO
 <X/Y>`, `QUARANTINE <schema.table> UNIT <epoch> <X/Y>..<X/Y>`, `DELETE <source>`): the panel
 shows the literal to type. The Flights check it on every run.
 
@@ -61,24 +61,25 @@ Dive's screens and their action panel.
 **Diagnosis:**
 1. **Source page → Pipeline → Ingest:** the last run, and when the last failure was.
 2. **Source page → WAL limit and slot → Slots:** every slot with its role. A **pending**
-   `<slot>_e<n>` means an earlier recovery was interrupted; Recover slot resumes it.
+   `<slot>_e<n>` means an earlier recovery was interrupted; the "Recover slot" action resumes it.
 3. **Source page → Retained WAL, last 7 days:** whether retained WAL grew toward the limit
    before the loss. That's a sign of the source disk filling (see below).
 
 **Action (the owner):**
-1. **Source page → Danger zone → Recover slot** (recommended while the slot is lost or
+1. **Source page → Danger zone → the "Recover slot" action** (recommended while the slot is lost or
    missing; the Overview's Recover slot button leads there). Type `RECOVER <source> EPOCH
    <n+1>`, preview, then run. The preview shows the new slot name and that every table becomes
    `needs_resync`.
    - **If Slots then lists a leftover old slot,** click **Finish recovery** on its row. It
      repeats the same transition and drops the old slot; it never starts another recovery.
-     (Without a recorded transition it repeats the recover-slot that began the current epoch.
-     If that epoch began with Skip to LSN instead, the run is refused and nothing changes:
+     (Without a recorded transition it repeats the "Recover slot" action that began the current
+     epoch. If that epoch began with the "Skip to LSN" action instead, the run is refused and nothing changes:
      run the epoch Flight with `CDC_ACTION=skip-to-lsn` and the skip's original LSN.)
-2. **Source page → Recovery → Resync next queued table.** Each run starts one rebuild and says
-   how many remain; run it again until none remain.
+2. **Source page → Recovery → the "Resync next queued table" action.** Each run starts one
+   rebuild and says how many remain; run it again until none remain.
    - **Insert-only tables** (the Recovery panel's Insert-only bucket) aren't in that queue:
-     open each one's drawer and choose Resync (an exact re-snapshot) or Start from log.
+     open each one's drawer and use the "Resync" action (an exact re-snapshot) or the "Start
+     from log" action.
 3. **Source page → Recovery:** watch rebuilt, rebuilding, failed, queued and insert-only.
 
 **Done when:**
@@ -100,13 +101,13 @@ Dive's screens and their action panel.
 2. **The drawer → Gaps and quarantines** lists earlier gaps in the same table.
 
 **Action, one of (the owner), in the table's drawer:**
-- **(a) Quarantine.** Type `QUARANTINE <schema.table> UNIT <epoch> <X/Y>..<X/Y>` (the panel
+- **(a) The "Quarantine" action.** Type `QUARANTINE <schema.table> UNIT <epoch> <X/Y>..<X/Y>` (the panel
   shows it, built from the blocked batch), then preview: it states the gap (the rows that
   unit's commits touched may diverge). Then run.
-  - Apply goes on at its next run. **Resync** the table when convenient to close the gap.
-- **(b) Resync.** Type the table name to confirm. It rebuilds from the source, so nothing is
-  lost.
-- **Expert path:** repair the mirror by SQL, then **Retry**. The blocked commit is taken from
+  - Apply goes on at its next run. Use the **"Resync" action** when convenient to close the gap.
+- **(b) The "Resync" action.** Type the table name to confirm. It rebuilds from the source, so
+  nothing is lost.
+- **Expert path:** repair the mirror by SQL, then use the **"Retry" action**. The blocked commit is taken from
   the row, and it must still be the one blocking.
 
 **Done when:**
@@ -126,11 +127,12 @@ Dive's screens and their action panel.
    mode nothing is released yet; `on` releases it ([operations.md](operations.md)).
 
 **Action (the owner), in the table's drawer:**
-- **Before it expires:** **Resume**; or fix why apply isn't running (Source page → Pipeline
-  → Apply).
+- **Before it expires:** the **"Resume" action**; or fix why apply isn't running (Source page
+  → Pipeline → Apply).
 - **After it expires:** the table is `needs_resync` (Needs action, "Needs resync: …"), and
-  its drawer's Gaps and quarantines lists the expiration as open. Resume is refused, because
-  the state isn't `paused`. **Resync** (a plain confirm from `needs_resync`).
+  its drawer's Gaps and quarantines lists the expiration as open. The "Resume" action is
+  refused, because the state isn't `paused`. Use the **"Resync" action** (a plain confirm from
+  `needs_resync`).
 
 **Done when:** the table reads OK on a new generation, and its expiration shows closed.
 
@@ -144,25 +146,28 @@ These are shorter, and each points to the same screens:
   - Check Source page → Pipeline → Ingest (is it running?).
   - End the long transaction on the source.
   - If the slot is lost anyway, follow R1.
-- **Schema change (Needs action with a schema detail):** resync the table (R2 (b)).
+- **Schema change (Needs action with a schema detail):** follow the hold's detail: for a
+  changed column type, the "Confirm type change" action, then the "Retry" action, when no value
+  changed; for a missing column, the "Resolve missing columns" action, then the "Retry" action;
+  otherwise the "Resync" action (R2 (b)).
 - **Quarantine a transaction:** R2 (a).
-- **Resync one table:** its drawer → **Resync**. Watch it in its drawer (Backfill). Done when
-  it reads OK on the new generation.
-- **Pause a table:** its drawer → **Pause** (a live table). Resume it before its pin's
-  estimated expiry (R3).
+- **Resync one table:** its drawer → the **"Resync" action**. Watch it in its drawer (Backfill).
+  Done when it reads OK on the new generation.
+- **Pause a table:** its drawer → the **"Pause" action** (a live table). Use the "Resume"
+  action before its pin's estimated expiry (R3).
 - **Add a table:** a Not enabled table (Source page → Not enabled) is in the publication:
-  **Enable**. Then watch it in its drawer.
-- **Remove a table:** its drawer → **Remove**.
+  the **"Enable" action**. Then watch it in its drawer.
+- **Remove a table:** its drawer → the **"Remove" action**.
   - A table whose source table is gone needs a plain confirm.
   - A table that still exists needs `REMOVE <schema.table>` typed. Only a re-add plus a full
     backfill undoes it. The replica table is kept.
-- **Skip to LSN (destructive):** Source page → Danger zone → **Skip to LSN**. Type the LSN,
+- **Skip to LSN (destructive):** Source page → Danger zone → the **"Skip to LSN" action**. Type the LSN,
   then `SKIP <source> TO <X/Y>`, then preview: it shows the WAL it abandons. Then run. It
   begins a new epoch: every table needs a resync, and the skipped changes are lost.
-- **Compact now:** Source page → Change log retention → **Compact now**. A compaction already
+- **Compact now:** Source page → Change log retention → the **"Compact now" action**. A compaction already
   running makes it exit `busy`.
 - **Delete a source:**
-  - Source page → Danger zone → **Delete source**. Type `DELETE <source>`, then preview: it
+  - Source page → Danger zone → the **"Delete source" action**. Type `DELETE <source>`, then preview: it
     lists what it drops (what this pipeline created) and the DDL a DBA runs for the rest. Then
     run.
   - **waiting** (a reader on the slot, or ingest's lease): Run again later. A source left

@@ -32,4 +32,5 @@ lost that way: a float-key table that hit it needs a resync.
 ## Upgrading to the catalog checks
 
 A column added, or a partition attached, before the release that checks it isn't caught: the first
-read after the upgrade adopts what it finds. If such DDL filled existing rows, resync the table.
+read after the upgrade adopts what it finds. If such DDL filled existing rows, use the "Resync"
+action on the table.
