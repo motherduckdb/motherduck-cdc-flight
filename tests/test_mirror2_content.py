@@ -170,11 +170,22 @@ class Mirrors:
             self.con.execute(f"DROP TABLE {target}")
 
 
+# The frozen format-1 reference words its TRUNCATE hold as the old build did; the
+# current fold names the action ("Resync"). Same hold, same state and commit.
+_REF_TEXT = {
+    "TRUNCATE requires a new generation": 'the source table was truncated; use the "Resync" action'
+}
+
+
+def _held(exc):
+    return ("blocked", exc.state, _REF_TEXT.get(str(exc), str(exc)), exc.commit_lsn)
+
+
 def materialize(mirrors, path, fold):
     try:
         mirrors.write(path, fold())
     except (mirror.Blocked, mirror_ref.Blocked) as exc:
-        return ("blocked", exc.state, str(exc), exc.commit_lsn)
+        return _held(exc)
     return ("rows", mirrors.rows(path))
 
 

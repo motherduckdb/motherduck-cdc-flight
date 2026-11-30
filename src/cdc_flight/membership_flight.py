@@ -365,7 +365,7 @@ def perform(log, apply, pg, inputs, *, run_id, actor, owner, trigger, run=None, 
     out["next_steps"] = [
         s
         for s in out["next_steps"]
-        if not s.startswith("run backfill") and not (append and s.startswith(f"start {table} from"))
+        if not s.startswith("run backfill") and not (append and s == membership._start_step(table))
     ]
     return out
 

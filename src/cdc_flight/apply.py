@@ -155,8 +155,9 @@ def _back_below_the_level(columns, current):
     if back:
         raise Blocked(
             "needs_action",
-            f"column {back[0]!r} was dropped and is back; dropped-column handling waits for "
-            f"every Flight at release {COLUMN_RETIRE}",
+            f"column {back[0]!r} was dropped and is back; it can't be handled automatically "
+            'until this source\'s Flights are redeployed: redeploy, then use the "Retry" '
+            'action, or use the "Resync" action',
             code=SCHEMA_CHANGED,
         )
 
@@ -280,10 +281,16 @@ def next_step(current, source_epoch, confirmed, changed, limit):
     """What one loop iteration does: ("hold", Blocked), ("done", None) or
     ("apply", high), the bound of the next batch."""
     if source_epoch != current["epoch"]:
-        return "hold", Blocked("needs_resync", "source epoch changed", code="epoch_changed")
+        return "hold", Blocked(
+            "needs_resync",
+            'the source\'s position was reset (a new epoch); use the "Resync" action',
+            code="epoch_changed",
+        )
     if changed and current["applied"] >= limit:
         return "hold", Blocked(
-            "needs_resync", "source replica identity key changed; resync", code="key_changed"
+            "needs_resync",
+            'the source table\'s key (replica identity) changed; use the "Resync" action',
+            code="key_changed",
         )
     high = min(confirmed, limit)
     if high <= current["applied"]:
@@ -1382,8 +1389,9 @@ class Apply:
                 raise Blocked(
                     "needs_action",
                     f"column {name!r} was dropped at the source but can't be removed from the "
-                    f"mirror ({str(exc).splitlines()[0]}); drop what depends on it, or set "
-                    "the table's dropped columns to retire, then retry",
+                    f"mirror ({str(exc).splitlines()[0]}); drop what depends on it, or change "
+                    'the table\'s dropped-columns setting to retire, then use the "Retry" '
+                    "action",
                     code="drop_failed",
                 ) from None
         for old, new, discards in renamed:  # an owner's mapping: before any ADD or write
@@ -1400,7 +1408,8 @@ class Apply:
                 raise Blocked(
                     "needs_action",
                     f"mirror column {column.name!r} exists but apply doesn't track it; "
-                    "drop it from the mirror and retry, or resync",
+                    'drop it from the replica, then use the "Retry" action, or use the '
+                    '"Resync" action',
                     code=SCHEMA_CHANGED,
                 )
         for column in added:

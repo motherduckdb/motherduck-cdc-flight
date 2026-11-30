@@ -581,7 +581,7 @@ def test_a_catalog_hold_holds_an_append_table_needs_action_until_start_from_log(
     env.commit(ins("3", "c"))
     env.commit(ins("4", "d"))
     result = apply(env)
-    assert result.status == "needs_action" and "start-from-log" in result.detail, result
+    assert result.status == "needs_action" and '"Start from log" action' in result.detail, result
     assert result.boundary == cut and rows(env) == Counter({("1", "a"): 1, ("2", "b"): 1})
     # The keyed table beside it is untouched by the append table's hold.
     assert env.apply.apply_table(TABLE, "keyed").status == "caught_up"
@@ -688,8 +688,9 @@ def test_a_source_retype_on_an_insert_only_table_names_its_ways_out(stores, fold
     assert result.detail == (
         "column 'v' changed type in PostgreSQL (from text to character varying(20)); the "
         "mirror's type in MotherDuck is unchanged. If the change didn't alter any values, "
-        "confirm the type change (no reload needed), then Retry. If values changed, Resync "
-        "the table (an exact re-snapshot) or start it again from the log (start-from-log)."
+        'use the "Confirm type change" action (no reload needed), then the "Retry" action. '
+        'If values changed, use the "Resync" action (an exact re-snapshot) or the '
+        '"Start from log" action.'
     )
     code, diff = env.store.con.execute(
         f"SELECT hold_code,schema_diff FROM {env.apply.mirror}._cdc.apply_state "

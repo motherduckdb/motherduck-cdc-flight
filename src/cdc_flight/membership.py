@@ -229,10 +229,7 @@ MODES = ("keyed", "append")
 
 
 def _start_step(table):
-    return (
-        f"start {table} from the log (table-action start-from-log, accepting that rows "
-        "already in the table are missing)"
-    )
+    return f'use the "Start from log" action for {table} (rows already in the table aren\'t copied)'
 
 
 def add_table(
@@ -464,8 +461,8 @@ def _append_refusal(log, pg, publication, table, found):
     holder = _row(log, name=table)
     if holder and holder["relation_id"] != oid and holder["held_reason"] != "removed":
         return (
-            "another registered table is captured under this name: remove it "
-            f"(remove-table {table}), then add this one in append mode"
+            "another registered table is captured under this name: use the "
+            f'"Remove" action on {table}, then add this one in append mode (ask the agent)'
         )
     status = release_status(log.execute)
     waiting = [c for c, s in status.items() if s == "missing"]
@@ -575,8 +572,9 @@ def _relabel(log, apply, run_id, row, schema, name, consume=None):
         return MembershipResult(
             "refused",
             new,
-            f"{old} moved to another schema; a mirror can't follow that: remove-table {old}, "
-            f"then add-table {new} (a backfill rebuilds it)",
+            f"{old} moved to another schema; a mirror can't follow that: use the "
+            f'"Remove" action on {old}, then the "Enable" action on {new} (a backfill '
+            "rebuilds it)",
         )
     current = apply.state(relation_id)
     if current is not None:

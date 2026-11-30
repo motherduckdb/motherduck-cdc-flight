@@ -114,7 +114,9 @@ def test_begin_epoch_records_seals_versions_and_is_idempotent(stores, tmp_path):
     # Every mirror of the old history holds; apply never reads the new epoch for it.
     result = h.run("items")
     assert result.status == "needs_resync"
-    assert h.state("items")[3] == "source epoch changed"
+    assert h.state("items")[3] == (
+        'the source\'s position was reset (a new epoch); use the "Resync" action'
+    )
     assert h.rows("items", "id") == [(1,)]
 
 

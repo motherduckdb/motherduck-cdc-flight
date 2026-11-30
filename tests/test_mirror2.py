@@ -159,11 +159,22 @@ class Stream:
         return {(RELATION, version): names for version, names in self.versions.items()}
 
 
+# The frozen format-1 reference words its TRUNCATE hold as the old build did; the
+# current fold names the action ("Resync"). Same hold, same state and commit.
+_REF_TEXT = {
+    "TRUNCATE requires a new generation": 'the source table was truncated; use the "Resync" action'
+}
+
+
+def _held(exc):
+    return ("blocked", exc.state, _REF_TEXT.get(str(exc), str(exc)), exc.commit_lsn)
+
+
 def outcome(run):
     try:
         state = run()
     except (mirror.Blocked, mirror_ref.Blocked) as exc:
-        return ("blocked", exc.state, str(exc), exc.commit_lsn)
+        return _held(exc)
     return ("images", {key: dataclasses.asdict(image) for key, image in state.items()})
 
 

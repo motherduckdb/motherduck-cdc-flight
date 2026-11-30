@@ -317,14 +317,22 @@ export const URGENT_S = 24 * 3600;
  * cdc_ops (key_changes stays in cdc_internal), so the Dive matches the stored text.
  */
 export const CATALOG_REASONS = {
-  pk_replaced: "the source table's primary key constraint was replaced; resync",
-  partitions_changed: 'a partition of the source table was attached or detached; resync',
-  column_default_fill: 'a column was added with a default its existing rows read without WAL; resync',
-  column_rewrite: 'a column was added while the source table was rewritten; resync',
+  pk_replaced: "the source table's primary key constraint was replaced; use the \"Resync\" action",
+  partitions_changed: "a partition of the source table was attached or detached; use the \"Resync\" action",
+  column_default_fill: "a column was added with a default value, and PostgreSQL gave it to the existing rows without logging them, so the change never reached the replica; use the \"Resync\" action",
+  column_rewrite: "a column was added while the source table was rewritten; use the \"Resync\" action",
 } as const;
 export const APPEND_CATALOG_REASONS = {
-  partitions_changed: 'a partition of the source table was attached or detached; start-from-log (it drops the rows before the new start)',
+  partitions_changed: "a partition of the source table was attached or detached; use the \"Start from log\" action (rows already in the table aren't copied)",
 } as const;
+/** The same holds as an older build worded them (before actions were named by label). */
+const LEGACY_CATALOG_REASONS: [string, string][] = [
+  ['pk_replaced', "the source table's primary key constraint was replaced; resync"],
+  ['partitions_changed', 'a partition of the source table was attached or detached; resync'],
+  ['column_default_fill', 'a column was added with a default its existing rows read without WAL; resync'],
+  ['column_rewrite', 'a column was added while the source table was rewritten; resync'],
+  ['partitions_changed', 'a partition of the source table was attached or detached; start-from-log (it drops the rows before the new start)'],
+];
 /** Registry holds of an insert-only table that is no longer valid for it (preflight). */
 export const APPEND_INVALID = ['append_identity', 'append_partitioned'] as const;
 
@@ -390,6 +398,7 @@ const reasonOf = (detail: string) => `CASE
       WHEN regexp_matches(${detail}, '^column .* changed type') THEN 'type_changed'
 ${Object.entries(CATALOG_REASONS).map(([k, v]) => `      WHEN ${detail} = ${q(v)} THEN ${q(k)}`).join('\n')}
 ${Object.entries(APPEND_CATALOG_REASONS).map(([k, v]) => `      WHEN ${detail} = ${q(v)} THEN ${q(k)}`).join('\n')}
+${LEGACY_CATALOG_REASONS.map(([k, v]) => `      WHEN ${detail} = ${q(v)} THEN ${q(k)}`).join('\n')}
     END`;
 
 /**

@@ -141,7 +141,8 @@ MARKER_COLUMN = "marker"
 # smaller page can't help. The runbook is docs/operations.md, "Backfill catch-up".
 CATCHUP_OOM = (
     "OutOfMemoryException in catch-up (SQL fold) units {}..{}: MotherDuck ran out of memory "
-    "folding this page; resync on a larger MotherDuck instance, or when the source's write "
+    'folding this page; use the "Resync" action on a larger MotherDuck instance, or when '
+    "the source's write "
     "load is lower"
 )
 

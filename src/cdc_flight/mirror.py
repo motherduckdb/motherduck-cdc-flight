@@ -239,12 +239,12 @@ def _mapped(lost, incoming, known, keys, mapping, retired_names):
         refuse("two columns renamed to one name")
     for old, target in renames.items():
         if old in keys:
-            refuse(f"key column {old!r} can't be renamed; resync")
+            refuse(f'key column {old!r} can\'t be renamed; use the "Resync" action')
         if target not in names or (target not in new and target not in retired_names):
             refuse(f"{target!r} isn't a new column in this schema change")
     for name in drops:
         if name in keys:
-            refuse(f"key column {name!r} can't be dropped; resync")
+            refuse(f'key column {name!r} can\'t be dropped; use the "Resync" action')
     return renames, drops
 
 
@@ -353,7 +353,11 @@ def reconcile(
             )
         else:
             blocked = Blocked(
-                "needs_action", f"column {lost[0].name!r} dropped or renamed", code=SCHEMA_CHANGED
+                "needs_action",
+                f"column {lost[0].name!r} dropped or renamed; use the "
+                '"Resolve missing columns" action to say whether it was renamed or dropped, '
+                'or the "Resync" action',
+                code=SCHEMA_CHANGED,
             )
         # What the hold shows, and what map-columns answers (apply_status.schema_diff).
         blocked.diff = dict(
@@ -375,7 +379,7 @@ def reconcile(
                 raise Blocked(
                     "needs_action",
                     f"the column mapping doesn't fit: renaming {column.name!r} to "
-                    f"{other.name!r} changes its type; resync",
+                    f'{other.name!r} changes its type; use the "Resync" action',
                     code=SCHEMA_CHANGED,
                 )
             kept.append(other)
@@ -396,10 +400,9 @@ def reconcile(
         old = source_type_text(column.type_oid, column.typmod)
         new = source_type_text(other.type_oid, other.typmod)
         way_out = (
-            "Resync the table (an exact re-snapshot) or start it again from the log "
-            "(start-from-log)"
+            'use the "Resync" action (an exact re-snapshot) or the "Start from log" action'
             if append
-            else "Resync the table"
+            else 'use the "Resync" action'
         )
         # The owner-facing text: the column, its source type before
         # and after, and the two ways out. The Dive matches its "column 'c' changed type".
@@ -407,7 +410,8 @@ def reconcile(
             "needs_action",
             f"column {column.name!r} changed type in PostgreSQL (from {old} to {new}); the "
             "mirror's type in MotherDuck is unchanged. If the change didn't alter any values, "
-            f"confirm the type change (no reload needed), then Retry. If values changed, {way_out}.",
+            'use the "Confirm type change" action (no reload needed), then the "Retry" '
+            f"action. If values changed, {way_out}.",
             code="type_changed",
         )
         # Every column the step retyped, for the agent and the Dive (apply_status.schema_diff).
@@ -526,7 +530,10 @@ def fold(state, events, keys, mirror_names, *, float_keys):
 
         if op == "truncate":
             raise Blocked(
-                "needs_resync", "TRUNCATE requires a new generation", commit, code="truncate"
+                "needs_resync",
+                'the source table was truncated; use the "Resync" action',
+                commit,
+                code="truncate",
             )
         if op == "delete":
             state[key_of(old)] = Image(

@@ -247,7 +247,7 @@ def test_append_capture_end_to_end(schema_source):  # noqa: F811
         schema_source, trigger=trigger, action="add", table=table, mode="append", preview_id=preview
     )
     assert (out["status"], out["result"]) == ("done", "adopted"), out
-    assert "start-from-log" in out["next_steps"][0]
+    assert '"Start from log" action' in out["next_steps"][0]
     assert trigger.calls == []  # no backfill for an append table
     assert registry() == (None, "append", "[]", None, 0, False)
     assert add().status == "already"

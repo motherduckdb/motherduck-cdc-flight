@@ -143,14 +143,15 @@ def append_refusal(
             return None
         return (
             f"{table} has no registered key (key_columns and catalog_key are empty); the "
-            "registry is inconsistent: resync or remove the table"
+            'registry is inconsistent: use the "Resync" action or the "Remove" action'
         )
     if capture_mode == "append" and append_ok:
         return None
     if capture_mode == "append":
         return (
             f"{table} is captured insert-only (append mode): a keyed backfill or resync "
-            "can't rebuild it; use start-from-log, or remove it and add it again"
+            'can\'t rebuild it; use the "Start from log" action, or the "Remove" action and '
+            'then the "Enable" action'
         )
     return (
         f"{table} is registered for {capture_mode} capture, which this release does not "
@@ -559,8 +560,8 @@ class LogBase:
                     "state,catalog_key,key_version,held_reason,held_detail,held_since,"
                     "held_checked_at) SELECT unnest(?::UINTEGER[]),unnest(?::VARCHAR[]),"
                     "unnest(?::VARCHAR[]),unnest(?::VARCHAR[]),'unmanaged',"
-                    "unnest(?::VARCHAR[]),0,'unmanaged','run add-table, or remove it from "
-                    "the publication',current_timestamp,current_timestamp "
+                    "unnest(?::VARCHAR[]),0,'unmanaged','use the \"Enable\" action, or remove it "
+                    "from the publication',current_timestamp,current_timestamp "
                     "ON CONFLICT DO NOTHING",
                     [
                         [t["oid"] for t in new],

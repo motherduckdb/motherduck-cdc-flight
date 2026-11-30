@@ -88,9 +88,10 @@ def append_batch(apply, relation_id, current, events, descriptors):
         if op in ("update", "delete"):
             blocked = Blocked(
                 "needs_action",
-                f"append_{op}: an {op.upper()} on an insert-only table; resync it (an "
-                "exact re-snapshot, which holds again if the table keeps changing rows), "
-                "quarantine its unit, start it again from the log, or remove the table",
+                f"append_{op}: an {op.upper()} on an insert-only table; use the "
+                '"Resync" action (an exact re-snapshot, which holds again if the table keeps '
+                'changing rows), the "Quarantine" action for its batch, the "Start from log" '
+                'action, or the "Remove" action',
                 commit,
                 code=f"append_{op}",
             )

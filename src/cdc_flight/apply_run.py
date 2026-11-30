@@ -671,7 +671,7 @@ class ApplyRun(SqlWrite, Apply):
             )
         return event["unit_start_lsn"], Blocked(
             "needs_resync",
-            "source replica identity key changed; resync",
+            'the source table\'s key (replica identity) changed; use the "Resync" action',
             event["commit_lsn"],
             code="key_changed",
         )
