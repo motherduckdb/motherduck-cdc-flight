@@ -203,6 +203,8 @@ FLIGHTS = {
     # Since when the schedule has been what it is: a redeploy with the same schedule keeps
     # it, so a late ingest isn't forgiven by an unrelated deploy (the alerts view).
     "schedule_since TIMESTAMPTZ,"
+    # The Flight's max_runtime_sec, for the notifier's stuck-run check (NULL: unknown).
+    "max_runtime_sec INTEGER,"
     "PRIMARY KEY(source_id,command)"
 }
 

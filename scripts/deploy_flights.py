@@ -676,13 +676,13 @@ class MD:
                 writer.execute(
                     "INSERT INTO {o}flights (source_id, command, flight_id, flight_name, "
                     "flight_version, package, package_version, written_at, written_by, "
-                    "schedule, interval_s, schedule_since) "
+                    "schedule, interval_s, schedule_since, max_runtime_sec) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, ?, ?, ?, coalesce(("
                     "SELECT p.schedule_since FROM cdc_deploy_prev p WHERE p.command = ? "
-                    "AND p.schedule = ?), current_timestamp))",
+                    "AND p.schedule = ?), current_timestamp), ?)",
                     [source, row["command"], row["id"], row["name"], row["version"],
                      package, version, user, row.get("schedule"), row.get("interval_s"),
-                     row["command"], row.get("schedule")],
+                     row["command"], row.get("schedule"), row.get("max_runtime_sec")],
                 )  # fmt: skip
             writer.execute("DELETE FROM {o}alert_settings WHERE source_id = ?", [source])
             for rule, threshold, enabled, muted_until in alerts:
@@ -1167,7 +1167,14 @@ def registry_rows(src, rows):
     for row in rows:
         schedule = schedule_of(src, row["command"])
         interval = None if schedule == "none" else cron_interval(schedule)
-        out.append(dict(row, schedule=schedule, interval_s=interval))
+        out.append(
+            dict(
+                row,
+                schedule=schedule,
+                interval_s=interval,
+                max_runtime_sec=src.flights[row["command"]].max_runtime_sec,
+            )
+        )
     return out
 
 
