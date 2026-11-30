@@ -1,0 +1,73 @@
+"""alert_rules: the hold-code and run-status maps against their sources (hold_codes, the
+Dive), and the action labels the next steps name against the Dive's actions."""
+
+import json
+import re
+from pathlib import Path
+
+from cdc_flight import alert_rules
+from cdc_flight.hold_codes import HOLD_CODES
+
+ROOT = Path(__file__).resolve().parents[1]
+QUERIES = (ROOT / "dive/src/queries.ts").read_text()
+ACTIONS = (ROOT / "dive/src/actions.ts").read_text()
+AGENT = (ROOT / "dive/src/agent.ts").read_text()
+SNAPSHOT = json.loads((ROOT / "dive/queries.snapshot.json").read_text())
+
+
+def test_every_hold_code_has_a_kind_and_a_next_step():
+    assert set(alert_rules.HOLD_KIND) == set(HOLD_CODES)
+    assert set(alert_rules.HOLD_NEXT) == set(HOLD_CODES)
+
+
+def test_the_hold_kinds_are_the_dives():
+    assert alert_rules.HOLD_KIND == SNAPSHOT["hold_code_kind"]
+
+
+def _status_health_ts():
+    body = QUERIES.split("export const STATUS_HEALTH", 1)[1].split("\n};", 1)[0]
+    out = {}
+    for flight, inner in re.findall(r"\n  (\w+): \{(.*?)\}", body, re.S):
+        out[flight] = dict(re.findall(r"(\w+): '(\w+)'", inner))
+    return out
+
+
+def test_the_status_health_is_the_dives():
+    parsed = _status_health_ts()
+    assert set(parsed) == {"ingest", "apply", "backfill", "compaction"}
+    assert alert_rules.STATUS_HEALTH == parsed
+
+
+def test_next_steps_name_only_real_actions():
+    """Each quoted name before "action" is a Dive action label, or the owner-facing name of
+    an agent-only action (DEVELOPING.md: name actions by their quoted label)."""
+    labels = set(re.findall(r"label: '([^']+)'", ACTIONS))
+    # The actions without a Dive button keep the label the agent gives them (agent.ts).
+    owner_label = AGENT.split("const OWNER_LABEL", 1)[1].split("};", 1)[0]
+    labels |= set(re.findall(r"'[a-z-]+': '([^']+)'", owner_label))
+    assert {"Confirm type change", "Start first copy"} <= labels
+    named = set()
+    for text in alert_rules.HOLD_NEXT.values():
+        named |= set(re.findall(r'"([^"]+)" action', text))
+        # Nothing quoted that isn't an action name, and no internal action names.
+        assert not re.search(r"\b(map-columns|accept-types|start-from-log|resync-all)\b", text)
+    assert named and named <= labels, named - labels
+
+
+def test_rules_are_well_formed():
+    for rule, (severity, threshold, unit) in alert_rules.RULES.items():
+        assert re.fullmatch(r"[a-z_]+", rule)
+        assert severity in (alert_rules.PAGE, alert_rules.NOTIFY, alert_rules.DIGEST)
+        assert (threshold is None) == (unit is None)
+        assert threshold is None or threshold >= 0
+
+
+def test_the_docs_list_every_rule_with_its_severity():
+    text = (ROOT / "docs/alerting.md").read_text()
+    rows = dict(re.findall(r"^\| `([a-z_]+)` \| (page|notify|digest) \|", text, re.M))
+    assert rows == {r: s for r, (s, _, _) in alert_rules.RULES.items()}
+
+
+def test_not_started_names_the_start_first_copy_action():
+    """A not-started table is already enabled: its first copy is what's missing."""
+    assert '"Start first copy" action' in alert_rules.HOLD_NEXT["not_started"]

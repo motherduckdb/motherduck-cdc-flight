@@ -128,8 +128,9 @@ class FakeMD:
             raise self.releases
         return self.releases
 
-    def register(self, source, rows, package, version, user):
+    def register(self, source, rows, package, version, user, alerts=()):
         self.registered.append((source, rows, package, version))
+        self.alerts = alerts
         assert user == self.user  # md_user_info()'s username, as the audit records it
         if isinstance(self.registry, Exception):
             raise self.registry
@@ -916,3 +917,175 @@ def test_a_release_record_failure_fails_the_deploy_by_type_only(tmp_path, capsys
     summary = json.loads(out.splitlines()[-1])
     assert code == 1 and summary["result"] == "releases_failed"
     assert summary["releases"] == "failed:RuntimeError" and "secret detail" not in out
+
+
+# --- alerting: the schedule columns and [alerts] (docs/alerting.md) ------------------------
+
+
+@pytest.mark.parametrize(
+    "cron, interval",
+    [
+        ("*/3 * * * *", 180),
+        ("*/10 * * * *", 600),
+        ("0 * * * *", 3600),
+        ("17 3 * * *", 86400),
+        ("0 */6 * * *", 21600),
+        ("5,35 * * * *", 1800),
+        ("0-59/15 * * * *", 900),
+        ("*/7 * * * *", None),  # 56 -> 0 is a 4 min gap
+        ("0,10 * * * *", None),
+        ("0 9-17 * * *", None),
+        ("0 3 * * 1", None),  # a weekday field: inferred
+        ("0 3 1 * *", None),
+        ("x * * * *", None),
+        ("*/0 * * * *", None),
+        (None, None),
+    ],
+)
+def test_cron_interval(cron, interval):
+    assert df.cron_interval(cron) == interval
+
+
+def test_registry_rows_carry_the_schedule(tmp_path):
+    src = df.load_source(source_file(tmp_path))
+    rows = [dict(command=c, name=c, id="x", version=1) for c in ALL]
+    got = {r["command"]: (r["schedule"], r["interval_s"]) for r in df.registry_rows(src, rows)}
+    # The example deploys ingest disabled (setup step 7): unscheduled, never "unknown".
+    assert got["ingest"] == ("none", None)
+    assert got["apply"] == ("*/10 * * * *", 600)
+    assert got["epoch"] == ("none", None)
+    enabled = df.load_source(source_file(tmp_path, **{"enabled = false": "enabled = true"}))
+    got = {r["command"]: r["schedule"] for r in df.registry_rows(enabled, rows)}
+    assert got["ingest"] == df.INGEST_SCHEDULE
+
+
+ALERTS = """
+[alerts]
+muted_until = 2026-12-01T06:00:00Z
+[alerts.mirror_behind]
+threshold = 30
+[alerts.replica_lag]
+enabled = false
+[alerts.slot_lost]
+muted_until = 2026-12-01T07:00:00+01:00
+"""
+
+
+def test_alerts_parse_into_settings_rows(tmp_path):
+    src = df.load_source(source_file(tmp_path, text=EXAMPLE.read_text() + ALERTS))
+    import datetime
+
+    utc = datetime.timezone.utc
+    assert src.alerts == (
+        ("*", None, True, datetime.datetime(2026, 12, 1, 6, tzinfo=utc)),
+        ("mirror_behind", 30.0, True, None),
+        ("replica_lag", None, False, None),
+        ("slot_lost", None, True, datetime.datetime(2026, 12, 1, 6, tzinfo=utc)),
+    )
+    assert df.load_source(source_file(tmp_path)).alerts == ()
+
+
+@pytest.mark.parametrize(
+    "extra, message",
+    [
+        ("[alerts.nope]\nthreshold = 1", "unknown alert rule"),
+        ("[alerts.slot_lost]\nthreshold = 1", "has no threshold"),
+        ("[alerts.mirror_behind]\nthreshold = -1", "finite number >= 0"),
+        ("[alerts.mirror_behind]\nthreshold = true", "finite number >= 0"),
+        ("[alerts.mirror_behind]\nwindow = 1", "unknown key"),
+        ("[alerts.mirror_behind]\nenabled = 1", "enabled"),
+        ("[alerts]\nmuted_until = 2026-12-01T06:00:00", "offset"),
+        ('[alerts]\nmuted_until = "tomorrow"', "offset"),
+        ("[alerts.mirror_behind]\nthreshold = nan", "finite"),
+        ("[alerts.mirror_behind]\nthreshold = inf", "finite"),
+        ("[alerts.wal_retained]\nthreshold = 7", "from 0 to 1 "),
+        ("[alerts.storage_budget]\nthreshold = 150", "from 0 to 100 "),
+    ],
+)
+def test_bad_alerts_are_refused_before_any_network_call(tmp_path, extra, message):
+    path = source_file(tmp_path, text=EXAMPLE.read_text() + "\n" + extra + "\n")
+    md = FakeMD()
+    with pytest.raises(SystemExit, match=message):
+        df.main([str(path)], md=md, version=VERSION)
+    assert md.calls == []
+
+
+def test_apply_passes_the_schedule_and_alerts_to_the_registry(tmp_path, capsys):
+    md = FakeMD()
+    path = source_file(tmp_path, text=EXAMPLE.read_text() + ALERTS)
+    code, _ = run(md, path, "--apply", capsys=capsys)
+    assert code == 0
+    [(_, rows, _, _)] = md.registered
+    assert {r["command"]: r["schedule"] for r in rows}["ingest"] == "none"
+    assert [a[0] for a in md.alerts] == ["*", "mirror_behind", "replica_lag", "slot_lost"]
+
+
+def test_register_writes_flights_and_alert_settings(tmp_path):
+    """MD.register against a local DuckDB file as cdc_ops: an older flights table gains the
+    columns, and each deploy replaces the source's rows (a dropped rule goes back to default)."""
+    import duckdb
+
+    path = tmp_path / "ops.duckdb"
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{path}' AS cdc_ops")
+    # A flights table as a deploy before these columns made it.
+    con.execute(
+        "CREATE TABLE cdc_ops.flights (source_id VARCHAR,command VARCHAR,flight_id VARCHAR,"
+        "flight_name VARCHAR,flight_version INTEGER,package VARCHAR,package_version VARCHAR,"
+        "written_at TIMESTAMPTZ,written_by VARCHAR,PRIMARY KEY(source_id,command))"
+    )
+    con.execute("INSERT INTO cdc_ops.flights (source_id, command) VALUES ('other', 'ingest')")
+    md = df.MD(con)
+    rows = [dict(command="ingest", id="i", name="n-i", version=1, schedule="none", interval_s=None),
+            dict(command="apply", id="a", name="n-a", version=2, schedule="*/10 * * * *", interval_s=600)]  # fmt: skip
+    alerts = (("*", None, True, None), ("mirror_behind", 30.0, True, None))
+    assert md.register("shop", rows, SHA, VERSION, "owner", alerts) == "written"
+    assert md.register("shop", rows, SHA, VERSION, "owner", alerts[1:]) == "written"
+    got = con.execute(
+        "SELECT source_id, command, schedule, interval_s FROM cdc_ops.flights ORDER BY ALL"
+    ).fetchall()
+    assert got == [("other", "ingest", None, None), ("shop", "apply", "*/10 * * * *", 600),
+                   ("shop", "ingest", "none", None)]  # fmt: skip
+    got = con.execute(
+        "SELECT source_id, rule, threshold, enabled, written_by FROM cdc_ops.alert_settings"
+    ).fetchall()
+    assert got == [("shop", "mirror_behind", 30.0, True, "owner")]
+
+
+def test_a_growth_percentage_may_pass_100(tmp_path):
+    extra = "\n[alerts.storage_growth]\nthreshold = 300\n"
+    src = df.load_source(source_file(tmp_path, text=EXAMPLE.read_text() + extra))
+    assert src.alerts == (("storage_growth", 300.0, True, None),)
+
+
+def test_alerts_are_in_the_plan_and_its_digest(tmp_path, capsys):
+    """A mute or a disabled rule is approved like a Flight change: printed in the plan, and in
+    the digest, so --expect refuses a file whose [alerts] changed after approval. A file
+    without [alerts] keeps the digest it had before alerting existed."""
+    md = FakeMD()
+    plain = source_file(tmp_path)
+    code, out = run(md, plain, capsys=capsys)
+    assert code == 0 and "alerts: defaults" in out
+    plain_digest = re.search(r"^plan digest: (\w+)$", out, re.M).group(1)
+    steps = df.plan(md, df.load_source(plain), VERSION)
+    assert plain_digest == df.digest("my-org", steps) == df.digest("my-org", steps, ())
+
+    muted = source_file(tmp_path, text=EXAMPLE.read_text() + ALERTS, name="muted.toml")
+    code, out = run(md, muted, capsys=capsys)
+    assert "alerts: * muted_until=2026-12-01T06:00:00+00:00" in out
+    assert "alerts: replica_lag enabled=false" in out
+    assert "alerts: mirror_behind threshold=30" in out
+    assert json.loads(out.splitlines()[-1])["alerts"][0].startswith("alerts: *")
+    muted_digest = re.search(r"^plan digest: (\w+)$", out, re.M).group(1)
+    assert muted_digest != plain_digest
+    # The approved plan had no [alerts]; the file gained a mute since: refused, nothing written.
+    with pytest.raises(SystemExit, match="differs from the approved"):
+        df.main([str(muted), "--apply", "--expect", plain_digest], md=md, version=VERSION)
+    assert md.registered == []
+
+
+def test_the_digest_tells_close_thresholds_apart():
+    one = (("wal_retained_bytes", 1234567.0, True, None),)
+    two = (("wal_retained_bytes", 1234568.0, True, None),)
+    assert df.alert_lines(one) == df.alert_lines(two)  # the plan's text rounds
+    assert df.digest("o", [], one) != df.digest("o", [], two)

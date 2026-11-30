@@ -34,9 +34,11 @@ every key.
 import argparse
 import ast
 import dataclasses
+import datetime
 import hashlib
 import importlib
 import json
+import math
 import os
 import re
 import sys
@@ -49,10 +51,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import build_flight  # noqa: E402
 
-from cdc_flight import drop_mode  # noqa: E402
+from cdc_flight import alert_rules, drop_mode  # noqa: E402
 from cdc_flight.chain import FLIGHT_CONFIG  # noqa: E402
 from cdc_flight.config import identifier  # noqa: E402
-from cdc_flight.ops_schema import FLIGHTS  # noqa: E402
+from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS  # noqa: E402
 
 # Creation order: a Flight's dependencies come first (ingest bakes apply's id into its
 # config; the action Flights bake backfill's and compact's into their OWNER).
@@ -141,6 +143,9 @@ class Source:
     # [apply] dropped_columns: what apply does with a column dropped at the source (retire,
     # the default, or remove; drop_mode.py), baked into the apply and table-action stubs.
     dropped_columns: str = "retire"
+    # [alerts]: (rule, threshold, enabled, muted_until) rows for cdc_ops.alert_settings; rule
+    # '*' carries a source-wide muted_until. Not a Flight setting: no plan or stub changes.
+    alerts: tuple = ()
 
     @property
     def dsn_env(self):
@@ -175,6 +180,7 @@ SCHEMA = {
         "destructive",
         "apply",
         "flights",
+        "alerts",
     },  # fmt: skip
     "postgres": {
         "secret",
@@ -193,6 +199,8 @@ SCHEMA = {
     "destructive": {"enabled"},
     "apply": {"dropped_columns"},
     "flight": {"name", "schedule", "max_runtime_sec", "instance"},
+    # [alerts]: muted_until for every rule, or [alerts.<rule>] (alert_rules.RULES).
+    "alert": {"threshold", "enabled", "muted_until"},
 }
 
 
@@ -377,7 +385,114 @@ def load_source(path):
         destructive=flag(raw.get("destructive", {}).get("enabled"), "destructive.enabled", True),
         dropped_columns=dropped_columns(raw.get("apply", {}).get("dropped_columns")),
         flights=settings,
+        alerts=alert_settings(raw.get("alerts", {})),
     )
+
+
+def _muted_until(value, where):
+    if value is None:
+        return None
+    if not isinstance(value, datetime.datetime) or value.tzinfo is None:
+        raise SourceError(f"{where} must be a date-time with an offset (2026-12-01T06:00:00Z)")
+    return value.astimezone(datetime.timezone.utc)
+
+
+def alert_settings(raw):
+    """[alerts] as cdc_ops.alert_settings rows: (rule, threshold, enabled, muted_until)."""
+    if not isinstance(raw, dict):
+        raise SourceError("[alerts] must be a table")
+    rows = []
+    for key, value in raw.items():
+        if key == "muted_until":
+            rows.append(("*", None, True, _muted_until(value, "alerts.muted_until")))
+            continue
+        if key not in alert_rules.RULES:
+            raise SourceError(
+                f"unknown alert rule [alerts.{key}]: one of {sorted(alert_rules.RULES)}"
+            )
+        _keys(value, SCHEMA["alert"], f"[alerts.{key}]")
+        threshold = value.get("threshold")
+        if threshold is not None:
+            if alert_rules.RULES[key][1] is None:
+                raise SourceError(f"alerts.{key} has no threshold")
+            unit = alert_rules.threshold_unit(key)
+            # A fraction can't pass 1, nor a share of a budget 100 %: such a rule never fires.
+            ceiling = (
+                1
+                if unit.startswith("fraction")
+                else 100
+                if unit.startswith("percent of")
+                else math.inf
+            )
+            if (
+                isinstance(threshold, bool)
+                or not isinstance(threshold, (int, float))
+                or not math.isfinite(threshold)
+                or not 0 <= threshold <= ceiling
+            ):
+                raise SourceError(
+                    f"alerts.{key}.threshold must be a finite number "
+                    + (">= 0" if ceiling == math.inf else f"from 0 to {ceiling:g}")
+                    + f" ({unit})"
+                )
+            threshold = float(threshold)
+        enabled = value.get("enabled", True)
+        if not isinstance(enabled, bool):
+            raise SourceError(f"alerts.{key}.enabled must be true or false")
+        rows.append(
+            (
+                key,
+                threshold,
+                enabled,
+                _muted_until(value.get("muted_until"), f"alerts.{key}.muted_until"),
+            )
+        )
+    return tuple(sorted(rows, key=lambda r: r[0]))
+
+
+def _cron_field(field, low, high):
+    """The values a cron field matches (*, a, a-b, */n, a-b/n, lists), or None if unparsed."""
+    values = set()
+    for part in field.split(","):
+        base, _, step = part.partition("/")
+        if base == "*":
+            start, end = low, high
+        elif re.fullmatch(r"\d+-\d+", base):
+            start, end = map(int, base.split("-"))
+        elif re.fullmatch(r"\d+", base):
+            start = end = int(base)
+            if step:
+                end = high
+        else:
+            return None
+        if not (low <= start <= end <= high) or (step and not step.isdigit()) or step == "0":
+            return None
+        values.update(range(start, end + 1, int(step or 1)))
+    return values
+
+
+def cron_interval(cron):
+    """The interval in seconds between a cron's runs when they're evenly spaced over a day
+    (MotherDuck reads crons in UTC; a UTC day has no DST gaps), else None (irregular, or a day-of-month, month or weekday field: alerting infers it)."""
+    if cron is None:
+        return None
+    fields = cron.split()
+    if len(fields) != 5 or fields[2:] != ["*", "*", "*"]:
+        return None
+    minutes, hours = _cron_field(fields[0], 0, 59), _cron_field(fields[1], 0, 23)
+    if not minutes or not hours:
+        return None
+    times = sorted(h * 60 + m for h in hours for m in minutes)
+    gaps = {b - a for a, b in zip(times, times[1:])} | {times[0] + 1440 - times[-1]}
+    return gaps.pop() * 60 if len(gaps) == 1 else None
+
+
+def schedule_of(src, command):
+    """The deployed schedule of `command`, as cdc_ops.flights.schedule records it: its cron,
+    or 'none' when unscheduled (ingest until [ingest] enabled; an action Flight)."""
+    if command == "ingest":
+        return INGEST_SCHEDULE if src.ingest_enabled else "none"
+    return src.flights[command].schedule or "none"
 
 
 # --- the desired Flights --------------------------------------------------------------
@@ -481,9 +596,8 @@ def desired(src, command, ids, version):
     secrets = [token] if token else []
     if command in build_flight.PG_COMMANDS:
         secrets.insert(0, src.secret_for(command))
-    schedule = s.schedule
-    if command == "ingest":
-        schedule = INGEST_SCHEDULE if src.ingest_enabled else None
+    schedule = schedule_of(src, command)
+    schedule = None if schedule == "none" else schedule
     return Desired(
         command=command,
         name=s.name,
@@ -529,9 +643,11 @@ class MD:
         row = self._rows("SELECT org_name, username FROM md_user_info()")[0]
         return row["org_name"], row["username"]
 
-    def register(self, source, rows, package, version, user, database="cdc_ops"):
-        """Replace `source`'s rows in `database`.main.flights with the read-back Flights,
-        in one transaction, then snapshot it for share readers. 'written', or
+    def register(self, source, rows, package, version, user, alerts=(), database="cdc_ops"):
+        """Replace `source`'s rows in `database`.main.flights with the read-back Flights
+        (each row's `schedule` and `interval_s` too: registry_rows), and its
+        alert_settings rows with `alerts` (Source.alerts), in one transaction, then
+        snapshot it for share readers. 'written', or
         'skipped:no_database' when MotherDuck confirms the database doesn't exist (a
         deploy never creates it: docs/setup.md, step 7). `user`: md_user_info()'s username,
         as audit.token_user records it."""
@@ -543,18 +659,27 @@ class MD:
         if not attach_motherduck(self.con, store, database):
             return "skipped:no_database"
         writer = ops.Ops(self.con, None, source, database)
-        writer._schema(FLIGHTS)
+        writer._schema({**FLIGHTS, **ALERT_SETTINGS})
         writer.execute("BEGIN TRANSACTION")
         try:
             writer.execute("DELETE FROM {o}flights WHERE source_id = ?", [source])
             for row in rows:
                 writer.execute(
                     "INSERT INTO {o}flights (source_id, command, flight_id, flight_name, "
-                    "flight_version, package, package_version, written_at, written_by) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, ?)",
+                    "flight_version, package, package_version, written_at, written_by, "
+                    "schedule, interval_s) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, ?, ?, ?)",
                     [source, row["command"], row["id"], row["name"], row["version"],
-                     package, version, user],
+                     package, version, user, row.get("schedule"), row.get("interval_s")],
                 )  # fmt: skip
+            writer.execute("DELETE FROM {o}alert_settings WHERE source_id = ?", [source])
+            for rule, threshold, enabled, muted_until in alerts:
+                writer.execute(
+                    "INSERT INTO {o}alert_settings (source_id, rule, threshold, enabled, "
+                    "muted_until, written_at, written_by) "
+                    "VALUES (?, ?, ?, ?, ?, current_timestamp, ?)",
+                    [source, rule, threshold, enabled, muted_until, user],
+                )
             writer.execute("COMMIT")
         except BaseException:
             try:  # a failed COMMIT or a lost connection has no transaction left to roll back
@@ -835,10 +960,28 @@ def content(d):
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
-def digest(org, steps):
+def alert_lines(alerts):
+    """The plan's [alerts] section: the alert_settings rows the deploy will write."""
+    if not alerts:
+        return ["alerts: defaults (no [alerts]; replaces any earlier settings of this source)"]
+    out = []
+    for rule, threshold, enabled, muted_until in alerts:
+        parts = [] if threshold is None else [f"threshold={threshold:g}"]
+        parts += [] if enabled else ["enabled=false"]
+        parts += [] if muted_until is None else [f"muted_until={muted_until.isoformat()}"]
+        out.append(f"alerts: {rule} {' '.join(parts)}")
+    return out
+
+
+def digest(org, steps, alerts=()):
     """The approval handle: --apply --expect must match the printed plan's digest. The org
-    is in it too: a plan of creates only has no Flight ids to tie it to one."""
-    text = json.dumps([org, *(s.key() for s in steps)])
+    is in it too: a plan of creates only has no Flight ids to tie it to one. The [alerts]
+    rows are in it when the file has any, so a mute or a disabled rule is approved like a
+    Flight change (a file without [alerts] keeps the digest it had before alerting)."""
+    key = [org, *(s.key() for s in steps)]
+    if alerts:  # exact values (repr), not the plan's rounded text
+        key.append(["alerts", [[r, repr(t), e, m and m.isoformat()] for r, t, e, m in alerts]])
+    text = json.dumps(key)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -963,7 +1106,7 @@ def apply(md, src, version, expect, *, adopt=False, disable_ingest=False):
     (actions, fields, Flight ids and the desired content) must hash to `expect`, the digest
     the approved plan printed, or nothing is changed."""
     again = plan(md, src, version, adopt=adopt, disable_ingest=disable_ingest)
-    if digest(src.org, again) != expect:
+    if digest(src.org, again, src.alerts) != expect:
         raise SystemExit("refused: the plan differs from the approved one (digest); plan again")
     done = []
     for step in again:
@@ -985,6 +1128,17 @@ def apply(md, src, version, expect, *, adopt=False, disable_ingest=False):
                 md.update(step.flight_id, d, fields)
         done.append(step.command)
     return done
+
+
+def registry_rows(src, rows):
+    """The read-back rows with each Flight's schedule ('none' when unscheduled) and its
+    interval in seconds (NULL when irregular), as cdc_ops.flights records them."""
+    out = []
+    for row in rows:
+        schedule = schedule_of(src, row["command"])
+        interval = None if schedule == "none" else cron_interval(schedule)
+        out.append(dict(row, schedule=schedule, interval_s=interval))
+    return out
 
 
 def read_back(md, src, version):
@@ -1061,9 +1215,12 @@ def main(argv=None, md=None, version=None):
     for step in steps:
         print("  " + step.line())
     refused = [s for s in steps if s.action == "REFUSE"]
-    print(f"plan digest: {digest(src.org, steps)}")
-    summary = dict(source=src.source, org=src.org, package=src.package, digest=digest(src.org, steps),
-                   plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields) for s in steps])  # fmt: skip
+    for line in alert_lines(src.alerts):
+        print("  " + line)
+    print(f"plan digest: {digest(src.org, steps, src.alerts)}")
+    summary = dict(source=src.source, org=src.org, package=src.package, digest=digest(src.org, steps, src.alerts),
+                   plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields) for s in steps],
+                   alerts=alert_lines(src.alerts))  # fmt: skip
     if refused or not args.apply:
         summary["result"] = "refused" if refused else "plan"
         print(json.dumps(summary))
@@ -1077,7 +1234,9 @@ def main(argv=None, md=None, version=None):
     summary["registry"] = "skipped:read_back_failed"
     if ok:
         try:
-            summary["registry"] = md.register(src.source, rows, src.package, version, user)
+            summary["registry"] = md.register(
+                src.source, registry_rows(src, rows), src.package, version, user, src.alerts
+            )
         except Exception as exc:
             summary.update(registry=f"failed:{type(exc).__name__}", result="registry_failed")
             ok = False

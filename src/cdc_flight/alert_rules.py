@@ -1,0 +1,128 @@
+"""The alert rules' shared constants (docs/alerting.md): each rule's severity and default
+threshold, the hold-code map (a held table's next step, naming actions by their Dive label)
+and the run-status map. The `alerts` view and the notifier are rendered from these; tests
+hold them equal to hold_codes.HOLD_CODES and to the Dive's HOLD_CODE_KIND and STATUS_HEALTH.
+No runtime imports: the notifier's single-file build inlines this module."""
+
+PAGE, NOTIFY, DIGEST = "page", "notify", "digest"
+
+
+# rule -> (severity, default threshold, unit). A threshold of None: the rule has none.
+# Per-source values live in cdc_ops.alert_settings (the deploy file's [alerts] section).
+RULES = {
+    # page
+    "ingest_absent": (PAGE, 5.0, "x interval"),
+    "wal_retained": (PAGE, 0.5, "fraction of the WAL limit"),
+    "wal_retained_bytes": (PAGE, 50.0, "GiB, when the WAL limit is unset"),
+    "slot_lost": (PAGE, None, None),
+    "mirror_behind_page": (PAGE, 60.0, "minutes"),
+    "recovery_stuck": (PAGE, 6.0, "hours"),
+    # notify
+    "new_epoch": (NOTIFY, None, None),
+    "ingest_failing": (NOTIFY, 3.0, "runs"),
+    "mirror_behind": (NOTIFY, 15.0, "minutes"),
+    "table_needs_action": (NOTIFY, 0.0, "minutes"),
+    "table_held": (NOTIFY, 15.0, "minutes"),
+    "apply_failing": (NOTIFY, 3.0, "runs"),
+    "backfill_failed": (NOTIFY, None, None),
+    "backfill_stalled": (NOTIFY, 60.0, "minutes"),
+    "replica_heartbeat": (NOTIFY, 3.0, "x heartbeat interval"),
+    "replica_lag": (NOTIFY, 5.0, "minutes"),
+    "paused_expiring": (NOTIFY, 24.0, "hours"),
+    "flight_missing": (NOTIFY, None, None),
+    "flight_stuck": (NOTIFY, 10.0, "minutes past max runtime"),
+    "notifier_failing": (NOTIFY, 3.0, "runs"),
+    # daily digest
+    "compaction_problem": (DIGEST, 26.0, "hours without a run"),
+    "consumer_expiry": (DIGEST, 72.0, "hours"),
+    "storage_budget": (DIGEST, 80.0, "percent of the storage budget"),
+    "storage_growth": (DIGEST, 50.0, "percent over the prior 7 days"),
+    "long_transaction": (DIGEST, 60.0, "minutes"),
+}
+
+
+# hold_code -> the state kind it reads as in the Dive (queries.ts HOLD_CODE_KIND, same values).
+HOLD_KIND = {
+    "append_update": "append_changed",
+    "append_delete": "append_changed",
+    "append_keyed_frames": "append_invalid",
+    "append_identity": "append_invalid",
+    "append_partitioned": "append_invalid",
+    "type_changed": "type_changed",
+    **{c: "catalog_changed" for c in (
+        "pk_replaced", "partitions_changed", "column_default_fill", "column_rewrite")},
+    **{c: "blocked" for c in (
+        "schema_changed", "source_mismatch", "poison", "missing_baseline", "incomplete_insert",
+        "unsupported_change", "key_cell", "key_change_ambiguous", "pin_invariant", "drop_failed")},
+    **{c: "needs_resync" for c in (
+        "key_changed", "epoch_changed", "history_lost", "retention_expired", "truncate")},
+    "paused": "paused",
+    "not_started": "not_started",
+    "removed": "removed",
+    "unmanaged": "not_enabled",
+    **{c: "registry" for c in (
+        "dropped", "renamed", "replaced", "unpublished", "invalid_kind", "no_select", "no_key",
+        "identity_not_full", "leaf_invalid", "publication_filter")},
+}  # fmt: skip
+
+
+# hold_code -> the next step, as operations.md's "Hold codes" table says it, short. Actions
+# are named by their Dive label in double quotes, then "action" (DEVELOPING.md).
+_REGISTRY = "fix the source table or its grants (operations.md, Hold codes), then the next ingest run re-checks it"
+HOLD_NEXT = {
+    "append_update": 'the "Resync" action, the "Quarantine" action for its unit, the "Start from log" action, or the "Remove" action',
+    "append_delete": 'the "Resync" action, the "Quarantine" action for its unit, the "Start from log" action, or the "Remove" action',
+    "append_keyed_frames": 'the "Remove" action, then add the table again',
+    "type_changed": 'if no value changed, the "Confirm type change" action (ask the agent), then the "Retry" action; if values changed, the "Resync" action',
+    "schema_changed": 'for a missing column, the "Resolve missing columns" action, then the "Retry" action; otherwise repair the mirror and use the "Retry" action, or the "Resync" action',
+    "source_mismatch": 'repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action',
+    "poison": 'the "Quarantine" action for the unit, or repair it and use the "Retry" action',
+    "missing_baseline": 'repair it and use the "Retry" action, or the "Resync" action',
+    "incomplete_insert": 'repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action',
+    "unsupported_change": 'repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action',
+    "key_cell": 'repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action',
+    "key_change_ambiguous": 'repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action',
+    "drop_failed": 'drop what depends on the column, or change the table\'s dropped-columns setting to retire, then the "Retry" action',
+    "pin_invariant": 'inspect the table\'s registry and retention pins, repair, then the "Retry" action',
+    "key_changed": 'the "Resync" action',
+    "epoch_changed": 'the "Resync" action',
+    "history_lost": 'the "Resync" action',
+    "retention_expired": 'the "Resync" action',
+    "truncate": 'the "Resync" action',
+    "pk_replaced": 'the "Resync" action, or the "Start from log" action for an insert-only table',
+    "partitions_changed": 'the "Resync" action, or the "Start from log" action for an insert-only table',
+    "column_default_fill": 'the "Resync" action, or the "Start from log" action for an insert-only table',
+    "column_rewrite": 'the "Resync" action, or the "Start from log" action for an insert-only table',
+    "paused": 'the "Resume" action',
+    "not_started": 'the "Start first copy" action (ask the agent), or see backfill_runs for a refused first backfill',
+    "append_identity": _REGISTRY,
+    "append_partitioned": _REGISTRY,
+    "removed": 'none: the table was removed',
+    "unmanaged": 'the "Enable" action',
+    **{c: _REGISTRY for c in (
+        "dropped", "renamed", "replaced", "unpublished", "invalid_kind", "no_select", "no_key",
+        "identity_not_full", "leaf_invalid", "publication_filter")},
+}  # fmt: skip
+
+
+# Each writer's run statuses -> health (the Dive's STATUS_HEALTH, same values). A status not
+# listed reads unknown, never ok.
+STATUS_HEALTH = {
+    "ingest": {"drained": "ok", "capped": "ok", "busy": "ok", "conflict": "ok", "failed": "failed"},
+    "apply": {"done": "ok", "needs_operator": "attention", "failed": "failed"},
+    "backfill": {
+        "published": "ok", "idle": "ok", "snapshotting": "ok", "catching_up": "ok",
+        "waiting_for_ingest": "ok", "waiting_for_marker": "ok", "busy": "ok", "busy_publish": "ok",
+        "done": "ok", "abandoned": "ok", "failed": "failed", "waiting_for_replay": "ok",
+        "waiting_past_replay": "ok", "waiting_for_primary": "attention",
+    },
+    "compaction": {
+        "done": "ok", "capped": "ok", "busy": "ok", "held": "attention", "failed": "failed",
+        "invariant": "failed",
+    },
+}  # fmt: skip
+
+
+def threshold_unit(rule):
+    """The unit text of `rule`'s threshold, for the deploy file's errors and the docs."""
+    return RULES[rule][2]

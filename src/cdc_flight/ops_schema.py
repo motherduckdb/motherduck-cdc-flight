@@ -195,7 +195,23 @@ SOURCES = {
 FLIGHTS = {
     "flights": "source_id VARCHAR,command VARCHAR,flight_id VARCHAR,flight_name VARCHAR,"
     "flight_version INTEGER,package VARCHAR,package_version VARCHAR,written_at TIMESTAMPTZ,"
-    "written_by VARCHAR,PRIMARY KEY(source_id,command)"
+    "written_by VARCHAR,"
+    # The deployed schedule: the cron, or 'none' when unscheduled (ingest deployed with
+    # [ingest] enabled = false, an action Flight). NULL: unknown (a row a deploy wrote before
+    # these columns). interval_s: seconds between runs when evenly spaced, else NULL.
+    "schedule VARCHAR,interval_s INTEGER,"
+    "PRIMARY KEY(source_id,command)"
+}
+
+
+# Per-source alert thresholds and mutes (docs/alerting.md), written only by
+# scripts/deploy_flights.py --apply from the deploy file's [alerts] section, never by a
+# Flight's config. rule '*' with muted_until mutes every rule of the source; source_id '*'
+# holds the defaults for every source (the notifier's deploy).
+ALERT_SETTINGS = {
+    "alert_settings": "source_id VARCHAR,rule VARCHAR,threshold DOUBLE,enabled BOOLEAN,"
+    "muted_until TIMESTAMPTZ,written_at TIMESTAMPTZ,written_by VARCHAR,"
+    "PRIMARY KEY(source_id,rule)"
 }
 
 
@@ -203,6 +219,7 @@ TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
     **FLIGHTS,
+    **ALERT_SETTINGS,
     **PREFLIGHT,
     **APPLY_V2,
     **BACKFILL_V2,

@@ -22,7 +22,8 @@ the authoritative stores.
 | `compaction_status` | compaction | one per source | the last run (status, drops, prunes, kept reason, budget, expiry counts, limits in force), `pins` (JSON: every retention pin's held day, last advance, rule and estimated expiry, and how many runs in a row reported it superseded), `days` (JSON: every retained log day's status, events, bytes and LSN range), `expirations` (JSON: the last 30 days of released pins, with rule, outcome and floor) Also `format_version`, `chunks_pruned`, `units_pruned`; `batches_pruned`/`manifests_pruned` are always NULL (an earlier log format's). |
 | `preflight_status` | preflight | one per source | status, exception type, warnings |
 | `sources` | ingest | one per source | the owner-set `label` and `description` (NULL when unset or withheld), `label_revision`, `label_withheld` (why a set label isn't shown), and `owner_user` (the MotherDuck user of the token ingest ran with: the Flight owner). See [Source label](#source-label) |
-| `flights` | `scripts/deploy_flights.py --apply`, not a Flight | one per source and command | each deployed Flight's `flight_id` and `flight_name`, its `flight_version`, the `package` commit and `package_version`, `written_at` and `written_by`. Written only after a clean read-back; a deploy replaces its source's rows, so an opted-out command has none. Find a source's Flights here ([actions-api.md](actions-api.md#finding-a-sources-action-flights)). |
+| `flights` | `scripts/deploy_flights.py --apply`, not a Flight | one per source and command | each deployed Flight's `flight_id` and `flight_name`, its `flight_version`, the `package` commit and `package_version`, `written_at` and `written_by`, and its `schedule` (the cron, `none` when unscheduled, such as ingest deployed with `[ingest] enabled = false`; NULL when a deploy before this column wrote the row) with `interval_s` (seconds between runs when they're evenly spaced over a day, else NULL). Written only after a clean read-back; a deploy replaces its source's rows, so an opted-out command has none. Find a source's Flights here ([actions-api.md](actions-api.md#finding-a-sources-action-flights)). |
+| `alert_settings` | `scripts/deploy_flights.py --apply`, not a Flight | one per source and rule | the deploy file's `[alerts]` thresholds, `enabled` and `muted_until` per rule (rule `*`: a source-wide mute; source `*`: every source's default). See [alerting.md](alerting.md). |
 | `audit` | action Flights | one per action | `token_user` (the Flight owner's token), `started_by` (who started the run, when the run could read it), run id, action, inputs, dry run, result, PostgreSQL TLS for the actions that connect to it, and `request_id` (the caller's `CDC_REQUEST_ID`, NULL when not given) |
 
 JSON items carry a format version `v`; keys are only ever added.
@@ -204,13 +205,13 @@ mirror statement set both, so a later state change by an older build never shows
 | `append_keyed_frames` | needs_action | an insert-only table's frames carry a key; the "Remove" action, then add the table again (ask the agent) |
 | `type_changed` | needs_action | a column's PostgreSQL type changed under the same mirror type; the detail names the type before and after, and `apply_status.schema_diff` lists every retyped column (`changed`: column, `old`, `new`, `mirror_type`). If no value changed, the "Confirm type change" action, then the "Retry" action; if values changed, the "Resync" action |
 | `schema_changed` | needs_action | a column was renamed or retyped in the mirror, dropped together with another column change (or dropped at all before dropped-column handling is active, below), the replica identity is missing, NOTHING or differs, a reserved prefix, or duplicate names; for a missing column, the "Resolve missing columns" action (`apply_status.schema_diff` lists the missing and added columns) then the "Retry" action; otherwise repair the mirror and use the "Retry" action, or the "Resync" action |
-| `source_mismatch` | needs_action | the reader refused the stored binding or protocol |
+| `source_mismatch` | needs_action | the reader refused the stored binding or protocol; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
 | `poison` | needs_action | one unit's data error; the "Quarantine" action for the unit, or repair and use the "Retry" action |
 | `missing_baseline` | needs_action | an update of a row absent from the mirror without a full image; repair and use the "Retry" action, or the "Resync" action |
-| `incomplete_insert` | needs_action | an insert without a complete new image |
-| `unsupported_change` | needs_action | a change kind apply doesn't support |
-| `key_cell` | needs_action | a replica identity cell isn't a value |
-| `key_change_ambiguous` | needs_action | a key change with unchanged columns and no full old image |
+| `incomplete_insert` | needs_action | an insert without a complete new image; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
+| `unsupported_change` | needs_action | a change kind apply doesn't support; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
+| `key_cell` | needs_action | a replica identity cell isn't a value; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
+| `key_change_ambiguous` | needs_action | a key change with unchanged columns and no full old image; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
 | `drop_failed` | needs_action | a column dropped at the source can't be removed from the mirror (the table's dropped columns are `remove`, and something depends on the column, such as an index); drop what depends on it, or change the table's dropped-columns setting to `retire` (ask the agent), then use the "Retry" action |
 | `pin_invariant` | needs_action | completing the table's retention pin transfer found the registry inconsistent (an InvariantViolation, rolled back): inspect `_cdc.tables` and `retention_pins` for the table, repair, then use the "Retry" action; the other tables keep applying |
 | `key_changed` | needs_resync | the source's replica identity key changed; the "Resync" action |
@@ -292,15 +293,15 @@ MotherDuck statements once the tables exist (4 on a run that prunes history, whi
 label's read, and a fifth (its write) only on a run where the published label changes.
 The label read added 16 ms per run (median of 30, from an AWS host to MotherDuck), and
 the write 18 ms more. The write is skipped when less than 15 s of
-the run's budget remains, and interrupted after 5 s. A fresh database adds ten
-`CREATE TABLE IF NOT EXISTS` statements on the first report; these share that
+the run's budget remains, and interrupted after 5 s. A fresh database adds one
+`CREATE TABLE IF NOT EXISTS` statement per table on the first report; these share that
 watchdog rather than receiving extra time.
 
 ## Deploying
 
 Create the database once, as the Flights' owner (`CREATE DATABASE cdc_ops`, or the
 name in `CDC_OPS_DATABASE`). The first status report, including preflight, creates
-all ten missing tables from the shared writer DDL before inserting its own status.
+every missing table from the shared writer DDL before inserting its own status.
 The Dive can bind every query before the first compaction, apply or backfill.
 This bootstrap inserts no rows into the other writers' tables and does not alter
 existing unrelated tables; each writer retains its own additive column healing. A run never
