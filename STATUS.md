@@ -44,6 +44,11 @@ experimental release without official support. How to work in the repository is 
 
 ## Open work
 
+**Planned for 0.2.0:** CDC logs in MotherDuck; column exclusion at ingest and native mirror types, designed
+together as one change-log format version so a store migrates once; alerting; and the package version shown
+in the Dive (from the upgrade-experience item). The items below keep their detail.
+
+
 1. **Provider qualification**, in this order: Amazon Aurora PostgreSQL, Supabase, Neon, Google Cloud SQL for
    PostgreSQL, Azure Database for PostgreSQL. Each run checks enabling logical replication and the grants, TLS with
    `verify-full` (only RDS CA bundles ship today; Cloud SQL and Azure likely need another CA option), whether a
@@ -85,12 +90,22 @@ experimental release without official support. How to work in the repository is 
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
    Next: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
    would also catch a same-name drop and re-add.
-10. **Upgrade experience.** Ship the deploy tools as package commands (for example `cdc-flight-deploy` for
+10. **Alerting.** An `alerts` view in `cdc_ops` (one row per active alert: severity, source, table, message,
+   since when), so any monitoring tool can read it, and a notifier Flight that sends new and resolved alerts to
+   Slack, email or a webhook, once each. Baseline, with per-source thresholds:
+   - **page:** no successful ingest run for 5× its schedule; retained WAL over half of `max_slot_wal_keep_size`
+     (or of free disk); a lost or invalidated slot, or a new epoch; the mirror over 1 h behind the source;
+   - **notify:** the mirror over 15 min behind; a table held over 15 min (one alert per table, with its action);
+     apply failing three runs in a row; a backfill without progress for an hour; on a read replica, the
+     heartbeat job not running or replay lag over its threshold;
+   - **daily digest:** compaction failures, consumer expiry, storage growth, long-running source transactions
+     holding the slot.
+11. **Upgrade experience.** Ship the deploy tools as package commands (for example `cdc-flight-deploy` for
    `deploy_flights.py` and `deploy_dive.py`), so an upgrade is `pip install -U` plus one command without a
    repository checkout; and show each source's package version in the Dive, flagging a newer release on PyPI.
-11. **Deferred:** the notifier, and the operator drill (the destructive Flights get dry runs only until
+12. **Deferred:** the operator drill (the destructive Flights get dry runs only until
    then). Not planned: a separate source/mirror verifier.
-12. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
+13. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
    mapping a registration conflict before lease acquisition to busy (today it fails loudly and can be
    retried); measure the named metadata projections in-region before claiming a gain; still unconverted to
    typed specs: the other `apply_state` writers, ingest's hot-path source writes and the registry's
