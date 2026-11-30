@@ -997,3 +997,9 @@ def test_each_drop_can_name_its_own_mode(tmp_path):
     assert out["retired"] == ["a"] and sorted(out["removed"]) == ["b", "x"]
     assert out["columns"] == ["id", "a", "c"]
     assert "a: retire, b: remove, x: remove" in out["actions"][0][2]
+
+
+def test_set_dropped_columns_refreshes_the_tables_status():
+    from cdc_flight.action_flight import REFRESHES
+
+    assert "set-dropped-columns" in REFRESHES

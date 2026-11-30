@@ -134,8 +134,7 @@ def _schema_diff(ops, config):
 _DROPPED = ("dropped_columns", "dropped_columns_source", "dropped_columns_active")
 # releases.RELEASE_STAMPED, at mirror.COLUMN_RETIRE or declared not deployed (apply.retire_active).
 _ACTIVE = (
-    "(SELECT count(*)=5 FROM {log}releases WHERE command IN "
-    "('apply','backfill','table-action','table-membership','quarantine') AND "
+    "(SELECT count(*)={n} FROM {log}releases WHERE command IN ({commands}) AND "
     "(keyless_guard>={level} OR (keyless_guard IS NULL AND not_deployed_by IS NOT NULL)))"
 )
 
@@ -145,8 +144,10 @@ def _dropped(ops, config, log, default):
     apply's own report (its stub bakes it); another writer reports NULL, and the stored
     value stays (snapshot `keep`). The activation is read from the change log."""
     from cdc_flight.mirror import COLUMN_RETIRE
+    from cdc_flight.releases import RELEASE_STAMPED  # = apply.RETIRE_COMMANDS (tested)
 
-    active = _ACTIVE.format(log=log, level=COLUMN_RETIRE)
+    commands = ",".join(f"'{c}'" for c in RELEASE_STAMPED)
+    active = _ACTIVE.format(log=log, level=COLUMN_RETIRE, n=len(RELEASE_STAMPED), commands=commands)
     if default is None:
         return f"NULL,NULL,{active}"
     have = ops.con.execute(
@@ -154,7 +155,7 @@ def _dropped(ops, config, log, default):
         "AND table_name='apply_state' AND column_name='dropped_columns'",
         [config.mirror_database],
     ).fetchone()[0]
-    if not have:
+    if not have:  # a mirror no new apply initialized: nothing could have set a table value
         return f"'{default}','source',{active}"
     return (
         f"coalesce(s.dropped_columns,'{default}'),"
@@ -331,14 +332,20 @@ def report_apply(
     return ops.report(APPLY_V2 if v2 else APPLY, write, remaining)
 
 
-def report_table(con, config, run_id, table, database="cdc_ops", *, format_version=2):
+def report_table(
+    con, config, run_id, table, database="cdc_ops", *, format_version=2, drop_default=None
+):
     """One table's apply_status row, refreshed by an action that changed its state
-    (pause, resume, retry) so the Dive shows it before the next apply run. 2 MotherDuck
+    (pause, resume, retry, set-dropped-columns) so the Dive shows it before the next apply
+    run. `drop_default`: the source's dropped-columns default when the caller knows it
+    (a table-action stub carries it); None keeps the stored setting. 2 MotherDuck
     statements with the ATTACH; best effort, never raises."""
     ops = Ops(con, config.database, config.source_id, database)
     return ops.report(
         APPLY_V2 if format_version == 2 else APPLY,
-        lambda: apply_snapshot(ops, config, run_id, table, format_version=format_version),
+        lambda: apply_snapshot(
+            ops, config, run_id, table, format_version=format_version, drop_default=drop_default
+        ),
     )
 
 
