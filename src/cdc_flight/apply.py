@@ -155,10 +155,13 @@ def _retired_in_batch(columns):
 
 
 def column_maps(rows):
-    """{schema_version: ColumnMap} from head's column_maps list."""
+    """{(schema_version, commit_lsn): ColumnMap} from head's column_maps list. A map
+    answers one step: the one whose first event is that commit. Schema versions are
+    content-addressed, so a later, different change can land on the same version; it
+    is never answered by an old map."""
     maps = {}
     for row in rows or ():
-        renames, drops = maps.setdefault(row["v"], ([], []))
+        renames, drops = maps.setdefault((row["v"], row["c"]), ([], []))
         if row["k"] == "rename":
             renames.append((row["o"], row["n"]))
         else:
@@ -385,12 +388,14 @@ class Apply:
         "action VARCHAR, inputs_hash VARCHAR, created_at TIMESTAMPTZ, used_at TIMESTAMPTZ, "
         "used_by VARCHAR, actor VARCHAR)",
         # An owner's answer to an ambiguous schema change (the table-action map-columns),
-        # per generation and schema version: what each missing column became. Apply reads
-        # it when it reconciles that version (dev-docs/apply.md, dropped columns).
+        # per generation, schema version and the step's first commit: what each missing
+        # column became. Apply reads it for exactly that step (dev-docs/apply.md, dropped
+        # columns).
         "column_maps": "CREATE TABLE IF NOT EXISTS {m}column_maps (relation_id UINTEGER, "
-        "generation_id VARCHAR, schema_version VARCHAR, old_name VARCHAR, new_name VARCHAR, "
-        "kind VARCHAR, mode VARCHAR, run_id VARCHAR, actor VARCHAR, created_at TIMESTAMPTZ, "
-        "PRIMARY KEY(relation_id, generation_id, schema_version, old_name))",
+        "generation_id VARCHAR, schema_version VARCHAR, commit_lsn UBIGINT, old_name VARCHAR, "
+        "new_name VARCHAR, kind VARCHAR, mode VARCHAR, run_id VARCHAR, actor VARCHAR, "
+        "created_at TIMESTAMPTZ, "
+        "PRIMARY KEY(relation_id, generation_id, schema_version, commit_lsn, old_name))",
     }
     # The source key version the mirror was built under (see key_limit).
     # held_since: when the table first left `live` (kept across held-to-held
@@ -829,7 +834,7 @@ class Apply:
             + ",(SELECT list({'c':command,'g':keyless_guard,'n':not_deployed_by}) "
             "FROM {s}releases)"
             ",(SELECT list({'v':c.schema_version,'o':c.old_name,'n':c.new_name,'k':c.kind,"
-            "'m':c.mode}) FROM {m}column_maps c JOIN {m}apply_state a "
+            "'m':c.mode,'c':c.commit_lsn}) FROM {m}column_maps c JOIN {m}apply_state a "
             "USING (relation_id,generation_id) WHERE c.relation_id=(SELECT relation_id FROM r))",
             [schema, name],
         ).fetchone()
@@ -1173,7 +1178,9 @@ class Apply:
                             retire=event["commit_lsn"] if retire else None,
                             step=len(seen) - 1,
                             remove=current.get("drop_mode") == "remove",
-                            mapping=current.get("maps", {}).get(version) if retire else None,
+                            mapping=current.get("maps", {}).get((version, event["commit_lsn"]))
+                            if retire
+                            else None,
                         )
                         if not retire:
                             _back_below_the_level(columns, current)

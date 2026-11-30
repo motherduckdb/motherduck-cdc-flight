@@ -1005,13 +1005,14 @@ def _blocked_unit(apply, relation_id, observed):
     return apply._present(events, reader.descriptors(page, high=end), relation_id)
 
 
-def map_confirmation(table, observed, version, mapping):
+def map_confirmation(table, observed, version, step, mapping):
     data = [
         table,
         observed.get("unit_start_lsn"),
         observed.get("unit_end_lsn"),
         observed.get("unit_digest"),
         version,
+        step,
         [list(r) for r in mapping.renames],
         [list(d) for d in mapping.drops],
     ]
@@ -1077,10 +1078,11 @@ def map_columns(
     mapping = ColumnMap(
         tuple(sorted(tuple(r) for r in renames)), tuple(sorted((d, mode) for d in drops))
     )
-    trial = dict(current, maps={**current.get("maps", {}), version: mapping})
+    step = held.commit_lsn  # the step's first commit: the map answers this step only
+    trial = dict(current, maps={**current.get("maps", {}), (version, step): mapping})
     _, _, _, again = apply.fold_batch(relation_id, trial, presented, descriptors=descriptors)
     retired = {r.column.name for r in current.get("retired", ())}
-    text, digest = map_confirmation(table, observed, version, mapping)
+    text, digest = map_confirmation(table, observed, version, step, mapping)
     observed.update(
         schema_version=version,
         missing=diff["missing"],
@@ -1101,8 +1103,8 @@ def map_columns(
         (old, new, kind, m)
         for old, new, kind, m in apply.execute(
             "SELECT old_name,new_name,kind,mode FROM {m}column_maps WHERE relation_id=? "
-            "AND generation_id=? AND schema_version=?",
-            [relation_id, observed["generation"], version],
+            "AND generation_id=? AND schema_version=? AND commit_lsn=?",
+            [relation_id, observed["generation"], version, step],
         ).fetchall()
     )
     rows = sorted(
@@ -1149,18 +1151,19 @@ def map_columns(
                 raise _Moved
             apply.execute(
                 "DELETE FROM {m}column_maps WHERE relation_id=? AND generation_id=? "
-                "AND schema_version=?",
-                [relation_id, observed["generation"], version],
+                "AND schema_version=? AND commit_lsn=?",
+                [relation_id, observed["generation"], version, step],
             )
             for old, new, kind, m in rows:
                 apply.execute(
                     "INSERT INTO {m}column_maps (relation_id,generation_id,schema_version,"
-                    "old_name,new_name,kind,mode,run_id,actor,created_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,current_timestamp)",
+                    "commit_lsn,old_name,new_name,kind,mode,run_id,actor,created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,current_timestamp)",
                     [
                         relation_id,
                         observed["generation"],
                         version,
+                        step,
                         old,
                         new,
                         kind,

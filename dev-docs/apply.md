@@ -332,7 +332,9 @@ it runs: after the deploy, a dry run of any table action stamps table-action.
 - **An owner's mapping (`map-columns`):** a step that loses a column and isn't an
   unambiguous drop holds `schema_changed`; `apply_status.schema_diff` shows its missing
   and added columns. The table-action `map-columns` records the owner's answer in
-  `_cdc.column_maps` for that schema version (and generation): each missing column
+  `_cdc.column_maps` for that step (its generation, schema version and first commit: a
+  later change that lands on the same content-addressed version is never answered by
+  it, and holds again): each missing column
   renamed to a new one, or dropped (retired or removed: its mode, else the table's).
   The action writes nothing else; its dry run folds the blocked unit with the mapping
   exactly as apply will, so a mapping that doesn't fit is refused there. On the next

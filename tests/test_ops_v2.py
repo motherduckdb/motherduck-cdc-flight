@@ -117,12 +117,19 @@ def test_format2_apply_backfill_and_compaction_fields(stores, tmp_path, ops_db):
         assert (json.loads(got) if got else None) == expected, owner
     # A schema hold's diff: shown while the table is needs_action, NULL otherwise.
     diff = {"schema_version": "v2", "missing": [["b", "VARCHAR"]], "added": [["c", "VARCHAR"]]}
-    for state, expected in (("needs_action", diff), ("live", None)):
+    for state, code, expected in (
+        ("needs_action", "schema_changed", diff),
+        ("live", None, None),
+        ("needs_action", "poison", None),  # another hold, written by a state change
+    ):
         h.store.con.execute(
-            f"UPDATE {m}.apply_state SET state=?,schema_diff=? WHERE relation_id=?",
-            [state, json.dumps(diff), rel],
+            f"UPDATE {m}.apply_state SET state=?,schema_diff=?,hold_code=?,"
+            "hold_code_at=updated_at WHERE relation_id=?",
+            [state, json.dumps(diff), code, rel],
         )
-        ops_apply.report_table(ops_db, h.config, f"d-{state}", "public.third", format_version=2)
+        ops_apply.report_table(
+            ops_db, h.config, f"d-{state}-{code}", "public.third", format_version=2
+        )
         third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
         got = third["schema_diff"]
         assert (json.loads(got) if got else None) == expected, state

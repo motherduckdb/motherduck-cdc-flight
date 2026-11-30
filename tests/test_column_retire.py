@@ -905,3 +905,38 @@ def test_map_columns_refuses_without_a_schema_hold_or_below_the_level(tmp_path):
     assert live["actions"][0][1] == "refused" and "answers only a hold" in live["actions"][0][2]
     low = same(drive(tmp_path / "low", renamed_b_to_c(("map", dict(drops=["b"]))), level=None))
     assert low["actions"][0][1] == "refused" and "dropped-column handling" in low["actions"][0][2]
+
+
+def test_a_mapping_answers_only_its_own_step(tmp_path):
+    """Schema versions are content-addressed: a later, different change can land on the
+    mapped version with the same names lost and new. It holds and asks again; the old
+    map never answers it (the retired c stays intact)."""
+    ab, ac = AB["columns"], A_C_ONLY
+    abc = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "c", 25, -1), (0, "b", 25, -1))
+    script = [
+        ("commit", [I("1", "a1", "b1")]),
+        ("apply",),
+        ("commit", [rel(ac), I("2", "a2", "c2")]),  # RENAME b TO c
+        ("apply",),
+        ("map", dict(renames=[("b", "c")])),
+        ("retry",),
+        ("apply",),
+        ("commit", [rel(A_ONLY), I("3", "a3")]),  # DROP c: retired
+        ("apply",),
+        ("commit", [rel(ab), I("4", "a4", "b4")]),  # ADD b: back to the first layout
+        ("apply",),
+        ("commit", [rel(ac), I("5", "a5", "c5")]),  # DROP b, ADD c: the mapped layout again
+        ("apply",),
+    ]
+    del abc
+    out = same(drive(tmp_path, script))
+    assert out["state"] == "needs_action", out["results"]
+    assert any(d and d.startswith("column 'b' dropped or renamed") for _, d in out["results"])
+    assert out["retired"] == ["c"]  # its frozen values kept
+    assert [s for s, _ in out["audit"]] == ["column_renamed"]  # the first answer only
+    assert {r["id"]: r.get("c") for r in out["rows"]} == {
+        "1": "b1",
+        "2": "c2",
+        "3": None,
+        "4": None,
+    }
