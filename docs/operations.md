@@ -205,13 +205,13 @@ mirror statement set both, so a later state change by an older build never shows
 | `append_keyed_frames` | needs_action | an insert-only table's frames carry a key; the "Remove" action, then add the table again (ask the agent) |
 | `type_changed` | needs_action | a column's PostgreSQL type changed under the same mirror type; the detail names the type before and after, and `apply_status.schema_diff` lists every retyped column (`changed`: column, `old`, `new`, `mirror_type`). If no value changed, the "Confirm type change" action, then the "Retry" action; if values changed, the "Resync" action |
 | `schema_changed` | needs_action | a column was renamed or retyped in the mirror, dropped together with another column change (or dropped at all before dropped-column handling is active, below), the replica identity is missing, NOTHING or differs, a reserved prefix, or duplicate names; for a missing column, the "Resolve missing columns" action (`apply_status.schema_diff` lists the missing and added columns) then the "Retry" action; otherwise repair the mirror and use the "Retry" action, or the "Resync" action |
-| `source_mismatch` | needs_action | the reader refused the stored binding or protocol |
+| `source_mismatch` | needs_action | the reader refused the stored binding or protocol; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
 | `poison` | needs_action | one unit's data error; the "Quarantine" action for the unit, or repair and use the "Retry" action |
 | `missing_baseline` | needs_action | an update of a row absent from the mirror without a full image; repair and use the "Retry" action, or the "Resync" action |
-| `incomplete_insert` | needs_action | an insert without a complete new image |
-| `unsupported_change` | needs_action | a change kind apply doesn't support |
-| `key_cell` | needs_action | a replica identity cell isn't a value |
-| `key_change_ambiguous` | needs_action | a key change with unchanged columns and no full old image |
+| `incomplete_insert` | needs_action | an insert without a complete new image; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
+| `unsupported_change` | needs_action | a change kind apply doesn't support; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
+| `key_cell` | needs_action | a replica identity cell isn't a value; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
+| `key_change_ambiguous` | needs_action | a key change with unchanged columns and no full old image; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
 | `drop_failed` | needs_action | a column dropped at the source can't be removed from the mirror (the table's dropped columns are `remove`, and something depends on the column, such as an index); drop what depends on it, or change the table's dropped-columns setting to `retire` (ask the agent), then use the "Retry" action |
 | `pin_invariant` | needs_action | completing the table's retention pin transfer found the registry inconsistent (an InvariantViolation, rolled back): inspect `_cdc.tables` and `retention_pins` for the table, repair, then use the "Retry" action; the other tables keep applying |
 | `key_changed` | needs_resync | the source's replica identity key changed; the "Resync" action |

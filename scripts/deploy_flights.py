@@ -38,6 +38,7 @@ import datetime
 import hashlib
 import importlib
 import json
+import math
 import os
 import re
 import sys
@@ -414,13 +415,25 @@ def alert_settings(raw):
         if threshold is not None:
             if alert_rules.RULES[key][1] is None:
                 raise SourceError(f"alerts.{key} has no threshold")
+            unit = alert_rules.threshold_unit(key)
+            # A fraction can't pass 1, nor a share of a budget 100 %: such a rule never fires.
+            ceiling = (
+                1
+                if unit.startswith("fraction")
+                else 100
+                if unit.startswith("percent of")
+                else math.inf
+            )
             if (
                 isinstance(threshold, bool)
                 or not isinstance(threshold, (int, float))
-                or threshold < 0
+                or not math.isfinite(threshold)
+                or not 0 <= threshold <= ceiling
             ):
                 raise SourceError(
-                    f"alerts.{key}.threshold must be a number >= 0 ({alert_rules.threshold_unit(key)})"
+                    f"alerts.{key}.threshold must be a finite number "
+                    + (">= 0" if ceiling == math.inf else f"from 0 to {ceiling:g}")
+                    + f" ({unit})"
                 )
             threshold = float(threshold)
         enabled = value.get("enabled", True)
@@ -459,8 +472,8 @@ def _cron_field(field, low, high):
 
 
 def cron_interval(cron):
-    """The interval in seconds between a cron's runs when they're evenly spaced over a day,
-    else None (irregular, or a day-of-month, month or weekday field: alerting infers it)."""
+    """The interval in seconds between a cron's runs when they're evenly spaced over a day
+    (MotherDuck reads crons in UTC; a UTC day has no DST gaps), else None (irregular, or a day-of-month, month or weekday field: alerting infers it)."""
     if cron is None:
         return None
     fields = cron.split()
@@ -947,10 +960,28 @@ def content(d):
     return hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()
 
 
-def digest(org, steps):
+def alert_lines(alerts):
+    """The plan's [alerts] section: the alert_settings rows the deploy will write."""
+    if not alerts:
+        return ["alerts: defaults (no [alerts]; replaces any earlier settings of this source)"]
+    out = []
+    for rule, threshold, enabled, muted_until in alerts:
+        parts = [] if threshold is None else [f"threshold={threshold:g}"]
+        parts += [] if enabled else ["enabled=false"]
+        parts += [] if muted_until is None else [f"muted_until={muted_until.isoformat()}"]
+        out.append(f"alerts: {rule} {' '.join(parts)}")
+    return out
+
+
+def digest(org, steps, alerts=()):
     """The approval handle: --apply --expect must match the printed plan's digest. The org
-    is in it too: a plan of creates only has no Flight ids to tie it to one."""
-    text = json.dumps([org, *(s.key() for s in steps)])
+    is in it too: a plan of creates only has no Flight ids to tie it to one. The [alerts]
+    rows are in it when the file has any, so a mute or a disabled rule is approved like a
+    Flight change (a file without [alerts] keeps the digest it had before alerting)."""
+    key = [org, *(s.key() for s in steps)]
+    if alerts:
+        key.append(["alerts", alert_lines(alerts)])
+    text = json.dumps(key)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -1075,7 +1106,7 @@ def apply(md, src, version, expect, *, adopt=False, disable_ingest=False):
     (actions, fields, Flight ids and the desired content) must hash to `expect`, the digest
     the approved plan printed, or nothing is changed."""
     again = plan(md, src, version, adopt=adopt, disable_ingest=disable_ingest)
-    if digest(src.org, again) != expect:
+    if digest(src.org, again, src.alerts) != expect:
         raise SystemExit("refused: the plan differs from the approved one (digest); plan again")
     done = []
     for step in again:
@@ -1184,9 +1215,12 @@ def main(argv=None, md=None, version=None):
     for step in steps:
         print("  " + step.line())
     refused = [s for s in steps if s.action == "REFUSE"]
-    print(f"plan digest: {digest(src.org, steps)}")
-    summary = dict(source=src.source, org=src.org, package=src.package, digest=digest(src.org, steps),
-                   plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields) for s in steps])  # fmt: skip
+    for line in alert_lines(src.alerts):
+        print("  " + line)
+    print(f"plan digest: {digest(src.org, steps, src.alerts)}")
+    summary = dict(source=src.source, org=src.org, package=src.package, digest=digest(src.org, steps, src.alerts),
+                   plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields) for s in steps],
+                   alerts=alert_lines(src.alerts))  # fmt: skip
     if refused or not args.apply:
         summary["result"] = "refused" if refused else "plan"
         print(json.dumps(summary))

@@ -11,6 +11,7 @@ from cdc_flight.hold_codes import HOLD_CODES
 ROOT = Path(__file__).resolve().parents[1]
 QUERIES = (ROOT / "dive/src/queries.ts").read_text()
 ACTIONS = (ROOT / "dive/src/actions.ts").read_text()
+AGENT = (ROOT / "dive/src/agent.ts").read_text()
 SNAPSHOT = json.loads((ROOT / "dive/queries.snapshot.json").read_text())
 
 
@@ -40,7 +41,11 @@ def test_the_status_health_is_the_dives():
 def test_next_steps_name_only_real_actions():
     """Each quoted name before "action" is a Dive action label, or the owner-facing name of
     an agent-only action (DEVELOPING.md: name actions by their quoted label)."""
-    labels = set(re.findall(r"label: '([^']+)'", ACTIONS)) | {"Confirm type change"}
+    labels = set(re.findall(r"label: '([^']+)'", ACTIONS))
+    # The actions without a Dive button keep the label the agent gives them (agent.ts).
+    owner_label = AGENT.split("const OWNER_LABEL", 1)[1].split("};", 1)[0]
+    labels |= set(re.findall(r"'[a-z-]+': '([^']+)'", owner_label))
+    assert {"Confirm type change", "Start first copy"} <= labels
     named = set()
     for text in alert_rules.HOLD_NEXT.values():
         named |= set(re.findall(r'"([^"]+)" action', text))
@@ -61,3 +66,8 @@ def test_the_docs_list_every_rule_with_its_severity():
     text = (ROOT / "docs/alerting.md").read_text()
     rows = dict(re.findall(r"^\| `([a-z_]+)` \| (page|notify|digest) \|", text, re.M))
     assert rows == {r: s for r, (s, _, _) in alert_rules.RULES.items()}
+
+
+def test_not_started_names_the_start_first_copy_action():
+    """A not-started table is already enabled: its first copy is what's missing."""
+    assert '"Start first copy" action' in alert_rules.HOLD_NEXT["not_started"]

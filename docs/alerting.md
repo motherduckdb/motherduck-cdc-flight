@@ -66,8 +66,13 @@ threshold = 30                       # minutes (the rule's unit; see RULES)
 enabled = false
 ```
 
-- A rule's table takes `threshold` (a number ≥ 0, in the rule's unit), `enabled` (default
-  `true`) and `muted_until` (a date-time with an offset).
+- A rule's table takes `threshold` (a finite number ≥ 0, in the rule's unit; at most 1 for a
+  fraction and 100 for a percentage of a budget), `enabled` (default `true`) and
+  `muted_until` (a date-time with an offset).
+- **The plan shows them,** one `alerts:` line per row, and they're in the plan digest. A mute or
+  a disabled rule is approved like a Flight change: `--apply --expect` refuses a file whose
+  `[alerts]` changed after the plan was approved. A file without `[alerts]` prints
+  `alerts: defaults` and keeps its earlier digest.
 - Rules without a threshold (`slot_lost`, `new_epoch`, `backfill_failed`,
   `flight_missing`) refuse one.
 - Each deploy replaces the source's rows: a rule left out of the file goes back to its

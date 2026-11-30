@@ -990,12 +990,16 @@ def test_alerts_parse_into_settings_rows(tmp_path):
     [
         ("[alerts.nope]\nthreshold = 1", "unknown alert rule"),
         ("[alerts.slot_lost]\nthreshold = 1", "has no threshold"),
-        ("[alerts.mirror_behind]\nthreshold = -1", "number >= 0"),
-        ("[alerts.mirror_behind]\nthreshold = true", "number >= 0"),
+        ("[alerts.mirror_behind]\nthreshold = -1", "finite number >= 0"),
+        ("[alerts.mirror_behind]\nthreshold = true", "finite number >= 0"),
         ("[alerts.mirror_behind]\nwindow = 1", "unknown key"),
         ("[alerts.mirror_behind]\nenabled = 1", "enabled"),
         ("[alerts]\nmuted_until = 2026-12-01T06:00:00", "offset"),
         ('[alerts]\nmuted_until = "tomorrow"', "offset"),
+        ("[alerts.mirror_behind]\nthreshold = nan", "finite"),
+        ("[alerts.mirror_behind]\nthreshold = inf", "finite"),
+        ("[alerts.wal_retained]\nthreshold = 7", "from 0 to 1 "),
+        ("[alerts.storage_budget]\nthreshold = 150", "from 0 to 100 "),
     ],
 )
 def test_bad_alerts_are_refused_before_any_network_call(tmp_path, extra, message):
@@ -1046,3 +1050,35 @@ def test_register_writes_flights_and_alert_settings(tmp_path):
         "SELECT source_id, rule, threshold, enabled, written_by FROM cdc_ops.alert_settings"
     ).fetchall()
     assert got == [("shop", "mirror_behind", 30.0, True, "owner")]
+
+
+def test_a_growth_percentage_may_pass_100(tmp_path):
+    extra = "\n[alerts.storage_growth]\nthreshold = 300\n"
+    src = df.load_source(source_file(tmp_path, text=EXAMPLE.read_text() + extra))
+    assert src.alerts == (("storage_growth", 300.0, True, None),)
+
+
+def test_alerts_are_in_the_plan_and_its_digest(tmp_path, capsys):
+    """A mute or a disabled rule is approved like a Flight change: printed in the plan, and in
+    the digest, so --expect refuses a file whose [alerts] changed after approval. A file
+    without [alerts] keeps the digest it had before alerting existed."""
+    md = FakeMD()
+    plain = source_file(tmp_path)
+    code, out = run(md, plain, capsys=capsys)
+    assert code == 0 and "alerts: defaults" in out
+    plain_digest = re.search(r"^plan digest: (\w+)$", out, re.M).group(1)
+    steps = df.plan(md, df.load_source(plain), VERSION)
+    assert plain_digest == df.digest("my-org", steps) == df.digest("my-org", steps, ())
+
+    muted = source_file(tmp_path, text=EXAMPLE.read_text() + ALERTS, name="muted.toml")
+    code, out = run(md, muted, capsys=capsys)
+    assert "alerts: * muted_until=2026-12-01T06:00:00+00:00" in out
+    assert "alerts: replica_lag enabled=false" in out
+    assert "alerts: mirror_behind threshold=30" in out
+    assert json.loads(out.splitlines()[-1])["alerts"][0].startswith("alerts: *")
+    muted_digest = re.search(r"^plan digest: (\w+)$", out, re.M).group(1)
+    assert muted_digest != plain_digest
+    # The approved plan had no [alerts]; the file gained a mute since: refused, nothing written.
+    with pytest.raises(SystemExit, match="differs from the approved"):
+        df.main([str(muted), "--apply", "--expect", plain_digest], md=md, version=VERSION)
+    assert md.registered == []
