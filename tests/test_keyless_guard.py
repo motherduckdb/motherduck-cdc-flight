@@ -339,7 +339,7 @@ def test_a_deploy_records_the_release_level_and_an_older_run_lowers_it(stores):
     """releases.record_deployed: the deployed code's level, the Flight id, a not-deployed
     declaration cleared; an unstamped command is ignored. A run of an older build that
     stamps after the deploy (it started before it) records its lower level: the gate
-    closes until that command's next run, never opens early."""
+    closes until that command's next run (it fails closed)."""
     from cdc_flight.releases import RELEASE_STAMPED, declare_not_deployed, record_deployed
 
     env = Env(stores)

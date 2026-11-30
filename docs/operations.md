@@ -235,7 +235,9 @@ runs a release that has it. `deploy_flights.py --apply` records each deployed Fl
 a clean read-back, and each Flight records its own on every run (`cdc-flight-tables releases` lists
 them; a command with no Flight is declared with `--not-deployed`). So a full deploy activates it at once.
 A run of an older build records its lower release, which turns it off again until that Flight next runs
-the new one. Until then a drop holds `schema_changed`, and the hold says to redeploy, then use the "Retry" action, or to use
+the new one. A run already in progress during a deploy finishes on the old code: if it ends after the
+deploy, it can turn handling off again (redeploy, even with nothing changed, to record the levels again),
+and until it ends, the old run and the new release overlap, as during any rollout. Until then a drop holds `schema_changed`, and the hold says to redeploy, then use the "Retry" action, or to use
 the "Resync" action. A Flight
 reads the source's default (retire or remove) from its stub; `cdc-flight apply` run by hand
 retires unless given `--dropped-columns remove`. Rolling back one of those Flights to an

@@ -786,6 +786,45 @@ def test_register_reports_the_original_error_when_rollback_cannot_run():
         md.register("shop", [row], SHA, VERSION, "owner@example.com")
 
 
+def test_record_releases_writes_the_levels_in_the_sources_change_log(monkeypatch):
+    """MD.record_releases on a real (local) store: each read-back stamped command at this
+    code's level, in one transaction; no change log yet is skipped; a failure leaves
+    nothing behind."""
+    import duckdb
+
+    from cdc_flight import releases
+    from cdc_flight.retention_common import TABLES
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_internal")
+    md = df.MD(con)
+    rows = [dict(command=c, id=f"id-{c}") for c in ("apply", "backfill", "preflight")]
+    assert md.record_releases("shop", rows) == "skipped:no_store"  # no schema, no table
+    con.execute('CREATE SCHEMA cdc_internal."shop"')
+    con.execute(TABLES["releases"].replace("{s}", 'cdc_internal."shop".'))
+    assert md.record_releases("shop", rows) == "written"
+    got = con.execute(
+        'SELECT command,keyless_guard,flight_id FROM cdc_internal."shop".releases ORDER BY 1'
+    ).fetchall()
+    assert got == [
+        ("apply", releases.STAMP["apply"], "id-apply"),
+        ("backfill", releases.STAMP["backfill"], "id-backfill"),
+    ]  # preflight is unstamped: skipped
+    con.execute('DELETE FROM cdc_internal."shop".releases')
+
+    original = releases.record_deployed
+
+    def boom(execute, command, flight_id):
+        if command == "backfill":
+            raise RuntimeError("second write fails")
+        return original(execute, command, flight_id)
+
+    monkeypatch.setattr(releases, "record_deployed", boom)
+    with pytest.raises(RuntimeError, match="second write fails"):
+        md.record_releases("shop", rows)
+    assert con.execute('SELECT count(*) FROM cdc_internal."shop".releases').fetchone() == (0,)
+
+
 # --- a PyPI release as `package` --------------------------------------------------------
 
 

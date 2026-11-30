@@ -295,7 +295,10 @@ the level each step (`Apply.head`). `deploy_flights.py --apply` records each dep
 command's level after a clean read-back (`releases.record_deployed`), as that Flight's
 first run would; each run records its own. A run of an older build (one that started
 before the deploy, or a rollback) records its lower level and closes the gate again until
-that command's next run at the new level: the gate can close early, never open early.
+that command's next run at the new level (fails closed). A run already executing when the
+deploy records its level keeps running the old code until it ends, so the gate can be
+open while it finishes; that overlap is the same as any rollout's, and each command's
+old code holds or errors on a change it doesn't know rather than writing it.
 Below the level, a lost column's hold names the way out (redeploy, then the "Retry"
 action; or the "Resync" action).
 

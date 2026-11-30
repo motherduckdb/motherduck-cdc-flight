@@ -573,9 +573,15 @@ class MD:
         (releases.record_deployed), in one transaction: 'written', or 'skipped:no_store'
         when the source has no change log yet (its first preflight creates it, and its
         Flights' runs record their levels)."""
+        from cdc_flight import releases
         from cdc_flight.attach import attach_motherduck
         from cdc_flight.config import quoted
-        from cdc_flight.releases import record_deployed
+
+        # The level recorded is this code's: it must be the package being deployed (the
+        # checkout pinned() checked), not some other installed cdc_flight.
+        here = Path(releases.__file__).resolve()
+        if not here.is_relative_to(build_flight.ROOT / "src"):
+            raise RuntimeError(f"cdc_flight is imported from {here}, not this checkout's src/")
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -595,7 +601,7 @@ class MD:
         self.con.execute("BEGIN TRANSACTION")
         try:
             for row in rows:
-                record_deployed(execute, row["command"], row["id"])
+                releases.record_deployed(execute, row["command"], row["id"])
             self.con.execute("COMMIT")
         except BaseException:
             try:
