@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { useDiveState } from '@motherduck/react-sql-query';
 import { formatInt, formatTs } from '../format';
-import { CopyLink, LAG_NOTE, NameLink, ReadOnlyNotice, SOURCE_CLOCK, SourcePill, StatusPill, TickLegend, Ticks, useReadOnly, useRows, useSourceStandby, useTableStatus, useView } from '../kit';
+import { CopyLink, LAG_NOTE, NameLink, ReadOnlyNotice, SOURCE_CLOCK, SourcePill, StatusPill, TickLegend, Ticks, useReadOnly, useRows, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
 import { byProblem, details, isIssue, lastUpdated, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, ticksOf, usually, visible, wal, type SourceRow, type TableRow } from '../model';
 import * as Q from '../queries';
 import { caps, card, CARD, INK, LABEL, MONO, MUTED, PAGE, RULE, STATUS, toggle, walColor, type Tick } from '../theme';
@@ -15,18 +15,23 @@ export function useSources() {
   const tbl = useTableStatus();
   const mk = useRows(Q.syncMarks(Q.ALL));
   const standby = useSourceStandby();
+  // No card until every query has answered: a source's tables, marks and replica badge are
+  // never shown as empty while they load (a "0 tables" that only means "not read yet").
+  const fallback = waitFor(src, tbl, mk, standby);
   const tables = tbl.rows.map(tableRow);
   const marks = new Map(mk.rows.map((r) => [`${r.source_id}\u0000${r.table_name}`, ticksOf(r.marks)]));
   const list = src.rows.map(sourceRow).map((s) => {
     const own = tables.filter((t) => t.source_id === s.source_id);
-    return { s, tables: own.filter(visible).sort(byProblem), head: sourceHeadline(s, own), replica: standby.has(s.source_id) };
+    return { s, tables: own.filter(visible).sort(byProblem), head: sourceHeadline(s, own), replica: standby.bySource.has(s.source_id) };
   });
   list.sort((a, b) => a.head.rank - b.head.rank || sourceName(a.s).localeCompare(sourceName(b.s)));
-  return { list, marks, fallback: src.fallback ?? tbl.fallback, loading: src.loading || tbl.loading };
+  return { list: fallback ? [] : list, marks, fallback, loading: fallback !== null };
 }
 
 export function StatusAsOf() {
-  const { rows } = useRows(Q.statusAsOf(Q.ALL));
+  const { rows, error, fallback } = useRows(Q.statusAsOf(Q.ALL));
+  // the page's own Loading covers the wait; the time shows once read, never a placeholder
+  if (error !== null || !rows.length) return error !== null ? <>{fallback}</> : null;
   return (
     <p style={{ margin: 0, fontSize: 14, color: MUTED }}>
       Status as of <strong style={{ color: INK, fontWeight: 600 }}>{formatTs(rows[0]?.as_of_at_s)}</strong>

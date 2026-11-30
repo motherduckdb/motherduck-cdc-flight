@@ -120,7 +120,7 @@ export function Drawer() {
         </div>
 
         {tbl.fallback}
-        {!tbl.loading && !t ? <p style={{ margin: 0, color: MUTED }}>This table has no status in cdc_ops (removed, or not reported yet).</p> : null}
+        {!tbl.fallback && !t ? <p style={{ margin: 0, color: MUTED }}>This table has no status in cdc_ops (removed, or not reported yet).</p> : null}
 
         {t && d ? (
           <>
@@ -176,17 +176,19 @@ export function Drawer() {
             ) : null}
 
             <Section title="Syncs, last 7 days">
-              <Ticks tall ticks={ticks} label={`Sync results over the last 7 days for ${t.table_name}`} />
-              <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: MUTED, fontFamily: MONO }}><span>7 d ago</span><span>6 h per mark</span><span>now</span></div>
+              {mk.fallback ?? <>
+                <Ticks tall ticks={ticks} label={`Sync results over the last 7 days for ${t.table_name}`} />
+                <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: 11, color: MUTED, fontFamily: MONO }}><span>7 d ago</span><span>6 h per mark</span><span>now</span></div>
+              </>}
             </Section>
 
             <Section title="Gaps and quarantines">
-              {gapRows.length ? gapRows.map((g, i) => (
+              {gaps.fallback ?? (gapRows.length ? gapRows.map((g, i) => (
                 <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 2, padding: '8px 0', borderTop: `1px solid ${RULE}` }}>
                   <span>{S(g.what)}{g.open == null ? '' : g.open ? ' · open' : ' · closed'}</span>
                   <span style={{ fontSize: 12, color: MUTED }}>{formatTs(g.at_s)}</span>
                 </div>
-              )) : <p style={{ margin: 0, color: MUTED }}>None in the last 30 days.</p>}
+              )) : <p style={{ margin: 0, color: MUTED }}>None in the last 30 days.</p>)}
             </Section>
 
             <Section title="Change log retention">
@@ -198,13 +200,13 @@ export function Drawer() {
             </Section>
 
             <Section title="History">
-              {audit.length ? audit.slice(0, 20).map((a, i) => (
+              {hist.fallback ?? (audit.length ? audit.slice(0, 20).map((a, i) => (
                 <div key={i} style={{ display: 'grid', gridTemplateColumns: '190px minmax(0, 1fr) 110px', gap: 12, padding: '8px 0', borderTop: `1px solid ${RULE}`, alignItems: 'baseline' }}>
                   <span style={{ fontFamily: MONO, fontSize: 12 }}>{formatTs(a.at_s)}</span>
                   <span>{who(S(a.actor))} {a.dry_run ? `previewed ${S(a.action)}` : AUDIT_VERB[S(a.action)] ?? `ran ${S(a.action)}`}</span>
                   <span style={{ fontSize: 12, color: MUTED, textAlign: 'right' }}>{RESULT_LABEL[S(a.status)] ?? S(a.status)}</span>
                 </div>
-              )) : <p style={{ margin: 0, color: MUTED }}>No actions on this table in the last 30 days.</p>}
+              )) : <p style={{ margin: 0, color: MUTED }}>No actions on this table in the last 30 days.</p>)}
             </Section>
 
             <section>

@@ -145,7 +145,5 @@ export const CSS = `
   .ops button:focus-visible, .ops a:focus-visible { outline: 3px solid #2BA5FF; outline-offset: 2px; }
   .ops .rowhover:hover { background: ${HOVER}; }
   .ops .linkish { background: none; border: none; padding: 0; color: ${INK}; text-decoration: underline; font-size: 13px; }
-  .ops .skeleton { background: ${HOVER}; border-radius: 10px; height: 48px; animation: ops-pulse 1.4s ease-in-out infinite; }
-  @keyframes ops-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
   ${TABLE_CSS}
 `;

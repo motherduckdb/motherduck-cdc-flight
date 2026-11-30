@@ -1,0 +1,98 @@
+// Loading, empty and failed queries render as three different things: a count or an empty
+// list ("0 tables", "No actions") shows only after its query answered with no rows.
+// The screens are bundled as the Dive is, with runtime/query-stub.tsx as the query hook,
+// and rendered to HTML in one fixed query state.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import * as esbuild from 'esbuild';
+import { createRequire } from 'node:module';
+import { dirname, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import * as Q from './queries';
+import type { StubAnswer } from '../runtime/query-stub';
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
+const ENTRY = `
+import { createElement as h } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Overview } from './src/screens/overview';
+import { SourcePage } from './src/screens/source';
+import { Drawer } from './src/screens/drawer';
+const SCREENS = { overview: Overview, source: SourcePage, drawer: Drawer };
+export const render = (name) => renderToStaticMarkup(h(SCREENS[name]));
+`;
+const out = esbuild.buildSync({
+  stdin: { contents: ENTRY, resolveDir: root, loader: 'tsx' },
+  bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', logLevel: 'silent',
+  alias: { '@motherduck/react-sql-query': resolve(root, 'runtime', 'query-stub.tsx') },
+});
+const mod = { exports: {} as { render: (name: string) => string } };
+new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
+
+type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'other';
+const SQL: [string, Name][] = [
+  [Q.sourceStatus(Q.ALL), 'sourceStatus'],
+  [Q.tableStatus(Q.ALL, new Set()), 'tableStatus'],
+  [Q.tableHistory(Q.ALL), 'tableHistory'],
+];
+const nameOf = (sql: string): Name => SQL.find(([s]) => s === sql)?.[1] ?? 'other';
+
+const SOURCE = { source_id: 'shop' };
+const TABLE = { source_id: 'shop', table_name: 'public.orders', state: 'live' };
+const PENDING: StubAnswer = { isLoading: true };
+const NOT_STARTED: StubAnswer = {}; // before the first fetch: neither loading nor done
+
+/** Render `screen` with each query answering `answers[name]` (any other query: no rows). */
+function render(screen: 'overview' | 'source' | 'drawer', answers: Partial<Record<Name, StubAnswer>>): string {
+  const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
+  g.__answer = (sql) => answers[nameOf(sql)] ?? answers.other ?? { data: [] };
+  g.__diveState = { view: screen === 'overview' ? 'overview' : 'source', source: 'shop', table: screen === 'drawer' ? 'public.orders' : null };
+  return mod.exports.render(screen).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+}
+
+const COUNTS = /\b0 tables|0 enabled|0 of 0|No source has reported|No status for source|has no status in cdc_ops|No actions on this table/;
+
+test('a slow load shows Loading, never a count or an empty list', () => {
+  for (const pending of [PENDING, NOT_STARTED])
+    for (const screen of ['overview', 'source', 'drawer'] as const) {
+      const html = render(screen, { other: pending });
+      assert.match(html, /Loading…/, screen);
+      assert.doesNotMatch(html, COUNTS, screen);
+    }
+});
+
+test('sources answered, tables still loading: Loading, not "0 tables"', () => {
+  for (const screen of ['overview', 'source'] as const) {
+    const html = render(screen, { sourceStatus: { data: [SOURCE] }, tableStatus: PENDING });
+    assert.match(html, /Loading…/, screen);
+    assert.doesNotMatch(html, COUNTS, screen);
+  }
+});
+
+test('a source that really has no tables shows 0, with no Loading', () => {
+  const overview = render('overview', { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [] } });
+  assert.match(overview, /0 tables replicating/);
+  assert.doesNotMatch(overview, /Loading…/);
+  const source = render('source', { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [] } });
+  assert.match(source, /Tables · 0 enabled/);
+  assert.doesNotMatch(source, /Loading…/);
+});
+
+test('a failing query shows its error, not 0 and not Loading', () => {
+  const boom = { error: new Error('Catalog Error: boom') };
+  for (const screen of ['overview', 'source', 'drawer'] as const) {
+    const html = render(screen, { sourceStatus: { data: [SOURCE] }, tableStatus: boom });
+    assert.match(html, /Couldn’t read the status: Catalog Error: boom/, screen);
+    assert.doesNotMatch(html, COUNTS, screen);
+    assert.doesNotMatch(html, /Loading…/, screen);
+  }
+});
+
+test('the drawer history: Loading, then its rows or "No actions", or the error', () => {
+  const base = { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] } };
+  const loading = render('drawer', { ...base, tableHistory: PENDING });
+  assert.match(loading, /History Loading…/);
+  assert.doesNotMatch(loading, /No actions on this table/);
+  assert.match(render('drawer', { ...base, tableHistory: { data: [] } }), /History No actions on this table in the last 30 days\./);
+  assert.match(render('drawer', { ...base, tableHistory: { error: new Error('boom') } }), /History Couldn’t read the status: boom/);
+});
