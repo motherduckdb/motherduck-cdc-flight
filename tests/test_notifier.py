@@ -15,6 +15,14 @@ from cdc_flight import notifier
 NOW = dt.datetime.now(dt.timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _clock():
+    """Each test's own "now": the view and the notifier read the live clock, so a time
+    taken at import drifts by however long the earlier tests took (file-order flakes)."""
+    global NOW
+    NOW = dt.datetime.now(dt.timezone.utc)
+
+
 def us(t):
     return int(t.timestamp() * 1e6)
 
