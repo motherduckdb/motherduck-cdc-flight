@@ -71,17 +71,23 @@ experimental release without official support. How to work in the repository is 
    caching or vendoring them is an option, not started.
 6. **Read replica follow-ups.** Ending an ingest run early when the heartbeat job has stopped (needs a design
    round; never when upstream contact is unknown). Failover and promotion are unsupported.
-7. **UPDATE and DELETE on keyless tables** (needs a design). Append mode captures inserts only: an UPDATE
+7. **Native mirror types** (needs a design). Types without a safe native match land as VARCHAR in PostgreSQL's
+   text form today: uuid, interval, arrays, network types, enums, ranges ([docs/how-it-works.md](docs/how-it-works.md#types-in-the-mirror)).
+   Proposal: map uuid to UUID, interval to INTERVAL, and one-dimensional arrays of mapped types to LIST, so they
+   query natively; views over the mirror stay the way to cast until then. The type mapping is part of the frozen
+   change-log format, so it needs a versioned format change, a per-table cutover (existing mirrors keep their
+   types until a resync) and golden and recovery evidence.
+8. **UPDATE and DELETE on keyless tables** (needs a design). Append mode captures inserts only: an UPDATE
    holds the table, and a DELETE holds it unless `ignore_deletes` is set. Candidates under `REPLICA
    IDENTITY FULL`: a multiset delete/update matching one row equal to the old image, or recording each
    change as history. It changes append apply, not the frozen protocol files.
-8. **Dropped and renamed columns, follow-up.** Done: an unambiguous drop is retired or removed without a
+9. **Dropped and renamed columns, follow-up.** Done: an unambiguous drop is retired or removed without a
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
    Next: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
    would also catch a same-name drop and re-add.
-9. **Deferred:** the notifier, and the operator drill (the destructive Flights get dry runs only until
+10. **Deferred:** the notifier, and the operator drill (the destructive Flights get dry runs only until
    then). Not planned: a separate source/mirror verifier.
-10. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
+11. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
    mapping a registration conflict before lease acquisition to busy (today it fails loudly and can be
    retried); measure the named metadata projections in-region before claiming a gain; still unconverted to
    typed specs: the other `apply_state` writers, ingest's hot-path source writes and the registry's
