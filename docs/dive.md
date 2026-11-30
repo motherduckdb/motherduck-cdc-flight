@@ -265,7 +265,7 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
 | --- | --- |
 | Table drawer → options | Retry, Quarantine, Resync, Resume, Pause, Remove; for a table not enabled, Enable. An option that doesn't apply says why. |
 | Table drawer → an insert-only or catalog hold | Resync first (for an insert-only table an exact re-snapshot; the current replica is kept aside), then Quarantine (a changed row's batch), Start from log (`start-from-log`: no snapshot, rows before it are missing), Remove. Never Retry on an insert-only hold. A changed column type suggests no option, because the fix depends on the change: its line names each column's old and new source type when `apply_status.schema_diff` has them. It offers Resync, Confirm type change (the `accept-types` action: the table-action Flight takes it, but the panel doesn't send it yet, so the card shows the owner's `cdc-flight-tables` commands), then Retry. Its agent cue names no action: it suggests asking the agent which fix fits this type change. A not-started table's first copy (`start-snapshot`) isn't sent from the panel either; meanwhile an insert-only table's card offers Start from log, and a keyed one waits for the backfill Flight. |
-| Table drawer → a column dropped or renamed at the source | The hold line names the missing and new columns (`apply_status.schema_diff`). Map columns (`map-columns`) opens a form before the preview: for each missing column, renamed to a new column of the same type, dropped keeping its old values in MotherDuck (new rows get NULL), or dropped and removed with its values. A new column dropped earlier is marked: a rename onto it discards its kept values. The dry run checks the mapping exactly as the next Retry applies it and returns the confirmation the real run sends. Then Retry, Resync, Remove; nothing suggested. |
+| Table drawer → a column dropped or renamed at the source | The hold line names the missing and new columns (`apply_status.schema_diff`). Resolve missing columns (`map-columns`) opens a form before the preview: for each missing column, renamed to a new column of the same type, dropped keeping its old values in MotherDuck (new rows get NULL), or dropped and removed with its values. A new column dropped earlier is marked: a rename onto it discards its kept values. The dry run checks the mapping exactly as the next Retry applies it and returns the confirmation the real run sends. Then Retry, Resync, Remove; nothing suggested. |
 | Table drawer → Dropped columns | The columns dropped at the source whose old values the replica keeps (`apply_status.retired_columns`), and the table's setting for the next drop: keep old values or remove them from MotherDuck, set for the table or the source's default. Change sets it (`set-dropped-columns`): keep old values, remove from MotherDuck, or use the source default. |
 | Overview and Source page rows | Fix / Resume / Enable / Progress open the table's drawer; Source page → Not enabled → Enable opens the panel. |
 | Source page → Change log retention | Compact now |
@@ -280,7 +280,7 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
    recover slot (`RECOVER <source> EPOCH <n+1>`), skip to LSN (`SKIP <source> TO <X/Y>`, after
    the LSN is typed) and delete source (`DELETE <source>`). For those it is typed first.
    Finish recovery carries the earlier transition's literal, so nothing is typed.
-   Map columns waits for its form. Map columns and the dropped-columns setting
+   Resolve missing columns waits for its form. It and the dropped-columns setting
    (`map-columns`, `set-dropped-columns`) take their confirmation on the real run only: the
    dry run returns it (`audit.result.confirm`), and Run sends it back. Nothing is typed.
 2. **Preview result, then Confirm:** the finished preview stays on the Preview step, showing what it would do, the Flight's own detail and what the
@@ -364,10 +364,14 @@ queries and their data.
     that its mode keys need a membership Flight built with insert-only support. Each placeholder those templates use
     (`{next_epoch}`, `{unit_start_lsn}`, `{digest}`, …) gets a row saying where its value comes
     from.
+  - **Each action row names the owner's label** ("the owner sees it as the "Retry" action"), and a
+    **Naming actions** row tells the agent to name actions that way in its replies, never by
+    their API name (DEVELOPING.md "Docs rules"). The Dive renders a quoted action name in a hold
+    detail or a result as a chip that opens that action, where the table offers it.
   - **A column type change** has its own row, with a table-action Flight: no default fix. The
     agent names each column's old and new source type (from `apply_status.schema_diff`, or the
-    hold's detail), recommends Confirm type change (the `accept-types` action) then Retry when the
-    change can't have changed a value, and Resync when it can or it can't tell. It says it can't
+    hold's detail), recommends the "Confirm type change" action (`accept-types`), then the "Retry" action, when the
+    change can't have changed a value, and the "Resync" action when it can or it can't tell. It says it can't
     see whether the ALTER used a USING expression, and asks the owner to confirm before any dry run.
   - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to.
 - **The Help tab shows it** in full for each source with action Flights, and **the Source

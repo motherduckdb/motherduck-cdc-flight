@@ -39,9 +39,9 @@ export const TYPE_CHANGED_ADVICE = (db: string): string =>
   + 'detail names them as "(from <old> to <new>)") and tell the user plainly, for example "full_name changed from text to '
   + 'character varying(10000)". If neither names the types, say so, and treat the change as one you can\'t tell. Then judge '
   + 'whether the change can have changed any value. If it can\'t (a length or precision limit raised, or set where every '
-  + 'value already fits; text to varchar or back; smallint or integer to bigint), recommend Confirm type change (the '
-  + 'accept-types action), then retry. If it can (a precision or scale cut, timestamp to timestamptz or back, a cast to or '
-  + 'from an enum, any other type change), or you can\'t tell, recommend resync. Say why. Also say that you can\'t see '
+  + 'value already fits; text to varchar or back; smallint or integer to bigint), recommend the "Confirm type change" '
+  + 'action, then the "Retry" action. If it can (a precision or scale cut, timestamp to timestamptz or back, a cast to or '
+  + 'from an enum, any other type change), or you can\'t tell, recommend the "Resync" action. Say why. Also say that you can\'t see '
   + 'whether the ALTER used a USING expression, which can rewrite values even when the types are compatible. Ask the '
   + 'owner to confirm the choice before any dry run, then follow the rules above.';
 
@@ -73,6 +73,20 @@ export const PLACEHOLDERS = (db: string): Record<string, string> => ({
 export const placeholdersOf = (template: string): string[] => [...template.matchAll(/\{([a-z_]+)\}/g)].map((m) => m[1]);
 
 /** What an action's row adds to the spec. */
+/** How the owner sees each action (DEVELOPING.md "Docs rules"): its label in this Dive, which
+ * the agent names in double quotes plus "action". An action without a Dive button keeps the
+ * label the owner reads in the Dive's text. */
+const OWNER_LABEL: Record<string, string> = {
+  ...Object.fromEntries(Object.entries(ACTIONS).map(([a, x]) => [a, x.label])),
+  'accept-types': 'Confirm type change',
+};
+
+/** Naming actions to the user (DEVELOPING.md "Docs rules"). */
+export const NAMING_ACTIONS =
+  'When you name an action to the user, use its label in this Dive, in double quotes, followed by the word "action", '
+  + 'for example the "Retry" action; each action row gives the label. Never name an action by its API name '
+  + '(CDC_ACTION) in a reply, and never describe it in words that could be mistaken for another action.';
+
 const NOTES: Record<string, string> = {
   add: 'CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support (an older one refuses them)',
 };
@@ -93,6 +107,7 @@ export function actionRows(flights: SourceFlights): Omit<GuideRow, 'n'>[] {
         CONFIRM[a.confirm](a.literal ?? ''),
         ...(a.triggers ? [`starts the ${a.triggers} Flight`] : []),
         ...(NOTES[action] ? [NOTES[action]] : []),
+        ...(OWNER_LABEL[action] ? [`the owner sees it as the "${OWNER_LABEL[action]}" action`] : []),
       ];
       const button = action in ACTIONS ? '' : ' (no Dive button; ask the agent)';
       rows.push({ kind: 'action', name: action, value: parts.join('; ') + button });
@@ -118,6 +133,7 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
   for (const r of actionRows(flights)) rows.push({ n: rows.length + 1, ...r });
   // accept-types and retry are table-action actions: the advice needs that Flight
   if (flights.table_action) rows.push({ n: rows.length + 1, kind: 'advice', name: 'If a column changed type', value: TYPE_CHANGED_ADVICE(db) });
+  rows.push({ n: rows.length + 1, kind: 'advice', name: 'Naming actions', value: NAMING_ACTIONS });
   const used = new Set(actionRows(flights).flatMap((r) => placeholdersOf(r.value)));
   for (const [name, value] of Object.entries(PLACEHOLDERS(db))) {
     if (used.has(name)) rows.push({ n: rows.length + 1, kind: 'placeholder', name: `{${name}}`, value });

@@ -151,15 +151,16 @@ export function fixOptions(t: TableRow): FixOption[] {
   if (mapsColumns(t)) {
     const { missing, added } = lostColumns(t.schema_diff);
     const mapCols: FixOption = {
-      name: 'Map columns',
-      does: 'Tell the pipeline what happened to each missing column: renamed to a new column, or dropped. Then retry.',
-      cost: 'Choose renamed only if you ran RENAME COLUMN; a drop followed by an add is a drop. A wrong answer leaves wrong values in the replica until a resync.',
+      name: 'Resolve missing columns',
+      does: 'Tell the pipeline what happened to each missing column: renamed to a new column, or dropped. Then use the "Retry" action.',
+      cost: 'Choose renamed only if you ran RENAME COLUMN; a drop followed by an add is a drop. A wrong answer leaves wrong values in the replica until you use the "Resync" action.',
       spec: {
         ...base,
         action: 'map-columns',
-        verb: 'map columns',
-        would: 'Tell the pipeline what happened to each missing column: renamed to a new column, or dropped. Then retry.',
+        verb: 'resolve missing columns',
+        would: 'Tell the pipeline what happened to each missing column: renamed to a new column, or dropped. Then use the "Retry" action.',
         inputs: { table: t.table_name },
+        next: { Retry: retry().spec },
         columns: {
           missing,
           added,
@@ -285,3 +286,8 @@ export function cueSpec(t: Pick<TableRow, 'kind' | 'reason' | 'schema_diff'>, op
   if (NO_DEFAULT_FIX.has(t.kind) || mapsColumns(t)) return undefined;
   return (opts.find((o) => o.suggested && o.spec) ?? opts.find((o) => o.spec))?.spec;
 }
+
+/** The table's options that open an action, by their label: what an action chip in the
+ * table's text opens ("Retry" action). */
+export const actionsOf = (t: TableRow): Record<string, ActionSpec> =>
+  Object.fromEntries(fixOptions(t).flatMap((o) => (o.spec && !o.na ? [[o.name, o.spec]] : [])));

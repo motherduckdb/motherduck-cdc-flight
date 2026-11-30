@@ -53,7 +53,7 @@ export function deleteLists(drops: unknown, dba: unknown): { drops: string[]; db
  */
 export const NAME: Record<ActionName, string> = {
   pause: 'Pause', resume: 'Resume', retry: 'Retry', resync: 'Resync', 'start-from-log': 'Start From Log',
-  'map-columns': 'Map Columns', 'set-dropped-columns': 'Dropped Columns',
+  'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Dropped Columns',
   'resync-all': 'Resync', 'compact-now': 'Compaction', add: 'Enable', remove: 'Remove', quarantine: 'Quarantine',
   'recover-slot': 'Recover Slot', 'skip-to-lsn': 'Skip To LSN', 'delete-source': 'Delete Source',
 };
@@ -61,7 +61,7 @@ export const nameOf = (spec: { action: ActionName; title?: string }) => (spec.ti
 
 export const RUNNING: Record<ActionName, string> = {
   pause: 'Pausing table sync', resume: 'Resuming table sync', retry: 'Retrying table sync', resync: 'Resyncing table',
-  'start-from-log': 'Starting table from the changelogs', 'map-columns': 'Mapping columns',
+  'start-from-log': 'Starting table from the changelogs', 'map-columns': 'Resolving missing columns',
   'set-dropped-columns': 'Changing the dropped-columns setting', 'resync-all': 'Resyncing next queued table', 'compact-now': 'Compacting change log',
   add: 'Enabling table', remove: 'Removing table', quarantine: 'Quarantining batch', 'recover-slot': 'Recovering slot',
   'skip-to-lsn': 'Skipping to LSN', 'delete-source': 'Deleting source',
@@ -76,7 +76,7 @@ const DONE: Partial<Record<ActionName, string>> = {
   quarantine: 'The failed batch has been set aside, and newer changelogs are being applied to the replica table. The batch is a recorded gap until a resync.',
   'start-from-log': 'This table has restarted from the current position in the changelogs. Rows inserted before then aren’t in the replica table.',
   // approved (D): the mapping waits for a separate Retry; a setting applies to later drops
-  'map-columns': 'Retry this table to apply the mapping.',
+  'map-columns': 'Use the "Retry" action to apply the mapping.',
   'set-dropped-columns': 'Applies to columns dropped from now on; columns already dropped stay as they are.',
   'recover-slot': 'A new replication slot and epoch have begun. Every replica table needs a rebuild (from the Recovery panel; insert-only tables from their drawers).',
   'skip-to-lsn': 'The slot has moved forward and a new epoch has begun. Every replica table needs a resync.',
@@ -97,7 +97,7 @@ export const startedText = (action: ActionName, triggered: string, insertOnly = 
 const ALREADY: Record<ActionName, string> = {
   pause: 'This table is already paused.', resume: 'This table is already updating.', retry: 'This table is no longer blocked.',
   resync: 'This table is already being rebuilt.', 'start-from-log': 'This table already reads from the changelogs.',
-  'map-columns': 'This mapping is already recorded. Retry this table to apply it.',
+  'map-columns': 'This mapping is already recorded. Use the "Retry" action to apply it.',
   'set-dropped-columns': 'This table already uses that setting.',
   'resync-all': 'No table needs a resync.', 'compact-now': 'The change log is already compacted.', add: 'This table is already enabled.',
   remove: 'This table is already removed.', quarantine: 'This batch is already set aside.',
@@ -280,7 +280,7 @@ export function panelInputs(
   choices: Record<string, ColumnChoice> = {},
 ) {
   const typedFirst = TYPED_FIRST.includes(spec.action);
-  // Map columns: the owner fills its form before the preview
+  // Resolve missing columns: the owner fills its form before the preview
   if (spec.action === 'map-columns' && spec.columns) {
     const m = mapInputs(spec.columns, choices);
     return { typedFirst, formFirst: true, inputs: { ...spec.inputs, ...m.inputs }, literal: null, literalOk: m.ok };
@@ -293,7 +293,7 @@ export function panelInputs(
   return { typedFirst, formFirst: false, inputs, literal, literalOk };
 }
 
-/** One missing column's answer in the Map columns form. */
+/** One missing column's answer in the Resolve missing columns form. */
 export type ColumnChoice = { kind: 'rename'; to: string } | { kind: 'drop'; mode: 'retire' | 'remove' };
 
 /** The form's starting answers: every missing column dropped, per the table's setting. */
@@ -337,3 +337,20 @@ const LIFECYCLE_TEXT: Record<string, string> = {
 /** The visible line under a disabled action button (user, 2026-11-12): blocked()'s reason,
  * a source lifecycle fragment written as a sentence. */
 export const disabledReason = (why: string): string => LIFECYCLE_TEXT[why] ?? why;
+
+/** A text's parts for rendering (DEVELOPING.md "Docs rules"): `name` is code style, and an
+ * action named as its exact label in double quotes plus "action" (“Retry” action, "Retry"
+ * action) is an action chip. Plain text otherwise. */
+export type TextPart = { kind: 'text' | 'code' | 'action'; text: string };
+export function textParts(text: string): TextPart[] {
+  const parts: TextPart[] = [];
+  const re = /`([^`]+)`|["“]([^"”]+)["”] action\b/g;
+  let at = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m.index > at) parts.push({ kind: 'text', text: text.slice(at, m.index) });
+    parts.push(m[1] !== undefined ? { kind: 'code', text: m[1] } : { kind: 'action', text: m[2] });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) parts.push({ kind: 'text', text: text.slice(at) });
+  return parts;
+}

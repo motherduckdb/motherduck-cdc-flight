@@ -2,15 +2,15 @@
 // retention, setup check and danger zone (read-only until phase 2 brings the actions).
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
-import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, useSourceStandby, useTableStatus, useView, waitFor, renderCode } from '../kit';
+import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
 import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow } from '../model';
 import { OWNER } from '../owner';
 import * as Q from '../queries';
 import { caps, card, CARD, INK, MONO, MUTED, PAGE, pill, RULE, SOURCE_STATUS, STATUS, walColor, type SourceStatus } from '../theme';
 import { LastSync, rowActionLabel, StatusAsOf } from './overview';
-import { ActionButton, type ActionSpec } from '../action';
+import { ActionButton, ActionText, type ActionSpec } from '../action';
 import { AgentCue, AgentGuide } from './agent';
-import { finishRecovery, fixOptions } from '../fixes';
+import { actionsOf, finishRecovery, fixOptions } from '../fixes';
 
 const day = (d: unknown) => { const s = S(d); return /^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : s; };
 type Stage = { name: string; flight: boolean; status: SourceStatus; label: string; sub: string; line1: string; line2: string };
@@ -142,7 +142,7 @@ function TableLine({ t, readOnly }: { t: TableRow; readOnly: boolean }) {
         {t.capture_mode === 'append' ? <span title="Insert-only (append mode)" style={{ ...caps(10, 0.1), padding: '1px 6px', borderRadius: 999, border: `1.5px solid ${INK}`, whiteSpace: 'nowrap' }}>Insert-only</span> : null}
       </span>
       <span style={{ gridArea: 'details', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, overflowWrap: 'anywhere' }}>
-        <span>{renderCode(d.why)}</span>
+        <span><ActionText text={d.why} actions={actionsOf(t)} /></span>
         {d.since ? <span style={{ fontSize: 12, color: MUTED }}>{d.since}</span> : null}
       </span>
       <span className="wide-only" style={{ gridArea: 'updated', fontFamily: MONO, fontSize: 12, whiteSpace: 'nowrap' }}>{lastUpdated(t)}</span>

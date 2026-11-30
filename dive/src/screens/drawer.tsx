@@ -2,12 +2,12 @@
 // action panel), backfill, sync history, gaps, retention pin, history and technical details.
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatInt, formatTs, N, S } from '../format';
-import { CopyLink, Fact, LAG_NOTE, NameLink, SOURCE_CLOCK, StatusPill, Ticks, useReadOnly, useRows, useTableStatus, useView, renderCode } from '../kit';
-import { ActionButton } from '../action';
+import { CopyLink, Fact, LAG_NOTE, NameLink, SOURCE_CLOCK, StatusPill, Ticks, useReadOnly, useRows, useTableStatus, useView } from '../kit';
+import { ActionButton, ActionText } from '../action';
 import { AgentCue, QuestionCue } from './agent';
 import { askLostColumns, askTypeChange } from '../agent';
 import { PREVIEW_MINUTES } from '../actions';
-import { cueSpec, fixOptions, type FixOption } from '../fixes';
+import { actionsOf, cueSpec, fixOptions, type FixOption } from '../fixes';
 import { afterTable, appendFacts, details, help, lastUpdated, mapsColumns, retiredColumns, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
 import { OWNER } from '../owner';
 import * as Q from '../queries';
@@ -171,9 +171,9 @@ export function Drawer() {
 
             <section aria-label="Status" style={{ display: 'flex', flexDirection: 'column', gap: 8, background: PAGE, border: `2px solid ${INK}`, borderRadius: 14, padding: '16px 18px' }}>
               <h3 style={{ margin: 0, fontWeight: 400, ...caps(12, 0.14), color: MUTED }}>Status</h3>
-              <p style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{d.why === '—' ? 'Replicating · caught up' : renderCode(d.why)}</p>
+              <p style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>{d.why === '—' ? 'Replicating · caught up' : <ActionText text={d.why} actions={actionsOf(t)} />}</p>
               {d.since ? <p style={{ margin: 0, fontSize: 14 }}>{d.since}</p> : null}
-              <p style={{ margin: 0, fontSize: 14 }}>{help(t)}</p>
+              <p style={{ margin: 0, fontSize: 14 }}><ActionText text={help(t)} actions={actionsOf(t)} /></p>
               {t.rebuild_error ? <p style={{ margin: 0, fontSize: 14 }}><strong style={{ fontWeight: 600 }}>Rebuild failed:</strong> {t.rebuild_error} The replica table keeps its current data.</p> : null}
               {t.refused_detail && !t.waits_for_ingest ? <p style={{ margin: 0, fontSize: 14 }}><strong style={{ fontWeight: 600 }}>Last resync refused:</strong> {afterTable(t.refused_detail)}</p> : null}
               {t.waits_for_ingest && t.kind !== 'catalog_changed' ? <p style={{ margin: 0, fontSize: 14 }}>Resync waits for the next ingest run.</p> : null}

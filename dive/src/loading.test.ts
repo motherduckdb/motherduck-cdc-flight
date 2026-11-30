@@ -125,5 +125,5 @@ test('a lost-columns hold: its line in code style, and the dropped columns with 
   assert.match(text, /Dropped columns note · dropped at the source 2026-11-30 16:00:00 UTC; old values kept/);
   assert.match(text, /tag · dropped at the source; old values kept/);
   assert.match(text, /Dropped columns: remove them from MotherDuck \(set for this table\)/);
-  assert.match(text, /Map columns .* Retry .* Resync .* Remove/);
+  assert.match(text, /Resolve missing columns .* Retry .* Resync .* Remove/);
 });

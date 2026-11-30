@@ -224,7 +224,7 @@ const CATALOG_TEXT: Record<string, string> = {
 };
 /** The column a type hold names (mirror.py: `column 'c' changed type …`). */
 export type DiffColumn = { name: string; type: string; pgType: string | null };
-/** What the Map columns form offers: each missing column, the new columns it can be renamed
+/** What the Resolve missing columns form offers: each missing column, the new columns it can be renamed
  * to (same mirror type), which new names are columns dropped earlier, and the default drop. */
 export type MapColumns = { missing: DiffColumn[]; added: DiffColumn[]; retired: string[]; defaultDrop: 'retire' | 'remove' };
 const diffColumns = (v: unknown): DiffColumn[] =>

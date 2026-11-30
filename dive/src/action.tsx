@@ -27,7 +27,7 @@ import {
   type Phase,
 } from './actions';
 import { N, S, formatTs, listOf, rowsOf } from './format';
-import { auditNext, consequence, defaultChoices, renameTargets, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
+import { auditNext, consequence, defaultChoices, renameTargets, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
 import { CHECK_MS, clock, manualAllowed, passStep, refreshDue, refreshGivenUp } from './refresh';
 import { RefreshTick, useReadOnly, useRows } from './kit';
@@ -53,6 +53,8 @@ export type ActionSpec = {
   cost?: string;
   /** map-columns: the form's rows and choices (the hold's schema_diff) */
   columns?: MapColumns;
+  /** the actions its result text may name ("Retry" action), by label: chips in the panel */
+  next?: Record<string, ActionSpec | undefined>;
 };
 
 type Ctx = {
@@ -612,7 +614,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
             <>
               <Box bg={view.bg} role="status">
                 <p style={{ margin: 0, fontWeight: 600, fontSize: 16 }}>{view.title}</p>
-                {view.text ? <p style={{ margin: 0 }}>{view.text}</p> : null}
+                {view.text ? <p style={{ margin: 0 }}>{typeof view.text === 'string' ? <ActionText text={view.text} actions={spec.next} /> : view.text}</p> : null}
                 {view.next ? <p style={{ margin: 0, fontSize: 13 }}>{view.next}</p> : null}
                 {phase.kind === 'finished' ? <Steps steps={withoutListed(phase.result?.nextSteps, row)} /> : null}
               </Box>
@@ -746,7 +748,7 @@ function Observed({ row }: { row: Row | null }) {
   );
 }
 
-/** The Map columns form (approved wording, D): for each missing column, renamed to a new
+/** The Resolve missing columns form (approved wording, D): for each missing column, renamed to a new
  * column of the same type, dropped keeping its old values, or dropped and removed. */
 export function MapColumnsForm({ columns, choices, set }: { columns: MapColumns; choices: Record<string, ColumnChoice>; set: (name: string, c: ColumnChoice) => void }) {
   return (
@@ -786,5 +788,29 @@ export function MapColumnsForm({ columns, choices, set }: { columns: MapColumns;
         );
       })}
     </Box>
+  );
+}
+
+/** Text with `names` in code style and each named action ("Retry" action) as a chip that opens
+ * it, when `actions` has it by label and the viewer may run it; otherwise the label, quoted,
+ * as the text says it. */
+export function ActionText({ text, actions = {} }: { text: string; actions?: Record<string, ActionSpec | undefined> }) {
+  const { open, blocked } = useActions();
+  const parts = textParts(text);
+  if (parts.length === 1 && parts[0].kind === 'text') return <>{text}</>;
+  return (
+    <>
+      {parts.map((p, i) => {
+        if (p.kind === 'text') return p.text;
+        if (p.kind === 'code') return <code key={i} style={{ fontFamily: MONO, fontSize: '0.92em' }}>{p.text}</code>;
+        const spec = actions[p.text];
+        const why = spec ? blocked(spec) : 'no such action here';
+        return spec && why === null ? (
+          <button key={i} type="button" onClick={() => open(spec)} title={`Open the “${p.text}” action`} style={{ ...caps(11, 0.08), display: 'inline-flex', alignItems: 'center', padding: '1px 8px', margin: '0 2px', border: `1.5px solid ${INK}`, borderRadius: 999, background: CARD, color: INK, verticalAlign: 'baseline' }}>{p.text}</button>
+        ) : (
+          <span key={i}>“{p.text}” action</span>
+        );
+      })}
+    </>
   );
 }

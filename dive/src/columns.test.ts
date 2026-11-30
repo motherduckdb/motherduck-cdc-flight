@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lostColumns, lostColumnsText, mapsColumns, retiredColumns, type MapColumns, type TableRow } from './model.ts';
-import { defaultChoices, mapInputs, panelInputs, renameTargets } from './panel.ts';
+import { defaultChoices, mapInputs, panelInputs, renameTargets, textParts } from './panel.ts';
 import { buildConfig, realRunInputs, REAL_RUN_CONFIRM } from './actions.ts';
 import { cueSpec, fixOptions } from './fixes.ts';
 import { askLostColumns } from './agent.ts';
@@ -96,7 +96,7 @@ test('a real_run_only action sends the confirmation its dry run returned, else n
 test('the drawer offers Map columns, Retry, Resync and Remove, nothing suggested, and asks the agent', () => {
   const t = row({ schema_diff: diff([['name', 'VARCHAR', 'text']], [['full_name', 'VARCHAR', 'text']]), retired_columns: JSON.stringify([['full_name', 'VARCHAR', 25, -1, 9]]), dropped_columns: 'remove' });
   const opts = fixOptions(t);
-  assert.deepEqual(opts.map((o) => o.name), ['Map columns', 'Retry', 'Resync', 'Remove']);
+  assert.deepEqual(opts.map((o) => o.name), ['Resolve missing columns', 'Retry', 'Resync', 'Remove']);
   assert.ok(!opts.some((o) => o.suggested));
   assert.deepEqual(opts[0].spec?.columns, {
     missing: [{ name: 'name', type: 'VARCHAR', pgType: 'text' }], added: [{ name: 'full_name', type: 'VARCHAR', pgType: 'text' }], retired: ['full_name'], defaultDrop: 'remove',
@@ -105,4 +105,19 @@ test('the drawer offers Map columns, Retry, Resync and Remove, nothing suggested
   assert.equal(askLostColumns('public.ck_add'), 'You can also ask the agent beside this Dive: “Which columns of public.ck_add were renamed or dropped?”');
   // a schema_changed hold from an older writer (no schema_diff) keeps the blocked options
   assert.deepEqual(fixOptions(row({})).map((o) => o.name), ['Retry', 'Quarantine', 'Resync', 'Remove']);
+});
+
+test('action names in text: "Retry" action is a chip, `name` code style, the rest plain', () => {
+  assert.deepEqual(textParts('Use the "Retry" action to apply the mapping.'), [
+    { kind: 'text', text: 'Use the ' }, { kind: 'action', text: 'Retry' }, { kind: 'text', text: ' to apply the mapping.' },
+  ]);
+  assert.deepEqual(textParts('Column `name` no longer exists; use the “Resolve missing columns” action.'), [
+    { kind: 'text', text: 'Column ' }, { kind: 'code', text: 'name' }, { kind: 'text', text: ' no longer exists; use the ' },
+    { kind: 'action', text: 'Resolve missing columns' }, { kind: 'text', text: '.' },
+  ]);
+  // a quoted word not followed by "action" stays text
+  assert.deepEqual(textParts('the "changed" list'), [{ kind: 'text', text: 'the "changed" list' }]);
+  // the map-columns result names Retry, and its spec carries it for the chip
+  const t = row({ schema_diff: diff([['name', 'VARCHAR', 'text']], []) });
+  assert.equal(fixOptions(t)[0].spec?.next?.Retry?.action, 'retry');
 });
