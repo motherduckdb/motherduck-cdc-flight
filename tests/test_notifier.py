@@ -486,7 +486,8 @@ def test_a_flapping_notify_alert_is_sent_after_an_hour_open(h):
     held(h)
     h.run(now_s=t0 + 1700)  # the 5th: held back
     assert events(before) == []
-    h.run(now_s=t0 + 1700 + 3600)  # continuously open for an hour: sent, once
+    # open for an hour (plus a margin: times round-trip through TIMESTAMPTZ): sent, once
+    h.run(now_s=t0 + 1700 + 3610)
     assert events(before) == ["open"]
     h.run(now_s=t0 + 1700 + 3700)
     unheld(h)
