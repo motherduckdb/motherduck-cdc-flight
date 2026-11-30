@@ -217,12 +217,13 @@ const CATALOG_TEXT: Record<string, string> = {
 };
 /** The column a type hold names (mirror.py: `column 'c' changed type …`). */
 /** The columns a type_changed hold names in schema_diff, with their old and new source
- * types; empty when it has none (NULL from an older writer, or not valid JSON). */
+ * types; empty when it has none (NULL from an older writer, or not valid JSON). An entry
+ * without both types is left out. */
 export function typeChanges(diff: string | null | undefined): { column: string; old: string; new: string }[] {
   try {
     const changed = (JSON.parse(S(diff)) as { changed?: unknown }).changed;
     return Array.isArray(changed)
-      ? changed.filter((c) => c && typeof c.column === 'string').map((c) => ({ column: c.column, old: S(c.old), new: S(c.new) }))
+      ? changed.filter((c) => c && typeof c.column === 'string' && c.old && c.new).map((c) => ({ column: c.column, old: S(c.old), new: S(c.new) }))
       : [];
   } catch {
     return [];

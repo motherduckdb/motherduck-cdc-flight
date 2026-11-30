@@ -231,8 +231,8 @@ test('a type change names old → new types from schema_diff, else the plain lin
     'A column changed type: note (text → character varying(10000))');
   assert.equal(typeChangeText({ detail, schema_diff: diff([{ column: 'a', old: 'integer', new: 'bigint' }, { column: 'b', old: 'text', new: 'character varying' }]) }),
     'Columns changed type: a (integer → bigint), b (text → character varying)');
-  // NULL (an older writer), no changed list (a schema_changed diff), or not JSON: the plain line
-  for (const schema_diff of [null, undefined, JSON.stringify({ missing: [['x', 'VARCHAR']] }), 'not json'])
+  // NULL (an older writer), no changed list (a schema_changed diff), not JSON, or no types: the plain line
+  for (const schema_diff of [null, undefined, JSON.stringify({ missing: [['x', 'VARCHAR']] }), 'not json', 'null', diff([]), diff([{ column: 'note' }])])
     assert.equal(typeChangeText({ detail, schema_diff }), 'A column changed type: note');
   assert.equal(typeChangeText({ detail: null, schema_diff: null }), 'A column changed type: a source column');
 });

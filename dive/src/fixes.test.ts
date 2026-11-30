@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { finishRecovery, fixOptions } from './fixes.ts';
+import { cueSpec, finishRecovery, fixOptions } from './fixes.ts';
 import type { TableRow } from './model.ts';
 
 const t = (o: Partial<TableRow>): TableRow => ({
@@ -105,4 +105,14 @@ test('a keyed not-started table is never pointed at Start from log', () => {
   assert.doesNotMatch(keyed[0].na ?? '', /from the log/);
   const append = fixOptions(t({ status: 'needs_action', kind: 'not_started', state: null, capture_mode: 'append', detail: null }));
   assert.match(append[0].na ?? '', /start it from the log/);
+});
+
+test('the agent cue: the suggested option’s action, none for a type change', () => {
+  const typed = t({ status: 'needs_action', kind: 'type_changed', state: 'needs_action', reason: 'type_changed', blocked_commit_lsn: '1/10' });
+  assert.equal(cueSpec(typed, fixOptions(typed)), undefined);
+  const blocked = t({ status: 'needs_action', kind: 'blocked', state: 'needs_action', blocked_commit_lsn: '1/10' });
+  assert.equal(cueSpec(blocked, fixOptions(blocked))?.action, 'retry');
+  // another hold with nothing suggested keeps the first option with an action
+  const fresh = t({ status: 'needs_action', kind: 'not_started', state: null, capture_mode: 'append', detail: null });
+  assert.equal(cueSpec(fresh, fixOptions(fresh))?.action, 'start-from-log');
 });

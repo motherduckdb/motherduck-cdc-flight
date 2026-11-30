@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionRows, AI_CHAT_NOTE, askAgent, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES, TYPE_CHANGED_ADVICE } from './agent.ts';
+import { actionRows, AI_CHAT_NOTE, askAgent, askTypeChange, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES, TYPE_CHANGED_ADVICE } from './agent.ts';
 import { PLACEHOLDER } from './share.ts';
 import { FLIGHT_KEYS, PREVIEW_MINUTES } from './actions.ts';
 
@@ -101,4 +101,8 @@ test('a column type change: an advice row after the actions, only with a table-a
   assert.doesNotMatch(rows[i].value, /Accept types/);
   assert.deepEqual(placeholdersOf(rows[i].value), []);
   assert.equal(guideRows('shop', { table_membership: 'tm' }).some((r) => r.kind === 'advice'), false);
+});
+
+test('a type change’s cue names no action (approved text)', () => {
+  assert.equal(askTypeChange('public.ck_add'), 'You can also ask the agent beside this Dive: “Which fix fits this type change on public.ck_add?”');
 });

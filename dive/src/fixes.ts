@@ -249,3 +249,14 @@ export function finishRecovery(
   if (epoch == null || epoch < 2) return null;
   return { ...base, action: 'recover-slot', inputs: { expectedEpoch: epoch - 1, confirm: `RECOVER ${source} EPOCH ${epoch}` } };
 }
+
+/** Holds with no default fix: the drawer suggests no option and names none in its agent cue
+ * (a type change: which fix fits depends on the change; the agent guide's advice row). */
+export const NO_DEFAULT_FIX: ReadonlySet<string> = new Set(['type_changed']);
+
+/** The action the drawer's agent cue names for a table: the suggested option's if it has one,
+ * else the first option that does; none for a hold with no default fix. */
+export function cueSpec(t: Pick<TableRow, 'kind'>, opts: FixOption[]): ActionSpec | undefined {
+  if (NO_DEFAULT_FIX.has(t.kind)) return undefined;
+  return (opts.find((o) => o.suggested && o.spec) ?? opts.find((o) => o.spec))?.spec;
+}

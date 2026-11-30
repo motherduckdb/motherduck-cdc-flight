@@ -1,7 +1,7 @@
 // The agent guide panel and the cues (src/agent.ts): owner only, and only for a source
 // with action Flights. Anyone else, or a read-only build, sees and issues nothing.
 import { createContext, useContext, useState } from 'react';
-import { AI_CHAT_NOTE, askAgent, guideRows, guideSql } from '../agent';
+import { AI_CHAT_NOTE, askAgent, askTypeChange, guideRows, guideSql } from '../agent';
 import { useActions, type ActionSpec } from '../action';
 import { useRows } from '../kit';
 import { caps, CARD, INK, MONO, MUTED, RULE } from '../theme';
@@ -54,4 +54,12 @@ export function AgentCue({ spec }: { spec: ActionSpec | null | undefined }) {
   const { readOnly, blocked } = useActions();
   if (readOnly !== null || !spec || blocked(spec)) return null;
   return <span style={{ fontSize: 12, color: MUTED }}>{askAgent(spec)}</span>;
+}
+
+/** A type change's cue: which fix fits is the agent's question to answer (its guide's advice
+ * row), shown when the owner could act on the table (its table-action Flight is set up). */
+export function TypeChangeCue({ source, table }: { source: string; table: string }) {
+  const { readOnly, blocked } = useActions();
+  if (readOnly !== null || blocked({ source, action: 'retry' })) return null;
+  return <span style={{ fontSize: 12, color: MUTED }}>{askTypeChange(table)}</span>;
 }

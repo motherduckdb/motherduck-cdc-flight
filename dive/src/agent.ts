@@ -156,3 +156,7 @@ const ASK: Record<ActionName, (target: string, source: string) => string> = {
  * dry run. */
 export const askAgent = (spec: { action: ActionName; source: string; target: string }) =>
   `You can also ask the agent beside this Dive: “Preview ${ASK[spec.action](spec.target, spec.source)}.”`;
+
+/** The cue for a type change (approved): no action named, since the fix depends on the change. */
+export const askTypeChange = (table: string) =>
+  `You can also ask the agent beside this Dive: “Which fix fits this type change on ${table}?”`;
