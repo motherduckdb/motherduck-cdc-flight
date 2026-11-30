@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { availableText, isNewer, latestOf, packageText, PYPI_JSON, sourcePackage, UPGRADE_URL } from './release.ts';
+import { availableLabel, isNewer, latestOf, packageHead, packageText, PYPI_JSON, releaseUrl, sourcePackage, UPGRADE_URL } from './release.ts';
 
 const SHA = '4d8002f0123456789abcdef0123456789abcdef0';
 const row = (package_version: string | null, pkg: string | null = package_version) => ({ source_id: 'shop', package: pkg, package_version });
@@ -37,11 +37,12 @@ test('no flights row or no version: nothing shown', () => {
   assert.equal(sourcePackage(row('  '), '0.2.0'), null);
 });
 
-test('the Overview addition: only when a newer release exists', () => {
-  assert.equal(availableText(sourcePackage(row('0.1.0'), '0.2.0')), ' · 0.2.0 is available');
-  assert.equal(availableText(sourcePackage(row('0.1.0'), '0.1.0')), null);
-  assert.equal(availableText(sourcePackage(row('0.1.0'), null)), null);
-  assert.equal(availableText(null), null);
+test("the flag's text and its link: that release's page on PyPI", () => {
+  assert.equal(availableLabel('0.2.0'), '0.2.0 is available');
+  assert.equal(releaseUrl('0.2.0'), 'https://pypi.org/project/motherduck-pg-cdc-flight/0.2.0/');
+  assert.equal(releaseUrl('0.10.1'), 'https://pypi.org/project/motherduck-pg-cdc-flight/0.10.1/');
+  // the text before the flag is unchanged
+  assert.equal(packageHead(sourcePackage(row('0.1.0', SHA), '0.2.0')!), 'Package 0.1.0 · commit 4d8002f');
 });
 
 test("PyPI's answer: a release or nothing", () => {

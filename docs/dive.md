@@ -61,10 +61,12 @@ Each source's deployed package, from `cdc_ops.flights` (`package_version`, and `
 release or a commit; [deploy_flights.py](flights.md#deploy-a-sources-flights) writes it):
 
 - **Source page,** on the line under the source name: "Package 0.1.0", with "· commit" and its short SHA
-  for a commit. When PyPI's latest release is newer: "· 0.2.0 is available · How to upgrade",
-  linking to [upgrading.md](upgrading.md).
+  for a commit. When PyPI's latest release is newer: "· 0.2.0 is available · How to upgrade".
+  "0.2.0 is available" links to that release's page on PyPI
+  (`https://pypi.org/project/motherduck-pg-cdc-flight/0.2.0/`), and "How to upgrade" to
+  [upgrading.md](upgrading.md), each in a new tab.
 - **Overview,** on the source card's Last sync line, only when a newer release exists:
-  "· 0.2.0 is available".
+  "· 0.2.0 is available", with the same link.
 - **Newer** means a greater X.Y.Z than `package_version`, so a commit that already carries the
   next version isn't flagged. When PyPI can't be read, the version shows without a flag. A
   source with no `flights` rows (deployed before the table existed) shows no package.
