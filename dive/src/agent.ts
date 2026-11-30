@@ -158,8 +158,9 @@ const ASK: Record<ActionName, (target: string, source: string) => string> = {
   retry: (t) => `retrying ${t}`,
   resync: (t) => `resyncing ${t}`,
   'start-from-log': (t) => `starting ${t} from the log`,
-  'map-columns': (t) => `mapping the missing columns of ${t}`,
-  'set-dropped-columns': (t) => `setting ${t}'s dropped columns`,
+  // approved (D): the rule's form, the action's label in quotes
+  'map-columns': (t) => `the "Resolve missing columns" action on ${t}`,
+  'set-dropped-columns': (t) => `the "Change dropped-columns setting" action on ${t}`,
   'resync-all': (_, s) => `resyncing the next queued table on ${s}`,
   'compact-now': (_, s) => `compacting the change log of ${s}`,
   add: (t) => `enabling ${t}`,

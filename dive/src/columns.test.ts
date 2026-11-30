@@ -6,7 +6,7 @@ import { lostColumns, lostColumnsText, mapsColumns, retiredColumns, type MapColu
 import { defaultChoices, mapInputs, panelInputs, renameTargets, sendable, textParts, unsendableText } from './panel.ts';
 import { buildConfig, realRunInputs, REAL_RUN_CONFIRM } from './actions.ts';
 import { cueSpec, fixOptions } from './fixes.ts';
-import { askLostColumns } from './agent.ts';
+import { askAgent, askLostColumns } from './agent.ts';
 
 const diff = (missing: unknown[], added: unknown[]) => JSON.stringify({ schema_version: 3, missing, added });
 const row = (o: Partial<TableRow>): TableRow => ({
@@ -132,4 +132,11 @@ test('a column name the Flight can’t carry (comma, colon, edge space) is never
   // a target the Flight can't carry is not offered
   assert.deepEqual(renameTargets(odd, 'c').map((t) => t.name), ['d']);
   assert.equal(unsendableText('a,b'), 'Column `a,b` can’t be resolved here: its name has a comma or a colon, or starts or ends with a space. Use the "Resync" action.');
+});
+
+test('the cues for the two actions name them by label (approved)', () => {
+  assert.equal(askAgent({ action: 'map-columns', source: 'shop', target: 'public.ck_add' }),
+    'You can also ask the agent beside this Dive: “Preview the "Resolve missing columns" action on public.ck_add.”');
+  assert.equal(askAgent({ action: 'set-dropped-columns', source: 'shop', target: 'public.ck_add' }),
+    'You can also ask the agent beside this Dive: “Preview the "Change dropped-columns setting" action on public.ck_add.”');
 });
