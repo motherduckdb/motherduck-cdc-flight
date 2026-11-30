@@ -1,0 +1,8 @@
+flowchart TD
+  schema[Ensure the cdc_ops tables and the alerts view]:::step --> lease{Lease free?}:::check
+  lease -->|no| kick[Record the kick for the running notifier]:::step
+  lease -->|yes| observe[Check the deployed Flights]:::query
+  observe --> evaluate[Read the alerts view, open, escalate and resolve]:::transform
+  evaluate --> digest[Daily digest, once a day]:::step
+  digest --> deliver[Send the outbox to the channels]:::load
+  deliver --> heartbeat[Heartbeat row and external ping]:::step

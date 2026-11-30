@@ -1,0 +1,25 @@
+# The notifier Flight (docs/alerting.md, "Deploy the notifier"): one per cdc_ops.
+# Names only: the channels' keys are in the Flights secret named below.
+org = "my-org"                 # the MotherDuck organization (the deploy refuses another)
+
+[notifier]
+routes = "slack:page,notify,digest;pagerduty:page"   # channel:severities;…
+dive_url = ""                  # the operations Dive's link, added to every message
+digest_hour_utc = 8            # the daily digest's hour (UTC)
+# message_detail = "ids"       # send no labels, table names or texts
+# secret = "cdc_alerts"        # the Flights secret with SLACK_WEBHOOK_URL, PAGERDUTY_ROUTING_KEY, …
+# schedule = "*/5 * * * *"
+# name = "cdc-notifier"
+# ops_database = "cdc_ops"
+
+# [notifier.email]             # email over SMTP (587 with STARTTLS, or 465)
+# to = ["oncall@example.com"]
+# from = "alerts@example.com"
+# smtp_host = "smtp.example.com"
+# smtp_port = 587
+
+# Every source's defaults (cdc_ops.alert_settings, source '*'); a source's own [alerts] wins.
+# [alerts]
+# muted_until = 2026-12-01T06:00:00Z   # mutes every alert of every source, notifier_failing included
+# [alerts.mirror_behind]
+# threshold = 30

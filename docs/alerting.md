@@ -1,8 +1,7 @@
 # Alerting
 
-> Being built for 0.2.0. This page grows with it. Today it covers the `alerts` view, the
-> per-source settings and the notifier Flight's behavior; deploying the notifier and the
-> immediate kicks from the other Flights come next.
+> Being built for 0.2.0. This page grows with it. The immediate kicks from the other
+> Flights come next; until then the notifier runs on its schedule only.
 
 Alerting is two parts:
 - **An `alerts` view in `cdc_ops`:** one row per active alert, with its severity, source,
@@ -153,6 +152,27 @@ that reopens more than 3 times in an hour is marked flapping: its notify message
 and one that then stays open for an hour is sent once (with its resolve later); a page is
 sent every time, marked "(flapping)". No resolve is sent for an alert whose open wasn't.
 
+### Deploy the notifier
+
+1. Create the Flights secret (`cdc_alerts` by default) in the MotherDuck UI with the keys your
+   channels need (below). Never put a key in a file or a command.
+2. Copy [notifier.example.toml](notifier.example.toml) and set `org` and `routes`.
+3. Plan, then apply the plan you approved:
+
+   ```bash
+   uv run python scripts/deploy_notifier.py notifier.toml
+   uv run python scripts/deploy_notifier.py notifier.toml --apply --expect <digest>
+   ```
+
+- The plan shows the Flight's create or update and the `[alerts]` defaults, and its digest
+  covers both.
+- The Flight is owner-only, runs every 5 minutes, and its max runtime is 240 s.
+- After a clean read-back, the deploy records the notifier in `cdc_ops.flights` (source `*`,
+  command `notify`), writes the `[alerts]` defaults as source `*` in `cdc_ops.alert_settings`
+  (each source's own `[alerts]` wins), and installs the `alerts` view.
+- It refuses a same-named Flight that someone else owns, one with grantees, or one that isn't
+  the notifier build (unless `--adopt`).
+
 ### Channels and settings
 
 Routes and options are the Flight's config; the channels' keys are in one Flights secret
@@ -186,9 +206,10 @@ Slack, PagerDuty, your webhook or your email provider. Use `ids` to keep them in
 - Delivery is at least once: a crash between a send and its record can send a message
   twice. The webhook and PagerDuty deduplicate on `alert_key` plus `episode`; Slack and email
   can't.
-- A channel with a message that failed 3 times, or an undelivered one, since its last
-  successful send raises `notifier_failing`, sent on the channels that still work and shown
-  in the view. A successful send clears it.
+- A channel with a message that failed 3 times since its last successful send raises
+  `notifier_failing`, sent on the channels that still work and shown in the view; a
+  successful send clears it. An undelivered message keeps it raised for a day after the
+  notifier gave up on it, even if the channel works again for other messages.
 - A run killed mid-send leaves the message `sending`; it's due again after its backoff.
   A run killed while recording an alert records neither the alert nor its messages, so the
   next run does both.

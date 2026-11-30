@@ -67,7 +67,7 @@ NOTIFIER_TABLES = {
     "alert_outbox": "id VARCHAR PRIMARY KEY,alert_key VARCHAR,episode INTEGER,event VARCHAR,"
     "channel VARCHAR,severity VARCHAR,subject VARCHAR,body VARCHAR,payload VARCHAR,"
     "status VARCHAR,attempts INTEGER,next_attempt_at TIMESTAMPTZ,last_error VARCHAR,"
-    "created_at TIMESTAMPTZ,sent_at TIMESTAMPTZ",
+    "created_at TIMESTAMPTZ,sent_at TIMESTAMPTZ,gave_up_at TIMESTAMPTZ",
     # The single notifier row: the lease, the kick handoff, the last run and digest.
     "notifier_status": "id VARCHAR PRIMARY KEY,lease_run VARCHAR,lease_until TIMESTAMPTZ,"
     "last_run_id VARCHAR,last_run_at TIMESTAMPTZ,last_read_at TIMESTAMPTZ,"
@@ -328,11 +328,14 @@ def failing_channels(con, database):
         for channel, undelivered, error in con.execute(
             f"""SELECT channel, bool_or(status = 'undelivered'), arg_max(last_error, attempts)
                 FROM {t} o
-                WHERE ((status IN ('retry', 'sending') AND attempts >= {CHANNEL_FAILING_RUNS})
-                       OR status = 'undelivered')
-                  AND created_at > coalesce((SELECT max(s.sent_at) FROM {t} s
-                                             WHERE s.channel = o.channel AND s.status = 'sent'),
-                                            '-infinity'::TIMESTAMPTZ)
+                WHERE (status IN ('retry', 'sending') AND attempts >= {CHANNEL_FAILING_RUNS}
+                       AND created_at > coalesce((SELECT max(s.sent_at) FROM {t} s
+                                                  WHERE s.channel = o.channel AND s.status = 'sent'),
+                                                 '-infinity'::TIMESTAMPTZ))
+                   -- a message given up on stays visible a day, even if the channel works
+                   -- again for others (its own failure may be permanent)
+                   OR (status = 'undelivered'
+                       AND gave_up_at > current_timestamp - INTERVAL {UNDELIVERED_S} SECOND)
                 GROUP BY channel"""
         ).fetchall()
     }
@@ -756,6 +759,13 @@ def deliver(con, settings, transport, now_s, budget_s=60):
     capped at RETRY_CAP_S) and turns undelivered after UNDELIVERED_S. A failing channel never
     blocks another. Returns (sent, failed)."""
     q = quote(settings.database)
+    # Past UNDELIVERED_S, a message is given up on before any send: also one whose send kills
+    # the run every time (it stays 'sending' and would otherwise retry forever).
+    con.execute(
+        f"UPDATE {q}.main.alert_outbox SET status = 'undelivered', gave_up_at = current_timestamp "
+        "WHERE status IN ('pending', 'retry', 'sending') AND created_at < current_timestamp - to_seconds(?)",
+        [UNDELIVERED_S],
+    )
     rows = con.execute(
         f"SELECT id, channel, subject, body, payload, attempts, epoch(created_at) FROM {q}.main.alert_outbox "
         # 'sending' too: a run killed mid-send left it; the lease means no other run is
@@ -786,8 +796,9 @@ def deliver(con, settings, transport, now_s, budget_s=60):
             give_up = now_s - created_s > UNDELIVERED_S
             con.execute(
                 f"UPDATE {q}.main.alert_outbox SET status = ?, last_error = ?, "
-                "next_attempt_at = current_timestamp + to_seconds(?) WHERE id = ?",
-                ["undelivered" if give_up else "retry", type(exc).__name__, backoff, oid],
+                "next_attempt_at = current_timestamp + to_seconds(?), "
+                "gave_up_at = CASE WHEN ? THEN current_timestamp END WHERE id = ?",
+                ["undelivered" if give_up else "retry", type(exc).__name__, backoff, give_up, oid],
             )
             continue
         sent += 1
@@ -798,32 +809,48 @@ def deliver(con, settings, transport, now_s, budget_s=60):
 # --- a run ---------------------------------------------------------------------------------
 
 
+def step(node, state, **fields):
+    """A Flight Explainer progress line (flights/charts/notify.mmd)."""
+    extra = "".join(f" {k}={v}" for k, v in fields.items())
+    print(f"@flight-run {node} {state}{extra}", flush=True)
+
+
 def run(con, settings, transport, lister=None, now_s=None):
     """One notifier run on an attached cdc_ops: schema, lease, observations, evaluate,
     digest, deliver, heartbeat, the kick handoff. Returns the result dict."""
     db = settings.database
     q = quote(db)
     run_id = os.environ.get("MOTHERDUCK_FLIGHT_RUN_ID") or uuid.uuid4().hex
+    step("schema", "running")
     try:
         view = ensure_schema(con, db)
+        step("schema", "ok")
         take_lease(con, db, run_id)
     except Exception as exc:
         # Busy, or a concurrent first run's DDL or seed row conflicting with ours: either
         # way another notifier is running; leave it the kick.
         if not (isinstance(exc, Busy) or conflict(exc)):
             raise
+        step("lease", "ok")
+        step("kick", "running")
         try:
             record_kick(con, db)
         except Exception:
             pass
+        step("kick", "ok")
         return dict(status="busy")
+    step("lease", "ok")
     result = dict(status="done", view=view)
     try:
+        step("observe", "running")
         try:
             result["observations"] = observe(con, db, lister)
+            step("observe", "ok", rows=result["observations"])
         except Exception as exc:  # never blocks the alerts themselves
             result["observations"] = f"failed:{type(exc).__name__}"
+            step("observe", "failed", error=type(exc).__name__)
             observe(con, db, None)
+        step("evaluate", "running")
         passes = 0
         while True:
             read_at, counts = evaluate(con, settings, now_s=now_s)
@@ -836,15 +863,23 @@ def run(con, settings, transport, lister=None, now_s=None):
             if pending is None or pending <= read_at or passes >= 1:
                 break
             passes += 1
+        step("evaluate", "ok", rows=result["opened"])
+        step("digest", "running")
         result["digest"] = digest(con, settings, now_s if now_s is not None else read_at)
+        step("digest", "ok" if result["digest"] else "skipped")
+        step("deliver", "running")
         result["sent"], result["failed"] = deliver(
             con, settings, transport, now_s if now_s is not None else read_at
         )
+        step("deliver", "failed" if result["failed"] else "ok", rows=result["sent"])
+        step("heartbeat", "running")
         try:
             transport.ping()
             result["heartbeat_ping"] = "ok" if settings.secrets["HEARTBEAT_URL"] else "unset"
+            step("heartbeat", "ok")
         except Exception as exc:
             result["heartbeat_ping"] = f"failed:{type(exc).__name__}"
+            step("heartbeat", "failed", error=type(exc).__name__)
     finally:
         release(con, db, run_id, json.dumps(result))
     return result
