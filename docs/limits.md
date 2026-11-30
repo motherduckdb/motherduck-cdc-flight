@@ -68,6 +68,8 @@ just like a still-active lease.
   it ([tables.md](tables.md#source-ddl)). What they don't see, the table keeps reading caught
   up, and its mirror differs until a resync:
   - a same-type `ALTER COLUMN … TYPE … USING` rewrite: existing rows keep their old values;
+  - a column dropped and added back under the same name and type, with no write to the table
+    between the two: existing rows keep the old column's values;
   - a leaf detached and re-attached between two ingest runs;
   - on an append table, a new column's fill (existing rows stay NULL; a warning);
   - DDL between a resync's snapshot and the next ingest read is covered by the snapshot.
