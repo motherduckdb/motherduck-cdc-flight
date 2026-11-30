@@ -26,7 +26,7 @@ import urllib.request
 import uuid
 from email.message import EmailMessage
 
-from cdc_flight import alert_rules, alert_view
+from cdc_flight import alert_rules, alert_view, ops_schema
 
 DATABASE = "cdc_ops"
 SECRET = "cdc_alerts"  # the Flights secret holding the channels' keys (config: CDC_ALERT_SECRET)
@@ -174,6 +174,13 @@ def ensure_schema(con, database):
     return alert_view.install(con, database)
 
 
+def not_deleted(database):
+    """ops_schema.NOT_DELETED for the notifier's naming: one bound source id; true unless
+    delete-source has tombstoned it (a run that read before the deletion writes nothing
+    back for it)."""
+    return ops_schema.NOT_DELETED.replace("{o}", f"{quote(database)}.main.")
+
+
 def quote(name):
     return '"' + name.replace('"', '""') + '"'
 
@@ -294,10 +301,16 @@ def observe(con, database, lister):
             action="check the channel's secret and the notifier Flight's log"))  # fmt: skip
     for r in rows:
         con.execute(
+            # Only while the source is still deployed: delete-source's cleanup removes its
+            # flights rows, so a run that read flights before the cleanup writes nothing
+            # back once they're gone (cdc_ops alone: the notifier never opens a store).
             f"INSERT INTO {q}.main.alert_observations (alert_key, rule, source_id, table_name, message, action, "
-            "since, observed_at, run_id, details) VALUES (?, ?, ?, NULL, ?, ?, to_timestamp(?), current_timestamp, ?, NULL)",
+            "since, observed_at, run_id, details) SELECT ?, ?, ?, NULL, ?, ?, to_timestamp(?), current_timestamp, ?, NULL "
+            f"WHERE (? = '*' OR EXISTS (SELECT 1 FROM {q}.main.flights WHERE source_id = ?)) "
+            f"AND {not_deleted(database)}",
             [r["alert_key"], r["rule"], r["source_id"], r["message"], r.get("action"),
-             r.get("since_s", time.time()), r.get("run_id")],
+             r.get("since_s", time.time()), r.get("run_id"), r["source_id"], r["source_id"],
+             r["source_id"]],
         )  # fmt: skip
     con.execute(
         f"DELETE FROM {q}.main.alert_observations WHERE observed_at < current_timestamp - INTERVAL 1 DAY"
@@ -435,6 +448,24 @@ class atomic:
         return False
 
 
+def deleted(con, database, source):
+    """Is `source` being deleted, or gone (no row left anywhere the view reads)? Its alerts
+    then close without a resolve: the source didn't recover, it went away."""
+    if source == "*":
+        return False
+    q = quote(database)
+    row = con.execute(
+        f"""SELECT NOT ({not_deleted(database)})
+                   OR coalesce((SELECT lifecycle = 'deleting_or_deleted' FROM {q}.main.ingest_status
+                             WHERE source_id = ?), false)
+                   OR NOT (EXISTS (SELECT 1 FROM {q}.main.ingest_status WHERE source_id = ?)
+                           OR EXISTS (SELECT 1 FROM {q}.main.apply_status WHERE source_id = ?)
+                           OR EXISTS (SELECT 1 FROM {q}.main.flights WHERE source_id = ?))""",
+        [source, source, source, source, source],
+    ).fetchone()
+    return bool(row and row[0])
+
+
 def evaluate(con, settings, now_s=None):
     """Diff the view against the open episodes; write state and queue outbox messages, one
     transaction per key. Returns (read_at, counts)."""
@@ -488,13 +519,16 @@ def _open(con, settings, a, now_s, counts):
     send = sendable and (
         not flapping or a["severity"] == alert_rules.PAGE or reopens == FLAP_REOPENS
     )
-    con.execute(
+    inserted = con.execute(
         f"INSERT INTO {q}.main.alert_state (alert_key, episode, rule, severity, source_id, table_name, "
         "message, action, first_seen_at, last_seen_at, absent_count, flapping, notified, source_label) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, to_timestamp(?), to_timestamp(?), 0, ?, ?, ?)",
+        "SELECT ?, ?, ?, ?, ?, ?, ?, ?, to_timestamp(?), to_timestamp(?), 0, ?, ?, ? "
+        f"WHERE {not_deleted(settings.database)}",
         [key, episode, a["rule"], a["severity"], a["source_id"], a["table_name"], a["message"],
-         a["action"], now_s, now_s, flapping, send, a.get("source_label")],
-    )  # fmt: skip
+         a["action"], now_s, now_s, flapping, send, a.get("source_label"), a["source_id"]],
+    ).fetchone()[0]  # fmt: skip
+    if not inserted:  # tombstoned since the view was read: nothing for a deleted source
+        return
     counts["opened"] += 1
     if send:
         queue(con, settings, a, episode, "open", flapping=flapping)
@@ -533,11 +567,12 @@ def _absent(con, settings, e, now_s, counts):
             [absent, first_absent, e["alert_key"], e["episode"]],
         )  # fmt: skip
         return
-    quiet = muted(con, settings.database, e["source_id"], e["rule"])
+    gone = deleted(con, settings.database, e["source_id"])
+    quiet = gone or muted(con, settings.database, e["source_id"], e["rule"])
     con.execute(
         f"UPDATE {q}.main.alert_state SET resolved_at = to_timestamp(?), resolution = ?, absent_count = ? "
         "WHERE alert_key = ? AND episode = ?",
-        [now_s, "muted" if quiet else "resolved", absent, e["alert_key"], e["episode"]],
+        [now_s, "deleted" if gone else "muted" if quiet else "resolved", absent, e["alert_key"], e["episode"]],
     )  # fmt: skip
     if quiet:
         counts["closed"] += 1
@@ -759,6 +794,14 @@ def deliver(con, settings, transport, now_s, budget_s=60):
     capped at RETRY_CAP_S) and turns undelivered after UNDELIVERED_S. A failing channel never
     blocks another. Returns (sent, failed)."""
     q = quote(settings.database)
+    # A channel no longer routed: its waiting messages are skipped, never given up on (which
+    # would raise notifier_failing for a channel nobody sends to).
+    routed = sorted(settings.routes) or [""]
+    con.execute(
+        f"UPDATE {q}.main.alert_outbox SET status = 'skipped' WHERE status IN ('pending', 'retry', 'sending') "
+        f"AND channel NOT IN ({', '.join('?' for _ in routed)})",
+        routed,
+    )
     # Past UNDELIVERED_S, a message is given up on before any send: also one whose send kills
     # the run every time (it stays 'sending' and would otherwise retry forever).
     con.execute(
@@ -831,7 +874,7 @@ def run(con, settings, transport, lister=None, now_s=None):
         # way another notifier is running; leave it the kick.
         if not (isinstance(exc, Busy) or conflict(exc)):
             raise
-        step("lease", "ok")
+        step("lease", "skipped")
         step("kick", "running")
         try:
             record_kick(con, db)

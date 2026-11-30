@@ -598,3 +598,13 @@ def test_the_notifiers_own_alert_has_no_source(db):
            message="The notifier can't deliver to slack", observed_at=ago(minutes=1))  # fmt: skip
     a = db.one("notifier_failing")
     assert (a["source_id"], a["source_label"], a["severity"]) == ("*", "*", "notify")
+
+
+def test_a_tombstoned_source_has_no_alerts(db):
+    """delete-source's tombstone (deleted_sources) silences a source even before its rows
+    are gone, and after its ingest_status row (with the lifecycle) is."""
+    deploy(db)
+    ingest(db, ok=ago(days=1), slots=[slot(wal_status="lost")])
+    assert db.rules() != []
+    db.add("deleted_sources", source_id="s", deleted_at=NOW)
+    assert db.rules() == []

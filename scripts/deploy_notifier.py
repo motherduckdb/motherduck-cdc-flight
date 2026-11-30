@@ -84,11 +84,15 @@ def load(path):
         raise SourceError(
             f"unknown key(s) in [notifier.email]: {sorted(set(email) - SCHEMA['email'])}"
         )
-    for where, value in [("org", raw.get("org"))] + [(f"notifier.{k}", v) for k, v in n.items() if k != "email"] + [
-        (f"notifier.email.{k}", v) for k, v in email.items()
-    ]:  # fmt: skip
-        if isinstance(value, str) and (df.SECRET_LIKE.search(value) or df.TOKEN_LIKE.search(value)):
-            raise SourceError(f"{where} looks like a credential: the file holds names only")
+    try:  # every string, lists included (email.to), as deploy_flights checks its file
+        df._no_secret(raw.get("org"), "org")
+        for k, v in n.items():
+            if k != "email":
+                df._no_secret(v, f"notifier.{k}")
+        for k, v in email.items():
+            df._no_secret(v, f"notifier.email.{k}")
+    except df.SourceError as exc:
+        raise SourceError(str(exc)) from None
     org = raw.get("org")
     if not isinstance(org, str) or not org:
         raise SourceError("org is required")

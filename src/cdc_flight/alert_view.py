@@ -19,7 +19,7 @@ from cdc_flight import alert_rules, ops_schema
 VIEW = "alerts"
 # Bumped whenever the view's SQL changes: the notifier replaces the view only when its own
 # version is newer than the stored one, so a rolled-back notifier never downgrades it.
-VERSION = 1
+VERSION = 2  # 2: a source in deleted_sources (delete-source's tombstone) has no alerts
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
@@ -78,6 +78,7 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     {health}
 ), deleted AS (
     SELECT source_id FROM ingest_status WHERE lifecycle = 'deleting_or_deleted'
+    UNION SELECT source_id FROM deleted_sources
 ), srcs AS (
     SELECT source_id FROM ingest_status UNION SELECT source_id FROM apply_status
     UNION SELECT source_id FROM flights WHERE source_id <> '*'
