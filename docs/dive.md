@@ -19,9 +19,15 @@ other viewer sees it read-only. The Dive never writes: the action Flights do.
   [Package version](#package-version)), one query reads the package's public JSON from PyPI,
   `https://pypi.org/pypi/motherduck-pg-cdc-flight/json`, with `read_json`. It runs on the
   viewer's Duckling, because the Dive's sandbox blocks browser requests outside MotherDuck. It
-  sends PyPI nothing but that request, runs once per page load (not on the minute's refresh),
-  and when it fails the Dive shows no flag and nothing else changes. No other URL is read; the
-  same test checks this query reads only that one.
+  sends PyPI nothing but that request, runs once each time the Overview or a Source page opens
+  (not on the minute's refresh), and when it fails the Dive shows no flag and nothing else
+  changes. No other URL is read; the same test checks this query reads only that one.
+  - **A 5 s give-up, in the browser.** A screen that has no answer after 5 s shows no flag, and
+    an answer that arrives later doesn't turn it on until the screen is opened again. The
+    Duckling's request isn't cut short: when PyPI never answers, it waits for DuckDB's own HTTP
+    timeout and retries (minutes, at the defaults) as one idle request. It blocks nothing: the
+    screens' other queries run beside it at their usual speed. The Dive changes no session
+    setting such as `http_timeout`, because DuckDB can't scope one to a single query.
 - **The share must be `UPDATE AUTOMATIC`.**
   - Otherwise viewers see the snapshot taken when it was created, and every Flight turns
     stale.

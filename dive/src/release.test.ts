@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { availableLabel, isNewer, latestOf, packageHead, packageText, PYPI_JSON, releaseUrl, sourcePackage, UPGRADE_URL } from './release.ts';
+import { availableLabel, isNewer, latchedLatest, PYPI_GIVE_UP_MS, pypiStep, type PypiLatch, latestOf, packageHead, packageText, PYPI_JSON, releaseUrl, sourcePackage, UPGRADE_URL } from './release.ts';
 
 const SHA = '4d8002f0123456789abcdef0123456789abcdef0';
 const row = (package_version: string | null, pkg: string | null = package_version) => ({ source_id: 'shop', package: pkg, package_version });
@@ -50,4 +50,32 @@ test("PyPI's answer: a release or nothing", () => {
   assert.equal(latestOf([{ latest: ' 0.2.0 ' }]), '0.2.0');
   for (const rows of [[], [{ latest: null }], [{ latest: '0.2.0rc1' }], [{}]]) assert.equal(latestOf(rows), null);
   assert.equal(PYPI_JSON, 'https://pypi.org/pypi/motherduck-pg-cdc-flight/json');
+});
+
+const run = (...events: Parameters<typeof pypiStep>[1][]): PypiLatch => events.reduce(pypiStep, { state: 'waiting' } as PypiLatch);
+const answer = (latest: string | null) => ({ kind: 'answer', latest }) as const;
+const GIVE_UP = { kind: 'give_up' } as const;
+
+test('PyPI: the screen gives up after 5 s, and then shows no flag', () => {
+  assert.equal(PYPI_GIVE_UP_MS, 5000);
+  assert.equal(latchedLatest(run()), null); // still waiting: no flag
+  assert.equal(latchedLatest(run(GIVE_UP)), null);
+  // a newer release then shows no flag on any source
+  assert.equal(sourcePackage(row('0.1.0'), latchedLatest(run(GIVE_UP)))!.newer, null);
+});
+
+test('PyPI: an answer after the give-up never turns the flag on mid-page', () => {
+  const late = run(GIVE_UP, answer('0.2.0'));
+  assert.deepEqual(late, { state: 'gave_up' });
+  assert.equal(sourcePackage(row('0.1.0'), latchedLatest(late))!.newer, null);
+});
+
+test('PyPI: an answer in time sticks; a give-up after it changes nothing', () => {
+  const inTime = run(answer('0.2.0'), GIVE_UP);
+  assert.equal(latchedLatest(inTime), '0.2.0');
+  assert.equal(sourcePackage(row('0.1.0'), latchedLatest(inTime))!.newer, '0.2.0');
+  // the first answer wins: a later one (a re-run) doesn't replace it
+  assert.equal(latchedLatest(run(answer('0.2.0'), answer('0.3.0'))), '0.2.0');
+  // an error or an unreadable answer in time: no flag, as before
+  assert.equal(latchedLatest(run(answer(null), GIVE_UP)), null);
 });

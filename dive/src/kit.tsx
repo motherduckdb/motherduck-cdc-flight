@@ -1,13 +1,13 @@
 // Building blocks of the redesign's screens: pills, cards, the read-only notice, links that
 // change the view, and the loading / error / empty states every query shares.
-import { createContext, useContext, useRef, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { keepRows } from './refresh';
 import { useDiveState, useSQLQuery } from '@motherduck/react-sql-query';
 import { rowsOf } from './format';
 import { OWNER, readOnlyReason, VIEWER_SQL } from './owner';
 import * as Q from './queries';
 import { standbyRow, type StandbyRow } from './model';
-import { availableLabel, latestOf, releaseUrl, sourcePackage, type PackageRow, type SourcePackage } from './release';
+import { availableLabel, latchedLatest, latestOf, PYPI_GIVE_UP_MS, pypiStep, releaseUrl, sourcePackage, type PackageRow, type PypiLatch, type SourcePackage } from './release';
 import { card, caps, CARD, INK, MONO, MUTED, pill, RULE, SOURCE_STATUS, STATUS, TICK, type SourceStatus, type Status, type Tick } from './theme';
 
 /** Where the viewer is: kept in the Dive's state, so a copied link reopens the same view. */
@@ -95,7 +95,20 @@ export const Available = ({ newer }: { newer: string }) => <OutLink href={releas
 export function usePackages(): Map<string, SourcePackage> {
   const rows = useRows(Q.sourcePackages(Q.ALL));
   const pypi = useSQLQuery(Q.latestRelease());
-  const latest = pypi.isError ? null : latestOf(rowsOf<{ latest?: unknown }>(pypi.data));
+  // the first of PyPI's answer and the give-up wins (src/release.ts pypiStep)
+  const answered = pypi.isError || pypi.data !== undefined;
+  const answer = pypi.isError ? null : latestOf(rowsOf<{ latest?: unknown }>(pypi.data));
+  const [latch, setLatch] = useState<PypiLatch>({ state: 'waiting' });
+  const now = answered ? pypiStep(latch, { kind: 'answer', latest: answer }) : latch;
+  useEffect(() => {
+    if (now !== latch) setLatch(now);
+  }, [now, latch]);
+  useEffect(() => {
+    if (latch.state !== 'waiting' || answered) return;
+    const t = setTimeout(() => setLatch((l) => pypiStep(l, { kind: 'give_up' })), PYPI_GIVE_UP_MS);
+    return () => clearTimeout(t);
+  }, [latch.state, answered]);
+  const latest = latchedLatest(now);
   const out = new Map<string, SourcePackage>();
   if (rows.error !== null) return out;
   for (const r of rows.rows as PackageRow[]) {
