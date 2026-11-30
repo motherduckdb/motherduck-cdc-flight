@@ -25,7 +25,7 @@ from cdc_flight.preflight import query
 from cdc_flight.retention import table_owner
 from cdc_flight.source import Source
 
-CASES = ("t_default", "t_type", "t_rename", "t_drop", "t_trunc")
+CASES = ("t_default", "t_type", "t_rename", "t_drop", "t_drop_alone", "t_readd", "t_trunc")
 
 
 @pytest.fixture
@@ -163,6 +163,17 @@ def test_schema_cases_hold_where_designed_and_resync_restores_equality(stores, s
         x(ddl)
         x(sql.SQL("INSERT INTO {} (id,n) VALUES (102,102)").format(sql.Identifier(name)))
         x("COMMIT")
+    # DROP COLUMN in a transaction of its own: the hold is at the first transaction that
+    # writes the table after it (pgoutput sends the new Relation message only then).
+    before["t_drop_alone"] = wal(source)
+    x("ALTER TABLE t_drop_alone DROP COLUMN a")
+    drop_alone_write = wal(source)
+    x("INSERT INTO t_drop_alone (id,n) VALUES (100,100)")
+    # DROP COLUMN then ADD COLUMN under the same name and type, with no write between:
+    # the descriptor is unchanged, so nothing holds and unrewritten rows keep old values.
+    x("ALTER TABLE t_readd DROP COLUMN a")
+    x("ALTER TABLE t_readd ADD COLUMN a text")
+    x("UPDATE t_readd SET n=-1 WHERE id=1")
     # TRUNCATE on a live mirror.
     x("TRUNCATE t_trunc")
     x("INSERT INTO t_trunc VALUES (100,'after',100)")
@@ -174,6 +185,8 @@ def test_schema_cases_hold_where_designed_and_resync_restores_equality(stores, s
         "t_type": "needs_action",
         "t_rename": "needs_action",
         "t_drop": "needs_action",
+        "t_drop_alone": "needs_action",
+        "t_readd": "caught_up",
         "t_trunc": "needs_resync",
     }, statuses
 
@@ -196,7 +209,17 @@ def test_schema_cases_hold_where_designed_and_resync_restores_equality(stores, s
     # The blocked commit is the first transaction after the ALTER (the diagnosis); the
     # table holds before that commit's whole unit, and nothing from it on applied.
     assert type_from <= blocked < type_to and held["applied"] <= type_from
-    for name in ("t_type", "t_rename", "t_drop"):
+    held, relation_id = state(apply, tables["t_drop_alone"])
+    (blocked,) = con.execute(
+        f"SELECT blocked_commit_lsn FROM {apply.mirror}._cdc.apply_state WHERE relation_id=?",
+        [relation_id],
+    ).fetchone()
+    assert blocked >= drop_alone_write  # the later write's transaction, not the DDL's
+    # Not detected (docs/tables.md, limits.md): row 2 was never rewritten, so the mirror
+    # keeps the dropped column's value while the source's new column is NULL.
+    assert con.execute(f"SELECT a FROM {mirror['t_readd']} WHERE id=2").fetchone() == ("a2",)
+    assert source.execute("SELECT a FROM t_readd WHERE id=2") == [(None,)]
+    for name in ("t_type", "t_rename", "t_drop", "t_drop_alone"):
         # The run's one unit (drain_only_units: it closes only at the drain) holds the
         # DDL rounds with the row before the DDL: nothing of that unit applied (its
         # start is the checkpoint). The applied-prefix case at one commit per unit is
