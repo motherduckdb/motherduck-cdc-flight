@@ -69,7 +69,7 @@ export function SourcePage() {
             <h3 style={{ margin: 0, ...caps(15, 0.12), fontWeight: 700 }}>{conflict != null ? 'Replication slot invalidated by a recovery conflict' : 'Replication slot invalidated'}</h3>
             <p style={{ margin: 0 }}>{s.ingest_error ? `Sync failing: ${s.ingest_error}` : 'Sync failing'}{s.failing_since_at_s ? ` · last failure ${formatTs(s.failing_since_at_s)}` : ''}</p>
             {conflict != null ? (
-              <p style={{ margin: 0 }}>The read replica dropped the slot to resolve a conflict with activity on the primary{conflict ? ` (reason: ${conflict})` : ''}. Turn hot_standby_feedback back on if it was off, then run Recover slot: it recreates the slot on the read replica and starts a new epoch. All {enabled.length} tables are then rebuilt; they keep their data as of {formatTs(s.durable_at_s)} until each one finishes.</p>
+              <p style={{ margin: 0 }}>The read replica dropped the slot to resolve a conflict with activity on the primary{conflict ? ` (reason: ${conflict})` : ''}. Turn hot_standby_feedback back on if it was off, then use the "Recover slot" action: it recreates the slot on the read replica and starts a new epoch. All {enabled.length} tables are then rebuilt; they keep their data as of {formatTs(s.durable_at_s)} until each one finishes.</p>
             ) : (
               <p style={{ margin: 0 }}>Postgres removed WAL this source had not synced yet. All {enabled.length} tables must be rebuilt. Replica tables keep their data as of {formatTs(s.durable_at_s)} until each one is rebuilt.</p>
             )}
@@ -380,7 +380,7 @@ function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: n
           <AgentCue spec={resyncNextSpec(s.source_id)} />
         </div>
       ) : null}
-      {rec.insertOnly.length ? <p style={{ margin: 0, fontSize: 13 }}>Insert-only tables aren’t in the queue: resync each one, or start it from the log, from its drawer.</p> : null}
+      {rec.insertOnly.length ? <p style={{ margin: 0, fontSize: 13 }}>Insert-only tables aren’t in the queue: use the "Resync" action or the "Start from log" action on each one, from its drawer.</p> : null}
       <p style={{ margin: 0, fontSize: 13, color: MUTED }}>Recovery is complete when no table is behind the current epoch. A table can look one sync behind for a cycle after its rebuild finishes. Removed and unmanaged tables are not counted.</p>
     </Card>
   );
@@ -416,7 +416,7 @@ function RetentionCard({ s, p }: { s: SourceRow; p: Record<string, unknown> }) {
         ))}
         {pinQ.fallback ?? (!pins.length ? <p style={{ margin: 0, padding: '10px 0', borderTop: `1px solid ${RULE}`, color: MUTED }}>No pins reported.</p> : null)}
       </div>
-      <p style={{ margin: 0, fontSize: 13, color: MUTED }}>A pin keeps changes a table still needs. When a pinned change reaches the retention limit, that table needs a resync.</p>
+      <p style={{ margin: 0, fontSize: 13, color: MUTED }}>A pin keeps changes a table still needs. When a pinned change reaches the retention limit, that table needs the "Resync" action.</p>
     </Card>
   );
 }
@@ -506,7 +506,7 @@ export function dangerCards(s: SourceRow, lost: boolean): DangerCardSpec[] {
     s.epoch == null ? null : { source: s.source_id, action, verb, target: s.source_id, would, inputs: { expectedEpoch: N(s.epoch) } };
   return [
     { name: 'Recover slot', spec: w.lost ? danger('recover-slot', 'recover slot', 'Create a new replication slot and begin a new epoch. Every replica table then needs a rebuild.') : null, recommended: w.lost, does: 'Creates a new replication slot and starts a new epoch; every table then needs a rebuild.', cost: 'Every table is rebuilt from a fresh snapshot. Replica tables keep their old data until each one finishes.', note: w.lost ? 'Progress shows in the Recovery panel on this page.' : 'Available when the slot is invalidated.' },
-    { name: 'Skip to LSN', spec: danger('skip-to-lsn', 'skip', 'Move the slot forward to the LSN you enter and begin a new epoch. Changelogs in between are never ingested into MotherDuck.'), recommended: false, does: 'Moves the slot forward to the LSN you enter, skipping the changes in between.', cost: 'Skipped changes never reach the replica. Every table needs a resync to match Postgres again.', note: 'Uses the same Recovery panel to track tables that need a resync.' },
+    { name: 'Skip to LSN', spec: danger('skip-to-lsn', 'skip', 'Move the slot forward to the LSN you enter and begin a new epoch. Changelogs in between are never ingested into MotherDuck.'), recommended: false, does: 'Moves the slot forward to the LSN you enter, skipping the changes in between.', cost: 'Skipped changes never reach the replica. Every table needs the "Resync" action to match Postgres again.', note: 'Uses the same Recovery panel to track tables that need the "Resync" action.' },
     { name: 'Delete source', spec: danger('delete-source', 'delete', `Stop ingesting changelogs from ${s.source_id} for good, and drop what this pipeline created on Postgres (slot, publication). The replica databases and the change log are kept.`), recommended: false, does: `Stops syncing ${s.source_id} and removes its slot and publication.`, cost: 'The replica databases and the change log are kept; you drop them by hand later (runbooks).', note: 'The preview lists everything that would be removed.' },
   ];
 }

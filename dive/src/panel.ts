@@ -69,17 +69,17 @@ export const RUNNING: Record<ActionName, string> = {
 export const runningTitle = (spec: { action: ActionName; title?: string }) => (spec.title === 'Finish recovery' ? 'Finishing recovery' : RUNNING[spec.action]);
 
 const DONE: Partial<Record<ActionName, string>> = {
-  pause: 'Updates to this table have been paused. Changelogs are still being ingested into MotherDuck, and will be applied to the replica table upon Resume.',
+  pause: 'Updates to this table have been paused. Changelogs are still being ingested into MotherDuck, and will be applied to the replica table when you use the "Resume" action.',
   resume: 'Updates to this table have resumed. Changelogs ingested while it was paused are being applied to the replica table in order.',
   retry: 'The failed batch has been retried on the replica table.',
   remove: 'This table has been removed. Changelogs are no longer ingested for it; the replica table is kept as it is.',
-  quarantine: 'The failed batch has been set aside, and newer changelogs are being applied to the replica table. The batch is a recorded gap until a resync.',
+  quarantine: 'The failed batch has been set aside, and newer changelogs are being applied to the replica table. The batch is a recorded gap until you use the "Resync" action.',
   'start-from-log': 'This table has restarted from the current position in the changelogs. Rows inserted before then aren’t in the replica table.',
   // approved (D): the mapping waits for a separate Retry; a setting applies to later drops
   'map-columns': 'Use the "Retry" action to apply the mapping.',
   'set-dropped-columns': 'Applies to columns dropped from now on; columns already dropped stay as they are.',
-  'recover-slot': 'A new replication slot and epoch have begun. Every replica table needs a rebuild (from the Recovery panel; insert-only tables from their drawers).',
-  'skip-to-lsn': 'The slot has moved forward and a new epoch has begun. Every replica table needs a resync.',
+  'recover-slot': 'A new replication slot and epoch have begun. Every replica table needs a rebuild (the "Resync next queued table" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
+  'skip-to-lsn': 'The slot has moved forward and a new epoch has begun. Every replica table needs a resync (the "Resync next queued table" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
   'delete-source': 'This source has been deleted. The replica databases and the change log are kept.',
 };
 export const doneText = (action: ActionName, title?: string): string =>
@@ -109,7 +109,7 @@ const ALREADY: Record<ActionName, string> = {
 export function plainReason(detail: string | null | undefined): string {
   const d = detail ?? '';
   const known: [RegExp, string | ((m: RegExpExecArray) => string)][] = [
-    [/is paused: resume it|it is paused: resume it/, 'This table is paused. Resume it first.'],
+    [/is paused: resume it|it is paused: resume it/, 'This table is paused. Use the "Resume" action first.'],
     // "state changed" has several forms: epoch, blocked unit, blocked
     // commit, and a table state; the most specific first
     [/state changed: expected epoch \d+, found (\d+)/, (m) => `This source moved to epoch ${m[1]} since the preview.`],
@@ -126,8 +126,8 @@ export function plainReason(detail: string | null | undefined): string {
     [/the source table is held \(([^)]+)\)/, (m) => `The source table is held (${m[1].replace(/_/g, ' ')}).`],
     [/already has an active backfill/, 'A rebuild is already running for this table.'],
     [/still kept aside/, 'An older kept-aside table still exists. Drop it first.'],
-    [/start-from-log is for insert-only/, 'Start from log is only for insert-only tables.'],
-    [/over the append snapshot limit/, 'This table is too large for a snapshot. Start it from the log, or raise the limit.'],
+    [/start-from-log is for insert-only/, 'The "Start from log" action is only for insert-only tables.'],
+    [/over the append snapshot limit/, 'This table is too large for a snapshot. Use the "Start from log" action, or raise the limit.'],
     [/no free replication slot or walsender/, 'The source has no free replication slot. Try again later.'],
     [/ingest has not yet passed the source key change/, 'The next sync hasn’t run yet. Try again after it.'],
     [/no table needs a resync/, 'No table needs a resync.'],
@@ -178,8 +178,8 @@ export function resultView(
     const steps = r.nextSteps ?? [];
     const leftover = steps.map((x) => /the previous slot (\S+) still exists and retains WAL/.exec(x)?.[1]).find(Boolean);
     const pending = steps.map((x) => /slot (\S+) was kept: run/.exec(x)?.[1]).find(Boolean);
-    if (leftover) return { title: 'Old Slot Still In Use', text: `The previous replication slot ${leftover} still has a reader and keeps retaining WAL. Run Finish recovery again once the reader stops.`, next: '', bg: STATUS.stale.bg, again: false };
-    if (pending) return { title: 'Recovery Not Finished', text: `Slot ${pending} was kept. Run ${name} again to finish.`, next: '', bg: STATUS.stale.bg, again: false };
+    if (leftover) return { title: 'Old Slot Still In Use', text: `The previous replication slot ${leftover} still has a reader and keeps retaining WAL. Use the "Finish recovery" action again once the reader stops.`, next: '', bg: STATUS.stale.bg, again: false };
+    if (pending) return { title: 'Recovery Not Finished', text: `Slot ${pending} was kept. Use the "${spec.title ?? ACTIONS[spec.action].label}" action again to finish.`, next: '', bg: STATUS.stale.bg, again: false };
     return { title: `${name} Completed`, text: '', next: '', bg: PAGE, again: false };
   }
   if (r.triggered) return { title: `${name} Started`, text: startedText(spec.action, r.triggered, /exact snapshot|kept aside/.test(r.detail ?? '')), next: remaining, bg: STATUS.rebuilding.bg, again: false };
@@ -236,11 +236,11 @@ export function consequence(action: string, inputs: { force?: boolean }, detail:
       const n = Number(m[1]);
       const commits = `${n} commit${n === 1 ? '' : 's'}`;
       return m[2].startsWith('are not')
-        ? `That batch holds ${commits}; its inserts won’t be in the replica until a resync.`
+        ? `That batch holds ${commits}; its inserts won’t be in the replica until you use the "Resync" action.`
         : `That batch holds ${commits}.`;
     }
     case 'remove':
-      return inputs.force ? 'Only re-adding the table and a full backfill undoes this. The replica table is kept as it is.' : null;
+      return inputs.force ? 'Only the "Enable" action and a full backfill undo this. The replica table is kept as it is.' : null;
     case 'recover-slot': {
       const m = /WAL after (\S+) that the old slot lost/.exec(d);
       return m ? `Changelogs after ${m[1]} that the old slot lost are never ingested into MotherDuck.` : null;

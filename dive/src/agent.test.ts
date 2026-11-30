@@ -50,12 +50,12 @@ test('the guide names the status database the deploy shared', () => {
   assert.match(ctx, /^ops_prod \(this Dive reads its share as "ops"\); results are in ops_prod\.main\.audit$/);
 });
 
-test('a cue always asks for a preview, in words per action', () => {
+test('a cue always asks for a preview, naming the action by its label', () => {
   const cue = (action: Parameters<typeof askAgent>[0]['action'], target: string) => askAgent({ action, source: 'shop', target });
-  assert.equal(cue('pause', 'public.orders'), 'You can also ask the agent beside this Dive: “Preview pausing public.orders.”');
-  assert.equal(cue('resync-all', 'shop'), 'You can also ask the agent beside this Dive: “Preview resyncing the next queued table on shop.”');
-  assert.equal(cue('skip-to-lsn', 'shop'), 'You can also ask the agent beside this Dive: “Preview skipping shop\'s slot to a new position.”');
-  assert.equal(cue('recover-slot', 'shop'), 'You can also ask the agent beside this Dive: “Preview recovering the slot for shop.”');
+  assert.equal(cue('pause', 'public.orders'), 'You can also ask the agent beside this Dive: “Preview the "Pause" action on public.orders.”');
+  assert.equal(cue('resync-all', 'shop'), 'You can also ask the agent beside this Dive: “Preview the "Resync next queued table" action on shop.”');
+  assert.equal(cue('skip-to-lsn', 'shop'), 'You can also ask the agent beside this Dive: “Preview the "Skip to LSN" action on shop.”');
+  assert.equal(cue('recover-slot', 'shop'), 'You can also ask the agent beside this Dive: “Preview the "Recover slot" action on shop.”');
 });
 
 test('each action row comes from flights/actions.json, for the Flights the source has', () => {

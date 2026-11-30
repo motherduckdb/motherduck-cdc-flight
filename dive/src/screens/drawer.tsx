@@ -87,7 +87,10 @@ export const dropKept = (kept: string): string => {
   return `DROP TABLE "<replica database>"."${schema.replace(/"/g, '""')}"."${rest.join('.').replace(/"/g, '""')}";`;
 };
 
-const AUDIT_VERB: Record<string, string> = { pause: 'paused the table', resume: 'resumed the table', retry: 'ran Retry', resync: 'ran Resync', 'start-from-log': 'started the table from the log', quarantine: 'ran Quarantine', add: 'enabled the table', remove: 'removed the table', 'compact-now': 'ran Compact now', 'resync-all': 'ran Resync all' };
+/** An audit row's action by the owner's label, never its API name (accept-types has no button). */
+const actionLabel = (action: string): string =>
+  action === 'accept-types' ? 'Confirm type change' : (ACTIONS as Record<string, { label: string } | undefined>)[action]?.label ?? action;
+const AUDIT_VERB: Record<string, string> = { pause: 'paused the table', resume: 'resumed the table', retry: 'used the "Retry" action', resync: 'used the "Resync" action', 'start-from-log': 'used the "Start from log" action', quarantine: 'used the "Quarantine" action', add: 'enabled the table', remove: 'removed the table', 'compact-now': 'used the "Compact now" action', 'resync-all': 'used the "Resync next queued table" action' };
 const RESULT_LABEL: Record<string, string> = { done: 'Done', already: 'Nothing to do', would: 'Preview ok', refused: 'Refused', busy: 'Busy', waiting: 'Waiting', failed: 'Failed' };
 
 /** One option card in the drawer (also rendered by the dev copy gallery, dive/gallery). */
@@ -176,7 +179,7 @@ export function Drawer() {
               <p style={{ margin: 0, fontSize: 14 }}><ActionText text={help(t)} actions={actionsOf(t)} /></p>
               {t.rebuild_error ? <p style={{ margin: 0, fontSize: 14 }}><strong style={{ fontWeight: 600 }}>Rebuild failed:</strong> {t.rebuild_error} The replica table keeps its current data.</p> : null}
               {t.refused_detail && !t.waits_for_ingest ? <p style={{ margin: 0, fontSize: 14 }}><strong style={{ fontWeight: 600 }}>Last resync refused:</strong> {afterTable(t.refused_detail)}</p> : null}
-              {t.waits_for_ingest && t.kind !== 'catalog_changed' ? <p style={{ margin: 0, fontSize: 14 }}>Resync waits for the next ingest run.</p> : null}
+              {t.waits_for_ingest && t.kind !== 'catalog_changed' ? <p style={{ margin: 0, fontSize: 14 }}>The "Resync" action waits for the next ingest run.</p> : null}
             </section>
 
             {appendFacts(t).length || t.kept_aside ? (
@@ -186,7 +189,7 @@ export function Drawer() {
                 </ul>
                 {t.kept_aside ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, fontSize: 13 }}>
-                    <span>The previous replica table is kept aside as <code style={{ fontFamily: MONO }}>{t.kept_aside}</code>, unless it has already been dropped. A later resync or start-from-log replacement is refused while it exists. Keep a copy if you need its rows, then drop it (name the source’s replica database):</span>
+                    <span>The previous replica table is kept aside as <code style={{ fontFamily: MONO }}>{t.kept_aside}</code>, unless it has already been dropped. A later replacement by the "Resync" action or the "Start from log" action is refused while it exists. Keep a copy if you need its rows, then drop it (name the source’s replica database):</span>
                     <code style={{ fontFamily: MONO, fontSize: 12, userSelect: 'all', background: PAGE, border: `1.5px solid ${INK}`, borderRadius: 8, padding: '8px 10px', overflowWrap: 'anywhere' }}>{dropKept(t.kept_aside)}</code>
                   </div>
                 ) : null}
@@ -241,8 +244,8 @@ export function Drawer() {
             <Section title="Change log retention">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <span>{t.pin_lsn ? `Holding change history from ${t.pin_lsn} · last moved ${formatTs(t.pin_moved_at_s)}${t.expires_at_s ? ` · est. expiry ${formatTs(t.expires_at_s)}` : ''}` : 'Not holding any change history.'}</span>
-                {t.pin_lsn && t.kind === 'paused' ? <span style={{ fontSize: 12, color: MUTED }}>Resume before the estimated expiry to avoid a rebuild.</span> : null}
-                {t.pin_lsn && t.kind === 'blocked' ? <span style={{ fontSize: 12, color: MUTED }}>If the table is still blocked when the oldest held change reaches the retention limit, it needs a resync.</span> : null}
+                {t.pin_lsn && t.kind === 'paused' ? <span style={{ fontSize: 12, color: MUTED }}>Use the "Resume" action before the estimated expiry to avoid a rebuild.</span> : null}
+                {t.pin_lsn && t.kind === 'blocked' ? <span style={{ fontSize: 12, color: MUTED }}>If the table is still blocked when the oldest held change reaches the retention limit, it needs the "Resync" action.</span> : null}
               </div>
             </Section>
 
@@ -250,7 +253,7 @@ export function Drawer() {
               {hist.fallback ?? (audit.length ? audit.slice(0, 20).map((a, i) => (
                 <div key={i} style={{ display: 'grid', gridTemplateColumns: '190px minmax(0, 1fr) 110px', gap: 12, padding: '8px 0', borderTop: `1px solid ${RULE}`, alignItems: 'baseline' }}>
                   <span style={{ fontFamily: MONO, fontSize: 12 }}>{formatTs(a.at_s)}</span>
-                  <span>{who(S(a.actor))} {a.dry_run ? `previewed ${S(a.action)}` : AUDIT_VERB[S(a.action)] ?? `ran ${S(a.action)}`}</span>
+                  <span>{who(S(a.actor))} {a.dry_run ? `previewed the "${actionLabel(S(a.action))}" action` : AUDIT_VERB[S(a.action)] ?? `used the "${actionLabel(S(a.action))}" action`}</span>
                   <span style={{ fontSize: 12, color: MUTED, textAlign: 'right' }}>{RESULT_LABEL[S(a.status)] ?? S(a.status)}</span>
                 </div>
               )) : <p style={{ margin: 0, color: MUTED }}>No actions on this table in the last 30 days.</p>)}

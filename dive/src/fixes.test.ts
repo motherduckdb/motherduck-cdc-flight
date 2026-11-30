@@ -102,9 +102,9 @@ test('an insert-only table needing resync, or whose rebuild failed, can also sta
 test('a keyed not-started table is never pointed at Start from log', () => {
   const keyed = fixOptions(t({ status: 'needs_action', kind: 'not_started', state: null, capture_mode: null, detail: 'public.t: no free replication slot or walsender; retry later' }));
   assert.deepEqual(names(keyed), ['Resync (na)', 'Remove']);
-  assert.doesNotMatch(keyed[0].na ?? '', /from the log/);
+  assert.doesNotMatch(keyed[0].na ?? "", /Start from log/);
   const append = fixOptions(t({ status: 'needs_action', kind: 'not_started', state: null, capture_mode: 'append', detail: null }));
-  assert.match(append[0].na ?? '', /start it from the log/);
+  assert.match(append[0].na ?? "", /use the "Start from log" action/);
 });
 
 test('the agent cue: the suggested option’s action, none for a type change', () => {

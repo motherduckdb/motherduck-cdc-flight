@@ -41,7 +41,7 @@ export function fixOptions(t: TableRow): FixOption[] {
   const quarantine = (): FixOption => ({
     name: 'Quarantine',
     does: 'Set aside the failed batch and continue with newer changes.',
-    cost: 'Rows in that batch may be wrong or missing in the replica until a resync. The table is marked with a gap.',
+    cost: 'Rows in that batch may be wrong or missing in the replica until you use the "Resync" action. The table is marked with a gap.',
     ...(unit && t.epoch != null
       ? {
           spec: {
@@ -49,7 +49,7 @@ export function fixOptions(t: TableRow): FixOption[] {
             action: 'quarantine' as const,
             verb: 'quarantine',
             would: `Set aside the failed batch ${unit[0]}..${unit[1]} and apply newer changelogs to the replica table.`,
-            cost: 'Rows in that batch may be wrong or missing in the replica table until a resync.',
+            cost: 'Rows in that batch may be wrong or missing in the replica table until you use the "Resync" action.',
             inputs: { table: t.table_name, expectedEpoch: t.epoch, unitStart: unit[0], unitEnd: unit[1] },
           },
         }
@@ -93,15 +93,15 @@ export function fixOptions(t: TableRow): FixOption[] {
   const pause = (): FixOption => ({
     name: 'Pause',
     does: 'Stop applying changes to this table; they wait in the change log.',
-    cost: 'The replica table stops updating. If the oldest kept change reaches the retention limit before you resume, the table needs a resync.',
-    spec: { ...base, action: 'pause', verb: 'pause', would: 'Pause updates to this table. Changelogs are still being ingested into MotherDuck, and will be applied to the replica table upon Resume.', inputs: { table: t.table_name, expectedState: 'live' } },
+    cost: 'The replica table stops updating. If the oldest kept change reaches the retention limit before you use the "Resume" action, the table needs the "Resync" action.',
+    spec: { ...base, action: 'pause', verb: 'pause', would: 'Pause updates to this table. Changelogs are still being ingested into MotherDuck, and will be applied to the replica table when you use the "Resume" action.', inputs: { table: t.table_name, expectedState: 'live' } },
   });
   const remove = (): FixOption => {
     const held = t.kind === 'registry';
     return {
       name: 'Remove',
       does: 'Stop replicating this table.',
-      cost: 'The replica table is kept as it is. Undoing it needs Enable and a full rebuild.',
+      cost: 'The replica table is kept as it is. Undoing it needs the "Enable" action and a full rebuild.',
       spec: {
         ...base,
         action: 'remove',
@@ -135,13 +135,13 @@ export function fixOptions(t: TableRow): FixOption[] {
   const acceptTypes = (): FixOption => ({
     // the accept-types action, by its owner-facing name
     name: 'Confirm type change',
-    does: 'Confirm that the source’s new column types changed no value, keeping the replica’s types, then retry.',
+    does: 'Confirm that the source’s new column types changed no value, keeping the replica’s types, then use the "Retry" action.',
     cost: 'Only when the retype changed no value: otherwise the replica keeps values that differ from the source.',
     cli: [
       'cdc-flight-tables types',
       `cdc-flight-tables accept-types --table ${t.table_name} --dry-run`,
       `cdc-flight-tables accept-types --table ${t.table_name} --confirm "<the text the dry run printed>"`,
-      'Then Retry from this drawer.',
+      'Then use the "Retry" action from this drawer.',
     ],
   });
   const na = (o: FixOption, why: string): FixOption => ({ ...o, na: why, spec: undefined, suggested: false });
@@ -177,7 +177,7 @@ export function fixOptions(t: TableRow): FixOption[] {
     case 'append_changed':
       return [
         { ...resync(), suggested: true },
-        { ...quarantine(), cost: 'The inserts in that batch become a recorded gap in the replica until a resync.' },
+        { ...quarantine(), cost: 'The inserts in that batch become a recorded gap in the replica until you use the "Resync" action.' },
         startFromLog(),
         remove(),
       ];
@@ -188,7 +188,7 @@ export function fixOptions(t: TableRow): FixOption[] {
       return [
         resync(),
         { ...acceptTypes(), spec: undefined },
-        { ...retry(), does: 'Retry after confirming the type change.', cost: 'Refused until the type change is confirmed.' },
+        { ...retry(), does: 'Retry after using the "Confirm type change" action.', cost: 'Refused until you use the "Confirm type change" action.' },
         ...(append ? [startFromLog()] : []),
         remove(),
       ];
@@ -199,8 +199,8 @@ export function fixOptions(t: TableRow): FixOption[] {
       // (the panel's resync names the table's state, and a table with no row has none yet)
       {
         const again = t.state ? resync() : na(resync(), append || /over the append snapshot limit/.test(t.detail ?? '')
-          ? 'A table with no replica yet can’t be resynced: start it from the log, or let the backfill Flight start its first copy.'
-          : 'A table with no replica yet can’t be resynced: the backfill Flight starts its first copy.');
+          ? 'A table with no replica yet can’t use the "Resync" action: use the "Start from log" action, or let the backfill Flight start its first copy.'
+          : 'A table with no replica yet can’t use the "Resync" action: the backfill Flight starts its first copy.');
         const first = startFromLog({
           does: 'Start the table from the change log’s current position, with no snapshot.',
           cost: 'Rows already in the source table aren’t copied to the replica.',

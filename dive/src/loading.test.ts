@@ -127,3 +127,17 @@ test('a lost-columns hold: its line in code style, and the dropped columns with 
   assert.match(text, /Dropped columns: remove them from MotherDuck \(set for this table\)/);
   assert.match(text, /Resolve missing columns .* Retry .* Resync .* Remove/);
 });
+
+test('the History names actions by their labels, never their API names', () => {
+  const at = 1_764_000_000;
+  const hist = [
+    { source_id: 'shop', table_name: 'public.orders', at_s: at, actor: 'alice@example.com', action: 'map-columns', dry_run: true, status: 'would' },
+    { source_id: 'shop', table_name: 'public.orders', at_s: at - 60, actor: 'alice@example.com', action: 'accept-types', dry_run: false, status: 'done' },
+    { source_id: 'shop', table_name: 'public.orders', at_s: at - 120, actor: 'alice@example.com', action: 'retry', dry_run: false, status: 'done' },
+  ];
+  const html = render('drawer', { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] }, tableHistory: { data: hist } }).replace(/&quot;/g, '"');
+  assert.match(html, /alice previewed the "Resolve missing columns" action/);
+  assert.match(html, /alice used the "Confirm type change" action/);
+  assert.match(html, /alice used the "Retry" action/);
+  assert.doesNotMatch(html, /map-columns|accept-types/);
+});
