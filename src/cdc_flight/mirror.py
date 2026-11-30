@@ -137,7 +137,7 @@ class MirrorColumns(list):
       the name from the events of earlier steps).
     A plain list where nothing was retired or re-added is equivalent."""
 
-    def __init__(self, columns, retired=(), in_batch=(), readded=None, removed=()):
+    def __init__(self, columns, retired=(), in_batch=(), readded=None, removed=(), renamed=()):
         super().__init__(columns)
         self.retired = tuple(retired)
         self.in_batch = tuple(in_batch)
@@ -145,11 +145,59 @@ class MirrorColumns(list):
         # Remove mode: the columns this batch drops from the mirror table (RetiredColumn,
         # for the record); never folded, staged or written.
         self.removed = tuple(removed)
+        # An owner's mapping (map-columns): (old, new, step, discards) per rename. The
+        # events of earlier steps read `old` as `new`; `discards`: `new` was a retired
+        # column, whose physical column is dropped first.
+        self.renamed = tuple(renamed)
 
     def retired_in_batch(self):
         """The in-batch retired columns still retired (not re-added), as Columns."""
         retired = {r.column.name: r.column for r in self.retired}
         return [retired[name] for name in self.in_batch if name in retired]
+
+
+@dataclass(frozen=True)
+class ColumnMap:
+    """An owner's answer to an ambiguous step (the table-action map-columns), for one
+    schema version: `renames` ((old, new), ...); `drops` ((name, "retire" | "remove" |
+    None: the table's mode), ...). Every live column the step loses is in exactly one."""
+
+    renames: tuple = ()
+    drops: tuple = ()
+
+
+def _mapped(lost, incoming, known, keys, mapping, retired_names):
+    """Check an owner's mapping against the step it answers; raise Blocked if it doesn't
+    fit (the action's dry run runs this same check)."""
+    renames, drops = dict(mapping.renames), dict(mapping.drops)
+    names = {c.name for c in incoming}
+    new = {c.name for c in incoming if c.name not in known}
+
+    def refuse(reason):
+        raise Blocked(
+            "needs_action", f"the column mapping doesn't fit: {reason}", code=SCHEMA_CHANGED
+        )
+
+    lost_names = [c.name for c in lost]
+    for name in lost_names:
+        if name not in renames and name not in drops:
+            refuse(f"column {name!r} is missing and not mapped")
+    for name in sorted((set(renames) | set(drops)) - set(lost_names)):
+        refuse(f"column {name!r} isn't missing in this schema change")
+    if set(renames) & set(drops):
+        refuse("a column is both renamed and dropped")
+    targets = list(renames.values())
+    if len(set(targets)) != len(targets):
+        refuse("two columns renamed to one name")
+    for old, target in renames.items():
+        if old in keys:
+            refuse(f"key column {old!r} can't be renamed; resync")
+        if target not in names or (target not in new and target not in retired_names):
+            refuse(f"{target!r} isn't a new column in this schema change")
+    for name in drops:
+        if name in keys:
+            refuse(f"key column {name!r} can't be dropped; resync")
+    return renames, drops
 
 
 def _lost_check(columns, kept_names, incoming):
@@ -158,7 +206,7 @@ def _lost_check(columns, kept_names, incoming):
     return [c.name for c in incoming if c.name in kept_names] == survivors
 
 
-def reconcile(columns, descriptor, keys, *, retire=None, step=0, remove=False):
+def reconcile(columns, descriptor, keys, *, retire=None, step=0, remove=False, mapping=None):
     """Return the mirror columns after accepting descriptor, or raise Blocked.
 
     `columns` is the current mirror column list, or None before the mirror exists.
@@ -173,7 +221,10 @@ def reconcile(columns, descriptor, keys, *, retire=None, step=0, remove=False):
     that reappears in a step that loses nothing is a fresh ADD. Returns MirrorColumns.
     `step`: this step's index in the batch (MirrorColumns.readded). `remove`: the table's
     dropped columns are removed instead (MirrorColumns.removed); a name removed earlier in
-    the batch and back is a fresh ADD too.
+    the batch and back is a fresh ADD too. `mapping` (a ColumnMap, with `retire`): the
+    owner's answer for this step when it loses a column: a rename keeps the column's
+    place and values under the new name, a drop is retired or removed (its mode, else the
+    table's); new names that aren't rename targets are additions.
     """
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
     incoming = descriptor_columns(value)
@@ -212,19 +263,48 @@ def reconcile(columns, descriptor, keys, *, retire=None, step=0, remove=False):
     by_name = {column.name: column for column in incoming}
     known = {column.name for column in columns}
     lost = [column for column in columns if column.name not in by_name]
-    if lost and (
+    previous = columns if isinstance(columns, MirrorColumns) else MirrorColumns(columns)
+    retired_names = {r.column.name for r in previous.retired}
+    renames, drops = {}, {}
+    if lost and retire is not None and mapping is not None:
+        renames, drops = _mapped(lost, incoming, known, keys, mapping, retired_names)
+        kept_names = [renames.get(c.name, c.name) for c in columns if c.name not in drops]
+        if [c.name for c in incoming if c.name in set(kept_names)] != kept_names:
+            raise Blocked(
+                "needs_action",
+                "the column mapping doesn't fit: the columns kept change order",
+                code=SCHEMA_CHANGED,
+            )
+    elif lost and (
         retire is None
         or any(column.name not in known for column in incoming)  # maybe a rename
         or not _lost_check(columns, known - {c.name for c in lost}, incoming)
     ):
-        raise Blocked(
+        blocked = Blocked(
             "needs_action", f"column {lost[0].name!r} dropped or renamed", code=SCHEMA_CHANGED
         )
+        # What the hold shows, and what map-columns answers (apply_status.schema_diff).
+        blocked.diff = dict(
+            missing=[[c.name, c.dtype] for c in lost],
+            added=[[c.name, c.dtype] for c in incoming if c.name not in known],
+        )
+        raise blocked
     kept = []
     for column in columns:
+        if column.name in renames:
+            other = by_name[renames[column.name]]
+            if other.dtype != column.dtype or not type_kept(column, other):
+                raise Blocked(
+                    "needs_action",
+                    f"the column mapping doesn't fit: renaming {column.name!r} to "
+                    f"{other.name!r} changes its type; resync",
+                    code=SCHEMA_CHANGED,
+                )
+            kept.append(other)
+            continue
         other = by_name.get(column.name)
         if other is None:
-            continue  # retired below (an unambiguous drop)
+            continue  # retired or removed below (a drop)
         if other.dtype != column.dtype:
             raise Blocked(
                 "needs_action", f"column {column.name!r} changed type", code=SCHEMA_CHANGED
@@ -239,23 +319,35 @@ def reconcile(columns, descriptor, keys, *, retire=None, step=0, remove=False):
         # A widening is kept as the column's current source type (later checks use it).
         kept.append(other)
     # Mirror order is append-only; the descriptor's relative order is irrelevant.
-    added = [column for column in incoming if column.name not in known]
+    targets = set(renames.values())
+    added = [c for c in incoming if c.name not in known and c.name not in targets]
     if retire is None:
         return kept + added
-    previous = columns if isinstance(columns, MirrorColumns) else MirrorColumns(columns)
     retired = [r for r in previous.retired if r.column.name not in by_name]
     readded = dict(previous.readded)
     gone = {r.column.name for r in (*previous.retired, *previous.removed)}
     for column in added:
         if column.name in gone:
             readded[column.name] = step  # back alone (nothing lost in this step)
-    dropped = [RetiredColumn(column, retire) for column in lost]
-    if remove:
-        return MirrorColumns(
-            kept + added, retired, previous.in_batch, readded, (*previous.removed, *dropped)
-        )
-    in_batch = [name for name in previous.in_batch] + [column.name for column in lost]
-    return MirrorColumns(kept + added, retired + dropped, in_batch, readded, previous.removed)
+    renamed = (
+        *previous.renamed,
+        *((old, new, step, new in retired_names) for old, new in renames.items()),
+    )
+    default = "remove" if remove else "retire"
+    dropped = [c for c in lost if c.name not in renames]
+    removing = [
+        RetiredColumn(c, retire) for c in dropped if (drops.get(c.name) or default) == "remove"
+    ]
+    removed_names = {r.column.name for r in removing}
+    retiring = [RetiredColumn(c, retire) for c in dropped if c.name not in removed_names]
+    return MirrorColumns(
+        kept + added,
+        retired + retiring,
+        (*previous.in_batch, *(r.column.name for r in retiring)),
+        readded,
+        (*previous.removed, *removing),
+        renamed,
+    )
 
 
 NEGATIVE_ZERO = "-0"  # PostgreSQL's text for float -0 (any extra_float_digits)

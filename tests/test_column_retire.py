@@ -10,6 +10,7 @@ end over the real Spool and IngestLog2 (test_sql_fold_e2e's harness), on both fo
   after the drop keeps its frozen value when both fold in one batch.
 """
 
+import itertools
 import json
 
 import pgstream
@@ -161,7 +162,12 @@ def drive(tmp_path, script, *, folds=("python", "sql"), level=COLUMN_RETIRE, max
             if level is not None:
                 stamp(side, level)
         lsn, outs = 100, [[] for _ in sides]
+        acted = [[] for _ in sides]
         for step in script + [("apply",)]:
+            if step[0] in ("map", "retry"):  # the owner's actions, through the library
+                for side, out in zip(sides, acted):
+                    out.append(owner_action(side, step))
+                continue
             if step[0] == "stamp":  # one command's stamp falls back (a rollback)
                 for side in sides:
                     side.con.execute(
@@ -226,6 +232,16 @@ def drive(tmp_path, script, *, folds=("python", "sql"), level=COLUMN_RETIRE, max
                         ).fetchall()
                     ),
                     fold=dict(side.apply.fold_stats),
+                    actions=acted[sides.index(side)],
+                    maps=sorted(
+                        side.con.execute(
+                            f"SELECT old_name,new_name,kind,mode FROM {m}._cdc.column_maps"
+                        ).fetchall(),
+                        key=str,
+                    ),
+                    schema_diff=side.con.execute(
+                        f"SELECT schema_diff FROM {m}._cdc.apply_state WHERE relation_id={OID}"
+                    ).fetchone()[0],
                 )
             )
         return snaps
@@ -234,6 +250,36 @@ def drive(tmp_path, script, *, folds=("python", "sql"), level=COLUMN_RETIRE, max
             side.con.close()
         for path in tmp_path.glob("cdc_p0_sf_*.duckdb*"):
             path.unlink()
+
+
+_ACTIONS = itertools.count()
+
+
+def owner_action(side, step):
+    """("map", {renames, drops, drop_mode}): its dry run, then the real run with the dry
+    run's literal; ("retry",): the blocked unit as observed. Returns the statuses."""
+    from cdc_flight import table_actions
+
+    common = dict(run_id=f"act-{next(_ACTIONS)}-{step[0]}", actor="owner")
+    if step[0] == "retry":
+        _, observed = table_actions.observe(side.apply, TABLE)
+        unit = (observed["unit_start_lsn"], observed["unit_end_lsn"])
+        done = table_actions.retry(
+            side.apply,
+            TABLE,
+            expected_blocked_lsn=observed["blocked"],
+            expected_unit=unit,
+            **common,
+        )
+        return ("retry", done.status, done.detail)
+    inputs = dict(step[1])
+    dry = table_actions.map_columns(side.apply, TABLE, dry_run=True, **inputs, **common)
+    if dry.status != "would":
+        return ("map", dry.status, dry.detail)
+    real = table_actions.map_columns(
+        side.apply, TABLE, confirm=dry.observed["confirm"], **inputs, **common
+    )
+    return ("map", real.status, real.detail)
 
 
 def same(snaps):
@@ -628,6 +674,10 @@ def test_set_dropped_columns_previews_confirms_and_writes(tmp_path):
         common = dict(run_id="r1", actor="owner")
         dry = act(side.apply, TABLE, dropped_columns="remove", dry_run=True, **common)
         assert dry.status == "would" and dry.observed["dropped_columns"] == "default"
+        assert "takes effect once dropped-column handling is active" in dry.detail  # no stamps
+        stamp(side)
+        active = act(side.apply, TABLE, dropped_columns="remove", dry_run=True, **common)
+        assert "takes effect once" not in active.detail
         assert dry.observed["effective_dropped_columns"] == "remove"
         literal = dry.observed["confirm"]
         assert literal == f"SET DROPPED COLUMNS {TABLE} remove"
@@ -688,3 +738,205 @@ def test_the_source_default_is_baked_once():
     assert baked.index("drop_mode.bake") < baked.index("from cdc_flight.cli import main")
     with pytest.raises(ValueError, match="doesn't apply dropped columns"):
         bf.stub("ingest", sha, version, dropped_columns="remove")
+
+
+# map-columns -----------------------------------------------------------------------------
+
+A_C_ONLY = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "c", 25, -1))
+
+
+def renamed_b_to_c(*more, before=()):
+    """b renamed to c at the source, held, mapped, retried."""
+    return [
+        ("commit", [I("1", "a1", "b1"), I("2", "a2", "b2")]),
+        ("apply",),
+        *before,
+        ("commit", [rel(A_C_ONLY), UPD(("2", "a2", "c2"))]),
+        ("apply",),
+        *more,
+    ]
+
+
+def test_a_rename_holds_then_map_columns_keeps_the_values_under_the_new_name(tmp_path):
+    held = same(drive(tmp_path / "held", renamed_b_to_c()))
+    assert held["state"] == "needs_action"
+    assert any(d and d.startswith("column 'b' dropped or renamed") for _, d in held["results"])
+    diff = json.loads(held["schema_diff"])
+    assert diff["missing"] == [["b", "VARCHAR"]] and diff["added"] == [["c", "VARCHAR"]]
+    out = same(
+        drive(
+            tmp_path / "mapped",
+            renamed_b_to_c(("map", dict(renames=[("b", "c")])), ("retry",), ("apply",)),
+        )
+    )
+    assert [a[:2] for a in out["actions"]] == [("map", "done"), ("retry", "done")]
+    assert out["state"] == "live" and out["live"] == ["id", "a", "c"] and out["retired"] == []
+    assert out["columns"] == ["id", "a", "c"]  # renamed in place
+    assert out["rows"] == [dict(id="1", a="a1", c="b1"), dict(id="2", a="a2", c="c2")]
+    assert out["maps"] == [("b", "c", "rename", None)]
+    assert [s for s, _ in out["audit"]] == ["column_renamed"]
+    assert out["schema_diff"] is None  # cleared by the write that went live
+
+
+def test_events_before_the_rename_in_its_unit_are_read_under_the_new_name(tmp_path):
+    """Two commits per unit: the update of b and the rename share the blocked unit, so
+    Retry folds an event of the old version, whose b is read as c."""
+    script = [
+        ("commit", [I("1", "a1", "b1"), I("2", "a2", "b2")]),
+        ("commit", [I("5", "a5", "b5")]),
+        ("apply",),
+        ("commit", [UPD(("1", "a1", "b1x"))]),  # the old version, in the blocked unit
+        ("commit", [rel(A_C_ONLY), UPD(("2", "a2", "c2"))]),
+        ("apply",),
+        ("map", dict(renames=[("b", "c")])),
+        ("retry",),
+        ("apply",),
+    ]
+    out = same(drive(tmp_path, script, max_commits=2))
+    assert [a[1] for a in out["actions"]] == ["done", "done"]
+    assert out["state"] == "live" and out["columns"] == ["id", "a", "c"]
+    assert out["rows"] == [
+        dict(id="1", a="a1", c="b1x"),
+        dict(id="2", a="a2", c="c2"),
+        dict(id="5", a="a5", c="b5"),
+    ]
+
+
+@pytest.mark.parametrize("mode", ["retire", "remove"])
+def test_map_columns_drops_and_adds(tmp_path, mode):
+    out = same(
+        drive(
+            tmp_path,
+            renamed_b_to_c(("map", dict(drops=["b"], drop_mode=mode)), ("retry",), ("apply",)),
+        )
+    )
+    assert out["state"] == "live" and out["live"] == ["id", "a", "c"]
+    assert out["maps"] == [("b", None, "drop", mode)]
+    if mode == "retire":
+        assert out["retired"] == ["b"]
+        assert out["rows"] == [
+            dict(id="1", a="a1", b="b1", c=None),
+            dict(id="2", a="a2", b="b2", c="c2"),
+        ]
+    else:
+        assert out["removed"] == ["b"] and "b" not in out["columns"]
+        assert out["rows"] == [dict(id="1", a="a1", c=None), dict(id="2", a="a2", c="c2")]
+
+
+@pytest.mark.parametrize(
+    "inputs,reason",
+    [
+        (dict(), "column 'b' is missing and not mapped"),
+        (dict(renames=[("b", "zz")]), "'zz' isn't a new column"),
+        (dict(renames=[("a", "c")]), "column 'b' is missing and not mapped"),
+        (dict(drops=["a"]), "column 'b' is missing and not mapped"),
+        (dict(renames=[("b", "c")], drops=["b"]), "both renamed and dropped"),
+    ],
+)
+def test_a_mapping_that_doesnt_fit_is_refused_by_the_dry_run(tmp_path, inputs, reason):
+    out = same(drive(tmp_path, renamed_b_to_c(("map", inputs))))
+    ((_, status, detail),) = out["actions"]
+    assert status == "refused" and reason in detail, detail
+    assert out["maps"] == [] and out["state"] == "needs_action"
+
+
+def test_a_rename_that_changes_the_type_is_refused(tmp_path):
+    typed = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "c", 20, -1))  # c is BIGINT
+    script = [
+        ("commit", [I("1", "a1", "b1")]),
+        ("apply",),
+        ("commit", [rel(typed), I("2", "a2", "7")]),
+        ("apply",),
+        ("map", dict(renames=[("b", "c")])),
+    ]
+    ((_, status, detail),) = same(drive(tmp_path, script))["actions"]
+    assert status == "refused" and "changes its type" in detail
+
+
+def test_a_rename_onto_a_retired_name_discards_it(tmp_path):
+    x = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "b", 25, -1), (0, "x", 25, -1))
+    no_x = AB["columns"]
+    y_as_x = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "x", 25, -1))  # b renamed to x
+    script = [
+        ("commit", [rel(x), I("1", "a1", "b1", "x1")]),
+        ("apply",),
+        ("commit", [rel(no_x), I("2", "a2", "b2")]),  # x dropped: retired
+        ("apply",),
+        ("commit", [rel(y_as_x), I("3", "a3", "b3as_x")]),  # RENAME b TO x
+        ("apply",),
+        ("map", dict(renames=[("b", "x")])),
+        ("retry",),
+        ("apply",),
+    ]
+    out = same(drive(tmp_path, script))
+    assert out["state"] == "live" and out["live"] == ["id", "a", "x"] and out["retired"] == []
+    assert out["rows"] == [
+        dict(id="1", a="a1", x="b1"),
+        dict(id="2", a="a2", x="b2"),
+        dict(id="3", a="a3", x="b3as_x"),
+    ]
+    renamed = [d for s, d in out["audit"] if s == "column_renamed"]
+    assert renamed and "the retired column of that name was discarded" in renamed[0]
+
+
+def test_a_recorded_mapping_can_be_replaced_before_retry(tmp_path):
+    out = same(
+        drive(
+            tmp_path,
+            renamed_b_to_c(
+                ("map", dict(renames=[("b", "c")])),
+                ("map", dict(drops=["b"])),  # the owner corrects it
+                ("retry",),
+                ("apply",),
+            ),
+        )
+    )
+    assert [a[1] for a in out["actions"]] == ["done", "done", "done"]
+    assert out["maps"] == [("b", None, "drop", "retire")] and out["retired"] == ["b"]
+
+
+def test_map_columns_refuses_without_a_schema_hold_or_below_the_level(tmp_path):
+    live = same(
+        drive(
+            tmp_path / "live",
+            [("commit", [I("1", "a1", "b1")]), ("apply",), ("map", dict(drops=["b"]))],
+        )
+    )
+    assert live["actions"][0][1] == "refused" and "answers only a hold" in live["actions"][0][2]
+    low = same(drive(tmp_path / "low", renamed_b_to_c(("map", dict(drops=["b"]))), level=None))
+    assert low["actions"][0][1] == "refused" and "dropped-column handling" in low["actions"][0][2]
+
+
+def test_a_mapping_answers_only_its_own_step(tmp_path):
+    """Schema versions are content-addressed: a later, different change can land on the
+    mapped version with the same names lost and new. It holds and asks again; the old
+    map never answers it (the retired c stays intact)."""
+    ab, ac = AB["columns"], A_C_ONLY
+    abc = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "c", 25, -1), (0, "b", 25, -1))
+    script = [
+        ("commit", [I("1", "a1", "b1")]),
+        ("apply",),
+        ("commit", [rel(ac), I("2", "a2", "c2")]),  # RENAME b TO c
+        ("apply",),
+        ("map", dict(renames=[("b", "c")])),
+        ("retry",),
+        ("apply",),
+        ("commit", [rel(A_ONLY), I("3", "a3")]),  # DROP c: retired
+        ("apply",),
+        ("commit", [rel(ab), I("4", "a4", "b4")]),  # ADD b: back to the first layout
+        ("apply",),
+        ("commit", [rel(ac), I("5", "a5", "c5")]),  # DROP b, ADD c: the mapped layout again
+        ("apply",),
+    ]
+    del abc
+    out = same(drive(tmp_path, script))
+    assert out["state"] == "needs_action", out["results"]
+    assert any(d and d.startswith("column 'b' dropped or renamed") for _, d in out["results"])
+    assert out["retired"] == ["c"]  # its frozen values kept
+    assert [s for s, _ in out["audit"]] == ["column_renamed"]  # the first answer only
+    assert {r["id"]: r.get("c") for r in out["rows"]} == {
+        "1": "b1",
+        "2": "c2",
+        "3": None,
+        "4": None,
+    }

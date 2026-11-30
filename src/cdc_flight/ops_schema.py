@@ -131,7 +131,11 @@ APPLY_V2 = extended(
         # Columns dropped at the source and kept with frozen values: JSON
         # [[name, mirror type, type oid, typmod, retired at commit lsn], ...] of the
         # current generation; NULL when none (or a mirror an older build wrote).
-        "retired_columns VARCHAR",
+        "retired_columns VARCHAR,"
+        # While held on a schema change that loses a column: JSON {schema_version,
+        # missing: [[name, mirror type]], added: [[name, mirror type]]}, what the table-action
+        # map-columns answers; NULL otherwise.
+        "schema_diff VARCHAR",
         # Per table: the time at the row's applied_lsn (NULL when unknown or the run's row).
         "apply_runs": "format_version INTEGER,units_applied BIGINT,"
         "applied_through_commit_ts TIMESTAMPTZ",

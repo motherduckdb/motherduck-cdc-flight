@@ -110,6 +110,24 @@ def _retired(ops, config):
     )
 
 
+def _schema_diff(ops, config):
+    """apply_status.schema_diff: the mirror's, while the table is held schema_changed by
+    the statement that wrote it."""
+    have = ops.con.execute(
+        "SELECT count(*) FROM duckdb_columns() WHERE database_name=? AND schema_name='_cdc' "
+        "AND table_name='apply_state' AND column_name='schema_diff'",
+        [config.mirror_database],
+    ).fetchone()[0]
+    if not have:
+        return "NULL"
+    # Only while the current hold is the schema hold that wrote it: a later state change
+    # that doesn't write the diff (retry, pause, expiry) sets another code, or none.
+    return (
+        "CASE WHEN s.state='needs_action' AND s.hold_code='schema_changed' "
+        "AND s.hold_code_at=s.updated_at THEN s.schema_diff END"
+    )
+
+
 def snapshot(ops, table, key, columns, select, source, params, keep=()):
     """INSERT … SELECT from the stores; each row replaced only by a newer read.
     `keep`: columns a run may not know (NULL), which then keep their stored value."""
@@ -144,7 +162,7 @@ def apply_snapshot(ops, config, run_id, table=None, *, format_version=2, times=N
             + ",".join(_THROUGH)
             + ","
             + ",".join(_APPEND)
-            + ",hold_code,retired_columns"
+            + ",hold_code,retired_columns,schema_diff"
             if v2
             else ""
         ),
@@ -159,6 +177,8 @@ def apply_snapshot(ops, config, run_id, table=None, *, format_version=2, times=N
             + _HOLD_CODE
             + ","
             + _retired(ops, config)
+            + ","
+            + _schema_diff(ops, config)
             if v2
             else ""
         ),

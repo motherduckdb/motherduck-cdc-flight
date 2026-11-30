@@ -904,6 +904,7 @@ RUNNERS = {
             "create:runs",
             "create:quarantine",
             "create:previews",
+            "create:column_maps",
         ],
     ),
     "backfill": (
@@ -915,6 +916,7 @@ RUNNERS = {
             "create:runs",
             "create:quarantine",
             "create:previews",
+            "create:column_maps",
             "create:backfills",
         ],
     ),
@@ -978,6 +980,7 @@ def test_mirror_initialize_upgrades_an_older_store(mirror):
         "alter:apply_state",  # hold_code_at
         "alter:apply_state",  # retired_columns (dropped-column handling)
         "alter:apply_state",  # dropped_columns (the table's own remove/retire)
+        "alter:apply_state",  # schema_diff (a schema hold's columns, for map-columns)
         "alter:apply_state",  # blocked_unit_start_lsn (format 2)
         *["alter:generations"] * len(GENERATION_COLUMNS),
         *["alter:quarantine"] * 3,  # the quarantined unit's start, end and digest

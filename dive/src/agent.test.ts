@@ -12,7 +12,7 @@ test('the guide holds the seven rules, then only the Flights the source has and 
   assert.deepEqual(rows.filter((r) => r.kind === 'rule').map((r) => r.value), [...RULES]);
   assert.deepEqual(rows.filter((r) => r.kind === 'flight').map((r) => [r.name, r.value]), [['table-action', ids.table_action], ['epoch', ids.epoch]]);
   assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database']);
-  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(10).fill('action'), 'action', 'action', ...Array(6).fill('placeholder'), 'context', 'context']);
+  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(11).fill('action'), 'action', 'action', ...Array(6).fill('placeholder'), 'context', 'context']);
   assert.deepEqual(rows.filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{source}', '{next_epoch}', '{to_lsn}', '{digest}', '{dropped_columns}']);
   assert.equal(rows.find((r) => r.name === 'source')?.value, 'shop');
 });
@@ -28,7 +28,7 @@ test('the rules carry the approved protocol', () => {
   assert.match(RULES[1], /for an action whose row says "confirmation on the real run only", only the real run sends CDC_CONFIRM/);
   // Every action the rule covers says exactly that in its row.
   const realRunOnly = actionRows({ table_action: 'a' }).filter((r) => r.value.includes('confirmation on the real run only'));
-  assert.deepEqual(realRunOnly.map((r) => r.name), ['accept-types', 'set-dropped-columns']);
+  assert.deepEqual(realRunOnly.map((r) => r.name), ['accept-types', 'set-dropped-columns', 'map-columns']);
   assert.equal(RULES[3], "After the dry run, show the user detail and next_steps, and the exact confirmation text when the action has one. Start the real run only after the user says to in this chat. Never decide a confirmation on the user's behalf: show it, and send it only after the user approves it in this chat.");
   assert.match(RULES[4], /Read status, not the exit code/);
   assert.ok(RULES[6].endsWith(REFERENCE_URL));
@@ -60,14 +60,14 @@ test('a cue always asks for a preview, in words per action', () => {
 
 test('each action row comes from flights/actions.json, for the Flights the source has', () => {
   const all = actionRows({ table_action: 'a', quarantine: 'b', table_membership: 'c', epoch: 'd', delete_source: 'e' });
-  assert.deepEqual(all.map((r) => r.name), ['pause', 'resume', 'retry', 'resync', 'start-from-log', 'start-snapshot', 'accept-types', 'set-dropped-columns', 'resync-all', 'compact-now', 'quarantine', 'add', 'remove', 'recover-slot', 'skip-to-lsn', 'delete-source']);
+  assert.deepEqual(all.map((r) => r.name), ['pause', 'resume', 'retry', 'resync', 'start-from-log', 'start-snapshot', 'accept-types', 'set-dropped-columns', 'map-columns', 'resync-all', 'compact-now', 'quarantine', 'add', 'remove', 'recover-slot', 'skip-to-lsn', 'delete-source']);
   const row = (name: string) => all.find((r) => r.name === name)?.value;
   assert.equal(row('pause'), 'table-action Flight; CDC_ACTION=pause; needs CDC_TABLE, CDC_EXPECTED_STATE; no confirmation');
   assert.equal(row('resync-all'), 'table-action Flight; CDC_ACTION=resync-all; no other inputs; no confirmation; starts the backfill Flight');
   assert.equal(row('quarantine'), 'quarantine Flight; CDC_ACTION=quarantine; needs CDC_TABLE, CDC_EXPECTED_EPOCH, CDC_CONFIRM; confirmation on both runs, exactly: QUARANTINE {table} UNIT {epoch} {unit_start_lsn}..{unit_end_lsn}');
   assert.equal(row('accept-types'), 'table-action Flight; CDC_ACTION=accept-types; needs CDC_TABLE; optional CDC_CONFIRM; confirmation on the real run only, as the dry run returns it: ACCEPT TYPES {table} {digest} (no Dive button; ask the agent)');
   assert.equal(row('start-snapshot'), 'table-action Flight; CDC_ACTION=start-snapshot; needs CDC_TABLE; no confirmation; starts the backfill Flight (no Dive button; ask the agent)');
-  assert.deepEqual(all.filter((r) => r.value.endsWith('(no Dive button; ask the agent)')).map((r) => r.name), ['start-snapshot', 'accept-types', 'set-dropped-columns']);
+  assert.deepEqual(all.filter((r) => r.value.endsWith('(no Dive button; ask the agent)')).map((r) => r.name), ['start-snapshot', 'accept-types', 'set-dropped-columns', 'map-columns']);
   assert.equal(row('add'), 'table-membership Flight; CDC_ACTION=add; needs CDC_TABLE; optional CDC_MODE, CDC_IGNORE_DELETES; no confirmation; starts the backfill Flight; CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support (an older one refuses them)');
   assert.equal(row('remove'), 'table-membership Flight; CDC_ACTION=remove; needs CDC_TABLE; optional CDC_FORCE, CDC_CONFIRM; with CDC_FORCE=1, confirmation on both runs, exactly: REMOVE {table}');
   assert.deepEqual(actionRows({ epoch: 'd' }).map((r) => r.name), ['recover-slot', 'skip-to-lsn']);

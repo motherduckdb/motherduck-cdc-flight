@@ -101,7 +101,17 @@ def main():
     parser.add_argument("--reason", choices=["slot_lost", "skip"], help="new-epoch: why")
     parser.add_argument("--to-lsn", help="new-epoch --reason skip: the LSN to skip to (X/Y)")
     parser.add_argument("--owner", help="action Flights: the stub's owner settings (JSON)")
+    parser.add_argument(
+        "--dropped-columns",
+        choices=["retire", "remove"],
+        help="apply, table-action run by hand: the source's default for a column dropped at "
+        "the source (a Flight's stub bakes the deploy file's instead)",
+    )
     args = parser.parse_args()
+    if args.dropped_columns:
+        from cdc_flight import drop_mode
+
+        drop_mode.bake(args.dropped_columns)  # refused if the stub baked another
     if args.command == "table-action":
         return table_action_main(args)  # its config holds only the action's inputs
     if args.command == "table-membership":

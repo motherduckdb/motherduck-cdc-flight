@@ -253,7 +253,8 @@ cannot commit. Then it repeats:
    (the release level, see Dropped columns) and the step is an unambiguous drop: the
    dropped columns are then retired, or removed under the table's remove mode. With it
    active, a retired or removed column back in a step that drops nothing is a new
-   column.
+   column, and a step the owner mapped (map-columns, for that schema version) is
+   accepted as mapped: each missing column renamed to a new one or dropped.
 4. Fold events in `(commit_lsn, event_ordinal)` order into one image per key.
    SQL NULL, unchanged TOAST and a column absent from the event's schema version
    are distinct. Unchanged cells inherit from an earlier image in the batch, then
@@ -264,12 +265,14 @@ cannot commit. Then it repeats:
    A column retired in this batch folds like any cell, but is known only where an
    event of a version before its drop set it; completeness is over the live columns
    only. A retired column re-added in this batch is absent from the events of the
-   versions before its return.
+   versions before its return; a column the owner mapped as renamed is read under its
+   new name in the events of the versions before the mapped one.
 5. Stage images as Parquet (the Python fold), or fold in the MERGE's source (the SQL
    fold, format 2's default; see Where apply folds), then in one mirror transaction:
-   guard, DROP each column the batch removes (remove mode), create the table, or ADD
-   each column not in the stored list (by name; a re-added retired column is dropped
-   and added again), verify every partial
+   guard, DROP each column the batch removes (remove mode), RENAME each column a
+   mapping renames (dropping a retired column of the new name first), create the table,
+   or ADD each column not in the stored list (by name; a re-added retired column is
+   dropped and added again), verify every partial
    image has a mirror row, MERGE (delete, update known columns, insert complete
    images; a column retired in this batch is written only where known), and advance
    the checkpoint by compare-and-set on generation, epoch and the previous checkpoint.
@@ -326,9 +329,26 @@ it runs: after the deploy, a dry run of any table action stamps table-action.
   depends on the column), the batch rolls back and the table holds `drop_failed`. The
   column is recorded under `retired_columns`' `removed` list. Remove mode has no
   carve-out. Changing a table's setting affects later drops only.
+- **An owner's mapping (`map-columns`):** a step that loses a column and isn't an
+  unambiguous drop holds `schema_changed`; `apply_status.schema_diff` shows its missing
+  and added columns. The table-action `map-columns` records the owner's answer in
+  `_cdc.column_maps` for that step (its generation, schema version and first commit: a
+  later change that lands on the same content-addressed version is never answered by
+  it, and holds again): each missing column
+  renamed to a new one, or dropped (retired or removed: its mode, else the table's).
+  The action writes nothing else; its dry run folds the blocked unit with the mapping
+  exactly as apply will, so a mapping that doesn't fit is refused there. On the next
+  Retry, reconcile accepts the mapped step (`mirror.ColumnMap`): a renamed column keeps
+  its place and values under the new name (`ALTER TABLE ... RENAME COLUMN` in the
+  batch's transaction, before any write), and the blocked unit's events of earlier
+  versions are read under the new name. A rename onto a retired column's name drops
+  that column first. A key column can't be renamed or dropped, and a rename never
+  changes the type. Each rename gets a `column_renamed` runs row. An older build ignores
+  `column_maps` and holds as before.
 - **Back alone:** a retired name reappearing in a step that loses nothing is a fresh
   ADD COLUMN: the physical column is dropped and added again (existing rows NULL), and
-  it leaves `retired_columns`. Back together with another column's loss, it holds.
+  it leaves `retired_columns`. Back together with another column's loss, it holds, and
+  `map-columns` answers it.
 - **Which fold:** a page that changes the column set (a column lost, or a retired
   one back) folds in Python (`sql_path.decide` falls back as `column_set`), even a
   single-version page that starts at the drop; later pages take the SQL fold, which
