@@ -27,7 +27,7 @@ import {
 import { N, S, formatTs, listOf, rowsOf } from './format';
 import { auditNext, consequence, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
-import { CHECK_MS, clock, manualAllowed, passStep, refreshDue } from './refresh';
+import { CHECK_MS, clock, manualAllowed, passStep, refreshDue, refreshGivenUp } from './refresh';
 import { RefreshTick, useReadOnly, useRows } from './kit';
 import { sourceRow, who } from './model';
 import * as Q from './queries';
@@ -128,7 +128,10 @@ const Refresh = createContext<RefreshCtx>({ updatedAt: Date.now(), refresh: () =
 function useAutoRefresh(busy: boolean, bump: () => void) {
   const [pass, setPass] = useState(0);
   const [lastAt, setLastAt] = useState(() => Date.now());
+  // a given-up refresh: the timer waits a minute from its start; "Updated" doesn't move
+  const [triedAt, setTriedAt] = useState(0);
   const [inFlight, setInFlight] = useState(false);
+  const startedAt = useRef(0);
   const r = useSQLQuery(`REFRESH DATABASE "ops" /* auto ${pass} */`, { enabled: pass > 0 });
   const settled = useRef(0);
   // whether this pass was seen pending: an earlier pass's success doesn't settle it (passStep)
@@ -144,13 +147,22 @@ function useAutoRefresh(busy: boolean, bump: () => void) {
     bump(); // every screen re-reads (rows stay on screen until they answer: kit.tsx useRows)
   }, [pass, step.settled, bump]);
   const start = useCallback(() => {
+    startedAt.current = Date.now();
     setInFlight(true);
     setPass((p) => p + 1);
   }, []);
   const check = useCallback(() => {
+    const now = Date.now();
+    if (inFlight && refreshGivenUp(startedAt.current, now)) {
+      // no answer: settle it as failed, without re-reading or moving "Updated"
+      settled.current = pass;
+      setInFlight(false);
+      setTriedAt(startedAt.current);
+      return;
+    }
     const visible = typeof document === 'undefined' || document.visibilityState !== 'hidden';
-    if (refreshDue({ visible, busy, inFlight, lastAt, now: Date.now() })) start();
-  }, [busy, inFlight, lastAt, start]);
+    if (refreshDue({ visible, busy, inFlight, lastAt: Math.max(lastAt, triedAt), now })) start();
+  }, [busy, inFlight, lastAt, triedAt, pass, start]);
   useEffect(() => {
     const t = setInterval(check, CHECK_MS);
     document.addEventListener('visibilitychange', check);

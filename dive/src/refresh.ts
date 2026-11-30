@@ -7,6 +7,11 @@
 export const REFRESH_MS = 60_000;
 /** How often it checks whether a refresh is due. */
 export const CHECK_MS = 5_000;
+/** A refresh that hasn't answered by then is given up: the next one comes a minute later. */
+export const GIVE_UP_MS = 30_000;
+
+/** Whether a running refresh, started at `startedAt`, is given up at `now`. */
+export const refreshGivenUp = (startedAt: number, now: number): boolean => now - startedAt >= GIVE_UP_MS;
 
 export type RefreshState = {
   /** the tab is visible (document.visibilityState) */
@@ -15,7 +20,8 @@ export type RefreshState = {
   busy: boolean;
   /** a refresh is still running */
   inFlight: boolean;
-  /** when the share was last re-read (ms): page load, a refresh, or an action's own */
+  /** when the share was last re-read (ms): page load, a refresh, or an action's own; or
+   * when a given-up refresh started, so the next try waits a minute */
   lastAt: number;
   now: number;
 };
@@ -54,8 +60,13 @@ export function keepRows<T>(prev: { key: string; data: T } | null, key: string, 
  * effect), so a pass counts as answered only once it was seen pending: `seen` carries that
  * across renders.
  */
-export function passStep(seen: boolean, r: { isLoading: boolean; isSuccess: boolean; isError: boolean }): { seen: boolean; settled: boolean } {
-  const pending = r.isLoading || (!r.isSuccess && !r.isError);
+export function passStep(
+  seen: boolean,
+  r: { isLoading: boolean; isSuccess: boolean; isError: boolean; isPlaceholderData?: boolean; isFetching?: boolean },
+): { seen: boolean; settled: boolean } {
+  // a platform that keeps the previous result while the new text runs reports it as
+  // placeholder data (or fetching): still pending
+  const pending = r.isLoading || !!r.isPlaceholderData || !!r.isFetching || (!r.isSuccess && !r.isError);
   const now = seen || pending;
   return { seen: now, settled: now && !pending };
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { CHECK_MS, clock, keepRows, manualAllowed, passStep, refreshDue, REFRESH_MS } from './refresh.ts';
+import { CHECK_MS, clock, GIVE_UP_MS, keepRows, manualAllowed, passStep, refreshDue, refreshGivenUp, REFRESH_MS } from './refresh.ts';
 
 const at = 1_000_000;
 const state = (o: Partial<Parameters<typeof refreshDue>[0]> = {}) => ({ visible: true, busy: false, inFlight: false, lastAt: at, now: at, ...o });
@@ -64,4 +64,23 @@ test('a refresh pass settles only after it was seen pending, never on the previo
   assert.deepEqual(run([ok, ok]), [false, false]); // the stale success alone never settles it
   assert.deepEqual(run([idle, loading, failed]), [false, false, true]); // an error settles it too
   assert.deepEqual(run([loading, ok]), [false, true]); // a provider that starts pending
+});
+
+test('a re-run that reports the previous data as placeholder is pending, not settled', () => {
+  const placeholder = { isLoading: false, isSuccess: true, isError: false, isPlaceholderData: true };
+  const fetching = { isLoading: false, isSuccess: true, isError: false, isFetching: true };
+  const ok = { isLoading: false, isSuccess: true, isError: false, isPlaceholderData: false, isFetching: false };
+  let seen = false;
+  const steps = [placeholder, placeholder, ok].map((r) => { const s = passStep(seen, r); seen = s.seen; return s.settled; });
+  assert.deepEqual(steps, [false, false, true]);
+  assert.deepEqual(passStep(false, fetching), { seen: true, settled: false });
+});
+
+test('a refresh with no answer is given up after 30 s; the next one waits a minute from its start', () => {
+  assert.equal(GIVE_UP_MS, 30_000);
+  assert.equal(refreshGivenUp(at, at + GIVE_UP_MS - 1), false);
+  assert.equal(refreshGivenUp(at, at + GIVE_UP_MS), true);
+  // given up: lastAt is its start (not a re-read), so the next is due a minute after it started
+  assert.equal(refreshDue(state({ lastAt: at, now: at + GIVE_UP_MS + CHECK_MS })), false);
+  assert.equal(refreshDue(state({ lastAt: at, now: at + REFRESH_MS })), true);
 });
