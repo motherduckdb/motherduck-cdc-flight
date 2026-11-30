@@ -771,7 +771,9 @@ WHERE id = ? AND action = ? AND inputs_hash = ? AND used_at IS NULL
 
 That runs against the hash of what the real run reads now. No matching row means
 `refused`, with "no matching unused preview from the last 15 minutes; run a dry run
-again". Each kind of action spends it differently:
+again (<reason>)": no such preview, another action's, already spent, older than 15
+minutes, or what changed since the dry run, from the decision the preview stored
+([actions-api.md](actions-api.md#the-preview-dry-run-then-real-run)). Each kind of action spends it differently:
 
 - **pause, resume and retry** spend it inside the action's own transaction: guard,
   spend, state change, audit row. A failure rolls all four back, so the preview stays

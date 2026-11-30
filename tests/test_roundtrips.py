@@ -979,6 +979,7 @@ def test_mirror_initialize_upgrades_an_older_store(mirror):
         "alter:apply_state",  # blocked_unit_start_lsn (format 2)
         *["alter:generations"] * len(GENERATION_COLUMNS),
         *["alter:quarantine"] * 3,  # the quarantined unit's start, end and digest
+        "alter:previews",  # decided (what a preview promised, for a stale refusal's text)
         "create:backfills",
         "COMMIT",
         "read:retention_protocol",  # no compaction ALTERs on the complete source catalog

@@ -234,6 +234,8 @@ class Apply:
     # transitions, cleared by `live`), for the operations Dive.
     ADDED_COLUMNS = with_v2_columns(
         {
+            # What a preview promised, for the refusal text (action_base.stale_reason).
+            "previews": (("decided", "VARCHAR"),),
             "apply_state": (
                 ("key_version", "INTEGER"),
                 ("held_since", "TIMESTAMPTZ"),
@@ -252,7 +254,7 @@ class Apply:
                 # hold_code_at, so the snapshot reports the code only while they're equal.
                 ("hold_code", "VARCHAR"),
                 ("hold_code_at", "TIMESTAMPTZ"),
-            )
+            ),
         }
     )
 
