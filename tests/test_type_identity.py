@@ -48,14 +48,17 @@ def test_reconcile_holds_a_value_changing_retype_and_keeps_a_widening():
     assert held.value.reason == (
         "column 'v' changed type in PostgreSQL (from text to character varying(20)); the "
         "mirror's type in MotherDuck is unchanged. If the change didn't alter any values, "
-        "confirm the type change (no reload needed), then Retry. If values changed, Resync "
-        "the table."
+        'use the "Confirm type change" action (no reload needed), then the "Retry" action. '
+        'If values changed, use the "Resync" action.'
     )
     assert held.value.code == "type_changed"
     assert held.value.diff == dict(
         changed=[dict(column="v", old="text", new="character varying(20)", mirror_type="VARCHAR")]
     )
-    with pytest.raises(Blocked, match=r"Resync the table \(an exact re-snapshot\) or start"):
+    with pytest.raises(
+        Blocked,
+        match=r"use the \"Resync\" action \(an exact re-snapshot\) or the \"Start from log\"",
+    ):
         reconcile(columns, descriptor(VARCHAR, 24), ("id",), append=True)
     widened = reconcile(
         [Column("id", "BIGINT", INT4, -1), col(VARCHAR, 14)], descriptor(TEXT, -1), ("id",)

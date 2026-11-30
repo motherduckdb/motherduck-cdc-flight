@@ -1438,7 +1438,7 @@ def test_reverted_or_stale_key_observation_stops_apply_at_the_cut(stores, tmp_pa
         "SELECT key_version,catalog_key FROM {s}tables WHERE relation_id=1"
     ).fetchone() == (2, '["id"]')
     result = h.run("items")
-    assert result.status == "needs_resync" and "key changed" in result.detail
+    assert result.status == "needs_resync" and "key (replica identity) changed" in result.detail
     assert h.state("items")[1] == cut
     assert h.rows("items", "id,value") == [(1, "a")]
     # A log-only start is refused once the key has changed.

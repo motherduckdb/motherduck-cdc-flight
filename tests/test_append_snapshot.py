@@ -458,10 +458,10 @@ def test_an_append_add_triggers_the_snapshot_only_from_a_stamped_release(
     assert out["status"] == "done", out
     if stamped:
         assert len(trigger.calls) == 1 and out["triggered"]["flight"] == "backfill"
-        assert not any("from the log" in s for s in out["next_steps"])
+        assert not any("Start from log" in s for s in out["next_steps"])
     else:
         assert trigger.calls == [] and "predates" in out["detail"]
-        assert "from the log" in out["next_steps"][0]
+        assert '"Start from log" action' in out["next_steps"][0]
 
 
 @PG

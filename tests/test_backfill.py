@@ -410,7 +410,7 @@ def test_truncate_during_backfill_fails_the_generation(stores, populated):
     assert backfill.run_table(big, max_chunks=2).status == "snapshotting"
     source.execute("TRUNCATE big")
     result = drive(backfill, big, ingest, log)
-    assert result.status == "failed" and "TRUNCATE" in result.detail
+    assert result.status == "failed" and "was truncated" in result.detail
     assert backfill.active(relation_id) is None
     assert ApplyRun(stores[0].con, backfill.config).state(relation_id) is None
     staging = (
@@ -487,7 +487,7 @@ def test_key_change_on_full_identity_holds_apply_then_resync_rekeys(stores, popu
     source.execute("INSERT INTO pairs SELECT a, b, v + 1000 FROM pairs WHERE a=1")
     assert run_once(ingest, log).status == "drained"
     result = apply.run()[0]
-    assert result.status == "needs_resync" and "key changed" in result.detail
+    assert result.status == "needs_resync" and "key (replica identity) changed" in result.detail
     target = apply.state(relation_id)["target"]
     assert stores[0].con.execute(f"SELECT count(*) FROM {target}").fetchone()[0] == before
 

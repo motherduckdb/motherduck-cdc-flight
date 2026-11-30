@@ -5,18 +5,26 @@ change). The signals, the cut and the append rules: dev-docs/apply.md, "Catalog 
 import json
 
 REASONS = {
-    "pk_replaced": "the source table's primary key constraint was replaced; resync",
-    "partitions_changed": "a partition of the source table was attached or detached; resync",
-    "column_default_fill": (
-        "a column was added with a default its existing rows read without WAL; resync"
+    "pk_replaced": (
+        'the source table\'s primary key constraint was replaced; use the "Resync" action'
     ),
-    "column_rewrite": "a column was added while the source table was rewritten; resync",
+    "partitions_changed": (
+        'a partition of the source table was attached or detached; use the "Resync" action'
+    ),
+    "column_default_fill": (
+        "a column was added with a default value, and PostgreSQL gave it to the existing "
+        "rows without logging them, so the change never reached the replica; use the "
+        '"Resync" action'
+    ),
+    "column_rewrite": (
+        'a column was added while the source table was rewritten; use the "Resync" action'
+    ),
 }
 
 APPEND_REASONS = {
     "partitions_changed": (
-        "a partition of the source table was attached or detached; start-from-log "
-        "(it drops the rows before the new start)"
+        'a partition of the source table was attached or detached; use the "Start from log" '
+        "action (rows already in the table aren't copied)"
     ),
 }
 
