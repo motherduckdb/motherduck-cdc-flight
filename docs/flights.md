@@ -657,8 +657,8 @@ store a newer Flight has run on gains them for good.
   - The apply, backfill, table-action, table-membership and quarantine Flights each
     record, on every run, the guard their code carries (`releases` in the source schema).
     The release that adds append mode refuses it until all five are recorded at or past
-    the guard. A Flight that hasn't run since its update hasn't recorded it, so run each
-    once after deploying.
+    the guard. `deploy_flights.py --apply` records each Flight it deploys, so a full deploy
+    satisfies it at once; a Flight updated some other way records it on its next run.
   - A rollback to a build from before the guard can't be detected. Don't roll a Flight
     back past the guard once append tables exist.
   - An ingest or preflight from before the guard holds an append table `no_key`. As for
