@@ -221,7 +221,7 @@ immediate alert start it at once, after their status report:
 | Flight | starts the notifier when the run |
 |---|---|
 | ingest | found the slot lost, missing or invalidated, and the stored status didn't say so yet |
-| apply | moved a table into Needs action or needs-resync, or failed for the 3rd time in a row |
+| apply | moved a table into Needs action or needs-resync, or failed for the 3rd time in a row (once per streak) |
 | backfill | failed (a failed backfill run never re-triggers itself) |
 | epoch ("Recover slot", "Skip to LSN") | registered a new epoch |
 
@@ -235,7 +235,8 @@ immediate alert start it at once, after their status report:
 - **How they find it:** the source deploy reads the notifier's id from `cdc_ops.flights`
   (source `*`) into `CDC_NOTIFY_FLIGHT_ID` (ingest, apply, backfill) and the epoch Flight's
   `OWNER`. Deploy the notifier first, then the sources; a source deployed before the notifier
-  has no kicks until its next deploy.
+  has no kicks until its next deploy. **Recreating the notifier** (a new Flight id) means
+  deploying each source again; until then its kicks go to the old id and fail harmlessly.
 - Registry holds, retention expiry and the threshold alerts (lag, WAL) have no kick: the
   schedule finds them.
 

@@ -81,8 +81,30 @@ def test_failed_streak(tmp_path):
     assert not cli.failed_streak(con, "cdc_ops", "s")
     run(3, "busy")  # ignored
     run(4, "failed")
-    assert cli.failed_streak(con, "cdc_ops", "s")
+    assert cli.failed_streak(con, "cdc_ops", "s")  # the 3rd in a row: kick
+    run(5, "failed")
+    assert not cli.failed_streak(con, "cdc_ops", "s")  # the 4th: already kicked
+    run(6, "done")
+    run(7, "failed")
+    run(8, "failed")
+    run(9, "failed")
+    assert cli.failed_streak(con, "cdc_ops", "s")  # a new streak
     assert not cli.failed_streak(con, "missing_db", "s")  # unknown is no
+
+
+def test_a_streak_from_the_first_runs_counts(tmp_path):
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
+    con.execute(
+        "CREATE TABLE cdc_ops.main.apply_runs (source_id VARCHAR, run_id VARCHAR, table_name VARCHAR, "
+        "written_at TIMESTAMPTZ, status VARCHAR)"
+    )
+    for i in range(3):
+        con.execute(
+            "INSERT INTO cdc_ops.main.apply_runs VALUES ('s', ?, NULL, current_timestamp + to_seconds(?), 'failed')",
+            [f"r{i}", i],
+        )
+    assert cli.failed_streak(con, "cdc_ops", "s")  # no run before them
 
 
 def slots(status):

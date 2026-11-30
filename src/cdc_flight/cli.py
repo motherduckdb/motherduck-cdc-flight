@@ -284,18 +284,23 @@ def kick(con, target, reason, remaining):
 
 
 def failed_streak(con, database, source_id, runs=3):
-    """Did the source's newest `runs` non-busy apply runs all fail? Read only on a failed
-    run, after its own row is written (best effort: unknown is no)."""
+    """Did this failed run make the streak exactly `runs` long: the newest `runs` non-busy
+    apply runs failed, and the one before them (if any) didn't? So a persistent failure
+    kicks once, at its `runs`-th run, not on every run after. Read only on a failed run,
+    after its own row is written (best effort: unknown is no)."""
     try:
-        row = con.execute(
-            f"SELECT count(*) = ? AND bool_and(status = 'failed') FROM (SELECT status FROM "
-            f"{quoted(database)}.main.apply_runs WHERE source_id = ? AND table_name IS NULL "
-            "AND status <> 'busy' ORDER BY written_at DESC LIMIT ?)",
-            [runs, source_id, runs],
-        ).fetchone()
+        statuses = [
+            r[0]
+            for r in con.execute(
+                f"SELECT status FROM {quoted(database)}.main.apply_runs WHERE source_id = ? "
+                "AND table_name IS NULL AND status <> 'busy' ORDER BY written_at DESC LIMIT ?",
+                [source_id, runs + 1],
+            ).fetchall()
+        ]
     except Exception:
         return False
-    return bool(row and row[0])
+    newest, before = statuses[:runs], statuses[runs:]
+    return len(newest) == runs and all(s == "failed" for s in newest) and before != ["failed"]
 
 
 def require_token():
