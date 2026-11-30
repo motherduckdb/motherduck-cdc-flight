@@ -91,8 +91,8 @@ export function SourcePage() {
           <SectionTitle id="tbl-h">Tables · {enabled.length} enabled</SectionTitle>
           <span style={{ fontSize: 13, color: MUTED }}>{summary}</span>
         </div>
-        <div style={{ overflowX: 'auto', borderTop: `2px solid ${INK}` }}>
-          <div style={{ minWidth: 980 }}>
+        <div className="tbl tbl-sp" style={{ borderTop: `2px solid ${INK}` }}>
+          <div>
             <TableHeader />
             {enabled.map((t) => <TableLine key={t.table_name} t={t} readOnly={reason !== null} />)}
             {notEnabled.length ? (
@@ -119,12 +119,11 @@ export function SourcePage() {
   );
 }
 
-const GRID = '150px 220px minmax(0, 1fr) 210px 120px';
 function TableHeader() {
   return (
-    <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 16, alignItems: 'center', padding: '8px 22px', background: PAGE, ...caps(11, 0.13) }}>
-      <span>Status</span><span>Table</span><span>Details</span>
-      <span title={SOURCE_CLOCK} style={{ cursor: 'help', borderBottom: `1px dotted ${INK}`, justifySelf: 'start' }}>Last updated</span><span />
+    <div className="trow" style={{ padding: '8px 22px', background: PAGE, ...caps(11, 0.13) }}>
+      <span style={{ gridArea: 'status' }}>Status</span><span style={{ gridArea: 'table' }}>Table</span><span className="wide-only" style={{ gridArea: 'details' }}>Details</span>
+      <span className="wide-only" title={SOURCE_CLOCK} style={{ gridArea: 'updated', cursor: 'help', borderBottom: `1px dotted ${INK}`, justifySelf: 'start' }}>Last updated</span><span style={{ gridArea: 'action' }} />
     </div>
   );
 }
@@ -133,18 +132,21 @@ function TableLine({ t, readOnly }: { t: TableRow; readOnly: boolean }) {
   const st = shownStatus(t);
   const d = details(t);
   return (
-    <div className="rowhover" style={{ display: 'grid', gridTemplateColumns: GRID, gap: 16, alignItems: 'center', padding: '9px 22px', borderTop: `1px solid ${RULE}`, color: st === 'waiting' ? MUTED : INK }}>
-      <span>{st === 'unknown' ? 'Unknown' : <StatusPill status={st} />}</span>
-      <span style={{ minWidth: 0, display: 'flex', flexWrap: 'wrap', gap: '4px 8px', alignItems: 'center' }}>
+    <div className="rowhover trow" style={{ padding: '9px 22px', borderTop: `1px solid ${RULE}`, color: st === 'waiting' ? MUTED : INK }}>
+      <span style={{ gridArea: 'status' }}>{st === 'unknown' ? 'Unknown' : <StatusPill status={st} />}</span>
+      <span style={{ gridArea: 'table', minWidth: 0, display: 'flex', flexWrap: 'wrap', gap: '4px 8px', alignItems: 'center' }}>
         <NameLink onClick={() => v.openTable(t.source_id, t.table_name)}>{t.table_name}</NameLink>
         {t.capture_mode === 'append' ? <span title="Insert-only (append mode)" style={{ ...caps(10, 0.1), padding: '1px 6px', borderRadius: 999, border: `1.5px solid ${INK}`, whiteSpace: 'nowrap' }}>Insert-only</span> : null}
       </span>
-      <span style={{ minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2 }}>
+      <span style={{ gridArea: 'details', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, overflowWrap: 'anywhere' }}>
         <span>{d.why}</span>
         {d.since ? <span style={{ fontSize: 12, color: MUTED }}>{d.since}</span> : null}
       </span>
-      <span style={{ fontFamily: MONO, fontSize: 12 }}>{lastUpdated(t)}</span>
-      <span style={{ textAlign: 'right' }}>
+      <span className="wide-only" style={{ gridArea: 'updated', fontFamily: MONO, fontSize: 12, whiteSpace: 'nowrap' }}>{lastUpdated(t)}</span>
+      <span className="stacked-only" style={{ gridArea: 'meta', fontSize: 12, color: MUTED }}>
+        <span>Last updated <span title={SOURCE_CLOCK} style={{ fontFamily: MONO, color: INK, whiteSpace: 'nowrap' }}>{lastUpdated(t)}</span></span>
+      </span>
+      <span style={{ gridArea: 'action', textAlign: 'right' }}>
         {readOnly && st !== 'ok' && st !== 'waiting' && st !== 'queued' ? <CopyLink select={() => v.openTable(t.source_id, t.table_name)} /> : null}
         {!readOnly && t.kind === 'not_enabled' && fixOptions(t)[0].spec ? <ActionButton spec={fixOptions(t)[0].spec!} label="Enable" align="end" compact /> : null}
         {!readOnly && t.kind !== 'not_enabled' && st !== 'ok' && st !== 'waiting' && st !== 'queued' ? (
