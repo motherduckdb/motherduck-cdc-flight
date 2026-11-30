@@ -11,16 +11,16 @@ and the table after them shows what the Dive displays in each state and what to 
 
 ```mermaid
 flowchart LR
-    NE["Not enabled"] -->|Add table| NS["Not started"]
-    NS -->|the add starts a backfill| RB["Rebuilding"]
+    NE["Not enabled"] -->|Enable| NS["Not started"]
+    NS -->|Enable starts a backfill| RB["Rebuilding"]
     NS -.->|Start from log, insert-only tables| LV["Live"]
     RB -->|the backfill publishes| LV
-    LV -->|Remove table: forced, typed confirmation| RM["Removed"]
-    RM -->|Add table again| NS
+    LV -->|Remove: forced, typed confirmation| RM["Removed"]
+    RM -->|Enable again| NS
 ```
 
-A table the DBA has put in the publication shows as **Not enabled** until it's added. Adding it
-starts it at **Not started**. Add needs the table to be in the publication first.
+A table the DBA has put in the publication shows as **Not enabled** until the "Enable" action adds
+it. That starts it at **Not started**. The "Enable" action needs the table in the publication first.
 
 ### When something needs attention
 
@@ -29,11 +29,11 @@ flowchart LR
     LV["Live"] -->|Pause| PA["Paused"]
     PA -->|Resume| LV
     LV -->|apply can't apply a change| NA["Needs action"]
-    NA -->|Retry, Confirm type change then Retry, or Quarantine| LV
+    NA -->|Retry, Confirm type change or Resolve missing columns then Retry, or Quarantine| LV
     LV -->|key or partition change, TRUNCATE,<br/>lost history, new epoch| NR["Needs resync"]
     LV & PA & NA -->|retention expired, when expiry is on| NR
     LV & PA & NA -->|Resync| RB["Rebuilding"]
-    NR -->|Resync, or Resync all| RB
+    NR -->|Resync, or Resync next queued table| RB
     RB -->|the backfill publishes| LV
 ```
 
@@ -43,14 +43,14 @@ the old one, and replaces the old one in a single step when it publishes.
 
 | State | What the Dive shows | What it means | What to do |
 | --- | --- | --- | --- |
-| Not enabled | Not enabled | The table is in the publication, but it was never added. | Add it to start replicating it ([Table membership](#table-membership)). |
-| Not started | Needs action (Rebuilding once its backfill runs) | The table was added, and its first load hasn't run yet or was refused. | Let the backfill Flight start its first copy (or run the table-action Flight's `start-snapshot`), or Start from log for an insert-only table. |
+| Not enabled | Not enabled | The table is in the publication, but it was never added. | Use the "Enable" action to start replicating it ([Table membership](#table-membership)). |
+| Not started | Needs action (Rebuilding once its backfill runs) | The table was added, and its first load hasn't run yet or was refused. | Let the backfill Flight start its first copy, or use the "Start first copy" action (no Dive button yet: ask the agent), or the "Start from log" action for an insert-only table. |
 | Rebuilding | Rebuilding | A backfill is loading the table from a snapshot, then catching it up from the change log. | Nothing. If it fails, the table keeps the state it had before, and the Dive shows the error. |
 | Live | OK, Stale or Waiting | Apply is keeping the mirror current. **OK:** caught up. **Stale:** further behind than the apply staleness limit. **Waiting:** the source's sync has stopped, and the cause shows on the source. | Nothing for OK. For Stale or Waiting, look at the source. Stale turns into Needs action after 24 hours behind. |
-| Paused | Paused | The owner paused apply for this table. The change log keeps its changes, up to the retention limit. | Resume. The Dive shows Needs action when the pause's retention runs out within 24 hours ([retention.md](retention.md#consumer-expiry)). |
-| Needs action | Needs action (Rebuilding while its resync runs) | Apply stopped at a change it can't apply safely. The hold code says why ([operations.md](operations.md#hold-codes)). | The hold code's fix: Retry after a repair, Confirm type change then Retry, Quarantine a poison unit, or Resync. |
-| Needs resync | Needs action, or Queued after a slot recovery, or Rebuilding while its resync runs | The mirror can't be caught up from the log any more: its key or partitions changed, the table was truncated, history was lost, the source moved to a new epoch, or retention expired. | Resync this table, or Resync all after a slot recovery. |
-| Removed | Not shown | The table was removed. Its mirror and its logged changes are kept. | Add it again to replicate it (it reloads). |
+| Paused | Paused | The owner paused apply for this table. The change log keeps its changes, up to the retention limit. | Use the "Resume" action. The Dive shows Needs action when the pause's retention runs out within 24 hours ([retention.md](retention.md#consumer-expiry)). |
+| Needs action | Needs action (Rebuilding while its resync runs) | Apply stopped at a change it can't apply safely. The hold code says why ([operations.md](operations.md#hold-codes)). | The hold code's fix, in the table's drawer: the "Retry" action after a repair; the "Confirm type change" or "Resolve missing columns" action, then the "Retry" action; the "Quarantine" action for a poison unit; or the "Resync" action. |
+| Needs resync | Needs action, or Queued after a slot recovery, or Rebuilding while its resync runs | The mirror can't be caught up from the log any more: its key or partitions changed, the table was truncated, history was lost, the source moved to a new epoch, or retention expired. | Use the "Resync" action on this table, or the "Resync next queued table" action after a slot recovery. |
+| Removed | Not shown | The table was removed. Its mirror and its logged changes are kept. | Use the "Enable" action again to replicate it (it reloads; for an insert-only table, ask the agent). |
 
 Retention expires a table only when expiry is on ([retention.md](retention.md#consumer-expiry)).
 
@@ -64,7 +64,7 @@ These holds clear by themselves once the source table is valid again. One except
 validation hold clears on a table with a key (`invalid_kind`, `no_select`, `no_key`,
 `identity_not_full`, `leaf_invalid`, `publication_filter`), the table moves to Needs resync, because
 changes made while it was invalid can't be trusted. A table with a source-table hold can also be
-removed without force.
+removed with the "Remove" action, without force.
 
 **Hold codes by state** (the full list, with each code's fix, is in
 [operations.md](operations.md#hold-codes)):
@@ -87,13 +87,15 @@ removed without force.
   and `append_partitioned`.
 
 **Insert-only (keyless) tables differ:**
-- **They can start from the log**, with no snapshot: Start from log takes Not started straight to
-  Live. Or they can start from a snapshot.
+- **They can start from the log**, with no snapshot: the "Start from log" action takes Not started
+  straight to Live. Or they can start from a snapshot.
 - **An UPDATE holds the table as Needs action** (`append_update`). So does a DELETE
   (`append_delete`), unless `ignore_deletes` is set.
 - **A TRUNCATE is applied, not held.**
-- **A partition change is Needs action** (`partitions_changed`), fixed by Start from log or Resync.
-- **Resync all and Queued skip them.** Each one is resynced on its own.
+- **A partition change is Needs action** (`partitions_changed`), fixed by the "Start from log" or
+  "Resync" action.
+- **The "Resync next queued table" action and Queued skip them.** Each one needs its own "Resync"
+  action.
 - **The Dive shows Rebuilding during a re-snapshot**, which runs alongside the held mirror.
 
 ## Table membership
@@ -161,8 +163,8 @@ the source:
   `held_checked_at`. It clears if the table returns under its name with its OID (a
   rename reverted).
 - **A publication member nobody registered** (a recreated table, a DBA's addition) is
-  registered `unmanaged`: logged, never applied, and reported as "run add-table, or
-  remove it from the publication". It never stops the source.
+  registered `unmanaged`: logged, never applied, and reported with the next step: use the
+  "Enable" action, or remove it from the publication. It never stops the source.
 - **`CDC_TABLES`:**
   - a removed or former name is ignored and reported (`stale`);
   - an unknown name is refused ("run add-table");
@@ -207,8 +209,8 @@ continues in the log. Nothing is skipped silently.
 | TRUNCATE, or source epoch change | `needs_resync` | Every unit before the TRUNCATE's unit |
 | Source key changed after the mirror's key version (any identity, including FULL, and including a change that was later reverted) | `needs_resync` | Every unit up to the cut: the last unit end at which ingest confirmed the mirror's key |
 
-Quarantine (skipping the one whole unit of transactions the table is held before), pause,
-resume, retry and resync are operator actions ([operations.md](operations.md#action-flights),
+The "Quarantine" action (skipping the one whole unit of transactions the table is held before) and
+the "Pause", "Resume", "Retry" and "Resync" actions are operator actions ([operations.md](operations.md#action-flights),
 [runbooks.md](runbooks.md)). A resync generation replaces
 a held table. Only the error class is recorded for poison batches, never
 values.
@@ -220,19 +222,20 @@ What each kind of source DDL does to the table, as tested:
 | Source DDL | What happens, and what to do |
 | -- | -- |
 | ADD COLUMN | mirror column added, values carried |
-| ADD COLUMN … DEFAULT on existing rows | `needs_resync` at the last verified cut, before the ALTER (the catalog check sees `atthasmissing`; a volatile default rewrites the table, also held); resync. An append table: a warning only, its existing rows stay NULL |
-| ALTER COLUMN TYPE, mirror type changes | `needs_action` exactly at the first transaction after the ALTER; resync |
-| ALTER COLUMN TYPE, mirror type unchanged, source type changed (`text` → `varchar(n)`, `char(n)` → `text`, a `USING` into another type) | `needs_action` at the first transaction after the ALTER (reconcile compares the source type OID and typmod); the hold names the column's PostgreSQL type before and after. If no value changed, confirm the type change (`accept-types`), then retry; otherwise resync. A widening that keeps every value (a longer or unlimited `varchar`, `varchar` → `text`, a wider integer) is kept, with no hold |
-| ALTER COLUMN TYPE to the same type with `USING` (a same-type rewrite) | **not detected**: existing mirror rows keep their old values; resync to correct it |
-| DROP COLUMN (only columns removed: nothing renamed or added between the same two writes, the rest unchanged) | once every Flight runs a release with dropped-column handling: applied with no hold. By default (`retire`) the column stays in the mirror with each row's value at the drop; rows inserted after it get NULL, and no later update changes it (a row deleted and inserted again around the drop may keep its old value). With `remove` (the deploy file's `[apply] dropped_columns`, or the table's own `set-dropped-columns`) it is dropped from the mirror table; if something depends on it, the table holds `drop_failed`. Before that release: held as RENAME COLUMN below |
-| RENAME COLUMN, or DROP COLUMN together with another column change between the same two writes | `needs_action` (`schema_changed`) at the first transaction that writes the table after the DDL, whether in the DDL's transaction or a later one; the table holds before that transaction's unit (see the hold table); `map-columns` (say which column was renamed to which, and which were dropped), then `retry`; or resync |
+| ADD COLUMN … DEFAULT on existing rows | `needs_resync` at the last verified cut, before the ALTER (the catalog check sees `atthasmissing`; a volatile default rewrites the table, also held); the "Resync" action. An append table: a warning only, its existing rows stay NULL |
+| ALTER COLUMN TYPE, mirror type changes | `needs_action` exactly at the first transaction after the ALTER; the "Resync" action |
+| ALTER COLUMN TYPE, mirror type unchanged, source type changed (`text` → `varchar(n)`, `char(n)` → `text`, a `USING` into another type) | `needs_action` at the first transaction after the ALTER (reconcile compares the source type OID and typmod); the hold names the column's PostgreSQL type before and after. If no value changed, the "Confirm type change" action, then the "Retry" action; otherwise the "Resync" action. A widening that keeps every value (a longer or unlimited `varchar`, `varchar` → `text`, a wider integer) is kept, with no hold |
+| ALTER COLUMN TYPE to the same type with `USING` (a same-type rewrite) | **not detected**: existing mirror rows keep their old values; the "Resync" action corrects it |
+| `ALTER COLUMN … SET NOT NULL`, `… SET DEFAULT` on an existing column | no hold and no mirror change: the table stays live and the next write applies |
+| DROP COLUMN (only columns removed: nothing renamed or added between the same two writes, the rest unchanged) | once every Flight runs a release with dropped-column handling: applied with no hold. By default (`retire`) the column stays in the mirror with each row's value at the drop; rows inserted after it get NULL, and no later update changes it (a row deleted and inserted again around the drop may keep its old value). With `remove` (the deploy file's `[apply] dropped_columns`, or the table's own dropped-columns setting, which the agent can change) it is dropped from the mirror table; if something depends on it, the table holds `drop_failed`. Before that release: held as RENAME COLUMN below |
+| RENAME COLUMN, or DROP COLUMN together with another column change between the same two writes | `needs_action` (`schema_changed`) at the first transaction that writes the table after the DDL, whether in the DDL's transaction or a later one; the table holds before that transaction's unit (see the hold table); the "Resolve missing columns" action (say which column was renamed to which, and which were dropped), then the "Retry" action; or the "Resync" action |
 | ADD COLUMN under the name of a column dropped earlier (applied as above), with nothing else removed | a new column: the old values are discarded and existing rows are NULL, as for any ADD COLUMN |
-| DROP COLUMN, then ADD COLUMN under the same name and type (or a widening the mirror keeps), with no write to the table between them | **not detected**: mirror rows the source doesn't rewrite keep the old column's values; resync to correct it |
-| ADD / DROP PRIMARY KEY, seen by an ingest run | `needs_resync` at the key's last confirmed boundary; resync re-keys |
-| PRIMARY KEY changed and restored between two ingest runs, REPLICA IDENTITY FULL | `needs_resync` at the last verified cut: the catalog check sees a new primary key constraint (REINDEX, VACUUM FULL and CLUSTER keep it); resync |
-| ATTACH / DETACH PARTITION (publish_via_partition_root) | `needs_resync` at the last verified cut (the catalog check compares the leaf set); resync. An append table: `needs_action`; start-from-log. A leaf detached and re-attached between two runs isn't seen |
-| TRUNCATE | `needs_resync`; resync |
-| DROP TABLE | that table holds (`dropped`), the rest of the source runs and the slot advances; `remove-table` releases it |
-| RENAME TABLE | that table holds (`renamed`) while its changes keep being logged; `add-table` under the new name relabels it in place, with no resync |
-| DROP + CREATE under the same name | the old table holds (`replaced`); once published, the new one is logged as `unmanaged`; `add-table` adopts it, and its backfill replaces the old mirror under the same name |
-| New table | logged as `unmanaged` once published; `add-table`, then backfill |
+| DROP COLUMN, then ADD COLUMN under the same name and type (or a widening the mirror keeps), with no write to the table between them | **not detected**: mirror rows the source doesn't rewrite keep the old column's values; the "Resync" action corrects it |
+| ADD / DROP PRIMARY KEY, seen by an ingest run | `needs_resync` at the key's last confirmed boundary; the "Resync" action re-keys |
+| PRIMARY KEY changed and restored between two ingest runs, REPLICA IDENTITY FULL | `needs_resync` at the last verified cut: the catalog check sees a new primary key constraint (REINDEX, VACUUM FULL and CLUSTER keep it); the "Resync" action |
+| ATTACH / DETACH PARTITION (publish_via_partition_root) | `needs_resync` at the last verified cut (the catalog check compares the leaf set); the "Resync" action. An append table: `needs_action`; the "Start from log" action. A leaf detached and re-attached between two runs isn't seen |
+| TRUNCATE | `needs_resync`; the "Resync" action |
+| DROP TABLE | that table holds (`dropped`), the rest of the source runs and the slot advances; the "Remove" action releases it |
+| RENAME TABLE | that table holds (`renamed`) while its changes keep being logged; the "Enable" action under the new name relabels it in place, with no resync |
+| DROP + CREATE under the same name | the old table holds (`replaced`); once published, the new one is logged as `unmanaged`; the "Enable" action adopts it, and its backfill replaces the old mirror under the same name |
+| New table | logged as `unmanaged` once published; the "Enable" action, then its backfill |

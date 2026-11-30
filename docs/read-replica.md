@@ -155,12 +155,12 @@ primary**: an open transaction keeps the wait going until it ends.
   backfill finishes at the first change-log unit past the highest one. A chunk cancelled by a
   recovery conflict is retried up to 3 times in a run, with half the rows each time.
 - An append table's snapshot is copied in one exported snapshot. A recovery conflict during the
-  copy fails the backfill (the snapshot can't be resumed): resync it.
+  copy fails the backfill (the snapshot can't be resumed): use the "Resync" action.
 - Recovery conflicts come from the primary's activity: locks (DDL, `VACUUM` truncation) and, with
   `hot_standby_feedback` off, vacuumed rows. Raise `max_standby_streaming_delay` on the read
   replica if long backfills are cancelled often.
 - A backfill **fails** (it doesn't wait) if the read replica's replay position goes backwards or
-  its identity or timeline changes: another or a rewound instance. Resync it.
+  its identity or timeline changes: another or a rewound instance. Use the "Resync" action.
 
 ## Diagnostics
 
@@ -197,16 +197,16 @@ clock and the observation time from the read replica's, so clock skew shows up a
 
 - **`waiting_for_primary`** (preflight, an append snapshot, epoch): see above.
 - **The slot was invalidated by a recovery conflict** (`invalidated_by_conflict` in the slot
-  detail; `wal_status` `lost`): turn `hot_standby_feedback` back on if it was off, then run the
-  epoch Flight's **Recover slot**. It recreates the slot on the read replica (under the same
-  bounded wait) and starts a new epoch; tables then resync.
+  detail; `wal_status` `lost`): turn `hot_standby_feedback` back on if it was off, then use the
+  **"Recover slot" action** (the epoch Flight). It recreates the slot on the read replica (under the
+  same bounded wait) and starts a new epoch; tables then need a resync ([runbooks.md](runbooks.md) R1).
 - **Promotion, failover, a timeline change or another instance:** not supported. Ingest refuses
   (the source's recorded timeline no longer matches) and backfills fail. Recreate the source
   against the new read replica and backfill it.
 - **The heartbeat job stopped:** a busy source keeps working. A quiet one ends each ingest run at
   its runtime cap (`capped`) and backfills wait (`waiting_past_replay`) until a commit arrives.
   Restart the job.
-- **delete-source:** drops the slot on the read replica and prints the cleanup to run on the
+- **The "Delete source" action:** drops the slot on the read replica and prints the cleanup to run on the
   primary: `SELECT cron.unschedule('md_cdc_heartbeat_<source>');`, then the publication and the
   heartbeat table (only if nothing else uses them).
 

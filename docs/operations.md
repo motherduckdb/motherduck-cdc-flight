@@ -87,14 +87,14 @@ time). Heartbeat commits count, so an idle source still advances every ingest ru
   - a leaf detached and re-attached between runs;
   - an append table's new-column fill.
 
-  After such DDL, resync the table; see the DDL matrix in
+  After such DDL, use the "Resync" action on the table; see the DDL matrix in
   [tables.md](tables.md#source-ddl).
 - **Before deploying the release with source-type checks,** run `cdc-flight-tables types`
-  (read-only). For each table it lists as `holds`, either resync it or, when its retype
+  (read-only). For each table it lists as `holds`, either use the "Resync" action or, when its retype
   changed no value, run `cdc-flight-tables accept-types --table T --dry-run`, then the same
   with `--confirm` set to the text the dry run printed.
 - **A `catalog check` warning** in an ingest run's log means a table's file was rewritten
-  (VACUUM FULL, CLUSTER, TRUNCATE or a same-type rewrite). It holds nothing. Resync if
+  (VACUUM FULL, CLUSTER, TRUNCATE or a same-type rewrite). It holds nothing. Use the "Resync" action if
   that rewrite changed values (a same-type `USING`).
 - **Each table is caught up on its own.** A source transaction that wrote two tables can
   be visible in one mirror before the other, so a join across two mirror tables may see
@@ -200,27 +200,27 @@ mirror statement set both, so a later state change by an older build never shows
 
 | code | state | meaning; next step |
 |---|---|---|
-| `append_update`, `append_delete` | needs_action | an UPDATE or DELETE on an insert-only table; resync, quarantine its unit, start-from-log, or remove it |
-| `append_keyed_frames` | needs_action | an insert-only table's frames carry a key; remove the table and add it again |
-| `type_changed` | needs_action | a column's PostgreSQL type changed under the same mirror type; the detail names the type before and after, and `apply_status.schema_diff` lists every retyped column (`changed`: column, `old`, `new`, `mirror_type`). If no value changed, confirm the type change (`accept-types`), then retry; if values changed, resync |
-| `schema_changed` | needs_action | a column was renamed or retyped in the mirror, dropped together with another column change (or dropped at all before dropped-column handling is active, below), the replica identity is missing, NOTHING or differs, a reserved prefix, or duplicate names; for a missing column, `map-columns` (`apply_status.schema_diff` lists the missing and added columns) then retry; otherwise repair the mirror and retry, or resync |
+| `append_update`, `append_delete` | needs_action | an UPDATE or DELETE on an insert-only table; the "Resync" action, the "Quarantine" action for its unit, the "Start from log" action, or the "Remove" action |
+| `append_keyed_frames` | needs_action | an insert-only table's frames carry a key; the "Remove" action, then add the table again (ask the agent) |
+| `type_changed` | needs_action | a column's PostgreSQL type changed under the same mirror type; the detail names the type before and after, and `apply_status.schema_diff` lists every retyped column (`changed`: column, `old`, `new`, `mirror_type`). If no value changed, the "Confirm type change" action, then the "Retry" action; if values changed, the "Resync" action |
+| `schema_changed` | needs_action | a column was renamed or retyped in the mirror, dropped together with another column change (or dropped at all before dropped-column handling is active, below), the replica identity is missing, NOTHING or differs, a reserved prefix, or duplicate names; for a missing column, the "Resolve missing columns" action (`apply_status.schema_diff` lists the missing and added columns) then the "Retry" action; otherwise repair the mirror and use the "Retry" action, or the "Resync" action |
 | `source_mismatch` | needs_action | the reader refused the stored binding or protocol |
-| `poison` | needs_action | one unit's data error; quarantine the unit, or repair and retry |
-| `missing_baseline` | needs_action | an update of a row absent from the mirror without a full image; repair and retry, or resync |
+| `poison` | needs_action | one unit's data error; the "Quarantine" action for the unit, or repair and use the "Retry" action |
+| `missing_baseline` | needs_action | an update of a row absent from the mirror without a full image; repair and use the "Retry" action, or the "Resync" action |
 | `incomplete_insert` | needs_action | an insert without a complete new image |
 | `unsupported_change` | needs_action | a change kind apply doesn't support |
 | `key_cell` | needs_action | a replica identity cell isn't a value |
 | `key_change_ambiguous` | needs_action | a key change with unchanged columns and no full old image |
-| `drop_failed` | needs_action | a column dropped at the source can't be removed from the mirror (the table's dropped columns are `remove`, and something depends on the column, such as an index); drop what depends on it, or set the table's dropped columns to `retire` (`set-dropped-columns`), then retry |
-| `pin_invariant` | needs_action | completing the table's retention pin transfer found the registry inconsistent (an InvariantViolation, rolled back): inspect `_cdc.tables` and `retention_pins` for the table, repair, then retry; the other tables keep applying |
-| `key_changed` | needs_resync | the source's replica identity key changed |
-| `epoch_changed` | needs_resync | the source epoch changed |
+| `drop_failed` | needs_action | a column dropped at the source can't be removed from the mirror (the table's dropped columns are `remove`, and something depends on the column, such as an index); drop what depends on it, or change the table's dropped-columns setting to `retire` (ask the agent), then use the "Retry" action |
+| `pin_invariant` | needs_action | completing the table's retention pin transfer found the registry inconsistent (an InvariantViolation, rolled back): inspect `_cdc.tables` and `retention_pins` for the table, repair, then use the "Retry" action; the other tables keep applying |
+| `key_changed` | needs_resync | the source's replica identity key changed; the "Resync" action |
+| `epoch_changed` | needs_resync | the source's position was reset (a new epoch); the "Resync" action |
 | `history_lost` | needs_resync | the retention pin is missing or the history was dropped |
 | `retention_expired` | needs_resync | the table's pin expired (compaction) |
 | `truncate` | needs_resync | a TRUNCATE in the table's history |
-| `pk_replaced`, `partitions_changed`, `column_default_fill`, `column_rewrite` | needs_resync (keyed); `partitions_changed` is needs_action for append | a catalog check ([tables.md](tables.md#source-ddl)); resync, or start-from-log for append |
+| `pk_replaced`, `partitions_changed`, `column_default_fill`, `column_rewrite` | needs_resync (keyed); `partitions_changed` is needs_action for append | a catalog check ([tables.md](tables.md#source-ddl)); the "Resync" action, or the "Start from log" action for append |
 | `paused` | paused | an operator paused the table |
-| `not_started` | not_started | registered, with no generation and none running (a running one shows in `backfill_status`); start it, or see `backfill_runs` for a refused first backfill |
+| `not_started` | not_started | registered, with no generation and none running (a running one shows in `backfill_status`); the "Start first copy" action, or see `backfill_runs` for a refused first backfill |
 | `dropped`, `renamed`, `replaced`, `unpublished`, `unmanaged`, `removed`, `invalid_kind`, `no_select`, `no_key`, `identity_not_full`, `leaf_invalid`, `publication_filter`, `append_identity`, `append_partitioned` | the registry's | the log's `held_reason`, verbatim (preflight's table checks and membership) |
 
 **Dropped columns.** A column dropped at the source, with nothing else renamed or added between
@@ -245,18 +245,18 @@ older release after a column was retired is safe for retired columns, except tha
 added back at the source then fails the older apply on every run (it adds a column that exists):
 roll forward.
 
-**Renamed columns (`map-columns`).** A column renamed at the source, or dropped together with
-another change, holds the table `schema_changed`. `apply_status.schema_diff` (JSON:
-`schema_version`, `missing` and `added`, each `[name, mirror type, PostgreSQL type]`) shows what changed. The table
-action `map-columns` takes the owner's answer: `CDC_RENAMES=old:new[,...]` for each column that was
+**Renamed columns (the "Resolve missing columns" action).** A column renamed at the source, or
+dropped together with another change, holds the table `schema_changed`. `apply_status.schema_diff` (JSON:
+`schema_version`, `missing` and `added`, each `[name, mirror type, PostgreSQL type]`) shows what changed. The
+"Resolve missing columns" action (the table action `map-columns`) takes the owner's answer: `CDC_RENAMES=old:new[,...]` for each column that was
 renamed, and `CDC_DROPS=name[,...]` for each that was dropped. A drop can name its own mode
 (`CDC_DROPS=a:retire,b:remove`); one that doesn't takes `CDC_DROP_MODE` (`retire` or `remove`), else the
 table's setting. Its dry run checks the answer against the held change exactly as the next
 `retry` applies it, and returns the `MAP COLUMNS <table> <digest>` confirmation; the real run records
-it (`_cdc.column_maps`). Then `retry`. A rename keeps the column's values under the new name: choose
+it (`_cdc.column_maps`). Then use the "Retry" action. A rename keeps the column's values under the new name: choose
 it only for a `RENAME COLUMN`. A column dropped and a new one added is a drop and an add; mapping it as
-a rename would carry the old values into the new column (resync to undo). A key column can't be
-mapped; resync.
+a rename would carry the old values into the new column (the "Resync" action undoes it). A key column
+can't be mapped; use the "Resync" action.
 
 **Stale rows.** `apply_status` is upserted, never deleted. A row whose `as_of` is older than the newest full
 snapshot's `as_of` for the source wasn't rewritten by it, so its table is no longer reported. The newest full
@@ -280,7 +280,7 @@ schema versions in one page.
 `OutOfMemoryException in catch-up (SQL fold) units <start>..<end>`. It is not retried,
 because the same page would fail again: a unit is never split, and the page holds at
 least one whole unit. Next steps, either one:
-- run the backfill (resync) again on a larger MotherDuck instance;
+- use the "Resync" action again on a larger MotherDuck instance;
 - run it when the source's write load is lower, so the catch-up range holds smaller
   units.
 
@@ -329,7 +329,7 @@ flowchart LR
     REG -->|slot invalidated: WAL past max_slot_wal_keep_size,<br/>dropped, or a recovery conflict on a read replica| LOST["Slot lost"]
     LOST -->|Recover slot| REC["Recovering"]
     REG -->|Skip to LSN| REC
-    REC -->|every table rebuilt: Resync all| REG
+    REC -->|every table rebuilt: Resync next queued table| REG
     REG & LOST -->|Delete source| DEL["Deleting"]
     DEL -->|slot, publication and heartbeat dropped| GONE["Deleted"]
 ```
@@ -337,27 +337,28 @@ flowchart LR
 | State | What the Dive shows on the source | What to do |
 | --- | --- | --- |
 | Registered | Healthy, or Warning, Needs action, In progress or Not enabled, from its tables and its sync | Normal operation. |
-| Slot lost | Needs action: "Replication slot invalidated" | Run Recover slot ([The epoch Flight](#the-epoch-flight), [runbooks.md](runbooks.md) R1). |
-| Recovering | Recovering; its tables show Queued, then Rebuilding | Run Resync all, and Resync each insert-only table. Each table's mirror stays queryable at its old data until its rebuild publishes. |
-| Deleting | Needs action: "Source being deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Run Delete source again. It finishes what's left. |
+| Slot lost | Needs action: "Replication slot invalidated" | Use the "Recover slot" action ([The epoch Flight](#the-epoch-flight), [runbooks.md](runbooks.md) R1). |
+| Recovering | Recovering; its tables show Queued, then Rebuilding | Use the "Resync next queued table" action until none remain, and the "Resync" action on each insert-only table. Each table's mirror stays queryable at its old data until its rebuild publishes. |
+| Deleting | Needs action: "Source being deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Use the "Delete source" action again. It finishes what's left. |
 | Deleted | Needs action: "Source deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Nothing. The source id is final: to capture the database again, register it under a new id. The mirrors and the change log are kept. |
 
-**Recover slot** starts a new *epoch*: a new slot (`<slot>_e<n>`), from the source's current
+**The "Recover slot" action** starts a new *epoch*: a new slot (`<slot>_e<n>`), from the source's current
 position. Changes made between the old slot's last confirmed position and the new slot can't be
 read, so every table needs a resync ([Table states](tables.md#table-states)). Its typed
 confirmation is `RECOVER <source> EPOCH <n>`.
 
-**Skip to LSN** moves the slot past a range of WAL that can't be read. It also starts a new epoch.
+**The "Skip to LSN" action** moves the slot past a range of WAL that can't be read. It also starts a
+new epoch.
 
-**Delete source** drops only the objects this system created: the slot, the publication and the
+**The "Delete source" action** drops only the objects this system created: the slot, the publication and the
 heartbeat. Anything the DBA created is printed as DDL for the DBA to run. Its typed confirmation is
 `DELETE <source>`.
 
 ## Action Flights
 
-Action Flights let the Flights' owner operate a source from the Dive: pause, resume or
-retry a table, resync one or all, compact now, add or remove a table, quarantine a
-poison transaction, recover a lost slot or skip to an LSN, and delete a source. **Only
+Action Flights let the Flights' owner operate a source from the Dive: the "Pause", "Resume",
+"Retry", "Resync", "Resync next queued table", "Compact now", "Enable", "Remove", "Quarantine",
+"Recover slot", "Skip to LSN" and "Delete source" actions, and the ones the agent runs. **Only
 the owner may run them:** they have no RUN grants, and the Dive is read-only for every
 other viewer ([dive.md](dive.md#actions)). The guards stop mis-clicks, stale screens and
 wrong targets, not an owner who means the action. The authoritative record is in the database each action
@@ -605,16 +606,16 @@ What an append table does:
   So does a DELETE (`append_delete`), unless the table was added with
   `CDC_IGNORE_DELETES=1`. Then DELETEs are skipped and counted in `cdc_ops.apply_status`
   as `deletes_ignored`, and the mirror means "every row inserted".
-- To clear such a hold, resync it: an exact re-snapshot (below), which holds again if
-  the table keeps changing rows. Or quarantine the unit (a recorded gap until a resync:
-  the unit's inserts go with it), or run `start-from-log` again (a new generation at the
+- To clear such a hold, use the "Resync" action: an exact re-snapshot (below), which holds again if
+  the table keeps changing rows. Or the "Quarantine" action for the unit (a recorded gap until a resync:
+  the unit's inserts go with it), or the "Start from log" action again (a new generation at the
   current position). The old mirror is kept under another name, at most one per table.
 - A TRUNCATE empties the mirror in place, under `ignore_deletes` too. Only the rows
   inserted after it remain. `last_truncate_lsn` shows the last one.
 - ADD COLUMN works, with earlier rows NULL. A drop, rename or type change holds, as for a
   keyed table.
 - A key that appears later changes nothing: the table stays insert-only. To capture it
-  keyed, remove it and add it keyed.
+  keyed, use the "Remove" action, then the "Enable" action.
 - Identity changed away from `FULL` holds the source table (`append_identity`) until it
   is `FULL` again. That clear needs no resync, because every insert carried every column.
 
@@ -654,7 +655,7 @@ by, so its backfill reads **one** PostgreSQL snapshot in **one** run:
   held source table. A catalog change that ingest only detects after the backfill's end
   marker passes it: apply then holds the new mirror at once, and a resync clears it.
 - The add starts the snapshot only when the backfill Flight's release stamp says it can
-  take one; with an older backfill Flight the next step stays `start-from-log`.
+  take one; with an older backfill Flight the next step stays the "Start from log" action.
 
 `CDC_IGNORE_DELETES=1` is only for append mode. Preflight's `no_key` message gives the same
 advice: the unique-index statement first, otherwise the FULL statement.
@@ -751,8 +752,8 @@ flowchart LR
     F & G --> H["Result in the Dive,<br/>audit row in cdc_ops"]
 ```
 
-**Destructive actions need a typed confirmation**, compared exactly: Quarantine, Recover slot, Skip
-to LSN, Delete source, and a forced Remove table.
+**Destructive actions need a typed confirmation**, compared exactly: the "Quarantine", "Recover
+slot", "Skip to LSN" and "Delete source" actions, and a forced "Remove" action.
 
 **A run is refused if anything its preview depended on has changed**: the table's state, its
 generation, the epoch, or the blocked change. Run the dry run again.
