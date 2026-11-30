@@ -21,6 +21,7 @@ import { Drawer } from './src/screens/drawer';
 import { ActionContext, ActionText } from './src/action';
 const SCREENS = { overview: Overview, source: SourcePage, drawer: Drawer };
 export const render = (name) => renderToStaticMarkup(h(SCREENS[name]));
+export const html = render;
 // a text as the owner sees it: every action may be opened
 const owner = { open: () => {}, blocked: () => null, readOnly: null, flights: {}, flightsLoading: false };
 export const renderText = (text, actions) => renderToStaticMarkup(h(ActionContext.Provider, { value: owner }, h(ActionText, { text, actions })));
@@ -30,11 +31,13 @@ const out = esbuild.buildSync({
   bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', logLevel: 'silent',
   alias: { '@motherduck/react-sql-query': resolve(root, 'runtime', 'query-stub.tsx') },
 });
-const mod = { exports: {} as { render: (name: string) => string; renderText: (text: string, actions: Record<string, unknown>) => string } };
+const mod = { exports: {} as { render: (name: string) => string; html: (name: string) => string; renderText: (text: string, actions: Record<string, unknown>) => string } };
 new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
 
-type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'sourceSlots' | 'other';
+type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'sourceSlots' | 'sourcePackages' | 'latestRelease' | 'other';
 const SQL: [string, Name][] = [
+  [Q.sourcePackages(Q.ALL), 'sourcePackages'],
+  [Q.latestRelease(), 'latestRelease'],
   [Q.sourceStatus(Q.ALL), 'sourceStatus'],
   [Q.tableStatus(Q.ALL, new Set()), 'tableStatus'],
   [Q.tableHistory(Q.ALL), 'tableHistory'],
@@ -154,4 +157,37 @@ test('an action chip keeps the word "action" after it; a name the screen can’t
   const text = html.replace(/<[^>]+>/g, '');
   assert.equal(text, 'then use the Retry action; or (2) use the “Resync” action.');
   assert.match(html, /<button[^>]*title="Open the “Retry” action"[^>]*>Retry<\/button> action<\/span>;/);
+});
+
+/** The raw HTML of `screen`, each query answering `answers[name]` (any other: no rows). */
+function html(screen: 'overview' | 'source', answers: Partial<Record<Name, StubAnswer>>): string {
+  const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
+  g.__answer = (sql) => answers[nameOf(sql)] ?? { data: [] };
+  g.__diveState = { view: screen, source: 'shop', table: null };
+  return mod.exports.html(screen);
+}
+
+test('"0.2.0 is available" links to that release on PyPI, in a new tab, beside "How to upgrade"', () => {
+  const answers = {
+    sourceStatus: { data: [SOURCE] },
+    tableStatus: { data: [TABLE] },
+    sourcePackages: { data: [{ source_id: 'shop', package: '0.1.0', package_version: '0.1.0' }] },
+    latestRelease: { data: [{ latest: '0.2.0' }] },
+  } satisfies Partial<Record<Name, StubAnswer>>;
+  const link = '<a href="https://pypi.org/project/motherduck-pg-cdc-flight/0.2.0/" target="_blank" rel="noopener noreferrer"';
+  const page = html('source', answers);
+  assert.match(page, /Package 0\.1\.0/);
+  assert.ok(page.includes(link), page);
+  assert.match(page, />0\.2\.0 is available<\/a>/);
+  assert.match(page, /<a href="https:\/\/github\.com\/motherduckdb\/motherduck-pg-cdc-flight\/blob\/main\/docs\/upgrading\.md" target="_blank" rel="noopener noreferrer"[^>]*>How to upgrade<\/a>/);
+  const overview = html('overview', answers);
+  assert.ok(overview.includes(link), 'the Overview card links the same release');
+  assert.match(overview, />0\.2\.0 is available<\/a>/);
+  // up to date, or PyPI unreadable: no flag and no link on either screen
+  for (const latest of [{ data: [{ latest: '0.1.0' }] }, { error: new Error('no egress') }]) {
+    for (const screen of ['source', 'overview'] as const) {
+      const out = html(screen, { ...answers, latestRelease: latest });
+      assert.ok(!out.includes('pypi.org') && !out.includes('is available'), screen);
+    }
+  }
 });

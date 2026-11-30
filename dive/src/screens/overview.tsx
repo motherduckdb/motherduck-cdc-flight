@@ -1,14 +1,14 @@
 // Overview (the landing screen) and the Sources tab: one card per source, problems first,
 // tables within each source problems first. The Sources tab shows the same cards collapsed.
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useDiveState } from '@motherduck/react-sql-query';
 import { formatInt, formatTs } from '../format';
-import { CopyLink, LAG_NOTE, NameLink, ReadOnlyNotice, SOURCE_CLOCK, SourcePill, StatusPill, TickLegend, Ticks, useReadOnly, useRows, usePackages, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
+import { CopyLink, LAG_NOTE, NameLink, ReadOnlyNotice, SOURCE_CLOCK, SourcePill, StatusPill, TickLegend, Ticks, useReadOnly, useRows, usePackages, useSourceStandby, Available, useTableStatus, useView, waitFor } from '../kit';
 import { byProblem, details, isIssue, lastUpdated, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, ticksOf, usually, visible, wal, type SourceRow, type TableRow } from '../model';
 import * as Q from '../queries';
 import { ActionText } from '../action';
 import { actionsOf } from '../fixes';
-import { availableText, type SourcePackage } from '../release';
+import { type SourcePackage } from '../release';
 import { caps, card, CARD, INK, LABEL, MONO, MUTED, PAGE, RULE, STATUS, toggle, walColor, type Tick } from '../theme';
 
 
@@ -110,7 +110,7 @@ export function WalMeter({ s }: { s: SourceRow }) {
   );
 }
 
-export function LastSync({ s, failed = false, extra = null }: { s: SourceRow; failed?: boolean; extra?: string | null }) {
+export function LastSync({ s, failed = false, extra = null }: { s: SourceRow; failed?: boolean; extra?: ReactNode }) {
   const every = usually(s);
   return (
     <span style={{ fontSize: 13, color: MUTED }}>
@@ -153,7 +153,7 @@ function SourceCard({ s, tables, head, marks, only, readOnly, collapsedOnly = fa
           <span style={{ fontSize: 14, minWidth: 0 }}>{head.headline}</span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 18px', alignItems: 'center' }}>
-          <LastSync s={s} extra={availableText(pkg)} />
+          <LastSync s={s} extra={pkg?.newer ? <>{' · '}<Available newer={pkg.newer} /></> : null} />
           <WalMeter s={s} />
           {head.rank === 0 && readOnly ? <CopyLink select={() => v.go('source', s.source_id)} /> : null}
           {wal(s).lost && !readOnly ? (

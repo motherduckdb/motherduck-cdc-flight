@@ -2,10 +2,10 @@
 // retention, setup check and danger zone (read-only until phase 2 brings the actions).
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
-import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
+import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, Available, OutLink, useTableStatus, useView, waitFor } from '../kit';
 import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow } from '../model';
 import { OWNER } from '../owner';
-import { packageText, UPGRADE_URL, type SourcePackage } from '../release';
+import { packageHead, UPGRADE_URL, type SourcePackage } from '../release';
 import * as Q from '../queries';
 import { caps, card, CARD, INK, MONO, MUTED, PAGE, pill, RULE, SOURCE_STATUS, STATUS, walColor, type SourceStatus } from '../theme';
 import { LastSync, rowActionLabel, StatusAsOf } from './overview';
@@ -466,8 +466,8 @@ function SetupCard({ s }: { s: SourceRow }) {
 function PackageLine({ p }: { p: SourcePackage }) {
   return (
     <span>
-      {packageText(p)}
-      {p.newer ? <>{' · '}<a href={UPGRADE_URL} target="_blank" rel="noopener noreferrer" style={{ color: INK }}>How to upgrade</a></> : null}
+      {packageHead(p)}
+      {p.newer ? <>{' · '}<Available newer={p.newer} />{' · '}<OutLink href={UPGRADE_URL}>How to upgrade</OutLink></> : null}
     </span>
   );
 }

@@ -6,6 +6,10 @@
  * MotherDuck query reads it (queries.ts latestRelease). */
 export const PYPI_JSON = 'https://pypi.org/pypi/motherduck-pg-cdc-flight/json';
 
+/** A release's page on PyPI: "X.Y.Z is available" links here (user, 2026-11-30). */
+export const releaseUrl = (version: string): string =>
+  `https://pypi.org/project/motherduck-pg-cdc-flight/${encodeURIComponent(version)}/`;
+
 /** How to upgrade a source (approved link text: "How to upgrade"). */
 export const UPGRADE_URL = 'https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/main/docs/upgrading.md';
 
@@ -48,16 +52,17 @@ export function sourcePackage(row: PackageRow | undefined, latest: string | null
   };
 }
 
-/** The Source page's text (approved), without the "How to upgrade" link. */
-export function packageText(p: SourcePackage): string {
-  return [`Package ${p.version}`, p.commit ? `commit ${p.commit}` : null, p.newer ? `${p.newer} is available` : null]
-    .filter(Boolean)
-    .join(' · ');
+/** The Source page's text before the flag (approved): "Package 0.1.0 · commit 4d8002f". */
+export function packageHead(p: SourcePackage): string {
+  return [`Package ${p.version}`, p.commit ? `commit ${p.commit}` : null].filter(Boolean).join(' · ');
 }
 
-/** The Overview card's addition (approved): only when a newer release exists. */
-export function availableText(p: SourcePackage | null): string | null {
-  return p?.newer ? ` · ${p.newer} is available` : null;
+/** The flag's text (approved), linked to releaseUrl(newer). */
+export const availableLabel = (newer: string): string => `${newer} is available`;
+
+/** The Source page's whole text (approved), without the links. */
+export function packageText(p: SourcePackage): string {
+  return [packageHead(p), p.newer ? availableLabel(p.newer) : null].filter(Boolean).join(' · ');
 }
 
 /** PyPI's answer (queries.ts latestRelease): its version, or null. */

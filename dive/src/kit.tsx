@@ -7,7 +7,7 @@ import { rowsOf } from './format';
 import { OWNER, readOnlyReason, VIEWER_SQL } from './owner';
 import * as Q from './queries';
 import { standbyRow, type StandbyRow } from './model';
-import { latestOf, sourcePackage, type PackageRow, type SourcePackage } from './release';
+import { availableLabel, latestOf, releaseUrl, sourcePackage, type PackageRow, type SourcePackage } from './release';
 import { card, caps, CARD, INK, MONO, MUTED, pill, RULE, SOURCE_STATUS, STATUS, TICK, type SourceStatus, type Status, type Tick } from './theme';
 
 /** Where the viewer is: kept in the Dive's state, so a copied link reopens the same view. */
@@ -79,6 +79,14 @@ export function useTableStatus(): Answer {
   const t = useRows(Q.tableStatus(Q.ALL, has), { enabled: ready });
   return ready ? t : NOT_YET;
 }
+
+/** A link out of the Dive, in a new tab (the sandbox forwards it as a navigation). */
+export const OutLink = ({ href, children }: { href: string; children: ReactNode }) => (
+  <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: INK }}>{children}</a>
+);
+
+/** "0.2.0 is available", linked to that release's PyPI page (approved text). */
+export const Available = ({ newer }: { newer: string }) => <OutLink href={releaseUrl(newer)}>{availableLabel(newer)}</OutLink>;
 
 /** Each source's deployed package, with PyPI's newer release when there is one
  * (src/release.ts). Never part of a screen's wait or error: without the flights rows a
