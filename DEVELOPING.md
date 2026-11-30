@@ -215,3 +215,10 @@ measured envelope is in [docs/performance.md](docs/performance.md).
 - History stays in git and in PR descriptions, not in tracked docs, and tracked docs never link to
   private notes.
 - `tests/test_docs.py` checks every link and anchor, every doc path cited from code, and the frozen pins.
+- **Naming actions in owner-facing text** (hold details, the Dive, the agent guide, CLI output, `docs/`):
+  - Refer to an action by its exact user-facing label, in double quotes, followed by the word "action",
+    e.g. use the "Resync" action, the "Retry" action, the "Confirm type change" action, the
+    "Resolve missing columns" action. Say where to find it when it isn't obvious (the table's drawer).
+  - Never describe an action in words that could be mistaken for it, and never use an internal or API name
+    (`accept-types`, `map-columns`) as the label. API and CLI names appear only in API/CLI docs and commands.
+  - In the Dive, a quoted action name in a message renders as a clickable action chip that opens that action.
