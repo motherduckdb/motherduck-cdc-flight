@@ -1003,3 +1003,38 @@ def test_set_dropped_columns_refreshes_the_tables_status():
     from cdc_flight.action_flight import REFRESHES
 
     assert "set-dropped-columns" in REFRESHES
+
+
+@pytest.mark.parametrize(
+    "action,baked,expected",
+    [
+        ("set-dropped-columns", "remove", "remove"),
+        ("pause", None, "retire"),
+        ("quarantine", "remove", None),
+    ],
+)
+def test_an_actions_refresh_reports_the_stubs_dropped_columns_default(
+    monkeypatch, action, baked, expected
+):
+    """finish's refresh passes the table-action stub's baked default to report_table (so
+    the Dive shows a just-set setting and its source); quarantine's stub has none."""
+    from types import SimpleNamespace
+
+    from cdc_flight import action_flight as af
+    from cdc_flight import drop_mode
+
+    calls = []
+    monkeypatch.setattr(af.ops_apply, "report_table", lambda *a, **kw: calls.append(kw))
+    monkeypatch.setattr(drop_mode, "_baked", None)
+    if baked:
+        drop_mode.bake(baked)
+    owner = SimpleNamespace(database="cdc_internal", source_id="shop", ops_database="cdc_ops")
+    inputs = SimpleNamespace(
+        action=action, table="public.t", dry_run=False, request_id=None, shown=lambda: {}
+    )
+    out = {"status": "done", "run_id": "r1"}
+    from cdc_flight.flightlog import Run
+
+    af.finish(None, owner, inputs, out, Run(), audit=lambda *a, **kw: False)
+    ((kw,),) = [calls]
+    assert kw["drop_default"] == expected
