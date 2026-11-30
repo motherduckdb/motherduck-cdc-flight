@@ -622,7 +622,9 @@ uv run python scripts/build_flight.py delete-source out/delete_source.py --packa
   stays in the audit. The deletion's own run writes no log lines (the tombstone is in by
   then): its audit row has the result.
 - **The secret:** a role with `REPLICATION` that owns the publication and the heartbeat. Use
-  `max_runtime_sec` 600. Afterwards, remove the source from your deploy files and remove its
+  `max_runtime_sec` 600 (the deploy's default). `deploy_flights.py` refuses less than 300: the
+  run waits up to 120 s for the ingest lease, then removes the `cdc_ops` rows (up to 60 s for
+  the run logs) before its audit row is written. Afterwards, remove the source from your deploy files and remove its
   Flights' crons and grants.
 - **Reusing the id** (not recommended: a deleted source id is final): `deploy_flights.py`
   refuses a deleted source. Drop the source's store schema and recreate it (preflight

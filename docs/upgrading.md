@@ -27,6 +27,12 @@ tables and columns, so earlier code keeps working except where a section says ot
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to the delete-source cleanup version
+
+`deploy_flights.py` now refuses `[flights.delete-source] max_runtime_sec` below 300, the room
+the Flight needs for its lease wait and the `cdc_ops` cleanup before its audit row. A deploy
+file that sets less fails its next plan: raise it (or remove it for the default, 600).
+
 ### Upgrading to the run logs version
 
 The deploy file's `[logs]` ([operations.md](operations.md#run-logs)) is on by default, and it
