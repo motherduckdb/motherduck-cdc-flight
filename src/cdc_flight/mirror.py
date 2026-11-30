@@ -265,6 +265,7 @@ def reconcile(
     mapping=None,
     append=False,
     retire_ts=None,
+    closed=False,
 ):
     """Return the mirror columns after accepting descriptor, or raise Blocked.
 
@@ -284,7 +285,9 @@ def reconcile(
     owner's answer for this step when it loses a column: a rename keeps the column's
     place and values under the new name, a drop is retired or removed (its mode, else the
     table's); new names that aren't rename targets are additions. `append`: an insert-only
-    table (the type hold's text names its other way out).
+    table (the type hold's text names its other way out). `closed`: dropped-column
+    handling exists but isn't active yet (the release level), so a lost column's hold
+    says how to get it handled.
     """
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
     incoming = descriptor_columns(value)
@@ -340,9 +343,18 @@ def reconcile(
         or any(column.name not in known for column in incoming)  # maybe a rename
         or not _lost_check(columns, known - {c.name for c in lost}, incoming)
     ):
-        blocked = Blocked(
-            "needs_action", f"column {lost[0].name!r} dropped or renamed", code=SCHEMA_CHANGED
-        )
+        if closed:
+            blocked = Blocked(
+                "needs_action",
+                f"column {lost[0].name!r} dropped or renamed; it can't be handled automatically "
+                "until this source's Flights are redeployed. To fix it, either: (1) redeploy, "
+                'then use the "Retry" action; or (2) use the "Resync" action.',
+                code=SCHEMA_CHANGED,
+            )
+        else:
+            blocked = Blocked(
+                "needs_action", f"column {lost[0].name!r} dropped or renamed", code=SCHEMA_CHANGED
+            )
         # What the hold shows, and what map-columns answers (apply_status.schema_diff).
         blocked.diff = dict(
             # [name, mirror type, PostgreSQL type]: a rename keeps the mirror type and a

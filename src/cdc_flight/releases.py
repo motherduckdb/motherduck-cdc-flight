@@ -50,6 +50,23 @@ def declare_not_deployed(execute, command, actor):
     )
 
 
+def record_deployed(execute, command, flight_id):
+    """The deploy's record (scripts/deploy_flights.py, after a clean read-back): the
+    command's Flight now runs this release, so its level is this code's STAMP, exactly
+    as that Flight's first run would record it. A gated feature then activates on the
+    deploy instead of waiting for every on-demand Flight to run. An older build's own run
+    still records its lower level (a rollback deploy records the lower level too)."""
+    if command not in RELEASE_STAMPED:
+        return
+    execute(
+        "INSERT INTO {s}releases AS r (command,keyless_guard,flight_id,recorded_at) "
+        "VALUES (?,?,?,current_timestamp) ON CONFLICT (command) DO UPDATE SET "
+        "keyless_guard=excluded.keyless_guard,flight_id=excluded.flight_id,"
+        "recorded_at=excluded.recorded_at,not_deployed_by=NULL,not_deployed_at=NULL",
+        [command, STAMP.get(command, KEYLESS_GUARD), flight_id],
+    )
+
+
 def release_status(execute):
     """{command: "stamped" | "not deployed" | "missing"} for RELEASE_STAMPED: stamped with
     keyless_guard >= KEYLESS_GUARD, declared not deployed, or neither."""

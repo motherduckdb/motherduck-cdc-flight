@@ -862,6 +862,7 @@ class Apply:
             current = self._state_dict(values[:14])
             current["detail"], held = values[14], values[15]
             current["retire"] = retire_active(releases)
+            current["gate_closed"] = not current["retire"]  # only apply's own head says so
             current["maps"] = column_maps(maps)
         return dict(
             relation_id=relation_id,
@@ -1192,6 +1193,7 @@ class Apply:
                             step=len(seen) - 1,
                             remove=current.get("drop_mode") == "remove",
                             retire_ts=event.get("commit_ts_us"),
+                            closed=current.get("gate_closed", False),
                             mapping=current.get("maps", {}).get((version, event["commit_lsn"]))
                             if retire
                             else None,

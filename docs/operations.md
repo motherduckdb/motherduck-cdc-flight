@@ -231,10 +231,14 @@ in ISO UTC when known; NULL when none). `apply_status.dropped_columns` is the ta
 `remove`), `dropped_columns_source` says whether it's the table's own (`table`) or the source's default
 (`source`), and `dropped_columns_active` whether dropped-column handling is on for the source. This
 is active only once every stamped Flight (apply, backfill, table-action, table-membership, quarantine)
-runs a release that has it: each records its release on every run (`cdc-flight-tables releases`; a
-command with no Flight is declared with `--not-deployed`). An on-demand Flight records it only when it
-runs, so after the deploy run a dry run of any table action (and of table-membership and quarantine, if
-deployed). Until then a drop holds `schema_changed`. A Flight
+runs a release that has it. `deploy_flights.py --apply` records each deployed Flight's release after
+a clean read-back, and each Flight records its own on every run (`cdc-flight-tables releases` lists
+them; a command with no Flight is declared with `--not-deployed`). So a full deploy activates it at once.
+A run of an older build records its lower release, which turns it off again until that Flight next runs
+the new one. A run already in progress during a deploy finishes on the old code: if it ends after the
+deploy, it can turn handling off again (redeploy, even with nothing changed, to record the levels again),
+and until it ends, the old run and the new release overlap, as during any rollout. Until then a drop holds `schema_changed`, and the hold says to redeploy, then use the "Retry" action, or to use
+the "Resync" action. A Flight
 reads the source's default (retire or remove) from its stub; `cdc-flight apply` run by hand
 retires unless given `--dropped-columns remove`. Rolling back one of those Flights to an
 older release after a column was retired is safe for retired columns, except that a retired column
