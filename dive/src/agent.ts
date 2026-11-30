@@ -46,12 +46,12 @@ export const TYPE_CHANGED_ADVICE = (db: string): string =>
   + 'whether the ALTER used a USING expression, which can rewrite values even when the types are compatible. Ask the '
   + 'owner to confirm the choice before any dry run, then follow the rules above.';
 
-/** Where the deployed package and the latest release are, then what upgrading is (the approved
- * sentence, made conditional: the row shows whatever the release). */
+/** Where the deployed package and the latest release are, then the user's sentence, exactly
+ * (USER-APPROVED 2026-11-30). */
 export const PACKAGE_ADVICE = (db: string): string =>
   `The source's deployed package is package_version (and package, a release or a commit) in ${db}.main.flights; `
   + `the latest release is info.version at ${PYPI_JSON}. `
-  + "When a newer release is available, upgrading is the owner's redeploy (docs/upgrading.md), not a Dive action.";
+  + 'When a newer release is available, see docs/upgrading.md for upgrade instructions';
 
 type SpecAction = { required: string[]; optional: string[]; confirm: string; literal?: string; triggers: string | null };
 

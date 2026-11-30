@@ -396,8 +396,9 @@ queries and their data.
     hold's detail), recommends the "Confirm type change" action, then the "Retry" action, when the
     change can't have changed a value, and the "Resync" action when it can or it can't tell. It says it can't
     see whether the ALTER used a USING expression, and asks the owner to confirm before any dry run.
-  - **A Package version** row says where the deployed package and PyPI's latest release are, and
-    that upgrading is the owner's redeploy ([upgrading.md](upgrading.md)), not a Dive action.
+  - **A Package version** row says where the deployed package and PyPI's latest release are, then
+    "When a newer release is available, see docs/upgrading.md for upgrade instructions"
+    ([upgrading.md](upgrading.md)).
   - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to.
 - **The Help tab shows it** in full for each source with action Flights, and **the Source
   page** as a collapsed **Agent guide** panel, with the same rows, so

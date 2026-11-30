@@ -109,12 +109,12 @@ test('a type change’s cue names no action (approved text)', () => {
   assert.equal(askTypeChange('public.ck_add'), 'You can also ask the agent beside this Dive: “Which fix fits this type change on public.ck_add?”');
 });
 
-test('the package row: where the version and the latest release are, and that upgrading is a redeploy', () => {
+test('the package row: where the version and the latest release are, then the approved sentence', () => {
   const rows = guideRows('shop', {}, 'ops_db');
   const row = rows.find((r) => r.name === 'Package version')!;
   assert.equal(row.kind, 'advice');
   assert.equal(row.value, PACKAGE_ADVICE('ops_db'));
   assert.match(row.value, /ops_db\.main\.flights/);
   assert.match(row.value, /https:\/\/pypi\.org\/pypi\/motherduck-pg-cdc-flight\/json/);
-  assert.match(row.value, /upgrading is the owner's redeploy \(docs\/upgrading\.md\), not a Dive action\.$/);
+  assert.ok(row.value.endsWith('. When a newer release is available, see docs/upgrading.md for upgrade instructions'));
 });
