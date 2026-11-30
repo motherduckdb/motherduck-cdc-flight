@@ -808,8 +808,12 @@ export function ActionText({ text, actions = {} }: { text: string; actions?: Rec
         if (p.kind === 'code') return <code key={i} style={{ fontFamily: MONO, fontSize: '0.92em' }}>{p.text}</code>;
         const spec = actions[p.text];
         const why = spec ? blocked(spec) : 'no such action here';
+        // the chip stands for the label; the word "action" stays after it (user, 2026-11-30)
         return spec && why === null ? (
-          <button key={i} type="button" onClick={() => open(spec)} title={`Open the “${p.text}” action`} style={{ ...caps(11, 0.08), display: 'inline-flex', alignItems: 'center', padding: '1px 8px', margin: '0 2px', border: `1.5px solid ${INK}`, borderRadius: 999, background: CARD, color: INK, verticalAlign: 'baseline' }}>{p.text}</button>
+          <span key={i}>
+            <button type="button" onClick={() => open(spec)} title={`Open the “${p.text}” action`} style={{ ...caps(11, 0.08), display: 'inline-flex', alignItems: 'center', padding: '1px 8px', margin: '0 2px', border: `1.5px solid ${INK}`, borderRadius: 999, background: CARD, color: INK, verticalAlign: 'baseline' }}>{p.text}</button>
+            {' action'}
+          </span>
         ) : (
           <span key={i}>“{p.text}” action</span>
         );
