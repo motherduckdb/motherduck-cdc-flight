@@ -22,10 +22,11 @@ the authoritative stores.
 | `compaction_status` | compaction | one per source | the last run (status, drops, prunes, kept reason, budget, expiry counts, limits in force), `pins` (JSON: every retention pin's held day, last advance, rule and estimated expiry, and how many runs in a row reported it superseded), `days` (JSON: every retained log day's status, events, bytes and LSN range), `expirations` (JSON: the last 30 days of released pins, with rule, outcome and floor) Also `format_version`, `chunks_pruned`, `units_pruned`; `batches_pruned`/`manifests_pruned` are always NULL (an earlier log format's). |
 | `preflight_status` | preflight | one per source | status, exception type, warnings |
 | `sources` | ingest | one per source | the owner-set `label` and `description` (NULL when unset or withheld), `label_revision`, `label_withheld` (why a set label isn't shown), and `owner_user` (the MotherDuck user of the token ingest ran with: the Flight owner). See [Source label](#source-label) |
-| `flights` | `scripts/deploy_flights.py --apply`, not a Flight | one per source and command | each deployed Flight's `flight_id` and `flight_name`, its `flight_version`, the `package` commit and `package_version`, `written_at` and `written_by`, and its `schedule` (the cron, `none` when unscheduled, such as ingest deployed with `[ingest] enabled = false`; NULL when a deploy before this column wrote the row) with `interval_s` (seconds between runs when they're evenly spaced over a day, else NULL), and `schedule_since` (when the schedule became what it is; a redeploy with the same schedule keeps it). Written only after a clean read-back; a deploy replaces its source's rows, so an opted-out command has none. Find a source's Flights here ([actions-api.md](actions-api.md#finding-a-sources-action-flights)). |
+| `flights` | `scripts/deploy_flights.py --apply`, not a Flight | one per source and command | each deployed Flight's `flight_id` and `flight_name`, its `flight_version`, the `package` commit and `package_version`, `written_at` and `written_by`, and its `schedule` (the cron, `none` when unscheduled, such as ingest deployed with `[ingest] enabled = false`; NULL when a deploy before this column wrote the row) with `interval_s` (seconds between runs when they're evenly spaced over a day, else NULL), and `schedule_since` (when the schedule became what it is; a redeploy with the same schedule keeps it), and the [run logs](#run-logs) setting as deployed: `logs_enabled` and `logs_days` (NULL when a deploy before these columns wrote the row). Written only after a clean read-back; a deploy replaces its source's rows, so an opted-out command has none. Find a source's Flights here ([actions-api.md](actions-api.md#finding-a-sources-action-flights)). |
 | `alert_settings` | `scripts/deploy_flights.py --apply`, not a Flight | one per source and rule | the deploy file's `[alerts]` thresholds, `enabled` and `muted_until` per rule (rule `*`: a source-wide mute; source `*`: every source's default). See [alerting.md](alerting.md). |
 | `alert_observations` | the notifier Flight | one per check per notifier run | what only the notifier can see (a deployed Flight gone or stuck, ingest runs that succeed without reporting, its own failing channels), read by the `alerts` view while fresh. See [alerting.md](alerting.md). |
 | `alert_state`, `alert_outbox`, `notifier_status`, `alerts_heartbeat` | the notifier Flight | per alert episode; per message per channel; one; one | the notifier's state: episodes with their resolution, each message's delivery, the lease and last digest, and when the alerts were last evaluated. See [alerting.md](alerting.md#the-notifier-flight). |
+| `run_logs` | every Flight, when its stub bakes logs on | one per captured log line, `logs_days` days | each run's structured log lines, tagged with the source, command, Flight, run, table, slot, epoch and mirror. See [Run logs](#run-logs). |
 | `audit` | action Flights | one per action | `token_user` (the Flight owner's token), `started_by` (who started the run, when the run could read it), run id, action, inputs, dry run, result, PostgreSQL TLS for the actions that connect to it, and `request_id` (the caller's `CDC_REQUEST_ID`, NULL when not given) |
 
 JSON items carry a format version `v`; keys are only ever added.
@@ -287,6 +288,47 @@ least one whole unit. Next steps, either one:
 - run it when the source's write load is lower, so the catch-up range holds smaller
   units.
 
+## Run logs
+
+Each Flight run can keep its structured log lines in `run_logs`, for the Dive's log view.
+The deploy file's `[logs]` turns this on (the default) or off, and sets how many days
+rows are kept (`days`, 1-30, default 7). The setting is baked into each Flight's stub,
+never a Flight config key, so whoever runs a Flight can't turn logs off or shorten the
+retention. A Flight deployed before this setting, or a command run by hand, writes none.
+
+**What a row holds.** Only structured records, built from their fields, never the text a
+run prints:
+- `event`: an `@flight-run` line (the Explainer's node, status and fields);
+- `timing`: an `@flight-log timing` line (durations and counts);
+- `note`: a fixed `@flight-log` note (`append_durable`, `held`, `resume`);
+- `warning`: a warning or error the code logged: the logger, the level, the message
+  *template* as written in the code, its values only when they are numbers or an
+  exception's type name (any other value is `?`), and the exception's type name;
+- `result`: the run's outcome (status, exception type, failed step, counts; for an action
+  Flight its action, status, table, dry run, exit code and, for a refusal, `refused`);
+- `meta`: how many lines were dropped (over 5,000 in a run) or values redacted.
+
+`fields` is JSON text of the rest. `run_id` is the id the run's other `cdc_ops` rows
+carry (`ingest_runs`, `apply_runs`, `backfill_runs`, `audit`); `flight_run_id` is the
+Flight's own run id, for its full log in MotherDuck.
+
+**What it never holds:** exception messages, tracebacks, printed output (result JSON,
+the TLS line), the stub's install lines, DSNs, passwords, tokens or hosts. Every captured
+string also passes a redaction step: the run's own secret values (its DSN and that DSN's
+passwords, the MotherDuck token, `PGPASSWORD`, any `*_DSN`, `*_TOKEN`, `*_PASSWORD` or
+`*_SECRET` variable), credential patterns (URI user info, `password=`-style keys,
+JWT-shaped tokens) and the DSN's hosts become `[redacted]`. A `meta` row with
+`redacted` above 0 means a code path logged a secret: report it. The full text of a run,
+messages included, stays in the Flight's own run log, unchanged.
+
+**When rows arrive:** in one batch at the end of each run, after its status write, best
+effort (it never changes the run's result). A run that is still going has none yet; a
+run killed before it finishes (its time limit, out of memory) and a run that fails
+before connecting to MotherDuck have none. A source that isn't set up yet writes none.
+
+**Retention:** each Flight deletes its own source's rows older than `logs_days`, on runs
+that start 00:00-01:00 UTC, like `ingest_runs`. A deleted source's last rows stay.
+
 ## Cost
 
 One attach plus one or two statements per run: apply and backfill write 3
@@ -298,6 +340,11 @@ the write 18 ms more. The write is skipped when less than 15 s of
 the run's budget remains, and interrupted after 5 s. A fresh database adds one
 `CREATE TABLE IF NOT EXISTS` statement per table on the first report; these share that
 watchdog rather than receiving extra time.
+
+With [run logs](#run-logs) on, each run adds one INSERT of its lines (one statement, in its
+own five-second watchdog), plus a DELETE on runs in the prune window. A source writes about
+15-25 lines per ingest run and 2 + 4 per table per apply run: about 130k rows over 7 days
+at the `*/3` ingest schedule with 5 tables, about 800k with 50.
 
 ## Deploying
 

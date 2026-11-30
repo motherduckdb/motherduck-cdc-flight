@@ -205,6 +205,9 @@ FLIGHTS = {
     "schedule_since TIMESTAMPTZ,"
     # The Flight's max_runtime_sec, for the notifier's stuck-run check (NULL: unknown).
     "max_runtime_sec INTEGER,"
+    # The run logs (run_logs.py) as deployed: whether the stub bakes them on, and their
+    # retention in days (NULL when off). NULL logs_enabled: unknown (an older deploy).
+    "logs_enabled BOOLEAN,logs_days INTEGER,"
     "PRIMARY KEY(source_id,command)"
 }
 

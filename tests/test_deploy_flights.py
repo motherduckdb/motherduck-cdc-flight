@@ -1151,3 +1151,76 @@ def test_register_keeps_schedule_since_while_the_schedule_is_unchanged(tmp_path)
     assert since() == first  # unchanged: kept
     md.register("shop", [row("*/3 * * * *")], SHA, VERSION, "owner")
     assert since() > first  # none -> cron: now
+
+
+# --- [logs]: the run logs' setting, baked into every stub -----------------------------------
+
+
+def test_logs_are_baked_into_every_stub_and_never_a_config_key(tmp_path):
+    """[logs] (on by default, 7 days) bakes `run_logs.bake(LOGS_DAYS)` into every stub;
+    `enabled = false` leaves every stub as an unbaked one. Never a Flight config key, so no
+    runner can turn logs off or shorten the retention."""
+    on = df.load_source(source_file(tmp_path))
+    assert (on.logs_enabled, on.logs_days, on.baked_logs_days) == (True, 7, 7)
+    absent = df.load_source(
+        source_file(tmp_path, name="absent.toml", **{"[logs]\nenabled = true\ndays = 7": ""})
+    )
+    assert (absent.logs_enabled, absent.logs_days) == (True, 7)  # the default: on, 7 days
+    off = df.load_source(
+        source_file(
+            tmp_path, name="off.toml", **{"[logs]\nenabled = true": "[logs]\nenabled = false"}
+        )
+    )
+    assert off.baked_logs_days is None
+    three = df.load_source(source_file(tmp_path, name="three.toml", **{"days = 7": "days = 3"}))
+    ids = {c: str(uuid.UUID(int=i + 1)) for i, c in enumerate(df.ORDER)}
+    for command in df.ORDER:
+        baked = df.desired(on, command, ids, VERSION)
+        plain = df.desired(off, command, ids, VERSION)
+        assert "LOGS_DAYS = 7\n" in baked.source_code, command
+        assert "LOGS_DAYS = 3\n" in df.desired(three, command, ids, VERSION).source_code
+        assert "LOGS_DAYS" not in plain.source_code and "run_logs" not in plain.source_code
+        assert baked.config == plain.config  # never a Flight config key
+        assert not [k for k in baked.config if "LOGS" in k]
+
+
+@pytest.mark.parametrize("days", ["0", "31", "true", '"7"', "7.0"])
+def test_a_bad_logs_days_is_refused_before_any_network_call(tmp_path, days):
+    path = source_file(tmp_path, **{"days = 7": f"days = {days}"})
+    with pytest.raises(df.SourceError, match="logs.days must be a whole number of days"):
+        df.load_source(path)
+
+
+def test_logs_enabled_must_be_a_bool_and_unknown_keys_are_refused(tmp_path):
+    with pytest.raises(df.SourceError, match="logs.enabled must be true or false"):
+        df.load_source(source_file(tmp_path, **{"enabled = true\ndays": 'enabled = "yes"\ndays'}))
+    with pytest.raises(df.SourceError, match=r"unknown key\(s\) in \[logs\]"):
+        df.load_source(source_file(tmp_path, name="k.toml", **{"days = 7": "days = 7\nlevel = 1"}))
+
+
+def test_register_records_the_logs_setting(tmp_path):
+    """cdc_ops.flights gains logs_enabled and logs_days (an older table is extended), so the
+    Dive tells 'logs off' from 'no lines yet'."""
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
+    con.execute(
+        "CREATE TABLE cdc_ops.flights (source_id VARCHAR,command VARCHAR,flight_id VARCHAR,"
+        "flight_name VARCHAR,flight_version INTEGER,package VARCHAR,package_version VARCHAR,"
+        "written_at TIMESTAMPTZ,written_by VARCHAR,PRIMARY KEY(source_id,command))"
+    )
+    on = df.load_source(source_file(tmp_path))
+    off = df.load_source(
+        source_file(
+            tmp_path, name="off.toml", **{"[logs]\nenabled = true": "[logs]\nenabled = false"}
+        )
+    )
+    base = [dict(command="ingest", id="i", name="n-i", version=1)]
+    md = df.MD(con)
+    assert md.register("shop", df.registry_rows(on, base), SHA, VERSION, "owner") == "written"
+    assert md.register("lake", df.registry_rows(off, base), SHA, VERSION, "owner") == "written"
+    got = con.execute(
+        "SELECT source_id, logs_enabled, logs_days FROM cdc_ops.flights ORDER BY ALL"
+    ).fetchall()
+    assert got == [("lake", False, None), ("shop", True, 7)]

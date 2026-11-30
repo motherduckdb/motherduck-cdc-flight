@@ -40,7 +40,7 @@ other viewer sees it read-only. The Dive never writes: the action Flights do.
   - `audit.token_user` is the Flight owner's MotherDuck user name, an email address, and is
     visible to the whole org.
 
-A fresh `cdc_ops` gets all eleven tables on the first status report (including
+A fresh `cdc_ops` gets every table on the first status report (including
 preflight), so no compaction run is needed before its queries can bind. Reporting
 is best effort; deployment also creates missing tables and columns before its
 precheck. See [operations setup](operations.md#deploying).
