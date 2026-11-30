@@ -27,7 +27,9 @@ experimental release without official support. How to work in the repository is 
   operations Dive reads it ([docs/dive.md](docs/dive.md)). Operator-action Flights are owner-only, with a
   15-minute dry-run preview and typed confirmations: table-action, quarantine, epoch, table-membership and
   delete-source ([docs/operations.md](docs/operations.md)).
-- **Flights**: every Flight is a package stub pinned to a merged commit; `deploy_flights.py` plans and
+- **Releases**: 0.1.0 is on PyPI (`motherduck-pg-cdc-flight`), published from a `v*` tag by trusted
+  publishing ([DEVELOPING.md](DEVELOPING.md#releasing), [CHANGELOG.md](CHANGELOG.md)).
+- **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
 - **PostgreSQL**: 13 to 18 ([docs/limits.md](docs/limits.md)); a read replica (standby) can be the source,
@@ -42,44 +44,42 @@ experimental release without official support. How to work in the repository is 
 
 ## Open work
 
-1. **Package on PyPI.** Flights install the package from this repository's GitHub URL at a pinned commit.
-   Publishing it to PyPI would let them install it from the package index instead.
-2. **Provider qualification**, in this order: Amazon Aurora PostgreSQL, Supabase, Neon, Google Cloud SQL for
+1. **Provider qualification**, in this order: Amazon Aurora PostgreSQL, Supabase, Neon, Google Cloud SQL for
    PostgreSQL, Azure Database for PostgreSQL. Each run checks enabling logical replication and the grants, TLS with
    `verify-full` (only RDS CA bundles ship today; Cloud SQL and Azure likely need another CA option), whether a
    Flight can reach it (IPv4-only egress versus IPv6-only endpoints, private networking), poolers, what failover
    does to the slot, idle suspension (Neon), and a full ingest, backfill, apply and delete-source cycle. Results go
    into the qualification tables in [docs/read-replica.md](docs/read-replica.md) and [docs/limits.md](docs/limits.md).
-3. **CDC logs in MotherDuck.** Optionally write each Flight run's structured log lines to a table in the operations
+2. **CDC logs in MotherDuck.** Optionally write each Flight run's structured log lines to a table in the operations
    database, with a retention period (7 days by default), tagged with the run, the Flight, the source and, where
    they apply, the table, the replication slot, the epoch and the mirror database. The operations Dive gets a log
    view filtered by those tags. Install failures happen before the package runs, so they still show only in the
    Flight's own run log.
-4. **Column exclusion at ingest** (needs a design). Today every published column is captured: PostgreSQL publication
+3. **Column exclusion at ingest** (needs a design). Today every published column is captured: PostgreSQL publication
    column lists are refused (they can't combine with `REPLICA IDENTITY FULL`), and there is no exclusion setting.
    The proposal: a per-table list of columns that ingest drops (or stores hashed or masked) before writing the change
    log, so they never reach MotherDuck storage. PostgreSQL still sends them to the Flight. Key columns can't be
    excluded. It touches the frozen change-log format, so it needs a versioned format change.
-5. **Raising the ingest ceiling.** The TPC-C log analysis is done: format-2 ingest is bound by MotherDuck
+4. **Raising the ingest ceiling.** The TPC-C log analysis is done: format-2 ingest is bound by MotherDuck
    appends (about 1.13 s per ~5.9k-frame batch, about 230 txn/s); a longer schedule, a native decoder and
    splitting slots each buy little or need a large design. Ingest logs per-append timing; the next step
    is deciding, from those logs under load, between configuration levers (DuckDB threads, larger batches, the
    checkpoint threshold) and a separate spool process. Not yet attributed: one ~2 s append COMMIT per batched run; a post-commit
    stall seen with many tables on one page. Sources over 50 tables are unprofiled.
-6. **5,000 tpmC with the package install** is untested and close (about 1.4 s of a 3.2 s margin); the
+5. **5,000 tpmC with the package install** is untested and close (about 1.4 s of a 3.2 s margin); the
    `*/3` ceiling and apply lag are unmeasured. Dependency installs over 10 s happen in about 1 in 55 runs;
    caching or vendoring them is an option, not started.
-7. **Read replica follow-ups.** Ending an ingest run early when the heartbeat job has stopped (needs a design
+6. **Read replica follow-ups.** Ending an ingest run early when the heartbeat job has stopped (needs a design
    round; never when upstream contact is unknown). Failover and promotion are unsupported.
-8. **UPDATE and DELETE on keyless tables** (needs a design). Append mode captures inserts only: an UPDATE
+7. **UPDATE and DELETE on keyless tables** (needs a design). Append mode captures inserts only: an UPDATE
    holds the table, and a DELETE holds it unless `ignore_deletes` is set. Candidates under `REPLICA
    IDENTITY FULL`: a multiset delete/update matching one row equal to the old image, or recording each
    change as history. It changes append apply, not the frozen protocol files.
-9. **Dropped and renamed columns, follow-up.** Done: an unambiguous drop is retired or removed without a
+8. **Dropped and renamed columns, follow-up.** Done: an unambiguous drop is retired or removed without a
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
    Next: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
    would also catch a same-name drop and re-add.
-10. **Deferred:** the notifier, and the operator drill (the destructive Flights get dry runs only until
+9. **Deferred:** the notifier, and the operator drill (the destructive Flights get dry runs only until
    then). Not planned: a separate source/mirror verifier.
 10. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
    mapping a registration conflict before lease acquisition to busy (today it fails loudly and can be
