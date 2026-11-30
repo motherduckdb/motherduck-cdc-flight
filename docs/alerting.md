@@ -1,7 +1,8 @@
 # Alerting
 
-> Being built for 0.2.0. This page grows with it. Today it covers the `alerts` view and
-> the per-source settings. The notifier Flight comes next.
+> Being built for 0.2.0. This page grows with it. Today it covers the `alerts` view, the
+> per-source settings and the notifier Flight's behavior; deploying the notifier and the
+> immediate kicks from the other Flights come next.
 
 Alerting is two parts:
 - **An `alerts` view in `cdc_ops`:** one row per active alert, with its severity, source,
@@ -136,3 +137,72 @@ Alerting reads only what `cdc_ops` already records ([operations.md](operations.m
 - **The hold-code map** (`alert_rules.HOLD_NEXT`): each hold code's next step. It names
   actions by their Dive label (the "Resync" action). Tests hold it equal to
   `hold_codes.HOLD_CODES` and to the Dive's own maps.
+
+## The notifier Flight
+
+One notifier per `cdc_ops` (it covers every source) reads the `alerts` view and sends:
+- each new alert once, to every channel routed for its severity;
+- an escalation once (`mirror_behind` turning into `mirror_behind_page`, say);
+- each resolve once, after the alert has been absent from 2 evaluations at least 4 minutes
+  apart (so a flapping condition doesn't send resolve and open pairs);
+- a daily digest at a set hour (UTC): the `digest` alerts, plus how many alerts opened and
+  resolved in the last 24 h. `digest` alerts aren't sent one by one.
+
+A rule disabled or muted while its alert is active closes it without a resolve. An alert
+that reopens more than 3 times in an hour is marked flapping: its notify messages are held
+until it has been quiet for an hour, but a page is sent every time, marked "(flapping)".
+
+### Channels and settings
+
+Routes and options are the Flight's config; the channels' keys are in one Flights secret
+(`cdc_alerts` by default, set with `CDC_ALERT_SECRET`). Only names are listed here.
+
+| Config | Meaning |
+|---|---|
+| `CDC_ALERT_ROUTES` | `channel:severities;…`, for example `slack:page,notify,digest;pagerduty:page`. Channels: `slack`, `webhook`, `pagerduty`, `email` |
+| `CDC_ALERT_DIVE_URL` | the operations Dive's link, added to every message |
+| `CDC_ALERT_DIGEST_HOUR_UTC` | the digest's hour, 0–23 (default 8) |
+| `CDC_ALERT_MESSAGE_DETAIL` | `names` (default) or `ids`: `ids` sends only source ids and rule names, no labels, table names or texts |
+| `CDC_ALERT_EMAIL_TO`, `CDC_ALERT_EMAIL_FROM`, `CDC_ALERT_SMTP_HOST`, `CDC_ALERT_SMTP_PORT` | email over SMTP (port 587 with STARTTLS by default; 465 for implicit TLS). Port 25 is blocked from Flights |
+| `CDC_OPS_DATABASE` | the status database (default `cdc_ops`) |
+
+| Secret key | Used for |
+|---|---|
+| `SLACK_WEBHOOK_URL` | Slack (an incoming webhook) |
+| `WEBHOOK_URL`, `WEBHOOK_SIGNING_KEY` | the webhook: JSON with `event`, `alert_key`, `episode`, `rule`, `severity`, `source_id`, `table`, `message`, `action`, `since`, `value`, `threshold`, `run_id`, `dive_url`; signed in `X-CDC-Signature: sha256=<HMAC-SHA256 of the body>` when a key is set. `alert_key` plus `episode` identifies a message for deduplication. An email provider's HTTPS API can be fed from here |
+| `PAGERDUTY_ROUTING_KEY` | PagerDuty Events v2: trigger and resolve with `dedup_key` = alert key and episode |
+| `SMTP_USER`, `SMTP_PASSWORD` | email |
+| `HEARTBEAT_URL` | an external dead-man's switch, fetched (GET) at the end of every run |
+
+**What leaves MotherDuck:** with `names`, messages carry source labels and table names to
+Slack, PagerDuty, your webhook or your email provider. Use `ids` to keep them inside.
+
+### Delivery
+
+- Each message is a row in `cdc_ops.main.alert_outbox`, one per channel. A failed send
+  retries with backoff (5, 10, 20 … minutes, at most hourly) and is marked `undelivered`
+  after 24 h. A failing channel never holds up another.
+- Delivery is at least once: a crash between a send and its record can send a message
+  twice. The webhook and PagerDuty deduplicate on `alert_key` plus `episode`; Slack and email
+  can't.
+- A channel whose last 3 attempts failed, or with an undelivered message, raises
+  `notifier_failing`, sent on the channels that still work and shown in the view.
+
+### When the notifier itself stops
+
+- **Its own state** is in `cdc_ops`: `alert_state` (one row per alert episode),
+  `alert_outbox`, `notifier_status` (the lease, the last run, the last digest) and
+  `alerts_heartbeat` (when the alerts were last evaluated).
+- **One run at a time:** a run that finds another running records that it was started and
+  exits; the running one evaluates once more before it finishes.
+- **It installs no package of this project:** the Flight is one self-contained file
+  (`scripts/build_notifier.py`). Its only dependency is a pinned `duckdb`, from PyPI on each
+  run. **So a PyPI outage stops the notifier too,** along with the other Flights.
+- **If MotherDuck's Flight scheduler is down,** every Flight stops, the notifier included,
+  and nothing inside MotherDuck can say so.
+- **Cover both with an external check.** Set `HEARTBEAT_URL` to a dead-man's switch that
+  alerts when the pings stop for over 15 minutes; it needs no MotherDuck credentials. Or point
+  a monitoring tool at `SELECT now() - evaluated_at FROM cdc_ops.main.alerts_heartbeat` and
+  alert over 15 minutes. Recommended for anyone who needs alerts through a PyPI or MotherDuck
+  outage.
+
