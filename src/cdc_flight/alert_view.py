@@ -79,6 +79,7 @@ WITH rules(rule, severity, rank, default_threshold) AS (VALUES
     SELECT source_id FROM ingest_status UNION SELECT source_id FROM apply_status
     UNION SELECT source_id FROM flights WHERE source_id <> '*'
     UNION SELECT source_id FROM compaction_status
+    UNION SELECT '*'  -- the notifier's own alerts (notifier_failing) belong to no source
 ), cfg AS (
     SELECT s.source_id, r.rule, r.severity, r.rank,
            coalesce(o.threshold, d.threshold, nullif(r.default_threshold, -1)) AS threshold,

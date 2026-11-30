@@ -523,3 +523,10 @@ def test_install_never_downgrades(tmp_path):
     con.execute("COMMENT ON VIEW cdc_ops.main.alerts IS NULL")
     assert alert_view.install(con, "cdc_ops") == "replaced"  # an unversioned view is older
     assert con.execute("SELECT current_database()").fetchone()[0] == "memory"
+
+
+def test_the_notifiers_own_alert_has_no_source(db):
+    db.add("alert_observations", alert_key="notifier_failing|*|slack", rule="notifier_failing", source_id="*",
+           message="The notifier can't deliver to slack", observed_at=ago(minutes=1))  # fmt: skip
+    a = db.one("notifier_failing")
+    assert (a["source_id"], a["source_label"], a["severity"]) == ("*", "*", "notify")
