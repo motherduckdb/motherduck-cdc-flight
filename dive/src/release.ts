@@ -65,6 +65,25 @@ export function packageText(p: SourcePackage): string {
   return [packageHead(p), p.newer ? availableLabel(p.newer) : null].filter(Boolean).join(' · ');
 }
 
+/** How long a screen waits for PyPI's answer before it gives up (user, 2026-11-30): no flag
+ * after that. Browser side only: the Duckling's request is left to DuckDB's own timeout, and
+ * no session setting is touched (http_timeout can't be scoped to one query). */
+export const PYPI_GIVE_UP_MS = 5000;
+
+/** What a screen shows of PyPI's answer: waiting, the answer (a release or null), or given up.
+ * The first of answer and give-up wins and sticks, so a late answer never turns the flag on
+ * mid-page. */
+export type PypiLatch = { state: 'waiting' } | { state: 'answered'; latest: string | null } | { state: 'gave_up' };
+export type PypiEvent = { kind: 'answer'; latest: string | null } | { kind: 'give_up' };
+
+export function pypiStep(l: PypiLatch, e: PypiEvent): PypiLatch {
+  if (l.state !== 'waiting') return l;
+  return e.kind === 'answer' ? { state: 'answered', latest: e.latest } : { state: 'gave_up' };
+}
+
+/** The release the flag compares against: only an answer that came in time. */
+export const latchedLatest = (l: PypiLatch): string | null => (l.state === 'answered' ? l.latest : null);
+
 /** PyPI's answer (queries.ts latestRelease): its version, or null. */
 export function latestOf(rows: { latest?: unknown }[]): string | null {
   const v = String(rows[0]?.latest ?? '').trim();
