@@ -149,8 +149,9 @@ One notifier per `cdc_ops` (it covers every source) reads the `alerts` view and 
   resolved in the last 24 h. `digest` alerts aren't sent one by one.
 
 A rule disabled or muted while its alert is active closes it without a resolve. An alert
-that reopens more than 3 times in an hour is marked flapping: its notify messages are held
-until it has been quiet for an hour, but a page is sent every time, marked "(flapping)".
+that reopens more than 3 times in an hour is marked flapping: its notify messages are held,
+and one that then stays open for an hour is sent once (with its resolve later); a page is
+sent every time, marked "(flapping)". No resolve is sent for an alert whose open wasn't.
 
 ### Channels and settings
 
@@ -162,7 +163,7 @@ Routes and options are the Flight's config; the channels' keys are in one Flight
 | `CDC_ALERT_ROUTES` | `channel:severities;…`, for example `slack:page,notify,digest;pagerduty:page`. Channels: `slack`, `webhook`, `pagerduty`, `email` |
 | `CDC_ALERT_DIVE_URL` | the operations Dive's link, added to every message |
 | `CDC_ALERT_DIGEST_HOUR_UTC` | the digest's hour, 0–23 (default 8) |
-| `CDC_ALERT_MESSAGE_DETAIL` | `names` (default) or `ids`: `ids` sends only source ids and rule names, no labels, table names or texts |
+| `CDC_ALERT_MESSAGE_DETAIL` | `names` (default) or `ids`: `ids` sends only source ids and rule names, no labels, table names or texts, and a hash in place of the alert key (keys embed table names) |
 | `CDC_ALERT_EMAIL_TO`, `CDC_ALERT_EMAIL_FROM`, `CDC_ALERT_SMTP_HOST`, `CDC_ALERT_SMTP_PORT` | email over SMTP (port 587 with STARTTLS by default; 465 for implicit TLS). Port 25 is blocked from Flights |
 | `CDC_OPS_DATABASE` | the status database (default `cdc_ops`) |
 
@@ -185,8 +186,12 @@ Slack, PagerDuty, your webhook or your email provider. Use `ids` to keep them in
 - Delivery is at least once: a crash between a send and its record can send a message
   twice. The webhook and PagerDuty deduplicate on `alert_key` plus `episode`; Slack and email
   can't.
-- A channel whose last 3 attempts failed, or with an undelivered message, raises
-  `notifier_failing`, sent on the channels that still work and shown in the view.
+- A channel with a message that failed 3 times, or an undelivered one, since its last
+  successful send raises `notifier_failing`, sent on the channels that still work and shown
+  in the view. A successful send clears it.
+- A run killed mid-send leaves the message `sending`; it's due again after its backoff.
+  A run killed while recording an alert records neither the alert nor its messages, so the
+  next run does both.
 
 ### When the notifier itself stops
 

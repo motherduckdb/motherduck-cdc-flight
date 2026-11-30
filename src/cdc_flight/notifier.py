@@ -60,7 +60,9 @@ NOTIFIER_TABLES = {
     "source_id VARCHAR,table_name VARCHAR,message VARCHAR,action VARCHAR,"
     "first_seen_at TIMESTAMPTZ,last_seen_at TIMESTAMPTZ,absent_count INTEGER,"
     "first_absent_at TIMESTAMPTZ,resolved_at TIMESTAMPTZ,resolution VARCHAR,"
-    "flapping BOOLEAN,PRIMARY KEY(alert_key,episode)",
+    # notified: its open message was queued (a flapping notify episode's waits for an hour
+    # of being continuously open); a resolve is sent only for a notified episode.
+    "flapping BOOLEAN,notified BOOLEAN,source_label VARCHAR,PRIMARY KEY(alert_key,episode)",
     # One row per message per channel: what to send, and whether it went.
     "alert_outbox": "id VARCHAR PRIMARY KEY,alert_key VARCHAR,episode INTEGER,event VARCHAR,"
     "channel VARCHAR,severity VARCHAR,subject VARCHAR,body VARCHAR,payload VARCHAR,"
@@ -183,7 +185,12 @@ def take_lease(con, database, run_id):
     """The single notifier row's lease, as apply.take_lease does it: a conditional UPDATE
     in a transaction; zero rows, or a transaction conflict, is busy."""
     t = f"{quote(database)}.main.notifier_status"
-    con.execute(f"INSERT INTO {t} (id) SELECT 'notifier' WHERE NOT EXISTS (SELECT 1 FROM {t})")
+    try:
+        con.execute(f"INSERT INTO {t} (id) SELECT 'notifier' WHERE NOT EXISTS (SELECT 1 FROM {t})")
+    except Exception as exc:
+        if conflict(exc):
+            raise Busy() from None
+        raise
     try:
         con.execute("BEGIN TRANSACTION")
         n = con.execute(
@@ -202,9 +209,14 @@ def take_lease(con, database, run_id):
             con.execute("ROLLBACK")
         except Exception:
             pass
-        if "conflict" in str(exc).lower() or type(exc).__name__ == "TransactionException":
+        if conflict(exc):
             raise Busy() from None
         raise
+
+
+def conflict(exc):
+    """A MotherDuck/DuckDB write-write conflict between concurrent transactions."""
+    return type(exc).__name__ == "TransactionException" or "conflict" in str(exc).lower()
 
 
 def record_kick(con, database):
@@ -238,6 +250,9 @@ def observe(con, database, lister):
             "WHERE source_id <> '*'"
         ).fetchall()
         existing = lister.flight_ids()
+        if deployed and not existing:
+            # an empty listing while Flights are deployed is a listing failure, not N gone
+            raise RuntimeError("empty Flight listing")
         for source, command, fid, name, max_runtime in deployed:
             if fid not in existing:
                 rows.append(dict(
@@ -300,22 +315,27 @@ def stuck_grace_min(con, database, source):
 
 
 def failing_channels(con, database):
-    """{channel: why} for a channel whose last CHANNEL_FAILING_RUNS attempts all failed, or
-    with an undelivered message."""
-    out = {}
-    for channel, statuses, errors in con.execute(
-        f"SELECT channel, list(status ORDER BY coalesce(sent_at, next_attempt_at, created_at) DESC), "
-        f"list(last_error ORDER BY coalesce(sent_at, next_attempt_at, created_at) DESC) "
-        f"FROM {quote(database)}.main.alert_outbox WHERE attempts > 0 GROUP BY channel"
-    ).fetchall():
-        recent = statuses[:CHANNEL_FAILING_RUNS]
-        if "undelivered" in statuses:
-            out[channel] = "a message is undelivered after 24 h"
-        elif len(recent) == CHANNEL_FAILING_RUNS and all(
-            s in ("retry", "undelivered") for s in recent
-        ):
-            out[channel] = f"the last {CHANNEL_FAILING_RUNS} attempts failed ({errors[0]})"
-    return out
+    """{channel: why} for a channel with a message failed CHANNEL_FAILING_RUNS times or
+    undelivered, since the channel's last successful send (a channel that works again
+    clears it)."""
+    t = f"{quote(database)}.main.alert_outbox"
+    return {
+        channel: (
+            "a message is undelivered after 24 h"
+            if undelivered
+            else f"a message failed {CHANNEL_FAILING_RUNS} times ({error})"
+        )
+        for channel, undelivered, error in con.execute(
+            f"""SELECT channel, bool_or(status = 'undelivered'), arg_max(last_error, attempts)
+                FROM {t} o
+                WHERE ((status IN ('retry', 'sending') AND attempts >= {CHANNEL_FAILING_RUNS})
+                       OR status = 'undelivered')
+                  AND created_at > coalesce((SELECT max(s.sent_at) FROM {t} s
+                                             WHERE s.channel = o.channel AND s.status = 'sent'),
+                                            '-infinity'::TIMESTAMPTZ)
+                GROUP BY channel"""
+        ).fetchall()
+    }
 
 
 class MotherDuckFlights:
@@ -325,10 +345,16 @@ class MotherDuckFlights:
         self.con = con
         self._runs = {}
 
+    LIMIT = 1000
+
     def flight_ids(self):
-        return {r[0] for r in self.con.execute(
-            "SELECT flight_id::VARCHAR FROM MD_LIST_FLIGHTS(\"LIMIT\" := 1000, \"OFFSET\" := 0, owner_only := true)"
+        ids = {r[0] for r in self.con.execute(
+            "SELECT flight_id::VARCHAR FROM MD_LIST_FLIGHTS(\"LIMIT\" := ?, \"OFFSET\" := 0, owner_only := true)",
+            [self.LIMIT],
         ).fetchall()}  # fmt: skip
+        if len(ids) >= self.LIMIT:  # one page can't prove a Flight is gone
+            raise RuntimeError("too many Flights to list in one page")
+        return ids
 
     def runs(self, flight_id):
         if flight_id not in self._runs:
@@ -361,11 +387,13 @@ def read_alerts(con, database):
 def open_episodes(con, database):
     cur = con.execute(
         "SELECT alert_key, episode, rule, severity, source_id, table_name, message, action, "
-        "epoch(first_seen_at), absent_count, epoch(first_absent_at), flapping "
+        "epoch(first_seen_at), absent_count, epoch(first_absent_at), flapping, "
+        "coalesce(notified, true), source_label "
         f"FROM {quote(database)}.main.alert_state WHERE resolved_at IS NULL"
     )
     names = ["alert_key", "episode", "rule", "severity", "source_id", "table_name", "message",
-             "action", "first_seen_s", "absent_count", "first_absent_s", "flapping"]  # fmt: skip
+             "action", "first_seen_s", "absent_count", "first_absent_s", "flapping", "notified",
+             "source_label"]  # fmt: skip
     return {r[0]: dict(zip(names, r)) for r in cur.fetchall()}
 
 
@@ -383,9 +411,30 @@ def muted(con, database, source, rule):
     return bool(row and row[0])
 
 
+class atomic:
+    """One transaction: a key's state change and its outbox rows commit together, so a run
+    killed in between leaves neither (the next run redoes both)."""
+
+    def __init__(self, con):
+        self.con = con
+
+    def __enter__(self):
+        self.con.execute("BEGIN TRANSACTION")
+
+    def __exit__(self, kind, exc, tb):
+        if kind is None:
+            self.con.execute("COMMIT")
+        else:
+            try:
+                self.con.execute("ROLLBACK")
+            except Exception:
+                pass
+        return False
+
+
 def evaluate(con, settings, now_s=None):
-    """Diff the view against the open episodes; write state and queue outbox messages.
-    Returns counts."""
+    """Diff the view against the open episodes; write state and queue outbox messages, one
+    transaction per key. Returns (read_at, counts)."""
     db = settings.database
     q = quote(db)
     read_at, alerts = read_alerts(con, db)
@@ -398,67 +447,15 @@ def evaluate(con, settings, now_s=None):
     counts = dict(opened=0, escalated=0, resolved=0, closed=0)
     for key, a in alerts.items():
         e = episodes.get(key)
-        if e is None:
-            episode = 1 + (con.execute(f"SELECT coalesce(max(episode), 0) FROM {q}.main.alert_state WHERE alert_key = ?", [key]).fetchone()[0])  # fmt: skip
-            reopens = con.execute(
-                f"SELECT count(*) FROM {q}.main.alert_state WHERE alert_key = ? AND first_seen_at > to_timestamp(?)",
-                [key, now_s - FLAP_WINDOW_S],
-            ).fetchone()[0]
-            flapping = reopens >= FLAP_REOPENS
-            con.execute(
-                f"INSERT INTO {q}.main.alert_state (alert_key, episode, rule, severity, source_id, table_name, "
-                "message, action, first_seen_at, last_seen_at, absent_count, flapping) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, to_timestamp(?), to_timestamp(?), 0, ?)",
-                [key, episode, a["rule"], a["severity"], a["source_id"], a["table_name"], a["message"],
-                 a["action"], now_s, now_s, flapping],
-            )  # fmt: skip
-            counts["opened"] += 1
-            if a["severity"] != alert_rules.DIGEST:
-                was_flapping = reopens == FLAP_REOPENS  # the first flapping episode says so once
-                if not flapping or a["severity"] == alert_rules.PAGE or was_flapping:
-                    queue(con, settings, a, episode, "open", flapping=flapping)
-            continue
-        con.execute(
-            f"UPDATE {q}.main.alert_state SET last_seen_at = to_timestamp(?), absent_count = 0, first_absent_at = NULL, "
-            "message = ?, action = ?, severity = CASE WHEN ? THEN ? ELSE severity END WHERE alert_key = ? AND episode = ?",
-            [now_s, a["message"], a["action"], RANK[a["severity"]] < RANK[e["severity"]], a["severity"], key, e["episode"]],
-        )  # fmt: skip
-        if RANK[a["severity"]] < RANK[e["severity"]]:
-            counts["escalated"] += 1
-            queue(con, settings, a, e["episode"], "escalate", flapping=e["flapping"])
-    for key, e in episodes.items():
-        if key in alerts:
-            continue
-        absent = (e["absent_count"] or 0) + 1
-        first_absent = e["first_absent_s"] if e["first_absent_s"] is not None else now_s
-        if absent >= RESOLVE_ABSENT_RUNS and now_s - first_absent >= RESOLVE_ABSENT_S:
-            quiet = muted(con, db, e["source_id"], e["rule"])
-            con.execute(
-                f"UPDATE {q}.main.alert_state SET resolved_at = to_timestamp(?), resolution = ?, absent_count = ? "
-                "WHERE alert_key = ? AND episode = ?",
-                [now_s, "muted" if quiet else "resolved", absent, key, e["episode"]],
-            )  # fmt: skip
-            if quiet:
-                counts["closed"] += 1
+        with atomic(con):
+            if e is None:
+                _open(con, settings, a, now_s, counts)
             else:
-                counts["resolved"] += 1
-                if e["severity"] != alert_rules.DIGEST and (
-                    not e["flapping"] or e["severity"] == alert_rules.PAGE
-                ):
-                    queue(
-                        con,
-                        settings,
-                        e,
-                        e["episode"],
-                        "resolve",
-                        opened_s=e["first_seen_s"],
-                        now_s=now_s,
-                    )
-        else:
-            con.execute(
-                f"UPDATE {q}.main.alert_state SET absent_count = ?, first_absent_at = to_timestamp(?) WHERE alert_key = ? AND episode = ?",
-                [absent, first_absent, key, e["episode"]],
-            )  # fmt: skip
+                _still_open(con, settings, a, e, now_s, counts)
+    for key, e in episodes.items():
+        if key not in alerts:
+            with atomic(con):
+                _absent(con, settings, e, now_s, counts)
     con.execute(
         f"INSERT OR REPLACE INTO {q}.main.alerts_heartbeat (id, evaluated_at, alerts_version, page, notify, digest) "
         "VALUES ('alerts', to_timestamp(?), ?, ?, ?, ?)",
@@ -469,6 +466,82 @@ def evaluate(con, settings, now_s=None):
     )
     con.execute(f"DELETE FROM {q}.main.alert_outbox WHERE status IN ('sent', 'undelivered', 'skipped') AND created_at < current_timestamp - INTERVAL {STATE_DAYS} DAY")  # fmt: skip
     return read_at, counts
+
+
+def _open(con, settings, a, now_s, counts):
+    q = quote(settings.database)
+    key = a["alert_key"]
+    episode = 1 + con.execute(f"SELECT coalesce(max(episode), 0) FROM {q}.main.alert_state WHERE alert_key = ?", [key]).fetchone()[0]  # fmt: skip
+    # Episodes of this key opened within the window, this one excluded: more than
+    # FLAP_REOPENS of them (this one is the 4th reopening or later) is flapping.
+    reopens = con.execute(
+        f"SELECT count(*) FROM {q}.main.alert_state WHERE alert_key = ? AND first_seen_at > to_timestamp(?)",
+        [key, now_s - FLAP_WINDOW_S],
+    ).fetchone()[0]
+    flapping = reopens >= FLAP_REOPENS
+    sendable = a["severity"] != alert_rules.DIGEST
+    # A page always goes out; a flapping notify says so once (its first flapping episode),
+    # then waits for an hour of being continuously open (_still_open).
+    send = sendable and (
+        not flapping or a["severity"] == alert_rules.PAGE or reopens == FLAP_REOPENS
+    )
+    con.execute(
+        f"INSERT INTO {q}.main.alert_state (alert_key, episode, rule, severity, source_id, table_name, "
+        "message, action, first_seen_at, last_seen_at, absent_count, flapping, notified, source_label) "
+        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, to_timestamp(?), to_timestamp(?), 0, ?, ?, ?)",
+        [key, episode, a["rule"], a["severity"], a["source_id"], a["table_name"], a["message"],
+         a["action"], now_s, now_s, flapping, send, a.get("source_label")],
+    )  # fmt: skip
+    counts["opened"] += 1
+    if send:
+        queue(con, settings, a, episode, "open", flapping=flapping)
+
+
+def _still_open(con, settings, a, e, now_s, counts):
+    q = quote(settings.database)
+    up = RANK[a["severity"]] < RANK[e["severity"]]
+    late = (
+        not e["notified"]
+        and a["severity"] != alert_rules.DIGEST
+        and now_s - e["first_seen_s"] >= FLAP_QUIET_S
+    )
+    con.execute(
+        f"UPDATE {q}.main.alert_state SET last_seen_at = to_timestamp(?), absent_count = 0, first_absent_at = NULL, "
+        "message = ?, action = ?, source_label = ?, severity = CASE WHEN ? THEN ? ELSE severity END, "
+        "notified = notified OR ? WHERE alert_key = ? AND episode = ?",
+        [now_s, a["message"], a["action"], a.get("source_label"), up, a["severity"], up or late,
+         a["alert_key"], e["episode"]],
+    )  # fmt: skip
+    if up and e["notified"]:
+        counts["escalated"] += 1
+        queue(con, settings, a, e["episode"], "escalate", flapping=e["flapping"])
+    elif up or late:
+        # held while flapping, now escalated or open for an hour: its open message, once
+        queue(con, settings, a, e["episode"], "open")
+
+
+def _absent(con, settings, e, now_s, counts):
+    q = quote(settings.database)
+    absent = (e["absent_count"] or 0) + 1
+    first_absent = e["first_absent_s"] if e["first_absent_s"] is not None else now_s
+    if absent < RESOLVE_ABSENT_RUNS or now_s - first_absent < RESOLVE_ABSENT_S:
+        con.execute(
+            f"UPDATE {q}.main.alert_state SET absent_count = ?, first_absent_at = to_timestamp(?) WHERE alert_key = ? AND episode = ?",
+            [absent, first_absent, e["alert_key"], e["episode"]],
+        )  # fmt: skip
+        return
+    quiet = muted(con, settings.database, e["source_id"], e["rule"])
+    con.execute(
+        f"UPDATE {q}.main.alert_state SET resolved_at = to_timestamp(?), resolution = ?, absent_count = ? "
+        "WHERE alert_key = ? AND episode = ?",
+        [now_s, "muted" if quiet else "resolved", absent, e["alert_key"], e["episode"]],
+    )  # fmt: skip
+    if quiet:
+        counts["closed"] += 1
+        return
+    counts["resolved"] += 1
+    if e["notified"]:  # never a resolve for an alert whose open wasn't sent
+        queue(con, settings, e, e["episode"], "resolve", opened_s=e["first_seen_s"], now_s=now_s)
 
 
 # --- messages ------------------------------------------------------------------------------
@@ -523,10 +596,18 @@ def compose(settings, a, event, *, flapping=False, opened_s=None, now_s=None):
     return subject, body
 
 
+def public_key(settings, key):
+    """The alert key as sent: with 'ids' detail a stable hash, since keys embed table names
+    and pin owners (held|src|<table>|..., expiry|src|<owner>)."""
+    if settings.detail == "names":
+        return key
+    return "k-" + hashlib.sha256(key.encode()).hexdigest()[:20]
+
+
 def queue(con, settings, a, episode, event, **kw):
     """One outbox row per channel routed for the alert's severity."""
     subject, body = compose(settings, a, event, **kw)
-    payload = dict(event=event, alert_key=a["alert_key"], episode=episode, rule=a["rule"],
+    payload = dict(event=event, alert_key=public_key(settings, a["alert_key"]), episode=episode, rule=a["rule"],
                    severity=a["severity"], source_id=a["source_id"],
                    table=a.get("table_name") if settings.detail == "names" else None,
                    message=a.get("message") if settings.detail == "names" else None,
@@ -609,9 +690,16 @@ def send_email(settings, subject, body):
         ", ".join(settings.email_to),
     )
     message.set_content(body)
-    with smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=HTTP_TIMEOUT_S) as smtp:
+    context = ssl.create_default_context()
+    if settings.smtp_port == 465:  # implicit TLS
+        connection = smtplib.SMTP_SSL(
+            settings.smtp_host, 465, timeout=HTTP_TIMEOUT_S, context=context
+        )
+    else:
+        connection = smtplib.SMTP(settings.smtp_host, settings.smtp_port, timeout=HTTP_TIMEOUT_S)
+    with connection as smtp:
         if settings.smtp_port != 465:
-            smtp.starttls(context=ssl.create_default_context())
+            smtp.starttls(context=context)
         if settings.secrets["SMTP_USER"]:
             smtp.login(settings.secrets["SMTP_USER"], settings.secrets["SMTP_PASSWORD"])
         smtp.send_message(message)
@@ -670,7 +758,10 @@ def deliver(con, settings, transport, now_s, budget_s=60):
     q = quote(settings.database)
     rows = con.execute(
         f"SELECT id, channel, subject, body, payload, attempts, epoch(created_at) FROM {q}.main.alert_outbox "
-        "WHERE status IN ('pending', 'retry') AND next_attempt_at <= current_timestamp ORDER BY created_at"
+        # 'sending' too: a run killed mid-send left it; the lease means no other run is
+        # sending it now, and its next_attempt_at (set with 'sending') says when it's due
+        "WHERE status IN ('pending', 'retry', 'sending') AND next_attempt_at <= current_timestamp "
+        "ORDER BY created_at"
     ).fetchall()
     sent = failed = 0
     start = time.monotonic()
@@ -681,9 +772,11 @@ def deliver(con, settings, transport, now_s, budget_s=60):
             continue
         if channel in down or time.monotonic() - start > budget_s:
             continue  # this run gave up on the channel; the next run retries
+        backoff = min(RETRY_CAP_S, 300 * 2**attempts)
         con.execute(
-            f"UPDATE {q}.main.alert_outbox SET status = 'sending', attempts = attempts + 1 WHERE id = ?",
-            [oid],
+            f"UPDATE {q}.main.alert_outbox SET status = 'sending', attempts = attempts + 1, "
+            "next_attempt_at = current_timestamp + to_seconds(?) WHERE id = ?",
+            [backoff, oid],
         )
         try:
             transport.send(channel, subject, body, json.loads(payload))
@@ -691,7 +784,6 @@ def deliver(con, settings, transport, now_s, budget_s=60):
             failed += 1
             down.add(channel)
             give_up = now_s - created_s > UNDELIVERED_S
-            backoff = min(RETRY_CAP_S, 300 * 2**attempts)
             con.execute(
                 f"UPDATE {q}.main.alert_outbox SET status = ?, last_error = ?, "
                 "next_attempt_at = current_timestamp + to_seconds(?) WHERE id = ?",
@@ -712,12 +804,19 @@ def run(con, settings, transport, lister=None, now_s=None):
     db = settings.database
     q = quote(db)
     run_id = os.environ.get("MOTHERDUCK_FLIGHT_RUN_ID") or uuid.uuid4().hex
-    view = ensure_schema(con, db)
     try:
+        view = ensure_schema(con, db)
         take_lease(con, db, run_id)
-    except Busy:
-        record_kick(con, db)
-        return dict(status="busy", view=view)
+    except Exception as exc:
+        # Busy, or a concurrent first run's DDL or seed row conflicting with ours: either
+        # way another notifier is running; leave it the kick.
+        if not (isinstance(exc, Busy) or conflict(exc)):
+            raise
+        try:
+            record_kick(con, db)
+        except Exception:
+            pass
+        return dict(status="busy")
     result = dict(status="done", view=view)
     try:
         try:

@@ -395,3 +395,191 @@ def test_duration():
         "25 h",
         "2 d 7 h",
     ]
+
+
+def held(h, table="public.secret_table"):
+    h.con.execute(
+        "INSERT INTO cdc_ops.main.apply_status (source_id, relation_id, table_name, state, hold_code, epoch, "
+        "applied_lsn, as_of, held_since) VALUES ('s', 7, ?, 'needs_action', 'poison', 1, 1, ?, ?)",
+        [table, us(NOW), NOW - dt.timedelta(minutes=1)],
+    )
+
+
+def unheld(h):
+    h.con.execute("DELETE FROM cdc_ops.main.apply_status")
+
+
+def test_a_run_killed_between_state_and_outbox_sends_on_the_next(h, monkeypatch):
+    """The episode and its outbox rows commit together: no lost alert."""
+    h.lost()
+    real = notifier.queue
+
+    def dies(*a, **kw):
+        raise KeyboardInterrupt  # the run is killed right after the state INSERT
+
+    monkeypatch.setattr(notifier, "queue", dies)
+    with pytest.raises(KeyboardInterrupt):
+        h.run()
+    assert h.con.execute("SELECT count(*) FROM cdc_ops.main.alert_state").fetchone()[0] == 0
+    h.con.execute("UPDATE cdc_ops.main.notifier_status SET lease_until = NULL")  # the lease expired
+    monkeypatch.setattr(notifier, "queue", real)
+    h.run()
+    assert sorted(c for c, e, *_ in h.t.sent if e == "open") == ["pagerduty", "slack"]
+
+
+def test_a_row_left_sending_is_retried(h):
+    h.lost()
+    h.t.down = {"slack", "pagerduty"}
+    h.run()
+    # As if the run died mid-send: 'sending', due again.
+    h.con.execute(
+        "UPDATE cdc_ops.main.alert_outbox SET status = 'sending', next_attempt_at = current_timestamp - INTERVAL 1 SECOND"
+    )
+    h.t.down = set()
+    h.run()
+    assert {s for _, _, s in h.outbox()} == {"sent"}
+
+
+def test_sending_sets_the_next_attempt(h, monkeypatch):
+    """A send that never returns (the run is killed) is due again after its backoff."""
+    h.lost()
+
+    def hangs(*a):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(h.t, "send", hangs)
+    with pytest.raises(KeyboardInterrupt):
+        h.run()
+    row = h.con.execute(
+        "SELECT status, next_attempt_at > current_timestamp FROM cdc_ops.main.alert_outbox LIMIT 1"
+    ).fetchone()
+    assert row == ("sending", True)
+
+
+def test_ids_detail_hashes_the_key(h):
+    settings = notifier.Settings({**ENV, "CDC_ALERT_MESSAGE_DETAIL": "ids"})
+    held(h)
+    h.run(settings=settings)
+    payloads = [
+        p for (p,) in h.con.execute("SELECT payload FROM cdc_ops.main.alert_outbox").fetchall()
+    ]
+    assert payloads
+    for text in payloads + [b for *_, s, b in h.t.sent] + [s for *_, s, b in h.t.sent]:
+        assert "secret_table" not in text
+    assert json.loads(payloads[0])["alert_key"].startswith("k-")
+
+
+def test_a_flapping_notify_alert_is_sent_after_an_hour_open(h):
+    t0 = NOW.timestamp()
+
+    def events(since):
+        return [e for _, e, *_ in h.t.sent[since:] if e != "digest"]
+
+    for i in range(4):  # the 4th opening (3 reopenings) flaps: said once
+        held(h)
+        h.run(now_s=t0 + 400 * i)
+        unheld(h)
+        h.run(now_s=t0 + 400 * i + 60)
+        h.run(now_s=t0 + 400 * i + 310)
+    assert h.con.execute("SELECT count(*) FROM cdc_ops.main.alert_state").fetchone()[0] == 4
+    before = len(h.t.sent)
+    held(h)
+    h.run(now_s=t0 + 1700)  # the 5th: held back
+    assert events(before) == []
+    h.run(now_s=t0 + 1700 + 3600)  # continuously open for an hour: sent, once
+    assert events(before) == ["open"]
+    h.run(now_s=t0 + 1700 + 3700)
+    unheld(h)
+    h.run(now_s=t0 + 1700 + 3800)
+    h.run(now_s=t0 + 1700 + 4100)
+    assert events(before) == ["open", "resolve"]  # notified: resolved too
+
+
+def test_a_channel_that_works_again_clears_notifier_failing(h):
+    h.lost()
+    h.t.down.add("pagerduty")
+    t0 = NOW.timestamp()
+    h.run(now_s=t0)
+    h.con.execute(
+        "UPDATE cdc_ops.main.alert_outbox SET next_attempt_at = current_timestamp - INTERVAL 1 SECOND"
+    )
+    h.run(now_s=t0 + 25 * 3600)
+    assert "pagerduty" in notifier.failing_channels(h.con, "cdc_ops")
+    h.t.down.clear()
+    h.con.execute(
+        "INSERT INTO cdc_ops.main.alert_outbox (id, channel, status, attempts, created_at, sent_at) "
+        "VALUES ('later', 'pagerduty', 'sent', 1, current_timestamp + INTERVAL 1 SECOND, current_timestamp + INTERVAL 1 SECOND)"
+    )
+    assert notifier.failing_channels(h.con, "cdc_ops") == {}
+
+
+def test_three_failures_of_one_message_mark_the_channel(h):
+    h.lost()
+    h.t.down.add("pagerduty")
+    for _ in range(3):
+        h.con.execute(
+            "UPDATE cdc_ops.main.alert_outbox SET next_attempt_at = current_timestamp - INTERVAL 1 SECOND"
+        )
+        h.run()
+    assert (
+        "failed 3 times (ConnectionError)"
+        in notifier.failing_channels(h.con, "cdc_ops")["pagerduty"]
+    )
+
+
+def test_an_empty_listing_is_a_lister_failure(h):
+    h.con.execute(
+        "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name) VALUES ('s', 'apply', 'fa', 'x')"
+    )
+    r = h.run(lister=FakeLister(ids=()))
+    assert r["observations"] == "failed:RuntimeError"
+    assert (
+        h.con.execute(
+            "SELECT count(*) FROM cdc_ops.main.alert_observations WHERE rule = 'flight_missing'"
+        ).fetchone()[0]
+        == 0
+    )
+
+
+def test_the_resolve_message_uses_the_label(h):
+    h.con.execute("INSERT INTO cdc_ops.main.sources (source_id, label) VALUES ('s', 'orders-prod')")
+    h.lost()
+    t0 = NOW.timestamp()
+    h.run(now_s=t0)
+    h.healthy()
+    h.run(now_s=t0 + 60)
+    h.run(now_s=t0 + 400)
+    assert [s for c, e, k, s, b in h.t.sent if e == "resolve"][0].startswith(
+        "✅ RESOLVED · orders-prod · "
+    )
+
+
+def test_smtp_465_uses_implicit_tls(monkeypatch):
+    used = []
+
+    class Conn:
+        def __init__(self, *a, **kw):
+            used.append(type(self).__name__)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def starttls(self, **kw):
+            used.append("starttls")
+
+        def login(self, *a):
+            pass
+
+        def send_message(self, m):
+            used.append("sent")
+
+    monkeypatch.setattr(notifier.smtplib, "SMTP_SSL", type("SMTP_SSL", (Conn,), {}))
+    monkeypatch.setattr(notifier.smtplib, "SMTP", type("SMTP", (Conn,), {}))
+    base = {"CDC_ALERT_ROUTES": "email", "CDC_ALERT_EMAIL_TO": "a@example.com", "CDC_ALERT_EMAIL_FROM": "b@example.com",
+            "CDC_ALERT_SMTP_HOST": "smtp.example.com"}  # fmt: skip
+    notifier.send_email(notifier.Settings({**base, "CDC_ALERT_SMTP_PORT": "465"}), "s", "b")
+    notifier.send_email(notifier.Settings(base), "s", "b")
+    assert used == ["SMTP_SSL", "sent", "SMTP", "starttls", "sent"]
