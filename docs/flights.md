@@ -223,6 +223,10 @@ triggered.
     catch-up), the snapshot as a `done / total` fraction, the marker wait, catch-up,
     publication and the re-trigger. `total` is the planner's row estimate over
     `chunk_rows`, omitted when the table was never analyzed.
+- **Run logs:** with the deploy file's `[logs]` on, the same lines (from their fields, never
+  their text) also go to `cdc_ops.run_logs` at the end of each run
+  ([operations.md](operations.md#run-logs)). `build_flight.py --logs-days N` bakes it into a
+  stub built by hand.
 - `tests/test_explainer.py` lints the charts and checks the lines of real ingest,
   apply and backfill runs against them.
 

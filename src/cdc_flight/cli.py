@@ -14,7 +14,7 @@ import duckdb
 import psycopg2
 from psycopg2.extensions import parse_dsn
 
-from cdc_flight import explain, flightlog, ops
+from cdc_flight import explain, flightlog, ops, run_logs
 from cdc_flight.chain import (
     ApplyChain,
     BackfillChain,
@@ -256,10 +256,12 @@ def main():
                         config.runtime_seconds - (time.monotonic() - started),
                     )
             elif args.command == "preflight":
+                # One id for the status row and the run's log lines.
+                observed["run_id"] = observed.get("run_id") or uuid.uuid4().hex
                 ops_ingest.report_preflight(
                     con,
                     config,
-                    observed.get("run_id") or uuid.uuid4().hex,
+                    observed["run_id"],
                     observed.get("status") or "ready",
                     error=observed.get("error"),
                     warnings=info.warnings if info else (),
@@ -269,6 +271,18 @@ def main():
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:
+            flush_logs(
+                con,
+                args.command,
+                config,
+                observed.get("run_id"),
+                run_logs.result_of(
+                    {"status": "ready" if args.command == "preflight" else None, **observed}
+                ),
+                started,
+                slot=getattr(config, "slot", None) or None,
+                epoch=observed.get("epoch"),
+            )
             con.close()
 
 
@@ -374,6 +388,25 @@ def delete_source_main(args):
         raise SystemExit("delete-source needs valid owner settings (--owner)") from None
     require_token()
     raise SystemExit(delete_source_flight.main(owner))
+
+
+def flush_logs(con, command, config, run_id, result, started, **tags):
+    """The run logs (run_logs.py), last in the command's `finally`, before the
+    connection closes: a no-op unless the stub baked logs on; never raises."""
+    try:
+        run_logs.flush(
+            con,
+            command=command,
+            store=config.database,
+            source_id=config.source_id,
+            database=OPS_DATABASE(),
+            run_id=run_id,
+            result=result,
+            remaining=config.runtime_seconds - (time.monotonic() - started),
+            **tags,
+        )
+    except Exception as exc:  # the logs write never fails the run
+        ops.status_write_failed(exc)
 
 
 def OPS_DATABASE():  # noqa: N802
@@ -554,6 +587,20 @@ def apply_main(args):
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:
+            if not idle:
+                flush_logs(
+                    con,
+                    args.command,
+                    config,
+                    run_id,
+                    run_logs.result_of(
+                        failure or {"status": "done"},
+                        events=sum(r.events or 0 for r in results or ()),
+                        tables=len(results or ()),
+                    ),
+                    started,
+                    mirror=config.mirror_database,
+                )
             con.close()
 
 
@@ -614,6 +661,16 @@ def compact_main():
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:
+            if "result" in observed:  # not set up: nothing to report (as the status)
+                outcome = observed["result"]
+                flush_logs(
+                    con,
+                    "compact",
+                    config,
+                    getattr(outcome, "run_id", None),
+                    run_logs.result_of({"status": getattr(outcome, "status", None)}),
+                    started,
+                )
             con.close()
 
 
@@ -762,6 +819,19 @@ def backfill_main(args):
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:
+            flush_logs(
+                con,
+                "backfill",
+                config,
+                run_id,
+                run_logs.result_of(
+                    failure or dict(status=result.status if result else "done"),
+                    table=table,
+                    generation=result.generation if result else None,
+                ),
+                started,
+                mirror=config.mirror_database,
+            )
             con.close()
 
 

@@ -27,6 +27,15 @@ tables and columns, so earlier code keeps working except where a section says ot
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to the run logs version
+
+The deploy file's `[logs]` ([operations.md](operations.md#run-logs)) is on by default, and it
+is baked into every Flight's stub. So the first `deploy_flights.py` plan after this upgrade
+shows `update: source_code` for **every** Flight of the source, even with no `[logs]`
+section in the file. Add `[logs] enabled = false` to keep a source's logs off. Rolling
+back to an earlier release removes the setting from the stubs: the `run_logs` rows stay
+until you delete them.
+
 ### Upgrading a store, and rolling back
 
 The current code upgrades a store created by earlier code as it runs, add-only. It creates

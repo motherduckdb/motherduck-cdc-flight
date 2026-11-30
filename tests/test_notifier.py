@@ -15,6 +15,14 @@ from cdc_flight import notifier
 NOW = dt.datetime.now(dt.timezone.utc)
 
 
+@pytest.fixture(autouse=True)
+def _clock():
+    """Each test's own "now": the view and the notifier read the live clock, so a time
+    taken at import drifts by however long the earlier tests took (file-order flakes)."""
+    global NOW
+    NOW = dt.datetime.now(dt.timezone.utc)
+
+
 def us(t):
     return int(t.timestamp() * 1e6)
 
@@ -46,7 +54,9 @@ class FakeLister:
 
 
 ENV = {
-    "CDC_ALERT_ROUTES": "slack:page,notify,digest;pagerduty:page",
+    # No digest route here: a run on the real clock past the digest hour would send one and
+    # change every message count (a time-of-day flake). The digest test routes its own.
+    "CDC_ALERT_ROUTES": "slack:page,notify;pagerduty:page",
     "cdc_alerts_SLACK_WEBHOOK_URL": "https://hooks.example/x",
     "cdc_alerts_PAGERDUTY_ROUTING_KEY": "rk",
     "CDC_ALERT_DIVE_URL": "https://dive.example/d",
@@ -219,12 +229,15 @@ def test_a_muted_alert_closes_without_a_resolve(h):
 
 
 def test_the_digest_is_sent_once_a_day_after_its_hour(h):
+    settings = notifier.Settings(
+        {**ENV, "CDC_ALERT_ROUTES": "slack:page,notify,digest;pagerduty:page"}
+    )
     early = dt.datetime(2026, 12, 1, 22, 0, tzinfo=dt.timezone.utc).timestamp()
-    h.run(now_s=early)
+    h.run(now_s=early, settings=settings)
     assert not [e for _, e, *_ in h.t.sent if e == "digest"]
     late = early + 3600
-    assert h.run(now_s=late)["digest"] is True
-    assert h.run(now_s=late + 300)["digest"] is False
+    assert h.run(now_s=late, settings=settings)["digest"] is True
+    assert h.run(now_s=late + 300, settings=settings)["digest"] is False
     digests = [(c, s) for c, e, k, s, b in h.t.sent if e == "digest"]
     assert digests == [
         ("slack", "Daily alert digest, 2026-12-01: 0 active; last 24 h: 0 opened, 0 resolved.")

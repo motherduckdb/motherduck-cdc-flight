@@ -51,7 +51,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import build_flight  # noqa: E402
 
-from cdc_flight import alert_rules, drop_mode  # noqa: E402
+from cdc_flight import alert_rules, drop_mode, run_logs  # noqa: E402
 from cdc_flight.chain import FLIGHT_CONFIG  # noqa: E402
 from cdc_flight.config import identifier  # noqa: E402
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS  # noqa: E402
@@ -150,6 +150,15 @@ class Source:
     # plan time: ingest, apply, backfill (config) and epoch (OWNER) start it at once on a
     # transition. "" when no notifier is deployed: no kicks, the notifier's schedule only.
     notify_flight: str = ""
+    # [logs]: each run's structured log lines in cdc_ops.run_logs (run_logs.py), kept
+    # logs_days days. On by default; baked into every stub, never a Flight config key.
+    logs_enabled: bool = True
+    logs_days: int = run_logs.DEFAULT_DAYS
+
+    @property
+    def baked_logs_days(self):
+        """What the stubs bake: the retention, or None (logs off)."""
+        return self.logs_days if self.logs_enabled else None
 
     @property
     def dsn_env(self):
@@ -185,6 +194,7 @@ SCHEMA = {
         "apply",
         "flights",
         "alerts",
+        "logs",
     },  # fmt: skip
     "postgres": {
         "secret",
@@ -202,6 +212,7 @@ SCHEMA = {
     "ingest": {"enabled"},
     "destructive": {"enabled"},
     "apply": {"dropped_columns"},
+    "logs": {"enabled", "days"},
     "flight": {"name", "schedule", "max_runtime_sec", "instance"},
     # [alerts]: muted_until for every rule, or [alerts.<rule>] (alert_rules.RULES).
     "alert": {"threshold", "enabled", "muted_until"},
@@ -229,7 +240,7 @@ def load_source(path):
     except tomllib.TOMLDecodeError as exc:
         raise SourceError(f"not valid TOML: {exc}") from None
     _keys(raw, SCHEMA[""], "")
-    for section in ("postgres", "secrets", "preflight", "ingest", "destructive", "apply"):
+    for section in ("postgres", "secrets", "preflight", "ingest", "destructive", "apply", "logs"):
         _keys(raw.get(section, {}), SCHEMA[section], f"[{section}]")
     flights = raw.get("flights", {})
     _keys(flights, set(ORDER), "[flights]")
@@ -268,6 +279,17 @@ def load_source(path):
         if value not in drop_mode.MODES:
             raise SourceError(f"apply.dropped_columns must be one of {', '.join(drop_mode.MODES)}")
         return value
+
+    def logs_days(value):
+        if value is None:
+            return run_logs.DEFAULT_DAYS
+        try:
+            return run_logs.check(value)
+        except ValueError:
+            raise SourceError(
+                f"logs.days must be a whole number of days from {run_logs.DAYS_MIN} "
+                f"to {run_logs.DAYS_MAX}"
+            ) from None
 
     try:
         source = identifier(text(raw.get("source"), "source"))
@@ -390,6 +412,8 @@ def load_source(path):
         dropped_columns=dropped_columns(raw.get("apply", {}).get("dropped_columns")),
         flights=settings,
         alerts=alert_settings(raw.get("alerts", {})),
+        logs_enabled=flag(raw.get("logs", {}).get("enabled"), "logs.enabled", True),
+        logs_days=logs_days(raw.get("logs", {}).get("days")),
     )
 
 
@@ -601,6 +625,7 @@ def desired(src, command, ids, version):
         pg_ca=pg_ca,
         token=token,
         dropped_columns=src.dropped_columns if command in drop_mode.COMMANDS else None,
+        logs_days=src.baked_logs_days,
     )
     secrets = [token] if token else []
     if command in build_flight.PG_COMMANDS:
@@ -683,13 +708,15 @@ class MD:
                 writer.execute(
                     "INSERT INTO {o}flights (source_id, command, flight_id, flight_name, "
                     "flight_version, package, package_version, written_at, written_by, "
-                    "schedule, interval_s, schedule_since, max_runtime_sec) "
+                    "schedule, interval_s, schedule_since, max_runtime_sec, logs_enabled, "
+                    "logs_days) "
                     "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, ?, ?, ?, coalesce(("
                     "SELECT p.schedule_since FROM cdc_deploy_prev p WHERE p.command = ? "
-                    "AND p.schedule = ?), current_timestamp), ?)",
+                    "AND p.schedule = ?), current_timestamp), ?, ?, ?)",
                     [source, row["command"], row["id"], row["name"], row["version"],
                      package, version, user, row.get("schedule"), row.get("interval_s"),
-                     row["command"], row.get("schedule"), row.get("max_runtime_sec")],
+                     row["command"], row.get("schedule"), row.get("max_runtime_sec"),
+                     row.get("logs_enabled"), row.get("logs_days")],
                 )  # fmt: skip
             writer.execute("DELETE FROM {o}alert_settings WHERE source_id = ?", [source])
             for rule, threshold, enabled, muted_until in alerts:
@@ -1209,6 +1236,8 @@ def registry_rows(src, rows):
                 schedule=schedule,
                 interval_s=interval,
                 max_runtime_sec=src.flights[row["command"]].max_runtime_sec,
+                logs_enabled=src.logs_enabled,
+                logs_days=src.baked_logs_days,
             )
         )
     return out

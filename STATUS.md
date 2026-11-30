@@ -59,7 +59,9 @@ in the Dive (from the upgrade-experience item). The items below keep their detai
    database, with a retention period (7 days by default), tagged with the run, the Flight, the source and, where
    they apply, the table, the replication slot, the epoch and the mirror database. The operations Dive gets a log
    view filtered by those tags. Install failures happen before the package runs, so they still show only in the
-   Flight's own run log.
+   Flight's own run log. **Server side done:** `run_logs` (capture, redaction, the write and the prune) and the
+   deploy file's `[logs]` ([operations.md](docs/operations.md#run-logs)). Next: the Dive's log view. Later: a
+   deleted source's rows in every `cdc_ops` table (`run_logs` included) are left behind; remove them in one place.
 3. **Column exclusion at ingest** (needs a design). Today every published column is captured: PostgreSQL publication
    column lists are refused (they can't combine with `REPLICA IDENTITY FULL`), and there is no exclusion setting.
    The proposal: a per-table list of columns that ingest drops (or stores hashed or masked) before writing the change

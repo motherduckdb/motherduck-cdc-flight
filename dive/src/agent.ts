@@ -8,6 +8,7 @@
 import type { ActionName, FlightKind } from './actions.ts';
 import { ACTIONS, PREVIEW_MINUTES } from './actions.ts';
 import { COMMANDS, type SourceFlights } from './flights.ts';
+import { PYPI_JSON } from './release.ts';
 
 export { COMMANDS };
 import SPEC from '../../flights/actions.json';
@@ -44,6 +45,13 @@ export const TYPE_CHANGED_ADVICE = (db: string): string =>
   + 'from an enum, any other type change), or you can\'t tell, recommend the "Resync" action. Say why. Also say that you can\'t see '
   + 'whether the ALTER used a USING expression, which can rewrite values even when the types are compatible. Ask the '
   + 'owner to confirm the choice before any dry run, then follow the rules above.';
+
+/** Where the deployed package and the latest release are, then the user's sentence, exactly
+ * (USER-APPROVED 2026-11-30). */
+export const PACKAGE_ADVICE = (db: string): string =>
+  `The source's deployed package is package_version (and package, a release or a commit) in ${db}.main.flights; `
+  + `the latest release is info.version at ${PYPI_JSON}. `
+  + 'When a newer release is available, see docs/upgrading.md for upgrade instructions';
 
 type SpecAction = { required: string[]; optional: string[]; confirm: string; literal?: string; triggers: string | null };
 
@@ -135,12 +143,15 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
   // accept-types and retry are table-action actions: the advice needs that Flight
   if (flights.table_action) rows.push({ n: rows.length + 1, kind: 'advice', name: 'If a column changed type', value: TYPE_CHANGED_ADVICE(db) });
   rows.push({ n: rows.length + 1, kind: 'advice', name: 'Naming actions', value: NAMING_ACTIONS });
+  rows.push({ n: rows.length + 1, kind: 'advice', name: 'Package version', value: PACKAGE_ADVICE(db) });
   const used = new Set(actionRows(flights).flatMap((r) => placeholdersOf(r.value)));
   for (const [name, value] of Object.entries(PLACEHOLDERS(db))) {
     if (used.has(name)) rows.push({ n: rows.length + 1, kind: 'placeholder', name: `{${name}}`, value });
   }
   rows.push({ n: rows.length + 1, kind: 'context', name: 'source', value: source });
   rows.push({ n: rows.length + 1, kind: 'context', name: 'ops database', value: `${db} (this Dive reads its share as "ops"); results are in ${db}.main.audit` });
+  // approved (log view copy, 2026-11-30)
+  rows.push({ n: rows.length + 1, kind: 'context', name: 'log lines', value: `Log lines: ${db}.main.run_logs, one row per line, by (source_id, run_id); fields is JSON.` });
   return rows;
 }
 

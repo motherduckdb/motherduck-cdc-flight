@@ -763,6 +763,7 @@ def main(owner, environ=None, spec=None, *, fault=None, command="table-action"):
     run.step("validate", "ok", branch="ok")
     run_id, config = run_id_from(environ), owner.config()
     con = duckdb.connect(f"md:{config.mirror_database}?attach_mode=single")
+    out = None
     try:
 
         def attach():
@@ -821,6 +822,7 @@ def main(owner, environ=None, spec=None, *, fault=None, command="table-action"):
         out = base.envelope(out)
         finish(con, owner, inputs, out, run, started_by=started_by)
     finally:
+        base.flush_logs(con, owner, command, out, inputs, mirror=config.mirror_database)
         con.close()
     print(json.dumps(out, default=str))
     return EXIT.get(out["status"], 1)

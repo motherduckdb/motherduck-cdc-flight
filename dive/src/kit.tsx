@@ -1,16 +1,18 @@
 // Building blocks of the redesign's screens: pills, cards, the read-only notice, links that
 // change the view, and the loading / error / empty states every query shares.
-import { createContext, useContext, useRef, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { keepRows } from './refresh';
 import { useDiveState, useSQLQuery } from '@motherduck/react-sql-query';
 import { rowsOf } from './format';
 import { OWNER, readOnlyReason, VIEWER_SQL } from './owner';
 import * as Q from './queries';
 import { standbyRow, type StandbyRow } from './model';
+import { LOG_DEFAULTS, type LogFilter } from './logs';
+import { availableLabel, latchedLatest, latestOf, PYPI_GIVE_UP_MS, pypiStep, releaseUrl, sourcePackage, type PackageRow, type PypiLatch, type SourcePackage } from './release';
 import { card, caps, CARD, INK, MONO, MUTED, pill, RULE, SOURCE_STATUS, STATUS, TICK, type SourceStatus, type Status, type Tick } from './theme';
 
 /** Where the viewer is: kept in the Dive's state, so a copied link reopens the same view. */
-export type View = 'overview' | 'sources' | 'source' | 'tables' | 'activity' | 'help';
+export type View = 'overview' | 'sources' | 'source' | 'logs' | 'tables' | 'activity' | 'help';
 export function useView() {
   const [view, setView] = useDiveState<View>('view', 'overview');
   const [source, setSource] = useDiveState<string | null>('source', null);
@@ -21,6 +23,38 @@ export function useView() {
     openTable: (s: string, t: string) => { setSource(s); setTable(t); },
     closeTable: () => setTable(null),
   };
+}
+
+/** The Logs screen's filters (src/logs.ts), in the Dive's state. */
+export function useLogFilter() {
+  return useDiveState<LogFilter>('logs', LOG_DEFAULTS);
+}
+
+/** Opens a source's Logs screen with a fresh filter: `patch` over the defaults. A run is
+ * found whatever its age (the query skips the window for a run id). */
+export function useOpenLogs() {
+  const v = useView();
+  const [, setFilter] = useLogFilter();
+  return (source: string, patch: Partial<LogFilter> = {}) => {
+    setFilter({ ...LOG_DEFAULTS, ...patch });
+    v.go('logs', source);
+  };
+}
+
+/** Each source's logs setting (flights.logs_enabled/logs_days, after the column probe):
+ * enabled null and days null when unknown, or when the read fails (never an error on screen).
+ * `loading` until it has answered, so an empty state never guesses. */
+export function useLogsSettings(): { bySource: Map<string, { enabled: boolean | null; days: number | null }>; loading: boolean } {
+  const probe = useSQLQuery(Q.opsColumns());
+  const ready = probe.isSuccess || probe.isError;
+  const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
+  const t = useRows(Q.logsSetting(Q.ALL, has), { enabled: ready });
+  const bySource = new Map<string, { enabled: boolean | null; days: number | null }>();
+  if (!ready || t.error !== null) return { bySource, loading: !ready || (t.loading && t.error === null) };
+  for (const r of t.rows) {
+    bySource.set(String(r.source_id), { enabled: r.logs_enabled == null ? null : Boolean(r.logs_enabled), days: r.logs_days == null ? null : Number(r.logs_days) });
+  }
+  return { bySource, loading: t.loading };
 }
 
 /** Bumped after every action run: each query's text changes, so every screen re-reads the
@@ -77,6 +111,44 @@ export function useTableStatus(): Answer {
   const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
   const t = useRows(Q.tableStatus(Q.ALL, has), { enabled: ready });
   return ready ? t : NOT_YET;
+}
+
+/** A link out of the Dive, in a new tab (the sandbox forwards it as a navigation). */
+export const OutLink = ({ href, children }: { href: string; children: ReactNode }) => (
+  <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: INK }}>{children}</a>
+);
+
+/** "0.2.0 is available", linked to that release's PyPI page (approved text). */
+export const Available = ({ newer }: { newer: string }) => <OutLink href={releaseUrl(newer)}>{availableLabel(newer)}</OutLink>;
+
+/** Each source's deployed package, with PyPI's newer release when there is one
+ * (src/release.ts). Never part of a screen's wait or error: without the flights rows a
+ * source shows no package, and without PyPI's answer no flag. PyPI is read once per page,
+ * without the refresh tick. */
+export function usePackages(): Map<string, SourcePackage> {
+  const rows = useRows(Q.sourcePackages(Q.ALL));
+  const pypi = useSQLQuery(Q.latestRelease());
+  // the first of PyPI's answer and the give-up wins (src/release.ts pypiStep)
+  const answered = pypi.isError || pypi.data !== undefined;
+  const answer = pypi.isError ? null : latestOf(rowsOf<{ latest?: unknown }>(pypi.data));
+  const [latch, setLatch] = useState<PypiLatch>({ state: 'waiting' });
+  const now = answered ? pypiStep(latch, { kind: 'answer', latest: answer }) : latch;
+  useEffect(() => {
+    if (now !== latch) setLatch(now);
+  }, [now, latch]);
+  useEffect(() => {
+    if (latch.state !== 'waiting' || answered) return;
+    const t = setTimeout(() => setLatch((l) => pypiStep(l, { kind: 'give_up' })), PYPI_GIVE_UP_MS);
+    return () => clearTimeout(t);
+  }, [latch.state, answered]);
+  const latest = latchedLatest(now);
+  const out = new Map<string, SourcePackage>();
+  if (rows.error !== null) return out;
+  for (const r of rows.rows as PackageRow[]) {
+    const p = sourcePackage(r, latest);
+    if (p) out.set(r.source_id, p);
+  }
+  return out;
 }
 
 /** Read replica sources' diagnostics, by source (queries.ts sourceStandby), after the same

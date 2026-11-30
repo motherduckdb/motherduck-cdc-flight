@@ -2,9 +2,10 @@
 // retention, setup check and danger zone (read-only until phase 2 brings the actions).
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
-import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
+import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useOpenLogs, Available, OutLink, useTableStatus, useView, waitFor } from '../kit';
 import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow } from '../model';
 import { OWNER } from '../owner';
+import { packageHead, UPGRADE_URL, type SourcePackage } from '../release';
 import * as Q from '../queries';
 import { caps, card, CARD, INK, MONO, MUTED, PAGE, pill, RULE, SOURCE_STATUS, STATUS, walColor, type SourceStatus } from '../theme';
 import { LastSync, rowActionLabel, StatusAsOf } from './overview';
@@ -13,7 +14,7 @@ import { AgentCue, AgentGuide } from './agent';
 import { actionsOf, finishRecovery, fixOptions } from '../fixes';
 
 const day = (d: unknown) => { const s = S(d); return /^\d{8}$/.test(s) ? `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6)}` : s; };
-type Stage = { name: string; flight: boolean; status: SourceStatus; label: string; sub: string; line1: string; line2: string };
+type Stage = { name: string; flight: boolean; status: SourceStatus; label: string; sub: string; line1: string; line2: string; lines?: (() => void) | null };
 
 export function SourcePage() {
   const v = useView();
@@ -22,6 +23,9 @@ export function SourcePage() {
   const tbl = useTableStatus();
   const pipe = useRows(Q.sourcePipeline(Q.ALL));
   const standby = useSourceStandby();
+  const packages = usePackages(); // never waited for: the line shows once it answers
+  const runs = useRows(Q.lastRuns(Q.ALL)); // never waited for: the links show once it answers
+  const openLogs = useOpenLogs();
   const [dangerOpen, setDangerOpen] = useState<boolean | null>(null);
   const s = src.rows.map(sourceRow).find((x) => x.source_id === v.source);
   // Nothing until every query the page counts from has answered: an unread table list
@@ -38,6 +42,9 @@ export function SourcePage() {
   const p = pipe.rows.find((r) => r.source_id === s.source_id) ?? {};
   const w = wal(s);
   const replica = standby.bySource.get(s.source_id) ?? null;
+  const pkg = packages.get(s.source_id) ?? null;
+  const last = (runs.rows.find((r) => r.source_id === s.source_id) ?? {}) as Record<string, unknown>;
+  const runLines = (id: unknown, status: unknown) => (id ? () => openLogs(s.source_id, { run: { id: String(id), status: status == null ? null : String(status) } }) : null);
   const conflict = conflictReason(s);
   const danger = dangerOpen ?? w.lost;
   const summary = [...new Set(enabled.map((t) => shownStatus(t)))]
@@ -58,6 +65,8 @@ export function SourcePage() {
           <StatusAsOf />
           <LastSync s={s} failed />
           {OWNER ? <span>Owner <strong style={{ color: INK, fontWeight: 600 }}>{who(OWNER)}</strong></span> : null}
+          {pkg ? <PackageLine p={pkg} /> : null}
+          <button type="button" className="linkish" onClick={() => openLogs(s.source_id)}>Logs</button>
         </div>
       </div>
 
@@ -81,7 +90,7 @@ export function SourcePage() {
         </section>
       ) : null}
 
-      <Pipeline s={s} p={p} enabled={enabled} rec={rec} replica={replica != null} />
+      <Pipeline s={s} p={p} enabled={enabled} rec={rec} replica={replica != null} ingestLines={runLines(last.ingest_run_id, last.ingest_status)} applyLines={runLines(last.apply_run_id, last.apply_status)} />
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 24, alignItems: 'stretch' }}>
         <WalCard s={s} />
@@ -160,7 +169,11 @@ function TableLine({ t, readOnly }: { t: TableRow; readOnly: boolean }) {
   );
 }
 
-function Pipeline({ s, p, enabled, rec, replica }: { s: SourceRow; p: Record<string, unknown>; enabled: TableRow[]; rec: Recovery | null; replica: boolean }) {
+function Pipeline({ s, p, enabled, rec, replica, ingestLines = null, applyLines = null }: {
+  s: SourceRow; p: Record<string, unknown>; enabled: TableRow[]; rec: Recovery | null; replica: boolean;
+  /** opens the Logs screen on the newest ingest/apply run (null: no run id known) */
+  ingestLines?: (() => void) | null; applyLines?: (() => void) | null;
+}) {
   const w = wal(s);
   const conflict = conflictReason(s);
   const slot = s.slot_name ? `slot ${s.slot_name}` : 'no slot reported';
@@ -176,7 +189,7 @@ function Pipeline({ s, p, enabled, rec, replica }: { s: SourceRow; p: Record<str
         : { status: w.alarm ? 'needs_action' : (w.pct ?? 0) >= 50 ? 'warning' : 'healthy', label: w.alarm ? 'Needs action' : (w.pct ?? 0) >= 50 ? 'Warning' : 'OK', line1: `WAL limit ${w.label} · wal_status ${S(s.wal_status) || '—'}`, line2: s.oldest_xact_age_s != null ? `Oldest open transaction ${formatAge(s.oldest_xact_age_s)}` : `Slot ${s.slot_active ? 'active' : 'idle between runs'}` }),
     },
     {
-      name: 'Ingest', flight: true, sub: 'Flight',
+      name: 'Ingest', flight: true, sub: 'Flight', lines: ingestLines,
       status: stopped || s.ingest_urgent ? 'needs_action' : s.ingest_health === 'stale' ? 'warning' : 'healthy',
       label: stopped ? 'Failing' : s.ingest_urgent ? 'Needs action' : s.ingest_health === 'stale' ? 'Stale' : 'OK',
       line1: stopped && s.ingest_error ? `Sync failing: ${s.ingest_error}`
@@ -189,7 +202,7 @@ function Pipeline({ s, p, enabled, rec, replica }: { s: SourceRow; p: Record<str
       line2: p.log_days != null ? `${formatInt(p.log_days)} d kept · ${formatBytes(p.log_bytes)}` : stopped ? 'No new changes arriving' : 'Size not reported yet',
     },
     {
-      name: 'Apply', flight: true, sub: 'Flight',
+      name: 'Apply', flight: true, sub: 'Flight', lines: applyLines,
       status: s.apply_health === 'failed' ? 'needs_action' : rec ? 'recovering' : stopped ? 'in_progress' : s.apply_urgent ? 'needs_action' : s.apply_health === 'stale' ? 'warning' : 'healthy',
       label: s.apply_health === 'failed' ? 'Failing' : rec ? 'Recovering' : stopped ? 'Waiting' : s.apply_urgent ? 'Needs action' : s.apply_health === 'stale' ? 'Stale' : 'OK',
       line1: s.apply_health === 'stale' && !stopped && !rec ? lastSuccessLine(s.apply_ok_at_s, applyEvery.replace(/ · $/, '')) : `Last run ${formatTs(p.apply_last_at_s)}`,
@@ -223,6 +236,7 @@ function Pipeline({ s, p, enabled, rec, replica }: { s: SourceRow; p: Record<str
               <span style={{ fontFamily: MONO, fontSize: 11, color: MUTED, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{g.sub}</span>
               <span style={{ fontSize: 13 }}>{g.line1}</span>
               <span style={{ fontSize: 12, color: MUTED }}>{g.line2}</span>
+              {g.lines ? <button type="button" className="linkish" onClick={g.lines} style={{ alignSelf: 'flex-start', fontSize: 12 }}>Last run’s log lines</button> : null}
             </div>
             {i < stages.length - 1 ? <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" style={{ flex: 'none' }}><path d="M3 9h11M10 5l4 4-4 4" fill="none" stroke={INK} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg> : null}
           </div>
@@ -454,6 +468,17 @@ function SetupCard({ s }: { s: SourceRow }) {
       </ul>
       </>}
     </Card>
+  );
+}
+
+/** The deployed package (approved copy, src/release.ts): "Package 0.1.0 · commit 4d8002f",
+ * and "· 0.2.0 is available · How to upgrade" when PyPI has a newer release. */
+function PackageLine({ p }: { p: SourcePackage }) {
+  return (
+    <span>
+      {packageHead(p)}
+      {p.newer ? <>{' · '}<Available newer={p.newer} />{' · '}<OutLink href={UPGRADE_URL}>How to upgrade</OutLink></> : null}
+    </span>
   );
 }
 
