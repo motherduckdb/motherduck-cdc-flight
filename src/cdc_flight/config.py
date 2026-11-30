@@ -5,6 +5,10 @@ import os
 import re
 from dataclasses import dataclass, field
 
+# The store database (the change log, the registry): CDC_DATABASE's default, every Owner's
+# `database` default, and what deploy_flights.py reads a source's store from.
+DEFAULT_DATABASE = "cdc_internal"
+
 
 def identifier(value):
     if not re.fullmatch(r"[a-z][a-z0-9_]{0,62}", value):
@@ -73,7 +77,7 @@ class IngestConfig:
     publication: str
     tables: tuple[str, ...]
     heartbeat: str = "public.md_cdc_heartbeat"
-    database: str = "cdc_internal"
+    database: str = DEFAULT_DATABASE
     # An optional expectation: when set, it must equal the registered source epoch,
     # or the run fails closed. Unset follows the registration (see begin_epoch).
     epoch: int | None = None
@@ -151,7 +155,7 @@ class IngestConfig:
             os.getenv("CDC_PUBLICATION", f"md_cdc_{source}_pub"),
             configured_tables(),
             heartbeat=os.getenv("CDC_HEARTBEAT", "public.md_cdc_heartbeat"),
-            database=os.getenv("CDC_DATABASE", "cdc_internal"),
+            database=os.getenv("CDC_DATABASE", DEFAULT_DATABASE),
             epoch=optional_epoch(),
             runtime_seconds=float(os.getenv("CDC_RUNTIME_SECONDS", "540")),
             heartbeat_writer=os.getenv("CDC_HEARTBEAT_WRITER") or "self",
@@ -171,7 +175,7 @@ class ApplyConfig:
 
     source_id: str
     tables: tuple[str, ...]
-    database: str = "cdc_internal"
+    database: str = DEFAULT_DATABASE
     mirror_database: str = ""
     # As in IngestConfig: an optional expectation of the registered source epoch.
     epoch: int | None = None
@@ -211,7 +215,7 @@ class ApplyConfig:
         return cls(
             source,
             configured_tables(),
-            database=os.getenv("CDC_DATABASE", "cdc_internal"),
+            database=os.getenv("CDC_DATABASE", DEFAULT_DATABASE),
             mirror_database=os.getenv("CDC_MIRROR_DATABASE", ""),
             epoch=optional_epoch(),
             runtime_seconds=float(os.getenv("CDC_RUNTIME_SECONDS", "540")),
@@ -267,7 +271,7 @@ class BackfillConfig(ApplyConfig):
         return cls(
             source,
             configured_tables(),
-            database=os.getenv("CDC_DATABASE", "cdc_internal"),
+            database=os.getenv("CDC_DATABASE", DEFAULT_DATABASE),
             mirror_database=os.getenv("CDC_MIRROR_DATABASE", ""),
             epoch=optional_epoch(),
             runtime_seconds=float(os.getenv("CDC_RUNTIME_SECONDS", "540")),
