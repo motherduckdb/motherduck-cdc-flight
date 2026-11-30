@@ -25,7 +25,10 @@ test('the rules carry the approved protocol', () => {
   assert.equal(RULES.length, 7);
   assert.match(RULES[0], /only by running the action Flights/);
   assert.match(RULES[1], new RegExp(`within ${PREVIEW_MINUTES} minutes`));
-  assert.match(RULES[1], /for accept-types, only the real run sends CDC_CONFIRM/);
+  assert.match(RULES[1], /for an action whose row says "confirmation on the real run only", only the real run sends CDC_CONFIRM/);
+  // Every action the rule covers says exactly that in its row.
+  const realRunOnly = actionRows({ table_action: 'a' }).filter((r) => r.value.includes('confirmation on the real run only'));
+  assert.deepEqual(realRunOnly.map((r) => r.name), ['accept-types', 'set-dropped-columns']);
   assert.equal(RULES[3], "After the dry run, show the user detail and next_steps, and the exact confirmation text when the action has one. Start the real run only after the user says to in this chat. Never decide a confirmation on the user's behalf: show it, and send it only after the user approves it in this chat.");
   assert.match(RULES[4], /Read status, not the exit code/);
   assert.ok(RULES[6].endsWith(REFERENCE_URL));
