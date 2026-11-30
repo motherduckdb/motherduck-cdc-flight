@@ -96,7 +96,8 @@ class Redactor:
 
             def replace(match, keep):
                 # A value the known-values pass already replaced isn't a second hit.
-                if match.group(0).endswith(REDACTED) or match.group(0).endswith(REDACTED + "@"):
+                found = match.group(0).rstrip("'")  # a quoted value: 'x' -> 'x
+                if found.endswith(REDACTED) or found.endswith(REDACTED + "@"):
                     return match.group(0)
                 hits[0] += 1
                 return keep(match)

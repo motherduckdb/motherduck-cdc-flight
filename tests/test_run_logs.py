@@ -419,6 +419,9 @@ def test_the_redactor_rules():
     assert redactor.text("password=s3cret-value") == (f"password={REDACTED}", 1, 0)
     assert redactor.text("eyJabcd.efgh1.sig") == (REDACTED, 1, 0)
     assert redactor.text(42) == ("42", 0, 0)
+    # A known secret inside a quoted keyword value is one hit, not two.
+    quoted = Redactor(secrets=["p w_1234"])
+    assert quoted.text("password='p w_1234'") == (f"password='{REDACTED}'", 1, 0)
 
 
 # 2. Templates are literals ---------------------------------------------------------------
