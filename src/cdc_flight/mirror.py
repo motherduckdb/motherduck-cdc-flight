@@ -348,8 +348,7 @@ def reconcile(
                 "needs_action",
                 f"column {lost[0].name!r} dropped or renamed; it can't be handled automatically "
                 "until this source's Flights are redeployed. To fix it, either: (1) redeploy, "
-                'then use the "Retry" action; (2) use the "Resolve missing columns" action to '
-                'say whether it was renamed or dropped; or (3) use the "Resync" action.',
+                'then use the "Retry" action; or (2) use the "Resync" action.',
                 code=SCHEMA_CHANGED,
             )
         else:

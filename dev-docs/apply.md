@@ -296,8 +296,8 @@ command's level after a clean read-back (`releases.record_deployed`), as that Fl
 first run would; each run records its own. A run of an older build (one that started
 before the deploy, or a rollback) records its lower level and closes the gate again until
 that command's next run at the new level: the gate can close early, never open early.
-Below the level, a lost column's hold names the way out (redeploy, then Retry; or the
-"Resolve missing columns" or "Resync" action).
+Below the level, a lost column's hold names the way out (redeploy, then the "Retry"
+action; or the "Resync" action).
 
 - **An unambiguous drop** (`mirror.reconcile`, per step, in event order): columns
   are lost, no column name is new in the same step, the survivors keep their relative

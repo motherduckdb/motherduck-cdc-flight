@@ -416,8 +416,7 @@ def test_below_the_release_level_a_drop_holds(tmp_path, level):
     assert held == (
         "column 'b' dropped or renamed; it can't be handled automatically until this "
         "source's Flights are redeployed. To fix it, either: (1) redeploy, then use the "
-        '"Retry" action; (2) use the "Resolve missing columns" action to say whether it was '
-        'renamed or dropped; or (3) use the "Resync" action.'
+        '"Retry" action; or (2) use the "Resync" action.'
     )
 
 
