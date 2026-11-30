@@ -150,6 +150,8 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
   }
   rows.push({ n: rows.length + 1, kind: 'context', name: 'source', value: source });
   rows.push({ n: rows.length + 1, kind: 'context', name: 'ops database', value: `${db} (this Dive reads its share as "ops"); results are in ${db}.main.audit` });
+  // approved (log view copy, 2026-11-30)
+  rows.push({ n: rows.length + 1, kind: 'context', name: 'log lines', value: `Log lines: ${db}.main.run_logs, one row per line, by (source_id, run_id); fields is JSON.` });
   return rows;
 }
 

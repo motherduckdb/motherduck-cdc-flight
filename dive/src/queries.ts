@@ -15,6 +15,7 @@
 import { q } from './format.ts';
 import { ALIAS } from './share.ts';
 import { PYPI_JSON } from './release.ts';
+import { LOG_DEFAULTS, logQuery, type LogQuery } from './logs.ts';
 
 export type Filters = { source: string | null };
 export const ALL: Filters = { source: null };
@@ -381,6 +382,9 @@ export const OPTIONAL_COLUMNS: Record<string, string> = {
   'backfill_runs.detail': 'VARCHAR',
   'ingest_status.standby': 'VARCHAR',
   'ingest_runs.standby': 'VARCHAR',
+  // the deployed logs setting (deploy_flights [logs]): NULL until a source is redeployed on it
+  'flights.logs_enabled': 'BOOLEAN',
+  'flights.logs_days': 'INTEGER',
 };
 /** Every optional column present (the deployed schema). */
 export const ALL_COLUMNS: ReadonlySet<string> = new Set(Object.keys(OPTIONAL_COLUMNS));
@@ -815,7 +819,7 @@ export const HISTORY_ROWS = 20;
 export const tableHistory = (f: Filters) => `
   SELECT source_id, coalesce(inputs ->> 'table', result ->> 'table') AS table_name, ${epochS('written_at')} AS at_s,
          action, dry_run, result ->> 'status' AS status, result ->> 'detail' AS detail,
-         coalesce(started_by, token_user) AS actor
+         coalesce(started_by, token_user) AS actor, run_id
   FROM ${T('audit')}
   WHERE written_at > current_timestamp - INTERVAL 30 DAY
     AND coalesce(inputs ->> 'table', result ->> 'table') IS NOT NULL${bySource(f)}
@@ -952,6 +956,65 @@ export const sourcePackages = (f: Filters) => `
 export const latestRelease = () =>
   `SELECT info.version AS latest FROM read_json(${q(PYPI_JSON)}, columns = {'info': 'STRUCT(version VARCHAR)'})`;
 
+/** Each source's deployed logs setting (flights.logs_enabled, logs_days; the same on every
+ * row of a source). NULL: unknown, on an ops db without the columns or before a redeploy. */
+export const logsSetting = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) => `
+  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days
+  FROM (SELECT source_id, ${opt(has, 'flights', 'logs_enabled')}, ${opt(has, 'flights', 'logs_days')} FROM ${T('flights')} WHERE true${bySource(f)})
+  GROUP BY source_id ORDER BY source_id`;
+
+/** Each source's newest ingest and apply run, for "Last run's log lines": run ids as
+ * run_logs.run_id carries them. */
+export const lastRuns = (f: Filters) => `
+  SELECT source_id, max(ingest_run_id) AS ingest_run_id, max(ingest_status) AS ingest_status,
+         max(apply_run_id) AS apply_run_id, max(apply_status) AS apply_status
+  FROM (
+    SELECT source_id, arg_max(run_id, written_at) AS ingest_run_id, arg_max(status, written_at) AS ingest_status,
+           NULL AS apply_run_id, NULL AS apply_status
+    FROM ${T('ingest_runs')} WHERE run_id IS NOT NULL${bySource(f)} GROUP BY source_id
+    UNION ALL
+    SELECT source_id, NULL, NULL, arg_max(run_id, written_at), arg_max(status, written_at)
+    FROM ${T('apply_runs')} WHERE table_name IS NULL AND status <> 'busy' AND run_id IS NOT NULL${bySource(f)} GROUP BY source_id)
+  GROUP BY source_id ORDER BY source_id`;
+
+/** The Logs screen (src/logs.ts): a source's run_logs lines in a window (or, for one run,
+ * whatever its age: retention bounds it, and a run's id is exact), grouped by run,
+ * newest run first and each run's lines in seq order. A run's header (its command, Flight,
+ * status from its result line, line count, and the meta line's dropped and redacted counts)
+ * comes from all its lines in the window, whatever the kinds shown. */
+export const runLogs = (x: LogQuery) => {
+  const lines = [
+    x.commands ? ` AND command IN (${x.commands.map(q).join(', ')})` : '',
+    x.runId ? ` AND run_id = ${q(x.runId)}` : '',
+  ].join('');
+  const shown = [
+    ` AND l.kind IN (${(x.kinds.length ? x.kinds : ['none']).map(q).join(', ')})`,
+    x.table ? ` AND l.table_name = ${q(x.table)}` : '',
+    x.failedOnly ? ` AND r.run_status = 'failed'` : '',
+  ].join('');
+  return `
+  WITH win AS (
+    SELECT * FROM ${T('run_logs')}
+    WHERE ${x.runId ? 'true' : `written_at > current_timestamp - to_hours(${Math.max(1, Math.round(x.hours))})`}${x.source ? ` AND source_id = ${q(x.source)}` : ''}${lines}
+  ), runs AS (
+    SELECT source_id, run_id, any_value(command) AS command, max(flight_id) AS flight_id, max(flight_run_id) AS flight_run_id,
+           ${epochS('min(ts)')} AS run_at_s, count(*) FILTER (WHERE kind <> 'meta') AS run_lines,
+           max(status) FILTER (WHERE kind = 'result') AS run_status,
+           coalesce(sum(TRY_CAST(fields ->> 'redacted' AS BIGINT)) FILTER (WHERE kind = 'meta'), 0) AS redacted,
+           coalesce(sum(TRY_CAST(fields ->> 'dropped' AS BIGINT)) FILTER (WHERE kind = 'meta'), 0) AS dropped
+    FROM win GROUP BY source_id, run_id
+  ), names AS (
+    SELECT flight_id, any_value(flight_name) AS flight_name FROM ${T('flights')} GROUP BY flight_id
+  )
+  SELECT r.source_id, r.run_id, r.command, n.flight_name, r.flight_run_id, r.run_at_s, r.run_status, r.run_lines,
+         r.redacted, r.dropped, l.seq, ${epochS('l.ts')} AS ts_s, l.kind, l.node, l.status, l.level, l.table_name, l.fields
+  FROM runs r JOIN win l ON l.source_id = r.source_id AND l.run_id = r.run_id
+  LEFT JOIN names n ON n.flight_id = r.flight_id
+  WHERE true${shown}
+  ORDER BY r.run_at_s DESC, r.source_id, r.run_id, l.seq
+  LIMIT ${x.limit} OFFSET ${x.offset}`;
+};
+
 const STANDBY_COLUMNS = ['source_id', 'replay_lsn', 'replay_lag_bytes', 'replay_age_s', 'receiver_status', 'contact_age_s',
   'heartbeat_age_s', 'heartbeat_interval_s', 'heartbeat_stale', 'observed_at_s',
   'heartbeat_job', 'heartbeat_job_span_s'];
@@ -986,7 +1049,16 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   },
   lastTransition: { sql: lastTransition, columns: ['source_id', 'action', 'expected_epoch', 'to_lsn', 'confirm', 'at_s'] },
   statusAsOf: { sql: statusAsOf, columns: ['as_of_at_s'] },
-  tableHistory: { sql: tableHistory, columns: ['source_id', 'table_name', 'at_s', 'action', 'dry_run', 'status', 'detail', 'actor'] },
+  tableHistory: { sql: tableHistory, columns: ['source_id', 'table_name', 'at_s', 'action', 'dry_run', 'status', 'detail', 'actor', 'run_id'] },
+  logsSetting: { sql: logsSetting, columns: ['source_id', 'logs_enabled', 'logs_days'] },
+  // the same on an older ops db, without flights.logs_enabled/logs_days
+  logsSettingOld: { sql: (f: Filters) => logsSetting(f, new Set()), columns: ['source_id', 'logs_enabled', 'logs_days'] },
+  lastRuns: { sql: lastRuns, columns: ['source_id', 'ingest_run_id', 'ingest_status', 'apply_run_id', 'apply_status'] },
+  runLogs: {
+    sql: (f: Filters) => runLogs(logQuery(f.source, LOG_DEFAULTS)),
+    columns: ['source_id', 'run_id', 'command', 'flight_name', 'flight_run_id', 'run_at_s', 'run_status', 'run_lines', 'redacted', 'dropped',
+      'seq', 'ts_s', 'kind', 'node', 'status', 'level', 'table_name', 'fields'],
+  },
   tableGaps: { sql: tableGaps, columns: ['source_id', 'table_name', 'kind', 'at_s', 'what', 'open'] },
   sourcePipeline: {
     sql: sourcePipeline,
