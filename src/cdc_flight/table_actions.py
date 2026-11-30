@@ -50,7 +50,7 @@ SCHEMA_HOLD = re.compile(
     r"|replica identity column missing from relation"
     r"|replica identity NOTHING cannot be applied"
     r"|replica identity columns differ from registered key"
-    r"|column .* (dropped or renamed|changed type( \(.*)?)"
+    r"|column .* (dropped or renamed|changed type( .*)?)"
     # dropped-column handling: a mapping that no longer fits, a retired column back below
     # the release level, a mirror column apply doesn't track (map-columns, or repair)
     r"|the column mapping doesn't fit: .*"
@@ -763,7 +763,11 @@ def _type_hold(observed):
         return False
     if observed.get("hold_code") is not None:
         return observed["hold_code"] == "type_changed"
-    return "changed type (its source type" in (observed.get("detail") or "")
+    detail = observed.get("detail") or ""
+    # This release's text, or an older writer's.
+    return (
+        "changed type in PostgreSQL (from " in detail or "changed type (its source type" in detail
+    )
 
 
 def type_change(apply, relation_id, observed):

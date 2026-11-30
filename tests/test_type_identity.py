@@ -42,8 +42,21 @@ def test_which_source_type_changes_keep_every_value(old, new, kept):
 
 def test_reconcile_holds_a_value_changing_retype_and_keeps_a_widening():
     columns = [Column("id", "BIGINT", INT4, -1), col(TEXT)]
-    with pytest.raises(Blocked, match="changed type \\(its source type"):
+    with pytest.raises(Blocked) as held:
         reconcile(columns, descriptor(VARCHAR, 24), ("id",))
+    # The owner-facing text names both source types; the diff lists every retyped column.
+    assert held.value.reason == (
+        "column 'v' changed type in PostgreSQL (from text to character varying(20)); the "
+        "mirror's type in MotherDuck is unchanged. If the change didn't alter any values, "
+        "confirm the type change (no reload needed), then Retry. If values changed, Resync "
+        "the table."
+    )
+    assert held.value.code == "type_changed"
+    assert held.value.diff == dict(
+        changed=[dict(column="v", old="text", new="character varying(20)", mirror_type="VARCHAR")]
+    )
+    with pytest.raises(Blocked, match=r"Resync the table \(an exact re-snapshot\) or start"):
+        reconcile(columns, descriptor(VARCHAR, 24), ("id",), append=True)
     widened = reconcile(
         [Column("id", "BIGINT", INT4, -1), col(VARCHAR, 14)], descriptor(TEXT, -1), ("id",)
     )
@@ -98,3 +111,42 @@ def test_the_report_lists_a_retype_and_accept_rewrites_only_after_its_dry_run(
     (entry,) = type_identity.report(apply, pg)[table]
     assert entry["verdict"] == "widened"
     assert type_identity.accept(apply, pg, table, dry_run=True)["status"] == "already"
+
+
+@pytest.mark.parametrize(
+    "oid,typmod,text",
+    [
+        (25, -1, "text"),
+        (1043, 10004, "character varying(10000)"),
+        (1043, -1, "character varying"),
+        (1042, 5, "character(1)"),
+        (1700, ((12 << 16) | 2) + 4, "numeric(12,2)"),
+        (1700, -1, "numeric"),
+        (23, -1, "integer"),
+        (20, -1, "bigint"),
+        (1184, -1, "timestamp with time zone"),
+        (1184, 3, "timestamp(3) with time zone"),
+        (1083, 0, "time(0) without time zone"),
+        (1007, -1, "integer[]"),
+        (1015, 24, "character varying(20)[]"),
+        (99999, -1, "oid 99999"),
+        (99999, 7, "oid 99999 typmod 7"),
+    ],
+)
+def test_a_source_type_reads_as_postgresql_writes_it(oid, typmod, text):
+    from cdc_flight.mirror import source_type_text
+
+    assert source_type_text(oid, typmod) == text
+
+
+def test_a_type_hold_lists_every_retyped_column():
+    columns = [Column("id", "BIGINT", INT4, -1), col(TEXT), Column("w", "VARCHAR", TEXT, -1)]
+    incoming = {
+        "identity": "d",
+        "columns": [[1, "id", INT4, -1], [0, "v", VARCHAR, 24], [0, "w", VARCHAR, 9]],
+    }
+    with pytest.raises(Blocked) as held:
+        reconcile(columns, incoming, ("id",))
+    assert held.value.reason.startswith("column 'v' changed type in PostgreSQL")
+    assert [c["column"] for c in held.value.diff["changed"]] == ["v", "w"]
+    assert held.value.diff["changed"][1]["new"] == "character varying(5)"

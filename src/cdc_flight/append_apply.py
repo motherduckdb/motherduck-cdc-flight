@@ -75,7 +75,7 @@ def append_batch(apply, relation_id, current, events, descriptors):
             try:
                 # Identity-agnostic: reconcile's identity checks are about a key.
                 value = json.loads(descriptors[version])
-                columns = reconcile(columns, dict(value, identity="f"), ())
+                columns = reconcile(columns, dict(value, identity="f"), (), append=True)
             except Blocked as exc:
                 exc.commit_lsn = commit
                 return _append_cut(apply, relation_id, current, events, exc, descriptors)

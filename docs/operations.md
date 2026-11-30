@@ -202,7 +202,7 @@ mirror statement set both, so a later state change by an older build never shows
 |---|---|---|
 | `append_update`, `append_delete` | needs_action | an UPDATE or DELETE on an insert-only table; resync, quarantine its unit, start-from-log, or remove it |
 | `append_keyed_frames` | needs_action | an insert-only table's frames carry a key; remove the table and add it again |
-| `type_changed` | needs_action | a column's source type changed under the same mirror type; `tables accept-types` (a benign widening) or resync |
+| `type_changed` | needs_action | a column's PostgreSQL type changed under the same mirror type; the detail names the type before and after, and `apply_status.schema_diff` lists every retyped column (`changed`: column, `old`, `new`, `mirror_type`). If no value changed, confirm the type change (`accept-types`), then retry; if values changed, resync |
 | `schema_changed` | needs_action | a column was renamed or retyped in the mirror, dropped together with another column change (or dropped at all before dropped-column handling is active, below), the replica identity is missing, NOTHING or differs, a reserved prefix, or duplicate names; for a missing column, `map-columns` (`apply_status.schema_diff` lists the missing and added columns) then retry; otherwise repair the mirror and retry, or resync |
 | `source_mismatch` | needs_action | the reader refused the stored binding or protocol |
 | `poison` | needs_action | one unit's data error; quarantine the unit, or repair and retry |
