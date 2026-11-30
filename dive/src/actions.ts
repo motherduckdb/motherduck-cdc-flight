@@ -26,6 +26,8 @@ export type ActionName =
   | 'retry'
   | 'resync'
   | 'start-from-log'
+  | 'map-columns'
+  | 'set-dropped-columns'
   | 'resync-all'
   | 'compact-now'
   | 'add'
@@ -41,6 +43,8 @@ export const ACTIONS: Record<ActionName, { flight: FlightKind; label: string; tr
   retry: { flight: 'table_action', label: 'Retry', triggers: false },
   resync: { flight: 'table_action', label: 'Resync', triggers: true },
   'start-from-log': { flight: 'table_action', label: 'Start from log', triggers: false },
+  'map-columns': { flight: 'table_action', label: 'Resolve missing columns', triggers: false },
+  'set-dropped-columns': { flight: 'table_action', label: 'Change dropped-columns setting', triggers: false },
   'resync-all': { flight: 'table_action', label: 'Resync next queued table', triggers: true },
   'compact-now': { flight: 'table_action', label: 'Compact now', triggers: true },
   add: { flight: 'table_membership', label: 'Enable', triggers: true },
@@ -54,6 +58,10 @@ export const ACTIONS: Record<ActionName, { flight: FlightKind; label: string; tr
 /** The typed-first actions take their exact confirmation on every run, dry runs included: the
  * viewer types it before the preview. */
 export const TYPED_FIRST: ActionName[] = ['quarantine', 'recover-slot', 'skip-to-lsn', 'delete-source'];
+
+/** The actions whose confirmation the dry run returns (actions.json real_run_only): the real
+ * run sends it back as CDC_CONFIRM; the owner's Run in the panel is the approval. */
+export const REAL_RUN_CONFIRM: ActionName[] = ['map-columns', 'set-dropped-columns'];
 
 /** action_flight.RESYNC_COST, shown in a resync's preview. */
 export const RESYNC_COST: Record<string, string> = {
@@ -86,6 +94,12 @@ export type ActionInputs = {
   expectedEpoch?: number;
   /** "X/Y" */
   toLsn?: string;
+  /** map-columns: "old:new[,old:new]", "name[,name]", and retire | remove (blank: the table's) */
+  renames?: string;
+  drops?: string;
+  dropMode?: string;
+  /** set-dropped-columns: retire | remove | default */
+  droppedColumns?: string;
 };
 
 /** The inputs a run sends; the rest only build a confirmation literal. */
@@ -98,6 +112,8 @@ const USES: Record<ActionName, SentInput[]> = {
   retry: ['table', 'expectedBlockedLsn'],
   resync: ['table', 'expectedState'],
   'start-from-log': ['table'],
+  'map-columns': ['table', 'renames', 'drops', 'dropMode', 'confirm'],
+  'set-dropped-columns': ['table', 'droppedColumns', 'confirm'],
   'resync-all': [],
   'compact-now': [],
   add: ['table'],
@@ -116,6 +132,10 @@ const KEY_OF: Record<SentInput, string> = {
   confirm: 'CDC_CONFIRM',
   expectedEpoch: 'CDC_EXPECTED_EPOCH',
   toLsn: 'CDC_TO_LSN',
+  renames: 'CDC_RENAMES',
+  drops: 'CDC_DROPS',
+  dropMode: 'CDC_DROP_MODE',
+  droppedColumns: 'CDC_DROPPED_COLUMNS',
 };
 
 /** An LSN as the Flights write it (lsn_text): "X/Y" in upper-case hex, no leading
@@ -220,7 +240,16 @@ export type AuditResult = {
   remaining?: number | null;
   lifecycle?: string | null;
   startedBy?: string | null;
+  /** a real_run_only action's confirmation, from its dry run (REAL_RUN_CONFIRM) */
+  confirm?: string | null;
 };
+
+/** The inputs a real run sends: the preview's, plus the confirmation its dry run returned
+ * for a REAL_RUN_CONFIRM action (null when that is missing: nothing to send). */
+export function realRunInputs(action: ActionName, previewed: ActionInputs, result: AuditResult | null): ActionInputs | null {
+  if (!REAL_RUN_CONFIRM.includes(action)) return previewed;
+  return result?.confirm ? { ...previewed, confirm: result.confirm } : null;
+}
 
 /** The two `already` dry runs that still need a real run: delete on a
  * `deleting` source, and an epoch transition's repeat path (a leftover slot to drop).
@@ -343,6 +372,17 @@ export const EXAMPLES: Record<ActionName, ActionInputs[]> = {
   ],
   resync: ['needs_resync', 'needs_action', 'paused', 'live'].map((state) => ({ table: 'public.items', expectedState: state })),
   'start-from-log': [{ table: 'public.items' }],
+  // a real run carries the dry run's confirmation (REAL_RUN_CONFIRM)
+  // each drop carries its own mode (name:retire or name:remove); CDC_DROP_MODE stays blank
+  'map-columns': [
+    { table: 'public.items', renames: 'name:full_name' },
+    { table: 'public.items', drops: 'note:retire,tag:remove' },
+    { table: 'public.items', renames: 'name:full_name', drops: 'note:retire', confirm: 'MAP COLUMNS public.items 0123456789ab' },
+  ],
+  'set-dropped-columns': [
+    ...['retire', 'remove', 'default'].map((v) => ({ table: 'public.items', droppedColumns: v })),
+    { table: 'public.items', droppedColumns: 'remove', confirm: 'SET DROPPED COLUMNS public.items remove' },
+  ],
   'resync-all': [{}],
   'compact-now': [{}],
   add: [{ table: 'public.items' }],

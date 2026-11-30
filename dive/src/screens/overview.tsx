@@ -6,6 +6,8 @@ import { formatInt, formatTs } from '../format';
 import { CopyLink, LAG_NOTE, NameLink, ReadOnlyNotice, SOURCE_CLOCK, SourcePill, StatusPill, TickLegend, Ticks, useReadOnly, useRows, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
 import { byProblem, details, isIssue, lastUpdated, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, ticksOf, usually, visible, wal, type SourceRow, type TableRow } from '../model';
 import * as Q from '../queries';
+import { ActionText } from '../action';
+import { actionsOf } from '../fixes';
 import { caps, card, CARD, INK, LABEL, MONO, MUTED, PAGE, RULE, STATUS, toggle, walColor, type Tick } from '../theme';
 
 
@@ -176,7 +178,7 @@ function SourceCard({ s, tables, head, marks, only, readOnly, collapsedOnly = fa
                   <span style={{ gridArea: 'status' }}>{st === 'unknown' ? <span style={{ ...pillUnknown }}>Unknown</span> : <StatusPill status={st} />}</span>
                   <span style={{ gridArea: 'table', minWidth: 0 }}><NameLink onClick={() => v.openTable(s.source_id, t.table_name)}>{t.table_name}</NameLink></span>
                   <span style={{ gridArea: 'details', minWidth: 0, display: 'flex', flexDirection: 'column', gap: 2, overflowWrap: 'anywhere' }}>
-                    <span>{d.why}</span>
+                    <span><ActionText text={d.why} actions={actionsOf(t)} /></span>
                     {d.since ? <span style={{ fontSize: 12, color: MUTED }}>{d.since}</span> : null}
                   </span>
                   <span className="wide-only" style={{ gridArea: 'updated', fontFamily: MONO, fontSize: 12, whiteSpace: 'nowrap' }}>{lastUpdated(t)}</span>

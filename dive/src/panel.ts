@@ -2,6 +2,7 @@
 // (kept out of action.tsx so they test without a browser runtime).
 import { ACTIONS, flightLiteral, needsNewPreview, TYPED_FIRST, type ActionInputs, type ActionName, type Phase } from './actions';
 import { PAGE, STATUS } from './theme';
+import type { MapColumns } from './model';
 
 /** `observed` as label/value pairs: keys in words, LSN numbers as X/Y, nested values compact. */
 export function observedFacts(observed: Record<string, unknown> | null): [string, string][] {
@@ -52,6 +53,7 @@ export function deleteLists(drops: unknown, dba: unknown): { drops: string[]; db
  */
 export const NAME: Record<ActionName, string> = {
   pause: 'Pause', resume: 'Resume', retry: 'Retry', resync: 'Resync', 'start-from-log': 'Start From Log',
+  'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Change Dropped-Columns Setting',
   'resync-all': 'Resync', 'compact-now': 'Compaction', add: 'Enable', remove: 'Remove', quarantine: 'Quarantine',
   'recover-slot': 'Recover Slot', 'skip-to-lsn': 'Skip To LSN', 'delete-source': 'Delete Source',
 };
@@ -59,7 +61,8 @@ export const nameOf = (spec: { action: ActionName; title?: string }) => (spec.ti
 
 export const RUNNING: Record<ActionName, string> = {
   pause: 'Pausing table sync', resume: 'Resuming table sync', retry: 'Retrying table sync', resync: 'Resyncing table',
-  'start-from-log': 'Starting table from the changelogs', 'resync-all': 'Resyncing next queued table', 'compact-now': 'Compacting change log',
+  'start-from-log': 'Starting table from the changelogs', 'map-columns': 'Resolving missing columns',
+  'set-dropped-columns': 'Changing the dropped-columns setting', 'resync-all': 'Resyncing next queued table', 'compact-now': 'Compacting change log',
   add: 'Enabling table', remove: 'Removing table', quarantine: 'Quarantining batch', 'recover-slot': 'Recovering slot',
   'skip-to-lsn': 'Skipping to LSN', 'delete-source': 'Deleting source',
 };
@@ -72,6 +75,9 @@ const DONE: Partial<Record<ActionName, string>> = {
   remove: 'This table has been removed. Changelogs are no longer ingested for it; the replica table is kept as it is.',
   quarantine: 'The failed batch has been set aside, and newer changelogs are being applied to the replica table. The batch is a recorded gap until a resync.',
   'start-from-log': 'This table has restarted from the current position in the changelogs. Rows inserted before then aren’t in the replica table.',
+  // approved (D): the mapping waits for a separate Retry; a setting applies to later drops
+  'map-columns': 'Use the "Retry" action to apply the mapping.',
+  'set-dropped-columns': 'Applies to columns dropped from now on; columns already dropped stay as they are.',
   'recover-slot': 'A new replication slot and epoch have begun. Every replica table needs a rebuild (from the Recovery panel; insert-only tables from their drawers).',
   'skip-to-lsn': 'The slot has moved forward and a new epoch has begun. Every replica table needs a resync.',
   'delete-source': 'This source has been deleted. The replica databases and the change log are kept.',
@@ -91,6 +97,8 @@ export const startedText = (action: ActionName, triggered: string, insertOnly = 
 const ALREADY: Record<ActionName, string> = {
   pause: 'This table is already paused.', resume: 'This table is already updating.', retry: 'This table is no longer blocked.',
   resync: 'This table is already being rebuilt.', 'start-from-log': 'This table already reads from the changelogs.',
+  'map-columns': 'This mapping is already recorded. Use the "Retry" action to apply it.',
+  'set-dropped-columns': 'This table already uses that setting.',
   'resync-all': 'No table needs a resync.', 'compact-now': 'The change log is already compacted.', add: 'This table is already enabled.',
   remove: 'This table is already removed.', quarantine: 'This batch is already set aside.',
   'recover-slot': 'This source already has a working slot.', 'skip-to-lsn': 'This source is already past that position.',
@@ -265,14 +273,61 @@ export function readyButtons(confirming: boolean, expired: boolean): ('back' | '
  * one place for both the panel's buttons (PanelView) and what preview() sends (ActionPanel).
  * Typed-first actions send their exact confirmation on every run.
  */
-export function panelInputs(spec: { action: ActionName; inputs: ActionInputs; source: string }, typed: string, toLsn: string) {
+export function panelInputs(
+  spec: { action: ActionName; inputs: ActionInputs; source: string; columns?: MapColumns },
+  typed: string,
+  toLsn: string,
+  choices: Record<string, ColumnChoice> = {},
+) {
   const typedFirst = TYPED_FIRST.includes(spec.action);
+  // Resolve missing columns: the owner fills its form before the preview
+  if (spec.action === 'map-columns' && spec.columns) {
+    const m = mapInputs(spec.columns, choices);
+    return { typedFirst, formFirst: true, inputs: { ...spec.inputs, ...m.inputs }, literal: null, literalOk: m.ok };
+  }
   const inputs: ActionInputs = typedFirst
     ? { ...spec.inputs, toLsn: spec.action === 'skip-to-lsn' ? toLsn : spec.inputs.toLsn, confirm: spec.inputs.confirm ?? typed }
     : spec.inputs;
   const literal = typedFirst ? spec.inputs.confirm ?? flightLiteral(spec.action, { ...inputs, confirm: undefined }, spec.source) : null;
   const literalOk = !typedFirst || (literal !== null && (spec.inputs.confirm !== undefined || typed === literal));
-  return { typedFirst, inputs, literal, literalOk };
+  return { typedFirst, formFirst: false, inputs, literal, literalOk };
+}
+
+/** One missing column's answer in the Resolve missing columns form. */
+export type ColumnChoice = { kind: 'rename'; to: string } | { kind: 'drop'; mode: 'retire' | 'remove' };
+
+/** The form's starting answers: every missing column dropped, per the table's setting. */
+export const defaultChoices = (c: MapColumns): Record<string, ColumnChoice> =>
+  Object.fromEntries(c.missing.map((m) => [m.name, { kind: 'drop', mode: c.defaultDrop } as ColumnChoice]));
+
+/** The new columns a missing one can be renamed to: the same mirror type (the dry run checks
+ * the source types and refuses a rename that would change values). */
+export const renameTargets = (c: MapColumns, name: string) => {
+  const from = c.missing.find((m) => m.name === name);
+  return from ? c.added.filter((a) => a.type === from.type && sendable(a.name)) : [];
+};
+
+/** Whether the Flight's inputs can carry a column name: CDC_RENAMES and CDC_DROPS take no comma,
+ * colon or edge space (action_base), so such a column can't be resolved from the form. */
+export const sendable = (name: string): boolean => !/[,:]/.test(name) && name.trim() === name && name !== '';
+
+/** The map-columns inputs for the form's answers: CDC_RENAMES "old:new,…" and CDC_DROPS
+ * "name:mode,…", each drop with its own mode (blank CDC_DROP_MODE); ok when every missing
+ * column is answered and each new column is a rename target at most once. */
+export function mapInputs(c: MapColumns, choices: Record<string, ColumnChoice>): { inputs: ActionInputs; ok: boolean } {
+  const answers = c.missing.map((m) => [m.name, choices[m.name] ?? { kind: 'drop', mode: c.defaultDrop }] as const);
+  const renames = answers.flatMap(([n, a]) => (a.kind === 'rename' ? [[n, a.to] as const] : []));
+  const drops = answers.flatMap(([n, a]) => (a.kind === 'drop' ? [`${n}:${a.mode}`] : []));
+  const targets = renames.map(([, to]) => to);
+  const ok = c.missing.every((m) => sendable(m.name))
+    && renames.every(([n, to]) => to !== '' && renameTargets(c, n).some((t) => t.name === to)) && new Set(targets).size === targets.length;
+  return {
+    inputs: {
+      ...(renames.length ? { renames: renames.map(([n, to]) => `${n}:${to}`).join(',') } : {}),
+      ...(drops.length ? { drops: drops.join(',') } : {}),
+    },
+    ok,
+  };
 }
 
 /** A run is in flight (the panel can't close, other actions wait). */
@@ -287,3 +342,24 @@ const LIFECYCLE_TEXT: Record<string, string> = {
 /** The visible line under a disabled action button (user, 2026-11-12): blocked()'s reason,
  * a source lifecycle fragment written as a sentence. */
 export const disabledReason = (why: string): string => LIFECYCLE_TEXT[why] ?? why;
+
+/** A text's parts for rendering (DEVELOPING.md "Docs rules"): `name` is code style, and an
+ * action named as its exact label in double quotes plus "action" (“Retry” action, "Retry"
+ * action) is an action chip. Plain text otherwise. */
+export type TextPart = { kind: 'text' | 'code' | 'action'; text: string };
+export function textParts(text: string): TextPart[] {
+  const parts: TextPart[] = [];
+  const re = /`([^`]+)`|["“]([^"”]+)["”] action\b/g;
+  let at = 0;
+  for (let m = re.exec(text); m; m = re.exec(text)) {
+    if (m.index > at) parts.push({ kind: 'text', text: text.slice(at, m.index) });
+    parts.push(m[1] !== undefined ? { kind: 'code', text: m[1] } : { kind: 'action', text: m[2] });
+    at = m.index + m[0].length;
+  }
+  if (at < text.length) parts.push({ kind: 'text', text: text.slice(at) });
+  return parts;
+}
+
+/** Why the form can't resolve a column (proposed, pending the user's OK). */
+export const unsendableText = (name: string): string =>
+  `Column \`${name}\` can’t be resolved here: its name has a comma or a colon, or starts or ends with a space. Use the "Resync" action.`;

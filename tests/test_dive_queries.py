@@ -630,7 +630,7 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
         assert again == []  # idempotent: nothing on a current schema
     screens = every(path)
     assert screens.pop("statusAsOf") == [{"as_of_at_s": None}]  # an aggregate: no status yet
-    assert len(screens.pop("opsColumns")) == 10  # the probe: every optional column exists
+    assert len(screens.pop("opsColumns")) == 13  # the probe: every optional column exists
     assert all(rows == [] for rows in screens.values())
 
 
@@ -976,8 +976,7 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
     assert flights_used == set(names)
     # start-snapshot and accept-types reach the Dive in a follow-up
     # that wires their panel forms; until then they run through MD_RUN_FLIGHT or the CLI.
-    # (set-dropped-columns: the Dive's table detail, with map-columns)
-    not_yet_rendered = {"start-snapshot", "accept-types", "set-dropped-columns", "map-columns"}
+    not_yet_rendered = {"start-snapshot", "accept-types"}
     assert (
         set(SNAPSHOT["actions"])
         == (set(action_flight.USES) | {a for spec in list(specs.values())[1:] for a in spec.uses})
@@ -1617,6 +1616,7 @@ def test_each_table_status_rule(tmp_path):
     assert s["demo"]["every_s"] == 120
 
 
+RETIRED = '[["note","VARCHAR",25,-1,90,"2026-11-30T16:00:00+00:00"]]'
 TYPE_DIFF = (
     '{"schema_version": "1", "changed": [{"column": "v", "old": "text",'
     ' "new": "character varying(10000)", "mirror_type": "VARCHAR"}]}'
@@ -1684,6 +1684,11 @@ def test_append_and_catalog_hold_states(tmp_path):
             " WHERE table_name = 'facts'"
         )
         con.execute("UPDATE apply_status SET schema_diff = ? WHERE table_name = 'typ'", [TYPE_DIFF])
+        con.execute(
+            "UPDATE apply_status SET retired_columns = ?, dropped_columns = 'remove',"
+            " dropped_columns_source = 'table' WHERE table_name = 'typ'",
+            [RETIRED],
+        )
         # facts: started from the log at S (its own generation), replacing g1 (kept aside)
         con.execute(
             "INSERT INTO backfill_status BY NAME SELECT 'ap' AS source_id, g AS generation_id,"
@@ -1769,6 +1774,14 @@ def test_append_and_catalog_hold_states(tmp_path):
     # the held type change, passed through for the drawer's "(old → new)"; NULL elsewhere
     assert by["typ"]["schema_diff"] == TYPE_DIFF
     assert by["chg"]["schema_diff"] is None
+    # the dropped columns and the setting, for the drawer; NULL from an older writer
+    t = by["typ"]
+    assert (t["retired_columns"], t["dropped_columns"], t["dropped_columns_source"]) == (
+        RETIRED,
+        "remove",
+        "table",
+    )
+    assert (by["chg"]["retired_columns"], by["chg"]["dropped_columns"]) == (None, None)
     assert "over the append snapshot limit" in by["new"]["detail"]
     assert by["first"]["detail"] == "the snapshot copy was interrupted; start over"
     assert by["rfail"]["rebuild_error"] == "the snapshot copy was interrupted; start over"
@@ -1913,7 +1926,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
             deploy_dive.create_schema(con)
     _, rows = read(full, "opsColumns")
     names = {r["col"] for r in rows}
-    assert len(names) == 10  # every optional column is one the deploy creates
+    assert len(names) == 13  # every optional column is one the deploy creates
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{old}' AS cdc_ops")
         con.execute("USE cdc_ops")

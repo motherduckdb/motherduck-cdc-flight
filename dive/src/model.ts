@@ -23,6 +23,12 @@ export type TableRow = {
   rebuild_error: string | null; refused_detail: string | null; waits_for_ingest: boolean | null;
   /** the held schema change, as JSON (apply_status.schema_diff); NULL from an older writer */
   schema_diff?: string | null;
+  /** columns dropped at the source and kept with old values, as JSON (apply_status.retired_columns) */
+  retired_columns?: string | null;
+  /** the table's dropped-columns setting, retire | remove, and whether it is the table's own
+   * (table) or the source default (source); NULL from an older writer: retire, the default */
+  dropped_columns?: string | null;
+  dropped_columns_source?: string | null;
 };
 
 export type SourceRow = {
@@ -157,6 +163,7 @@ export function details(t: TableRow, tz?: string): { why: string; since: string 
   const ts = (s: number | null) => formatTs(s, tz);
   switch (t.kind) {
     case 'blocked':
+      if (mapsColumns(t)) return { why: lostColumnsText(t), since: `Blocked since ${ts(t.since_at_s)} (${formatAge(t.held_for_s)})` };
       // No per-table failure step exists in cdc_ops: the Flight's own fixed message instead.
       return { why: `Sync failed: ${t.detail ?? 'unknown error'}`, since: `Blocked since ${ts(t.since_at_s)} (${formatAge(t.held_for_s)})` };
     case 'registry':
@@ -216,6 +223,55 @@ const CATALOG_TEXT: Record<string, string> = {
   column_rewrite: 'a column was added while the table was rewritten',
 };
 /** The column a type hold names (mirror.py: `column 'c' changed type …`). */
+export type DiffColumn = { name: string; type: string; pgType: string | null };
+/** What the Resolve missing columns form offers: each missing column, the new columns it can be renamed
+ * to (same mirror type), which new names are columns dropped earlier, and the default drop. */
+export type MapColumns = { missing: DiffColumn[]; added: DiffColumn[]; retired: string[]; defaultDrop: 'retire' | 'remove' };
+const diffColumns = (v: unknown): DiffColumn[] =>
+  Array.isArray(v)
+    ? v.filter((c) => Array.isArray(c) && typeof c[0] === 'string').map((c) => ({ name: c[0], type: S(c[1]), pgType: c[2] == null ? null : S(c[2]) }))
+    : [];
+
+/** A schema change that loses columns (schema_diff of a schema_changed hold): the missing
+ * columns and the new ones, each [name, mirror type, PostgreSQL type]. */
+export function lostColumns(diff: string | null | undefined): { missing: DiffColumn[]; added: DiffColumn[] } {
+  try {
+    const d = JSON.parse(S(diff)) as { missing?: unknown; added?: unknown } | null;
+    return { missing: diffColumns(d?.missing), added: diffColumns(d?.added) };
+  } catch {
+    return { missing: [], added: [] };
+  }
+}
+
+/** A table held on a schema change that loses columns, which map-columns answers. */
+export const mapsColumns = (t: Pick<TableRow, 'kind' | 'reason' | 'schema_diff'>): boolean =>
+  t.kind === 'blocked' && t.reason === 'schema_changed' && lostColumns(t.schema_diff).missing.length > 0;
+
+const codeList = (cs: DiffColumn[]) => cs.map((c) => `\`${c.name}\``).join(', ');
+/** The hold line (approved): which columns no longer exist, and which are new; `name` is
+ * code style (renderCode). */
+export function lostColumnsText(t: Pick<TableRow, 'schema_diff'>): string {
+  const { missing, added } = lostColumns(t.schema_diff);
+  const gone = missing.length === 1
+    ? `Column ${codeList(missing)} no longer exists in PostgreSQL.`
+    : `Columns ${codeList(missing)} no longer exist in PostgreSQL.`;
+  if (!added.length) return gone;
+  return `${gone} ${added.length === 1 ? `New column ${codeList(added)} detected.` : `New columns ${codeList(added)} detected.`}`;
+}
+
+/** Columns dropped at the source and kept with their old values (retired_columns: [name,
+ * mirror type, type oid, typmod, LSN, time?]); the time only on entries a newer apply wrote. */
+export function retiredColumns(json: string | null | undefined): { name: string; type: string; at: string | null }[] {
+  try {
+    const v = JSON.parse(S(json)) as unknown;
+    return Array.isArray(v)
+      ? v.filter((c) => Array.isArray(c) && typeof c[0] === 'string').map((c) => ({ name: c[0], type: S(c[1]), at: typeof c[5] === 'string' ? c[5] : null }))
+      : [];
+  } catch {
+    return [];
+  }
+}
+
 /** The columns a type_changed hold names in schema_diff, with their old and new source
  * types; empty when it has none (NULL from an older writer, or not valid JSON). An entry
  * without both types is left out. */

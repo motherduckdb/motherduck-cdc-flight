@@ -3,6 +3,7 @@
 // owner can open it (src/owner.ts); MotherDuck's RUN permission is the enforcement.
 // The state machine is src/actions.ts; this file wires it to the Flight-run hooks, the
 // share refresh and the run's audit row, found by the CDC_REQUEST_ID each launch sends.
+import type { MapColumns } from './model';
 import { createContext, useCallback, useContext, useEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { useFlightRun, useRunFlight, useSQLQuery } from '@motherduck/react-sql-query';
 import {
@@ -10,6 +11,7 @@ import {
   PREVIEW_OFFER_MS,
   TYPED_FIRST,
   buildConfig,
+  realRunInputs,
   continuable,
   flightLiteral,
   lifecycleBlocks,
@@ -25,13 +27,13 @@ import {
   type Phase,
 } from './actions';
 import { N, S, formatTs, listOf, rowsOf } from './format';
-import { auditNext, consequence, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
+import { auditNext, consequence, defaultChoices, renameTargets, sendable, unsendableText, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
 import { CHECK_MS, clock, manualAllowed, passStep, refreshDue, refreshGivenUp } from './refresh';
 import { RefreshTick, useReadOnly, useRows } from './kit';
 import { sourceRow, who } from './model';
 import * as Q from './queries';
-import { caps, CARD, DISABLED, INK, MONO, MUTED, PAGE, STATUS } from './theme';
+import { caps, CARD, DISABLED, INK, MONO, MUTED, PAGE, RULE, STATUS } from './theme';
 
 /** What a button opens: the action, its inputs (from the row on screen) and the panel's
  * words for it. */
@@ -49,6 +51,10 @@ export type ActionSpec = {
   would: string;
   /** what it costs, if anything */
   cost?: string;
+  /** map-columns: the form's rows and choices (the hold's schema_diff) */
+  columns?: MapColumns;
+  /** the actions its result text may name ("Retry" action), by label: chips in the panel */
+  next?: Record<string, ActionSpec | undefined>;
 };
 
 type Ctx = {
@@ -271,6 +277,8 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
   // A finished preview stays on screen until the viewer continues to Confirm (panelStep).
   const [confirming, setConfirming] = useState(false);
   const [toLsn, setToLsn] = useState(spec.inputs.toLsn ?? '');
+  const [choices, setChoices] = useState<Record<string, ColumnChoice>>(() => (spec.columns ? defaultChoices(spec.columns) : {}));
+  const setChoice = (name: string, c: ColumnChoice) => setChoices((cs) => ({ ...cs, [name]: c }));
   const [startError, setStartError] = useState<string | null>(null);
   const [tech, setTech] = useState(false);
 
@@ -320,6 +328,7 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
           remaining: r.remaining == null ? null : N(r.remaining),
           lifecycle: (r.lifecycle as string) ?? null,
           startedBy: (r.actor as string) ?? null,
+          confirm: r.confirm ? S(r.confirm) : null,
           runId: r.run_id ? S(r.run_id) : undefined,
           actor: (r.actor as string) ?? null,
           atS: r.at_s == null ? null : N(r.at_s),
@@ -353,7 +362,7 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
   }, [ticking]);
 
   // The typed-first actions send their exact confirmation on every run, the dry run too.
-  const { typedFirst, inputs, literal, literalOk } = panelInputs(spec, typed, toLsn);
+  const { typedFirst, formFirst, inputs, literal, literalOk } = panelInputs(spec, typed, toLsn, choices);
   // The inputs a preview covered, frozen when it starts: the real run sends exactly these.
   const frozen = useRef<ActionInputs>(inputs);
 
@@ -389,8 +398,10 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
   };
   const run = () => {
     if (phase.kind !== 'ready' || !confirming) return;
+    const sent = realRunInputs(spec.action, frozen.current, phase.result);
+    if (!sent) return;
     dispatch({ type: 'confirm', at: Date.now() });
-    if (Date.now() - phase.finishedAt < PREVIEW_OFFER_MS) void launch('run', (requestId) => buildConfig(spec.action, frozen.current, { previewId: phase.previewId, requestId }));
+    if (Date.now() - phase.finishedAt < PREVIEW_OFFER_MS) void launch('run', (requestId) => buildConfig(spec.action, sent, { previewId: phase.previewId, requestId }));
   };
   const finishRun = () => {
     if (phase.kind !== 'continue') return;
@@ -408,7 +419,7 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
   // unless the spec carries it (Finish recovery repeats a recorded transition).
   const autoStarted = useRef(false);
   useEffect(() => {
-    if ((!typedFirst || spec.inputs.confirm !== undefined) && !autoStarted.current) {
+    if (((!typedFirst && !formFirst) || spec.inputs.confirm !== undefined) && !autoStarted.current) {
       autoStarted.current = true;
       preview();
     }
@@ -420,8 +431,8 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
 
   return (
     <PanelView
-      s={{ spec, flightId, phase, confirming, row, current, terminal, waiting: terminal !== null && settled.current !== terminal.runId, now, readyAt, typed, confirmName, toLsn, startError, tech, startPending: start.isPending }}
-      on={{ close, setTech, setTyped, setConfirmName, setToLsn, preview, run, finishRun, runAgain, stopWaiting: () => setGaveUp(true), setConfirming }}
+      s={{ spec, flightId, phase, confirming, row, current, terminal, waiting: terminal !== null && settled.current !== terminal.runId, now, readyAt, typed, confirmName, toLsn, choices, startError, tech, startPending: start.isPending }}
+      on={{ close, setTech, setTyped, setConfirmName, setToLsn, setChoice, preview, run, finishRun, runAgain, stopWaiting: () => setGaveUp(true), setConfirming }}
     />
   );
 }
@@ -443,6 +454,8 @@ export type PanelState = {
   typed: string;
   confirmName: string;
   toLsn: string;
+  /** map-columns: the form's answers, by missing column */
+  choices?: Record<string, ColumnChoice>;
   startError: string | null;
   tech: boolean;
   startPending: boolean;
@@ -453,6 +466,7 @@ export type PanelHandlers = {
   setTyped: (v: string) => void;
   setConfirmName: (v: string) => void;
   setToLsn: (v: string) => void;
+  setChoice?: (name: string, c: ColumnChoice) => void;
   preview: () => void;
   run: () => void;
   finishRun: () => void;
@@ -463,14 +477,15 @@ export type PanelHandlers = {
 
 export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelHandlers; inline?: boolean }) {
   const { spec, flightId, phase, confirming, row, current, terminal, waiting, now, readyAt, typed, confirmName, toLsn, startError, tech, startPending } = s;
-  const { typedFirst, inputs, literal, literalOk } = panelInputs(spec, typed, toLsn);
+  const { typedFirst, formFirst, inputs, literal, literalOk } = panelInputs(spec, typed, toLsn, s.choices);
   const running = panelRunning(phase.kind, startPending);
   const step = panelStep(phase.kind, confirming, phase.kind === 'finished' ? phase.step : undefined);
   const timedOut = previewTimedOut(phase.kind, current?.launchedAt ?? null, terminal !== null, now, PREVIEW_TIMEOUT_MS);
   const countdown = readyAt ? Math.max(0, Math.ceil((CONFIRM_DELAY_MS - (now - readyAt)) / 1000)) : 0;
   const nameNeeded = phase.kind === 'ready' ? typedConfirmation(spec.action, spec.inputs) : null;
   const expired = phase.kind === 'ready' && now - phase.finishedAt >= PREVIEW_OFFER_MS;
-  const runDisabled = phase.kind !== 'ready' || !confirming || countdown > 0 || expired || (nameNeeded !== null && confirmName !== nameNeeded) || startPending;
+  const runDisabled = phase.kind !== 'ready' || !confirming || countdown > 0 || expired || (nameNeeded !== null && confirmName !== nameNeeded) || startPending
+    || realRunInputs(spec.action, spec.inputs, phase.result) === null;
   const title = spec.title ?? ACTIONS[spec.action].label;
   // The run finished; its audit row hasn't shown on the share yet.
   // Plain words while waiting (user, 2026-11-11); the exit code and audit detail are in Run details.
@@ -504,6 +519,9 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
         </ol>
 
         <div style={{ padding: '18px 24px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {formFirst && spec.columns && (phase.kind === 'idle' || (phase.kind === 'finished' && phase.step === 'preview')) ? (
+            <MapColumnsForm columns={spec.columns} choices={s.choices ?? {}} set={on.setChoice ?? (() => {})} />
+          ) : null}
           {typedFirst && (phase.kind === 'idle' || (phase.kind === 'finished' && !(phase.outcome === 'waiting' && phase.previewId))) && spec.inputs.confirm === undefined ? (
             <Box bg={PAGE}>
               <p style={{ margin: 0, fontWeight: 600 }}>{spec.would}</p>
@@ -596,7 +614,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
             <>
               <Box bg={view.bg} role="status">
                 <p style={{ margin: 0, fontWeight: 600, fontSize: 16 }}>{view.title}</p>
-                {view.text ? <p style={{ margin: 0 }}>{view.text}</p> : null}
+                {view.text ? <p style={{ margin: 0 }}>{typeof view.text === 'string' ? <ActionText text={view.text} actions={spec.next} /> : view.text}</p> : null}
                 {view.next ? <p style={{ margin: 0, fontSize: 13 }}>{view.next}</p> : null}
                 {phase.kind === 'finished' ? <Steps steps={withoutListed(phase.result?.nextSteps, row)} /> : null}
               </Box>
@@ -631,7 +649,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
           {phase.kind !== 'running' ? (
             <button type="button" onClick={on.close} disabled={running} style={BUTTON(CARD, running)}>{phase.kind === 'ready' || phase.kind === 'previewing' || phase.kind === 'awaiting_row' || phase.kind === 'idle' ? 'Cancel' : 'Close'}</button>
           ) : null}
-          {typedFirst && phase.kind === 'idle' ? (
+          {(typedFirst || formFirst) && phase.kind === 'idle' ? (
             <button type="button" onClick={on.preview} disabled={!literalOk || startPending} style={BUTTON(INK, !literalOk)}><span style={{ color: literalOk ? CARD : undefined }}>Preview {spec.verb}</span></button>
           ) : null}
           {phase.kind === 'ready'
@@ -727,5 +745,75 @@ function Observed({ row }: { row: Row | null }) {
       </dl>
       {row?.atS ? <p style={{ margin: 0, fontSize: 12, color: MUTED }}>Previewed by {who(row.actor)} at {formatTs(row.atS)}.</p> : null}
     </div>
+  );
+}
+
+/** The Resolve missing columns form (approved wording, D): for each missing column, renamed to a new
+ * column of the same type, dropped keeping its old values, or dropped and removed. */
+export function MapColumnsForm({ columns, choices, set }: { columns: MapColumns; choices: Record<string, ColumnChoice>; set: (name: string, c: ColumnChoice) => void }) {
+  return (
+    <Box bg={PAGE}>
+      {columns.missing.filter((m) => !sendable(m.name)).map((m) => (
+        <p key={`bad-${m.name}`} role="alert" style={{ margin: 0, fontSize: 13, fontWeight: 600 }}><ActionText text={unsendableText(m.name)} /></p>
+      ))}
+      {columns.missing.map((m) => {
+        const c = choices[m.name] ?? { kind: 'drop', mode: columns.defaultDrop };
+        const targets = renameTargets(columns, m.name);
+        const group = `map-${m.name}`;
+        const taken = new Set(Object.entries(choices).flatMap(([n, x]) => (n !== m.name && x.kind === 'rename' ? [x.to] : [])));
+        return (
+          <fieldset key={m.name} style={{ margin: 0, padding: '8px 0', border: 'none', borderTop: `1px solid ${RULE}`, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <legend style={{ padding: 0, fontSize: 14 }}><code style={{ fontFamily: MONO }}>{m.name}</code> <span style={{ color: MUTED, fontSize: 12 }}>({m.pgType ?? m.type})</span></legend>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'baseline', fontSize: 13 }}>
+              <input type="radio" name={group} checked={c.kind === 'rename'} disabled={!targets.length} onChange={() => set(m.name, { kind: 'rename', to: targets.find((t) => !taken.has(t.name))?.name ?? '' })} />
+              <span>
+              Column renamed in PostgreSQL to{' '}
+              <select aria-label={`New name of ${m.name}`} value={c.kind === 'rename' ? c.to : ''} disabled={!targets.length} onChange={(e) => set(m.name, { kind: 'rename', to: e.target.value })} style={{ ...INPUT, minHeight: 0, padding: '2px 6px', maxWidth: '100%' }}>
+                {c.kind !== 'rename' ? <option value="" /> : null}
+                {targets.map((t) => (
+                  <option key={t.name} value={t.name} disabled={taken.has(t.name)}>
+                    {t.name}{columns.retired.includes(t.name) ? ' (dropped earlier: its kept values are discarded)' : ''}
+                  </option>
+                ))}
+              </select>
+              ; existing values move to the new name.
+              </span>
+            </label>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'baseline', fontSize: 13 }}>
+              <input type="radio" name={group} checked={c.kind === 'drop' && c.mode === 'retire'} onChange={() => set(m.name, { kind: 'drop', mode: 'retire' })} />
+              <span>Column dropped in PostgreSQL; keep old values in MotherDuck, and new rows get NULL.</span>
+            </label>
+            <label style={{ display: 'flex', gap: 6, alignItems: 'baseline', fontSize: 13 }}>
+              <input type="radio" name={group} checked={c.kind === 'drop' && c.mode === 'remove'} onChange={() => set(m.name, { kind: 'drop', mode: 'remove' })} />
+              <span>Column dropped in PostgreSQL; remove it and its values from MotherDuck.</span>
+            </label>
+          </fieldset>
+        );
+      })}
+    </Box>
+  );
+}
+
+/** Text with `names` in code style and each named action ("Retry" action) as a chip that opens
+ * it, when `actions` has it by label and the viewer may run it; otherwise the label, quoted,
+ * as the text says it. */
+export function ActionText({ text, actions = {} }: { text: string; actions?: Record<string, ActionSpec | undefined> }) {
+  const { open, blocked } = useActions();
+  const parts = textParts(text);
+  if (parts.length === 1 && parts[0].kind === 'text') return <>{text}</>;
+  return (
+    <>
+      {parts.map((p, i) => {
+        if (p.kind === 'text') return p.text;
+        if (p.kind === 'code') return <code key={i} style={{ fontFamily: MONO, fontSize: '0.92em' }}>{p.text}</code>;
+        const spec = actions[p.text];
+        const why = spec ? blocked(spec) : 'no such action here';
+        return spec && why === null ? (
+          <button key={i} type="button" onClick={() => open(spec)} title={`Open the “${p.text}” action`} style={{ ...caps(11, 0.08), display: 'inline-flex', alignItems: 'center', padding: '1px 8px', margin: '0 2px', border: `1.5px solid ${INK}`, borderRadius: 999, background: CARD, color: INK, verticalAlign: 'baseline' }}>{p.text}</button>
+        ) : (
+          <span key={i}>“{p.text}” action</span>
+        );
+      })}
+    </>
   );
 }
