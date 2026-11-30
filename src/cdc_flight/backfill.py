@@ -142,8 +142,7 @@ MARKER_COLUMN = "marker"
 CATCHUP_OOM = (
     "OutOfMemoryException in catch-up (SQL fold) units {}..{}: MotherDuck ran out of memory "
     'folding this page; use the "Resync" action on a larger MotherDuck instance, or when '
-    "the source's write "
-    "load is lower"
+    "the source's write load is lower"
 )
 
 

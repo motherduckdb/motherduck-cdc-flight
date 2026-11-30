@@ -362,12 +362,18 @@ def perform(log, apply, pg, inputs, *, run_id, actor, owner, trigger, run=None, 
     run.step("done", "ok")
     triggered = dict(flight="backfill", run_id=started, run_number=number)
     out = _out(inputs, result, run_id, triggered=triggered)
-    out["next_steps"] = [
+    out["next_steps"] = started_steps(out["next_steps"], table, append)
+    return out
+
+
+def started_steps(steps, table, append):
+    """An add's next steps once its backfill has started: neither "run backfill" nor, for
+    an append add, the start-from-log step (the snapshot starts its first generation)."""
+    return [
         s
-        for s in out["next_steps"]
+        for s in steps
         if not s.startswith("run backfill") and not (append and s == membership._start_step(table))
     ]
-    return out
 
 
 def main(owner, environ=None):

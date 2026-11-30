@@ -737,3 +737,18 @@ def test_membership_main_records_who_started_the_run(stores, tmp_path, monkeypat
     con = real_connect(files[database])
     used, actor = con.execute("SELECT used_at IS NOT NULL, actor FROM phase2.previews").fetchone()
     assert used and actor.endswith(" (started by alice)"), actor
+
+
+def test_a_started_append_add_drops_its_start_from_log_step():
+    """Once an add's backfill starts, its "run backfill" step goes, and for an append add
+    the start-from-log step too (the snapshot starts its first generation)."""
+    from cdc_flight import membership
+    from cdc_flight.membership_flight import started_steps
+
+    table = "public.t"
+    steps = ["run backfill for public.t", membership._start_step(table), "check the Dive"]
+    assert started_steps(steps, table, append=True) == ["check the Dive"]
+    assert started_steps(steps, table, append=False) == [
+        membership._start_step(table),
+        "check the Dive",
+    ]
