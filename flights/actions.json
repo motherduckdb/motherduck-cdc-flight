@@ -143,7 +143,7 @@
       "actions": {
         "delete-source": {"required": ["CDC_EXPECTED_EPOCH", "CDC_CONFIRM"], "optional": [], "confirm": "both_runs",
           "literal": "DELETE {source}", "triggers": null,
-          "decision_fields": ["epoch", "lifecycle", "slot", "slot_active", "drop", "dba", "format_version", "source_epoch", "checkpoint", "partial", "open_unit_anchor"]}
+          "decision_fields": ["epoch", "lifecycle", "slot", "slot_active", "drop", "dba", "format_version", "source_epoch", "partial"]}
       }
     }
   }

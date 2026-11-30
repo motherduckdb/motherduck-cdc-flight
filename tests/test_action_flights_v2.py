@@ -1532,10 +1532,7 @@ def test_delete_source_dry_then_real_on_format2_drops_postgres_objects_only(dele
     assert delete_core.previews() == [(dry["preview_id"], True)]
 
 
-@pytest.mark.parametrize(
-    "field,delta",
-    [("checkpoint", 0x40), ("source_epoch", 1), ("open_unit_anchor", None), ("partial", None)],
-)
+@pytest.mark.parametrize("field,delta", [("source_epoch", 1), ("partial", None)])
 def test_a_moved_unit_position_makes_the_delete_preview_stale(delete_core, field, delta):
     dry = delete(delete_core, dry_run=True)
     current = delete_core.current()
@@ -1550,6 +1547,17 @@ def test_a_moved_unit_position_makes_the_delete_preview_stale(delete_core, field
     assert out["status"] == "refused" and af.NO_PREVIEW in out["detail"], (field, out)
     assert not delete_core.deleted()
     assert delete_core.previews() == [(dry["preview_id"], False)]
+
+
+def test_a_delete_preview_survives_ingest_moving_the_checkpoint(delete_core):
+    """An ingest run between the dry run and the real run moves the checkpoint (and,
+    with a unit open, its anchor): the delete still spends its preview."""
+    dry = delete(delete_core, dry_run=True)
+    current = delete_core.current()
+    delete_core.set(checkpoint=current["checkpoint"] + 0x40)
+    done = delete(delete_core, dry_run=False, preview=dry["preview_id"])
+    assert done["status"] == "done" and delete_core.deleted(), done
+    assert delete_core.previews() == [(dry["preview_id"], True)]
 
 
 @pytest.mark.parametrize("missing", df.DECISION_FIELDS["delete-source"][6:])
@@ -1571,9 +1579,7 @@ def test_delete_decision_fields_are_pinned():
             "dba",
             "format_version",
             "source_epoch",
-            "checkpoint",
             "partial",
-            "open_unit_anchor",
         )
     }
 
