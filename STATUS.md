@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-11-20. What is built, the open work, and the constraints to preserve. This is an
+Updated 2026-11-30. What is built, the open work, and the constraints to preserve. This is an
 experimental release without official support. How to work in the repository is in
 [DEVELOPING.md](DEVELOPING.md).
 
@@ -13,6 +13,8 @@ experimental release without official support. How to work in the repository is 
 - **Apply** ([dev-docs/apply.md](dev-docs/apply.md)): typed mirrors per table, folded server-side in SQL,
   with the Python fold for the batches SQL can't take; the two folds are held equal by differential tests.
   Per-table holds, quarantine of whole units, catalog checks for DDL that writes no WAL.
+  A dropped column is retired or removed without a rebuild; an ambiguous drop or rename is answered with the
+  "Resolve missing columns" action. Gated features activate at deploy, which records each Flight's release level.
 - **Backfill** ([dev-docs/backfill.md](dev-docs/backfill.md)): generations from a snapshot, caught up from
   the log and published atomically; resync and abandonment; log-only starts; the Flight re-triggers itself
   until published.
@@ -73,18 +75,11 @@ experimental release without official support. How to work in the repository is 
    holds the table, and a DELETE holds it unless `ignore_deletes` is set. Candidates under `REPLICA
    IDENTITY FULL`: a multiset delete/update matching one row equal to the old image, or recording each
    change as history. It changes append apply, not the frozen protocol files.
-9. **Cheaper handling of dropped and renamed columns** (needs a design). Today any DROP COLUMN or RENAME COLUMN
-   holds the table (`schema_changed`), and the fix is a full resync. The change stream names columns but carries
-   no stable column id, so a rename can look like a drop plus an add. Proposal, first step:
-   - an unambiguous drop (a column disappears and every other name and type is unchanged) is applied without a
-     rebuild, either keeping the column with NULL for later rows or dropping it from the mirror;
-   - an ambiguous change still holds, but the hold offers a cheap owner action besides Resync: "renamed X to Y"
-     (rename the mirror column and continue) or "dropped X" (keep it as NULL, or remove it), with the usual
-     preview and confirmation.
-   Follow-up: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`).
-   It changes apply's schema rules, so it needs the design in dev-docs/apply.md and differential tests for both
-   folds.
-9. **Deferred:** the notifier, and the operator drill (the destructive Flights get dry runs only until
+9. **Dropped and renamed columns, follow-up.** Done: an unambiguous drop is retired or removed without a
+   rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
+   Next: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
+   would also catch a same-name drop and re-add.
+10. **Deferred:** the notifier, and the operator drill (the destructive Flights get dry runs only until
    then). Not planned: a separate source/mirror verifier.
 10. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
    mapping a registration conflict before lease acquisition to busy (today it fails loudly and can be
