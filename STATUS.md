@@ -73,6 +73,17 @@ experimental release without official support. How to work in the repository is 
    holds the table, and a DELETE holds it unless `ignore_deletes` is set. Candidates under `REPLICA
    IDENTITY FULL`: a multiset delete/update matching one row equal to the old image, or recording each
    change as history. It changes append apply, not the frozen protocol files.
+9. **Cheaper handling of dropped and renamed columns** (needs a design). Today any DROP COLUMN or RENAME COLUMN
+   holds the table (`schema_changed`), and the fix is a full resync. The change stream names columns but carries
+   no stable column id, so a rename can look like a drop plus an add. Proposal, first step:
+   - an unambiguous drop (a column disappears and every other name and type is unchanged) is applied without a
+     rebuild, either keeping the column with NULL for later rows or dropping it from the mirror;
+   - an ambiguous change still holds, but the hold offers a cheap owner action besides Resync: "renamed X to Y"
+     (rename the mirror column and continue) or "dropped X" (keep it as NULL, or remove it), with the usual
+     preview and confirmation.
+   Follow-up: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`).
+   It changes apply's schema rules, so it needs the design in dev-docs/apply.md and differential tests for both
+   folds.
 9. **Deferred:** the notifier, and the operator drill (the destructive Flights get dry runs only until
    then). Not planned: a separate source/mirror verifier.
 10. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
