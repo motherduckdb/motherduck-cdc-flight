@@ -27,7 +27,7 @@ import {
 import { N, S, formatTs, listOf, rowsOf } from './format';
 import { auditNext, consequence, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
-import { CHECK_MS, clock, manualAllowed, refreshDue } from './refresh';
+import { CHECK_MS, clock, manualAllowed, passStep, refreshDue } from './refresh';
 import { RefreshTick, useReadOnly, useRows } from './kit';
 import { sourceRow, who } from './model';
 import * as Q from './queries';
@@ -131,13 +131,18 @@ function useAutoRefresh(busy: boolean, bump: () => void) {
   const [inFlight, setInFlight] = useState(false);
   const r = useSQLQuery(`REFRESH DATABASE "ops" /* auto ${pass} */`, { enabled: pass > 0 });
   const settled = useRef(0);
+  // whether this pass was seen pending: an earlier pass's success doesn't settle it (passStep)
+  const seen = useRef<{ pass: number; seen: boolean }>({ pass: 0, seen: false });
+  if (seen.current.pass !== pass) seen.current = { pass, seen: false };
+  const step = passStep(seen.current.seen, r);
+  seen.current.seen = step.seen;
   useEffect(() => {
-    if (pass === 0 || settled.current === pass || !(r.isSuccess || r.isError)) return;
+    if (pass === 0 || settled.current === pass || !step.settled) return;
     settled.current = pass;
     setInFlight(false);
     setLastAt(Date.now());
     bump(); // every screen re-reads (rows stay on screen until they answer: kit.tsx useRows)
-  }, [pass, r.isSuccess, r.isError, bump]);
+  }, [pass, step.settled, bump]);
   const start = useCallback(() => {
     setInFlight(true);
     setPass((p) => p + 1);

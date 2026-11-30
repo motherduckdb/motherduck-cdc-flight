@@ -47,3 +47,15 @@ export function keepRows<T>(prev: { key: string; data: T } | null, key: string, 
   if (next.data !== undefined || next.isError) return next.data;
   return prev && prev.key === key ? prev.data : undefined;
 }
+
+/**
+ * Whether this refresh pass has answered. A query's result can still show the previous pass's
+ * success on the first render after its text changes (the local provider sets loading in an
+ * effect), so a pass counts as answered only once it was seen pending: `seen` carries that
+ * across renders.
+ */
+export function passStep(seen: boolean, r: { isLoading: boolean; isSuccess: boolean; isError: boolean }): { seen: boolean; settled: boolean } {
+  const pending = r.isLoading || (!r.isSuccess && !r.isError);
+  const now = seen || pending;
+  return { seen: now, settled: now && !pending };
+}
