@@ -81,7 +81,7 @@ def h(tmp_path):
 
     def lost(source="s"):
         con.execute(
-            "INSERT INTO cdc_ops.main.ingest_status (source_id, epoch, slots, slots_as_of) VALUES (?, 1, ?, ?)",
+            "INSERT OR REPLACE INTO cdc_ops.main.ingest_status (source_id, epoch, slots, slots_as_of) VALUES (?, 1, ?, ?)",
             [
                 source,
                 json.dumps([dict(v=1, name="x", is_current=True, wal_status="lost")]),
@@ -90,7 +90,11 @@ def h(tmp_path):
         )
 
     def healthy(source="s"):
-        con.execute("DELETE FROM cdc_ops.main.ingest_status WHERE source_id = ?", [source])
+        # recovered, not deleted: the source keeps its row (a missing one reads as deleted)
+        con.execute(
+            "UPDATE cdc_ops.main.ingest_status SET slots = ? WHERE source_id = ?",
+            [json.dumps([dict(v=1, name="x", is_current=True, wal_status="reserved")]), source],
+        )
 
     def outbox():
         return con.execute(
@@ -411,6 +415,7 @@ def test_duration():
 
 
 def held(h, table="public.secret_table"):
+    h.con.execute("DELETE FROM cdc_ops.main.apply_status")
     h.con.execute(
         "INSERT INTO cdc_ops.main.apply_status (source_id, relation_id, table_name, state, hold_code, epoch, "
         "applied_lsn, as_of, held_since) VALUES ('s', 7, ?, 'needs_action', 'poison', 1, 1, ?, ?)",
@@ -419,7 +424,9 @@ def held(h, table="public.secret_table"):
 
 
 def unheld(h):
-    h.con.execute("DELETE FROM cdc_ops.main.apply_status")
+    h.con.execute(
+        "UPDATE cdc_ops.main.apply_status SET state = 'live', hold_code = NULL, held_since = NULL"
+    )
 
 
 def test_a_run_killed_between_state_and_outbox_sends_on_the_next(h, monkeypatch):
@@ -631,3 +638,90 @@ def test_smtp_465_uses_implicit_tls(monkeypatch):
     notifier.send_email(notifier.Settings({**base, "CDC_ALERT_SMTP_PORT": "465"}), "s", "b")
     notifier.send_email(notifier.Settings(base), "s", "b")
     assert used == ["SMTP_SSL", "sent", "SMTP", "starttls", "sent"]
+
+
+def test_no_observation_for_a_source_no_longer_deployed(h):
+    """A run that listed flights before delete-source's cleanup removed the source's rows
+    writes nothing back for it; the notifier's own '*' rows are unaffected."""
+
+    class Racing(FakeLister):
+        def flight_ids(self):
+            h.con.execute("DELETE FROM cdc_ops.main.flights WHERE source_id = 's'")  # the cleanup
+            return {"other"}
+
+    h.con.execute(
+        "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name) VALUES ('s', 'apply', 'fa', 'x')"
+    )
+    h.run(lister=Racing())
+    rows = h.con.execute("SELECT source_id FROM cdc_ops.main.alert_observations").fetchall()
+    assert rows == []
+
+
+def test_a_deleted_sources_alerts_close_without_a_resolve(h):
+    h.lost()
+    t0 = NOW.timestamp()
+    h.run(now_s=t0)
+    h.con.execute("UPDATE cdc_ops.main.ingest_status SET lifecycle = 'deleting_or_deleted'")
+    h.run(now_s=t0 + 60)
+    h.run(now_s=t0 + 400)
+    assert [e for _, e, *_ in h.t.sent].count("resolve") == 0
+    assert (
+        h.con.execute("SELECT resolution FROM cdc_ops.main.alert_state").fetchone()[0] == "deleted"
+    )
+
+
+def test_an_unrouted_channels_old_messages_are_skipped_not_given_up(h):
+    h.lost()
+    h.t.down.add("pagerduty")
+    h.run()
+    h.con.execute(
+        "UPDATE cdc_ops.main.alert_outbox SET created_at = current_timestamp - INTERVAL 25 HOUR WHERE channel = 'pagerduty'"
+    )
+    settings = notifier.Settings({**ENV, "CDC_ALERT_ROUTES": "slack:page,notify,digest"})
+    h.run(settings=settings)
+    assert ("pagerduty", "open", "skipped") in h.outbox()
+    assert notifier.failing_channels(h.con, "cdc_ops") == {}
+
+
+def test_the_busy_path_reports_the_lease_skipped(h, capsys):
+    h.con.execute("INSERT INTO cdc_ops.main.notifier_status (id, lease_run, lease_until) "
+                  "VALUES ('notifier', 'other', current_timestamp + INTERVAL 1 MINUTE)")  # fmt: skip
+    h.run()
+    assert "@flight-run lease skipped" in capsys.readouterr().out
+
+
+def test_a_tombstoned_source_gets_no_observation_and_no_new_episode(h, monkeypatch):
+    """A run that read before delete-source tombstoned the source writes nothing back."""
+    h.con.execute(
+        "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name) VALUES ('s', 'apply', 'fa', 'x')"
+    )
+    h.con.execute("INSERT INTO cdc_ops.main.deleted_sources (source_id) VALUES ('s')")
+    h.run(lister=FakeLister(ids={"other"}))  # 'fa' gone: would be flight_missing
+    assert h.con.execute("SELECT count(*) FROM cdc_ops.main.alert_observations").fetchone()[0] == 0
+    # The view read the alert just before the tombstone landed.
+    real = notifier.read_alerts
+
+    def stale(con, database):
+        read_at, _ = real(con, database)
+        a = dict(alert_key="slot|s|1", rule="slot_lost", severity="page", source_id="s", source_label="s",
+                 table_name=None, message="The slot is lost", action="", since_s=None, value=None,
+                 threshold=None, run_id=None)  # fmt: skip
+        return read_at, {a["alert_key"]: a}
+
+    monkeypatch.setattr(notifier, "read_alerts", stale)
+    h.run()
+    assert h.con.execute("SELECT count(*) FROM cdc_ops.main.alert_state").fetchone()[0] == 0
+    assert h.t.sent == []
+
+
+def test_a_tombstoned_sources_open_alerts_close_silently(h):
+    h.lost()
+    t0 = NOW.timestamp()
+    h.run(now_s=t0)
+    h.con.execute("INSERT INTO cdc_ops.main.deleted_sources (source_id) VALUES ('s')")
+    h.run(now_s=t0 + 60)
+    h.run(now_s=t0 + 400)
+    assert [e for _, e, *_ in h.t.sent].count("resolve") == 0
+    assert (
+        h.con.execute("SELECT resolution FROM cdc_ops.main.alert_state").fetchone()[0] == "deleted"
+    )

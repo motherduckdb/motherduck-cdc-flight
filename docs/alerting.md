@@ -171,6 +171,10 @@ sent every time, marked "(flapping)". No resolve is sent for an alert whose open
   (each source's own `[alerts]` wins), and installs the `alerts` view.
 - It refuses a same-named Flight that someone else owns, one with grantees, or one that isn't
   the notifier build (unless `--adopt`).
+- **Check the first run's log.** A secret missing a key that a routed channel needs stops
+  every run before it reads anything, so there's no heartbeat and no `notifier_failing`: only
+  the Flight's run log says why (and the external heartbeat monitor, if set, alerts).
+- A deleted source's open alerts close without a resolve message.
 
 ### Channels and settings
 

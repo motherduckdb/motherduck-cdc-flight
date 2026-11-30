@@ -92,6 +92,13 @@ def test_load_builds_the_config(tmp_path):
             "email needs",
         ),
         (("threshold = 30", "threshold = -1"), "finite number"),
+        (
+            (
+                "digest_hour_utc = 7",
+                'digest_hour_utc = 7\n[notifier.email]\nto = ["password=hunter2"]',
+            ),
+            "credential",
+        ),
     ],
 )
 def test_a_bad_file_is_refused_before_any_call(tmp_path, edit, message):
