@@ -496,7 +496,9 @@ def test_a_flapping_notify_alert_is_sent_after_an_hour_open(h):
     assert events(before) == ["open", "resolve"]  # notified: resolved too
 
 
-def test_a_channel_that_works_again_clears_notifier_failing(h):
+def test_an_undelivered_message_stays_visible_a_day(h):
+    """A later success elsewhere on the channel doesn't hide a message given up on: its own
+    failure may be permanent. It ages out a day after the give-up."""
     h.lost()
     h.t.down.add("pagerduty")
     t0 = NOW.timestamp()
@@ -505,13 +507,45 @@ def test_a_channel_that_works_again_clears_notifier_failing(h):
         "UPDATE cdc_ops.main.alert_outbox SET next_attempt_at = current_timestamp - INTERVAL 1 SECOND"
     )
     h.run(now_s=t0 + 25 * 3600)
+    h.con.execute(
+        "INSERT INTO cdc_ops.main.alert_outbox (id, channel, status, attempts, created_at, sent_at) "
+        "VALUES ('later', 'pagerduty', 'sent', 1, current_timestamp + INTERVAL 1 SECOND, current_timestamp + INTERVAL 1 SECOND)"
+    )
+    assert "undelivered" in notifier.failing_channels(h.con, "cdc_ops")["pagerduty"]
+    h.con.execute(
+        "UPDATE cdc_ops.main.alert_outbox SET gave_up_at = current_timestamp - INTERVAL 25 HOUR WHERE status = 'undelivered'"
+    )
+    assert notifier.failing_channels(h.con, "cdc_ops") == {}
+
+
+def test_a_later_success_clears_repeated_failures(h):
+    h.lost()
+    h.t.down.add("pagerduty")
+    for _ in range(3):
+        h.con.execute(
+            "UPDATE cdc_ops.main.alert_outbox SET next_attempt_at = current_timestamp - INTERVAL 1 SECOND"
+        )
+        h.run()
     assert "pagerduty" in notifier.failing_channels(h.con, "cdc_ops")
-    h.t.down.clear()
     h.con.execute(
         "INSERT INTO cdc_ops.main.alert_outbox (id, channel, status, attempts, created_at, sent_at) "
         "VALUES ('later', 'pagerduty', 'sent', 1, current_timestamp + INTERVAL 1 SECOND, current_timestamp + INTERVAL 1 SECOND)"
     )
     assert notifier.failing_channels(h.con, "cdc_ops") == {}
+
+
+def test_a_row_sending_past_a_day_is_given_up(h):
+    """A send that kills the run every time: never retried forever."""
+    h.lost()
+    h.run()
+    h.con.execute(
+        "UPDATE cdc_ops.main.alert_outbox SET status = 'sending', created_at = current_timestamp - INTERVAL 25 HOUR, "
+        "next_attempt_at = current_timestamp - INTERVAL 1 SECOND"
+    )
+    sent = len(h.t.sent)
+    h.run()
+    assert {s for _, _, s in h.outbox()} == {"undelivered"} and len(h.t.sent) == sent
+    assert set(notifier.failing_channels(h.con, "cdc_ops")) == {"slack", "pagerduty"}
 
 
 def test_three_failures_of_one_message_mark_the_channel(h):

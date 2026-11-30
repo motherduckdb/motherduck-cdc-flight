@@ -54,14 +54,23 @@ def requirements():
     return duckdb_pin() + "\n"
 
 
+def _modules():
+    return [(name, (SRC / f"{name}.py").read_text()) for name in MODULES]
+
+
+def digest():
+    """A short digest of the embedded modules: which build a deployed notifier runs."""
+    return hashlib.sha256("".join(s for _, s in _modules()).encode()).hexdigest()[:16]
+
+
 def source():
     """The notifier Flight's source_code."""
-    modules = [(name, (SRC / f"{name}.py").read_text()) for name in MODULES]
-    digest = hashlib.sha256("".join(s for _, s in modules).encode()).hexdigest()[:16]
+    modules = _modules()
+    digest_ = digest()
     body = ",\n".join(f"    ({name!r}, {text!r})" for name, text in modules)
     text = (
         '"""The cdc-flight notifier (docs/alerting.md), built by scripts/build_notifier.py.\n'
-        f"Modules: {', '.join(MODULES)}; source digest {digest}. Do not edit: rebuild."
+        f"Modules: {', '.join(MODULES)}; source digest {digest_}. Do not edit: rebuild."
         '"""\n\n'
         f"_MODULES = (\n{body},\n)\n" + LOADER
     )
