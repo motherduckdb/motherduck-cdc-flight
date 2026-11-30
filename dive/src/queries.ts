@@ -1050,9 +1050,9 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   lastTransition: { sql: lastTransition, columns: ['source_id', 'action', 'expected_epoch', 'to_lsn', 'confirm', 'at_s'] },
   statusAsOf: { sql: statusAsOf, columns: ['as_of_at_s'] },
   tableHistory: { sql: tableHistory, columns: ['source_id', 'table_name', 'at_s', 'action', 'dry_run', 'status', 'detail', 'actor', 'run_id'] },
-  // as on an ops db without flights.logs_enabled/logs_days (the deploy DDL until they're added);
-  // the full form is checked with the columns added (snapshot `with_columns`)
-  logsSetting: { sql: (f: Filters) => logsSetting(f, new Set()), columns: ['source_id', 'logs_enabled', 'logs_days'] },
+  logsSetting: { sql: logsSetting, columns: ['source_id', 'logs_enabled', 'logs_days'] },
+  // the same on an older ops db, without flights.logs_enabled/logs_days
+  logsSettingOld: { sql: (f: Filters) => logsSetting(f, new Set()), columns: ['source_id', 'logs_enabled', 'logs_days'] },
   lastRuns: { sql: lastRuns, columns: ['source_id', 'ingest_run_id', 'ingest_status', 'apply_run_id', 'apply_status'] },
   runLogs: {
     sql: (f: Filters) => runLogs(logQuery(f.source, LOG_DEFAULTS)),

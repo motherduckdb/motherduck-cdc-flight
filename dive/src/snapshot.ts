@@ -50,8 +50,6 @@ export function render(): string {
         queries: Object.fromEntries(entries),
         // the one query that reads outside the ops share (docs/dive.md): checked offline
         outside: { latestRelease: { url: PYPI_JSON, sql: Q.latestRelease() } },
-        // queries over optional columns the deploy DDL doesn't create yet: checked with them added
-        with_columns: { logsSetting: { all: Q.logsSetting(ALL), source: Q.logsSetting({ source: SNAPSHOT_SOURCE }) } },
         // the Logs screen's query under each filter, for SNAPSHOT_SOURCE (tests/test_dive_queries.py)
         log_queries: Object.fromEntries(Object.entries(LOG_FILTERS).map(([name, patch]) => [name, Q.runLogs(logQuery(SNAPSHOT_SOURCE, { ...LOG_DEFAULTS, ...patch }))])),
         actions,

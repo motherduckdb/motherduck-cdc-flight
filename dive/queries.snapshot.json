@@ -289,6 +289,15 @@
         "logs_enabled",
         "logs_days"
       ],
+      "all": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, logs_enabled, logs_days FROM \"ops\".\"main\".\"flights\" WHERE true)\n  GROUP BY source_id ORDER BY source_id",
+      "source": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, logs_enabled, logs_days FROM \"ops\".\"main\".\"flights\" WHERE true AND source_id = 'phase2')\n  GROUP BY source_id ORDER BY source_id"
+    },
+    "logsSettingOld": {
+      "columns": [
+        "source_id",
+        "logs_enabled",
+        "logs_days"
+      ],
       "all": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, NULL::BOOLEAN AS logs_enabled, NULL::INTEGER AS logs_days FROM \"ops\".\"main\".\"flights\" WHERE true)\n  GROUP BY source_id ORDER BY source_id",
       "source": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, NULL::BOOLEAN AS logs_enabled, NULL::INTEGER AS logs_days FROM \"ops\".\"main\".\"flights\" WHERE true AND source_id = 'phase2')\n  GROUP BY source_id ORDER BY source_id"
     },
@@ -434,12 +443,6 @@
     "latestRelease": {
       "url": "https://pypi.org/pypi/motherduck-pg-cdc-flight/json",
       "sql": "SELECT info.version AS latest FROM read_json('https://pypi.org/pypi/motherduck-pg-cdc-flight/json', columns = {'info': 'STRUCT(version VARCHAR)'})"
-    }
-  },
-  "with_columns": {
-    "logsSetting": {
-      "all": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, logs_enabled, logs_days FROM \"ops\".\"main\".\"flights\" WHERE true)\n  GROUP BY source_id ORDER BY source_id",
-      "source": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, logs_enabled, logs_days FROM \"ops\".\"main\".\"flights\" WHERE true AND source_id = 'phase2')\n  GROUP BY source_id ORDER BY source_id"
     }
   },
   "log_queries": {
