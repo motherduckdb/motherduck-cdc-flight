@@ -18,15 +18,19 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Overview } from './src/screens/overview';
 import { SourcePage } from './src/screens/source';
 import { Drawer } from './src/screens/drawer';
+import { ActionContext, ActionText } from './src/action';
 const SCREENS = { overview: Overview, source: SourcePage, drawer: Drawer };
 export const render = (name) => renderToStaticMarkup(h(SCREENS[name]));
+// a text as the owner sees it: every action may be opened
+const owner = { open: () => {}, blocked: () => null, readOnly: null, flights: {}, flightsLoading: false };
+export const renderText = (text, actions) => renderToStaticMarkup(h(ActionContext.Provider, { value: owner }, h(ActionText, { text, actions })));
 `;
 const out = esbuild.buildSync({
   stdin: { contents: ENTRY, resolveDir: root, loader: 'tsx' },
   bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', logLevel: 'silent',
   alias: { '@motherduck/react-sql-query': resolve(root, 'runtime', 'query-stub.tsx') },
 });
-const mod = { exports: {} as { render: (name: string) => string } };
+const mod = { exports: {} as { render: (name: string) => string; renderText: (text: string, actions: Record<string, unknown>) => string } };
 new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
 
 type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'sourceSlots' | 'other';
@@ -142,4 +146,12 @@ test('the History names actions by their labels, never their API names', () => {
   assert.match(html, /alice used the "Retry" action/);
   assert.match(html, /alice previewed the "Start first copy" action/);
   assert.doesNotMatch(html, /map-columns|accept-types|start-snapshot/);
+});
+
+test('an action chip keeps the word "action" after it; a name the screen can’t open stays quoted', () => {
+  const spec = { source: 'shop', action: 'retry', inputs: { table: 'public.orders' }, target: 'public.orders', verb: 'retry', would: '' };
+  const html = mod.exports.renderText('then use the "Retry" action; or (2) use the "Resync" action.', { Retry: spec });
+  const text = html.replace(/<[^>]+>/g, '');
+  assert.equal(text, 'then use the Retry action; or (2) use the “Resync” action.');
+  assert.match(html, /<button[^>]*title="Open the “Retry” action"[^>]*>Retry<\/button> action<\/span>;/);
 });
