@@ -875,6 +875,17 @@ def accept_types(
 
 # set-dropped-columns ----------------------------------------------------------------------
 
+
+def _retire_active(apply):
+    """Whether dropped-column handling is active for this source (apply.retire_active)."""
+    from cdc_flight.apply import retire_active
+
+    rows = apply.execute(
+        "SELECT command AS c,keyless_guard AS g,not_deployed_by AS n FROM {s}releases"
+    ).fetchall()
+    return retire_active([{"c": c, "g": g, "n": n} for c, g, n in rows])
+
+
 # CDC_DROPPED_COLUMNS: the table's own mode, or "default" (the source's, drop_mode.py).
 DROPPED_VALUES = ("retire", "remove", "default")
 
@@ -922,6 +933,11 @@ def set_dropped_columns(
         return ActionResult("already", table, detail, [], shown)
     after = observed["effective_dropped_columns"]
     what = f"{table}: dropped columns {after} from now on ({dropped_columns}); retired ones stay"
+    if not _retire_active(apply):
+        what += (
+            "; takes effect once dropped-column handling is active (every Flight at its "
+            "release; until then a dropped column holds)"
+        )
     if dry_run:
         return ActionResult("would", table, what, [f"type exactly: {text}"], shown)
     if confirm != text:

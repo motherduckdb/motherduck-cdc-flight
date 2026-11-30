@@ -231,7 +231,9 @@ is active only once every stamped Flight (apply, backfill, table-action, table-m
 runs a release that has it: each records its release on every run (`cdc-flight-tables releases`; a
 command with no Flight is declared with `--not-deployed`). An on-demand Flight records it only when it
 runs, so after the deploy run a dry run of any table action (and of table-membership and quarantine, if
-deployed). Until then a drop holds `schema_changed`. Rolling back one of those Flights to an
+deployed). Until then a drop holds `schema_changed`. A Flight
+reads the source's default (retire or remove) from its stub; `cdc-flight apply` run by hand
+retires unless given `--dropped-columns remove`. Rolling back one of those Flights to an
 older release after a column was retired is safe for retired columns, except that a retired column
 added back at the source then fails the older apply on every run (it adds a column that exists):
 roll forward.

@@ -628,6 +628,10 @@ def test_set_dropped_columns_previews_confirms_and_writes(tmp_path):
         common = dict(run_id="r1", actor="owner")
         dry = act(side.apply, TABLE, dropped_columns="remove", dry_run=True, **common)
         assert dry.status == "would" and dry.observed["dropped_columns"] == "default"
+        assert "takes effect once dropped-column handling is active" in dry.detail  # no stamps
+        stamp(side)
+        active = act(side.apply, TABLE, dropped_columns="remove", dry_run=True, **common)
+        assert "takes effect once" not in active.detail
         assert dry.observed["effective_dropped_columns"] == "remove"
         literal = dry.observed["confirm"]
         assert literal == f"SET DROPPED COLUMNS {TABLE} remove"
