@@ -27,7 +27,7 @@ import {
   type Phase,
 } from './actions';
 import { N, S, formatTs, listOf, rowsOf } from './format';
-import { auditNext, consequence, defaultChoices, renameTargets, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
+import { auditNext, consequence, defaultChoices, renameTargets, sendable, unsendableText, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
 import { CHECK_MS, clock, manualAllowed, passStep, refreshDue, refreshGivenUp } from './refresh';
 import { RefreshTick, useReadOnly, useRows } from './kit';
@@ -753,6 +753,9 @@ function Observed({ row }: { row: Row | null }) {
 export function MapColumnsForm({ columns, choices, set }: { columns: MapColumns; choices: Record<string, ColumnChoice>; set: (name: string, c: ColumnChoice) => void }) {
   return (
     <Box bg={PAGE}>
+      {columns.missing.filter((m) => !sendable(m.name)).map((m) => (
+        <p key={`bad-${m.name}`} role="alert" style={{ margin: 0, fontSize: 13, fontWeight: 600 }}><ActionText text={unsendableText(m.name)} /></p>
+      ))}
       {columns.missing.map((m) => {
         const c = choices[m.name] ?? { kind: 'drop', mode: columns.defaultDrop };
         const targets = renameTargets(columns, m.name);

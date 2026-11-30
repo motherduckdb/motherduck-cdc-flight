@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { lostColumns, lostColumnsText, mapsColumns, retiredColumns, type MapColumns, type TableRow } from './model.ts';
-import { defaultChoices, mapInputs, panelInputs, renameTargets, textParts } from './panel.ts';
+import { defaultChoices, mapInputs, panelInputs, renameTargets, sendable, textParts, unsendableText } from './panel.ts';
 import { buildConfig, realRunInputs, REAL_RUN_CONFIRM } from './actions.ts';
 import { cueSpec, fixOptions } from './fixes.ts';
 import { askLostColumns } from './agent.ts';
@@ -120,4 +120,16 @@ test('action names in text: "Retry" action is a chip, `name` code style, the res
   // the map-columns result names Retry, and its spec carries it for the chip
   const t = row({ schema_diff: diff([['name', 'VARCHAR', 'text']], []) });
   assert.equal(fixOptions(t)[0].spec?.next?.Retry?.action, 'retry');
+});
+
+test('a column name the Flight can’t carry (comma, colon, edge space) is never sent', () => {
+  for (const bad of ['a,b', 'a:b', ' a', 'a ']) assert.equal(sendable(bad), false, bad);
+  assert.equal(sendable('full_name'), true);
+  const odd: MapColumns = { missing: [{ name: 'a,b', type: 'VARCHAR', pgType: 'text' }, { name: 'c', type: 'VARCHAR', pgType: 'text' }], added: [{ name: 'x:y', type: 'VARCHAR', pgType: 'text' }, { name: 'd', type: 'VARCHAR', pgType: 'text' }], retired: [], defaultDrop: 'retire' };
+  // the form refuses the whole mapping, whatever the answers: "a,b" would read as two columns
+  assert.equal(mapInputs(odd, defaultChoices(odd)).ok, false);
+  assert.equal(mapInputs(odd, { 'a,b': { kind: 'rename', to: 'd' } }).ok, false);
+  // a target the Flight can't carry is not offered
+  assert.deepEqual(renameTargets(odd, 'c').map((t) => t.name), ['d']);
+  assert.equal(unsendableText('a,b'), 'Column `a,b` can’t be resolved here: its name has a comma or a colon, or starts or ends with a space. Use the "Resync" action.');
 });

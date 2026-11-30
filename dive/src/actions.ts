@@ -44,7 +44,7 @@ export const ACTIONS: Record<ActionName, { flight: FlightKind; label: string; tr
   resync: { flight: 'table_action', label: 'Resync', triggers: true },
   'start-from-log': { flight: 'table_action', label: 'Start from log', triggers: false },
   'map-columns': { flight: 'table_action', label: 'Resolve missing columns', triggers: false },
-  'set-dropped-columns': { flight: 'table_action', label: 'Dropped columns', triggers: false },
+  'set-dropped-columns': { flight: 'table_action', label: 'Change dropped-columns setting', triggers: false },
   'resync-all': { flight: 'table_action', label: 'Resync next queued table', triggers: true },
   'compact-now': { flight: 'table_action', label: 'Compact now', triggers: true },
   add: { flight: 'table_membership', label: 'Enable', triggers: true },

@@ -160,7 +160,7 @@ export function fixOptions(t: TableRow): FixOption[] {
         verb: 'resolve missing columns',
         would: 'Tell the pipeline what happened to each missing column: renamed to a new column, or dropped. Then use the "Retry" action.',
         inputs: { table: t.table_name },
-        next: { Retry: retry().spec },
+        next: { Retry: retry().spec, Resync: resync().spec },
         columns: {
           missing,
           added,

@@ -53,7 +53,7 @@ export function deleteLists(drops: unknown, dba: unknown): { drops: string[]; db
  */
 export const NAME: Record<ActionName, string> = {
   pause: 'Pause', resume: 'Resume', retry: 'Retry', resync: 'Resync', 'start-from-log': 'Start From Log',
-  'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Dropped Columns',
+  'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Change Dropped-Columns Setting',
   'resync-all': 'Resync', 'compact-now': 'Compaction', add: 'Enable', remove: 'Remove', quarantine: 'Quarantine',
   'recover-slot': 'Recover Slot', 'skip-to-lsn': 'Skip To LSN', 'delete-source': 'Delete Source',
 };
@@ -304,8 +304,12 @@ export const defaultChoices = (c: MapColumns): Record<string, ColumnChoice> =>
  * the source types and refuses a rename that would change values). */
 export const renameTargets = (c: MapColumns, name: string) => {
   const from = c.missing.find((m) => m.name === name);
-  return from ? c.added.filter((a) => a.type === from.type) : [];
+  return from ? c.added.filter((a) => a.type === from.type && sendable(a.name)) : [];
 };
+
+/** Whether the Flight's inputs can carry a column name: CDC_RENAMES and CDC_DROPS take no comma,
+ * colon or edge space (action_base), so such a column can't be resolved from the form. */
+export const sendable = (name: string): boolean => !/[,:]/.test(name) && name.trim() === name && name !== '';
 
 /** The map-columns inputs for the form's answers: CDC_RENAMES "old:new,…" and CDC_DROPS
  * "name:mode,…", each drop with its own mode (blank CDC_DROP_MODE); ok when every missing
@@ -315,7 +319,8 @@ export function mapInputs(c: MapColumns, choices: Record<string, ColumnChoice>):
   const renames = answers.flatMap(([n, a]) => (a.kind === 'rename' ? [[n, a.to] as const] : []));
   const drops = answers.flatMap(([n, a]) => (a.kind === 'drop' ? [`${n}:${a.mode}`] : []));
   const targets = renames.map(([, to]) => to);
-  const ok = renames.every(([n, to]) => to !== '' && renameTargets(c, n).some((t) => t.name === to)) && new Set(targets).size === targets.length;
+  const ok = c.missing.every((m) => sendable(m.name))
+    && renames.every(([n, to]) => to !== '' && renameTargets(c, n).some((t) => t.name === to)) && new Set(targets).size === targets.length;
   return {
     inputs: {
       ...(renames.length ? { renames: renames.map(([n, to]) => `${n}:${to}`).join(',') } : {}),
@@ -354,3 +359,7 @@ export function textParts(text: string): TextPart[] {
   if (at < text.length) parts.push({ kind: 'text', text: text.slice(at) });
   return parts;
 }
+
+/** Why the form can't resolve a column (proposed, pending the user's OK). */
+export const unsendableText = (name: string): string =>
+  `Column \`${name}\` can’t be resolved here: its name has a comma or a colon, or starts or ends with a space. Use the "Resync" action.`;

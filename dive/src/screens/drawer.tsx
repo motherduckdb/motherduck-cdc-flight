@@ -6,7 +6,7 @@ import { CopyLink, Fact, LAG_NOTE, NameLink, SOURCE_CLOCK, StatusPill, Ticks, us
 import { ActionButton, ActionText } from '../action';
 import { AgentCue, QuestionCue } from './agent';
 import { askLostColumns, askTypeChange } from '../agent';
-import { PREVIEW_MINUTES } from '../actions';
+import { ACTIONS, PREVIEW_MINUTES } from '../actions';
 import { actionsOf, cueSpec, fixOptions, type FixOption } from '../fixes';
 import { afterTable, appendFacts, details, help, lastUpdated, mapsColumns, retiredColumns, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
 import { OWNER } from '../owner';
@@ -48,7 +48,7 @@ function DroppedColumns({ t }: { t: TableRow }) {
       ))}
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 12px', alignItems: 'center' }}>
         <span>Dropped columns: {setting} {own ? '(set for this table)' : '(this source’s default)'}</span>
-        <button type="button" className="linkish" aria-expanded={changing} onClick={() => setChanging(!changing)}>Change</button>
+        <button type="button" className="linkish" aria-expanded={changing} onClick={() => setChanging(!changing)}>{ACTIONS['set-dropped-columns'].label}</button>
       </div>
       {changing ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -57,7 +57,7 @@ function DroppedColumns({ t }: { t: TableRow }) {
               <ActionButton
                 key={value}
                 label={label}
-                spec={{ source: t.source_id, target: t.table_name, action: 'set-dropped-columns', verb: 'change the setting', title: 'Dropped columns', would: `Dropped columns: ${value === 'default' ? 'this source’s default' : SETTING[value]}. Applies to columns dropped from now on; columns already dropped stay as they are.`, inputs: { table: t.table_name, droppedColumns: value } }}
+                spec={{ source: t.source_id, target: t.table_name, action: 'set-dropped-columns', verb: 'change the setting', would: `Dropped columns: ${value === 'default' ? 'this source’s default' : SETTING[value]}. Applies to columns dropped from now on; columns already dropped stay as they are.`, inputs: { table: t.table_name, droppedColumns: value } }}
               />
             ))}
           </div>
