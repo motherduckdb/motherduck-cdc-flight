@@ -275,16 +275,19 @@ cannot commit. Then it repeats:
 A table with no events in the range still advances to `H`. Rerunning any range
 yields the same mirror: a crash before commit changes nothing, and a lost commit
 response leaves a checkpoint that makes the retry a no-op. The one exception is
-a retired column's value on a key deleted and re-inserted after the column was
-retired: it depends on whether the delete and the insert fold in one batch.
+a retired column's value on a key inserted again after the column was retired,
+having been deleted earlier (before or after the retirement): it depends on
+whether the delete and the insert fold in one batch.
 <!-- frozen:apply-protocol end -->
 
 ## Dropped columns
 
 From release level `COLUMN_RETIRE` (`releases.py`), apply handles a dropped column
-without a resync. It is active only once the apply, backfill and table-action
-Flights all run that level or later (or are declared not deployed); below it every
-dropped column holds as before. Apply reads the level each step (`Apply.head`).
+without a resync. It is active only once every stamped Flight command (apply,
+backfill, table-action, table-membership, quarantine) runs that level or later, or
+is declared not deployed; below it every dropped column holds as before. Apply reads
+the level each step (`Apply.head`). An on-demand Flight records its level only when
+it runs: after the deploy, a dry run of any table action stamps table-action.
 
 - **An unambiguous drop** (`mirror.reconcile`, per step, in event order): columns
   are lost, no column name is new in the same step, the survivors keep their relative
@@ -296,17 +299,28 @@ dropped column holds as before. Apply reads the level each step (`Apply.head`).
   starts with none), and stays in the mirror table. No later update writes it. A key
   first inserted after the drop gets NULL. The page holding the drop writes each key's
   last pre-drop value, so the frozen value is the source's at the drop.
-- **Not page-cut invariant for one case:** a key deleted and re-inserted after the
-  drop gets NULL when the delete and the insert fold in different batches, and keeps
-  its frozen value when they fold in one (both folds net them to an update). This is
-  the carve-out in the rerun rule above. Every other cell is the same under any page
-  cuts (`tests/test_column_retire.py`).
+- **Not page-cut invariant for one case:** a key inserted again after the drop,
+  having been deleted earlier (before or after the drop), gets NULL when the delete
+  and the insert fold in different batches, and keeps the mirror row's value when they
+  fold in one (both folds net them to an update of the row still in the mirror). This
+  is the carve-out in the rerun rule above. Every other cell is the same under any
+  page cuts (`tests/test_column_retire.py`).
+- **Order:** every ALTER of the mirror table (ADD, and the DROP of a re-added
+  column) runs before any write to it in the batch's transaction. Local DuckDB
+  refuses to commit an ALTER after a write to the same table; MotherDuck accepts it,
+  but apply never relies on that.
+- **An untracked mirror column:** a new source column whose name is already a
+  physical mirror column that is neither live nor retired (added by hand) holds
+  `schema_changed`; apply never adopts it.
+- **Below the level after activation** (a stamp fell back): a retired column back at
+  the source holds `schema_changed` instead of being folded into the frozen column.
 - **Back alone:** a retired name reappearing in a step that loses nothing is a fresh
   ADD COLUMN: the physical column is dropped and added again (existing rows NULL), and
   it leaves `retired_columns`. Back together with another column's loss, it holds.
-- **Which fold:** a page that retires or re-adds a column folds in Python (the SQL
-  fold's reconcile falls back); later pages take the SQL fold, which never writes a
-  retired column.
+- **Which fold:** a page that changes the column set (a column lost, or a retired
+  one back) folds in Python (`sql_path.decide` falls back as `column_set`), even a
+  single-version page that starts at the drop; later pages take the SQL fold, which
+  never writes a retired column.
 - **Backfill catch-up** doesn't retire: a drop during a resync's catch-up fails the
   generation, as before, and the retried resync snapshots the new schema.
 - **Residual misdetection** (no attnum in pgoutput): a shift of names along

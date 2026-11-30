@@ -20,6 +20,7 @@ from cdc_flight.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-ex
 from cdc_flight.ingest_common import append_refusal, store_mismatch
 from cdc_flight.mirror import (
     COLUMN_RETIRE,
+    SCHEMA_CHANGED,
     Blocked,
     Column,
     MirrorColumns,
@@ -119,6 +120,20 @@ def retired_from(value, generation, columns=None):
     )
 
 
+def _back_below_the_level(columns, current):
+    """A retired column back at the source while dropped-column handling isn't active
+    (a stamp fell back below the level): hold, never fold into the frozen column."""
+    retired = {r.column.name for r in current.get("retired", ())}
+    back = [c.name for c in columns or () if c.name in retired]
+    if back:
+        raise Blocked(
+            "needs_action",
+            f"column {back[0]!r} was dropped and is back; dropped-column handling waits for "
+            f"every Flight at release {COLUMN_RETIRE}",
+            code=SCHEMA_CHANGED,
+        )
+
+
 def _retired_in_batch(columns):
     """The columns this batch retired whose pre-drop cells it still writes (none for a
     plain list)."""
@@ -150,7 +165,10 @@ def strip_readded(events, columns, steps):
 # Dropped-column handling (dev-docs/apply.md, dropped columns) activates only when every
 # Flight command that folds or rewrites mirror columns runs a release that has it
 # (releases.COLUMN_RETIRE), or is declared not deployed; below it a lost column holds.
-RETIRE_COMMANDS = ("apply", "backfill", "table-action")
+# Every stamped command (releases.RELEASE_STAMPED; tests/test_column_retire.py checks they
+# are equal), not only those that fold or ALTER mirror columns, so the exclusion never
+# needs proving again; one with no Flight is declared not deployed.
+RETIRE_COMMANDS = ("apply", "backfill", "table-action", "table-membership", "quarantine")
 
 
 def retire_active(rows):
@@ -1012,6 +1030,8 @@ class Apply:
                             retire=event["commit_lsn"] if retire else None,
                             step=len(seen) - 1,
                         )
+                        if not retire:
+                            _back_below_the_level(columns, current)
                     except Blocked as exc:
                         exc.commit_lsn = event["commit_lsn"]
                         raise
@@ -1173,6 +1193,16 @@ class Apply:
             return
         target = current["target"]
         physical = {row[0] for row in self.con.execute(f"DESCRIBE {target}").fetchall()}
+        retired = {r.column.name for r in current.get("retired", ())}
+        for column in added:
+            if column.name in physical and not (column.name in retired or column.name in readded):
+                # A mirror column apply doesn't track (added by hand?): never adopt it.
+                raise Blocked(
+                    "needs_action",
+                    f"mirror column {column.name!r} exists but apply doesn't track it; "
+                    "drop it from the mirror and retry, or resync",
+                    code=SCHEMA_CHANGED,
+                )
         for column in added:
             if column.name in physical:
                 self.execute(f"ALTER TABLE {target} DROP COLUMN {quoted(column.name)}")

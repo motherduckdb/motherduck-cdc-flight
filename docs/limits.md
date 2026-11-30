@@ -76,8 +76,8 @@ just like a still-active lease.
   After such DDL, resync the table.
 - **A dropped column is kept, not removed,** once dropped-column handling is active
   ([tables.md](tables.md#source-ddl)): it stays in the mirror with each row's value at the
-  drop. A row deleted and inserted again after the drop may keep its old value or read
-  NULL, depending on how apply batched the two. A resync builds the mirror without it.
+  drop. A row deleted (before or after the drop) and inserted again after it may keep its
+  old value or read NULL, depending on how apply batched the two. A resync builds the mirror without it.
 - **A rename onto a just-dropped name can read as a drop.** pgoutput carries no column
   identity, so `DROP COLUMN a; RENAME COLUMN b TO a` with no write between them, `a` and
   `b` side by side and of the same mirror type, looks like "b dropped": the mirror's `a`

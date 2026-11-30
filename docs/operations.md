@@ -226,9 +226,11 @@ mirror statement set both, so a later state change by an older build never shows
 the same two writes, is applied without a hold ([tables.md](tables.md#source-ddl)): it stays in the
 mirror with its values at the drop, and `apply_status.retired_columns` lists it (JSON:
 `[name, mirror type, type oid, typmod, the dropping commit's LSN]` per column; NULL when none). This
-is active only once the apply, backfill and table-action Flights all run a release that has it: each
-records its release on every run (`cdc-flight-tables releases`; a command with no Flight is declared
-with `--not-deployed`). Until then a drop holds `schema_changed`. Rolling back one of those Flights to an
+is active only once every stamped Flight (apply, backfill, table-action, table-membership, quarantine)
+runs a release that has it: each records its release on every run (`cdc-flight-tables releases`; a
+command with no Flight is declared with `--not-deployed`). An on-demand Flight records it only when it
+runs, so after the deploy run a dry run of any table action (and of table-membership and quarantine, if
+deployed). Until then a drop holds `schema_changed`. Rolling back one of those Flights to an
 older release after a column was retired is safe for retired columns, except that a retired column
 added back at the source then fails the older apply on every run (it adds a column that exists):
 roll forward.

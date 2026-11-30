@@ -16,8 +16,9 @@ import pgstream
 import pytest
 from test_sql_fold_e2e import OID, OTHER_TABLE, TABLE, Side, U, text_layout
 
+from cdc_flight.apply import RETIRE_COMMANDS, retire_active, retired_from, retired_json
 from cdc_flight.mirror import Blocked, Column, MirrorColumns, RetiredColumn, reconcile
-from cdc_flight.releases import COLUMN_RETIRE
+from cdc_flight.releases import COLUMN_RETIRE, RELEASE_STAMPED
 
 # reconcile ------------------------------------------------------------------------------
 
@@ -97,6 +98,25 @@ def test_a_drop_then_an_add_in_two_steps_of_one_batch():
     assert [r.column.name for r in second.retired] == ["b"] and second.in_batch == ("b",)
 
 
+def test_the_gate_covers_every_stamped_command():
+    assert set(RETIRE_COMMANDS) == set(RELEASE_STAMPED)
+    rows = [{"c": c, "g": COLUMN_RETIRE, "n": None} for c in RELEASE_STAMPED]
+    assert retire_active(rows)
+    assert not retire_active(rows[1:])  # one missing
+    declared = [dict(rows[0], g=None, n="someone"), *rows[1:]]  # declared not deployed
+    assert retire_active(declared)
+    assert not retire_active([dict(rows[0], g=COLUMN_RETIRE - 1), *rows[1:]])
+
+
+def test_retired_columns_belong_to_one_generation():
+    retired = (RetiredColumn(Column("b", "VARCHAR", 25, -1), 7),)
+    stored = retired_json("g1", retired)
+    assert retired_from(stored, "g1") == retired
+    assert retired_from(stored, "g2") == ()  # a resync's new generation: none
+    assert retired_from(stored, "g1", cols("id", "b")) == ()  # live again
+    assert retired_from(None, "g1") == ()
+
+
 # End to end ------------------------------------------------------------------------------
 
 AB = text_layout("d")  # id, a, b (identity default)
@@ -121,7 +141,7 @@ def DEL(old, kind="K"):
 
 
 def stamp(side, level=COLUMN_RETIRE):
-    for command in ("apply", "backfill", "table-action"):
+    for command in RELEASE_STAMPED:
         side.con.execute(
             f"INSERT INTO {side.log.prefix}releases (command,keyless_guard,flight_id,recorded_at) "
             "VALUES (?,?,'f',current_timestamp)",
@@ -142,6 +162,17 @@ def drive(tmp_path, script, *, folds=("python", "sql"), level=COLUMN_RETIRE, max
                 stamp(side, level)
         lsn, outs = 100, [[] for _ in sides]
         for step in script + [("apply",)]:
+            if step[0] == "stamp":  # one command's stamp falls back (a rollback)
+                for side in sides:
+                    side.con.execute(
+                        f"UPDATE {side.log.prefix}releases SET keyless_guard=? WHERE command=?",
+                        [step[2], step[1]],
+                    )
+                continue
+            if step[0] == "mirror_sql":  # a hand change to the mirror
+                for side in sides:
+                    side.con.execute(step[1].format(m=side.apply.mirror))
+                continue
             if step[0] == "commit":
                 for side in sides:
                     side.feed(
@@ -177,6 +208,7 @@ def drive(tmp_path, script, *, folds=("python", "sql"), level=COLUMN_RETIRE, max
                     state=state,
                     live=[c[0] for c in json.loads(columns)],
                     retired=[c[0] for c in json.loads(retired)["columns"]] if retired else [],
+                    fold=dict(side.apply.fold_stats),
                 )
             )
         return snaps
@@ -188,10 +220,11 @@ def drive(tmp_path, script, *, folds=("python", "sql"), level=COLUMN_RETIRE, max
 
 
 def same(snaps):
-    first = snaps[0]
+    """The folds' snapshots, equal but for their fold counts; the first one."""
+    first = {k: v for k, v in snaps[0].items() if k != "fold"}
     for other in snaps[1:]:
-        assert {k: v for k, v in other.items()} == first, "the folds differ"
-    return first
+        assert {k: v for k, v in other.items() if k != "fold"} == first, "the folds differ"
+    return snaps[0]
 
 
 def test_a_drop_alone_retires_and_freezes(tmp_path):
@@ -314,16 +347,19 @@ def test_below_the_release_level_a_drop_holds(tmp_path, level):
 
 def test_page_cuts_change_nothing_but_a_re_inserted_keys_frozen_value(tmp_path):
     """The same wire with one unit per batch and with every unit in one batch: equal
-    mirrors, except a retired cell of a key deleted and re-inserted after the drop (the
-    documented carve-out: one batch nets it to an update and keeps the frozen value)."""
+    mirrors, except a retired cell of a key inserted again after the drop that was
+    deleted earlier, after the drop (1) or before it (5) (the documented carve-out: one
+    batch nets the delete and the insert to an update of the row still in the mirror)."""
     script = [
-        ("commit", [I("1", "a1", "b1"), I("2", "a2", "b2"), I("3", "a3", "b3")]),
+        ("commit", [I(k, f"a{k}", f"b{k}") for k in ("1", "2", "3", "5")]),
         ("apply",),
         ("commit", [UPD(("3", "a3", "b3x"))]),
+        ("commit", [DEL(("5", None, None))]),  # before the drop
         ("commit", [rel(A_ONLY), UPD(("2", "a2x"))]),
         ("commit", [DEL(("1", None))]),
         ("commit", [I("1", "a1new")]),
         ("commit", [I("4", "a4")]),
+        ("commit", [I("5", "a5new")]),
     ]
     small = drive(tmp_path / "small", script, folds=("python",), max_commits=1, max_batch_events=1)
     large = drive(tmp_path / "large", script, folds=("python",), max_commits=1)
@@ -331,8 +367,10 @@ def test_page_cuts_change_nothing_but_a_re_inserted_keys_frozen_value(tmp_path):
     assert small["state"] == large["state"] == "live"
     assert small["live"] == large["live"] and small["retired"] == large["retired"] == ["b"]
 
+    carved = {"1", "5"}  # inserted after the drop, with an earlier delete
+
     def masked(rows):
-        return [dict(r, b="*") if r["id"] == "1" else r for r in rows]
+        return [dict(r, b="*") if r["id"] in carved else r for r in rows]
 
     assert masked(small["rows"]) == masked(large["rows"])
     assert masked(large["rows"]) == [
@@ -340,11 +378,16 @@ def test_page_cuts_change_nothing_but_a_re_inserted_keys_frozen_value(tmp_path):
         dict(id="2", a="a2x", b="b2"),
         dict(id="3", a="a3", b="b3x"),
         dict(id="4", a="a4", b=None),
+        dict(id="5", a="a5new", b="*"),
     ]
     # The carve-out, exactly: split batches delete and insert fresh (NULL); one batch
-    # nets the delete and re-insert to an update that leaves the retired cell.
-    by_id = {r["id"]: r for r in small["rows"]}, {r["id"]: r for r in large["rows"]}
-    assert (by_id[0]["1"]["b"], by_id[1]["1"]["b"]) == (None, "b1")
+    # nets the delete and re-insert to an update that leaves the mirror row's cell.
+    split, whole = ({r["id"]: r["b"] for r in s["rows"]} for s in (small, large))
+    assert {k for k in split if split[k] != whole[k]} == carved
+    assert ({k: split[k] for k in carved}, {k: whole[k] for k in carved}) == (
+        {"1": None, "5": None},
+        {"1": "b1", "5": "b5"},
+    )
 
 
 def test_unchanged_cells_after_a_drop_still_inherit(tmp_path):
@@ -410,3 +453,55 @@ def test_a_crash_in_the_drop_batch_then_a_rerun_gives_the_same_mirror(tmp_path, 
         assert [c[0] for c in json.loads(retired)["columns"]] == clean["retired"] == ["b"]
     finally:
         side.con.close()
+
+
+def test_a_drop_at_a_page_start_takes_the_python_fold(tmp_path):
+    snaps = drive(
+        tmp_path,
+        [
+            ("commit", [I("1", "a1", "b1")]),
+            ("apply",),
+            ("commit", [rel(A_ONLY), I("2", "a2")]),  # a single-version page at V2
+            ("apply",),
+            ("commit", [I("3", "a3")]),  # a later page: the SQL fold again
+        ],
+    )
+    out = same(snaps)
+    assert out["state"] == "live" and out["retired"] == ["b"]
+    fold = snaps[1]["fold"]
+    assert fold.get("fallback:column_set") == 1 and fold.get("sql", 0) >= 2, fold
+
+
+def test_a_retired_column_back_below_the_level_holds(tmp_path):
+    out = same(
+        drive(
+            tmp_path,
+            [
+                ("commit", [I("1", "a1", "b1")]),
+                ("apply",),
+                ("commit", [rel(A_ONLY), I("2", "a2")]),
+                ("apply",),
+                ("stamp", "quarantine", 1),  # one Flight rolled back below the level
+                ("commit", [rel(AB["columns"]), I("3", "a3", "b3")]),
+            ],
+        )
+    )
+    assert out["state"] == "needs_action" and out["retired"] == ["b"]
+    assert "'b' was dropped and is back" in out["results"][-1][1]
+    assert out["rows"] == [dict(id="1", a="a1", b="b1"), dict(id="2", a="a2", b=None)]
+
+
+def test_an_untracked_mirror_column_is_never_adopted(tmp_path):
+    out = same(
+        drive(
+            tmp_path,
+            [
+                ("commit", [I("1", "a1", "b1")]),
+                ("apply",),
+                ("mirror_sql", "ALTER TABLE {m}.public.items ADD COLUMN c VARCHAR"),
+                ("commit", [rel(A_C + ((0, "b", 25, -1),)), I("2", "a2", "c2", "b2")]),
+            ],
+        )
+    )
+    assert out["state"] == "needs_action"
+    assert "mirror column 'c' exists but apply doesn't track it" in out["results"][-1][1]

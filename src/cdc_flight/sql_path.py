@@ -90,9 +90,9 @@ def decide(relation_id, facts, descriptors, columns, keys, retired=()):
     columns and the layout to fold with. No events: (None, columns, None), where columns
     is the caller's own object, returned as is (never copied or reconciled).
 
-    `retired`: the table's retired column names. A page that brings one back folds in
-    Python, which records it live again (Apply.fold_batch); a lost column already falls
-    back as "reconcile", and the Python fold retires it."""
+    `retired`: the table's retired column names. A page that changes the column set (a
+    column lost, or a retired one back) falls back as "column_set": only the Python fold
+    retires, re-adds or holds (Apply.fold_batch); the SQL fold never changes it."""
     if facts.block_at is not None:
         return facts.block_reason, None, None
     if facts.key_changes:
@@ -110,9 +110,12 @@ def decide(relation_id, facts, descriptors, columns, keys, retired=()):
     try:
         merged = reconcile(columns, desc.json, keys)
     except Blocked:
+        names = set(desc.names)
+        if any(c.name not in names for c in columns or ()):
+            return "column_set", None, None  # a drop: the Python fold retires or holds
         return "reconcile", None, None  # the Python path holds with its commit
     if retired and any(c.name in retired for c in merged):
-        return "column_readded", None, None
+        return "column_set", None, None  # a retired column back
     layout = sql_fold.Layout(
         tuple(merged),
         tuple(keys),
