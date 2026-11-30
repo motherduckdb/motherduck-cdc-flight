@@ -23,6 +23,7 @@ EXPECTED = {
     "sources",
     "flights",  # written only by deploy_flights.py, created empty here
     "alert_settings",  # written only by deploy_flights.py, created empty here
+    "alert_observations",  # written only by the notifier, created empty here
 }
 CONFIG = SimpleNamespace(database="memory", source_id="fresh")
 

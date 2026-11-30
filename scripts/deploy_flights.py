@@ -435,6 +435,8 @@ def alert_settings(raw):
                     + (">= 0" if ceiling == math.inf else f"from 0 to {ceiling:g}")
                     + f" ({unit})"
                 )
+            if unit == "runs" and threshold != int(threshold):
+                raise SourceError(f"alerts.{key}.threshold must be a whole number of runs")
             threshold = float(threshold)
         enabled = value.get("enabled", True)
         if not isinstance(enabled, bool):
@@ -662,15 +664,25 @@ class MD:
         writer._schema({**FLIGHTS, **ALERT_SETTINGS})
         writer.execute("BEGIN TRANSACTION")
         try:
+            # A schedule unchanged since the last deploy keeps its schedule_since (kept in
+            # SQL: a TIMESTAMPTZ fetched into Python needs pytz).
+            writer.execute(
+                "CREATE OR REPLACE TEMP TABLE cdc_deploy_prev AS SELECT command, schedule, "
+                "schedule_since FROM {o}flights WHERE source_id = ?",
+                [source],
+            )
             writer.execute("DELETE FROM {o}flights WHERE source_id = ?", [source])
             for row in rows:
                 writer.execute(
                     "INSERT INTO {o}flights (source_id, command, flight_id, flight_name, "
                     "flight_version, package, package_version, written_at, written_by, "
-                    "schedule, interval_s) "
-                    "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, ?, ?, ?)",
+                    "schedule, interval_s, schedule_since) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, current_timestamp, ?, ?, ?, coalesce(("
+                    "SELECT p.schedule_since FROM cdc_deploy_prev p WHERE p.command = ? "
+                    "AND p.schedule = ?), current_timestamp))",
                     [source, row["command"], row["id"], row["name"], row["version"],
-                     package, version, user, row.get("schedule"), row.get("interval_s")],
+                     package, version, user, row.get("schedule"), row.get("interval_s"),
+                     row["command"], row.get("schedule")],
                 )  # fmt: skip
             writer.execute("DELETE FROM {o}alert_settings WHERE source_id = ?", [source])
             for rule, threshold, enabled, muted_until in alerts:
@@ -692,6 +704,24 @@ class MD:
         except Exception:  # best effort: a share sees the rows at its next refresh
             pass
         return "written"
+
+    def install_alerts_view(self, database="cdc_ops"):
+        """Create or upgrade `database`.main.alerts (alert_view.install), then snapshot it
+        for share readers. Never downgrades a newer view."""
+        from cdc_flight import alert_view
+        from cdc_flight.attach import attach_motherduck
+        from cdc_flight.config import quoted
+
+        store = self._rows("SELECT current_database() AS name")[0]["name"]
+        if not attach_motherduck(self.con, store, database):
+            return "skipped:no_database"
+        result = alert_view.install(self.con, database)
+        if result in ("created", "replaced"):
+            try:
+                self.con.execute(f"CREATE SNAPSHOT OF {quoted(database)}")
+            except Exception:  # best effort, as register's
+                pass
+        return result
 
     def record_releases(self, source, rows, database="cdc_internal"):
         """Record each deployed stamped command's release level in the source's change log
@@ -1249,6 +1279,14 @@ def main(argv=None, md=None, version=None):
         except Exception as exc:
             summary.update(releases=f"failed:{type(exc).__name__}", result="releases_failed")
             ok = False
+    # The alerts view (docs/alerting.md): derived from the tables, so best effort; a failure
+    # is reported and never fails the deploy (the notifier installs it too).
+    summary["alerts_view"] = "skipped"
+    if summary["registry"] == "written":
+        try:
+            summary["alerts_view"] = md.install_alerts_view()
+        except Exception as exc:
+            summary["alerts_view"] = f"failed:{type(exc).__name__}"
     if summary["registry"] == "skipped:no_database":
         print(
             "cdc_ops doesn't exist: create it (docs/setup.md, step 7), then plan and apply "

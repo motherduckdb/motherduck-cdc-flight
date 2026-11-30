@@ -1,13 +1,58 @@
 # Alerting
 
-> Being built for 0.2.0. This page grows with it. Today it covers the per-source settings
-> and what `cdc_ops` records for them. The `alerts` view and the notifier Flight come next.
+> Being built for 0.2.0. This page grows with it. Today it covers the `alerts` view and
+> the per-source settings. The notifier Flight comes next.
 
 Alerting is two parts:
 - **An `alerts` view in `cdc_ops`:** one row per active alert, with its severity, source,
   table, message and start time, for any monitoring tool to read.
 - **A notifier Flight:** sends each new and each resolved alert once, to Slack, a webhook or
   email.
+
+## The `alerts` view
+
+`cdc_ops.main.alerts` has one row per active alert, computed from the `cdc_ops` tables each
+time it's read. Read it through the `cdc_ops` share like any table:
+
+```sql
+SELECT severity, source_label, table_name, message, action, since
+FROM cdc_ops.main.alerts ORDER BY severity, since;
+```
+
+| Column | Meaning |
+|---|---|
+| `alert_key` | stable while the alert is active: the rule's key plus the source (and table, epoch or generation where they apply) |
+| `rule`, `severity` | the rule and its severity (below) |
+| `source_id`, `source_label` | the source, and its label when one is set |
+| `table_name` | the table, for a table's alert; else NULL |
+| `message`, `action` | what's wrong, and the next step (actions named by their Dive label) |
+| `since` | when the alert became active, as far as the stored rows tell; NULL when they can't |
+| `value`, `threshold` | the measured value against the threshold, in the rule's unit (seconds for times) |
+| `observed_at` | when the data behind it was read, when that's known |
+| `run_id` | the run behind it (a failed run, the last ingest run), when there is one |
+| `details` | JSON with the rule's extra fields |
+
+- **Created by the source deploy:** `scripts/deploy_flights.py --apply` installs or upgrades
+  the view after it writes `cdc_ops.flights` (the summary's `alerts_view`). It first adds
+  any table or column the view reads that's still missing (a writer that hasn't run on
+  this build yet), additively. The view carries its version in its own SQL, and an older
+  build never replaces a newer view.
+- **Times compare two clocks.** "Behind the source" is MotherDuck's time minus the source's
+  commit time, so it's approximate, and right only while the source commits a heartbeat.
+- **One row per key:** a rule that escalates keeps its key. `mirror_behind` becomes
+  `mirror_behind_page`, and `new_epoch` becomes `recovery_stuck`; only the more severe row is
+  shown.
+- **No alerts for a deleted source,** for a paused, removed or not-started table, or for a
+  table queued in a recovery (the `new_epoch` alert covers those).
+- **Held tables are the current ones:** rows of `apply_status` that the newest apply run
+  didn't write are left out, for every state. That's stricter than the Dive, which drops only
+  stale not-started rows.
+- **The read replica's heartbeat alerts where the Dive's card is quiet,** on purpose: a
+  missing or stale heartbeat, or the job not running, is worth a message even when the card
+  only warns.
+- **Absent ingest counts from the schedule's start:** `flights.schedule_since` is when the
+  schedule became what it is. A redeploy with the same schedule keeps it, so a deploy never
+  forgives a late ingest.
 
 ## Severities
 
@@ -77,6 +122,9 @@ enabled = false
   `flight_missing`) refuse one.
 - Each deploy replaces the source's rows: a rule left out of the file goes back to its
   default.
+- A global mute (`muted_until` with source `*` and rule `*`) silences every alert, the
+  notifier's own `notifier_failing` included.
+- A `runs` threshold is a whole number.
 
 ## What the rules read
 

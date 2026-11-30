@@ -200,6 +200,9 @@ FLIGHTS = {
     # [ingest] enabled = false, an action Flight). NULL: unknown (a row a deploy wrote before
     # these columns). interval_s: seconds between runs when evenly spaced, else NULL.
     "schedule VARCHAR,interval_s INTEGER,"
+    # Since when the schedule has been what it is: a redeploy with the same schedule keeps
+    # it, so a late ingest isn't forgiven by an unrelated deploy (the alerts view).
+    "schedule_since TIMESTAMPTZ,"
     "PRIMARY KEY(source_id,command)"
 }
 
@@ -215,11 +218,23 @@ ALERT_SETTINGS = {
 }
 
 
+# What only the notifier can see, for the alerts view (docs/alerting.md): a deployed Flight
+# gone or stuck, ingest runs that succeed without reporting, the notifier's own failing
+# channels. One row per check per notifier run; the view reads each key's newest row while
+# it's fresh, and the notifier prunes old rows.
+ALERT_OBSERVATIONS = {
+    "alert_observations": "alert_key VARCHAR,rule VARCHAR,source_id VARCHAR,table_name VARCHAR,"
+    "message VARCHAR,action VARCHAR,since TIMESTAMPTZ,observed_at TIMESTAMPTZ,run_id VARCHAR,"
+    "details VARCHAR"
+}
+
+
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
     **FLIGHTS,
     **ALERT_SETTINGS,
+    **ALERT_OBSERVATIONS,
     **PREFLIGHT,
     **APPLY_V2,
     **BACKFILL_V2,
