@@ -332,7 +332,9 @@ uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml --apply 
   the approved one, so a plan that changed after approval (a new package, a Flight that
   appeared) changes nothing. The Flights are created in
   dependency order: apply before ingest (whose `CDC_APPLY_FLIGHT_ID` it is), backfill and
-  compact before the action Flights (whose `OWNER` bakes their ids). Then every Flight is
+  compact before the action Flights (whose `OWNER` bakes their ids). The notifier's id, when
+  a notifier is deployed (source `*` in `cdc_ops.flights`), goes into ingest's, apply's and
+  backfill's config and the epoch Flight's `OWNER`, so deploy the notifier first. Then every Flight is
   read back: source, requirements, config, secrets, size, runtime, schedule, chart, owner,
   no grantees. A second run plans `unchanged` for all.
 - **`cdc_ops.flights`:** after a clean read-back, the source's rows there are replaced with
@@ -479,6 +481,7 @@ lets an operator override any knob for one run. Fill in at least:
 | `CDC_TABLES` | JSON list of `"schema.table"`, for the first preflight. Optional afterwards (see below) |
 | `CDC_DSN_ENV` | the secret variable, such as `cdc_pg_DSN` (not on apply) |
 | `CDC_APPLY_FLIGHT_ID` | the apply Flight's id (ingest only) |
+| `CDC_NOTIFY_FLIGHT_ID` | the notifier Flight's id (ingest, apply and backfill; empty for none): started at once on a transition ([alerting.md](alerting.md#immediate-kicks)) |
 
 The other keys are optional:
 

@@ -26,6 +26,7 @@ import json
 import logging
 import os
 import re
+import uuid
 from dataclasses import asdict, dataclass, fields
 
 import duckdb
@@ -49,7 +50,7 @@ from cdc_flight.action_base import (
 )
 from cdc_flight.action_base import refusal as refusal_line
 from cdc_flight.action_types import Refused, parse_lsn
-from cdc_flight.chain import FLIGHT_CONFIG
+from cdc_flight.chain import FLIGHT_CONFIG, kick_notifier, run_flight
 from cdc_flight.config import (
     IngestConfig,
     LeaseBusy,
@@ -155,9 +156,14 @@ class Owner:
     dsn_env: str = "CDC_PG_DSN"
     database: str = "cdc_internal"
     ops_database: str = ops.DATABASE
+    # The notifier Flight (docs/alerting.md), started once a real run registers a new
+    # epoch; "" = no kick. Baked by the deploy from cdc_ops.flights.
+    notify_flight: str = ""
 
     def __post_init__(self):
         heartbeat_writer(self.heartbeat_writer)
+        if self.notify_flight:
+            object.__setattr__(self, "notify_flight", str(uuid.UUID(self.notify_flight)))
         source = identifier(self.source_id)
         for name, default in (
             ("slot", f"md_cdc_{source}"),
@@ -522,6 +528,8 @@ def main(owner, environ=None):
         # Every result line has the envelope, whichever path built it.
         out = envelope(out)
         finish(con, owner, inputs, out, run, started_by=started_by, tls=pg_ca.fields())
+        if out["status"] == "done":  # a real run registered a new epoch: a transition
+            kick_notifier(owner.notify_flight, lambda t, o: run_flight(con, t, o), "new_epoch")
     finally:
         con.close()
     print(json.dumps(out, default=str))

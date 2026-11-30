@@ -146,6 +146,10 @@ class Source:
     # [alerts]: (rule, threshold, enabled, muted_until) rows for cdc_ops.alert_settings; rule
     # '*' carries a source-wide muted_until. Not a Flight setting: no plan or stub changes.
     alerts: tuple = ()
+    # The notifier Flight's id (cdc_ops.flights, source '*', command 'notify'), read at
+    # plan time: ingest, apply, backfill (config) and epoch (OWNER) start it at once on a
+    # transition. "" when no notifier is deployed: no kicks, the notifier's schedule only.
+    notify_flight: str = ""
 
     @property
     def dsn_env(self):
@@ -545,6 +549,8 @@ def config_values(src, command, ids):
             sets["CDC_CREATE_OBJECTS"] = "1"
     if command == "ingest":
         sets["CDC_APPLY_FLIGHT_ID"] = ids.get("apply", PLACEHOLDER)
+    if src.notify_flight:
+        sets["CDC_NOTIFY_FLIGHT_ID"] = src.notify_flight
     for key, value in sets.items():
         if key in values:
             values[key] = value
@@ -566,6 +572,7 @@ def owner_values(src, command, ids):
         heartbeat=src.heartbeat,
         slot=src.slot,
         heartbeat_writer="external" if src.heartbeat_writer == "external" else "",
+        notify_flight=src.notify_flight,
     )
     return {k: v for k, v in candidates.items() if k in names and v != ""}
 
@@ -704,6 +711,31 @@ class MD:
         except Exception:  # best effort: a share sees the rows at its next refresh
             pass
         return "written"
+
+    def notify_flight_id(self, database="cdc_ops"):
+        """The deployed notifier's Flight id (scripts/deploy_notifier.py), or "" when there
+        is none or no cdc_ops. Read only."""
+        from cdc_flight.attach import attach_motherduck
+
+        store = self._rows("SELECT current_database() AS name")[0]["name"]
+        if not attach_motherduck(self.con, store, database):
+            return ""
+        rows = (
+            self._rows(
+                f"SELECT flight_id FROM {quoted_name(database)}.main.flights "
+                "WHERE source_id = '*' AND command = 'notify'"
+            )
+            if self._has_flights(database)
+            else []
+        )
+        return rows[0]["flight_id"] if rows else ""
+
+    def _has_flights(self, database):
+        return bool(self._rows(
+            "SELECT 1 AS x FROM duckdb_tables() WHERE database_name = ? AND schema_name = 'main' "
+            "AND table_name = 'flights'",
+            [database],
+        ))  # fmt: skip
 
     def install_alerts_view(self, database="cdc_ops"):
         """Create or upgrade `database`.main.alerts (alert_view.install), then snapshot it
@@ -1160,6 +1192,10 @@ def apply(md, src, version, expect, *, adopt=False, disable_ingest=False):
     return done
 
 
+def quoted_name(name):
+    return '"' + name.replace('"', '""') + '"'
+
+
 def registry_rows(src, rows):
     """The read-back rows with each Flight's schedule ('none' when unscheduled) and its
     interval in seconds (NULL when irregular), as cdc_ops.flights records them."""
@@ -1247,6 +1283,8 @@ def main(argv=None, md=None, version=None):
         raise SystemExit(str(exc)) from None
     md = md or MD(connect())
     user = preconditions(md, src)
+    # The notifier's id, for the kicks; part of the desired config, so in the plan digest.
+    src = dataclasses.replace(src, notify_flight=md.notify_flight_id())
     steps = plan(md, src, version, adopt=args.adopt, disable_ingest=args.disable_ingest)
     print(f"source {src.source} in {src.org} at {src.package[:12]} (version {version}):")
     for step in steps:

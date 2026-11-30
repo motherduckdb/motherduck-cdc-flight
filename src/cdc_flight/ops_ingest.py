@@ -71,6 +71,15 @@ def durable_through(observed):
     return through
 
 
+def slot_bad(slots):
+    """The current slot is lost, missing or invalidated by a recovery conflict."""
+    current = next((s for s in slots if s.get("is_current")), None)
+    return bool(current) and (
+        current.get("wal_status") in ("lost", "missing")
+        or bool(current.get("invalidated_by_conflict"))
+    )
+
+
 def report_ingest(con, config, observed, remaining=None, database="cdc_ops"):
     """`observed`: what the run read and did (ingest.run_once's `observe`) plus the
     CLI's status, error, step and duration. 4 MotherDuck statements in steady state (5
@@ -152,6 +161,16 @@ def report_ingest(con, config, observed, remaining=None, database="cdc_ops"):
             standby = json.dumps(dict(v=1, **standby), separators=(",", ":"), default=str)
             values.update(standby_as_of=as_of, standby=standby)
             parts["standby_as_of"] = ("standby",)
+        # A slot this run found lost (missing, invalidated) that the stored status didn't
+        # say was: a transition, so the CLI starts the notifier at once. The previous value
+        # is read only on such a run (one SELECT); a healthy run reads nothing more.
+        if slot_bad(observed.get("slots", ())):
+            before = ops.execute(
+                "SELECT slots FROM {o}ingest_status WHERE source_id=?", [config.source_id]
+            ).fetchone()
+            observed["slot_newly_bad"] = not slot_bad(
+                json.loads(before[0] or "[]") if before else []
+            )
         ops.upsert("ingest_status", values, parts, markers)
         if busy:
             return

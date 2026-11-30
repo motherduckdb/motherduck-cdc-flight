@@ -23,6 +23,8 @@ from cdc_flight.chain import (
     after_ingest,
     blank_to_unset,
     flag,
+    kick_notifier,
+    notify_flight,
     run_flight,
 )
 from cdc_flight.config import (
@@ -143,6 +145,7 @@ def main():
     config = IngestConfig.from_env()
     try:
         chain = ApplyChain.from_env() if args.command == "ingest" else None
+        notify = notify_flight() if args.command == "ingest" else ""
     except ConfigError as exc:
         raise SystemExit(str(exc)) from None
     try:
@@ -245,6 +248,13 @@ def main():
                     remaining=config.runtime_seconds - (time.monotonic() - started),
                     database=OPS_DATABASE(),
                 )
+                if observed.get("slot_newly_bad"):
+                    kick(
+                        con,
+                        notify,
+                        "slot_lost",
+                        config.runtime_seconds - (time.monotonic() - started),
+                    )
             elif args.command == "preflight":
                 ops_ingest.report_preflight(
                     con,
@@ -260,6 +270,32 @@ def main():
             ops.status_write_failed(exc)
         finally:
             con.close()
+
+
+KICK_MARGIN_S = 15  # a kick is skipped with less of the run's budget left
+
+
+def kick(con, target, reason, remaining):
+    """Start the notifier after this run's transition (chain.kick_notifier), after the
+    status report it alerts on. Best effort; skipped near the end of the budget."""
+    if not target or remaining < KICK_MARGIN_S:
+        return "skipped"
+    return kick_notifier(target, lambda t, o: run_flight(con, t, o), reason)
+
+
+def failed_streak(con, database, source_id, runs=3):
+    """Did the source's newest `runs` non-busy apply runs all fail? Read only on a failed
+    run, after its own row is written (best effort: unknown is no)."""
+    try:
+        row = con.execute(
+            f"SELECT count(*) = ? AND bool_and(status = 'failed') FROM (SELECT status FROM "
+            f"{quoted(database)}.main.apply_runs WHERE source_id = ? AND table_name IS NULL "
+            "AND status <> 'busy' ORDER BY written_at DESC LIMIT ?)",
+            [runs, source_id, runs],
+        ).fetchone()
+    except Exception:
+        return False
+    return bool(row and row[0])
 
 
 def require_token():
@@ -435,6 +471,10 @@ def apply_main(args):
     from cdc_flight.releases import record_release
 
     config = ApplyConfig.from_env()
+    try:
+        notify = notify_flight() if args.command == "apply" else ""
+    except ConfigError as exc:
+        raise SystemExit(str(exc)) from None
     if args.command == "start-from-log":
         member(args.table or "", config, "--table")  # before any connection
     with duckdb.connect("md:") as bootstrap:
@@ -497,6 +537,15 @@ def apply_main(args):
                     # The unit times this run's reads checked ("current as of").
                     times=apply.reader.commit_times if apply is not None else None,
                 )
+                left = config.runtime_seconds - (time.monotonic() - started)
+                if apply is not None and apply.new_holds:
+                    kick(con, notify, "held", left)
+                elif (
+                    failure.get("status") == "failed"
+                    and notify
+                    and failed_streak(con, OPS_DATABASE(), config.source_id)
+                ):
+                    kick(con, notify, "apply_failing", left)
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:
@@ -579,6 +628,7 @@ def backfill_main(args):
     try:
         abandon = args.abandon or flag(os.environ, "CDC_BACKFILL_ABANDON", False)
         chain = BackfillChain.from_env(table)
+        notify = notify_flight()
     except ConfigError as exc:
         raise SystemExit(str(exc)) from None
     with duckdb.connect("md:") as bootstrap:
@@ -695,6 +745,15 @@ def backfill_main(args):
                 fold=backfill.fold_stats if backfill is not None else None,
                 detail=(result.detail or None) if result else None,
             )
+            # A failed backfill run never re-triggers (chain.after_backfill): the chain gave
+            # up, the transition backfill_failed alerts on.
+            if failure.get("status") == "failed":
+                kick(
+                    con,
+                    notify,
+                    "backfill_failed",
+                    config.runtime_seconds - (time.monotonic() - started),
+                )
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:
