@@ -413,17 +413,28 @@ def test_tree_tracks_no_outside_symlink_or_node_modules():
         target = ""
         if mode == "120000":
             target = subprocess.run(
-                ["git", "cat-file", "-p", blob], cwd=ROOT, capture_output=True, text=True, check=True
+                ["git", "cat-file", "-p", blob],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                check=True,
             ).stdout
         entries.append((mode, path, target))
     assert tracked_link_errors(entries) == []
 
 
 def test_canary_the_link_check_catches_outside_links():
-    assert tracked_link_errors([("120000", "dive/node_modules", "/home/someone/x/node_modules")]) != []
+    assert (
+        tracked_link_errors([("120000", "dive/node_modules", "/home/someone/x/node_modules")]) != []
+    )
     assert tracked_link_errors([("100644", "dive/node_modules/react/index.js", "")]) != []
     assert tracked_link_errors([("120000", "docs/link.md", "../x.md")]) != []
-    assert tracked_link_errors([("120000", "docs/link.md", "other.md"), ("100644", "dive/src/a.ts", "")]) == []
+    assert (
+        tracked_link_errors(
+            [("120000", "docs/link.md", "other.md"), ("100644", "dive/src/a.ts", "")]
+        )
+        == []
+    )
 
 
 def test_every_cited_md_file_is_tracked():
