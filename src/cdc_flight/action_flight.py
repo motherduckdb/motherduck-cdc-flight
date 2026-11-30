@@ -241,10 +241,17 @@ def _renames(text):
 
 
 def _drops(text):
-    names = tuple(_column(name, "CDC_DROPS") for name in text.split(","))
-    if len(set(names)) != len(names):
+    """name[:retire|remove][,...]: each dropped column, with its own mode or none (then
+    CDC_DROP_MODE, else the table's setting)."""
+    drops = []
+    for item in text.split(","):
+        name, sep, mode = item.partition(":")
+        if sep and mode not in ("retire", "remove"):
+            raise InputError("CDC_DROPS: a column's mode must be retire or remove (name:retire)")
+        drops.append((_column(name, "CDC_DROPS"), mode or None))
+    if len({name for name, _ in drops}) != len(drops):
         raise InputError("CDC_DROPS names a column twice")
-    return "drops", names
+    return "drops", tuple(drops)
 
 
 def _drop_mode(text):

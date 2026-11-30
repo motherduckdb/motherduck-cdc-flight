@@ -245,8 +245,9 @@ roll forward.
 another change, holds the table `schema_changed`. `apply_status.schema_diff` (JSON:
 `schema_version`, `missing` and `added`, each `[name, mirror type, PostgreSQL type]`) shows what changed. The table
 action `map-columns` takes the owner's answer: `CDC_RENAMES=old:new[,...]` for each column that was
-renamed, and `CDC_DROPS=name[,...]` for each that was dropped (`CDC_DROP_MODE` `retire` or `remove`;
-blank: the table's setting). Its dry run checks the answer against the held change exactly as the next
+renamed, and `CDC_DROPS=name[,...]` for each that was dropped. A drop can name its own mode
+(`CDC_DROPS=a:retire,b:remove`); one that doesn't takes `CDC_DROP_MODE` (`retire` or `remove`), else the
+table's setting. Its dry run checks the answer against the held change exactly as the next
 `retry` applies it, and returns the `MAP COLUMNS <table> <digest>` confirmation; the real run records
 it (`_cdc.column_maps`). Then `retry`. A rename keeps the column's values under the new name: choose
 it only for a `RENAME COLUMN`. A column dropped and a new one added is a drop and an add; mapping it as

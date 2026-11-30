@@ -971,3 +971,29 @@ def test_a_retired_column_records_when_it_was_dropped(tmp_path):
         assert retired.ts == 110 * 1_000_003 - 5  # BEGIN's commit time, through the ISO text
     finally:
         side.con.close()
+
+
+def test_each_drop_can_name_its_own_mode(tmp_path):
+    """CDC_DROPS=a:retire,b:remove: per column; a bare name takes CDC_DROP_MODE, else the
+    table's setting. The confirmation names each mode."""
+    abx = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "b", 25, -1), (0, "x", 25, -1))
+    only_id_c = ((1, "id", 25, -1), (0, "c", 25, -1))
+    script = [
+        ("commit", [rel(abx), I("1", "a1", "b1", "x1")]),
+        ("apply",),
+        ("commit", [rel(only_id_c), I("2", "c2")]),  # a, b and x gone, c new
+        ("apply",),
+        ("map", dict(drops=[("a", "retire"), ("b", "remove"), "x"], drop_mode="remove")),
+        ("retry",),
+        ("apply",),
+    ]
+    out = same(drive(tmp_path, script))
+    assert [a[1] for a in out["actions"]] == ["done", "done"], out["actions"]
+    assert out["maps"] == [
+        ("a", None, "drop", "retire"),
+        ("b", None, "drop", "remove"),
+        ("x", None, "drop", "remove"),
+    ]
+    assert out["retired"] == ["a"] and sorted(out["removed"]) == ["b", "x"]
+    assert out["columns"] == ["id", "a", "c"]
+    assert "a: retire, b: remove, x: remove" in out["actions"][0][2]
