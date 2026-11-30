@@ -707,7 +707,7 @@ def retyped_items(h, *extra_columns):
     retyped = [ITEMS[0], (1, "value", 1043, 24), *ITEMS[2:], *extra_columns]
     h.ingest(w.txn(relation_message(1, "items", retyped), w.insert(1, ("2", "b", "t", "2.00"))))
     result = h.run("items")
-    assert result.status == "needs_action" and "its source type" in result.detail, result
+    assert result.status == "needs_action" and "changed type in PostgreSQL (from " in result.detail
 
 
 @LOCAL

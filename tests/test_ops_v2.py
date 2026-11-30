@@ -119,6 +119,7 @@ def test_format2_apply_backfill_and_compaction_fields(stores, tmp_path, ops_db):
     diff = {"schema_version": "v2", "missing": [["b", "VARCHAR"]], "added": [["c", "VARCHAR"]]}
     for state, code, expected in (
         ("needs_action", "schema_changed", diff),
+        ("needs_action", "type_changed", diff),
         ("live", None, None),
         ("needs_action", "poison", None),  # another hold, written by a state change
     ):

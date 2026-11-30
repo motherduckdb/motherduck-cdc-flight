@@ -1841,9 +1841,7 @@ def test_the_dives_hold_texts_are_the_writers():
         'f"append_{op}: an {op.upper()} on an insert-only table'
         in (src / "append_apply.py").read_text()
     )
-    assert (
-        'f"column {column.name!r} changed type (its source type' in (src / "mirror.py").read_text()
-    )
+    assert 'f"column {column.name!r} changed type in PostgreSQL' in (src / "mirror.py").read_text()
     assert "ingest has not yet passed the source key change" in (src / "backfill.py").read_text()
     for reason in ("append_identity", "append_partitioned"):
         assert f'"{reason}"' in (src / "ingest_common.py").read_text()

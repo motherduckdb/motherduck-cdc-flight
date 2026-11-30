@@ -132,9 +132,10 @@ APPLY_V2 = extended(
         # [[name, mirror type, type oid, typmod, retired at commit lsn], ...] of the
         # current generation; NULL when none (or a mirror an older build wrote).
         "retired_columns VARCHAR,"
-        # While held on a schema change that loses a column: JSON {schema_version,
-        # missing: [[name, mirror type]], added: [[name, mirror type]]}, what the table-action
-        # map-columns answers; NULL otherwise.
+        # While held on a schema change: JSON with schema_version and, for a lost column
+        # (schema_changed), missing / added: [[name, mirror type]], what the table-action
+        # map-columns answers; for a source retype (type_changed), changed: [{column, old,
+        # new, mirror_type}] with the PostgreSQL types before and after. NULL otherwise.
         "schema_diff VARCHAR",
         # Per table: the time at the row's applied_lsn (NULL when unknown or the run's row).
         "apply_runs": "format_version INTEGER,units_applied BIGINT,"

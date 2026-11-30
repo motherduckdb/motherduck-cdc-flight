@@ -17,6 +17,51 @@ _FLOAT = {700, 701}
 _TEXT_EXACT = {25, 1043, 1042, 18, 19, 2950, 1186, 869, 650, 829, 774, 790, 1266}
 
 
+# PostgreSQL's names for the common source types (format_type), by OID; arrays by their
+# element's OID. Only for the text an owner reads (a type hold); never a decision.
+_PG_NAMES = {
+    16: "boolean", 17: "bytea", 18: '"char"', 20: "bigint", 21: "smallint", 23: "integer",
+    25: "text", 26: "oid", 114: "json", 142: "xml", 650: "cidr", 700: "real",
+    701: "double precision", 774: "macaddr8", 790: "money", 829: "macaddr", 869: "inet",
+    1042: "character", 1043: "character varying", 1082: "date",
+    1083: "time without time zone", 1114: "timestamp without time zone",
+    1184: "timestamp with time zone", 1186: "interval", 1266: "time with time zone",
+    1560: "bit", 1562: "bit varying", 1700: "numeric", 2950: "uuid", 3802: "jsonb",
+}  # fmt: skip
+_PG_ARRAYS = {
+    1000: 16, 1001: 17, 1005: 21, 1007: 23, 1009: 25, 1014: 1042, 1015: 1043, 1016: 20,
+    1021: 700, 1022: 701, 1115: 1114, 1182: 1082, 1185: 1184, 1231: 1700, 2951: 2950,
+    199: 114, 3807: 3802,
+}  # fmt: skip
+_PRECISION_TIMES = {1083: "time", 1114: "timestamp", 1184: "timestamp", 1266: "time"}
+
+
+def source_type_text(type_oid, typmod):
+    """A source column's type as PostgreSQL writes it (format_type): `integer`,
+    `character varying(10000)`, `numeric(12,2)`, `timestamp(3) with time zone`, an
+    array as `text[]`; an unknown type as `oid <n>` (and `typmod <m>`)."""
+    if type_oid in _PG_ARRAYS:
+        return source_type_text(_PG_ARRAYS[type_oid], typmod) + "[]"
+    name = _PG_NAMES.get(type_oid)
+    if name is None:
+        return f"oid {type_oid}" + (f" typmod {typmod}" if typmod != -1 else "")
+    if typmod < 0:
+        return name
+    if type_oid in (1042, 1043) and typmod >= 4:
+        return f"{name}({typmod - 4})"
+    if type_oid == 1700 and typmod >= 4:
+        # The scale is 11-bit signed (PostgreSQL 15 allows a negative one).
+        precision = ((typmod - 4) >> 16) & 0xFFFF
+        scale = (((typmod - 4) & 0x7FF) ^ 1024) - 1024
+        return f"numeric({precision},{scale})"
+    if type_oid in (1560, 1562):
+        return f"{name}({typmod})"
+    if type_oid in _PRECISION_TIMES:
+        zone = name.removeprefix(_PRECISION_TIMES[type_oid])
+        return f"{_PRECISION_TIMES[type_oid]}({typmod}){zone}"
+    return name
+
+
 def duck_type(type_oid, typmod):
     """Map a pgoutput column to the mirror's DuckDB type (DESIGN type table)."""
     if type_oid == 16:
@@ -206,7 +251,9 @@ def _lost_check(columns, kept_names, incoming):
     return [c.name for c in incoming if c.name in kept_names] == survivors
 
 
-def reconcile(columns, descriptor, keys, *, retire=None, step=0, remove=False, mapping=None):
+def reconcile(
+    columns, descriptor, keys, *, retire=None, step=0, remove=False, mapping=None, append=False
+):
     """Return the mirror columns after accepting descriptor, or raise Blocked.
 
     `columns` is the current mirror column list, or None before the mirror exists.
@@ -224,7 +271,8 @@ def reconcile(columns, descriptor, keys, *, retire=None, step=0, remove=False, m
     the batch and back is a fresh ADD too. `mapping` (a ColumnMap, with `retire`): the
     owner's answer for this step when it loses a column: a rename keeps the column's
     place and values under the new name, a drop is retired or removed (its mode, else the
-    table's); new names that aren't rename targets are additions.
+    table's); new names that aren't rename targets are additions. `append`: an insert-only
+    table (the type hold's text names its other way out).
     """
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
     incoming = descriptor_columns(value)
@@ -289,7 +337,7 @@ def reconcile(columns, descriptor, keys, *, retire=None, step=0, remove=False, m
             added=[[c.name, c.dtype] for c in incoming if c.name not in known],
         )
         raise blocked
-    kept = []
+    kept, retyped = [], []
     for column in columns:
         if column.name in renames:
             other = by_name[renames[column.name]]
@@ -310,14 +358,41 @@ def reconcile(columns, descriptor, keys, *, retire=None, step=0, remove=False, m
                 "needs_action", f"column {column.name!r} changed type", code=SCHEMA_CHANGED
             )
         if not type_kept(column, other):
-            raise Blocked(
-                "needs_action",
-                f"column {column.name!r} changed type (its source type, under the same "
-                "mirror type: values may differ); resync, or start-from-log for an append table",
-                code="type_changed",
-            )
+            retyped.append((column, other))
         # A widening is kept as the column's current source type (later checks use it).
         kept.append(other)
+    if retyped:
+        column, other = retyped[0]
+        old = source_type_text(column.type_oid, column.typmod)
+        new = source_type_text(other.type_oid, other.typmod)
+        way_out = (
+            "Resync the table (an exact re-snapshot) or start it again from the log "
+            "(start-from-log)"
+            if append
+            else "Resync the table"
+        )
+        # The owner-facing text: the column, its source type before
+        # and after, and the two ways out. The Dive matches its "column 'c' changed type".
+        blocked = Blocked(
+            "needs_action",
+            f"column {column.name!r} changed type in PostgreSQL (from {old} to {new}); the "
+            "mirror's type in MotherDuck is unchanged. If the change didn't alter any values, "
+            f"confirm the type change (no reload needed), then Retry. If values changed, {way_out}.",
+            code="type_changed",
+        )
+        # Every column the step retyped, for the agent and the Dive (apply_status.schema_diff).
+        blocked.diff = dict(
+            changed=[
+                dict(
+                    column=c.name,
+                    old=source_type_text(c.type_oid, c.typmod),
+                    new=source_type_text(o.type_oid, o.typmod),
+                    mirror_type=c.dtype,
+                )
+                for c, o in retyped
+            ]
+        )
+        raise blocked
     # Mirror order is append-only; the descriptor's relative order is irrelevant.
     targets = set(renames.values())
     added = [c for c in incoming if c.name not in known and c.name not in targets]
