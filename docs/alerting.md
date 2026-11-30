@@ -1,0 +1,85 @@
+# Alerting
+
+> Being built for 0.2.0. This page grows with it. Today it covers the per-source settings
+> and what `cdc_ops` records for them. The `alerts` view and the notifier Flight come next.
+
+Alerting is two parts:
+- **An `alerts` view in `cdc_ops`:** one row per active alert, with its severity, source,
+  table, message and start time, for any monitoring tool to read.
+- **A notifier Flight:** sends each new and each resolved alert once, to Slack, a webhook or
+  email.
+
+## Severities
+
+| Severity | Meaning |
+|---|---|
+| `page` | Act now: replication is stopped, or WAL is building up on the source. |
+| `notify` | Act soon: a table is held, the mirror is behind, or a run keeps failing. |
+| `digest` | Once a day: compaction, retention expiry, storage, long transactions. |
+
+## Rules and default thresholds
+
+The rules and their defaults are listed in `cdc_flight/alert_rules.py`, `RULES`.
+
+| Rule | Severity | Default threshold |
+|---|---|---|
+| `ingest_absent` | page | no successful ingest reported for 5 × its schedule's interval |
+| `wal_retained` | page | retained WAL over 0.5 of the slot's WAL limit (`max_slot_wal_keep_size`) |
+| `wal_retained_bytes` | page | retained WAL over 50 GiB, when the source sets no WAL limit |
+| `slot_lost` | page | the slot is lost, missing or invalidated |
+| `mirror_behind_page` | page | a table over 60 min behind the source |
+| `recovery_stuck` | page | a recovery (a new epoch) still incomplete after 6 h |
+| `new_epoch` | notify | a recovery started (the "Recover slot" or "Skip to LSN" action) |
+| `ingest_failing` | notify | 3 failed ingest runs in a row |
+| `mirror_behind` | notify | a table over 15 min behind the source |
+| `table_needs_action` | notify | a table in Needs action, at once (0 min) |
+| `table_held` | notify | a table needing a resync, or held by the source, for 15 min |
+| `apply_failing` | notify | 3 failed apply runs in a row |
+| `backfill_failed` | notify | a backfill gave up |
+| `backfill_stalled` | notify | a backfill without progress for 60 min |
+| `replica_heartbeat` | notify | a read replica's heartbeat older than 3 × its interval |
+| `replica_lag` | notify | a read replica over 5 min behind its primary |
+| `paused_expiring` | notify | a paused table within 24 h of its retention expiry |
+| `flight_missing` | notify | a deployed Flight no longer exists |
+| `flight_stuck` | notify | a run 10 min past its Flight's max runtime |
+| `notifier_failing` | notify | a channel failing 3 runs in a row |
+| `compaction_problem` | digest | compaction failed or held, or no run for 26 h |
+| `consumer_expiry` | digest | a retention pin expiring within 72 h |
+| `storage_budget` | digest | the change log over 80 % of its storage budget |
+| `storage_growth` | digest | the change log 50 % larger than the prior 7 days |
+| `long_transaction` | digest | a source transaction holding the slot for 60 min |
+
+## Per-source settings
+
+Set them in the source's deploy file. `scripts/deploy_flights.py --apply` writes them to
+`cdc_ops.alert_settings`. They aren't Flight config, so changing one needs no Flight update,
+and a user who can only run a Flight can't change or silence alerts.
+
+```toml
+[alerts]
+muted_until = 2026-12-01T06:00:00Z   # mute every rule of this source until then
+
+[alerts.mirror_behind]
+threshold = 30                       # minutes (the rule's unit; see RULES)
+
+[alerts.replica_lag]
+enabled = false
+```
+
+- A rule's table takes `threshold` (a number ≥ 0, in the rule's unit), `enabled` (default
+  `true`) and `muted_until` (a date-time with an offset).
+- Rules without a threshold (`slot_lost`, `new_epoch`, `backfill_failed`,
+  `flight_missing`) refuse one.
+- Each deploy replaces the source's rows: a rule left out of the file goes back to its
+  default.
+
+## What the rules read
+
+Alerting reads only what `cdc_ops` already records ([operations.md](operations.md)), plus:
+- **`flights.schedule` and `flights.interval_s`:** the deployed schedule. `none` means
+  unscheduled, so a source whose ingest is deployed disabled (setup step 7) or turned off is
+  never alerted as absent. NULL means a row written before these columns existed; the
+  interval is then inferred from the runs, as the Dive does.
+- **The hold-code map** (`alert_rules.HOLD_NEXT`): each hold code's next step. It names
+  actions by their Dive label (the "Resync" action). Tests hold it equal to
+  `hold_codes.HOLD_CODES` and to the Dive's own maps.

@@ -22,6 +22,7 @@ EXPECTED = {
     "audit",
     "sources",
     "flights",  # written only by deploy_flights.py, created empty here
+    "alert_settings",  # written only by deploy_flights.py, created empty here
 }
 CONFIG = SimpleNamespace(database="memory", source_id="fresh")
 
@@ -43,7 +44,7 @@ def tables(con):
     }
 
 
-def test_first_preflight_report_creates_eleven_tables_before_compaction(fresh_ops):
+def test_first_preflight_report_creates_every_table_before_compaction(fresh_ops):
     con, path = fresh_ops
     recorded = Statements(con)
     assert report_preflight(recorded, CONFIG, "first", "ready") == "written"
@@ -53,7 +54,7 @@ def test_first_preflight_report_creates_eleven_tables_before_compaction(fresh_op
             1 if table == "preflight_status" else 0
         )
     ddl = [s for s in recorded.seen if s.startswith(("CREATE", "ALTER", "DROP"))]
-    assert len(ddl) == 11
+    assert len(ddl) == len(EXPECTED)
     assert all(s.startswith("CREATE TABLE IF NOT EXISTS") for s in ddl)
     # Repeated reports are idempotent and issue no DDL once the tables exist.
     recorded.seen.clear()

@@ -356,6 +356,7 @@ NOT_REACHED = {
     "generation_spec_text": "prose for tests and docs; no command imports it (design property)",
     "lifecycle_spec_text": "prose for tests and docs; no command imports it (design property)",
     "hold_codes": "the closed hold-code set, read by tests and docs",
+    "alert_rules": "alert constants, read by the deploy script and tests (the notifier inlines them)",
     "label_cli": "the cdc-flight-label CLI, run outside a Flight",
     "tables_cli": "the cdc-flight-tables CLI, run outside a Flight",
     "ops_init": "explicit ops schema initialization, run by an operator",
