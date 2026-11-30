@@ -1,7 +1,8 @@
 // Every SQL string the Dive runs, in one place, with the columns each returns.
 //
 // - Every reference is "ops"."main".<table>: the share of `cdc_ops` declared in
-//   REQUIRED_DATABASES is the only thing the Dive reads (docs/dive.md).
+//   REQUIRED_DATABASES is the only database the Dive reads (docs/dive.md). The one other
+//   read is latestRelease, PyPI's public JSON for the package.
 // - JSON list parts (slots, holds, pins, days, warnings, quarantines, expirations) are
 //   unnested here with from_json(col, '["json"]') and read by key, so keys the writers add
 //   later never break a query.
@@ -13,6 +14,7 @@
 //   tests/test_dive_queries.py runs against a real cdc_ops.
 import { q } from './format.ts';
 import { ALIAS } from './share.ts';
+import { PYPI_JSON } from './release.ts';
 
 export type Filters = { source: string | null };
 export const ALL: Filters = { source: null };
@@ -937,6 +939,19 @@ export const actionFlights = () => `
   SELECT source_id, command, flight_id FROM ${T('flights')}
   ORDER BY source_id, command`;
 
+/** Each source's deployed package (cdc_ops.flights: deploy_flights.py --apply writes the same
+ * `package` and `package_version` on every command's row of a source). */
+export const sourcePackages = (f: Filters) => `
+  SELECT source_id, max(package) AS package, max(package_version) AS package_version
+  FROM ${T('flights')} WHERE true${bySource(f)}
+  GROUP BY source_id ORDER BY source_id`;
+
+/** PyPI's latest release of the package: the only read outside the ops share (docs/dive.md).
+ * Run once per page, never on the refresh tick; a failure shows no flag. Not in QUERIES: it
+ * needs the network, so tests/test_dive_queries.py runs it against a saved answer. */
+export const latestRelease = () =>
+  `SELECT info.version AS latest FROM read_json(${q(PYPI_JSON)}, columns = {'info': 'STRUCT(version VARCHAR)'})`;
+
 const STANDBY_COLUMNS = ['source_id', 'replay_lsn', 'replay_lag_bytes', 'replay_age_s', 'receiver_status', 'contact_age_s',
   'heartbeat_age_s', 'heartbeat_interval_s', 'heartbeat_stale', 'observed_at_s',
   'heartbeat_job', 'heartbeat_job_span_s'];
@@ -955,6 +970,7 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   },
   opsColumns: { sql: opsColumns, columns: ['col'] },
   actionFlights: { sql: () => actionFlights(), columns: ['source_id', 'command', 'flight_id'] },
+  sourcePackages: { sql: sourcePackages, columns: ['source_id', 'package', 'package_version'] },
   syncMarks: { sql: syncMarks, columns: ['source_id', 'table_name', 'marks'] },
   sourceStatus: {
     sql: sourceStatus,

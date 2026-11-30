@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionRows, AI_CHAT_NOTE, askAgent, askTypeChange, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES, TYPE_CHANGED_ADVICE } from './agent.ts';
+import { actionRows, AI_CHAT_NOTE, askAgent, askTypeChange, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES, TYPE_CHANGED_ADVICE, PACKAGE_ADVICE } from './agent.ts';
 import { PLACEHOLDER } from './share.ts';
 import { FLIGHT_KEYS, PREVIEW_MINUTES } from './actions.ts';
 
@@ -12,7 +12,7 @@ test('the guide holds the seven rules, then only the Flights the source has and 
   assert.deepEqual(rows.filter((r) => r.kind === 'rule').map((r) => r.value), [...RULES]);
   assert.deepEqual(rows.filter((r) => r.kind === 'flight').map((r) => [r.name, r.value]), [['table-action', ids.table_action], ['epoch', ids.epoch]]);
   assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database']);
-  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(11).fill('action'), 'action', 'action', 'advice', 'advice', ...Array(6).fill('placeholder'), 'context', 'context']);
+  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(11).fill('action'), 'action', 'action', 'advice', 'advice', 'advice', ...Array(6).fill('placeholder'), 'context', 'context']);
   assert.deepEqual(rows.filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{source}', '{next_epoch}', '{to_lsn}', '{digest}', '{dropped_columns}']);
   assert.equal(rows.find((r) => r.name === 'source')?.value, 'shop');
 });
@@ -93,7 +93,8 @@ test('a column type change: an advice row after the actions, only with a table-a
   assert.equal(rows[i].value, TYPE_CHANGED_ADVICE('ops_db'));
   assert.equal(rows[i - 1].kind, 'action');
   assert.equal(rows[i + 1].name, 'Naming actions');
-  assert.ok(rows.slice(i + 2).every((r) => r.kind === 'placeholder' || r.kind === 'context'));
+  assert.equal(rows[i + 2].name, 'Package version');
+  assert.ok(rows.slice(i + 3).every((r) => r.kind === 'placeholder' || r.kind === 'context'));
   // the owner-facing name, mapped once to the action the agent runs; no default fix
   assert.match(rows[i].value, /recommend the "Confirm type change" action, then the "Retry" action\. .* recommend the "Resync" action\./);
   assert.match(rows[i].value, /ops_db\.main\.apply_status\.schema_diff/);
@@ -106,4 +107,14 @@ test('a column type change: an advice row after the actions, only with a table-a
 
 test('a type change’s cue names no action (approved text)', () => {
   assert.equal(askTypeChange('public.ck_add'), 'You can also ask the agent beside this Dive: “Which fix fits this type change on public.ck_add?”');
+});
+
+test('the package row: where the version and the latest release are, and that upgrading is a redeploy', () => {
+  const rows = guideRows('shop', {}, 'ops_db');
+  const row = rows.find((r) => r.name === 'Package version')!;
+  assert.equal(row.kind, 'advice');
+  assert.equal(row.value, PACKAGE_ADVICE('ops_db'));
+  assert.match(row.value, /ops_db\.main\.flights/);
+  assert.match(row.value, /https:\/\/pypi\.org\/pypi\/motherduck-pg-cdc-flight\/json/);
+  assert.match(row.value, /upgrading is the owner's redeploy \(docs\/upgrading\.md\), not a Dive action\.$/);
 });

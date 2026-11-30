@@ -775,6 +775,72 @@ def test_every_query_reads_only_the_ops_share():
                         assert table in deploy_dive.TABLES, (name, table)
 
 
+def test_the_one_outside_read_is_pypis_latest_release(tmp_path):
+    """latestRelease is the only query outside the ops share (docs/dive.md): one read_json of
+    PyPI's public JSON for the package, nothing else. Run here on a saved answer of the same
+    shape (no network in tests): it returns the latest release only."""
+    (outside,) = SNAPSHOT["outside"].values()
+    assert outside["url"] == "https://pypi.org/pypi/motherduck-pg-cdc-flight/json"
+    with duckdb.connect() as con:
+        tree = json.loads(
+            con.execute("SELECT json_serialize_sql(?)", [outside["sql"]]).fetchone()[0]
+        )
+        assert not tree.get("error"), tree
+        found = []
+        references(tree, found, set())
+        assert found == [("function", None, "read_json")]
+        assert outside["sql"].count("'https://") == 1 and f"'{outside['url']}'" in outside["sql"]
+        answer = tmp_path / "pypi.json"
+        answer.write_text(
+            json.dumps(
+                {
+                    "info": {
+                        "name": "motherduck-pg-cdc-flight",
+                        "version": "0.2.0",
+                        "yanked": False,
+                    },
+                    "last_serial": 1,
+                    "releases": {
+                        "0.1.0": [{"filename": "a.whl"}],
+                        "0.2.0": [{"filename": "b.whl"}],
+                    },
+                    "urls": [{"filename": "b.whl"}],
+                    "vulnerabilities": [],
+                }
+            )
+        )
+        rows = con.execute(outside["sql"].replace(outside["url"], str(answer))).fetchall()
+    assert rows == [("0.2.0",)]
+
+
+def test_the_dive_reads_each_sources_package_from_cdc_ops(tmp_path):
+    """sourcePackages: one row per source from the rows deploy_flights.py --apply writes
+    (the same package on every command's row); a source without rows has none."""
+    path = tmp_path / "cdc_ops.duckdb"
+    sha = "4d8002f0123456789abcdef0123456789abcdef0"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        for source, command, package in [
+            ("phase2", "apply", "0.1.0"),
+            ("phase2", "ingest", "0.1.0"),
+            ("other", "apply", sha),
+        ]:
+            con.execute(
+                "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name, "
+                "package, package_version, written_at) VALUES (?, ?, ?, ?, ?, '0.1.0', now())",
+                [source, command, f"{source}-{command}", f"cdc-{source}-{command}", package],
+            )
+    names, rows = read(path, "sourcePackages")
+    assert names == ["source_id", "package", "package_version"]
+    assert [tuple(r.values()) for r in rows] == [
+        ("other", sha, "0.1.0"),
+        ("phase2", "0.1.0", "0.1.0"),
+    ]
+    _, rows = read(path, "sourcePackages", "source")
+    assert [r["source_id"] for r in rows] == [SOURCE]
+
+
 def test_deploy_dry_run_connects_to_nothing(tmp_path, monkeypatch, capsys):
     bundle = tmp_path / "index.tsx"
     bundle.write_text(

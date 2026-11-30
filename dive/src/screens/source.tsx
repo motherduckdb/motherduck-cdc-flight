@@ -2,9 +2,10 @@
 // retention, setup check and danger zone (read-only until phase 2 brings the actions).
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
-import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
+import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useTableStatus, useView, waitFor } from '../kit';
 import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow } from '../model';
 import { OWNER } from '../owner';
+import { packageText, UPGRADE_URL, type SourcePackage } from '../release';
 import * as Q from '../queries';
 import { caps, card, CARD, INK, MONO, MUTED, PAGE, pill, RULE, SOURCE_STATUS, STATUS, walColor, type SourceStatus } from '../theme';
 import { LastSync, rowActionLabel, StatusAsOf } from './overview';
@@ -22,6 +23,7 @@ export function SourcePage() {
   const tbl = useTableStatus();
   const pipe = useRows(Q.sourcePipeline(Q.ALL));
   const standby = useSourceStandby();
+  const packages = usePackages(); // never waited for: the line shows once it answers
   const [dangerOpen, setDangerOpen] = useState<boolean | null>(null);
   const s = src.rows.map(sourceRow).find((x) => x.source_id === v.source);
   // Nothing until every query the page counts from has answered: an unread table list
@@ -38,6 +40,7 @@ export function SourcePage() {
   const p = pipe.rows.find((r) => r.source_id === s.source_id) ?? {};
   const w = wal(s);
   const replica = standby.bySource.get(s.source_id) ?? null;
+  const pkg = packages.get(s.source_id) ?? null;
   const conflict = conflictReason(s);
   const danger = dangerOpen ?? w.lost;
   const summary = [...new Set(enabled.map((t) => shownStatus(t)))]
@@ -58,6 +61,7 @@ export function SourcePage() {
           <StatusAsOf />
           <LastSync s={s} failed />
           {OWNER ? <span>Owner <strong style={{ color: INK, fontWeight: 600 }}>{who(OWNER)}</strong></span> : null}
+          {pkg ? <PackageLine p={pkg} /> : null}
         </div>
       </div>
 
@@ -454,6 +458,17 @@ function SetupCard({ s }: { s: SourceRow }) {
       </ul>
       </>}
     </Card>
+  );
+}
+
+/** The deployed package (approved copy, src/release.ts): "Package 0.1.0 · commit 4d8002f",
+ * and "· 0.2.0 is available · How to upgrade" when PyPI has a newer release. */
+function PackageLine({ p }: { p: SourcePackage }) {
+  return (
+    <span>
+      {packageText(p)}
+      {p.newer ? <>{' · '}<a href={UPGRADE_URL} target="_blank" rel="noopener noreferrer" style={{ color: INK }}>How to upgrade</a></> : null}
+    </span>
   );
 }
 
