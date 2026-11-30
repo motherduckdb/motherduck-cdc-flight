@@ -89,7 +89,7 @@ export const dropKept = (kept: string): string => {
 
 /** An audit row's action by the owner's label, never its API name (accept-types has no button). */
 const actionLabel = (action: string): string =>
-  action === 'accept-types' ? 'Confirm type change' : (ACTIONS as Record<string, { label: string } | undefined>)[action]?.label ?? action;
+  action === 'accept-types' ? 'Confirm type change' : action === 'start-snapshot' ? 'Start first copy' : (ACTIONS as Record<string, { label: string } | undefined>)[action]?.label ?? action;
 const AUDIT_VERB: Record<string, string> = { pause: 'paused the table', resume: 'resumed the table', retry: 'used the "Retry" action', resync: 'used the "Resync" action', 'start-from-log': 'used the "Start from log" action', quarantine: 'used the "Quarantine" action', add: 'enabled the table', remove: 'removed the table', 'compact-now': 'used the "Compact now" action', 'resync-all': 'used the "Resync next queued table" action' };
 const RESULT_LABEL: Record<string, string> = { done: 'Done', already: 'Nothing to do', would: 'Preview ok', refused: 'Refused', busy: 'Busy', waiting: 'Waiting', failed: 'Failed' };
 

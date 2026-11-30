@@ -79,6 +79,7 @@ export const placeholdersOf = (template: string): string[] => [...template.match
 const OWNER_LABEL: Record<string, string> = {
   ...Object.fromEntries(Object.entries(ACTIONS).map(([a, x]) => [a, x.label])),
   'accept-types': 'Confirm type change',
+  'start-snapshot': 'Start first copy',
 };
 
 /** Naming actions to the user (DEVELOPING.md "Docs rules"). */
