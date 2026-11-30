@@ -1082,3 +1082,10 @@ def test_alerts_are_in_the_plan_and_its_digest(tmp_path, capsys):
     with pytest.raises(SystemExit, match="differs from the approved"):
         df.main([str(muted), "--apply", "--expect", plain_digest], md=md, version=VERSION)
     assert md.registered == []
+
+
+def test_the_digest_tells_close_thresholds_apart():
+    one = (("wal_retained_bytes", 1234567.0, True, None),)
+    two = (("wal_retained_bytes", 1234568.0, True, None),)
+    assert df.alert_lines(one) == df.alert_lines(two)  # the plan's text rounds
+    assert df.digest("o", [], one) != df.digest("o", [], two)

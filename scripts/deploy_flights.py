@@ -979,8 +979,8 @@ def digest(org, steps, alerts=()):
     rows are in it when the file has any, so a mute or a disabled rule is approved like a
     Flight change (a file without [alerts] keeps the digest it had before alerting)."""
     key = [org, *(s.key() for s in steps)]
-    if alerts:
-        key.append(["alerts", alert_lines(alerts)])
+    if alerts:  # exact values (repr), not the plan's rounded text
+        key.append(["alerts", [[r, repr(t), e, m and m.isoformat()] for r, t, e, m in alerts]])
     text = json.dumps(key)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
