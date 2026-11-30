@@ -32,7 +32,7 @@ test('details follow the design templates', () => {
   });
   assert.equal(details(table({ kind: 'stale', behind_s: 52 * 60 })).why, 'Stale over 52 min');
   assert.deepEqual(details(table({ kind: 'rebuilding', chunks: 14, chunks_total: 22, since_at_s: T0, actor: 'alice', actor_action: 'resync' }), tz), {
-    why: 'Backfill · 14 of ~22 chunks', since: 'Started 2026-11-09 13:06:41 PST by alice (resync)',
+    why: 'Backfill · 14 of ~22 chunks', since: 'Started 2026-11-09 13:06:41 PST by alice (Resync)',
   });
   assert.equal(details(table({ kind: 'not_enabled', since_at_s: T0 }), tz).since, 'First seen 2026-11-09 13:06:41 PST');
   assert.equal(details(table({ kind: 'rebuild_failed', detail: 'OperationalError' })).why, 'Rebuild failed: OperationalError');
@@ -132,7 +132,7 @@ test('insert-only and catalog states read in plain words, with the facts', () =>
   assert.equal(why({ kind: 'append_invalid', detail: 'public.t: append mode needs REPLICA IDENTITY FULL' }), 'Can’t capture as insert-only: its replica identity isn’t FULL');
   assert.equal(why({ kind: 'not_started', detail: 'public.t: no free replication slot or walsender; retry later' }), 'Not started: no free replication slot or walsender; retry later');
   assert.equal(why({ kind: 'not_started', detail: 'public.t: is 5368709120 bytes, over the append snapshot limit 1073741824 (CDC_APPEND_SNAPSHOT_MAX_BYTES): use start-from-log, or raise the limit' }), 'Not started: the table is 5 GB, over the 1 GB snapshot limit');
-  assert.equal(details(table({ kind: 'catalog_changed', reason: 'column_rewrite', waits_for_ingest: true }), 'UTC').since, 'Resync waits for the next ingest run');
+  assert.equal(details(table({ kind: 'catalog_changed', reason: 'column_rewrite', waits_for_ingest: true }), 'UTC').since, 'The "Resync" action waits for the next ingest run');
   assert.deepEqual(appendFacts(table({ capture_mode: 'append', ignore_deletes: true, deletes_ignored: 1234, last_truncate_lsn: '1/28', log_start_lsn: '1/50' })), [
     'Insert-only (append mode)',
     'DELETEs skipped: 1,234 so far',

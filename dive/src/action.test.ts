@@ -7,7 +7,7 @@ const spec = { action: 'retry' as const, verb: 'retry' };
 test('results read in the copy round’s words', () => {
   const pause = { action: 'pause' as const, verb: 'pause', inputs: { table: 'public.accounts' } };
   const done = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done', detail: '' }, message: '' }, pause);
-  assert.deepEqual([done.title, done.text, done.next, done.again], ['Pause Completed', 'Updates to this table have been paused. Changelogs are still being ingested into MotherDuck, and will be applied to the replica table upon Resume.', '', false]);
+  assert.deepEqual([done.title, done.text, done.next, done.again], ['Pause Completed', 'Updates to this table have been paused. Changelogs are still being ingested into MotherDuck, and will be applied to the replica table when you use the "Resume" action.', '', false]);
   const started = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done', triggered: 'backfill run 4' }, message: '' }, { action: 'resync', verb: 'resync', inputs: { table: 'public.accounts' } });
   assert.deepEqual([started.title, started.text], ['Resync Started', 'The replica table is being rebuilt from a fresh snapshot (backfill run 4).']);
   const busy = resultView({ kind: 'finished', step: 'run', outcome: 'busy', result: null, message: '' }, pause);
@@ -21,7 +21,7 @@ test('results read in the copy round’s words', () => {
   const nothing = resultView({ kind: 'finished', step: 'preview', outcome: 'ok', result: { status: 'already' }, message: '' }, pause);
   assert.deepEqual([nothing.title, nothing.text], ['Preview Actions', 'This table is already paused.']);
   const prefused = resultView({ kind: 'finished', step: 'preview', outcome: 'refused', result: { status: 'refused', detail: 'public.accounts: it is paused: resume it instead' }, message: '' }, pause);
-  assert.deepEqual([prefused.title, prefused.text], ['Action Rejected', 'Reason: This table is paused. Resume it first.']);
+  assert.deepEqual([prefused.title, prefused.text], ['Action Rejected', 'Reason: This table is paused. Use the "Resume" action first.']);
   const unknown = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: null, message: '' }, pause);
   assert.deepEqual([unknown.title, unknown.text], ['Result Unknown', 'Check status again in a few minutes.']);
   const none = resultView({ kind: 'finished', step: 'preview', outcome: 'ok', result: null, message: '' }, pause);
@@ -104,7 +104,7 @@ test('the preview’s second line states only a new fact, in plain words (user)'
   none('delete-source', 'delete source logs: stop capturing it; drop 2 object(s) this code created; 1 left for the DBA');
   assert.equal(
     consequence('remove', { force: true }, 'remove public.t: stop capturing it and release its pins; the mirror table is kept'),
-    'Only re-adding the table and a full backfill undoes this. The replica table is kept as it is.',
+    'Only the "Enable" action and a full backfill undo this. The replica table is kept as it is.',
   );
   assert.equal(
     consequence('quarantine', {}, 'quarantine: the whole unit 1A/7E..1A/7F, held on commit 1A/7E80 (KeyError); rows touched by unit 1A/7E..1A/7F (3 commits) in public.t may diverge until a resync'),
@@ -112,7 +112,7 @@ test('the preview’s second line states only a new fact, in plain words (user)'
   );
   assert.equal(
     consequence('quarantine', {}, 'quarantine: …; the inserts of unit 1A/7E..1A/7F (1 commits) in public.t are not in the mirror: a recorded gap until a resync (an exact re-snapshot)'),
-    'That batch holds 1 commit; its inserts won’t be in the replica until a resync.',
+    'That batch holds 1 commit; its inserts won’t be in the replica until you use the "Resync" action.',
   );
   assert.equal(
     consequence('recover-slot', {}, 'create md_cdc_s_e2 and begin epoch 2; WAL after 1A/7E000000 that the old slot lost is abandoned; every mirror then needs a resync'),
@@ -155,9 +155,9 @@ test('a disabled action button says why, in a sentence (user)', () => {
 test('Completed only when done: a leftover or kept slot says what is left', () => {
   const finish = { action: 'recover-slot' as const, verb: 'finish recovery', title: 'Finish recovery' };
   const left = resultView({ kind: 'finished', step: 'run', outcome: 'ok', message: '', result: { status: 'already', detail: 'epoch 2 already began', nextSteps: ['the previous slot md_cdc_logs_e1 still exists and retains WAL: run recover-slot again (it reports already and drops it once no reader is attached)'] } }, finish);
-  assert.deepEqual([left.title, left.text], ['Old Slot Still In Use', 'The previous replication slot md_cdc_logs_e1 still has a reader and keeps retaining WAL. Run Finish recovery again once the reader stops.']);
+  assert.deepEqual([left.title, left.text], ['Old Slot Still In Use', 'The previous replication slot md_cdc_logs_e1 still has a reader and keeps retaining WAL. Use the "Finish recovery" action again once the reader stops.']);
   const kept = resultView({ kind: 'finished', step: 'run', outcome: 'ok', message: '', result: { status: 'already', nextSteps: ['slot md_cdc_logs_e2 was kept: run recover-slot again to finish'] } }, { action: 'recover-slot', verb: 'recover slot' });
-  assert.deepEqual([kept.title, kept.text], ['Recovery Not Finished', 'Slot md_cdc_logs_e2 was kept. Run Recover Slot again to finish.']);
+  assert.deepEqual([kept.title, kept.text], ['Recovery Not Finished', 'Slot md_cdc_logs_e2 was kept. Use the "Recover slot" action again to finish.']);
   const clean = resultView({ kind: 'finished', step: 'run', outcome: 'ok', message: '', result: { status: 'already', nextSteps: [] } }, finish);
   assert.equal(clean.title, 'Finish Recovery Completed');
 });
