@@ -55,8 +55,12 @@ from cdc_flight.runtime import open_log
 KEYS = FLIGHT_CONFIG["delete-source"]
 WAIT = 120
 PREVIEWS = "{s}previews"
-# The preview also promises the source's unit position. The drop list stays PostgreSQL
-# objects only; no log or MotherDuck table ever joins it.
+# The preview also promises the source's format, epoch and whether a unit was open, but
+# not its checkpoint or the open unit's anchor: every ingest run moves them, and the
+# delete needs no unit boundary (under the lease it tombstones the source; the log and
+# the mirrors are kept). A promise on them refused the real run whenever ingest ran
+# between it and the dry run. The drop list stays PostgreSQL objects only; no log or
+# MotherDuck table ever joins it.
 DECISION_FIELDS = {
     "delete-source": (
         "epoch",
@@ -67,9 +71,7 @@ DECISION_FIELDS = {
         "dba",
         "format_version",
         "source_epoch",
-        "checkpoint",
         "partial",
-        "open_unit_anchor",
     )
 }
 FIELDS = DECISION_FIELDS

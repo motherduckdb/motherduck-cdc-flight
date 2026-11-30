@@ -518,7 +518,8 @@ uv run python scripts/build_flight.py delete-source out/delete_source.py --packa
 
 - **The change log is kept:** the drop list is unchanged, PostgreSQL
   objects only; the change log and every mirror are kept. The preview also covers the
-  source's unit position, so a unit completing or opening in between needs a new dry run.
+  source's epoch and whether a unit is open (a unit opening or closing in between needs a
+  new dry run), but not its checkpoint: an ingest run in between doesn't stale it.
 
 ### The table-membership Flight
 
