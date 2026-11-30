@@ -51,9 +51,15 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import build_flight  # noqa: E402
 
-from cdc_flight import alert_rules, drop_mode, run_logs  # noqa: E402
+from cdc_flight import (  # noqa: E402
+    alert_rules,
+    delete_source_flight,
+    drop_mode,
+    ops_cleanup,
+    run_logs,
+)
 from cdc_flight.chain import FLIGHT_CONFIG  # noqa: E402
-from cdc_flight.config import identifier  # noqa: E402
+from cdc_flight.config import DEFAULT_DATABASE, identifier  # noqa: E402
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS  # noqa: E402
 
 # Creation order: a Flight's dependencies come first (ingest bakes apply's id into its
@@ -82,6 +88,10 @@ class Defaults:
 
 
 # The setup table (docs/setup.md, step 5): one place, read by the tests too.
+# delete-source's floor: its lease wait plus the cdc_ops cleanup must fit before its audit
+# row is written (docs/operations.md, the delete-source Flight).
+DELETE_SOURCE_MIN_RUNTIME = 300
+
 DEFAULTS = {
     "preflight": Defaults(None, 600, None),
     "ingest": Defaults(None, 900, "F16"),  # INGEST_SCHEDULE only when enabled
@@ -379,6 +389,13 @@ def load_source(path):
         runtime = table.get("max_runtime_sec", d.max_runtime_sec)
         if not isinstance(runtime, int) or isinstance(runtime, bool) or not 60 <= runtime <= 86400:
             raise SourceError(f"flights.{command}.max_runtime_sec must be 60..86400")
+        if command == "delete-source" and runtime < DELETE_SOURCE_MIN_RUNTIME:
+            raise SourceError(
+                f"flights.delete-source.max_runtime_sec must be at least "
+                f"{DELETE_SOURCE_MIN_RUNTIME}: it waits up to {delete_source_flight.WAIT} s "
+                "for the ingest lease, then removes the source's cdc_ops rows (up to "
+                f"{ops_cleanup.LARGE_SECONDS} s for the run logs) before its audit row is written"
+            )
         instance = table.get("instance", d.instance)
         if instance is not None and instance not in INSTANCES:
             raise SourceError(f"flights.{command}.instance must be one of {INSTANCES}")
@@ -759,7 +776,7 @@ class MD:
             )
         )
 
-    def store_lifecycle(self, source, database="cdc_internal"):
+    def store_lifecycle(self, source, database=DEFAULT_DATABASE):
         """The source store's lifecycle (`deleting`, `deleted` or None), or "absent" when the
         database, the source's schema or its `source` table isn't in the catalog. Fails
         closed: any read error raises (the caller refuses)."""
@@ -799,7 +816,7 @@ class MD:
                 pass
         return result
 
-    def record_releases(self, source, rows, database="cdc_internal"):
+    def record_releases(self, source, rows, database=DEFAULT_DATABASE):
         """Record each deployed stamped command's release level in the source's change log
         (releases.record_deployed), in one transaction: 'written', or 'skipped:no_store'
         when the source has no change log yet (its first preflight creates it, and its

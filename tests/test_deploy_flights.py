@@ -1353,3 +1353,19 @@ def test_store_lifecycle_reads_absent_or_the_lifecycle(tmp_path):
     assert md.store_lifecycle("shop") == "absent"  # no row
     con.execute("INSERT INTO cdc_internal.shop.source VALUES (1, 'deleted')")
     assert md.store_lifecycle("shop") == "deleted"
+
+
+@pytest.mark.parametrize("runtime,ok", [(299, False), (300, True), (600, True)])
+def test_delete_source_needs_room_for_its_wait_and_cleanup(tmp_path, runtime, ok):
+    text = EXAMPLE.read_text() + f"\n[flights.delete-source]\nmax_runtime_sec = {runtime}\n"
+    path = source_file(tmp_path, text=text)
+    if ok:
+        assert df.load_source(path).flights["delete-source"].max_runtime_sec == runtime
+    else:
+        with pytest.raises(df.SourceError, match="at least 300: it waits up to 120 s"):
+            df.load_source(path)
+
+
+def test_other_flights_keep_the_60_second_floor(tmp_path):
+    text = EXAMPLE.read_text() + "\n[flights.epoch]\nmax_runtime_sec = 60\n"
+    assert df.load_source(source_file(tmp_path, text=text)).flights["epoch"].max_runtime_sec == 60
