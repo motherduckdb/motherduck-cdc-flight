@@ -207,6 +207,8 @@ def test_unset_apply_covers_the_registry_and_a_set_list_reports_what_it_omits(
     assert statuses == {
         f"{s}.t_default": "caught_up",
         f"{s}.t_drop": "source_missing",
+        f"{s}.t_drop_alone": "awaiting_generation",
+        f"{s}.t_readd": "awaiting_generation",
         f"{s}.t_trunc": "caught_up",
         f"{s}.t_type": "awaiting_generation",
     }
@@ -216,10 +218,12 @@ def test_unset_apply_covers_the_registry_and_a_set_list_reports_what_it_omits(
     results = table_set.run(only)
     assert [(r.table, r.status) for r in results] == [
         (f"{s}.t_default", "caught_up"),
+        (f"{s}.t_drop_alone", "not_configured"),
+        (f"{s}.t_readd", "not_configured"),
         (f"{s}.t_trunc", "not_configured"),
         (f"{s}.t_type", "not_configured"),
     ]
-    assert "pin holds the log" in results[1].detail
+    assert "pin holds the log" in {r.table: r for r in results}[f"{s}.t_trunc"].detail
     assert not cli.apply_failed(results)
 
     # A drop/recreate adopted by add-table: a removed row and an active row, one name.
