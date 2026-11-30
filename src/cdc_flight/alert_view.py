@@ -1,0 +1,481 @@
+"""The `alerts` view (docs/alerting.md): one row per active alert, computed when it's read
+from the cdc_ops tables. Rendered from alert_rules; created by the notifier and by its
+deploy, never by a status report.
+
+- Every table is named unqualified: the view must resolve inside the share it's read
+  through, under whatever alias the reader attached it (tested over a share: the alias
+  differs, so a database-qualified name would break for readers).
+- Stateless: `since` is derived from the stored rows; the notifier keeps its own state.
+- A rule's threshold is the source's alert_settings row, else the '*' row, else the default
+  (alert_rules.RULES). A disabled or muted rule has no row. Deleted sources have none.
+- Two rules share a key when one escalates the other (mirror_behind → mirror_behind_page,
+  new_epoch → recovery_stuck); only the more severe row is returned.
+No runtime imports: the notifier's single-file build inlines this module."""
+
+from cdc_flight import alert_rules
+
+VIEW = "alerts"
+# Bumped whenever the view's SQL changes: the notifier replaces the view only when its own
+# version is newer than the stored one, so a rolled-back notifier never downgrades it.
+VERSION = 1
+# alert_observations rows (the notifier's own checks) count while this fresh.
+OBSERVATION_FRESH_MIN = 15
+SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
+# Generation states still being built (the Dive's ACTIVE_GENERATION).
+ACTIVE_GENERATION = ("snapshotting", "catching_up")
+
+
+def _q(text):
+    return "NULL" if text is None else "'" + str(text).replace("'", "''") + "'"
+
+
+def _values(rows):
+    return ",\n    ".join("(" + ", ".join(_q(v) if not isinstance(v, (int, float)) or isinstance(v, bool) else repr(float(v)) for v in row) + ")" for row in rows)  # fmt: skip
+
+
+def dur(seconds):
+    """SQL: a duration in seconds as '42 s', '52 min', '3 h 10 min' or '2 d 4 h'."""
+    s = f"greatest(({seconds}), 0)"
+    return (
+        f"CASE WHEN ({seconds}) IS NULL THEN 'unknown' "
+        f"WHEN {s} < 60 THEN round({s})::BIGINT || ' s' "
+        f"WHEN {s} < 3600 THEN round({s} / 60)::BIGINT || ' min' "
+        f"WHEN {s} < 172800 THEN floor({s} / 3600)::BIGINT || ' h' || CASE WHEN floor(({s} % 3600) / 60) > 0 "
+        f"THEN ' ' || floor(({s} % 3600) / 60)::BIGINT || ' min' ELSE '' END "
+        f"ELSE floor({s} / 86400)::BIGINT || ' d' || CASE WHEN floor(({s} % 86400) / 3600) > 0 "
+        f"THEN ' ' || floor(({s} % 86400) / 3600)::BIGINT || ' h' ELSE '' END END"
+    )
+
+
+def items(column):
+    return f"unnest(from_json(coalesce({column}, '[]'), '[\"json\"]'))"
+
+
+def sql():
+    """The view's SELECT (no CREATE): every column, every rule."""
+    rules = _values(
+        (rule, sev, SEVERITY_RANK[sev], -1.0 if default is None else default)
+        for rule, (sev, default, _) in alert_rules.RULES.items()
+    )
+    hold_next = _values(sorted(alert_rules.HOLD_NEXT.items()))
+    health = _values(
+        (flight, status, h)
+        for flight, statuses in sorted(alert_rules.STATUS_HEALTH.items())
+        for status, h in sorted(statuses.items())
+    )
+    active = ", ".join(_q(s) for s in ACTIVE_GENERATION)
+    now = "epoch(current_timestamp)"
+    fresh = f"current_timestamp - INTERVAL {OBSERVATION_FRESH_MIN} MINUTE"
+    return f"""
+WITH rules(rule, severity, rank, default_threshold) AS (VALUES
+    {rules}
+), hold_next(code, next_step) AS (VALUES
+    {hold_next}
+), health(flight, status, health) AS (VALUES
+    {health}
+), deleted AS (
+    SELECT source_id FROM ingest_status WHERE lifecycle = 'deleting_or_deleted'
+), srcs AS (
+    SELECT source_id FROM ingest_status UNION SELECT source_id FROM apply_status
+    UNION SELECT source_id FROM flights WHERE source_id <> '*'
+    UNION SELECT source_id FROM compaction_status
+), cfg AS (
+    SELECT s.source_id, r.rule, r.severity, r.rank,
+           coalesce(o.threshold, d.threshold, nullif(r.default_threshold, -1)) AS threshold,
+           coalesce(o.enabled, d.enabled, true)
+             AND coalesce(greatest(o.muted_until, d.muted_until, oa.muted_until, da.muted_until)
+                          <= current_timestamp, true) AS active
+    FROM srcs s CROSS JOIN rules r
+    LEFT JOIN alert_settings o ON o.source_id = s.source_id AND o.rule = r.rule
+    LEFT JOIN alert_settings d ON d.source_id = '*' AND d.rule = r.rule
+    LEFT JOIN alert_settings oa ON oa.source_id = s.source_id AND oa.rule = '*'
+    LEFT JOIN alert_settings da ON da.source_id = '*' AND da.rule = '*'
+), ing AS (
+    SELECT source_id, epoch, run_id, status_as_of, last_success_as_of / 1e6 AS ok_s,
+           last_failure_at, last_failure_run_id, last_failure_step, last_failure_error,
+           slots, slots_as_of, standby
+    FROM ingest_status
+), cur_slot AS (
+    SELECT source_id, slots_as_of, i FROM (
+        SELECT source_id, slots_as_of, {items("slots")} AS i FROM ingest_status)
+    WHERE (i ->> 'is_current')::BOOLEAN
+), fl AS (
+    SELECT source_id, schedule, interval_s, epoch(written_at) AS deployed_s
+    FROM flights WHERE command = 'ingest' AND source_id <> '*'
+), cadence AS (
+    SELECT source_id, count(*) AS runs, quantile_cont(gap, 0.75) AS gap_s FROM (
+        SELECT source_id, as_of / 1e6 - lag(as_of / 1e6) OVER (PARTITION BY source_id ORDER BY as_of) AS gap,
+               row_number() OVER (PARTITION BY source_id ORDER BY as_of DESC) AS k
+        FROM ingest_runs WHERE as_of IS NOT NULL)
+    WHERE k <= 20 GROUP BY source_id
+), ival AS (
+    -- schedule 'none': unscheduled (no absence rule); NULL or no deploy row: unknown, inferred
+    SELECT s.source_id, fl.schedule, fl.deployed_s,
+           coalesce(fl.interval_s, CASE WHEN c.runs >= 5 THEN c.gap_s END, 600) AS interval_s
+    FROM srcs s LEFT JOIN fl USING (source_id) LEFT JOIN cadence c USING (source_id)
+), newest_apply AS (
+    SELECT source_id, arg_max(run_id, written_at) AS run_id
+    FROM apply_runs WHERE table_name IS NULL GROUP BY source_id
+), apply_cur AS (
+    -- apply_status is upserted, never deleted: current rows are those at or after the newest
+    -- full snapshot (the rows the newest apply run wrote); no run row yet: all
+    SELECT a.* FROM apply_status a LEFT JOIN newest_apply n USING (source_id)
+    WHERE n.run_id IS NULL OR a.as_of >= (
+        SELECT max(b.as_of) FROM apply_status b WHERE b.source_id = a.source_id AND b.run_id = n.run_id)
+), counted AS (
+    SELECT * FROM apply_cur
+    WHERE coalesce(hold_code, '') NOT IN ('removed', 'unmanaged') AND state <> 'removed'
+), recovery AS (
+    SELECT c.source_id, i.epoch, count(*) AS behind, (
+        SELECT min(epoch(r.written_at)) FROM ingest_runs r
+        WHERE r.source_id = c.source_id AND r.epoch = i.epoch) AS since_s
+    FROM counted c JOIN ing i USING (source_id)
+    WHERE c.epoch < i.epoch GROUP BY ALL
+), behind AS (
+    SELECT source_id, table_name,
+           {now} - epoch(applied_through_commit_ts) AS lag_s
+    FROM apply_cur
+    WHERE state = 'live' AND applied_through_commit_ts IS NOT NULL
+      AND applied_through_epoch = epoch AND applied_through_lsn = applied_lsn
+), registry AS (
+    SELECT source_id, (i ->> 'table') AS table_name, (i ->> 'reason') AS code, (i ->> 'detail') AS detail,
+           TRY_CAST(i ->> 'held_since' AS TIMESTAMPTZ) AS held_since
+    FROM (SELECT source_id, {items("holds")} AS i FROM ingest_status)
+    WHERE (i ->> 'reason') NOT IN ('key_change_pending', 'removed', 'unmanaged')
+), held AS (
+    -- needs_action and needs_resync tables, and registry holds (ingest's list wins); paused,
+    -- not-started, removed and unmanaged tables are left out, and so are tables queued in a
+    -- recovery (new_epoch covers them)
+    SELECT coalesce(r.source_id, a.source_id) AS source_id,
+           coalesce(r.table_name, a.table_name) AS table_name,
+           CASE WHEN r.code IS NOT NULL THEN 'registry' ELSE a.state END AS kind,
+           coalesce(r.code, a.hold_code) AS code, coalesce(r.detail, a.detail) AS detail,
+           coalesce(r.held_since, a.held_since) AS held_since, a.generation_id
+    FROM (SELECT * FROM apply_cur WHERE state IN ('needs_action', 'needs_resync')) a
+    FULL JOIN registry r ON r.source_id = a.source_id AND r.table_name = a.table_name
+    LEFT JOIN ing i ON i.source_id = coalesce(r.source_id, a.source_id)
+    WHERE NOT (r.code IS NULL AND a.state = 'needs_resync' AND a.epoch < i.epoch)
+), run_streak AS (
+    SELECT 'ingest' AS flight, source_id, run_id, status, written_at FROM ingest_runs WHERE status <> 'busy'
+    UNION ALL
+    SELECT 'apply', source_id, run_id, status, written_at FROM apply_runs
+    WHERE table_name IS NULL AND status <> 'busy'
+), streak AS (
+    SELECT r.flight, r.source_id, count(*) AS n,
+           bool_and(coalesce(h.health, 'unknown') = 'failed') AS all_failed,
+           min(epoch(r.written_at)) AS since_s, arg_max(r.run_id, r.written_at) AS newest_run
+    FROM (SELECT *, row_number() OVER (PARTITION BY flight, source_id ORDER BY written_at DESC) AS k
+          FROM run_streak) r
+    LEFT JOIN health h USING (flight, status)
+    JOIN cfg c ON c.source_id = r.source_id AND c.rule = r.flight || '_failing'
+    WHERE r.k <= c.threshold
+    GROUP BY r.flight, r.source_id, c.threshold HAVING count(*) = c.threshold
+), gen AS (
+    SELECT * FROM backfill_status
+    QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY created_at DESC) = 1
+), gen_run AS (
+    SELECT source_id, generation_id, run_id, status, error, step, written_at
+    FROM backfill_runs WHERE generation_id IS NOT NULL
+    QUALIFY row_number() OVER (PARTITION BY source_id, generation_id ORDER BY written_at DESC) = 1
+), std AS (
+    SELECT source_id, standby,
+           TRY_CAST(standby ->> 'observed_ts' AS TIMESTAMPTZ) AS observed,
+           TRY_CAST(standby ->> 'heartbeat_ts' AS TIMESTAMPTZ) AS beat,
+           TRY_CAST(standby ->> 'last_replay_commit_ts' AS TIMESTAMPTZ) AS replayed,
+           TRY_CAST(standby ->> 'heartbeat_interval_s' AS DOUBLE) AS interval_s
+    FROM ingest_status WHERE standby IS NOT NULL
+), std_runs AS (
+    SELECT source_id, status, epoch(written_at) AS t, standby AS r,
+           TRY_CAST(standby ->> 'upstream_contact_ts' AS TIMESTAMPTZ) AS contact
+    FROM ingest_runs WHERE source_id IN (SELECT source_id FROM std)
+    QUALIFY row_number() OVER (PARTITION BY source_id ORDER BY written_at DESC) <= 3
+), hb_job AS (
+    -- the Dive's "heartbeat job not running" (docs/dive.md, Read replica sources)
+    SELECT source_id, min(t) AS since_s,
+           count(*) = 3 AND bool_and(status = 'capped' AND r IS NOT NULL)
+             AND bool_and(coalesce(r ->> 'heartbeat_marker', '') <> '')
+             AND count(DISTINCT (r ->> 'heartbeat_marker')) = 1
+             AND NOT coalesce(count(DISTINCT (r ->> 'replay_lsn')) = 1
+                              AND arg_max(TRY_CAST(r ->> 'replay_lag_bytes' AS BIGINT), t) > 0, false) AS stuck,
+           bool_and(r ->> 'receiver_status' = 'streaming' AND contact IS NOT NULL)
+             AND arg_max(contact, t) > arg_min(contact, t) AS sure
+    FROM std_runs GROUP BY source_id
+), pins AS (
+    SELECT source_id, (i ->> 'kind') AS kind, TRY_CAST(i ->> 'relation_id' AS UINTEGER) AS relation_id,
+           (i ->> 'owner') AS owner, TRY_CAST(i ->> 'expires_at_us' AS BIGINT) / 1e6 AS expires_s
+    FROM (SELECT source_id, {items("pins")} AS i FROM compaction_status)
+), log_days AS (
+    SELECT source_id, TRY_CAST(i ->> 'day' AS DATE) AS day, TRY_CAST(i ->> 'bytes' AS BIGINT) AS bytes
+    FROM (SELECT source_id, {items("days")} AS i FROM compaction_status)
+), obs AS (
+    SELECT * FROM alert_observations WHERE observed_at >= {fresh}
+    QUALIFY row_number() OVER (PARTITION BY alert_key ORDER BY observed_at DESC) = 1
+), raw AS (
+    -- page ------------------------------------------------------------------------------
+    SELECT 'ingest_absent' AS rule, i.source_id, NULL AS table_name,
+           'ingest_absent|' || i.source_id AS alert_key,
+           CASE WHEN u.alert_key IS NOT NULL
+                THEN 'Ingest runs succeed but don''t report to cdc_ops: no successful ingest reported for '
+                     || {dur(f"{now} - b.base_s")}
+                ELSE CASE WHEN g.ok_s IS NULL THEN 'No successful ingest reported since the deploy, '
+                          ELSE 'No successful ingest reported for ' END
+                     || {dur(f"{now} - b.base_s")} || ' (usually every ' || {dur("i.interval_s")} || ')'
+                END AS message,
+           CASE WHEN u.alert_key IS NOT NULL THEN 'check the ingest Flight''s run log for the status report'
+                ELSE 'open the ingest Flight''s run log' END AS action,
+           b.base_s + c.threshold * i.interval_s AS since_s, {now} - b.base_s AS value,
+           c.threshold * i.interval_s AS threshold, g.status_as_of / 1e6 AS observed_s,
+           g.last_failure_run_id AS run_id,
+           json_object('interval_s', i.interval_s, 'last_failure_error', g.last_failure_error,
+                       'last_failure_step', g.last_failure_step) AS details
+    FROM ival i
+    JOIN cfg c ON c.source_id = i.source_id AND c.rule = 'ingest_absent'
+    LEFT JOIN ing g ON g.source_id = i.source_id
+    LEFT JOIN obs u ON u.alert_key = 'ingest_unreported|' || i.source_id
+    CROSS JOIN LATERAL (SELECT CASE
+        -- a known schedule counts from the deploy too (a newly enabled ingest isn't late)
+        WHEN i.schedule IS NOT NULL THEN greatest(g.ok_s, i.deployed_s)
+        ELSE g.ok_s END AS base_s) b
+    WHERE i.schedule IS DISTINCT FROM 'none' AND b.base_s IS NOT NULL
+      AND {now} - b.base_s > c.threshold * i.interval_s
+    UNION ALL
+    SELECT 'wal_retained', s.source_id, NULL, 'wal|' || s.source_id,
+           CASE WHEN (s.i ->> 'wal_status') = 'unreserved'
+                THEN 'The slot''s WAL is past max_slot_wal_keep_size (unreserved): it will be invalidated'
+                ELSE 'Retained WAL is ' || round(100 * f.frac)::BIGINT || ' % of the slot''s limit ('
+                     || format_bytes(f.rb) || ')' END,
+           'let ingest catch up (check its runs), or raise max_slot_wal_keep_size',
+           (SELECT min(epoch(r.written_at)) FROM ingest_runs r
+            WHERE r.source_id = s.source_id AND r.written_at > coalesce((
+                SELECT max(x.written_at) FROM ingest_runs x WHERE x.source_id = s.source_id
+                  AND x.retained_bytes / nullif(x.retained_bytes + f.safe, 0) <= c.threshold), '-infinity')),
+           f.frac, c.threshold, s.slots_as_of / 1e6, NULL,
+           json_object('retained_bytes', f.rb, 'safe_wal_size', f.safe, 'wal_status', (s.i ->> 'wal_status'))
+    FROM cur_slot s
+    CROSS JOIN LATERAL (SELECT TRY_CAST((s.i ->> 'retained_bytes') AS BIGINT) AS rb,
+                               TRY_CAST((s.i ->> 'safe_wal_size') AS BIGINT) AS safe) v
+    CROSS JOIN LATERAL (SELECT v.rb AS rb, v.safe AS safe,
+                               v.rb / nullif(v.rb + v.safe, 0) AS frac) f
+    JOIN cfg c ON c.source_id = s.source_id AND c.rule = 'wal_retained'
+    WHERE (s.i ->> 'wal_status') = 'unreserved' OR f.frac > c.threshold
+    UNION ALL
+    SELECT 'wal_retained_bytes', s.source_id, NULL, 'wal|' || s.source_id,
+           'Retained WAL is ' || format_bytes(v.rb) || ' and the source sets no WAL limit (disk is the limit)',
+           'let ingest catch up (check its runs); set max_slot_wal_keep_size',
+           NULL, v.rb / 1073741824, c.threshold, s.slots_as_of / 1e6, NULL,
+           json_object('retained_bytes', v.rb)
+    FROM cur_slot s
+    CROSS JOIN LATERAL (SELECT TRY_CAST((s.i ->> 'retained_bytes') AS BIGINT) AS rb) v
+    JOIN cfg c ON c.source_id = s.source_id AND c.rule = 'wal_retained_bytes'
+    WHERE (s.i ->> 'safe_wal_size') IS NULL AND coalesce((s.i ->> 'wal_status'), '') NOT IN ('lost', 'missing')
+      AND v.rb > c.threshold * 1073741824
+    UNION ALL
+    SELECT 'slot_lost', s.source_id, NULL, 'slot|' || s.source_id || '|' || coalesce(g.epoch::VARCHAR, ''),
+           CASE WHEN (s.i ->> 'invalidated_by_conflict') IS NOT NULL
+                THEN 'The slot was invalidated by a recovery conflict (' || ((s.i ->> 'invalidated_by_conflict')) || ')'
+                ELSE 'The slot is ' || ((s.i ->> 'wal_status')) || ': replication has stopped' END,
+           'use the "Recover slot" action', s.slots_as_of / 1e6, NULL, NULL, s.slots_as_of / 1e6,
+           g.run_id, json_object('slot', (s.i ->> 'name'), 'wal_status', (s.i ->> 'wal_status'))
+    FROM cur_slot s JOIN ing g USING (source_id)
+    WHERE (s.i ->> 'wal_status') IN ('lost', 'missing') OR (s.i ->> 'invalidated_by_conflict') IS NOT NULL
+    UNION ALL
+    SELECT c.rule, b.source_id, arg_max(b.table_name, b.lag_s), 'behind|' || b.source_id,
+           arg_max(b.table_name, b.lag_s) || ' is ' || {dur("max(b.lag_s)")} || ' behind the source'
+             || CASE WHEN count(*) > 1 THEN ' (' || count(*) || ' tables over ' || {dur("c.threshold * 60")} || ')'
+                     ELSE '' END,
+           'check the apply Flight''s runs; the times are the source''s clock against MotherDuck''s',
+           {now} - max(b.lag_s) + c.threshold * 60, max(b.lag_s), c.threshold * 60, NULL, NULL,
+           json_object('tables', count(*))
+    FROM behind b JOIN cfg c ON c.source_id = b.source_id AND c.rule IN ('mirror_behind', 'mirror_behind_page')
+    WHERE b.lag_s > c.threshold * 60
+    GROUP BY c.rule, b.source_id, c.threshold
+    UNION ALL
+    SELECT c.rule, r.source_id, NULL, 'epoch|' || r.source_id || '|' || r.epoch,
+           CASE WHEN c.rule = 'recovery_stuck'
+                THEN 'A recovery (epoch ' || r.epoch || ') is still incomplete after ' || {dur(f"{now} - r.since_s")}
+                     || ': ' || r.behind || ' tables not rebuilt'
+                ELSE 'A recovery started (epoch ' || r.epoch || '): ' || r.behind || ' tables to rebuild' END,
+           'follow the recovery in the Dive; the "Resync next queued table" action rebuilds the next one',
+           CASE WHEN c.rule = 'recovery_stuck' THEN r.since_s + c.threshold * 3600 ELSE r.since_s END,
+           r.behind, c.threshold, NULL, NULL, json_object('epoch', r.epoch, 'tables_behind', r.behind)
+    FROM recovery r JOIN cfg c ON c.source_id = r.source_id AND c.rule IN ('new_epoch', 'recovery_stuck')
+    WHERE c.rule = 'new_epoch' OR (r.since_s IS NOT NULL AND {now} - r.since_s > c.threshold * 3600)
+    -- notify ----------------------------------------------------------------------------
+    UNION ALL
+    SELECT s.flight || '_failing', s.source_id, NULL, s.flight || '_fail|' || s.source_id,
+           'The last ' || s.n || ' ' || s.flight || ' runs failed',
+           'open the ' || s.flight || ' Flight''s run log', s.since_s, s.n, s.n, NULL, s.newest_run,
+           json_object('runs', s.n)
+    FROM streak s WHERE s.all_failed
+    UNION ALL
+    SELECT c.rule, h.source_id, h.table_name,
+           'held|' || h.source_id || '|' || h.table_name || '|' || coalesce(h.generation_id, ''),
+           h.table_name || CASE h.kind WHEN 'needs_action' THEN ' needs action'
+                                       WHEN 'needs_resync' THEN ' needs a resync'
+                                       ELSE ' is held by the source' END
+             || coalesce(': ' || h.code, '') || coalesce(' (' || left(h.detail, 200) || ')', ''),
+           coalesce(n.next_step, 'see the table in the Dive'),
+           epoch(h.held_since) + c.threshold * 60, {now} - epoch(h.held_since), c.threshold * 60,
+           NULL, NULL, json_object('kind', h.kind, 'hold_code', h.code)
+    FROM held h
+    JOIN cfg c ON c.source_id = h.source_id
+      AND c.rule = CASE WHEN h.kind = 'needs_action' THEN 'table_needs_action' ELSE 'table_held' END
+    LEFT JOIN hold_next n ON n.code = h.code
+    WHERE h.held_since IS NULL OR {now} - epoch(h.held_since) >= c.threshold * 60
+    UNION ALL
+    SELECT 'backfill_failed', g.source_id, g.table_name, 'bf_fail|' || g.source_id || '|' || g.generation_id,
+           'The backfill of ' || g.table_name || ' failed' || coalesce(': ' || r.error, '')
+             || coalesce(' at ' || r.step, ''),
+           'open the backfill Flight''s run log; the "Resync" action starts it again',
+           epoch(r.written_at), NULL, NULL, NULL, r.run_id, json_object('generation_id', g.generation_id)
+    FROM gen g JOIN gen_run r USING (source_id, generation_id)
+    WHERE r.status = 'failed' AND g.state NOT IN ('published', 'replaced')
+    UNION ALL
+    SELECT 'backfill_stalled', g.source_id, g.table_name, 'bf_stall|' || g.source_id || '|' || g.generation_id,
+           'The backfill of ' || g.table_name || ' made no progress for ' || {dur(f"{now} - epoch(g.updated_at)")},
+           'open the backfill Flight''s run log', epoch(g.updated_at) + c.threshold * 60,
+           {now} - epoch(g.updated_at), c.threshold * 60, NULL, NULL,
+           json_object('generation_id', g.generation_id, 'state', g.state, 'chunks', g.chunks,
+                       'chunks_total', g.chunks_total)
+    FROM gen g JOIN cfg c ON c.source_id = g.source_id AND c.rule = 'backfill_stalled'
+    WHERE g.state IN ({active}) AND {now} - epoch(g.updated_at) > c.threshold * 60
+    UNION ALL
+    SELECT 'replica_heartbeat', s.source_id, NULL, 'hb|' || s.source_id,
+           CASE WHEN j.stuck AND j.sure THEN 'The read replica''s heartbeat job isn''t running (the last 3 runs saw the same marker)'
+                WHEN j.stuck THEN 'The read replica''s heartbeat hasn''t moved in 3 runs: the job stopped, or the replica isn''t receiving'
+                WHEN s.beat IS NULL THEN 'The read replica''s heartbeat is missing'
+                ELSE 'The read replica''s heartbeat is ' || {dur("epoch(s.observed) - epoch(s.beat)")}
+                     || ' old: stale, or the primary is unreachable' END,
+           'check the heartbeat job on the primary (read-replica.md, The heartbeat job)',
+           CASE WHEN j.stuck THEN j.since_s ELSE epoch(s.beat) + c.threshold * s.interval_s END,
+           epoch(s.observed) - epoch(s.beat), c.threshold * s.interval_s, epoch(s.observed), NULL,
+           json_object('heartbeat_interval_s', s.interval_s)
+    FROM std s LEFT JOIN hb_job j USING (source_id)
+    JOIN cfg c ON c.source_id = s.source_id AND c.rule = 'replica_heartbeat'
+    WHERE coalesce(j.stuck, false) OR s.beat IS NULL
+       OR epoch(s.observed) - epoch(s.beat) > c.threshold * s.interval_s
+    UNION ALL
+    SELECT 'replica_lag', s.source_id, NULL, 'replag|' || s.source_id,
+           'The read replica is ' || {dur("epoch(s.observed) - epoch(s.replayed)")} || ' behind its primary (approximate: two clocks)',
+           'check the read replica''s replay (paused, or a recovery conflict)',
+           epoch(s.replayed) + c.threshold * 60, epoch(s.observed) - epoch(s.replayed), c.threshold * 60,
+           epoch(s.observed), NULL, json_object('replay_lag_bytes', TRY_CAST((s.standby ->> 'replay_lag_bytes') AS BIGINT))
+    FROM std s JOIN cfg c ON c.source_id = s.source_id AND c.rule = 'replica_lag'
+    JOIN cfg h ON h.source_id = s.source_id AND h.rule = 'replica_heartbeat'
+    LEFT JOIN hb_job j ON j.source_id = s.source_id
+    WHERE epoch(s.observed) - epoch(s.replayed) > c.threshold * 60
+      AND s.beat IS NOT NULL AND epoch(s.observed) - epoch(s.beat) <= coalesce(h.threshold, 3) * s.interval_s
+      AND NOT coalesce(j.stuck, false)
+    UNION ALL
+    SELECT 'paused_expiring', a.source_id, a.table_name, 'pause_exp|' || a.source_id || '|' || a.table_name,
+           a.table_name || ' is paused and its retention expires in ' || {dur(f"p.expires_s - {now}")},
+           'the "Resume" action, or the "Resync" action after it expires', p.expires_s - c.threshold * 3600,
+           p.expires_s - {now}, c.threshold * 3600, NULL, NULL, json_object('expires_at', to_timestamp(p.expires_s))
+    FROM apply_cur a JOIN pins p ON p.source_id = a.source_id AND p.kind = 'table' AND p.relation_id = a.relation_id
+    JOIN cfg c ON c.source_id = a.source_id AND c.rule = 'paused_expiring'
+    WHERE a.state = 'paused' AND p.expires_s - {now} < c.threshold * 3600
+    UNION ALL
+    -- the notifier's own checks: flight_missing, flight_stuck, notifier_failing
+    SELECT o.rule, o.source_id, o.table_name, o.alert_key, o.message, o.action, epoch(o.since),
+           NULL, NULL, epoch(o.observed_at), o.run_id, o.details
+    FROM obs o WHERE o.rule IN ('flight_missing', 'flight_stuck', 'notifier_failing')
+    -- digest ----------------------------------------------------------------------------
+    UNION ALL
+    SELECT 'compaction_problem', p.source_id, NULL, 'compaction|' || p.source_id,
+           CASE WHEN coalesce(h.health, 'unknown') = 'failed' THEN 'Compaction failed' || coalesce(': ' || p.error, '')
+                WHEN h.health = 'attention' THEN 'Compaction is held (a published table lost its pin)'
+                ELSE 'No compaction run for ' || {dur(f"{now} - p.run_as_of / 1e6")} END,
+           'open the compaction Flight''s run log', p.run_as_of / 1e6, NULL, c.threshold * 3600,
+           p.run_as_of / 1e6, p.run_id, json_object('status', p.status)
+    FROM compaction_status p LEFT JOIN health h ON h.flight = 'compaction' AND h.status = p.status
+    JOIN cfg c ON c.source_id = p.source_id AND c.rule = 'compaction_problem'
+    WHERE h.health IN ('failed', 'attention') OR {now} - p.run_as_of / 1e6 > c.threshold * 3600
+    UNION ALL
+    SELECT 'consumer_expiry', p.source_id, NULL, 'expiry|' || p.source_id || '|' || coalesce(p.owner, p.kind),
+           'A retention pin (' || coalesce(p.owner, p.kind) || ') expires in ' || {dur(f"p.expires_s - {now}")},
+           'see retention.md (consumer expiry)', p.expires_s - c.threshold * 3600, p.expires_s - {now},
+           c.threshold * 3600, NULL, NULL, json_object('kind', p.kind, 'owner', p.owner)
+    FROM pins p JOIN cfg c ON c.source_id = p.source_id AND c.rule = 'consumer_expiry'
+    WHERE p.kind <> 'table' AND p.expires_s - {now} < c.threshold * 3600
+    UNION ALL
+    SELECT 'storage_budget', d.source_id, NULL, 'storage|' || d.source_id,
+           'The change log uses ' || format_bytes(sum(d.bytes)::BIGINT) || ', ' || round(100 * sum(d.bytes) / (b.gb * 1073741824))::BIGINT
+             || ' % of its storage budget', 'see retention.md (storage budget)', NULL,
+           100 * sum(d.bytes) / (b.gb * 1073741824), c.threshold, NULL, NULL, json_object('budget_gb', b.gb)
+    FROM log_days d
+    JOIN (SELECT source_id, TRY_CAST(limits ->> 'storage_budget_gb' AS DOUBLE) AS gb FROM compaction_status) b USING (source_id)
+    JOIN cfg c ON c.source_id = d.source_id AND c.rule = 'storage_budget'
+    WHERE b.gb > 0 GROUP BY d.source_id, b.gb, c.threshold
+    HAVING 100 * sum(d.bytes) / (b.gb * 1073741824) > c.threshold
+    UNION ALL
+    SELECT 'storage_growth', w.source_id, NULL, 'growth|' || w.source_id,
+           'The change log grew ' || format_bytes(w.recent::BIGINT) || ' in the last 7 days, '
+             || round(100 * (w.recent - w.prior) / w.prior)::BIGINT || ' % more than the 7 before',
+           'see retention.md', NULL, 100 * (w.recent - w.prior) / w.prior, c.threshold, NULL, NULL,
+           json_object('recent_bytes', w.recent, 'prior_bytes', w.prior)
+    FROM (SELECT source_id,
+                 sum(bytes) FILTER (WHERE day > current_date - 7) AS recent,
+                 sum(bytes) FILTER (WHERE day <= current_date - 7 AND day > current_date - 14) AS prior
+          FROM log_days GROUP BY source_id) w
+    JOIN cfg c ON c.source_id = w.source_id AND c.rule = 'storage_growth'
+    WHERE w.prior > 0 AND 100 * (w.recent - w.prior) / w.prior > c.threshold
+    UNION ALL
+    SELECT 'long_transaction', s.source_id, NULL, 'xact|' || s.source_id,
+           'A source transaction has been open for ' || {dur("TRY_CAST((s.i ->> 'oldest_xact_age_s') AS DOUBLE)")}
+             || ', holding the slot''s WAL', 'find it in pg_stat_activity on the source',
+           s.slots_as_of / 1e6 - TRY_CAST((s.i ->> 'oldest_xact_age_s') AS DOUBLE),
+           TRY_CAST((s.i ->> 'oldest_xact_age_s') AS DOUBLE), c.threshold * 60, s.slots_as_of / 1e6, NULL,
+           json_object('restart_gap_bytes', TRY_CAST((s.i ->> 'restart_gap_bytes') AS BIGINT))
+    FROM cur_slot s JOIN cfg c ON c.source_id = s.source_id AND c.rule = 'long_transaction'
+    WHERE TRY_CAST((s.i ->> 'oldest_xact_age_s') AS DOUBLE) > c.threshold * 60
+)
+SELECT r.alert_key, r.rule, c.severity, r.source_id, coalesce(l.label, r.source_id) AS source_label,
+       r.table_name, r.message, r.action, to_timestamp(r.since_s) AS since, r.value::DOUBLE AS value,
+       r.threshold::DOUBLE AS threshold, to_timestamp(r.observed_s) AS observed_at, r.run_id,
+       r.details::VARCHAR AS details
+FROM raw r
+JOIN cfg c ON c.source_id = r.source_id AND c.rule = r.rule
+LEFT JOIN sources l ON l.source_id = r.source_id
+WHERE c.active AND r.source_id NOT IN (SELECT source_id FROM deleted)
+QUALIFY row_number() OVER (PARTITION BY r.alert_key ORDER BY c.rank, r.rule) = 1
+"""
+
+
+def create_statement():
+    return f"CREATE OR REPLACE VIEW {VIEW} AS {sql()}"
+
+
+COMMENT_PREFIX = "cdc-flight alerts v"
+
+
+def installed_version(con, database):
+    """The stored view's version (from its comment), 0 when it has none, None when absent."""
+    row = con.execute(
+        "SELECT comment FROM duckdb_views() WHERE database_name = ? AND schema_name = 'main' "
+        "AND view_name = ?",
+        [database, VIEW],
+    ).fetchone()
+    if row is None:
+        return None
+    comment = row[0] or ""
+    tail = comment[len(COMMENT_PREFIX) :] if comment.startswith(COMMENT_PREFIX) else ""
+    return int(tail) if tail.isdigit() else 0
+
+
+def install(con, database):
+    """Create or replace `database`.main.alerts when this build's VERSION is newer than the
+    stored one; never downgrade. The tables it reads must exist (the ops bootstrap).
+    Returns 'created', 'replaced', 'current' or 'newer'. The body binds unqualified, so it's
+    created with `database` as the current database, then the previous one is restored."""
+    have = installed_version(con, database)
+    if have is not None and have >= VERSION:
+        return "current" if have == VERSION else "newer"
+    before = con.execute("SELECT current_database()").fetchone()[0]
+    quoted = '"' + database.replace('"', '""') + '"'
+    con.execute(f"USE {quoted}")
+    try:
+        con.execute(create_statement())
+        con.execute(f"COMMENT ON VIEW {VIEW} IS '{COMMENT_PREFIX}{VERSION}'")
+    finally:
+        con.execute('USE "' + before.replace('"', '""') + '"')
+    return "created" if have is None else "replaced"

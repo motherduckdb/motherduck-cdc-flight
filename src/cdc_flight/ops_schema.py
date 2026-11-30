@@ -215,11 +215,23 @@ ALERT_SETTINGS = {
 }
 
 
+# What only the notifier can see, for the alerts view (docs/alerting.md): a deployed Flight
+# gone or stuck, ingest runs that succeed without reporting, the notifier's own failing
+# channels. One row per check per notifier run; the view reads each key's newest row while
+# it's fresh, and the notifier prunes old rows.
+ALERT_OBSERVATIONS = {
+    "alert_observations": "alert_key VARCHAR,rule VARCHAR,source_id VARCHAR,table_name VARCHAR,"
+    "message VARCHAR,action VARCHAR,since TIMESTAMPTZ,observed_at TIMESTAMPTZ,run_id VARCHAR,"
+    "details VARCHAR"
+}
+
+
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
     **FLIGHTS,
     **ALERT_SETTINGS,
+    **ALERT_OBSERVATIONS,
     **PREFLIGHT,
     **APPLY_V2,
     **BACKFILL_V2,

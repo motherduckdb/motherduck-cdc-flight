@@ -693,6 +693,24 @@ class MD:
             pass
         return "written"
 
+    def install_alerts_view(self, database="cdc_ops"):
+        """Create or upgrade `database`.main.alerts (alert_view.install), then snapshot it
+        for share readers. Never downgrades a newer view."""
+        from cdc_flight import alert_view
+        from cdc_flight.attach import attach_motherduck
+        from cdc_flight.config import quoted
+
+        store = self._rows("SELECT current_database() AS name")[0]["name"]
+        if not attach_motherduck(self.con, store, database):
+            return "skipped:no_database"
+        result = alert_view.install(self.con, database)
+        if result in ("created", "replaced"):
+            try:
+                self.con.execute(f"CREATE SNAPSHOT OF {quoted(database)}")
+            except Exception:  # best effort, as register's
+                pass
+        return result
+
     def record_releases(self, source, rows, database="cdc_internal"):
         """Record each deployed stamped command's release level in the source's change log
         (releases.record_deployed), in one transaction: 'written', or 'skipped:no_store'
@@ -1249,6 +1267,14 @@ def main(argv=None, md=None, version=None):
         except Exception as exc:
             summary.update(releases=f"failed:{type(exc).__name__}", result="releases_failed")
             ok = False
+    # The alerts view (docs/alerting.md): derived from the tables, so best effort; a failure
+    # is reported and never fails the deploy (the notifier installs it too).
+    summary["alerts_view"] = "skipped"
+    if summary["registry"] == "written":
+        try:
+            summary["alerts_view"] = md.install_alerts_view()
+        except Exception as exc:
+            summary["alerts_view"] = f"failed:{type(exc).__name__}"
     if summary["registry"] == "skipped:no_database":
         print(
             "cdc_ops doesn't exist: create it (docs/setup.md, step 7), then plan and apply "

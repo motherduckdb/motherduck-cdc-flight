@@ -61,12 +61,13 @@ def test_the_read_folds_into_b_with_no_cast_that_can_raise():
 
 def test_no_decision_reads_the_diagnostics():
     """Advisory: outside the ingest function that builds them and the ops writer,
-    no module names a diagnostic field."""
+    no module names a diagnostic field. The alerts view reads them as the Dive's card does:
+    to notify, never to decide anything a run does (docs/alerting.md)."""
     fields = re.compile(
         r"\b(replay_lag_bytes|upstream_contact_ts|heartbeat_ts|receiver_status|heartbeat_marker)\b"
     )
     users = {p.name for p in SRC.glob("*.py") if fields.search(p.read_text())}
-    assert users == {"ingest.py"}, users
+    assert users == {"ingest.py", "alert_view.py"}, users
     ingest = (SRC / "ingest.py").read_text()
     body = ingest[ingest.index("def standby_diagnostics") :]
     body = body[: body.index("\ndef ", 10)]

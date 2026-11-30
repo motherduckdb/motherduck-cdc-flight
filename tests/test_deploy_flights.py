@@ -37,6 +37,7 @@ class FakeMD:
         self.grants = {}
         self.registered = []  # register() calls: (source, rows, package, version)
         self.registry = "written"  # what register() returns, or an exception it raises
+        self.view = "created"  # what install_alerts_view() returns, or an exception
         self.recorded = []  # record_releases() calls: (source, [commands])
         self.releases = "written"  # what record_releases() returns, or an exception
 
@@ -127,6 +128,12 @@ class FakeMD:
         if isinstance(self.releases, Exception):
             raise self.releases
         return self.releases
+
+    def install_alerts_view(self):
+        self.calls.append("install_alerts_view")
+        if isinstance(self.view, Exception):
+            raise self.view
+        return self.view
 
     def register(self, source, rows, package, version, user, alerts=()):
         self.registered.append((source, rows, package, version))
@@ -1089,3 +1096,31 @@ def test_the_digest_tells_close_thresholds_apart():
     two = (("wal_retained_bytes", 1234568.0, True, None),)
     assert df.alert_lines(one) == df.alert_lines(two)  # the plan's text rounds
     assert df.digest("o", [], one) != df.digest("o", [], two)
+
+
+def test_apply_installs_the_alerts_view_best_effort(tmp_path, capsys):
+    md = FakeMD()
+    code, out = run(md, source_file(tmp_path), "--apply", capsys=capsys)
+    assert code == 0 and json.loads(out.splitlines()[-1])["alerts_view"] == "created"
+    md.view = RuntimeError("secret detail")
+    code, out = run(md, source_file(tmp_path), "--apply", capsys=capsys)
+    summary = json.loads(out.splitlines()[-1])
+    assert code == 0 and summary["alerts_view"] == "failed:RuntimeError" and "secret" not in out
+
+
+def test_install_alerts_view_on_a_local_cdc_ops(tmp_path):
+    """MD.install_alerts_view against a local file: created once, then current; the
+    connection's current database is unchanged."""
+    import duckdb
+
+    from cdc_flight import alert_view, ops
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
+    ops.Ops(con, None, None, "cdc_ops")._schema({}, bootstrap=True)
+    md = df.MD(con)
+    assert md.install_alerts_view() == "created"
+    assert md.install_alerts_view() == "current"
+    assert con.execute("SELECT current_database()").fetchone()[0] == "memory"
+    assert alert_view.installed_version(con, "cdc_ops") == alert_view.VERSION
+    assert con.execute("SELECT count(*) FROM cdc_ops.main.alerts").fetchone()[0] == 0
