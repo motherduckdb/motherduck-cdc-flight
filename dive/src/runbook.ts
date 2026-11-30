@@ -16,6 +16,10 @@ export const NO_FLIGHTS = 'No source has action Flights yet, so there is no guid
 
 const meaning = (kind: string, capture_mode: string | null = null) => help({ kind, capture_mode } as TableRow);
 
+/** The type_changed row's first step (approved): it depends on the change, so the drawer
+ * suggests no option for this hold. */
+export const TYPE_CHANGED_FIRST = 'Depends on the change: Confirm type change (no Dive button; ask the agent), then Retry, if it changed no value; otherwise Resync';
+
 /** `kind` (and `append`): the drawer state whose suggested option (or only option) `first`
  * names; runbook.test.ts pins it to fixes.ts. */
 export type RunbookRow = { status: string; means: string; first: string; other: string; kind?: string; append?: boolean };
@@ -30,7 +34,7 @@ export const RUNBOOK: RunbookRow[] = [
   { status: 'Not enabled', means: meaning('not_enabled'), first: 'Enable', other: '', kind: 'not_enabled' },
   { status: 'Insert-only table had a row changed or deleted', means: meaning('append_changed'), first: 'Resync', other: 'Quarantine (the inserts in that batch become a recorded gap until a resync), Start from log, Remove', kind: 'append_changed', append: true },
   { status: 'Source table changed (catalog)', means: meaning('catalog_changed'), first: 'Resync', other: 'Remove, plus Start from log for an insert-only table', kind: 'catalog_changed' },
-  { status: 'Column type changed', means: meaning('type_changed'), first: 'Resync', other: 'Accept types (no Dive button; ask the agent), then Retry, and Remove', kind: 'type_changed' },
+  { status: 'Column type changed', means: meaning('type_changed'), first: TYPE_CHANGED_FIRST, other: 'Remove', kind: 'type_changed' },
   { status: 'Source table changed; the pipeline won’t guess', means: meaning('registry'), first: 'Remove', other: 'Resync is refused while the source table is held', kind: 'registry' },
   { status: 'Insert-only setup not valid', means: meaning('append_invalid'), first: 'Remove (or fix the source; for REPLICA IDENTITY FULL the hold clears by itself)', other: '', kind: 'append_invalid', append: true },
 ];

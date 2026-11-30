@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { HOW_ACTIONS_WORK, RUNBOOK, SOURCE_PROBLEMS, THROUGH_THE_AGENT, guideOwnerOnly } from './runbook.ts';
+import { HOW_ACTIONS_WORK, RUNBOOK, SOURCE_PROBLEMS, THROUGH_THE_AGENT, TYPE_CHANGED_FIRST, guideOwnerOnly } from './runbook.ts';
 import { help, type TableRow } from './model.ts';
 import { fixOptions } from './fixes.ts';
 import { AGENT_POINTER, DESCRIPTION } from './meta.ts';
@@ -50,6 +50,13 @@ test('each runbook first step is the drawer’s suggested option, or its only on
   assert.deepEqual(pinned.map((r) => r.kind), ['blocked', 'paused', 'needs_resync', 'not_enabled', 'append_changed', 'catalog_changed', 'type_changed', 'registry', 'append_invalid']);
   for (const r of pinned) {
     const opts = fixOptions(row({ kind: r.kind, capture_mode: r.append ? 'append' : 'keyed' }));
+    if (r.kind === 'type_changed') {
+      // the one exception: the fix depends on the change, so nothing is suggested
+      assert.equal(r.first, TYPE_CHANGED_FIRST);
+      assert.ok(!opts.some((o) => o.suggested), 'type_changed: the drawer suggests an option');
+      assert.deepEqual(opts.map((o) => o.name).slice(0, 3), ['Resync', 'Confirm type change', 'Retry']);
+      continue;
+    }
     const first = opts.find((o) => o.suggested) ?? (opts.length === 1 ? opts[0] : undefined);
     assert.ok(first, `${r.kind}: the drawer suggests nothing`);
     assert.ok(r.first.startsWith(first.name), `${r.kind}: runbook says ${r.first}, drawer suggests ${first.name}`);

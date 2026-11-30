@@ -264,7 +264,7 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
 | Where | Actions |
 | --- | --- |
 | Table drawer → options | Retry, Quarantine, Resync, Resume, Pause, Remove; for a table not enabled, Enable. An option that doesn't apply says why. |
-| Table drawer → an insert-only or catalog hold | Resync first (for an insert-only table an exact re-snapshot; the current replica is kept aside), then Quarantine (a changed row's batch), Start from log (`start-from-log`: no snapshot, rows before it are missing), Remove. Never Retry on an insert-only hold. A changed column type also offers Accept types: the table-action Flight takes it, but the panel doesn't send it yet, so the card shows the owner's `cdc-flight-tables` commands, then Retry. A not-started table's first copy (`start-snapshot`) isn't sent from the panel either; meanwhile an insert-only table's card offers Start from log, and a keyed one waits for the backfill Flight. |
+| Table drawer → an insert-only or catalog hold | Resync first (for an insert-only table an exact re-snapshot; the current replica is kept aside), then Quarantine (a changed row's batch), Start from log (`start-from-log`: no snapshot, rows before it are missing), Remove. Never Retry on an insert-only hold. A changed column type suggests no option, because the fix depends on the change: its line names each column's old and new source type when `apply_status.schema_diff` has them. It offers Resync, Confirm type change (the `accept-types` action: the table-action Flight takes it, but the panel doesn't send it yet, so the card shows the owner's `cdc-flight-tables` commands), then Retry. A not-started table's first copy (`start-snapshot`) isn't sent from the panel either; meanwhile an insert-only table's card offers Start from log, and a keyed one waits for the backfill Flight. |
 | Overview and Source page rows | Fix / Resume / Enable / Progress open the table's drawer; Source page → Not enabled → Enable opens the panel. |
 | Source page → Change log retention | Compact now |
 | Source page → Recovery | Resync next queued table (one rebuild per run; it says how many remain) |
@@ -350,6 +350,11 @@ queries and their data.
     that its mode keys need a membership Flight built with insert-only support. Each placeholder those templates use
     (`{next_epoch}`, `{unit_start_lsn}`, `{digest}`, …) gets a row saying where its value comes
     from.
+  - **A column type change** has its own row, with a table-action Flight: no default fix. The
+    agent names each column's old and new source type (from `apply_status.schema_diff`, or the
+    hold's detail), recommends Confirm type change (the `accept-types` action) then Retry when the
+    change can't have changed a value, and Resync when it can or it can't tell. It says it can't
+    see whether the ALTER used a USING expression, and asks the owner to confirm before any dry run.
   - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to.
 - **The Help tab shows it** in full for each source with action Flights, and **the Source
   page** as a collapsed **Agent guide** panel, with the same rows, so

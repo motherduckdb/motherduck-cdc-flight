@@ -133,8 +133,9 @@ export function fixOptions(t: TableRow): FixOption[] {
     ...over,
   });
   const acceptTypes = (): FixOption => ({
-    name: 'Accept types',
-    does: 'Keep the replica’s column types and accept the source’s new ones, then retry.',
+    // the accept-types action, by its owner-facing name
+    name: 'Confirm type change',
+    does: 'Confirm that the source’s new column types changed no value, keeping the replica’s types, then retry.',
     cost: 'Only when the retype changed no value: otherwise the replica keeps values that differ from the source.',
     cli: [
       'cdc-flight-tables types',
@@ -157,10 +158,11 @@ export function fixOptions(t: TableRow): FixOption[] {
     case 'catalog_changed':
       return append ? [{ ...resync(), suggested: true }, startFromLog(), remove()] : [{ ...resync(), suggested: true }, remove()];
     case 'type_changed':
+      // no suggestion: the fix depends on whether the change could rewrite values (runbook.ts)
       return [
-        { ...resync(), suggested: true },
+        resync(),
         { ...acceptTypes(), spec: undefined },
-        { ...retry(), does: 'Retry after accepting the new types.', cost: 'Refused until the types are accepted.' },
+        { ...retry(), does: 'Retry after confirming the type change.', cost: 'Refused until the type change is confirmed.' },
         ...(append ? [startFromLog()] : []),
         remove(),
       ];

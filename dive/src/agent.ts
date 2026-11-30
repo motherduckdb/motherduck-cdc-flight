@@ -29,7 +29,21 @@ export const RULES: readonly string[] = [
   `Full reference: ${REFERENCE_URL}`,
 ];
 
-export type GuideRow = { n: number; kind: 'rule' | 'flight' | 'action' | 'placeholder' | 'context'; name: string; value: string };
+export type GuideRow = { n: number; kind: 'rule' | 'flight' | 'action' | 'advice' | 'placeholder' | 'context'; name: string; value: string };
+
+/** What to do about a column type change (approved): no default fix; the owner confirms.
+ * "Confirm type change" is the owner-facing name of the accept-types action. */
+export const TYPE_CHANGED_ADVICE = (db: string): string =>
+  'A table held because a source column changed type has no default fix. First, read each changed column with its old '
+  + `and new source types from the "changed" list in ${db}.main.apply_status.schema_diff (when that is NULL, the hold's `
+  + 'detail names them as "(from <old> to <new>)") and tell the user plainly, for example "full_name changed from text to '
+  + 'character varying(10000)". If neither names the types, say so, and treat the change as one you can\'t tell. Then judge '
+  + 'whether the change can have changed any value. If it can\'t (a length or precision limit raised, or set where every '
+  + 'value already fits; text to varchar or back; smallint or integer to bigint), recommend Confirm type change (the '
+  + 'accept-types action), then retry. If it can (a precision or scale cut, timestamp to timestamptz or back, a cast to or '
+  + 'from an enum, any other type change), or you can\'t tell, recommend resync. Say why. Also say that you can\'t see '
+  + 'whether the ALTER used a USING expression, which can rewrite values even when the types are compatible. Ask the '
+  + 'owner to confirm the choice before any dry run, then follow the rules above.';
 
 type SpecAction = { required: string[]; optional: string[]; confirm: string; literal?: string; triggers: string | null };
 
@@ -102,6 +116,8 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
     if (id) rows.push({ n: rows.length + 1, kind: 'flight', name: command, value: id });
   }
   for (const r of actionRows(flights)) rows.push({ n: rows.length + 1, ...r });
+  // accept-types and retry are table-action actions: the advice needs that Flight
+  if (flights.table_action) rows.push({ n: rows.length + 1, kind: 'advice', name: 'If a column changed type', value: TYPE_CHANGED_ADVICE(db) });
   const used = new Set(actionRows(flights).flatMap((r) => placeholdersOf(r.value)));
   for (const [name, value] of Object.entries(PLACEHOLDERS(db))) {
     if (used.has(name)) rows.push({ n: rows.length + 1, kind: 'placeholder', name: `{${name}}`, value });

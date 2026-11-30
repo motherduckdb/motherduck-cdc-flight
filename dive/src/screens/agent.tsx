@@ -34,7 +34,7 @@ export function AgentGuide({ source, expanded = false }: { source: string; expan
           {g.fallback ?? g.rows.map((r) => (
             <div key={String(r.n)} style={{ display: 'grid', gridTemplateColumns: '150px minmax(0, 1fr)', gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: Number(r.n) > 1 ? `1px solid ${RULE}` : undefined }}>
               <span style={{ fontSize: 12, color: MUTED }}>{String(r.name)}</span>
-              <span style={{ fontSize: 13, fontFamily: r.kind === 'rule' ? undefined : MONO, overflowWrap: 'anywhere' }}>{String(r.value)}</span>
+              <span style={{ fontSize: 13, fontFamily: r.kind === 'rule' || r.kind === 'advice' ? undefined : MONO, overflowWrap: 'anywhere' }}>{String(r.value)}</span>
             </div>
           ))}
         </div>

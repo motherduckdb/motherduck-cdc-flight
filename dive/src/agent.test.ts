@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionRows, AI_CHAT_NOTE, askAgent, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES } from './agent.ts';
+import { actionRows, AI_CHAT_NOTE, askAgent, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES, TYPE_CHANGED_ADVICE } from './agent.ts';
 import { PLACEHOLDER } from './share.ts';
 import { FLIGHT_KEYS, PREVIEW_MINUTES } from './actions.ts';
 
@@ -12,7 +12,7 @@ test('the guide holds the seven rules, then only the Flights the source has and 
   assert.deepEqual(rows.filter((r) => r.kind === 'rule').map((r) => r.value), [...RULES]);
   assert.deepEqual(rows.filter((r) => r.kind === 'flight').map((r) => [r.name, r.value]), [['table-action', ids.table_action], ['epoch', ids.epoch]]);
   assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database']);
-  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(11).fill('action'), 'action', 'action', ...Array(6).fill('placeholder'), 'context', 'context']);
+  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(11).fill('action'), 'action', 'action', 'advice', ...Array(6).fill('placeholder'), 'context', 'context']);
   assert.deepEqual(rows.filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{source}', '{next_epoch}', '{to_lsn}', '{digest}', '{dropped_columns}']);
   assert.equal(rows.find((r) => r.name === 'source')?.value, 'shop');
 });
@@ -84,4 +84,21 @@ test('every placeholder in a confirmation template is defined for the agent', ()
 
 test('the Overview note is the approved text', () => {
   assert.equal(AI_CHAT_NOTE, 'Use AI Chat to trigger maintenance operations. Instruct the AI agent to follow this Dive’s Agent guide.');
+});
+
+test('a column type change: an advice row after the actions, only with a table-action Flight', () => {
+  const rows = guideRows('shop', { table_action: 'ta', table_membership: 'tm' }, 'ops_db');
+  const i = rows.findIndex((r) => r.kind === 'advice');
+  assert.equal(rows[i].name, 'If a column changed type');
+  assert.equal(rows[i].value, TYPE_CHANGED_ADVICE('ops_db'));
+  assert.equal(rows[i - 1].kind, 'action');
+  assert.ok(rows.slice(i + 1).every((r) => r.kind === 'placeholder' || r.kind === 'context'));
+  // the owner-facing name, mapped once to the action the agent runs; no default fix
+  assert.match(rows[i].value, /recommend Confirm type change \(the accept-types action\), then retry/);
+  assert.match(rows[i].value, /ops_db\.main\.apply_status\.schema_diff/);
+  assert.match(rows[i].value, /no default fix/);
+  assert.match(rows[i].value, /Ask the owner to confirm the choice before any dry run/);
+  assert.doesNotMatch(rows[i].value, /Accept types/);
+  assert.deepEqual(placeholdersOf(rows[i].value), []);
+  assert.equal(guideRows('shop', { table_membership: 'tm' }).some((r) => r.kind === 'advice'), false);
 });
