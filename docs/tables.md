@@ -70,8 +70,8 @@ removed without force.
 [operations.md](operations.md#hold-codes)):
 - **Needs action:**
   - `schema_changed`, `type_changed`, `source_mismatch`, `poison`, `missing_baseline`,
-    `incomplete_insert`, `unsupported_change`, `key_cell`, `key_change_ambiguous` and
-    `pin_invariant`;
+    `incomplete_insert`, `unsupported_change`, `key_cell`, `key_change_ambiguous`,
+    `pin_invariant` and `drop_failed`;
   - for insert-only tables, `append_update`, `append_delete`, `append_keyed_frames` and
     `partitions_changed`.
 - **Needs resync:**
@@ -224,7 +224,9 @@ What each kind of source DDL does to the table, as tested:
 | ALTER COLUMN TYPE, mirror type changes | `needs_action` exactly at the first transaction after the ALTER; resync |
 | ALTER COLUMN TYPE, mirror type unchanged, source type changed (`text` → `varchar(n)`, `char(n)` → `text`, a `USING` into another type) | `needs_action` at the first transaction after the ALTER (reconcile compares the source type OID and typmod); resync, or `accept-types` when no value changed. A widening that keeps every value (a longer or unlimited `varchar`, `varchar` → `text`, a wider integer) is kept, with no hold |
 | ALTER COLUMN TYPE to the same type with `USING` (a same-type rewrite) | **not detected**: existing mirror rows keep their old values; resync to correct it |
-| RENAME COLUMN, DROP COLUMN | `needs_action` (`schema_changed`) at the first transaction that writes the table after the DDL, whether in the DDL's transaction or a later one; that transaction and the table's later ones stay unapplied; resync |
+| DROP COLUMN (only columns removed: nothing renamed or added between the same two writes, the rest unchanged) | once every Flight runs a release with dropped-column handling: applied with no hold. By default (`retire`) the column stays in the mirror with each row's value at the drop; rows inserted after it get NULL, and no later update changes it (a row deleted and inserted again around the drop may keep its old value). With `remove` (the deploy file's `[apply] dropped_columns`, or the table's own `set-dropped-columns`) it is dropped from the mirror table; if something depends on it, the table holds `drop_failed`. Before that release: held as RENAME COLUMN below |
+| RENAME COLUMN, or DROP COLUMN together with another column change between the same two writes | `needs_action` (`schema_changed`) at the first transaction that writes the table after the DDL, whether in the DDL's transaction or a later one; the table holds before that transaction's unit (see the hold table); resync |
+| ADD COLUMN under the name of a column dropped earlier (applied as above), with nothing else removed | a new column: the old values are discarded and existing rows are NULL, as for any ADD COLUMN |
 | DROP COLUMN, then ADD COLUMN under the same name and type (or a widening the mirror keeps), with no write to the table between them | **not detected**: mirror rows the source doesn't rewrite keep the old column's values; resync to correct it |
 | ADD / DROP PRIMARY KEY, seen by an ingest run | `needs_resync` at the key's last confirmed boundary; resync re-keys |
 | PRIMARY KEY changed and restored between two ingest runs, REPLICA IDENTITY FULL | `needs_resync` at the last verified cut: the catalog check sees a new primary key constraint (REINDEX, VACUUM FULL and CLUSTER keep it); resync |

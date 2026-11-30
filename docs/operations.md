@@ -203,7 +203,7 @@ mirror statement set both, so a later state change by an older build never shows
 | `append_update`, `append_delete` | needs_action | an UPDATE or DELETE on an insert-only table; resync, quarantine its unit, start-from-log, or remove it |
 | `append_keyed_frames` | needs_action | an insert-only table's frames carry a key; remove the table and add it again |
 | `type_changed` | needs_action | a column's source type changed under the same mirror type; `tables accept-types` (a benign widening) or resync |
-| `schema_changed` | needs_action | a column was dropped, renamed or retyped in the mirror, the replica identity is missing, NOTHING or differs, a reserved prefix, or duplicate names; repair the mirror and retry, or resync |
+| `schema_changed` | needs_action | a column was renamed or retyped in the mirror, dropped together with another column change (or dropped at all before dropped-column handling is active, below), the replica identity is missing, NOTHING or differs, a reserved prefix, or duplicate names; repair the mirror and retry, or resync |
 | `source_mismatch` | needs_action | the reader refused the stored binding or protocol |
 | `poison` | needs_action | one unit's data error; quarantine the unit, or repair and retry |
 | `missing_baseline` | needs_action | an update of a row absent from the mirror without a full image; repair and retry, or resync |
@@ -211,6 +211,7 @@ mirror statement set both, so a later state change by an older build never shows
 | `unsupported_change` | needs_action | a change kind apply doesn't support |
 | `key_cell` | needs_action | a replica identity cell isn't a value |
 | `key_change_ambiguous` | needs_action | a key change with unchanged columns and no full old image |
+| `drop_failed` | needs_action | a column dropped at the source can't be removed from the mirror (the table's dropped columns are `remove`, and something depends on the column, such as an index); drop what depends on it, or set the table's dropped columns to `retire` (`set-dropped-columns`), then retry |
 | `pin_invariant` | needs_action | completing the table's retention pin transfer found the registry inconsistent (an InvariantViolation, rolled back): inspect `_cdc.tables` and `retention_pins` for the table, repair, then retry; the other tables keep applying |
 | `key_changed` | needs_resync | the source's replica identity key changed |
 | `epoch_changed` | needs_resync | the source epoch changed |
@@ -221,6 +222,19 @@ mirror statement set both, so a later state change by an older build never shows
 | `paused` | paused | an operator paused the table |
 | `not_started` | not_started | registered, with no generation and none running (a running one shows in `backfill_status`); start it, or see `backfill_runs` for a refused first backfill |
 | `dropped`, `renamed`, `replaced`, `unpublished`, `unmanaged`, `removed`, `invalid_kind`, `no_select`, `no_key`, `identity_not_full`, `leaf_invalid`, `publication_filter`, `append_identity`, `append_partitioned` | the registry's | the log's `held_reason`, verbatim (preflight's table checks and membership) |
+
+**Dropped columns.** A column dropped at the source, with nothing else renamed or added between
+the same two writes, is applied without a hold ([tables.md](tables.md#source-ddl)): it stays in the
+mirror with its values at the drop, and `apply_status.retired_columns` lists it (JSON:
+`[name, mirror type, type oid, typmod, the dropping commit's LSN]` per column; NULL when none). This
+is active only once every stamped Flight (apply, backfill, table-action, table-membership, quarantine)
+runs a release that has it: each records its release on every run (`cdc-flight-tables releases`; a
+command with no Flight is declared with `--not-deployed`). An on-demand Flight records it only when it
+runs, so after the deploy run a dry run of any table action (and of table-membership and quarantine, if
+deployed). Until then a drop holds `schema_changed`. Rolling back one of those Flights to an
+older release after a column was retired is safe for retired columns, except that a retired column
+added back at the source then fails the older apply on every run (it adds a column that exists):
+roll forward.
 
 **Stale rows.** `apply_status` is upserted, never deleted. A row whose `as_of` is older than the newest full
 snapshot's `as_of` for the source wasn't rewritten by it, so its table is no longer reported. The newest full

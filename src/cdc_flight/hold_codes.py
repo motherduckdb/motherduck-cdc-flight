@@ -21,6 +21,7 @@ HOLD_CODES = frozenset(
         "key_cell",
         "key_change_ambiguous",
         "pin_invariant",  # the table pin's transfer hit an InvariantViolation
+        "drop_failed",  # remove mode: the mirror refused to drop a dropped column
         # apply: needs_resync
         "key_changed",
         "epoch_changed",

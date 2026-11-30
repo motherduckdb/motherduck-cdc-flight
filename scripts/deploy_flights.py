@@ -49,6 +49,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 import build_flight  # noqa: E402
 
+from cdc_flight import drop_mode  # noqa: E402
 from cdc_flight.chain import FLIGHT_CONFIG  # noqa: E402
 from cdc_flight.config import identifier  # noqa: E402
 from cdc_flight.ops_schema import FLIGHTS  # noqa: E402
@@ -137,6 +138,9 @@ class Source:
     ingest_enabled: bool
     destructive: bool
     flights: dict  # command -> FlightSettings
+    # [apply] dropped_columns: what apply does with a column dropped at the source (retire,
+    # the default, or remove; drop_mode.py), baked into the apply and table-action stubs.
+    dropped_columns: str = "retire"
 
     @property
     def dsn_env(self):
@@ -169,6 +173,7 @@ SCHEMA = {
         "preflight",
         "ingest",
         "destructive",
+        "apply",
         "flights",
     },  # fmt: skip
     "postgres": {
@@ -186,6 +191,7 @@ SCHEMA = {
     "preflight": {"tables", "create_objects"},
     "ingest": {"enabled"},
     "destructive": {"enabled"},
+    "apply": {"dropped_columns"},
     "flight": {"name", "schedule", "max_runtime_sec", "instance"},
 }
 
@@ -211,7 +217,7 @@ def load_source(path):
     except tomllib.TOMLDecodeError as exc:
         raise SourceError(f"not valid TOML: {exc}") from None
     _keys(raw, SCHEMA[""], "")
-    for section in ("postgres", "secrets", "preflight", "ingest", "destructive"):
+    for section in ("postgres", "secrets", "preflight", "ingest", "destructive", "apply"):
         _keys(raw.get(section, {}), SCHEMA[section], f"[{section}]")
     flights = raw.get("flights", {})
     _keys(flights, set(ORDER), "[flights]")
@@ -242,6 +248,13 @@ def load_source(path):
             return default
         if not isinstance(value, bool):
             raise SourceError(f"{where} must be true or false")
+        return value
+
+    def dropped_columns(value):
+        if value is None:
+            return drop_mode.DEFAULT
+        if value not in drop_mode.MODES:
+            raise SourceError(f"apply.dropped_columns must be one of {', '.join(drop_mode.MODES)}")
         return value
 
     try:
@@ -362,6 +375,7 @@ def load_source(path):
         create_objects=flag(pre.get("create_objects"), "preflight.create_objects", True),
         ingest_enabled=flag(raw.get("ingest", {}).get("enabled"), "ingest.enabled", False),
         destructive=flag(raw.get("destructive", {}).get("enabled"), "destructive.enabled", True),
+        dropped_columns=dropped_columns(raw.get("apply", {}).get("dropped_columns")),
         flights=settings,
     )
 
@@ -456,7 +470,13 @@ def desired(src, command, ids, version):
     pg_ca = src.pg_ca if command in build_flight.PG_COMMANDS else None
     token = src.package_secret or None
     code = build_flight.stub(
-        command, src.package, version, owner_values(src, command, ids), pg_ca=pg_ca, token=token
+        command,
+        src.package,
+        version,
+        owner_values(src, command, ids),
+        pg_ca=pg_ca,
+        token=token,
+        dropped_columns=src.dropped_columns if command in drop_mode.COMMANDS else None,
     )
     secrets = [token] if token else []
     if command in build_flight.PG_COMMANDS:

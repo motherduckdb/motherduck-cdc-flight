@@ -80,6 +80,9 @@ def descriptor_columns(descriptor):
 
 
 SCHEMA_CHANGED = "schema_changed"  # reconcile's holds that need an operator
+# The release level from which apply retires a dropped column (releases.py stamps it;
+# apply.retire_active reads it). Here, so apply needn't import releases.
+COLUMN_RETIRE = 3
 
 
 class Blocked(Exception):
@@ -114,13 +117,63 @@ def type_kept(old, new):
     )
 
 
-def reconcile(columns, descriptor, keys):
+@dataclass(frozen=True)
+class RetiredColumn:
+    """A column dropped at the source and kept in the mirror, its values frozen
+    (dev-docs/apply.md, dropped columns). `at`: the commit whose schema dropped it."""
+
+    column: Column
+    at: int
+
+
+class MirrorColumns(list):
+    """reconcile's result when dropped columns are handled (`retire=`): the mirror's live
+    columns (the list itself, as plain reconcile returns), plus
+    - `retired`: every retired column after this step (RetiredColumn, in retire order);
+    - `in_batch`: names retired by a step of this batch. The fold, the stage and the
+      MERGE also carry them, so a cell a pre-drop event of the batch set is written;
+    - `readded`: {name: index of the step that re-added it} for retired names back in
+      this batch (a fresh ADD COLUMN: the physical column is replaced; fold_batch strips
+      the name from the events of earlier steps).
+    A plain list where nothing was retired or re-added is equivalent."""
+
+    def __init__(self, columns, retired=(), in_batch=(), readded=None, removed=()):
+        super().__init__(columns)
+        self.retired = tuple(retired)
+        self.in_batch = tuple(in_batch)
+        self.readded = dict(readded or {})
+        # Remove mode: the columns this batch drops from the mirror table (RetiredColumn,
+        # for the record); never folded, staged or written.
+        self.removed = tuple(removed)
+
+    def retired_in_batch(self):
+        """The in-batch retired columns still retired (not re-added), as Columns."""
+        retired = {r.column.name: r.column for r in self.retired}
+        return [retired[name] for name in self.in_batch if name in retired]
+
+
+def _lost_check(columns, kept_names, incoming):
+    """The survivors of a drop step keep their relative order in the descriptor."""
+    survivors = [c.name for c in columns if c.name in kept_names]
+    return [c.name for c in incoming if c.name in kept_names] == survivors
+
+
+def reconcile(columns, descriptor, keys, *, retire=None, step=0, remove=False):
     """Return the mirror columns after accepting descriptor, or raise Blocked.
 
     `columns` is the current mirror column list, or None before the mirror exists.
     Supported: identical columns, and new columns appended. Anything else needs
     an operator: a missing column (drop/rename), a changed mirror type, or a
     changed replica identity.
+
+    `retire` (None: off, the behaviour above): the commit LSN of the step's first event,
+    when dropped-column handling is active (the release level, apply_run). Then an
+    unambiguous drop (columns lost, no new name in the same step, survivors in order and
+    unchanged, no key lost) is accepted: the lost columns are retired, and a retired name
+    that reappears in a step that loses nothing is a fresh ADD. Returns MirrorColumns.
+    `step`: this step's index in the batch (MirrorColumns.readded). `remove`: the table's
+    dropped columns are removed instead (MirrorColumns.removed); a name removed earlier in
+    the batch and back is a fresh ADD too.
     """
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
     incoming = descriptor_columns(value)
@@ -155,15 +208,23 @@ def reconcile(columns, descriptor, keys):
                 code=SCHEMA_CHANGED,
             )
     if columns is None:
-        return incoming
+        return incoming if retire is None else MirrorColumns(incoming)
     by_name = {column.name: column for column in incoming}
+    known = {column.name for column in columns}
+    lost = [column for column in columns if column.name not in by_name]
+    if lost and (
+        retire is None
+        or any(column.name not in known for column in incoming)  # maybe a rename
+        or not _lost_check(columns, known - {c.name for c in lost}, incoming)
+    ):
+        raise Blocked(
+            "needs_action", f"column {lost[0].name!r} dropped or renamed", code=SCHEMA_CHANGED
+        )
     kept = []
     for column in columns:
         other = by_name.get(column.name)
         if other is None:
-            raise Blocked(
-                "needs_action", f"column {column.name!r} dropped or renamed", code=SCHEMA_CHANGED
-            )
+            continue  # retired below (an unambiguous drop)
         if other.dtype != column.dtype:
             raise Blocked(
                 "needs_action", f"column {column.name!r} changed type", code=SCHEMA_CHANGED
@@ -177,9 +238,24 @@ def reconcile(columns, descriptor, keys):
             )
         # A widening is kept as the column's current source type (later checks use it).
         kept.append(other)
-    known = {column.name for column in columns}
     # Mirror order is append-only; the descriptor's relative order is irrelevant.
-    return kept + [column for column in incoming if column.name not in known]
+    added = [column for column in incoming if column.name not in known]
+    if retire is None:
+        return kept + added
+    previous = columns if isinstance(columns, MirrorColumns) else MirrorColumns(columns)
+    retired = [r for r in previous.retired if r.column.name not in by_name]
+    readded = dict(previous.readded)
+    gone = {r.column.name for r in (*previous.retired, *previous.removed)}
+    for column in added:
+        if column.name in gone:
+            readded[column.name] = step  # back alone (nothing lost in this step)
+    dropped = [RetiredColumn(column, retire) for column in lost]
+    if remove:
+        return MirrorColumns(
+            kept + added, retired, previous.in_batch, readded, (*previous.removed, *dropped)
+        )
+    in_batch = [name for name in previous.in_batch] + [column.name for column in lost]
+    return MirrorColumns(kept + added, retired + dropped, in_batch, readded, previous.removed)
 
 
 NEGATIVE_ZERO = "-0"  # PostgreSQL's text for float -0 (any extra_float_digits)

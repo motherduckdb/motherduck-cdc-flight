@@ -35,6 +35,11 @@ enabled = false                # true turns on ingest's */3 schedule (setup.md: 
 [destructive]
 enabled = true                 # the epoch and delete-source Flights (the Dive's Danger zone)
 
+# What the replica does with a column dropped at the source: "retire" (the default) keeps it
+# with each row's value at the drop; "remove" drops it from the replica table.
+# [apply]
+# dropped_columns = "retire"
+
 # Per-Flight overrides (defaults: docs/flights.md, "Deploy a source's Flights"):
 # [flights.apply]
 # schedule = "*/10 * * * *"

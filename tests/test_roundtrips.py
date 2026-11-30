@@ -976,6 +976,8 @@ def test_mirror_initialize_upgrades_an_older_store(mirror):
         "alter:apply_state",  # last_truncate_lsn (keyless append)
         "alter:apply_state",  # hold_code
         "alter:apply_state",  # hold_code_at
+        "alter:apply_state",  # retired_columns (dropped-column handling)
+        "alter:apply_state",  # dropped_columns (the table's own remove/retire)
         "alter:apply_state",  # blocked_unit_start_lsn (format 2)
         *["alter:generations"] * len(GENERATION_COLUMNS),
         *["alter:quarantine"] * 3,  # the quarantined unit's start, end and digest

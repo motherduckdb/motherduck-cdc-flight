@@ -2,6 +2,8 @@
 
 import logging
 
+from cdc_flight.mirror import COLUMN_RETIRE
+
 logger = logging.getLogger(__name__)
 
 
@@ -12,8 +14,14 @@ logger = logging.getLogger(__name__)
 # release that adds append mode requires each of RELEASE_STAMPED at or past it.
 KEYLESS_GUARD = 1
 APPEND_SNAPSHOT = 2
-STAMP = {"backfill": APPEND_SNAPSHOT}
+# Dropped-column handling (dev-docs/apply.md, dropped columns): apply retires a dropped
+# column only once apply, backfill and table-action all run a release at COLUMN_RETIRE or
+# later (apply.retire_active; the constant lives beside reconcile); below it a lost column
+# holds, as before.
 RELEASE_STAMPED = ("apply", "backfill", "table-action", "table-membership", "quarantine")
+# Each stamped command records the release level its code carries: the levels are
+# cumulative, so one number per command says every guard it has.
+STAMP = {command: COLUMN_RETIRE for command in RELEASE_STAMPED}
 # Every other Flight command needs no stamp; why is RELEASE_UNSTAMPED in
 # tests/test_keyless_guard.py (kept out of the Flight code).
 

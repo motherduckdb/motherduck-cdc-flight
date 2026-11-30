@@ -179,9 +179,14 @@ class ApplyConfig:
     max_batch_bytes: int = 256 * 1024 * 1024
     runtime_seconds: float = 540
     lease_seconds: int = 900
+    # What a dropped column becomes: "retire" or "remove"; "" is the baked default
+    # (drop_mode.py). Never read from the environment: an owner setting.
+    dropped_columns: str = ""
 
     def __post_init__(self):
         identifier(self.source_id)
+        if self.dropped_columns not in ("", "retire", "remove"):
+            raise ValueError("dropped_columns must be retire or remove")
         identifier(self.database)
         if not self.mirror_database:
             object.__setattr__(self, "mirror_database", f"{self.source_id}_mirror")

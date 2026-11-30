@@ -93,6 +93,23 @@ def _through(ops, times):
     return select, joins, params
 
 
+def _retired(ops, config):
+    """apply_status.retired_columns: the current generation's (apply.retired_json), or
+    NULL on a mirror whose apply_state has no such column yet (no new apply ran)."""
+    have = ops.con.execute(
+        "SELECT count(*) FROM duckdb_columns() WHERE database_name=? AND schema_name='_cdc' "
+        "AND table_name='apply_state' AND column_name='retired_columns'",
+        [config.mirror_database],
+    ).fetchone()[0]
+    if not have:
+        return "NULL"
+    return (
+        "CASE WHEN json_extract_string(s.retired_columns,'$.generation_id')=s.generation_id "
+        "AND json_array_length(s.retired_columns,'$.columns')>0 "
+        "THEN json_extract(s.retired_columns,'$.columns')::VARCHAR END"
+    )
+
+
 def snapshot(ops, table, key, columns, select, source, params, keep=()):
     """INSERT … SELECT from the stores; each row replaced only by a newer read.
     `keep`: columns a run may not know (NULL), which then keep their stored value."""
@@ -122,7 +139,12 @@ def apply_snapshot(ops, config, run_id, table=None, *, format_version=2, times=N
         "held_since,detail,blocked_commit_lsn,epoch,applied_lsn,generation_id,"
         "key_version,held_reason,pin_lsn,pin_updated_at,quarantine_count,quarantines"
         + (
-            _STATUS_V2 + "," + ",".join(_THROUGH) + "," + ",".join(_APPEND) + ",hold_code"
+            _STATUS_V2
+            + ","
+            + ",".join(_THROUGH)
+            + ","
+            + ",".join(_APPEND)
+            + ",hold_code,retired_columns"
             if v2
             else ""
         ),
@@ -135,6 +157,8 @@ def apply_snapshot(ops, config, run_id, table=None, *, format_version=2, times=N
             + through
             + ",s.capture_mode,s.ignore_deletes,s.deletes_ignored,s.last_truncate_lsn,"
             + _HOLD_CODE
+            + ","
+            + _retired(ops, config)
             if v2
             else ""
         ),

@@ -13,7 +13,6 @@ import duckdb
 
 from cdc_flight import sql_fold
 from cdc_flight.apply import _DryRun
-from cdc_flight.config import quoted
 from cdc_flight.mirror import Blocked, reconcile
 
 # C4: a page's frames are read client-side in one piece only when its charged wire
@@ -82,14 +81,18 @@ def versions_of(descriptors, relation_id):
     return versions
 
 
-def decide(relation_id, facts, descriptors, columns, keys):
+def decide(relation_id, facts, descriptors, columns, keys, retired=()):
     """Whether one table's page folds in SQL, from the page's facts and the table's own
     mirror `columns` and `keys` (read under its lease).
 
     Returns (reason, columns, layout): a fallback `reason` (the Python fold takes the
     batch, and raises or holds as it always has), or reason None with the reconciled
     columns and the layout to fold with. No events: (None, columns, None), where columns
-    is the caller's own object, returned as is (never copied or reconciled)."""
+    is the caller's own object, returned as is (never copied or reconciled).
+
+    `retired`: the table's retired column names. A page that changes the column set (a
+    column lost, or a retired one back) falls back as "column_set": only the Python fold
+    retires, re-adds or holds (Apply.fold_batch); the SQL fold never changes it."""
     if facts.block_at is not None:
         return facts.block_reason, None, None
     if facts.key_changes:
@@ -107,7 +110,12 @@ def decide(relation_id, facts, descriptors, columns, keys):
     try:
         merged = reconcile(columns, desc.json, keys)
     except Blocked:
+        names = set(desc.names)
+        if any(c.name not in names for c in columns or ()):
+            return "column_set", None, None  # a drop: the Python fold retires or holds
         return "reconcile", None, None  # the Python path holds with its commit
+    if retired and any(c.name in retired for c in merged):
+        return "column_set", None, None  # a retired column back
     layout = sql_fold.Layout(
         tuple(merged),
         tuple(keys),
@@ -151,13 +159,7 @@ class SqlWrite:
         target = current["target"]
         with self.transaction():
             guard()
-            if columns and current["columns"] is None:
-                self._create(current, columns)
-            elif columns:
-                for column in columns[len(current["columns"]) :]:
-                    self.execute(
-                        f"ALTER TABLE {target} ADD COLUMN {quoted(column.name)} {column.dtype}"
-                    )
+            self._columns_ddl(current, columns)
             if images:
                 self._sql_merge(
                     sql_fold.merge_sql(target, current["keys"], columns, images.source())

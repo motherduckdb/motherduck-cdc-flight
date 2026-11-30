@@ -84,6 +84,7 @@ FLIGHT_CONFIG = {
         "CDC_TABLE",
         "CDC_EXPECTED_STATE",
         "CDC_EXPECTED_BLOCKED_LSN",
+        "CDC_DROPPED_COLUMNS",
         "CDC_CONFIRM",
         "CDC_DRY_RUN",
         "CDC_PREVIEW_ID",

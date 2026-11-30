@@ -873,6 +873,98 @@ def accept_types(
     )
 
 
+# set-dropped-columns ----------------------------------------------------------------------
+
+# CDC_DROPPED_COLUMNS: the table's own mode, or "default" (the source's, drop_mode.py).
+DROPPED_VALUES = ("retire", "remove", "default")
+
+
+def dropped_confirmation(table, value):
+    return f"SET DROPPED COLUMNS {table} {value}"
+
+
+def set_dropped_columns(
+    apply,
+    table,
+    *,
+    run_id,
+    actor,
+    dropped_columns,
+    dry_run=False,
+    confirm=None,
+    consume=None,
+    fault=None,
+    **_,
+):
+    """Set what apply does with this table's columns dropped at the source from now on:
+    retire (kept, values frozen), remove (dropped from the mirror), or the source's
+    default. Columns already retired stay. Any state; the table's state is unchanged.
+    A dry run returns the change and the confirmation; the real run needs exactly it."""
+    from cdc_flight import drop_mode
+
+    relation_id, observed, refused = _start(apply, table)
+    if refused:
+        return refused
+    current = apply.state(relation_id)
+    stored = current.get("dropped_columns")
+    wanted = None if dropped_columns == "default" else dropped_columns
+    source = drop_mode.effective(None, apply.config.dropped_columns)
+    text = dropped_confirmation(table, dropped_columns)
+    observed.update(
+        dropped_columns=stored or "default",
+        source_dropped_columns=source,
+        effective_dropped_columns=drop_mode.effective(wanted, apply.config.dropped_columns),
+        confirm=text,
+    )
+    shown = _shown(observed)
+    if stored == wanted:
+        detail = f"{table}'s dropped columns are already {dropped_columns}"
+        return ActionResult("already", table, detail, [], shown)
+    after = observed["effective_dropped_columns"]
+    what = f"{table}: dropped columns {after} from now on ({dropped_columns}); retired ones stay"
+    if dry_run:
+        return ActionResult("would", table, what, [f"type exactly: {text}"], shown)
+    if confirm != text:
+        return ActionResult("refused", table, f"type exactly: {text}", [], shown)
+    try:
+        token = apply.acquire(relation_id, run_id, token=observed["token"])
+    except LeaseBusy:
+        return ActionResult("busy", table, "an apply run holds this table; retry", [], shown)
+    try:
+        with apply.transaction():
+            apply.guard(relation_id, token)
+            if consume is not None:
+                consume(observed)
+            count = apply.execute(
+                "UPDATE {m}apply_state SET dropped_columns=? WHERE relation_id=? AND token=? "
+                "AND dropped_columns IS NOT DISTINCT FROM ?",
+                [wanted, relation_id, token, stored],
+            ).fetchone()[0]
+            if count != 1:
+                raise _Moved
+            apply.execute(
+                "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
+                "VALUES (?,?,?,?,?,current_timestamp)",
+                [
+                    run_id,
+                    relation_id,
+                    "set-dropped-columns",
+                    observed["applied"],
+                    f"{text} by {actor}",
+                ],
+            )
+            if fault:
+                fault("before_action_commit")
+    except _Moved:
+        detail = "the table's setting changed since it was read; run a new dry run"
+        return ActionResult("refused", table, detail, [], shown)
+    except Refused as exc:
+        return ActionResult("refused", table, str(exc), [], shown)
+    finally:
+        apply.release(relation_id, token)
+    return ActionResult("done", table, what, [], shown)
+
+
 def start_from_log(apply, table, **options):
     """An append (insert-only) table's first generation, from the log at S
     (append_action, imported only here)."""
@@ -888,4 +980,5 @@ ACTIONS = {
     "quarantine": quarantine,
     "start-from-log": start_from_log,
     "accept-types": accept_types,
+    "set-dropped-columns": set_dropped_columns,
 }

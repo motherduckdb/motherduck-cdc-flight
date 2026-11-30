@@ -244,6 +244,7 @@ def test_the_decision_fields_are_the_reviewed_table():
         "start-from-log": ("capture_mode", "generation", "format_version"),
         "start-snapshot": ("generation", "active_generation", "capture_mode", "source_held"),
         "accept-types": ("state", "generation", "epoch", "blocked", *af.UNIT_FIELDS, "type_digest"),
+        "set-dropped-columns": ("generation", "format_version", "generation_id", "dropped_columns"),
         "compact-now": (),
         "quarantine": ("state", "generation", "epoch", "blocked", *af.UNIT_FIELDS),
     }
@@ -264,7 +265,8 @@ def test_the_flight_declares_only_the_action_inputs():
         "CDC_TABLE",
         "CDC_EXPECTED_STATE",
         "CDC_EXPECTED_BLOCKED_LSN",
-        "CDC_CONFIRM",  # accept-types' real run
+        "CDC_DROPPED_COLUMNS",  # set-dropped-columns
+        "CDC_CONFIRM",  # accept-types' and set-dropped-columns' real run
         "CDC_DRY_RUN",
         "CDC_PREVIEW_ID",
         "CDC_REQUEST_ID",

@@ -292,12 +292,20 @@ for name in TOKEN_NAMES:
 ANONYMOUS_STUB = (", anonymously.\n#", "\n")
 
 
-def stub(command, sha, version, owner=None, pg_ca=None, token=None):
+def stub(command, sha, version, owner=None, pg_ca=None, token=None, dropped_columns=None):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
     `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
     the Flights secret the install's token comes from (requirements() with token), so the stub hides the token; None, an
-    anonymous install, has nothing to hide."""
+    anonymous install, has nothing to hide. `dropped_columns`: the source's default for a
+    column dropped at the source (drop_mode.py), baked into apply and table-action only
+    when it isn't the default, so a default stub is unchanged."""
     owner = _settings(command, owner, pg_ca)
+    from cdc_flight import drop_mode
+
+    if dropped_columns is not None:
+        drop_mode.check(dropped_columns)
+        if command not in drop_mode.COMMANDS:
+            raise ValueError(f"--dropped-columns: {command} doesn't apply dropped columns")
     owner_line, argv = "", ""
     if owner is not None:
         values = owner_literal(owner)
@@ -307,6 +315,9 @@ def stub(command, sha, version, owner=None, pg_ca=None, token=None):
     if pg_ca is not None:
         pg_ca_line = f"PG_CA = {pg_ca!r}\n"
         bake = "from cdc_flight import pg_ca\n\npg_ca.bake(PG_CA)\n"
+    if dropped_columns not in (None, drop_mode.DEFAULT):
+        pg_ca_line += f"DROPPED_COLUMNS = {dropped_columns!r}\n"
+        bake += "from cdc_flight import drop_mode\n\ndrop_mode.bake(DROPPED_COLUMNS)\n"
     install_how, pop_token = TOKEN_STUB if token else ANONYMOUS_STUB
     if released(sha):
         if token:
@@ -334,10 +345,12 @@ def chart(command):
     return (ROOT / "flights/charts" / f"{command}.mmd").read_text()
 
 
-def write(command, output, sha, version, owner=None, pg_ca=None, token=None):
+def write(command, output, sha, version, owner=None, pg_ca=None, token=None, dropped_columns=None):
     """Write the stub to output and its side files next to it. `sha` and `version` must
     come from pinned()."""
-    code = stub(command, sha, version, owner, pg_ca=pg_ca, token=token)
+    code = stub(
+        command, sha, version, owner, pg_ca=pg_ca, token=token, dropped_columns=dropped_columns
+    )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(code)
     output.with_suffix(".requirements.txt").write_text(requirements(sha, token=token))
@@ -376,11 +389,15 @@ if __name__ == "__main__":
     parser.add_argument("--dsn-env")
     # PostgreSQL commands only: bake verify-full TLS against this CA (pg_ca.CAS).
     parser.add_argument("--pg-ca")
+    # apply and table-action only: the source's default for a column dropped at the
+    # source (retire | remove; drop_mode.py). Omitted: retire.
+    parser.add_argument("--dropped-columns", choices=["retire", "remove"])
     args = parser.parse_args()
     owner = {
         k: v
         for k, v in vars(args).items()
-        if k not in ("command", "output", "pg_ca", "package", "token_secret") and v is not None
+        if k not in ("command", "output", "pg_ca", "package", "token_secret", "dropped_columns")
+        and v is not None
     }
     try:
         version = pinned(args.package)
@@ -389,7 +406,16 @@ if __name__ == "__main__":
         token = args.token_secret
         if token is not None and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token):
             raise ValueError(f"--token-secret: {token!r} isn't a secret name")
-        write(args.command, args.output, args.package, version, owner, args.pg_ca, token)
+        write(
+            args.command,
+            args.output,
+            args.package,
+            version,
+            owner,
+            args.pg_ca,
+            token,
+            dropped_columns=args.dropped_columns,
+        )
     except (TypeError, ValueError) as exc:
         raise SystemExit(f"build_flight.py: {exc}") from None
     how = f"token from {token}" if token else "anonymous install"

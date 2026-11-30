@@ -21,7 +21,7 @@ export const AI_CHAT_NOTE = 'Use AI Chat to trigger maintenance operations. Inst
  * with docs/actions-api.md §Operating a source as an agent. */
 export const RULES: readonly string[] = [
   'Act on this source only by running the action Flights listed here. Never write to the ops database or to the replica databases yourself, and never create, edit, schedule or delete a Flight.',
-  `Every action is two runs: a dry run with CDC_DRY_RUN=1, then a real run with CDC_PREVIEW_ID set to the dry run's run id and the same inputs, within ${PREVIEW_MINUTES} minutes. Use a fresh CDC_REQUEST_ID on each run. One exception: for accept-types, only the real run sends CDC_CONFIRM, set to the text the dry run returned.`,
+  `Every action is two runs: a dry run with CDC_DRY_RUN=1, then a real run with CDC_PREVIEW_ID set to the dry run's run id and the same inputs, within ${PREVIEW_MINUTES} minutes. Use a fresh CDC_REQUEST_ID on each run. One exception: for an action whose row says "confirmation on the real run only", only the real run sends CDC_CONFIRM, set to the text the dry run returned.`,
   'Take the expected values (state, blocked LSN, epoch) from the ops database just before the dry run, not from memory or from an earlier answer.',
   "After the dry run, show the user detail and next_steps, and the exact confirmation text when the action has one. Start the real run only after the user says to in this chat. Never decide a confirmation on the user's behalf: show it, and send it only after the user approves it in this chat.",
   'Read the result from the run\'s last log line, or from the audit table by your request id (it can take about a minute to appear). Read status, not the exit code.',
@@ -52,6 +52,7 @@ export const PLACEHOLDERS = (db: string): Record<string, string> => ({
   next_epoch: `${db}.main.ingest_status.epoch + 1 (CDC_EXPECTED_EPOCH is ingest_status.epoch)`,
   to_lsn: 'the CDC_TO_LSN you send, as X/Y in uppercase hex with no leading zeros (0/5a is written 0/5A)',
   digest: "returned by the dry run: send the dry run's whole confirm text, never build it",
+  dropped_columns: 'the CDC_DROPPED_COLUMNS value sent (retire, remove or default); the dry run returns the whole confirm text',
 });
 
 /** The {placeholders} a template uses. */

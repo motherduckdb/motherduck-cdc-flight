@@ -288,11 +288,13 @@ APPLY_STATE: Mapping[str, tuple[str, int]] = {
     "apply:Apply.guard": ("out_of_scope", 1),
     "apply:Apply.release": ("out_of_scope", 1),
     "apply:Apply._set_state": ("out_of_scope", 1),  # holds, the checkpoint
+    "apply:Apply._set_retired": ("out_of_scope", 1),  # retired columns, with the checkpoint
     "apply:Apply.set_state": ("out_of_scope", 1),
     "append_apply:write_append": ("out_of_scope", 1),
     "membership:_fence_apply": ("out_of_scope", 1),
     "membership:_relabel": ("out_of_scope", 1),
     "table_actions:accept_types": ("out_of_scope", 1),
+    "table_actions:set_dropped_columns": ("out_of_scope", 1),
     "type_identity:accept": ("out_of_scope", 1),
 }
 # Statements that assign apply_state.generation_id (INSERT or SET), by site: publish's

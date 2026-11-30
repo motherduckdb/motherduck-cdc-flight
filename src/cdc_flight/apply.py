@@ -16,9 +16,21 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from cdc_flight import drop_mode
 from cdc_flight.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
 from cdc_flight.ingest_common import append_refusal, store_mismatch
-from cdc_flight.mirror import Blocked, Column, cast_sql, float_keys, fold, reconcile
+from cdc_flight.mirror import (
+    COLUMN_RETIRE,
+    SCHEMA_CHANGED,
+    Blocked,
+    Column,
+    MirrorColumns,
+    RetiredColumn,
+    cast_sql,
+    float_keys,
+    fold,
+    reconcile,
+)
 from cdc_flight.retention import (
     PinMissing,
     Retention,
@@ -80,6 +92,110 @@ class TableResult:
 
 def column_json(columns):
     return None if columns is None else json.dumps([list(asdict(c).values()) for c in columns])
+
+
+def retired_json(generation, retired, removed=()):
+    """apply_state.retired_columns: the retired columns of one generation (a resync's new
+    generation starts with none, so no publish path has to clear it), and, as a record,
+    the ones remove mode dropped from the mirror table."""
+    out = {
+        "generation_id": generation,
+        "columns": [[*asdict(r.column).values(), r.at] for r in retired],
+    }
+    if removed:
+        out["removed"] = [[*asdict(r.column).values(), r.at] for r in removed]
+    return json.dumps(out)
+
+
+def removed_from(value, generation):
+    """The current generation's record of columns remove mode dropped."""
+    if not value:
+        return ()
+    stored = json.loads(value)
+    if stored.get("generation_id") != generation:
+        return ()
+    return tuple(RetiredColumn(Column(*e[:4]), e[4]) for e in stored.get("removed", ()))
+
+
+def retired_from(value, generation, columns=None):
+    """The current generation's retired columns from apply_state.retired_columns (an
+    older generation's, or a name live again in `columns`, are not retired)."""
+    if not value:
+        return ()
+    stored = json.loads(value)
+    if stored.get("generation_id") != generation:
+        return ()
+    live = {c.name for c in columns or ()}
+    return tuple(
+        RetiredColumn(Column(*entry[:4]), entry[4])
+        for entry in stored["columns"]
+        if entry[0] not in live
+    )
+
+
+def _back_below_the_level(columns, current):
+    """A retired column back at the source while dropped-column handling isn't active
+    (a stamp fell back below the level): hold, never fold into the frozen column."""
+    retired = {r.column.name for r in current.get("retired", ())}
+    back = [c.name for c in columns or () if c.name in retired]
+    if back:
+        raise Blocked(
+            "needs_action",
+            f"column {back[0]!r} was dropped and is back; dropped-column handling waits for "
+            f"every Flight at release {COLUMN_RETIRE}",
+            code=SCHEMA_CHANGED,
+        )
+
+
+def _retired_in_batch(columns):
+    """The columns this batch retired whose pre-drop cells it still writes (none for a
+    plain list)."""
+    return columns.retired_in_batch() if isinstance(columns, MirrorColumns) else []
+
+
+def strip_readded(events, columns, steps):
+    """A retired column re-added by step k is a fresh column: the events of earlier
+    steps (`steps`: each event's step) lose its cells (they belong to the dropped
+    column), so it folds as absent there (NULL), as for any ADD COLUMN."""
+    readded = getattr(columns, "readded", None)
+    if not readded:
+        return events
+    out = []
+    for event, step in zip(events, steps, strict=True):
+        strip = {n for n, k in readded.items() if step < k}
+        if strip:
+            payload = {
+                side: None
+                if image is None
+                else {name: image[name] for name in image if name not in strip}
+                for side, image in event["payload"].items()
+            }
+            event = dict(event, payload=payload)
+        out.append(event)
+    return out
+
+
+# Dropped-column handling (dev-docs/apply.md, dropped columns) activates only when every
+# Flight command that folds or rewrites mirror columns runs a release that has it
+# (releases.COLUMN_RETIRE), or is declared not deployed; below it a lost column holds.
+# Every stamped command (releases.RELEASE_STAMPED; tests/test_column_retire.py checks they
+# are equal), not only those that fold or ALTER mirror columns, so the exclusion never
+# needs proving again; one with no Flight is declared not deployed.
+RETIRE_COMMANDS = ("apply", "backfill", "table-action", "table-membership", "quarantine")
+
+
+def retire_active(rows):
+    """From head's releases list ({'c': command, 'g': level, 'n': not_deployed_by})."""
+    by_command = {r["c"]: r for r in rows or ()}
+    for command in RETIRE_COMMANDS:
+        row = by_command.get(command)
+        if row is None:
+            return False
+        if row["g"] is None and row["n"] is None:
+            return False
+        if row["g"] is not None and row["g"] < COLUMN_RETIRE:
+            return False
+    return True
 
 
 # Decisions over rows already read. Both the loop head (under the lease) and the
@@ -198,7 +314,13 @@ def with_v2_columns(added):
     }
 
 
-OPTIONAL_STATE = ("capture_mode", "ignore_deletes", "hold_code")
+OPTIONAL_STATE = (
+    "capture_mode",
+    "ignore_deletes",
+    "hold_code",
+    "retired_columns",
+    "dropped_columns",
+)
 
 
 class Apply:
@@ -254,6 +376,12 @@ class Apply:
                 # hold_code_at, so the snapshot reports the code only while they're equal.
                 ("hold_code", "VARCHAR"),
                 ("hold_code_at", "TIMESTAMPTZ"),
+                # Columns dropped at the source and kept with frozen values (retired_json:
+                # generation-scoped). Written only by a build with dropped-column handling.
+                ("retired_columns", "VARCHAR"),
+                # The table's own dropped-columns mode (retire | remove; NULL: the source's
+                # default, drop_mode.py), set by the table-action set-dropped-columns.
+                ("dropped_columns", "VARCHAR"),
             ),
         }
     )
@@ -635,7 +763,9 @@ class Apply:
             "'key_columns':key_columns,'schema_name':schema_name,'table_name':table_name,"
             "'key_version':coalesce(key_version,0),'token':token,"
             f"'capture_mode':{optional['capture_mode']},"
-            f"'ignore_deletes':{optional['ignore_deletes']},'detail':detail,"
+            f"'ignore_deletes':{optional['ignore_deletes']},"
+            f"'retired_columns':{optional['retired_columns']},"
+            f"'dropped_columns':{optional['dropped_columns']},'detail':detail,"
             "'held':coalesce(expires_at>current_timestamp,false)} "
             "FROM {m}apply_state WHERE relation_id=(SELECT relation_id FROM r)),"
             "(SELECT {'cut':cut_lsn,'reason':reason} FROM {s}key_changes "
@@ -650,10 +780,12 @@ class Apply:
             "WHERE relation_id=(SELECT relation_id FROM r) AND reason IS NOT NULL "
             "AND version>(SELECT coalesce(key_version,0) FROM {m}apply_state "
             "WHERE relation_id=(SELECT relation_id FROM r)) ORDER BY version LIMIT 1),"
-            + self.SKIP_QUERY,
+            + self.SKIP_QUERY
+            + ",(SELECT list({'c':command,'g':keyless_guard,'n':not_deployed_by}) "
+            "FROM {s}releases)",
             [schema, name],
         ).fetchone()
-        relation_id, source, key, state, change, pin, append_hold, skip = row
+        relation_id, source, key, state, change, pin, append_hold, skip, releases = row
         # The next key change's cut, and its catalog reason (catalog_checks; None: a key).
         cut, cut_reason = (change["cut"], change["reason"]) if change else (None, None)
         if relation_id is None:
@@ -661,8 +793,9 @@ class Apply:
         current = held = None
         if state is not None:
             values = list(state.values())
-            current = self._state_dict(values[:12])
-            current["detail"], held = values[12], values[13]
+            current = self._state_dict(values[:14])
+            current["detail"], held = values[14], values[15]
+            current["retire"] = retire_active(releases)
         return dict(
             relation_id=relation_id,
             source=source,
@@ -692,7 +825,8 @@ class Apply:
         row = self.execute(
             "SELECT generation_id,epoch,applied_through_lsn,columns,state,key_columns,"
             "schema_name,table_name,coalesce(key_version,0),token,"
-            f"{optional['capture_mode']},{optional['ignore_deletes']} "
+            f"{optional['capture_mode']},{optional['ignore_deletes']},"
+            f"{optional['retired_columns']},{optional['dropped_columns']} "
             "FROM {m}apply_state WHERE relation_id=?",
             [relation_id],
         ).fetchone()
@@ -703,13 +837,21 @@ class Apply:
             :10
         ]
         mode, ignore_deletes = row[10:12] if len(row) > 10 else (None, None)
+        retired = row[12] if len(row) > 12 else None
+        dropped = row[13] if len(row) > 13 else None
+        columns = None if columns is None else [Column(*c) for c in json.loads(columns)]
         return dict(
             capture_mode=mode,  # None: keyed; "append": keyless insert-only
             ignore_deletes=bool(ignore_deletes),
             generation=generation,
             epoch=epoch,
             applied=applied,
-            columns=None if columns is None else [Column(*c) for c in json.loads(columns)],
+            columns=columns,
+            retired=retired_from(retired, generation, columns),
+            removed=removed_from(retired, generation),
+            dropped_columns=dropped,  # the table's own setting (NULL: the source's)
+            drop_mode=drop_mode.effective(dropped, self.config.dropped_columns),
+            retire=False,  # dropped-column handling; head() sets it from the release level
             state=state,
             keys=tuple(json.loads(keys)),
             target=f"{self.mirror}.{quoted(schema)}.{quoted(name)}",
@@ -792,6 +934,57 @@ class Apply:
         ).fetchone()[0]
         if count != 1:
             raise FenceLost("apply checkpoint changed underneath this run")
+
+    def _set_retired(self, relation_id, token, current, columns, boundary):
+        """The batch's retired columns, in the checkpoint's transaction (after it: the
+        fence has passed). Only when they changed, so a steady run writes nothing more.
+        Each irreversible step gets a runs row too: a retired column's frozen values
+        discarded by its re-add, and a column remove mode dropped from the mirror."""
+        unchanged = tuple(columns.retired) == tuple(current.get("retired", ()))
+        if unchanged and not columns.removed and not columns.readded:
+            return
+        removed = (*current.get("removed", ()), *columns.removed)
+        self.execute(
+            "UPDATE {m}apply_state SET retired_columns=? WHERE relation_id=? AND token=?",
+            [retired_json(current["generation"], columns.retired, removed), relation_id, token],
+        )
+        before = {r.column.name: r for r in current.get("retired", ())}
+        live = {c.name for c in columns}
+        audit = [
+            (
+                "column_readded",
+                name,
+                f"dropped at commit {before[name].at}"
+                if name in before
+                else "dropped in this batch",
+                "back at the source: its old values were discarded; existing rows read NULL",
+            )
+            for name in columns.readded
+        ] + [
+            (
+                "column_removed",
+                r.column.name,
+                f"dropped at commit {r.at}",
+                "removed from the mirror",
+            )
+            for r in columns.removed
+            if r.column.name not in live
+        ]
+        run = current.get("run_id") or uuid.uuid4().hex
+        for status, name, when, what in audit:
+            self.execute(
+                "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
+                "VALUES (?,?,?,?,?,current_timestamp) ON CONFLICT DO UPDATE SET "
+                "status=excluded.status,boundary=excluded.boundary,detail=excluded.detail,"
+                "updated_at=excluded.updated_at",
+                [
+                    f"{run}:{status}:{name}",
+                    relation_id,
+                    status,
+                    boundary,
+                    f"column {name!r} ({when}): {what}",
+                ],
+            )
 
     def hold(self, relation_id, token, current, blocked):
         """Record a held state without applying anything further."""
@@ -877,20 +1070,42 @@ class Apply:
         full_identity = {}
         blocked = None
         usable = events
+        retire = current.get("retire", False)
         while True:
             columns = current["columns"]
-            seen = []
+            if retire and columns is not None:
+                columns = MirrorColumns(columns, current.get("retired", ()))
+            # Each version once; with dropped-column handling, each change of version in
+            # event order instead (a drop and a re-add return to an earlier layout, and so
+            # to its version), with every event's step for strip_readded.
+            seen, steps, previous = [], [], None
             try:
                 for event in usable:
                     version = event["schema_version"]
-                    if event["op"] == "truncate" or version in seen:
+                    if event["op"] == "truncate" or version == previous:
+                        steps.append(len(seen) - 1)
+                        continue
+                    if not retire and version in seen:
                         continue
                     seen.append(version)
+                    steps.append(len(seen) - 1)
+                    previous = version
                     try:
-                        columns = reconcile(columns, descriptors[version], current["keys"])
+                        columns = reconcile(
+                            columns,
+                            descriptors[version],
+                            current["keys"],
+                            retire=event["commit_lsn"] if retire else None,
+                            step=len(seen) - 1,
+                            remove=current.get("drop_mode") == "remove",
+                        )
+                        if not retire:
+                            _back_below_the_level(columns, current)
                     except Blocked as exc:
                         exc.commit_lsn = event["commit_lsn"]
                         raise
+                if retire:
+                    usable = strip_readded(usable, columns, steps)
                 for event in usable:
                     version = event["schema_version"]
                     if event["op"] == "truncate":
@@ -915,6 +1130,9 @@ class Apply:
     # Writing --------------------------------------------------------------
 
     def stage(self, directory, keys, columns, images):
+        """One Parquet over `columns` (and, after them, any column retired in this batch:
+        its cells known only where a pre-drop event set them)."""
+        columns = list(columns) + _retired_in_batch(columns)
         index = {c.name: i for i, c in enumerate(columns)}
         data = {f"c{i}": [] for i in range(len(columns))}
         meta = dict(_s_op=[], _s_known=[], _s_complete=[], _s_lsn=[], _s_ts=[])
@@ -968,6 +1186,8 @@ class Apply:
                 commit=blocked.commit_lsn if blocked else None,
                 code=blocked.code if blocked else None,
             )
+            if isinstance(columns, MirrorColumns):
+                self._set_retired(relation_id, token, current, columns, boundary)
 
         self._write(
             current,
@@ -1002,13 +1222,7 @@ class Apply:
             path = self.stage(directory, keys, columns, images) if images else None
             with self.transaction():
                 guard()
-                if columns and current["columns"] is None:
-                    self._create(current, columns)
-                elif columns:
-                    for column in columns[len(current["columns"]) :]:
-                        self.execute(
-                            f"ALTER TABLE {target} ADD COLUMN {quoted(column.name)} {column.dtype}"
-                        )
+                self._columns_ddl(current, columns)
                 if path:
                     # The baseline precheck can only find a row when some upsert
                     # lacks a full image; otherwise it is 0 by construction.
@@ -1027,7 +1241,60 @@ class Apply:
     def _create(self, current, columns):
         create_mirror_table(self.con, self.mirror, current, columns)
 
+    def _columns_ddl(self, current, columns):
+        """Create the mirror table, or ADD the columns not in the stored list, by name (a
+        retired column leaves the list, so a position says nothing). A name still present
+        physically (a retired column back at the source) is dropped first: a fresh ADD
+        COLUMN, existing rows NULL, as for any new column. Inside the write's transaction."""
+        if not columns:
+            return
+        if current["columns"] is None:
+            # A first batch that also retires a column creates it too: its pre-drop
+            # cells are written (and frozen) like any batch's.
+            self._create(current, list(columns) + _retired_in_batch(columns))
+            return
+        stored = {c.name for c in current["columns"]}
+        # Re-added in this batch: fresh even when it was live when the batch began (a
+        # drop and a re-add in one page).
+        readded = getattr(columns, "readded", {})
+        added = [c for c in columns if c.name not in stored or c.name in readded]
+        final = {c.name for c in columns}
+        removed = [
+            r.column.name for r in getattr(columns, "removed", ()) if r.column.name not in final
+        ]
+        target = current["target"]
+        for name in removed:  # remove mode: before any write to the table
+            try:
+                self.execute(f"ALTER TABLE {target} DROP COLUMN IF EXISTS {quoted(name)}")
+            except duckdb.Error as exc:
+                raise Blocked(
+                    "needs_action",
+                    f"column {name!r} was dropped at the source but can't be removed from the "
+                    f"mirror ({str(exc).splitlines()[0]}); drop what depends on it, or set "
+                    "the table's dropped columns to retire, then retry",
+                    code="drop_failed",
+                ) from None
+        if not added:
+            return
+        physical = {row[0] for row in self.con.execute(f"DESCRIBE {target}").fetchall()}
+        retired = {r.column.name for r in current.get("retired", ())}
+        for column in added:
+            if column.name in physical and not (column.name in retired or column.name in readded):
+                # A mirror column apply doesn't track (added by hand?): never adopt it.
+                raise Blocked(
+                    "needs_action",
+                    f"mirror column {column.name!r} exists but apply doesn't track it; "
+                    "drop it from the mirror and retry, or resync",
+                    code=SCHEMA_CHANGED,
+                )
+        for column in added:
+            if column.name in physical:
+                self.execute(f"ALTER TABLE {target} DROP COLUMN {quoted(column.name)}")
+            self.execute(f"ALTER TABLE {target} ADD COLUMN {quoted(column.name)} {column.dtype}")
+
     def _merge(self, target, keys, columns, path, *, precheck=True):
+        retired = _retired_in_batch(columns)
+        columns = list(columns) + retired
         position = {c.name: i for i, c in enumerate(columns)}
         source = (
             "(SELECT "
@@ -1051,9 +1318,13 @@ class Apply:
                 "update of a row absent from the mirror lacks a full image",
                 code="missing_baseline",
             )
+        # A retired cell is written only where known (a complete image's completeness is
+        # over the live columns, and says nothing about a retired one).
+        live = len(columns) - len(retired)
         updates = [
-            f"{quoted(c.name)}=CASE WHEN s._s_complete OR list_contains(s._s_known,{i}) "
-            f"THEN s.c{i} ELSE m.{quoted(c.name)} END"
+            f"{quoted(c.name)}=CASE WHEN "
+            + ("s._s_complete OR " if i < live else "")
+            + f"list_contains(s._s_known,{i}) THEN s.c{i} ELSE m.{quoted(c.name)} END"
             for i, c in enumerate(columns)
             if c.name not in keys
         ] + ["_cdc_commit_lsn=s._s_lsn", "_cdc_updated_at=s._s_ts"]

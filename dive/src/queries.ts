@@ -340,7 +340,7 @@ export const HOLD_CODE_KIND: Record<string, string> = {
   type_changed: 'type_changed',
   ...Object.fromEntries(Object.keys(CATALOG_REASONS).map((c) => [c, 'catalog_changed'])),
   ...Object.fromEntries(['schema_changed', 'source_mismatch', 'poison', 'missing_baseline', 'incomplete_insert',
-    'unsupported_change', 'key_cell', 'key_change_ambiguous', 'pin_invariant'].map((c) => [c, 'blocked'])),
+    'unsupported_change', 'key_cell', 'key_change_ambiguous', 'pin_invariant', 'drop_failed'].map((c) => [c, 'blocked'])),
   ...Object.fromEntries(['key_changed', 'epoch_changed', 'history_lost', 'retention_expired', 'truncate'].map((c) => [c, 'needs_resync'])),
   paused: 'paused',
   not_started: 'not_started',
