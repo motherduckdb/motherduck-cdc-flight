@@ -4,6 +4,20 @@ import { ACTIONS, EXAMPLES, FLIGHT_KEYS, PREVIEW_MINUTES, RESYNC_COST, buildConf
 import * as Q from './queries.ts';
 import { ALL, QUERIES } from './queries.ts';
 import { PYPI_JSON } from './release.ts';
+import { LOG_DEFAULTS, logQuery, type LogFilter } from './logs.ts';
+
+/** The Logs filters tests/test_dive_queries.py runs against rows the real writer wrote. */
+const LOG_FILTERS: Record<string, Partial<LogFilter>> = {
+  default: {},
+  timings: { show: ['event', 'warning', 'result', 'note', 'timing'] },
+  failed: { failedOnly: true },
+  table: { table: 'public.orders' },
+  run: { run: { id: 'run-apply', status: null } },
+  apply: { command: 'apply' },
+  actions: { command: 'actions' },
+  hour: { window: '1h' },
+  older: { page: 1 },
+};
 
 export const SNAPSHOT_SOURCE = 'phase2';
 export const SNAPSHOT_PREVIEW = '00000000-0000-4000-8000-000000000001';
@@ -34,6 +48,10 @@ export function render(): string {
         queries: Object.fromEntries(entries),
         // the one query that reads outside the ops share (docs/dive.md): checked offline
         outside: { latestRelease: { url: PYPI_JSON, sql: Q.latestRelease() } },
+        // queries over optional columns the deploy DDL doesn't create yet: checked with them added
+        with_columns: { logsSetting: { all: Q.logsSetting(ALL), source: Q.logsSetting({ source: SNAPSHOT_SOURCE }) } },
+        // the Logs screen's query under each filter, for SNAPSHOT_SOURCE (tests/test_dive_queries.py)
+        log_queries: Object.fromEntries(Object.entries(LOG_FILTERS).map(([name, patch]) => [name, Q.runLogs(logQuery(SNAPSHOT_SOURCE, { ...LOG_DEFAULTS, ...patch }))])),
         actions,
         flight_keys: FLIGHT_KEYS,
         resync_cost: RESYNC_COST,

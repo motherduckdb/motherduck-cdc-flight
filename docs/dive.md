@@ -59,7 +59,39 @@ action, then the details, then Last updated.
 | **Sources** | The same cards, collapsed. With one source, its Source page. | the same |
 | **Source page** | The deployed package and any newer release (see [Package version](#package-version)); the pipeline (Postgres, Ingest, Change log, Apply, MotherDuck replica); WAL limit and slot, with every slot (current, pending, leftover: the last two keep retaining WAL) and 7 days of retained WAL; recovery progress while a recovery runs; the tables, then those not enabled; change log retention and its pins; the setup check (preflight, TLS); the danger zone's context. A read replica source (see [Read replica sources](#read-replica-sources)) also shows the Read replica card. | the above, `sourcePipeline`, `sourceSlots`, `walHistory`, `sourcePins`, `sourceSetup`, `tls`, `sourceStandby`, `sourcePackages`, `latestRelease` |
 | **Help** | How actions work; operating through the agent, with the Agent guide's seven rules for every viewer and each source's full guide (its Flights, actions and placeholders) for the owner; a runbook per table status (what it means, from the drawer's help text, the first step and the other options); source problems and their runbooks. Text in `dive/src/runbook.ts`. | the agent guide query per source |
-| **Table drawer** | The table's status, details and fixed help text; its fix options (read-only); backfill progress; sync marks; gaps and quarantines over 30 days; its retention pin; its action history; technical details (epoch, generation, LSNs). | `tableStatus`, `syncMarks`, `tableGaps`, `tableHistory` |
+| **Logs** | One source's log lines (`run_logs`), grouped by run, with filters; see [Logs](#logs). Linked from the Source page, its Pipeline card, and the table drawer. | `runLogs`, `logsSetting`, `lastRuns` |
+| **Table drawer** | The table's status, details and fixed help text; its fix options (read-only); backfill progress; sync marks; gaps and quarantines over 30 days; its retention pin; its action history, each run linked to its log lines; technical details (epoch, generation, LSNs). | `tableStatus`, `syncMarks`, `tableGaps`, `tableHistory` |
+
+### Logs
+
+Each Flight run's structured log lines, from `cdc_ops.main.run_logs` (written when a Flight's
+stub was built with logs on: the deploy file's `[logs]`, [operations.md](operations.md)). A run
+writes its lines in one batch when it finishes, so a run still going has none yet, and a killed
+run has none at all. The screen says so under its heading.
+
+- **Where:** a Logs screen per source, kept in the Dive's state like the other views. It's
+  opened from "Logs" on the Source page's line under the name; "Last run’s log lines" on the
+  Pipeline card's Ingest and Apply boxes (the newest run of each); "Log lines for this table,
+  last 24 h" in the table drawer; and "This run’s lines" on each action in the drawer's History.
+  A run opened from elsewhere is looked for in the widest window the source keeps.
+- **Filters:** Window (1 h, 24 h by default, or 7 d, capped at the source's retention),
+  Command (All, ingest, apply, backfill, compact, actions, preflight), Show (Events, Warnings,
+  Results, Notes; Timings off by default), "Failed runs only", and a removable chip for the
+  table or run it was opened on.
+- **Rows:** grouped by run, newest run first, each run's lines in order, 500 lines a page, then
+  "Older lines". A run's header has its command, time, status (from its result line), line
+  count, and the Flight's name with the Flight run id to copy (MotherDuck has no documented
+  link to one run). A line shows its time, kind, node, status, table and fields. A warning
+  shows its message template with `?` for each value the capture dropped, its error type, and
+  "Details are in the Flight’s run log."
+- **States:** Loading; "Logs are off for this source…" when the deployed setting is off
+  (`flights.logs_enabled`); "No log lines in this window." when it's on. When the setting is
+  unknown (a source not redeployed since the setting was added, or a `flights` table without
+  the column), the empty line also says logs may be off. A failed run opened from elsewhere
+  that wrote nothing says it was killed or failed before it connected. A run whose meta line
+  counts a redacted value gets a **Redacted** badge asking for a report to MotherDuck support,
+  since it means a code path logged something it shouldn't; dropped lines (over the per-run
+  limit) are counted under the header.
 
 ### Package version
 
@@ -407,6 +439,8 @@ queries and their data.
   - **A Package version** row says where the deployed package and PyPI's latest release are, then
     "When a newer release is available, see docs/upgrading.md for upgrade instructions"
     ([upgrading.md](upgrading.md)).
+  - **A log lines row** names `cdc_ops.main.run_logs`, one row per line, keyed by
+    `(source_id, run_id)`, with `fields` as JSON.
   - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to.
 - **The Help tab shows it** in full for each source with action Flights, and **the Source
   page** as a collapsed **Agent guide** panel, with the same rows, so

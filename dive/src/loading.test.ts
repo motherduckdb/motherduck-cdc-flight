@@ -9,6 +9,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Q from './queries';
+import { LOG_DEFAULTS, LOGS_OFF, logQuery, NO_LINES, NO_LINES_UNKNOWN, REDACTED, WARNING_DETAILS } from './logs';
 import type { StubAnswer } from '../runtime/query-stub';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -18,8 +19,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { Overview } from './src/screens/overview';
 import { SourcePage } from './src/screens/source';
 import { Drawer } from './src/screens/drawer';
+import { LogsPage } from './src/screens/logs';
 import { ActionContext, ActionText } from './src/action';
-const SCREENS = { overview: Overview, source: SourcePage, drawer: Drawer };
+const SCREENS = { overview: Overview, source: SourcePage, drawer: Drawer, logs: LogsPage };
 export const render = (name) => renderToStaticMarkup(h(SCREENS[name]));
 export const html = render;
 // a text as the owner sees it: every action may be opened
@@ -34,10 +36,13 @@ const out = esbuild.buildSync({
 const mod = { exports: {} as { render: (name: string) => string; html: (name: string) => string; renderText: (text: string, actions: Record<string, unknown>) => string } };
 new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
 
-type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'sourceSlots' | 'sourcePackages' | 'latestRelease' | 'other';
+type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'sourceSlots' | 'sourcePackages' | 'latestRelease' | 'runLogs' | 'logsSetting' | 'lastRuns' | 'other';
 const SQL: [string, Name][] = [
   [Q.sourcePackages(Q.ALL), 'sourcePackages'],
   [Q.latestRelease(), 'latestRelease'],
+  [Q.runLogs(logQuery('shop', LOG_DEFAULTS)), 'runLogs'],
+  [Q.logsSetting(Q.ALL, new Set()), 'logsSetting'],
+  [Q.lastRuns(Q.ALL), 'lastRuns'],
   [Q.sourceStatus(Q.ALL), 'sourceStatus'],
   [Q.tableStatus(Q.ALL, new Set()), 'tableStatus'],
   [Q.tableHistory(Q.ALL), 'tableHistory'],
@@ -190,4 +195,60 @@ test('"0.2.0 is available" links to that release on PyPI, in a new tab, beside "
       assert.ok(!out.includes('pypi.org') && !out.includes('is available'), screen);
     }
   }
+});
+
+/** The Logs screen's text, each query answering `answers[name]` (any other: no rows). */
+function logsText(answers: Partial<Record<Name, StubAnswer>>): string {
+  const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
+  g.__answer = (sql) => answers[nameOf(sql)] ?? { data: [] };
+  g.__diveState = { view: 'logs', source: 'shop', table: null };
+  return mod.exports.render('logs').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+}
+const LINE = { source_id: 'shop', run_id: 'r1', command: 'ingest', flight_name: 'cdc-shop-ingest', flight_run_id: '01a22e3b-aaaa', run_at_s: 1796076833, run_status: 'failed', run_lines: 2, redacted: 1, dropped: 3 };
+
+test('Logs: loading, then the right empty state, never a guess', () => {
+  assert.match(logsText({ runLogs: PENDING }), /Loading…/);
+  assert.doesNotMatch(logsText({ runLogs: PENDING }), /No log lines/);
+  // the setting still loading: Loading, not an empty state
+  assert.match(logsText({ runLogs: { data: [] }, logsSetting: PENDING }), /Loading…/);
+  // no flights.logs_enabled (or NULL): unknown, never "off"
+  assert.ok(logsText({ runLogs: { data: [] }, logsSetting: { data: [{ source_id: 'shop', logs_enabled: null, logs_days: null }] } }).includes(NO_LINES_UNKNOWN));
+  assert.ok(logsText({ runLogs: { data: [] }, logsSetting: { data: [{ source_id: 'shop', logs_enabled: false, logs_days: null }] } }).includes(LOGS_OFF));
+  const on = logsText({ runLogs: { data: [] }, logsSetting: { data: [{ source_id: 'shop', logs_enabled: true, logs_days: 7 }] } });
+  assert.ok(on.includes(NO_LINES) && !on.includes(NO_LINES_UNKNOWN));
+  // a failed query shows its error
+  assert.match(logsText({ runLogs: { error: new Error('boom') } }), /boom/);
+});
+
+test('Logs: runs with their header, lines, warning note, redacted badge and dropped count', () => {
+  const text = logsText({
+    logsSetting: { data: [{ source_id: 'shop', logs_enabled: true, logs_days: 7 }] },
+    runLogs: { data: [
+      { ...LINE, seq: 0, ts_s: 1796076834, kind: 'event', node: 'apply_unit', status: 'ok', level: null, table_name: 'public.orders', fields: '{"effect":"insert","key":"public.orders","rows":120}' },
+      { ...LINE, seq: 1, ts_s: 1796076835, kind: 'warning', node: null, status: null, level: 'WARNING', table_name: null, fields: '{"args":["?"],"error_type":"OperationalError","template":"retry %s"}' },
+    ] },
+  });
+  assert.match(text, /ingest · \S+ \S+ \S+ · failed · 2 lines · cdc-shop-ingest run 01a22e3b/);
+  assert.match(text, /apply_unit ok public\.orders effect=insert rows=120/);
+  assert.ok(text.includes('retry ? (OperationalError)') && text.includes(WARNING_DETAILS));
+  assert.ok(text.includes('Redacted') && text.includes(REDACTED));
+  assert.ok(text.includes('3 lines were dropped (over the per-run limit).'));
+  assert.doesNotMatch(text, /Older lines/); // a page or less
+});
+
+test('the links into Logs: the Source page and its Pipeline runs, and the drawer', () => {
+  const source = render('source', {
+    sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] },
+    lastRuns: { data: [{ source_id: 'shop', ingest_run_id: 'i1', ingest_status: 'drained', apply_run_id: 'a1', apply_status: 'done' }] },
+  });
+  assert.match(source, / Logs /);
+  assert.equal(source.split('Last run’s log lines').length - 1, 2); // Ingest and Apply
+  const none = render('source', { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] } });
+  assert.doesNotMatch(none, /Last run’s log lines/); // no run id known: no link
+  const drawer = render('drawer', {
+    sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] },
+    tableHistory: { data: [{ source_id: 'shop', table_name: 'public.orders', at_s: 1, action: 'pause', dry_run: false, status: 'done', actor: 'alice@example.com', run_id: 'f1' }] },
+  });
+  assert.match(drawer, /Log lines for this table, last 24 h/);
+  assert.match(drawer, /This run’s lines/);
 });
