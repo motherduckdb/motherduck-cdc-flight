@@ -446,9 +446,9 @@ human approved, ask again: don't leave a new slot unread.
 1. **Run the preflight Flight** (see "Running a Flight" under [Tools](#tools); its deployed
    config needs no overrides). It checks before it creates anything. Its result is
    `{"status": "ready", ...}` with a list of warnings.
-   - One warning is always there: it names what to do after a failover (on a primary) or
-     says that promotion and failover aren't supported (on a read replica). Report it;
-     nothing needs doing now.
+   - One warning is always there: it names what to do after a failover (on a primary; on
+     Aurora PostgreSQL 17 it says a failover within the cluster needs nothing) or says that promotion and
+     failover aren't supported (on a read replica). Report it; nothing needs doing now.
    - "this role can't create the heartbeat table and publication; ask the tables' owner
      (the DBA) to run: …": part 2 of the DBA script didn't run, or used other names. The
      refusal lists the owner's statements; take them to the human, then go back to step 6's
