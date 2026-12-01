@@ -1492,8 +1492,9 @@ def main(argv=None, md=None, version=None):
             waiting = [s.command for s in skipped if s.flight_id is not None]
             if waiting:
                 summary["format3_gate"] = (
-                    "waits for " + ", ".join(waiting) + ": opted out, but its Flight exists "
-                    "(redeploy it with this release, or delete it)"
+                    "may wait for " + ", ".join(waiting) + ": opted out, but its Flight exists; "
+                    "unless it already runs release level 5, redeploy it with this release or "
+                    "delete it"
                 )
             summary["releases"] = md.record_releases(src.source, rows, absent=opted_out)
         except Exception as exc:
