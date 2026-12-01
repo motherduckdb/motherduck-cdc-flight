@@ -53,7 +53,7 @@ export function deleteLists(drops: unknown, dba: unknown): { drops: string[]; db
  */
 export const NAME: Record<ActionName, string> = {
   pause: 'Pause', resume: 'Resume', retry: 'Retry', resync: 'Resync', 'start-from-log': 'Start From Log',
-  'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Change Dropped-Columns Setting',
+  'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Change Dropped-Columns Setting', 'exclude-columns': 'Change Excluded Columns',
   'resync-all': 'Resync', 'compact-now': 'Compaction', add: 'Enable', remove: 'Remove', quarantine: 'Quarantine',
   'recover-slot': 'Recover Slot', 'skip-to-lsn': 'Skip To LSN', 'delete-source': 'Delete Source',
 };
@@ -63,6 +63,7 @@ export const RUNNING: Record<ActionName, string> = {
   pause: 'Pausing table sync', resume: 'Resuming table sync', retry: 'Retrying table sync', resync: 'Resyncing table',
   'start-from-log': 'Starting table from the changelogs', 'map-columns': 'Resolving missing columns',
   'set-dropped-columns': 'Changing the dropped-columns setting', 'resync-all': 'Resyncing next queued table', 'compact-now': 'Compacting change log',
+  'exclude-columns': 'Changing excluded columns',
   add: 'Enabling table', remove: 'Removing table', quarantine: 'Quarantining batch', 'recover-slot': 'Recovering slot',
   'skip-to-lsn': 'Skipping to LSN', 'delete-source': 'Deleting source',
 };
@@ -99,6 +100,8 @@ const ALREADY: Record<ActionName, string> = {
   resync: 'This table is already being rebuilt.', 'start-from-log': 'This table already reads from the changelogs.',
   'map-columns': 'This mapping is already recorded. Use the "Retry" action to apply it.',
   'set-dropped-columns': 'This table already uses that setting.',
+  // shown only without the Flight's own text (VERBATIM)
+  'exclude-columns': 'Nothing to do.',
   'resync-all': 'No table needs a resync.', 'compact-now': 'The change log is already compacted.', add: 'This table is already enabled.',
   remove: 'This table is already removed.', quarantine: 'This batch is already set aside.',
   'recover-slot': 'This source already has a working slot.', 'skip-to-lsn': 'This source is already past that position.',
@@ -147,7 +150,8 @@ export function resultView(
   const r = phase.result;
   const name = nameOf(spec);
   const where = spec.inputs?.table ? 'table' : 'source';
-  const reason = r?.detail ? `Reason: ${plainReason(r.detail)}` : '';
+  const verbatim = VERBATIM.includes(spec.action);
+  const reason = r?.detail ? `Reason: ${verbatim ? r.detail : plainReason(r.detail)}` : '';
   const remaining = r?.remaining ? `${r.remaining} more table${r.remaining === 1 ? '' : 's'} wait for a rebuild.` : '';
   const blocked = { title: 'Blocked By Another Operation', text: `Conflicting action running on this ${where}. Please try again in a minute.`, next: '', bg: STATUS.stale.bg };
   if (phase.outcome === 'busy') return { ...blocked, again: true };
@@ -163,7 +167,7 @@ export function resultView(
   if (phase.step === 'preview') {
     if (phase.outcome === 'refused') return { title: 'Action Rejected', text: reason || 'The preview was refused.', next: '', bg: STATUS.needs_action.bg, again: true };
     if (phase.outcome === 'failed') return { title: 'Preview Failed', text: reason || phase.message, next: '', bg: STATUS.needs_action.bg, again: true };
-    if (r?.status === 'already') return { title: 'Preview Actions', text: ALREADY[spec.action], next: '', bg: PAGE, again: false };
+    if (r?.status === 'already') return { title: 'Preview Actions', text: verbatim && r.detail ? r.detail : ALREADY[spec.action], next: '', bg: PAGE, again: false };
     return { title: 'No preview available', text: 'The preview ran but its result didn’t reach this page. Preview again; if this keeps happening, check Run details.', next: '', bg: STATUS.stale.bg, again: true };
   }
   if (phase.outcome === 'refused')
@@ -180,8 +184,9 @@ export function resultView(
     const pending = steps.map((x) => /slot (\S+) was kept: run/.exec(x)?.[1]).find(Boolean);
     if (leftover) return { title: 'Old Slot Still In Use', text: `The previous replication slot ${leftover} still has a reader and keeps retaining WAL. Use the "Finish recovery" action again once the reader stops.`, next: '', bg: STATUS.stale.bg, again: false };
     if (pending) return { title: 'Recovery Not Finished', text: `Slot ${pending} was kept. Use the "${spec.title ?? ACTIONS[spec.action].label}" action again to finish.`, next: '', bg: STATUS.stale.bg, again: false };
-    return { title: `${name} Completed`, text: '', next: '', bg: PAGE, again: false };
+    return { title: `${name} Completed`, text: verbatim ? r.detail ?? '' : '', next: '', bg: PAGE, again: false };
   }
+  if (verbatim && r.detail) return { title: `${name} ${r.triggered ? 'Started' : 'Completed'}`, text: r.detail, next: '', bg: r.triggered ? STATUS.rebuilding.bg : STATUS.ok.bg, again: false };
   if (r.triggered) return { title: `${name} Started`, text: startedText(spec.action, r.triggered, /exact snapshot|kept aside/.test(r.detail ?? '')), next: remaining, bg: STATUS.rebuilding.bg, again: false };
   return { title: `${name} Completed`, text: doneText(spec.action, spec.title), next: '', bg: STATUS.ok.bg, again: false };
 }
@@ -239,6 +244,11 @@ export function consequence(action: string, inputs: { force?: boolean }, detail:
         ? `That batch holds ${commits}; its inserts won’t be in the replica until you use the "Resync" action.`
         : `That batch holds ${commits}.`;
     }
+    case 'add': {
+      // the Flight's sentence for columns excluded from the start, as it wrote it
+      const m = /columns? '.*? excluded from the start, so .*? never captured(?:; it takes effect .*?; until then the columns are still captured)?/.exec(d);
+      return m ? `${m[0].charAt(0).toUpperCase()}${m[0].slice(1)}.` : null;
+    }
     case 'remove':
       return inputs.force ? 'Only the "Enable" action and a full backfill undo this. The replica table is kept as it is.' : null;
     case 'recover-slot': {
@@ -274,12 +284,15 @@ export function readyButtons(confirming: boolean, expired: boolean): ('back' | '
  * Typed-first actions send their exact confirmation on every run.
  */
 export function panelInputs(
-  spec: { action: ActionName; inputs: ActionInputs; source: string; columns?: MapColumns },
+  spec: { action: ActionName; inputs: ActionInputs; source: string; columns?: MapColumns; field?: TextField },
   typed: string,
   toLsn: string,
   choices: Record<string, ColumnChoice> = {},
+  text = spec.field?.value ?? '',
 ) {
   const typedFirst = TYPED_FIRST.includes(spec.action);
+  // A text field the owner fills before the preview (column exclusion); the Flight checks it
+  if (spec.field) return { typedFirst, formFirst: true, inputs: { ...spec.inputs, [spec.field.input]: text.trim() }, literal: null, literalOk: true };
   // Resolve missing columns: the owner fills its form before the preview
   if (spec.action === 'map-columns' && spec.columns) {
     const m = mapInputs(spec.columns, choices);
@@ -292,6 +305,19 @@ export function panelInputs(
   const literalOk = !typedFirst || (literal !== null && (spec.inputs.confirm !== undefined || typed === literal));
   return { typedFirst, formFirst: false, inputs, literal, literalOk };
 }
+
+/** A panel's text field, filled before the preview: its input, its words and its first value. */
+export type TextField = { input: 'excludedColumns' | 'exclude'; label: string; help: string; value: string };
+
+// Column exclusion (USER-APPROVED 2026-12-01) ---------------------------------------------
+/** The "Change excluded columns" form's field; prefilled with the table's list. */
+export const EXCLUDE_FIELD = { label: 'Columns to exclude', help: 'Comma-separated column names. Leave blank to exclude none. Key columns can’t be excluded.' };
+/** The "Enable" form's optional field. */
+export const ENABLE_EXCLUDE_FIELD = { label: 'Columns to exclude (optional)', help: 'Excluded from the start, so their values are never captured.' };
+/** The preview button of a form with a text field. */
+export const FIELD_PREVIEW = 'Preview';
+/** Actions whose preview, refusal and result show the Flight's own text, unchanged. */
+export const VERBATIM: ActionName[] = ['exclude-columns'];
 
 /** One missing column's answer in the Resolve missing columns form. */
 export type ColumnChoice = { kind: 'rename'; to: string } | { kind: 'drop'; mode: 'retire' | 'remove' };

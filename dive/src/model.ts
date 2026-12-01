@@ -29,6 +29,8 @@ export type TableRow = {
    * (table) or the source default (source); NULL from an older writer: retire, the default */
   dropped_columns?: string | null;
   dropped_columns_source?: string | null;
+  /** the names the current generation excludes, as JSON (apply_status.excluded_columns); NULL: none */
+  excluded_columns?: string | null;
 };
 
 export type SourceRow = {
@@ -272,6 +274,23 @@ export function retiredColumns(json: string | null | undefined): { name: string;
     return [];
   }
 }
+
+/** The names apply_status.excluded_columns lists (JSON ["name", ...]); empty when none, or
+ * when the text isn't such a list. */
+export function excludedColumns(json: string | null | undefined): string[] {
+  try {
+    const v = JSON.parse(S(json)) as unknown;
+    return Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+// Column exclusion's drawer row (USER-APPROVED 2026-12-01) ------------------------------------
+export const EXCLUDED_LABEL = 'Excluded columns';
+export const EXCLUDED_HINT = 'Never stored in MotherDuck; the mirror has no such columns.';
+/** The row's value: each name quoted, as 'email', 'phone'. */
+export const quotedNames = (names: string[]) => names.map((n) => `'${n}'`).join(', ');
 
 /** The columns a type_changed hold names in schema_diff, with their old and new source
  * types; empty when it has none (NULL from an older writer, or not valid JSON). An entry

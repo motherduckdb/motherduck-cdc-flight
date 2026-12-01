@@ -3,12 +3,12 @@
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatInt, formatTs, N, S } from '../format';
 import { CopyLink, Fact, LAG_NOTE, NameLink, SOURCE_CLOCK, StatusPill, Ticks, useReadOnly, useRows, useTableStatus, useView, useOpenLogs } from '../kit';
-import { ActionButton, ActionText } from '../action';
+import { ActionButton, ActionText, useActions } from '../action';
 import { AgentCue, QuestionCue } from './agent';
 import { askLostColumns, askTypeChange } from '../agent';
 import { ACTIONS, PREVIEW_MINUTES } from '../actions';
-import { actionsOf, cueSpec, fixOptions, type FixOption } from '../fixes';
-import { afterTable, appendFacts, details, help, lastUpdated, mapsColumns, retiredColumns, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
+import { actionsOf, cueSpec, excludeSpec, fixOptions, type FixOption } from '../fixes';
+import { afterTable, appendFacts, details, EXCLUDED_HINT, EXCLUDED_LABEL, excludedColumns, quotedNames, help, lastUpdated, mapsColumns, retiredColumns, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
 import { OWNER } from '../owner';
 import * as Q from '../queries';
 import { caps, CARD, DISABLED, INK, MONO, MUTED, PAGE, RULE, STATUS } from '../theme';
@@ -68,6 +68,26 @@ function DroppedColumns({ t }: { t: TableRow }) {
   );
 }
 
+/** Columns excluded at ingest (approved wording, 2026-12-01): the row when the table has any,
+ * and the "Change excluded columns" action on every registered table, enabled or not. */
+export function ExcludedColumns({ t }: { t: TableRow }) {
+  // as ActionButton decides: a viewer who can't run it sees the row only
+  const { readOnly } = useActions();
+  const names = excludedColumns(t.excluded_columns);
+  if (t.kind === 'removed' || (readOnly && !names.length)) return null;
+  return (
+    <Section title={EXCLUDED_LABEL}>
+      {names.length ? (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <code style={{ fontFamily: MONO, fontSize: 13, overflowWrap: 'anywhere' }}>{quotedNames(names)}</code>
+          <span style={{ fontSize: 12, color: MUTED }}>{EXCLUDED_HINT}</span>
+        </div>
+      ) : null}
+      <span><ActionButton spec={excludeSpec(t)} label={ACTIONS['exclude-columns'].label} /></span>
+    </Section>
+  );
+}
+
 function Section({ title, children, aside }: { title: string; children: ReactNode; aside?: ReactNode }) {
   return (
     <section style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -115,7 +135,8 @@ export function OptionCard({ o, reason, owner }: { o: FixOption; reason: string 
         </div>
       ) : null}
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 'auto' }}>
-        {!na && o.spec ? <ActionButton spec={o.spec} /> : null}
+        {/* its button is the action's label (approved, 2026-12-01): it opens a form, not a preview */}
+        {!na && o.spec ? <ActionButton spec={o.spec} label={o.spec.field && o.spec.action === 'exclude-columns' ? ACTIONS['exclude-columns'].label : undefined} /> : null}
         {note ? <span style={{ fontSize: 12, color: MUTED }}>{note}</span> : null}
       </div>
     </div>
@@ -241,6 +262,8 @@ export function Drawer() {
                 </div>
               )) : <p style={{ margin: 0, color: MUTED }}>None in the last 30 days.</p>)}
             </Section>
+
+            <ExcludedColumns t={t} />
 
             <DroppedColumns t={t} />
 

@@ -83,7 +83,7 @@ test('the form: each missing column renamed, dropped keeping old values, or remo
 });
 
 test('a real_run_only action sends the confirmation its dry run returned, else nothing', () => {
-  assert.deepEqual(REAL_RUN_CONFIRM, ['map-columns', 'set-dropped-columns']);
+  assert.deepEqual(REAL_RUN_CONFIRM, ['map-columns', 'set-dropped-columns', 'exclude-columns']);
   const previewed = { table: 'public.ck_add', droppedColumns: 'remove' };
   assert.deepEqual(realRunInputs('set-dropped-columns', previewed, { status: 'would', confirm: 'SET DROPPED COLUMNS public.ck_add remove' }),
     { ...previewed, confirm: 'SET DROPPED COLUMNS public.ck_add remove' });
