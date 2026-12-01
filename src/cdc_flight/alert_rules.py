@@ -50,7 +50,8 @@ HOLD_KIND = {
     "append_partitioned": "append_invalid",
     "type_changed": "type_changed",
     **{c: "catalog_changed" for c in (
-        "pk_replaced", "partitions_changed", "column_default_fill", "column_rewrite")},
+        "pk_replaced", "partitions_changed", "column_default_fill", "column_rewrite",
+        "unverified_schema_change")},
     **{c: "blocked" for c in (
         "schema_changed", "source_mismatch", "poison", "missing_baseline", "incomplete_insert",
         "unsupported_change", "key_cell", "key_change_ambiguous", "pin_invariant", "drop_failed")},
@@ -93,6 +94,9 @@ HOLD_NEXT = {
     "partitions_changed": 'the "Resync" action, or the "Start from log" action for an insert-only table',
     "column_default_fill": 'the "Resync" action, or the "Start from log" action for an insert-only table',
     "column_rewrite": 'the "Resync" action, or the "Start from log" action for an insert-only table',
+    # The "Change excluded columns" action (its hold detail names it) comes with that
+    # action; until then a resync rebuilds the table under its configured list.
+    "unverified_schema_change": 'the "Resync" action',
     "paused": 'the "Resume" action',
     "not_started": 'the "Start first copy" action (ask the agent), or see backfill_runs for a refused first backfill',
     "append_identity": _REGISTRY,

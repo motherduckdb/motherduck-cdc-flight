@@ -104,7 +104,10 @@ REGISTRATION = (
     "FROM {s}source src WHERE id=1),"
     "(SELECT list({'relation_id':relation_id,'key_columns':key_columns,"
     "'schema_name':schema_name,'table_name':table_name,'held_reason':held_reason,"
-    "'former_name':former_name,'capture_mode':capture_mode}) FROM {s}tables)"
+    "'former_name':former_name,'capture_mode':capture_mode,"
+    # Column exclusion's registry state, through to_json: NULL on a store without it.
+    "'excluded_columns':to_json(t)->>'excluded_columns',"
+    "'exclusion_baseline':to_json(t)->>'exclusion_baseline'}) FROM {s}tables t)"
 )
 
 

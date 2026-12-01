@@ -122,6 +122,24 @@ over in place, automatically:
   registered identity at format 3. The run then recovers again and streams format 3.
 - **One-way:** an older build refuses the store from then on (docs/upgrading.md).
 
+Column exclusion on a format-3 store (`exclusion.py`):
+- **The registry** holds each table's list (`tables.excluded_columns`: names and attnums)
+  and its last verified catalog state (`tables.exclusion_baseline`). A list activates only
+  at a unit start (no durable open unit), once every log reader records `EXCLUSION` (6);
+  once a table has a recorded change it always applies, whatever the levels.
+- **Each change** (configured, verified, or the strict check's widening to every non-key
+  column, `unverified_schema_change`) is recorded in `exclusion_changes` at its unit start
+  and the relation's next frame ordinal, in the append transaction that makes that frame
+  durable, with the registry's new state. A replay inside a durable prefix applies the
+  recorded set at each Relation message's position; past it, ingest checks the catalog.
+- **A descriptor's exclusion set** is recorded in `descriptor_exclusions_v3` with the
+  descriptor, and a format-3 chunk's descriptor key carries its exclusion hash as a 4th
+  element; recovery requires the row (a missing one is corruption).
+- **The first non-empty exclusion** raises `protocol_v2.min_reader` to 4 in that same
+  transaction, so an older build refuses the store (docs/upgrading.md).
+- **A failed check** holds the table through the catalog checks' path, with reason
+  `unverified_schema_change`.
+
 Every command that opens the change log reads both formats:
 - **Version checks** accept a store at format 2 or 3 with `min_reader` up to 3 (`format3.READABLE`,
   `format3.READER`). A stored binding and unit configuration are read back as format 3's

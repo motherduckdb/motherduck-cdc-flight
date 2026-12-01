@@ -324,6 +324,7 @@ export const CATALOG_REASONS = {
   partitions_changed: "a partition of the source table was attached or detached; use the \"Resync\" action",
   column_default_fill: "a column was added with a default value, and PostgreSQL gave it to the existing rows without logging them, so the change never reached the replica; use the \"Resync\" action",
   column_rewrite: "a column was added while the source table was rewritten; use the \"Resync\" action",
+  unverified_schema_change: "the table's columns changed in a way that can't be matched to its excluded columns, so every column except the key is hidden from then on; use the \"Change excluded columns\" action to confirm which columns to exclude, which resyncs the table",
 } as const;
 export const APPEND_CATALOG_REASONS = {
   partitions_changed: "a partition of the source table was attached or detached; use the \"Start from log\" action (rows already in the table aren't copied)",

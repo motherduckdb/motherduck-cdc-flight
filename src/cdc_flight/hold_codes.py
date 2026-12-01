@@ -33,6 +33,7 @@ HOLD_CODES = frozenset(
         "partitions_changed",
         "column_default_fill",
         "column_rewrite",
+        "unverified_schema_change",  # column exclusion's catalog check (exclusion.py)
         # operator
         "paused",
         # registered, no generation yet

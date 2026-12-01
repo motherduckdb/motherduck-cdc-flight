@@ -1,5 +1,6 @@
 """Small representation hooks for the single pipelined ingest loop."""
 
+import json
 import logging
 
 import pyarrow.compute as pc
@@ -60,6 +61,95 @@ class Backend2:
         logger.warning("format-3 cutover: the change log is format 3 from %s", cut)
         return self.recover()
 
+    def setup_exclusions(self, recovery, regular):
+        """Column exclusion for this run (format 3; exclusion.py): each table's starting set
+        and the live catalog check. A configured list activates only once every log reader
+        runs EXCLUSION (exclusion.exclusion_ready) and only at a unit start; once active it
+        always applies, whatever the levels. A durable open unit replays its recorded sets."""
+        from cdc_flight import exclusion as ex
+
+        log = self.log
+        self.exclusions, self.recorded, self.verify = {}, {}, None
+        if log.config.format_version != 3:
+            return
+        # From the registration read this run already made: no statement when no table
+        # has an exclusion list (the steady state of most sources).
+        rows = [
+            (r["relation_id"], r["excluded_columns"], r["exclusion_baseline"], r["key_columns"])
+            for r in log.registry()
+            if r.get("excluded_columns")
+        ]
+        if not rows:
+            return
+        with log.transaction():
+            ex.ensure_objects(log.execute)  # add-only DDL, before any exclusion write
+        history = {}
+        for oid, unit, ordinal, names in log.execute(
+            "SELECT relation_id,unit_start_lsn,frame_ordinal,names FROM {s}exclusion_changes "
+            "WHERE epoch=? ORDER BY unit_start_lsn,frame_ordinal",
+            [log.epoch],
+        ).fetchall():
+            history.setdefault(oid, []).append((unit, ordinal, frozenset(json.loads(names))))
+        releases = [
+            dict(zip("cgn", r))
+            for r in log.execute(
+                "SELECT command,keyless_guard,not_deployed_by FROM {s}releases"
+            ).fetchall()
+        ]
+        ready = ex.exclusion_ready(releases)
+        anchor = recovery.open_anchor
+        self.states, self.keys = {}, {}
+        for oid, listed, baseline, keys in rows:
+            listed = json.loads(listed)
+            state = ex.Exclusion(
+                frozenset(listed["names"]),
+                frozenset(listed["attnums"]),
+                ex.Baseline.from_json(baseline),
+            )
+            past = history.get(oid, [])
+            if not past and not ready:
+                logger.info("exclusion for relation %s waits for release level 6", oid)
+                continue
+            if anchor is not None:  # replay: the sets recorded for this open unit
+                before = [n for u, o, n in past if u < anchor or (u == anchor and o == 0)]
+                if not before:
+                    continue  # activates at the next unit start
+                start = before[-1]
+                self.recorded[oid] = [(o, n) for u, o, n in past if u == anchor and o > 0]
+            else:
+                start = state.names
+                if not past or past[-1][2] != start:
+                    self.pending_configured = getattr(self, "pending_configured", [])
+                    self.pending_configured.append((oid, start))
+            self.exclusions[oid] = start
+            self.states[oid] = state
+            self.keys[oid] = tuple(json.loads(keys or "[]"))
+
+        def verify(oid, relation):
+            state = self.states[oid]
+            live = query(
+                regular,
+                "SELECT attnum,attname,atttypid FROM pg_attribute WHERE attrelid=%s AND "
+                "attnum>0 AND NOT attisdropped AND attgenerated='' ORDER BY attnum",
+                [oid],
+            )
+            relnatts = query(regular, "SELECT relnatts FROM pg_class WHERE oid=%s", [oid])[0][0]
+            verdict = ex.verify(
+                state,
+                [(name, typ) for _flags, name, typ, _mod in relation.columns],
+                ([(int(a), n, int(t)) for a, n, t in live], int(relnatts)),
+                self.keys[oid],
+            )
+            registry = None
+            if verdict.reason == ex.UNVERIFIED:
+                log.exclusion_holds = frozenset(log.exclusion_holds | {oid})
+            elif verdict.exclusion is not None:
+                self.states[oid] = verdict.exclusion
+                registry = (verdict.exclusion.to_json(), verdict.exclusion.baseline.to_json())
+            return verdict.excluded, verdict.reason, registry
+
+        self.verify = verify if self.exclusions else None
+
     def verify_session(self, show, regular):
         binding = self.log.config.text_binding
         observed = tuple((name, show(name)) for name in OUTPUT_SETTINGS)
@@ -91,6 +181,9 @@ class Backend2:
             marker,
             # The store's recorded format: its binding's class (format 3's: mapping 2).
             protocol=3 if isinstance(recovery.binding, format3.Binding) else 2,
+            exclusions=getattr(self, "exclusions", None) or None,
+            verify=getattr(self, "verify", None),
+            recorded=getattr(self, "recorded", None) or None,
             binding=recovery.binding,
             start_lsn=recovery.confirmed_end,
             unit_config=recovery.unit_config,
@@ -98,6 +191,10 @@ class Backend2:
             terminal=recovery.terminal,
         )
         self.log._spool = spool
+        # A configured list activating at this run's first unit start (position 0).
+        for oid, names in getattr(self, "pending_configured", ()):
+            spool.add_exclusion_event((oid, recovery.confirmed_end, 0, names, "configured", None))
+        self.pending_configured = []
         return spool
 
     def budget(self, item):

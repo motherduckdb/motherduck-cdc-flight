@@ -221,6 +221,7 @@ const CATALOG_TEXT: Record<string, string> = {
   partitions_changed: 'a partition was attached or detached',
   column_default_fill: 'a column was added with a default',
   column_rewrite: 'a column was added while the table was rewritten',
+  unverified_schema_change: "excluded columns couldn't be matched after a column change",
 };
 /** The column a type hold names (mirror.py: `column 'c' changed type …`). */
 export type DiffColumn = { name: string; type: string; pgType: string | null };
