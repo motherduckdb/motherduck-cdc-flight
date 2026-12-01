@@ -246,7 +246,8 @@ export function consequence(action: string, inputs: { force?: boolean }, detail:
     }
     case 'add': {
       // the Flight's sentence for columns excluded from the start, as it wrote it
-      const m = /columns? '.*? excluded from the start, so .*? never captured(?:; it takes effect .*?; until then the columns are still captured)?/.exec(d);
+      // (the sentence up to the backfill clause, whichever form the Flight's release writes)
+      const m = /columns? '.*? excluded from the start.*?(?=, then start its backfill|$)/.exec(d);
       return m ? `${m[0].charAt(0).toUpperCase()}${m[0].slice(1)}.` : null;
     }
     case 'remove':

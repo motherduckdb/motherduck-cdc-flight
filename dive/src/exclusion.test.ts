@@ -93,5 +93,8 @@ test('the Enable preview: the Flight’s sentence for columns excluded from the 
   assert.equal(consequence('add', {}, detail), "Columns 'email', 'phone' are excluded from the start, so their values are never captured.");
   const waiting = "register public.users; column 'ssn' is excluded from the start, so its values are never captured; it takes effect once every Flight that reads the change log runs a release with column exclusion; until then the columns are still captured, then start its backfill";
   assert.equal(consequence('add', {}, waiting), "Column 'ssn' is excluded from the start, so its values are never captured; it takes effect once every Flight that reads the change log runs a release with column exclusion; until then the columns are still captured.");
+  // the newer release's waiting form (no "never captured" until it takes effect)
+  const newer = "register public.users; column 'ssn' is excluded from the start; it takes effect once every Flight that reads the change log runs a release with column exclusion; until then the columns are still captured, then start its backfill";
+  assert.equal(consequence('add', {}, newer), "Column 'ssn' is excluded from the start; it takes effect once every Flight that reads the change log runs a release with column exclusion; until then the columns are still captured.");
   assert.equal(consequence('add', {}, 'register public.users, then start its backfill'), null);
 });
