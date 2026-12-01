@@ -158,9 +158,10 @@ def test_an_older_builds_generic_cast_errors_or_agrees(duck, oid, typmod, _expr,
     assert expected is not None and generic == expected
 
 
-# PostgreSQL 13 can't print an interval of 2^31 hours or more ("interval out of range"), so
-# it never sends the int64 bounds; PostgreSQL 14 and later do.
-PG14_ONLY = ("2562047788 hours",)
+# Before PostgreSQL 15 (its pg_itm output rewrite), interval output keeps an int32 hour: an
+# interval of 2^31 hours or more is "out of range" (checked on 13 and 14), so those servers
+# never send the int64 bounds; PostgreSQL 15 and later do.
+PG15_ONLY = ("2562047788 hours",)
 
 
 def test_the_corpus_is_postgresqls_own_output(pg_dsn, pg_version):
@@ -174,7 +175,7 @@ def test_the_corpus_is_postgresqls_own_output(pg_dsn, pg_version):
             "SET extra_float_digits=1"
         )
         for _oid, _typmod, expr, text, _expected in CORPUS:
-            if pg_version < 140000 and any(part in expr for part in PG14_ONLY):
+            if pg_version < 150000 and any(part in expr for part in PG15_ONLY):
                 continue
             cur.execute(f"SELECT ({expr})::text")
             assert cur.fetchone()[0] == text, expr
