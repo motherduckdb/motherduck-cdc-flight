@@ -237,9 +237,12 @@ class Spool:
             )
 
     def add_exclusion_event(self, event):
-        """(oid, unit start, frame ordinal, names, reason, registry state or None)."""
+        """(oid, unit start, frame ordinal, names, reason, registry state or None). A later
+        change at the same position replaces an earlier one (the set in force there)."""
         with self._events_lock:
-            self.exclusion_events.append(event)
+            self.exclusion_events = [e for e in self.exclusion_events if e[:3] != event[:3]] + [
+                event
+            ]
 
     def drain_exclusion_events(self):
         with self._events_lock:

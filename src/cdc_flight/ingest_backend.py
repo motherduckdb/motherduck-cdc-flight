@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 class Backend2:
     def __init__(self, log):
         self.log = log
+        # Column exclusion for this run (setup_exclusions): starting sets, a durable open
+        # unit's recorded changes, the catalog check, and configured lists to record.
+        self.exclusions, self.recorded, self.verify = {}, {}, None
+        self.pending_configured, self.widened = [], set()
         # "Current as of" (ops): the last COMMIT frame's commit_ts_us per unit, from this
         # run's durable chunks, and (epoch, end, ts) of the last unit made durable (ts None
         # when its last commit was durable before this run). Memory only, no statement.
@@ -79,17 +83,26 @@ class Backend2:
             for r in log.registry()
             if r.get("excluded_columns")
         ]
+        self.widened = {r["relation_id"] for r in log.registry() if r.get("exclusion_widened")}
         if not rows:
             return
         with log.transaction():
             ex.ensure_objects(log.execute)  # add-only DDL, before any exclusion write
         history = {}
-        for oid, unit, ordinal, names in log.execute(
-            "SELECT relation_id,unit_start_lsn,frame_ordinal,names FROM {s}exclusion_changes "
-            "WHERE epoch=? ORDER BY unit_start_lsn,frame_ordinal",
+        for oid, unit, ordinal, names, reason in log.execute(
+            "SELECT relation_id,unit_start_lsn,frame_ordinal,names,reason FROM "
+            "{s}exclusion_changes WHERE epoch=? ORDER BY unit_start_lsn,frame_ordinal",
             [log.epoch],
         ).fetchall():
-            history.setdefault(oid, []).append((unit, ordinal, frozenset(json.loads(names))))
+            history.setdefault(oid, []).append(
+                (unit, ordinal, frozenset(json.loads(names)), reason)
+            )
+        # Once any exclusion has activated on this source (min_reader raised), every list
+        # applies whatever the levels, in every epoch: a new epoch starts with no history.
+        active = (
+            log.execute("SELECT min_reader FROM {s}protocol_v2 WHERE id=1").fetchone()[0]
+            >= ex.EXCLUSION_READER
+        )
         releases = [
             dict(zip("cgn", r))
             for r in log.execute(
@@ -107,19 +120,30 @@ class Backend2:
                 ex.Baseline.from_json(baseline),
             )
             past = history.get(oid, [])
-            if not past and not ready:
+            if not past and not ready and not active:
                 logger.info("exclusion for relation %s waits for release level 6", oid)
                 continue
+            # An unverified widening stays until the owner's "Change excluded columns" clears
+            # the registry flag: every run starts widened and holds again.
+            widened = oid in self.widened
+            if widened:
+                log.exclusion_holds = frozenset(log.exclusion_holds | {oid})
             if anchor is not None:  # replay: the sets recorded for this open unit
-                before = [n for u, o, n in past if u < anchor or (u == anchor and o == 0)]
+                before = [n for u, o, n, _r in past if u < anchor or (u == anchor and o == 0)]
                 if not before:
-                    continue  # activates at the next unit start
+                    if active:
+                        before = [state.names]  # replays as written, or refuses as differing
+                    else:
+                        continue  # activates at the next unit start
                 start = before[-1]
-                self.recorded[oid] = [(o, n) for u, o, n in past if u == anchor and o > 0]
+                self.recorded[oid] = [(o, n) for u, o, n, _r in past if u == anchor and o > 0]
+            elif widened:
+                # Still every non-key column (the last recorded set, else the first Relation
+                # message's check widens it): no new row while nothing grows.
+                start = past[-1][2] if past and past[-1][3] == ex.UNVERIFIED else state.names
             else:
                 start = state.names
                 if not past or past[-1][2] != start:
-                    self.pending_configured = getattr(self, "pending_configured", [])
                     self.pending_configured.append((oid, start))
             self.exclusions[oid] = start
             self.states[oid] = state
@@ -127,13 +151,16 @@ class Backend2:
 
         def verify(oid, relation):
             state = self.states[oid]
-            live = query(
+            # One statement: the live columns (pgoutput's filter) and relnatts together.
+            rows = query(
                 regular,
-                "SELECT attnum,attname,atttypid FROM pg_attribute WHERE attrelid=%s AND "
-                "attnum>0 AND NOT attisdropped AND attgenerated='' ORDER BY attnum",
+                "SELECT a.attnum,a.attname,a.atttypid,c.relnatts FROM pg_class c "
+                "LEFT JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT "
+                "a.attisdropped AND a.attgenerated='' WHERE c.oid=%s ORDER BY a.attnum",
                 [oid],
             )
-            relnatts = query(regular, "SELECT relnatts FROM pg_class WHERE oid=%s", [oid])[0][0]
+            relnatts = rows[0][3] if rows else 0
+            live = [(a, n, t) for a, n, t, _ in rows if a is not None]
             verdict = ex.verify(
                 state,
                 [(name, typ) for _flags, name, typ, _mod in relation.columns],
@@ -141,11 +168,23 @@ class Backend2:
                 self.keys[oid],
             )
             registry = None
+            if oid in self.widened:
+                # Already widened (the registry says so): every non-key column, no new row.
+                everything = frozenset(
+                    name for _f, name, _t, _m in relation.columns if name not in self.keys[oid]
+                )
+                return everything, None, None
             if verdict.reason == ex.UNVERIFIED:
                 log.exclusion_holds = frozenset(log.exclusion_holds | {oid})
+                self.widened.add(oid)
+                registry = (state.to_json(), state.baseline.to_json(), True)
             elif verdict.exclusion is not None:
                 self.states[oid] = verdict.exclusion
-                registry = (verdict.exclusion.to_json(), verdict.exclusion.baseline.to_json())
+                registry = (
+                    verdict.exclusion.to_json(),
+                    verdict.exclusion.baseline.to_json(),
+                    False,
+                )
             return verdict.excluded, verdict.reason, registry
 
         self.verify = verify if self.exclusions else None
@@ -181,9 +220,9 @@ class Backend2:
             marker,
             # The store's recorded format: its binding's class (format 3's: mapping 2).
             protocol=3 if isinstance(recovery.binding, format3.Binding) else 2,
-            exclusions=getattr(self, "exclusions", None) or None,
-            verify=getattr(self, "verify", None),
-            recorded=getattr(self, "recorded", None) or None,
+            exclusions=self.exclusions or None,
+            verify=self.verify,
+            recorded=self.recorded or None,
             binding=recovery.binding,
             start_lsn=recovery.confirmed_end,
             unit_config=recovery.unit_config,
@@ -192,7 +231,7 @@ class Backend2:
         )
         self.log._spool = spool
         # A configured list activating at this run's first unit start (position 0).
-        for oid, names in getattr(self, "pending_configured", ()):
+        for oid, names in self.pending_configured:
             spool.add_exclusion_event((oid, recovery.confirmed_end, 0, names, "configured", None))
         self.pending_configured = []
         return spool

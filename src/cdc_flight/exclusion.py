@@ -34,7 +34,13 @@ UNVERIFIED_DETAIL = (
 UNVERIFIED_SHORT = "excluded columns couldn't be matched after a column change"
 
 # Registry columns (cdc_internal.<source>.tables) and the history, created on first use.
-REGISTRY_COLUMNS = (("excluded_columns", "VARCHAR"), ("exclusion_baseline", "VARCHAR"))
+# exclusion_widened: the strict check failed and every non-key column is excluded; it stays
+# (each run starts widened and holds) until the owner's "Change excluded columns" clears it.
+REGISTRY_COLUMNS = (
+    ("excluded_columns", "VARCHAR"),
+    ("exclusion_baseline", "VARCHAR"),
+    ("exclusion_widened", "BOOLEAN"),
+)
 CHANGES_DDL = (
     "CREATE TABLE IF NOT EXISTS {s}exclusion_changes (relation_id UINTEGER, epoch UINTEGER, "
     "unit_start_lsn UBIGINT, frame_ordinal UBIGINT, exclusion_hash VARCHAR, names VARCHAR, "
@@ -47,7 +53,8 @@ DESCRIPTOR_DDL = (
     "PRIMARY KEY(epoch, relation_id, version, key_hash, exclusion_hash))"
 )
 # configured: the owner's list, first activated; verified: an accepted schema step that
-# changed the set (an excluded column dropped, or re-added at a new attnum); the
+# changed the recorded state (an excluded column dropped or re-added at a new attnum, or the
+# baseline alone, e.g. a column added: its row carries the same names); the
 # unverified widening to every non-key column. (Under the strict rule an accepted step
 # never renames an excluded column: that fails check 3 or 4.)
 REASONS = ("configured", "verified", UNVERIFIED)

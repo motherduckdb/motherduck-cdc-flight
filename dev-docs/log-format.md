@@ -125,8 +125,9 @@ over in place, automatically:
 Column exclusion on a format-3 store (`exclusion.py`):
 - **The registry** holds each table's list (`tables.excluded_columns`: names and attnums)
   and its last verified catalog state (`tables.exclusion_baseline`). A list activates only
-  at a unit start (no durable open unit), once every log reader records `EXCLUSION` (6);
-  once a table has a recorded change it always applies, whatever the levels.
+  at a unit start (no durable open unit), once every log reader records `EXCLUSION` (6).
+  Once any exclusion has activated on the source (`min_reader` 4), every list applies
+  whatever the levels, in every epoch.
 - **Each change** (configured, verified, or the strict check's widening to every non-key
   column, `unverified_schema_change`) is recorded in `exclusion_changes` at its unit start
   and the relation's next frame ordinal, in the append transaction that makes that frame
@@ -138,7 +139,10 @@ Column exclusion on a format-3 store (`exclusion.py`):
 - **The first non-empty exclusion** raises `protocol_v2.min_reader` to 4 in that same
   transaction, so an older build refuses the store (docs/upgrading.md).
 - **A failed check** holds the table through the catalog checks' path, with reason
-  `unverified_schema_change`.
+  `unverified_schema_change`, and sets `tables.exclusion_widened`: every later run starts
+  with every non-key column excluded and holds again, until the owner's "Change excluded
+  columns" action clears it. A later change at the same position as another (activation
+  and a failed check at a unit's first frame) replaces it.
 
 Every command that opens the change log reads both formats:
 - **Version checks** accept a store at format 2 or 3 with `min_reader` up to 3 (`format3.READABLE`,

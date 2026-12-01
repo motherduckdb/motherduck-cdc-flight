@@ -1725,8 +1725,8 @@ class IngestLog2(LogBase):
             self.execute(CHANGES_INSERT, change["row"])
             if change.get("registry"):
                 self.execute(
-                    "UPDATE {s}tables SET excluded_columns=?,exclusion_baseline=? "
-                    "WHERE relation_id=?",
+                    "UPDATE {s}tables SET excluded_columns=?,exclusion_baseline=?,"
+                    "exclusion_widened=? WHERE relation_id=?",
                     [*change["registry"], change["row"][0]],
                 )
         if any(c["row"][4] is not None for c in written):

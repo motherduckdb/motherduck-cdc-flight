@@ -162,3 +162,47 @@ def test_an_older_build_refuses_a_store_with_an_active_exclusion(stores, populat
     monkeypatch.setattr(runtime, "READER", 3)  # an older build (0.2.0's reader)
     with pytest.raises(SourceMismatch):
         runtime.open_log(log.con, log.config)
+
+
+@pytest.mark.postgres
+def test_an_active_exclusion_applies_in_a_new_epoch_with_the_gate_down(stores, populated2):  # noqa: F811
+    """Once any exclusion activated (min_reader 4), a list applies whatever the levels, also
+    where this epoch has no history (a recovered slot starts a new epoch): simulated by
+    clearing the history and dropping the levels below EXCLUSION."""
+    source, other, ingest, log, backfill, retention = populated2
+    big = f"{source.schema}.big"
+    stamp(log, ex.EXCLUSION)
+    source.execute("INSERT INTO big VALUES (900001, 'before', NULL)")
+    assert run_once(ingest, log).status == "drained"
+    configure(log, source, big, {"v"})
+    source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
+    assert run_once(ingest, log).status == "drained"
+    assert min_reader(log) == ex.EXCLUSION_READER
+    log.execute("DELETE FROM {s}exclusion_changes")  # no history in this epoch
+    stamp(log, FORMAT3)  # and the gate down (a rolled-back Flight)
+    source.execute("INSERT INTO big VALUES (900003, %s, 'n')", [SECRET + "-2"])
+    assert run_once(ingest, log).status == "drained"
+    assert stored_anywhere(log, SECRET) == 0
+
+
+@pytest.mark.postgres
+def test_an_unverified_widening_stays_and_holds_in_the_next_run(stores, populated2):  # noqa: F811
+    source, other, ingest, log, backfill, retention = populated2
+    big = f"{source.schema}.big"
+    stamp(log, ex.EXCLUSION)
+    source.execute("INSERT INTO big VALUES (900001, 'before', NULL)")
+    assert run_once(ingest, log).status == "drained"
+    oid = configure(log, source, big, {"v"})
+    source.execute("ALTER TABLE big RENAME COLUMN v TO v_old")
+    source.execute("INSERT INTO big VALUES (900002, %s, %s)", [SECRET, SECRET + "-n"])
+    assert run_once(ingest, log).status == "drained"
+    rows = len(changes(log, oid))
+    assert changes(log, oid)[-1][1] == ex.UNVERIFIED
+    # The next run: the same list in the registry, so it starts widened, records nothing
+    # new (no "configured" row narrowing it back) and holds again.
+    log.exclusion_holds = frozenset()
+    source.execute("INSERT INTO big VALUES (900003, %s, %s)", [SECRET + "-2", SECRET + "-3"])
+    assert run_once(ingest, log).status == "drained"
+    assert stored_anywhere(log, SECRET) == 0
+    assert len(changes(log, oid)) == rows
+    assert oid in log.exclusion_holds

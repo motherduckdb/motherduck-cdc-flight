@@ -107,7 +107,8 @@ REGISTRATION = (
     "'former_name':former_name,'capture_mode':capture_mode,"
     # Column exclusion's registry state, through to_json: NULL on a store without it.
     "'excluded_columns':to_json(t)->>'excluded_columns',"
-    "'exclusion_baseline':to_json(t)->>'exclusion_baseline'}) FROM {s}tables t)"
+    "'exclusion_baseline':to_json(t)->>'exclusion_baseline',"
+    "'exclusion_widened':(to_json(t)->>'exclusion_widened')::BOOLEAN}) FROM {s}tables t)"
 )
 
 
