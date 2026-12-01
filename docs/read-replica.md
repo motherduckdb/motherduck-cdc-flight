@@ -34,6 +34,9 @@ On the read replica (preflight checks each one, on the read replica only):
 - A free replication slot and WAL sender (`max_replication_slots`, `max_wal_senders`).
 - The read replica instance's **own endpoint**. Preflight refuses RDS/Aurora cluster, reader,
   custom-cluster and proxy endpoints: they may move to another instance.
+- Not an Aurora reader. Aurora readers don't support logical decoding, so preflight refuses
+  an Aurora reader's instance endpoint too. Capture from the cluster (writer) endpoint in
+  primary mode instead.
 
 The CDC role needs `REPLICATION` (on RDS: `GRANT rds_replication TO <role>;`) and `SELECT` on the
 captured tables and the heartbeat table. It needs no `INSERT` or `UPDATE` anywhere. Optionally,
