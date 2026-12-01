@@ -139,7 +139,7 @@ Formats: a table is `schema.table`. A state is `live`, `paused`, `needs_action` 
 ### `table-action`
 
 Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_EXPECTED_STATE`, `CDC_EXPECTED_BLOCKED_LSN`,
-`CDC_DROPPED_COLUMNS`, `CDC_RENAMES`, `CDC_DROPS`, `CDC_DROP_MODE`, `CDC_CONFIRM`, `CDC_DRY_RUN`,
+`CDC_DROPPED_COLUMNS`, `CDC_RENAMES`, `CDC_DROPS`, `CDC_DROP_MODE`, `CDC_TYPES`, `CDC_CONFIRM`, `CDC_DRY_RUN`,
 `CDC_PREVIEW_ID`, `CDC_REQUEST_ID`. No PostgreSQL connection.
 
 | Action | Inputs | Confirmation | Starts | Effect |
@@ -147,9 +147,9 @@ Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_EXPECTED_STATE`, `CDC_EXPECTED_BLOCKED_LSN
 | `pause` | `CDC_TABLE`, `CDC_EXPECTED_STATE` | – | – | `live` → `paused` |
 | `resume` | `CDC_TABLE`, `CDC_EXPECTED_STATE` | – | – | `paused` → `live` |
 | `retry` | `CDC_TABLE`, `CDC_EXPECTED_BLOCKED_LSN` (`X/Y`, or `none`) | – | – | `needs_action` → `live` after a repair; replays the whole blocked unit |
-| `resync` | `CDC_TABLE`, `CDC_EXPECTED_STATE` | – | backfill | a full reload of the table |
+| `resync` | `CDC_TABLE`, `CDC_EXPECTED_STATE`; `CDC_TYPES` (`native` or `text`; blank: native once every Flight supports it) | – | backfill | a full reload of the table; `text` builds its mirror with PostgreSQL's text form for uuid, interval and arrays (the way out for values native types can't hold) |
 | `start-from-log` | `CDC_TABLE` | – | – | an append table's first mirror generation, from the log |
-| `start-snapshot` | `CDC_TABLE` | – | backfill | a registered table's first snapshot |
+| `start-snapshot` | `CDC_TABLE`; `CDC_TYPES` as `resync` | – | backfill | a registered table's first snapshot |
 | `accept-types` | `CDC_TABLE`; `CDC_CONFIRM` on the real run | from the dry run | – | accepts a held source type change under the same mirror type; `retry` next |
 | `set-dropped-columns` | `CDC_TABLE`, `CDC_DROPPED_COLUMNS` (`retire`, `remove` or `default`); `CDC_CONFIRM` on the real run | from the dry run | – | what apply does from now on with the table's columns dropped at the source: keep them with their values frozen (`retire`), drop them from the mirror (`remove`), or the source's default; columns already retired stay; the table's state is unchanged |
 | `map-columns` | `CDC_TABLE`; `CDC_RENAMES` (`old:new[,old:new]`), `CDC_DROPS` (`name[:retire|remove][,...]`: each dropped column, optionally with its own mode), `CDC_DROP_MODE` (`retire` or `remove`: the mode of a drop that names none; blank: the table's setting); `CDC_CONFIRM` on the real run | from the dry run | – | answers a hold on a dropped or renamed column (`schema_changed`): every missing column is either renamed to a new one or dropped. The dry run checks the mapping against the blocked unit exactly as the next `retry` applies it, and shows the missing and added columns (and any retired column a rename replaces). The table stays `needs_action`; `retry` next. Choose rename only for a `RENAME COLUMN`: a drop followed by an add is a drop |

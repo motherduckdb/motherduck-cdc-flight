@@ -256,7 +256,9 @@ def test_an_append_generation_records_the_sources_mode(monkeypatch):
     backfill = bare(lease_seconds=900)
     backfill.config.heartbeat_writer = "external"
     backfill.start_position = lambda: (1, 10, "external")
-    backfill.catalog = lambda relation_id, table: ([], None)
+    backfill.catalog = lambda relation_id, table, types=1, keys=(): ([], None)
+    backfill.requested_types = None
+    backfill.execute = lambda sql, params=(): SimpleNamespace(fetchall=lambda: [])
     backfill.pin_generation = lambda *a: None
     backfill.mirror = "m"
     backfill.con = None
@@ -273,7 +275,8 @@ def test_an_append_generation_records_the_sources_mode(monkeypatch):
     backfill.generation = lambda generation_id: {"generation_id": generation_id}
     append_backfill.start(backfill, "public.events", 1, "r")
     (name, statement, args) = [x for x in inserted if x[0] == "generation_insert"][0]
-    assert "finality_mode) VALUES" in statement and args[-1] == "external"
+    assert "finality_mode,type_mapping) VALUES" in statement
+    assert args[-2:] == ["external", 1]  # no release levels recorded: text types
 
 
 def test_membership_names_the_primary_for_a_standby_sources_publication():

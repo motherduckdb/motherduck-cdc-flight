@@ -637,7 +637,9 @@ cases. Each re-trigger logs the new run's id and run number. The id joins to
 `query_history.user_agent` as `md-flights(<flight_id>,run_id=...)`.
 
 **Recovery.** Fix the cause, usually a stopped ingest. Then rerun the backfill
-Flight with `CDC_BACKFILL_TABLE=<table>` and `CDC_BACKFILL_START=0`. If the
+Flight with `CDC_BACKFILL_TABLE=<table>` and `CDC_BACKFILL_START=0`; it carries `CDC_BACKFILL_TYPES` (the
+"Resync" action's text-types request) like every other declared key, though a resume-only run never reads it. A
+first start that's refused fails the run, which doesn't re-trigger: repeat the action with `CDC_TYPES=text`. If the
 previous run was killed, the rerun reports `busy` until its lease expires.
 
 Backfill knobs: `CDC_BACKFILL_RETRIGGER` (`0` disables the chain),

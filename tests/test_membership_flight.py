@@ -342,7 +342,10 @@ def test_add_previews_then_registers_and_starts_its_backfill(stores, schema_sour
     )
     assert (done["status"], done["result"]) == ("done", "added"), done
     assert trigger.calls == [
-        (BACKFILL_FLIGHT, {"CDC_BACKFILL_TABLE": table, "CDC_BACKFILL_START": "1"})
+        (
+            BACKFILL_FLIGHT,
+            {"CDC_BACKFILL_TABLE": table, "CDC_BACKFILL_START": "1", "CDC_BACKFILL_TYPES": ""},
+        )
     ]
     assert done["triggered"]["flight"] == "backfill"
     assert not any(step.startswith("run backfill") for step in done["next_steps"])

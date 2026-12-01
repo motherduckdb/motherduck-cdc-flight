@@ -355,6 +355,11 @@ replaced table holds alone while the rest of the source runs. The mirror column 
 ### Type mapping
 
 Values stay PostgreSQL text in the log; apply casts them in the MERGE (`mirror.duck_type`, `mirror.cast_sql`).
+The mapping isn't part of the change-log format. Each generation records its revision: 1 (text) or 2 (native,
+once every stamped Flight runs `NATIVE_TYPES`); a mirror keeps its revision until a resync (dev-docs/apply.md).
+The strict parsers cost: on MotherDuck (v1.5.6), 100,000 rows of an interval, a 10-element `text[]`, a
+10-element `int8[]` and a uuid cast in 1.51 s, against 0.31 s as text (about 5x, about 12 µs a row for the four
+columns); only new generations of tables with such columns pay it.
 A value the mirror type can't hold fails the cast and holds the table; nothing is coerced.
 
 | Postgres | MotherDuck mirror | Note |
@@ -367,7 +372,9 @@ A value the mirror type can't hold fails the cast and holds the table; nothing i
 | date, time, timestamp, timestamptz | DATE, TIME, TIMESTAMP, TIMESTAMPTZ | Preflight requires DateStyle ISO |
 | json, jsonb | JSON |  |
 | bytea | BLOB | Preflight requires bytea_output = hex |
-| text, varchar(n), char(n), and every other type: arrays, uuid, interval, timetz, network types, enums, domains, ranges | VARCHAR (PostgreSQL's text form) | Length isn't kept, so later widening fits; arrays aren't converted to JSON |
+| uuid | UUID under native types (revision 2), else VARCHAR | A key too: one canonical text per value |
+| interval; one-dimensional arrays of integers, floats, boolean, text/varchar/char, uuid, date, timestamp(tz), numeric(p,s) | INTERVAL; a LIST of the element type, under native types and outside the key, else VARCHAR | Parsed strictly from PostgreSQL's text form (dev-docs/apply.md); a value that doesn't fit holds |
+| text, varchar(n), char(n), and every other type: other arrays, timetz, network types, enums, domains, ranges | VARCHAR (PostgreSQL's text form) | Length isn't kept, so later widening fits; arrays aren't converted to JSON |
 | generated columns | Never captured | Preflight rejects publication settings that would send them (docs/limits.md) |
 
 In the change log every column is tagged value, null, unchanged or absent, so a type change never breaks ingest; it only breaks apply, which is the recoverable place.

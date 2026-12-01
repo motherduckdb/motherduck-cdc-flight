@@ -29,7 +29,7 @@ import re
 from cdc_flight.action_types import ActionResult, Refused, lsn_or_none, parse_lsn  # noqa: F401
 from cdc_flight.apply import POISON, ApplyError, LeaseBusy
 from cdc_flight.config import lsn_text
-from cdc_flight.mirror import descriptor_columns
+from cdc_flight.mirror import TEXT_TYPES, descriptor_columns, kept_dtype
 
 GAP = "rows touched by commit {} in {} may diverge until a resync"
 POISON_DETAIL = re.compile("^" + POISON.format(r"\w+", r"(\d+)") + "$")
@@ -791,10 +791,13 @@ def type_change(apply, relation_id, observed):
     desc = reader.descriptors(page, high=end).get((relation_id, version, key_hash))
     if desc is None:
         return None, [], "the blocked commit's descriptor is not in the log; resync"
-    current = {c.name: c for c in descriptor_columns(desc.json)}
+    state = apply.state(relation_id)
+    current = {c.name: c for c in descriptor_columns(desc.json, state["types"], state["keys"])}
     changes = []
-    for column in apply.state(relation_id)["columns"] or ():
+    for column in state["columns"] or ():
         other = current.get(column.name)
+        if other is not None and state["types"] != TEXT_TYPES:
+            other = kept_dtype(column, other)  # as reconcile: a stored text type is kept
         if other is None or (other.type_oid, other.typmod) == (column.type_oid, column.typmod):
             continue
         if other.dtype != column.dtype:

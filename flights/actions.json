@@ -43,6 +43,7 @@
     "renames": {"description": "old:new[,old:new]: column names without comma, colon or edge spaces, each old once", "valid": ["price:list_price", "a:b,c:d"], "invalid": ["price", "a:b,a:c", "a: b"]},
     "drops": {"description": "name[:retire|remove][,...]: column names without comma, colon or edge spaces, each once, each with its own mode or none (then CDC_DROP_MODE, else the table's setting)", "valid": ["note", "a,b", "a:retire,b:remove", "a,b:remove"], "invalid": ["a,a", "a:b", " a", "a:keep", "a:retire,a:remove"]},
     "drop_mode": {"enum": ["retire", "remove"], "invalid": ["keep", "default"]},
+    "types": {"enum": ["native", "text"], "invalid": ["NATIVE", "default", "varchar"]},
     "text": {"description": "free text, compared exactly", "valid": ["anything"], "invalid": []},
     "text200": {"description": "free text up to 200 characters, compared exactly", "max_length": 200, "valid": ["anything"], "invalid": []}
   },
@@ -55,8 +56,8 @@
   "flights": {
     "table-action": {
       "default_name": "cdc-{source}-table-action",
-      "keys": ["CDC_ACTION", "CDC_TABLE", "CDC_EXPECTED_STATE", "CDC_EXPECTED_BLOCKED_LSN", "CDC_DROPPED_COLUMNS", "CDC_RENAMES", "CDC_DROPS", "CDC_DROP_MODE", "CDC_CONFIRM", "CDC_DRY_RUN", "CDC_PREVIEW_ID", "CDC_REQUEST_ID"],
-      "formats": {"CDC_TABLE": "table", "CDC_EXPECTED_STATE": "state", "CDC_EXPECTED_BLOCKED_LSN": "lsn_or_none", "CDC_DROPPED_COLUMNS": "dropped_columns", "CDC_RENAMES": "renames", "CDC_DROPS": "drops", "CDC_DROP_MODE": "drop_mode", "CDC_CONFIRM": "text"},
+      "keys": ["CDC_ACTION", "CDC_TABLE", "CDC_EXPECTED_STATE", "CDC_EXPECTED_BLOCKED_LSN", "CDC_DROPPED_COLUMNS", "CDC_RENAMES", "CDC_DROPS", "CDC_DROP_MODE", "CDC_TYPES", "CDC_CONFIRM", "CDC_DRY_RUN", "CDC_PREVIEW_ID", "CDC_REQUEST_ID"],
+      "formats": {"CDC_TABLE": "table", "CDC_EXPECTED_STATE": "state", "CDC_EXPECTED_BLOCKED_LSN": "lsn_or_none", "CDC_DROPPED_COLUMNS": "dropped_columns", "CDC_RENAMES": "renames", "CDC_DROPS": "drops", "CDC_DROP_MODE": "drop_mode", "CDC_TYPES": "types", "CDC_CONFIRM": "text"},
       "previews": "<mirror>._cdc.previews",
       "postgres": false,
       "statuses": ["would", "done", "already", "refused", "busy", "failed"],
@@ -69,11 +70,11 @@
           "decision_fields": ["state", "generation", "epoch", "format_version", "generation_id"]},
         "retry": {"required": ["CDC_TABLE", "CDC_EXPECTED_BLOCKED_LSN"], "optional": [], "confirm": "none", "triggers": null,
           "decision_fields": ["state", "generation", "epoch", "blocked", "format_version", "source_epoch", "generation_id", "unit_start_lsn", "unit_end_lsn", "unit_commit_count", "unit_digest", "config_revision"]},
-        "resync": {"required": ["CDC_TABLE", "CDC_EXPECTED_STATE"], "optional": [], "confirm": "none", "triggers": "backfill",
+        "resync": {"required": ["CDC_TABLE", "CDC_EXPECTED_STATE"], "optional": ["CDC_TYPES"], "confirm": "none", "triggers": "backfill",
           "decision_fields": ["state", "generation", "active_generation", "format_version", "generation_id", "capture_mode", "ignore_deletes"]},
         "start-from-log": {"required": ["CDC_TABLE"], "optional": [], "confirm": "none", "triggers": null,
           "decision_fields": ["capture_mode", "generation", "format_version"]},
-        "start-snapshot": {"required": ["CDC_TABLE"], "optional": [], "confirm": "none", "triggers": "backfill",
+        "start-snapshot": {"required": ["CDC_TABLE"], "optional": ["CDC_TYPES"], "confirm": "none", "triggers": "backfill",
           "decision_fields": ["generation", "active_generation", "capture_mode", "source_held"]},
         "accept-types": {"required": ["CDC_TABLE"], "optional": ["CDC_CONFIRM"], "confirm": "real_run_only",
           "literal": "ACCEPT TYPES {table} {digest}", "triggers": null,

@@ -62,8 +62,38 @@ def source_type_text(type_oid, typmod):
     return name
 
 
-def duck_type(type_oid, typmod):
-    """Map a pgoutput column to the mirror's DuckDB type (DESIGN type table)."""
+# The type mapping's revisions (dev-docs/design.md, type mapping). A mirror keeps the
+# revision its generation was built with (apply_state.type_mapping; NULL is 1), so a new
+# release never retypes an existing mirror: only a new generation (a new table, a resync,
+# start-from-log) takes revision 2, once every stamped Flight runs NATIVE_TYPES.
+TEXT_TYPES, NATIVE = 1, 2
+TYPE_MAPPINGS = (TEXT_TYPES, NATIVE)
+_UUID, _INTERVAL = 2950, 1186
+# Revision 2: one-dimensional arrays of these element types become LISTs. Others (enum,
+# domain, range, inet, json, interval, bytea, user types) keep their text form.
+_NATIVE_ARRAYS = {
+    1000: 16, 1005: 21, 1007: 23, 1016: 20, 1021: 700, 1022: 701, 1009: 25, 1014: 1042,
+    1015: 1043, 2951: 2950, 1182: 1082, 1115: 1114, 1185: 1184, 1231: 1700,
+}  # fmt: skip
+
+
+def duck_type(type_oid, typmod, types=TEXT_TYPES, key=False):
+    """Map a pgoutput column to the mirror's DuckDB type (DESIGN type table), under the
+    mirror's type mapping revision `types`. `key`: the column is in the replica identity;
+    under revision 2 only uuid goes native there (one text per value, as the folds'
+    text grouping needs); interval and arrays stay text."""
+    if types == NATIVE:
+        if type_oid == _UUID:
+            return "UUID"
+        if not key and type_oid == _INTERVAL:
+            return "INTERVAL"
+        if not key and type_oid in _NATIVE_ARRAYS:
+            element = duck_type(_NATIVE_ARRAYS[type_oid], typmod, NATIVE)
+            # An unconstrained numeric[] has no exact element type: the whole value stays text.
+            if element != "VARCHAR" or _NATIVE_ARRAYS[type_oid] in (25, 1042, 1043):
+                return element + "[]"
+    elif types != TEXT_TYPES:
+        raise ValueError(f"unknown type mapping revision {types!r}")
     if type_oid == 16:
         return "BOOLEAN"
     if type_oid in _INTEGER:
@@ -93,10 +123,66 @@ def duck_type(type_oid, typmod):
     return "VARCHAR"
 
 
+# PostgreSQL's interval output under IntervalStyle=postgres (pinned by the binding and
+# every connection's settings): [N year[s]] [N mon[s]] [N day[s]] [±H:MM:SS[.f]], each part
+# signed on its own. DuckDB's own cast refuses mixed signs and long hour counts, so revision
+# 2 parses it here, keeping months, days and microseconds apart as PostgreSQL stores them.
+_INTERVAL_RE = (
+    r"^(?:([+-]?\d+) years? ?)?(?:([+-]?\d+) mons? ?)?(?:([+-]?\d+) days? ?)?"
+    r"(?:([+-])?(\d+):(\d\d):(\d\d)(?:\.(\d{1,6}))?)?$"
+)
+_INTERVAL_PARTS = ("y", "mo", "d", "sg", "h", "mi", "se", "f")
+# One element of a PostgreSQL array's text form: a quoted element (\-escapes), or a bare
+# one, which PostgreSQL never prints with braces, commas, quotes, backslashes or spaces.
+_ELEMENT_RE = r'"(?:[^"\\]|\\.)*"|[^,{}"\\\s]+'
+_ARRAY_RE = rf"\{{(?:(?:{_ELEMENT_RE})(?:,(?:{_ELEMENT_RE}))*)?\}}"
+
+
+def _interval_sql(x):
+    parts = f"regexp_extract({x}, '{_INTERVAL_RE}', {list(_INTERVAL_PARTS)})"
+
+    def num(part):
+        return f"coalesce(nullif(p__iv.{part},'')::HUGEINT,0)"
+
+    micros = (
+        f"({num('h')}*3600000000+{num('mi')}*60000000+{num('se')}*1000000"
+        f"+coalesce(rpad(nullif(p__iv.f,''),6,'0')::HUGEINT,0))"
+    )
+    value = (
+        f"to_months(({num('y')}*12+{num('mo')})::INTEGER)+to_days({num('d')}::INTEGER)"
+        f"+to_microseconds((CASE WHEN p__iv.sg='-' THEN -1 ELSE 1 END*{micros})::BIGINT)"
+    )
+    return (
+        f"CASE WHEN {x} IS NULL THEN NULL "
+        f"WHEN {x}='' OR NOT regexp_full_match({x}, '{_INTERVAL_RE}') "
+        f"THEN error('not a PostgreSQL interval the mirror can hold: '||left({x},60)||"
+        f"'; use the \"Resync\" action with text types') "
+        f"ELSE (SELECT {value} FROM (SELECT {parts} AS p__iv)) END"
+    )
+
+
+def _array_sql(x, element):
+    each = (
+        "CASE WHEN t__a='NULL' THEN NULL WHEN left(t__a,1)='\"' "
+        "THEN regexp_replace(t__a[2:-2], '\\\\(.)', '\\1', 'g') ELSE t__a END"
+    )
+    return (
+        f"CASE WHEN {x} IS NULL THEN NULL WHEN NOT regexp_full_match({x}, '{_ARRAY_RE}') "
+        f"THEN error('not a one-dimensional array with default bounds: '||left({x},60)||"
+        f"'; use the \"Resync\" action with text types') "
+        f"ELSE list_transform(list_transform(regexp_extract_all({x}, '{_ELEMENT_RE}'), "
+        f"t__a -> {each}), e__a -> {cast_sql('e__a', element)}) END"
+    )
+
+
 def cast_sql(expression, dtype):
     """SQL converting a staged PostgreSQL text value to the mirror type; errors are loud."""
     if dtype == "VARCHAR":
         return expression
+    if dtype == "INTERVAL":
+        return _interval_sql(expression)
+    if dtype.endswith("[]"):
+        return _array_sql(expression, dtype[:-2])
     if dtype == "BLOB":
         # bytea_output=hex is checked by preflight; never guess the escape format.
         return (
@@ -115,19 +201,35 @@ class Column:
     typmod: int
 
 
-def descriptor_columns(descriptor):
-    """Columns of a stored Relation descriptor (Phase 1 schema_versions JSON)."""
+def descriptor_columns(descriptor, types=TEXT_TYPES, keys=()):
+    """Columns of a stored Relation descriptor (Phase 1 schema_versions JSON), under the
+    mirror's type mapping revision; `keys`: the registered key columns."""
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
     return [
-        Column(name, duck_type(type_oid, typmod), type_oid, typmod)
+        Column(name, duck_type(type_oid, typmod, types, name in keys), type_oid, typmod)
         for _flags, name, type_oid, typmod in value["columns"]
     ]
+
+
+def kept_dtype(stored, incoming):
+    """A mirror column keeps its stored mirror type when that is its source type's
+    revision-1 (text) type: a column added by an older build to a revision-2 mirror stays
+    VARCHAR, rather than holding as retyped at the next schema step (so does a source
+    retype to a natively mapped type, which goes through type_kept as in revision 1)."""
+    if stored.dtype != incoming.dtype and stored.dtype == duck_type(
+        incoming.type_oid, incoming.typmod
+    ):
+        return Column(incoming.name, stored.dtype, incoming.type_oid, incoming.typmod)
+    return incoming
 
 
 SCHEMA_CHANGED = "schema_changed"  # reconcile's holds that need an operator
 # The release level from which apply retires a dropped column (releases.py stamps it;
 # apply.retire_active reads it). Here, so apply needn't import releases.
 COLUMN_RETIRE = 3
+# The release level from which a new generation's mirror takes native types (type mapping
+# revision NATIVE; apply.types_for reads it).
+NATIVE_TYPES = 4
 
 
 class Blocked(Exception):
@@ -266,6 +368,7 @@ def reconcile(
     append=False,
     retire_ts=None,
     closed=False,
+    types=TEXT_TYPES,
 ):
     """Return the mirror columns after accepting descriptor, or raise Blocked.
 
@@ -287,10 +390,14 @@ def reconcile(
     table's); new names that aren't rename targets are additions. `append`: an insert-only
     table (the type hold's text names its other way out). `closed`: dropped-column
     handling exists but isn't active yet (the release level), so a lost column's hold
-    says how to get it handled.
+    says how to get it handled. `types`: the mirror's type mapping revision
+    (apply_state.type_mapping); a column keeps a stored revision-1 type (kept_dtype).
     """
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
-    incoming = descriptor_columns(value)
+    incoming = descriptor_columns(value, types, keys)
+    if columns is not None and types != TEXT_TYPES:
+        stored = {c.name: c for c in columns}
+        incoming = [kept_dtype(stored[c.name], c) if c.name in stored else c for c in incoming]
     names = [column.name for column in incoming]
     if len(set(names)) != len(names):
         raise Blocked(
