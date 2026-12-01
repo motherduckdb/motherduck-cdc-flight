@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LOG_AREAS, LOG_CSS, LOG_WIDE_MIN, NARROW_CSS, PAGE_NARROW_MAX, TABLE_COLUMNS, TABLE_CSS, TABLE_PADDING, TABLE_PHONE_MAX, TABLE_WIDE_MIN } from './theme.ts';
+import { CSS, LOG_AREAS, LOG_CSS, LOG_WIDE_MIN, NARROW_CSS, PAGE_NARROW_MAX, TABLE_COLUMNS, TABLE_CSS, TABLE_PADDING, TABLE_PHONE_MAX, TABLE_WIDE_MIN } from './theme.ts';
 
 const GAP = 16;
 /** A grid template's minimum width: each track's px, or a minmax()'s minimum. */
@@ -59,4 +59,8 @@ test('a narrow page: 16px gutters, fixed-column rows stack, facts go two-up', ()
   assert.match(NARROW_CSS, /\.ops \.facts \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) !important; \}/);
   // the Logs narrow grid keeps Step at least 40px, so its head never overlaps Status
   assert.match(LOG_CSS, /grid-template-columns: 60px 52px minmax\(40px, 1fr\) 58px;/);
+});
+
+test('the Dive’s stylesheet includes the list, Logs and narrow-page rules', () => {
+  for (const [name, part] of [['TABLE_CSS', TABLE_CSS], ['LOG_CSS', LOG_CSS], ['NARROW_CSS', NARROW_CSS]] as const) assert.ok(CSS.includes(part), name);
 });

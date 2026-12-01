@@ -135,7 +135,8 @@ function SourceCard({ s, tables, head, marks, only, readOnly, collapsedOnly = fa
     <section aria-label={`Source ${name}`} style={{ ...card, overflow: 'hidden' }}>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '14px 24px', alignItems: 'center', justifyContent: 'space-between', padding: '16px 20px', background: CARD }}>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 16px', alignItems: 'center', minWidth: 0, flex: '1 1 520px' }}>
-          <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+          {/* wraps on a phone: the Read replica tag drops under the name, never clipped by the card */}
+          <span style={{ display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: 6, minWidth: 0 }}>
             {collapsedOnly ? null : (
               <button type="button" aria-expanded={open} aria-label={`Show or hide tables for ${name}`} onClick={() => setOpen(!open)} style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 32, background: 'transparent', border: 'none', padding: 0 }}>
                 <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ transition: 'transform 120ms', transform: `rotate(${open ? 0 : -90}deg)` }}>

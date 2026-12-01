@@ -322,6 +322,11 @@ test('a phone: the rows of fixed columns and the fact lists carry the classes th
   assert.match(readFileSync(new URL('./index.tsx', import.meta.url), 'utf8'), /<div className="page" style=\{\{ maxWidth: 1360/);
 });
 
+test('a phone: a source card’s name line wraps, so the Read replica tag is never clipped', () => {
+  const html = renderHtml('overview', { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] } });
+  assert.match(html, /<span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0"><button[^>]*aria-label="Show or hide tables for shop"/);
+});
+
 test('the links into Logs: the Source page and its Pipeline runs, and the drawer', () => {
   const source = render('source', {
     sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] },
