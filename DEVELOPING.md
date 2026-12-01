@@ -50,14 +50,14 @@ both folds, and the differential tests hold the two folds equal; the format-2 go
 
 ```sh
 uv sync --dev
-uv run pytest -q                       # local checks; the 30 remote cases skip
+uv run pytest -q                       # local checks; the 31 remote cases skip
 
 docker compose up -d --wait           # isolated Postgres 16, localhost:55432
 export CDC_TEST_PG_DSN='host=127.0.0.1 port=55432 dbname=cdc_phase0 user=postgres password=phase0-local-only'
 python3 scripts/md_suite.py artifacts/md-suite.log
 ```
 
-The full routine suite runs every local/PostgreSQL test and exactly 30 MotherDuck
+The full routine suite runs every local/PostgreSQL test and exactly 31 MotherDuck
 cases on four workers. It has a hard ten-minute run budget: soft stop at nine
 minutes, forced stop at 9m50s, failure by ten minutes. Setup and teardown count;
 any external admission queue is outside the run. Preinstall dependencies with

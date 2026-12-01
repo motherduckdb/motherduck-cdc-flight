@@ -1,6 +1,6 @@
 # Testing policy and ten-minute budget
 
-The full routine suite is all local/unit/PostgreSQL tests plus exactly **30 mandatory
+The full routine suite is all local/unit/PostgreSQL tests plus exactly **31 mandatory
 MotherDuck nodes**, tracked with one-line reasons in
 [`tests/md_allowlist.json`](../tests/md_allowlist.json). New `stores` tests default
 to local only. Adding a remote case requires replacing an entry in that fixed budget.
@@ -16,7 +16,7 @@ python3 scripts/md_suite.py artifacts/md-suite.log
 
 The tracked runner uses `.venv/bin/python`, four xdist workers, one-case scheduler
 chunks and `--md-suite` to
-require that all 30 remote cases are collected and pass. It enables MotherDuck,
+require that all 31 remote cases are collected and pass. It enables MotherDuck,
 excludes opt-in benchmarks, loads token authentication from environment/ignored
 `.env`, and refuses browser authentication. A missing token or PG DSN fails before
 tests run. A missing/renamed allowlisted node or skipped mandatory case cannot be green.
@@ -56,7 +56,7 @@ unsigned LSNs, atomic MERGE and publication, index/view catalog behavior, durabl
 capture and feedback, replay, native type fidelity, backfill/source equality,
 resync/publication faults, stale-catalog publish refusal, pins/drop rollback,
 retention serialization, slot recovery, one held-table recovery, compaction and
-fresh-vs-cloned fixture equivalence.
+fresh-vs-cloned fixture equivalence, and column exclusion end to end (the action, redaction, the dropped mirror column, the one-way door, the unverified hold and the resync).
 
 The broad seeded live/backfill/slot-loss gates and full DDL matrix now run locally
 with PG. Most remote key-version, membership, batching, retention and compaction
