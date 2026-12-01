@@ -117,12 +117,13 @@ for step 4's links.
    `wal_level = logical`. Elsewhere, set `wal_level = logical` and restart.
    **On Aurora,** set it in a custom **cluster** parameter group (not an instance
    group), associate the group with the cluster, and reboot the **writer**. Associating it
-   leaves every instance `pending-reboot`; each reader picks the group up at its own reboot
-   or at a failover, so reboot the readers too to leave them `in-sync`. Aurora keeps logical
-   replication off on readers (they report `wal_level = replica`): expected, since capture
-   uses the writer. Leave Aurora's logical WAL cache (`rds.logical_wal_cache`) at its
-   default; if ingest reports walsender or decoding errors, setting it to `0` (static: a
-   writer reboot) is the usual workaround, and capture works with it off too.
+   leaves every instance `pending-reboot`; each reader picks the group up only at its own
+   reboot, so reboot the readers too, so that every failover target is `in-sync` (a failover
+   to a reader still `pending-reboot` hasn't been tested). Aurora keeps logical replication
+   off on readers (they report `wal_level = replica`): expected, since capture uses the
+   writer. Leave Aurora's logical WAL cache (`rds.logical_wal_cache`) at its default; if
+   ingest reports walsender or decoding errors, setting it to `0` (static: a writer reboot)
+   is the workaround other CDC tools use, and capture works with it off too.
 2. **WAL retention cap.** Set `max_slot_wal_keep_size` to a size comfortably below the
    instance's allocated storage, so that a stalled slot hits this cap before it fills the
    disk. (Unlimited is the default; preflight warns about it.) Also check that
