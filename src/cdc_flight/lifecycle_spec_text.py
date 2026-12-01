@@ -185,6 +185,8 @@ TABLES: Mapping[str, tuple[str, int]] = {
     "ingest_log2:IngestLog2._activate_append": ("out_of_scope", 1),
     "ingest_log2:IngestLog2._activate_keys": ("out_of_scope", 2),
     "ingest_log2:IngestLog2._record_keys": ("out_of_scope", 4),
+    # Column exclusion's registry state, with its recorded change (exclusion.py).
+    "ingest_log2:IngestLog2._write_exclusion_changes": ("out_of_scope", 1),
     "ingest_log2:IngestLog2.activate_member": ("out_of_scope", 2),
     "ingest_log2:IngestLog2.append": ("out_of_scope", 1),
     "membership:_add": ("out_of_scope", 1),

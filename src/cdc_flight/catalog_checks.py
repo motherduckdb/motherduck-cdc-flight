@@ -19,6 +19,13 @@ REASONS = {
     "column_rewrite": (
         'a column was added while the source table was rewritten; use the "Resync" action'
     ),
+    # Column exclusion's strict check failed (exclusion.verify): every non-key column is
+    # hidden from that Relation message on (exclusion.UNVERIFIED_DETAIL, the same text).
+    "unverified_schema_change": (
+        "the table's columns changed in a way that can't be matched to its excluded columns, "
+        'so every column except the key is hidden from then on; use the "Change excluded '
+        'columns" action to confirm which columns to exclude, which resyncs the table'
+    ),
 }
 
 APPEND_REASONS = {

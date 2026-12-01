@@ -157,8 +157,14 @@ def _chunk_row(chunk, day):
         partition_day=day,
         config_revision=chunk.config_revision,
         mapping_revision=chunk.mapping_revision,
+        # A format-3 descriptor with an exclusion set keys it by its hash too (its set is
+        # recorded in descriptor_exclusions_v3 with the descriptor).
         descriptor_keys=encoded(
-            [[str(d.oid), d.version, d.key_hash.hex()] for d in chunk.descriptors]
+            [
+                [str(d.oid), d.version, d.key_hash.hex()]
+                + ([d.exclusion_hash.hex()] if getattr(d, "exclusion_hash", None) else [])
+                for d in chunk.descriptors
+            ]
         ),
     )
 
@@ -211,9 +217,9 @@ def _validate_chunk_rows(chunk):
             if not isinstance(desc, f3.Descriptor):
                 raise ValueError("a format-3 chunk needs format-3 descriptors")
             identity += (desc.exclusion_hash.hex() if desc.exclusion_hash else None,)
-            if desc.exclusion_hash is not None:
-                # Exclusion sets are stored with column exclusion itself (a later release).
-                raise ValueError("this store doesn't record exclusion sets yet")
+            gone = tuple(desc.names[i] for i in desc.excluded)
+            if f3.exclusion_hash(gone) != desc.exclusion_hash:
+                raise ValueError("a descriptor's exclusion hash doesn't match its set")
         if identity in descriptors:
             raise ValueError("duplicate chunk descriptor")
         descriptors[identity] = desc
@@ -714,7 +720,8 @@ class IngestLog2(LogBase):
                 "VALUES (1,?,?,?,?,?,?,?)",
                 [
                     self.config.format_version,
-                    READER if self.config.format_version == 3 else 2,
+                    # A new format-3 store reads at 3; an active exclusion raises it to 4.
+                    3 if self.config.format_version == 3 else 2,
                     self.config.text_binding.digest.hex(),
                     self.config.unit_config.revision,
                     self.config.server_major,
@@ -1233,6 +1240,16 @@ class IngestLog2(LogBase):
                     if state is not None:
                         states.append((oid, state))
                     self.catalog_warnings += warning
+                if reason is None and oid in self.exclusion_holds:
+                    # Column exclusion's catalog check failed during this run: held like a
+                    # catalog signal (catalog_checks.REASONS), at the last verified cut. The
+                    # reason joins this read's own state (one write per table).
+                    reason = "unverified_schema_change"
+                    mine = [v for o, v in states if o == oid]
+                    held_state = json.loads(mine[-1] if mine else stored or "{}")
+                    held_state["reason"] = reason
+                    states = [(o, v) for o, v in states if o != oid]
+                    states.append((oid, catalog_checks.encode(held_state)))
                 if reason is None:
                     confirmations.append((oid, max(cut, boundary)))
                 else:
@@ -1541,7 +1558,7 @@ class IngestLog2(LogBase):
             "(SELECT list({'day':partition_day,'epoch':epoch,'min':min_unit,'max':max_unit,'n':n,'status':status}) FROM {s}frame_partitions_v2),"
             "(SELECT list(d) FROM {s}descriptors_v2 d WHERE epoch=? AND EXISTS "
             "(SELECT 1 FROM candidates c,unnest(from_json_strict(c.descriptor_keys,'[[\"VARCHAR\"]]')) refs(k) "
-            "WHERE c.epoch=d.epoch AND refs.k=[d.relation_id::VARCHAR,d.version,d.key_hash])) "
+            "WHERE c.epoch=d.epoch AND refs.k[1:3]=[d.relation_id::VARCHAR,d.version,d.key_hash])) "
             "FROM {s}source s,{s}protocol_v2 p WHERE s.id=1 AND p.id=1",
             [param, self.epoch, encoded(anchors), self.epoch, encoded(anchors), self.epoch],
         ).fetchone()
@@ -1613,7 +1630,7 @@ class IngestLog2(LogBase):
                 for r in self.execute(
                     "SELECT list(d) FROM {s}descriptors_v2 d WHERE epoch=? AND EXISTS "
                     "(SELECT 1 FROM {s}chunks_v2 c,unnest(from_json_strict(c.descriptor_keys,'[[\"VARCHAR\"]]')) refs(k) "
-                    "WHERE c.epoch=d.epoch AND c.unit_start_lsn=? AND refs.k=[d.relation_id::VARCHAR,d.version,d.key_hash])",
+                    "WHERE c.epoch=d.epoch AND c.unit_start_lsn=? AND refs.k[1:3]=[d.relation_id::VARCHAR,d.version,d.key_hash])",
                     [epoch, anchor],
                 ).fetchone()[0]
                 or ()
@@ -1621,7 +1638,7 @@ class IngestLog2(LogBase):
             first = 0
             for values in ledger:
                 row = dict(zip(CHUNK_TYPES, values, strict=True))
-                refs = [(int(k[0]), k[1], k[2]) for k in json.loads(row["descriptor_keys"])]
+                refs = [tuple([int(k[0]), *k[1:]]) for k in json.loads(row["descriptor_keys"])]
                 if row["first_frame"] != first or not row["n"]:
                     raise ValueError("durable prefix contains a gap or overlap")
                 prefix.append(
@@ -1635,7 +1652,7 @@ class IngestLog2(LogBase):
                         row["digest"],
                         row["chain_digest"],
                         row["bytes"],
-                        tuple(descriptors[k] for k in refs),
+                        tuple(self._with_exclusions(descriptors, k, epoch) for k in refs),
                         row["config_revision"],
                         row["mapping_revision"],
                         FRAME_SCHEMA.empty_table(),
@@ -1652,6 +1669,71 @@ class IngestLog2(LogBase):
         return Recovery(
             epoch, confirmed, self.config.text_binding, unit_config, anchor, tuple(prefix)
         )
+
+    def _with_exclusions(self, descriptors, ref, epoch):
+        """A chunk's descriptor from its ledger key: a 4th element is a format-3 exclusion
+        set, whose recorded row must exist (a missing one is corruption, never "no
+        exclusions")."""
+        base = descriptors[ref[:3]]
+        if len(ref) == 3:
+            return base
+        row = self.execute(
+            "SELECT excluded FROM {s}descriptor_exclusions_v3 WHERE epoch=? AND relation_id=? "
+            "AND version=? AND key_hash=? AND exclusion_hash=?",
+            [epoch, *ref],
+        ).fetchone()
+        if row is None:
+            raise ValueError("a descriptor's recorded exclusion set is missing")
+        names = set(json.loads(row[0]))
+        excluded = tuple(i for i, n in enumerate(base.names) if n in names)
+        fields = [getattr(base, f) for f in f3.f2.Descriptor.__dataclass_fields__]
+        desc = f3.Descriptor(*fields, excluded, bytes.fromhex(ref[3]))
+        if f3.exclusion_hash(names) != desc.exclusion_hash:
+            raise ValueError("a descriptor's recorded exclusion set doesn't match its hash")
+        return desc
+
+    # Exclusion changes the run made (spool events, with the registry state to record), each
+    # written in the append transaction whose frames reach its position (exclusion.py).
+    exclusion_pending = ()
+    # Relations whose exclusion check failed in this run: the end read holds them.
+    exclusion_holds = frozenset()
+
+    def _write_exclusion_changes(self, fresh):
+        """Record each pending exclusion change whose position these fresh chunks reach,
+        with its registry state, in this append's transaction; the first non-empty
+        exclusion also raises min_reader to EXCLUSION_READER (an older build, which would
+        capture the column in clear, then refuses the store)."""
+        from cdc_flight.exclusion import CHANGES_INSERT, EXCLUSION_READER, changes_row
+
+        if self._spool is not None:
+            for oid, unit, ordinal, names, reason, registry in self._spool.drain_exclusion_events():
+                row = changes_row(oid, self.epoch, unit, ordinal, names, reason)
+                self.exclusion_pending += (dict(row=row, registry=registry),)
+        reach = {}
+        for chunk in fresh:
+            end = chunk.first_frame + chunk.count
+            reach[chunk.unit_start_lsn] = max(reach.get(chunk.unit_start_lsn, 0), end)
+        written, kept = [], []
+        for change in self.exclusion_pending:
+            row = change["row"]  # relation, epoch, unit start, ordinal, hash, names, reason
+            if row[2] in reach and row[3] < reach[row[2]]:
+                written.append(change)
+            else:
+                kept.append(change)
+        self.exclusion_pending = tuple(kept)
+        for change in written:
+            self.execute(CHANGES_INSERT, change["row"])
+            if change.get("registry"):
+                self.execute(
+                    "UPDATE {s}tables SET excluded_columns=?,exclusion_baseline=?,"
+                    "exclusion_widened=? WHERE relation_id=?",
+                    [*change["registry"], change["row"][0]],
+                )
+        if any(c["row"][4] is not None for c in written):
+            self.execute(
+                "UPDATE {s}protocol_v2 SET min_reader=greatest(min_reader,?) WHERE id=1",
+                [EXCLUSION_READER],
+            )
 
     def _domain(self, name):
         """The digest domain of this configuration's format (2 or 3)."""
@@ -1884,6 +1966,7 @@ class IngestLog2(LogBase):
                     (r["relation_id"], r["version"], r["key_hash"]): r for r in old_desc or ()
                 }
                 fresh, changed, fresh_desc, truncates = [], set(), {}, set()
+                fresh_exclusions = {}
                 for item in items:
                     anchor = item.unit_start_lsn
                     state = states.setdefault(anchor, self._new_unit(anchor))
@@ -1907,6 +1990,10 @@ class IngestLog2(LogBase):
                         changed.add(anchor)
                         for desc in item.descriptors:
                             key = (desc.oid, desc.version, desc.key_hash.hex())
+                            if getattr(desc, "exclusion_hash", None):
+                                fresh_exclusions[key + (desc.exclusion_hash.hex(),)] = sorted(
+                                    desc.names[i] for i in desc.excluded
+                                )
                             data = descriptor_row(self.epoch, desc)
                             if key in descriptors and descriptors[key] != data:
                                 raise ValueError("immutable descriptor changed")
@@ -1961,6 +2048,16 @@ class IngestLog2(LogBase):
                         self.con.unregister(name)
                     self._insert("chunks_v2", CHUNK_TYPES, [_chunk_row(c, day) for c in fresh])
                     self._insert("descriptors_v2", DESCRIPTOR_TYPES, list(fresh_desc.values()))
+                    for (oid, version, key_hash, digest), names in fresh_exclusions.items():
+                        # With its descriptor (the table exists: ingest made it before any
+                        # exclusion activated, exclusion.ensure_objects).
+                        self.execute(
+                            "INSERT INTO {s}descriptor_exclusions_v3 (epoch,relation_id,version,"
+                            "key_hash,exclusion_hash,excluded) VALUES (?,?,?,?,?,?) "
+                            "ON CONFLICT DO NOTHING",
+                            [self.epoch, oid, version, key_hash, digest, json.dumps(names)],
+                        )
+                    self._write_exclusion_changes(fresh)
                 if fault:
                     fault("after_payload")
                 self._insert(

@@ -76,8 +76,8 @@ removed with the "Remove" action, without force.
     `partitions_changed`.
 - **Needs resync:**
   - `key_changed`, `epoch_changed`, `history_lost`, `truncate` and `retention_expired`;
-  - from the catalog check, `pk_replaced`, `partitions_changed`, `column_default_fill` and
-    `column_rewrite`.
+  - from the catalog check, `pk_replaced`, `partitions_changed`, `column_default_fill`,
+    `column_rewrite` and `unverified_schema_change` (column exclusion's check).
 - **Paused:** `paused`.
 - **Not started:** `not_started`.
 - **Not enabled:** `unmanaged`.

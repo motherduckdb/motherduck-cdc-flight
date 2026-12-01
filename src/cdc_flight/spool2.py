@@ -7,6 +7,7 @@ re-sent anywhere without changing charged bytes or retry identities.
 import hashlib
 import json
 import struct
+import threading
 import time
 from dataclasses import asdict
 
@@ -95,6 +96,8 @@ class Spool:
         max_descriptor_bytes=64 * 1024 * 1024,
         protocol=2,
         exclusions=None,
+        verify=None,
+        recorded=None,
     ):
         # `protocol`: the format written (PROTOCOLS). `exclusions` (format 3 only): {relation
         # OID: column names} whose cells are EXCLUDED and redacted before any hash.
@@ -104,6 +107,21 @@ class Spool:
         if exclusions and protocol < 3:
             raise ValueError("column exclusion needs format 3")
         self.exclusions = {oid: frozenset(names) for oid, names in (exclusions or {}).items()}
+        # The catalog check at each Relation message of a table with exclusions (format 3;
+        # exclusion.verify): verify(oid, relation) -> (excluded names, reason or None).
+        self.verify = verify
+        # A durable open unit's recorded changes {oid: [(frame_ordinal, names)]}: a replay
+        # applies them by position and never re-reads the catalog.
+        self.recorded = {
+            oid: sorted((int(o), frozenset(n)) for o, n in changes)
+            for oid, changes in (recorded or {}).items()
+        }
+        # Changes made in this run, for ingest to record durably (exclusion_changes): (oid,
+        # unit start, frame ordinal of the relation's next frame, names, reason).
+        self.exclusion_events = []
+        self._events_lock = threading.Lock()  # the append worker drains them
+        if (verify or recorded) and protocol < 3:
+            raise ValueError("column exclusion needs format 3")
         if type(binding) is not (_f3.Binding if protocol == 3 else _f2.Binding):
             raise ValueError("the binding belongs to another change-log format")
         self.config = config
@@ -184,6 +202,7 @@ class Spool:
             indices,
         )
         if self.f is _f3:
+            self._exclusion_step(oid, relation)
             excluded = _f3.excluded_indices(names, self.exclusions.get(oid, ()), indices)
             gone = tuple(names[i] for i in excluded)
             desc = _f3.Descriptor(*fields, excluded, _f3.exclusion_hash(gone))
@@ -196,6 +215,39 @@ class Spool:
             raise ValueError("Relation cache exceeds descriptor memory budget")
         self.relations[oid] = (desc, indices, size)
         self.cache_bytes = total
+
+    def _exclusion_step(self, oid, relation):
+        """The relation's excluded names from this Relation message on: in a durable
+        prefix, the recorded set at this position; past it, the catalog check's, and
+        within a unit a set only widens (dev-docs/log-format.md, format 3)."""
+        current = self.exclusions.get(oid)
+        if self.frame_count < self.replay_end:
+            changes = [n for o, n in self.recorded.get(oid, ()) if o <= self.frame_count]
+            if changes:
+                self.exclusions[oid] = changes[-1]
+            return
+        if current is None or self.verify is None:
+            return
+        names, reason, registry = self.verify(oid, relation)
+        widened = frozenset(current) | frozenset(names)
+        if widened != current or reason is not None:
+            self.exclusions[oid] = widened
+            self.add_exclusion_event(
+                (oid, self.anchor, self.frame_count, widened, reason or "verified", registry)
+            )
+
+    def add_exclusion_event(self, event):
+        """(oid, unit start, frame ordinal, names, reason, registry state or None). A later
+        change at the same position replaces an earlier one (the set in force there)."""
+        with self._events_lock:
+            self.exclusion_events = [e for e in self.exclusion_events if e[:3] != event[:3]] + [
+                event
+            ]
+
+    def drain_exclusion_events(self):
+        with self._events_lock:
+            out, self.exclusion_events = self.exclusion_events, []
+        return out
 
     def _key(self, desc):
         key = (desc.oid, desc.version, desc.key_hash)

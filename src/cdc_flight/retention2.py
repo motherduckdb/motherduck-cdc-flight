@@ -11,6 +11,7 @@ import re
 from cdc_flight import lifecycle_commands as lc
 from cdc_flight.config import quoted
 from cdc_flight.format2 import uint
+from cdc_flight.format3 import READABLE, READER
 from cdc_flight.ingest_common import SourceMismatch, store_mismatch
 from cdc_flight.retention_common import (
     CompactionBusy,
@@ -48,7 +49,7 @@ class Retention2(RetentionBase):
         row = self.execute(
             "SELECT format_version,min_reader FROM {s}protocol_v2 WHERE id=1"
         ).fetchone()
-        if row is None or row[0] not in (2, 3) or row[1] > 3:
+        if row is None or row[0] not in READABLE or row[1] > READER:
             raise SourceMismatch("unsupported unit retention format")
         super().initialize()
 

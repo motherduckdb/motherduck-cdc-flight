@@ -452,6 +452,9 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         log.record_tables(info.held, info.present, info.unmanaged, info.held_names)
         reported = membership(log, info)  # from the cached registry, before finish clears it
         regular = connect(config)
+        # Column exclusion's starting sets and live catalog check (format 3), under the lease.
+        if hasattr(backend, "setup_exclusions"):
+            backend.setup_exclusions(recovery, regular)
         # The source label's withhold check (ops only): this connection's effective
         # values, kept in memory; never raises, fails closed.
         observe["label_guard"] = Guard.from_connection(regular)

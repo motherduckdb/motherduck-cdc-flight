@@ -286,10 +286,14 @@ def side_config():
     return config()
 
 
-def test_the_store_refuses_exclusion_sets_for_now():
-    _validate_chunk_rows(_chunk())  # no exclusions: accepted
-    with pytest.raises(ValueError, match="exclusion sets"):
-        _validate_chunk_rows(_chunk({101: ("v",)}))
+def test_the_store_checks_an_exclusion_set_against_its_hash():
+    _validate_chunk_rows(_chunk())  # no exclusions
+    chunk = _chunk({101: ("v",)})
+    _validate_chunk_rows(chunk)  # a consistent exclusion set
+    (desc,) = chunk.descriptors
+    wrong = replace(desc, exclusion_hash=f3.exclusion_hash(("other",)))
+    with pytest.raises(ValueError, match="exclusion hash"):
+        _validate_chunk_rows(replace(chunk, descriptors=(wrong,)))
 
 
 def test_a_format3_chunk_needs_format3_descriptors():
