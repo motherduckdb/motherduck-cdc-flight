@@ -439,9 +439,14 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         recovery = backend.recover()
         # The format-3 cutover, once every log reader runs it (a no-op after it).
         if hasattr(backend, "cut_format3"):
+            before = recovery
             recovery = backend.cut_format3(recovery, fault)
-            if getattr(log.config, "format_version", 2) == 3 and hasattr(config, "text_binding"):
-                config = log.config  # the run's own copy follows the cut (same settings)
+            if recovery is not before and hasattr(config, "text_binding"):
+                # This run's own copy follows a cut it made: only the binding and the unit
+                # configuration change (the connection settings are the same).
+                config = replace(
+                    config, text_binding=recovery.binding, unit_config=recovery.unit_config
+                )
         # Holds, cleared holds and unmanaged members, under the lease (nothing in
         # steady state); unmanaged rows join key_columns before the spool needs them.
         log.record_tables(info.held, info.present, info.unmanaged, info.held_names)
