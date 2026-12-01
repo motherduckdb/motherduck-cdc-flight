@@ -58,6 +58,18 @@ on: ingest stops and the slot keeps WAL until a current release is deployed agai
 exclusion that has taken effect keeps applying even if a Flight later runs an earlier
 release.
 
+### Upgrading to the alerting version (0.2.0)
+
+- **Deploy the notifier first, then redeploy each source**
+  ([alerting.md](alerting.md#deploy-the-notifier)), so ingest, apply, backfill and the epoch
+  Flight learn the notifier's id. Until then, alerts arrive on the notifier's own schedule.
+- **The schedule's start is recorded at the first deploy.** A source's `flights` rows from an
+  earlier release have no recorded schedule, so `schedule_since` is set at that deploy. An
+  "absent ingest" alert already firing for that source restarts its clock then.
+- **The notifier installs a pinned `duckdb` from PyPI.** A PyPI or Flight scheduler outage
+  stops it along with the other Flights, and nothing inside MotherDuck can report that: set
+  an external check ([alerting.md](alerting.md#when-the-notifier-itself-stops)).
+
 ### Upgrading to the delete-source cleanup version
 
 `deploy_flights.py` now refuses `[flights.delete-source] max_runtime_sec` below 300, the room

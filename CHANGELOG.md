@@ -3,6 +3,103 @@
 Each release of `motherduck-pg-cdc-flight` on PyPI, newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## 0.2.0
+
+Read [docs/upgrading.md](docs/upgrading.md) before upgrading: the format-3 change log and column
+exclusion are one-way for a source.
+
+- **Format 3 change log**: a source's change log moves to format 3 on its own, in place at a unit end, once
+  every Flight of the source runs this release. No table is resynced, and a new source starts in format 3. It's
+  one-way: after the switch, an earlier release refuses the source ([docs/upgrading.md](docs/upgrading.md)).
+- **Column exclusion**: a table can exclude columns so their values never reach MotherDuck. Ingest stores an
+  excluded column's cells with no value, and the mirror has no such column ([docs/tables.md](docs/tables.md#excluded-columns)).
+  - Set the list with the "Change excluded columns" action (a dry-run preview, then a confirmed run), or when
+    enabling a table (the "Enable" action's `CDC_EXCLUDE`). `apply_status.excluded_columns` lists a table's.
+  - Adding an exclusion takes effect from the next ingest run; the mirror drops the column then. Values
+    captured earlier stay in the change log until compaction drops those days. Removing an exclusion starts a
+    resync.
+  - Ingest checks the source catalog at every schema change of such a table. A change it can't match to the
+    excluded columns (a rename of one of them) hides every column except the key and holds the table.
+  - One-way: once an exclusion takes effect on a source, an earlier release refuses the source.
+- **Native mirror types**: a table's mirror built after every Flight runs this release (a new table, or a
+  resync) maps uuid to UUID, interval to INTERVAL, and one-dimensional arrays of common types to LISTs, instead
+  of VARCHAR. Existing mirrors keep their types until resynced. The "Resync" action's `CDC_TYPES=text` keeps
+  PostgreSQL's text form for a table whose values native types can't hold
+  ([docs/how-it-works.md](docs/how-it-works.md)).
+- **A resync that ingest hasn't caught up with waits** (`waiting_for_ingest`) and starts after the next
+  ingest run, instead of failing the backfill run.
+- **Aurora PostgreSQL qualified** on 17.11, capturing from the writer (cluster endpoint), including failover,
+  fail-back and writer reboots ([docs/limits.md](docs/limits.md#tested-setups)). Aurora readers can't be a
+  source; preflight refuses their endpoints ([docs/read-replica.md](docs/read-replica.md)).
+- **Every Flight that reads the change log records its release level** (ingest, compact, epoch and
+  delete-source too), so the format-3 switch and column exclusion wait until every Flight is updated. The deploy
+  declares opted-out destructive Flights not deployed, and its summary names any Flight the switch waits for.
+- **Alerting** ([docs/alerting.md](docs/alerting.md)):
+  - **An `alerts` view in `cdc_ops`** with one row per active alert: severity (page, notify or daily digest),
+    source, table, message, the next step (actions named by their Dive label), start time, value and threshold.
+    It's computed from the `cdc_ops` tables when read, so any monitoring tool can read it through the `cdc_ops`
+    share. The rules:
+    - page: absent ingest, retained WAL past half its limit (or over 50 GiB with no limit), a lost slot, a table
+      over 1 h behind, a stuck recovery;
+    - notify: a recovery started, failing ingest or apply runs, held tables, backfills that failed or stalled, a
+      read replica's heartbeat and lag, a paused table near its retention expiry, a deployed Flight gone or
+      stuck;
+    - daily digest: compaction problems, retention expiry, storage budget and growth, long source transactions.
+  - **A notifier Flight** sends each new alert, each escalation and each resolve once, to Slack, a signed
+    webhook, PagerDuty (Events v2) or email (SMTP on port 587, or the provider's HTTPS API through the webhook),
+    plus a daily digest. Delivery is at least once, retried with backoff, and a failing channel raises an alert
+    of its own. A flapping alert's notify messages are held, but pages are always sent. Messages can leave out
+    labels, table names and texts (`CDC_ALERT_MESSAGE_DETAIL = ids`).
+  - **Without a channel** (`routes = "none"`), the notifier records alerts without sending anything and needs no
+    secret. A channel added later gets each alert that's still open, once
+    ([docs/alerting.md](docs/alerting.md#without-a-channel)).
+  - **Immediate kicks:** ingest (a newly lost slot), apply (a table newly held, or a third failed run in a row),
+    backfill (a failed run) and the epoch Flight (a new epoch) start the notifier at once. Every 5 minutes the
+    notifier also runs on its own schedule, which catches what a broken Flight can't report.
+- **Per-source alert settings in the deploy file:** a new `[alerts]` section sets thresholds, disables a rule or
+  mutes alerts until a time (`muted_until`), per rule or for the whole source. `deploy_flights.py --apply` writes
+  them to `cdc_ops.alert_settings`, never to Flight config, so someone who can only run a Flight can't change or
+  silence alerts. The plan shows them, and they're part of the plan digest.
+- **Deploy the notifier with `scripts/deploy_notifier.py`** (plan, then `--apply --expect <digest>`), from a file
+  like [docs/notifier.example.toml](docs/notifier.example.toml). Its `[alerts]` section sets every source's
+  defaults. The channels' keys go in one Flights secret (`cdc_alerts` by default). **Deploy the notifier first,
+  then redeploy each source,** so ingest, apply, backfill and the epoch Flight learn the notifier's id
+  (`CDC_NOTIFY_FLIGHT_ID`). Until then, alerts arrive on the notifier's schedule only.
+- **`cdc_ops.flights` records each Flight's schedule** (`schedule`: the cron or `none`; `interval_s`;
+  `schedule_since`; `max_runtime_sec`), so an ingest deployed disabled during setup is never alerted as absent.
+- **Run logs in MotherDuck**: each Flight run's structured log lines go to `cdc_ops.run_logs`, tagged with the
+  source, command, Flight, run, table, slot, epoch and mirror, for the Dive's log view. Rows are written in one
+  batch at the end of the run, best effort, and are pruned after the retention. They hold node ids, statuses,
+  counts, names, warning templates and exception type names, never messages, DSNs, passwords, tokens or hosts,
+  and every captured value passes a redaction step ([docs/operations.md](docs/operations.md#run-logs)).
+- **The deploy file's `[logs]`**: `enabled` (default `true`) and `days` (1-30, default 7). The setting is baked
+  into each Flight's stub, never a Flight config key, so whoever runs a Flight can't change it. `cdc_ops.flights`
+  records it (`logs_enabled`, `logs_days`).
+- **delete-source removes the source's `cdc_ops` rows**: its dry run counts them per table, and the real run
+  removes them once the source is deleted: status and run tables, `sources`, `flights`, the alerting tables and
+  `run_logs`. `audit` (including the deletion's own record) and shared `*` rows are kept. A tombstone,
+  `cdc_ops.deleted_sources`, stops every writer from bringing the rows back. `deploy_flights.py` refuses a
+  deleted source id unless `--reuse-deleted-source <id>` is passed after the source's store is recreated
+  ([docs/operations.md](docs/operations.md#the-delete-source-flight)).
+
+**Upgrade notes** ([docs/upgrading.md](docs/upgrading.md)):
+- **The format-3 change log is one-way:** once every Flight of a source runs this release, the next ingest run
+  switches its change log in place, and from then on an earlier release refuses the source. Check
+  `protocol_v2.format_version` before deploying from an older checkout.
+- **Column exclusion is one-way:** the first time an excluded column takes effect, an earlier release refuses
+  the source (its `min_reader` becomes 4).
+- **`[flights.delete-source] max_runtime_sec` must be at least 300:** a deploy file that sets less fails its
+  next plan. Raise it, or remove it for the default, 600.
+- **`[logs]` is on by default and baked into every stub,** so the first plan after upgrading shows `update:
+  source_code` for every Flight. Add `[logs] enabled = false` to keep a source's logs off.
+- **The schedule's start is recorded at the first deploy:** a source's `flights` rows from an earlier release
+  have no recorded schedule, so `schedule_since` is set at that deploy, and an "absent ingest" alert already
+  firing for that source restarts its clock then.
+- **Known limit: the notifier installs a pinned `duckdb` from PyPI.** A PyPI outage (or a MotherDuck Flight
+  scheduler outage) stops it along with the other Flights, and nothing inside MotherDuck can report that. Set an
+  external dead-man's switch (`HEARTBEAT_URL` in the notifier's secret, pinged after every run), or monitor
+  `cdc_ops.main.alerts_heartbeat` from outside ([docs/alerting.md](docs/alerting.md#when-the-notifier-itself-stops)).
+
 ## 0.1.0
 
 The first PyPI release. An experimental release without official support.
