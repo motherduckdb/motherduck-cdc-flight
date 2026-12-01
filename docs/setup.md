@@ -90,8 +90,8 @@ or ports 6432/6543. A proxy endpoint it doesn't catch fails later, at the replic
 capability check.
 
 **On a production database, expect nothing to exist yet:** no publication, no heartbeat
-table, the default replica identity on every table, and logical replication off. On RDS,
-turning it on is a static parameter: it needs a reboot (step 2).
+table, the default replica identity on every table, and logical replication off. On RDS and
+Aurora, turning it on is a static parameter: it needs a reboot (step 2).
 
 ## 1. Confirm the MotherDuck org
 
@@ -115,6 +115,15 @@ for step 4's links.
    parameter group (a custom one: the default group can't be changed) and **reboot**. It's
    a static parameter, so plan the reboot for a maintenance window. This sets
    `wal_level = logical`. Elsewhere, set `wal_level = logical` and restart.
+   **On Aurora,** set it in a custom **cluster** parameter group (not an instance
+   group), associate the group with the cluster, and reboot the **writer**. Associating it
+   leaves every instance `pending-reboot`; each reader picks the group up only at its own
+   reboot, so reboot the readers too, so that every failover target is `in-sync` (a failover
+   to a reader still `pending-reboot` hasn't been tested). Aurora keeps logical replication
+   off on readers (they report `wal_level = replica`): expected, since capture uses the
+   writer. Leave Aurora's logical WAL cache (`rds.logical_wal_cache`) at its default; if
+   ingest reports walsender or decoding errors, setting it to `0` (static: a writer reboot)
+   is the workaround other CDC tools use, and capture works with it off too.
 2. **WAL retention cap.** Set `max_slot_wal_keep_size` to a size comfortably below the
    instance's allocated storage, so that a stalled slot hits this cap before it fills the
    disk. (Unlimited is the default; preflight warns about it.) Also check that
@@ -437,9 +446,9 @@ human approved, ask again: don't leave a new slot unread.
 1. **Run the preflight Flight** (see "Running a Flight" under [Tools](#tools); its deployed
    config needs no overrides). It checks before it creates anything. Its result is
    `{"status": "ready", ...}` with a list of warnings.
-   - One warning is always there: it names what to do after a failover (on a primary) or
-     says that promotion and failover aren't supported (on a read replica). Report it;
-     nothing needs doing now.
+   - One warning is always there: it names what to do after a failover (on a primary; on
+     Aurora PostgreSQL 17 it says a failover within the cluster needs nothing) or says that promotion and
+     failover aren't supported (on a read replica). Report it; nothing needs doing now.
    - "this role can't create the heartbeat table and publication; ask the tables' owner
      (the DBA) to run: …": part 2 of the DBA script didn't run, or used other names. The
      refusal lists the owner's statements; take them to the human, then go back to step 6's
@@ -562,6 +571,11 @@ Report each to the human:
 
 ## What the human should know
 
+- **Aurora PostgreSQL 17:** a failover or a reboot within the cluster keeps the
+  replication slot at its position, so ingest continues with nothing to do. An ingest run
+  that connects while the writer is restarting fails once, and the next run catches up. A
+  major version upgrade or a move to another cluster needs the epoch Flight's recover-slot
+  and a resync of every table.
 - **Caught up means every logged change is applied, not that the mirror equals the source.**
   Some DDL changes rows without writing WAL (for example `ADD COLUMN ... DEFAULT` filling
   existing rows). See [operations.md](operations.md#current-as-of) and

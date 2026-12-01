@@ -34,7 +34,8 @@ Capturing from a primary. For a read replica as the source, see read-replica.md'
 | Self-managed PostgreSQL | 14, 15, 17 | Not qualified | accepted by preflight, but not in the test matrix (17 is qualified as a read replica source) |
 | Amazon RDS for PostgreSQL | 16.15 | Yes (2026-11-13) | a fresh end-to-end setup following [setup.md](setup.md), and the TPC-C runs in [performance.md](performance.md) (2026-11-09, on RDS for PostgreSQL 16) |
 | Amazon RDS for PostgreSQL | 13–15, 17, 18 | Not qualified | untested |
-| Aurora PostgreSQL | — | Not qualified | untested |
+| Aurora PostgreSQL | 17.11 | Yes (2026-12-01), from the writer | a fresh setup following [setup.md](setup.md) (cluster parameter group, writer reboot, cluster endpoint, `verify-full` TLS); backfill, ingest and apply under a background write load; a failover, a fail-back and a writer reboot (the slot survived each at the durable position: no recovery or resync); a 200 MB batch in two transactions; a resync while writing; with Aurora's logical WAL cache on and off. A quiesced row-count and digest comparison matched after each step. Then delete-source: the slot dropped, the operations rows removed, and later runs refused. Readers can't be the source ([read-replica.md](read-replica.md#provider-qualification)) |
+| Aurora PostgreSQL | 13–16, 18 | Not qualified | untested |
 | Supabase, Neon | — | Not qualified | untested |
 | Google Cloud SQL, Azure Database for PostgreSQL | — | Not qualified | untested |
 | Others | — | Not qualified | untested |

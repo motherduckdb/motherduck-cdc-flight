@@ -23,8 +23,9 @@ def endpoint_refusal(host):
         part in lowered for part in RDS_NOT_AN_INSTANCE
     ):
         return (
-            "a standby source needs one RDS read replica instance's own endpoint, not a "
-            "cluster, reader or proxy endpoint, which may move to another instance. For Aurora, "
+            "a standby source needs one replica instance's own endpoint (an RDS read replica, "
+            "or a Multi-AZ DB cluster's reader instance), not a cluster, reader or proxy "
+            "endpoint, which may move to another instance. For Aurora, "
             "use the cluster (writer) endpoint in primary mode: Aurora readers don't support "
             "logical decoding"
         )
