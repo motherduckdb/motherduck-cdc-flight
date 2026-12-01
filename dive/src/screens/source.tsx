@@ -320,7 +320,7 @@ function WalCard({ s }: { s: SourceRow }) {
           <span style={{ fontSize: 12, color: MUTED }}>{w.text}{s.slot_at_s ? ` · read ${formatAge(now - N(s.slot_at_s))} ago` : ''}</span>
         </div>
       </div>
-      <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '14px 20px' }}>
+      <dl className="facts" style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '14px 20px' }}>
         <Fact k="Slot" v={s.slot_name ?? '—'} />
         <Fact k="wal_status" v={s.wal_status ?? '—'} />
         <Fact k="Retained WAL" v={formatBytes(s.retained_bytes)} />
@@ -332,7 +332,7 @@ function WalCard({ s }: { s: SourceRow }) {
         <div style={{ ...caps(11, 0.12), color: MUTED, paddingBottom: 6 }}>Slots</div>
         {slotQ.fallback}
         {slots.map((x) => (
-          <div key={x.slot_name} style={{ display: 'grid', gridTemplateColumns: '200px minmax(0, 1fr) 120px', gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: `1px solid ${RULE}` }}>
+          <div key={x.slot_name} className="stack-sm" style={{ display: 'grid', gridTemplateColumns: '200px minmax(0, 1fr) 120px', gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: `1px solid ${RULE}` }}>
             <span style={{ fontFamily: MONO, fontSize: 13, overflowWrap: 'anywhere' }}>{x.slot_name}</span>
             <span style={{ fontSize: 13 }}>{slotRole(x, slots)}{x.wal_status ? ` · wal_status ${x.wal_status}` : ''}{x.epoch != null ? ` · epoch ${x.epoch}` : ''}</span>
             <span style={{ fontFamily: MONO, fontSize: 12, textAlign: 'right' }}>{formatBytes(x.retained_bytes)} retained</span>
@@ -367,7 +367,7 @@ function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: n
         <SectionTitle>Recovery</SectionTitle>
         <span style={pill(STATUS.rebuilding.bg)}>Recovering · {rec.rebuilt.length} of {total} rebuilt</span>
       </div>
-      <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '14px 20px' }}>
+      <dl className="facts" style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '14px 20px' }}>
         <Fact k="Started" v="not recorded yet" mono={false} />
         <Fact k="By" v="—" mono={false} />
         <Fact k="Epoch" v={`now ${S(s.epoch)}`} />
@@ -414,7 +414,7 @@ function RetentionCard({ s, p }: { s: SourceRow; p: Record<string, unknown> }) {
         <SectionTitle>Change log retention</SectionTitle>
         <ActionButton label="Compact now" spec={compactSpec(s.source_id)} />
       </div>
-      <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '14px 20px' }}>
+      <dl className="facts" style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: '14px 20px' }}>
         <Fact k="Keeps" v={keep} mono={false} />
         <Fact k="Retained now" v={p.log_days != null ? `${formatInt(p.log_days)} days · ${formatBytes(p.log_bytes)}` : '—'} mono={false} />
         <Fact k="Oldest change" v={p.oldest_day ? `on ${day(p.oldest_day)}` : '—'} />
@@ -422,7 +422,7 @@ function RetentionCard({ s, p }: { s: SourceRow; p: Record<string, unknown> }) {
       <div style={{ display: 'flex', flexDirection: 'column' }}>
         <div style={{ ...caps(11, 0.12), color: MUTED, paddingBottom: 6 }}>Pins · oldest first</div>
         {pins.map((r, i) => (
-          <div key={i} style={{ display: 'grid', gridTemplateColumns: '170px minmax(0, 1fr) 220px', gap: 12, alignItems: 'baseline', padding: '9px 0', borderTop: `1px solid ${RULE}` }}>
+          <div key={i} className="stack-sm" style={{ display: 'grid', gridTemplateColumns: '170px minmax(0, 1fr) 220px', gap: 12, alignItems: 'baseline', padding: '9px 0', borderTop: `1px solid ${RULE}` }}>
             <span style={{ minWidth: 0 }}><NameLink onClick={() => v.openTable(s.source_id, S(r.table_name))}>{S(r.table_name)}</NameLink></span>
             <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}><span>{reasonOf(r)}</span><span style={{ fontSize: 12, color: MUTED }}>Updated {formatTs(r.updated_at_s)}</span></span>
             <span style={{ fontSize: 12, color: MUTED, textAlign: 'right' }}>est. expiry <span style={{ fontFamily: MONO, color: INK }}>{r.expires_at_s != null ? formatTs(r.expires_at_s) : 'none'}</span></span>

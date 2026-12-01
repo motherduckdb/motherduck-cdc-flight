@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { LOG_AREAS, LOG_CSS, LOG_WIDE_MIN, TABLE_COLUMNS, TABLE_CSS, TABLE_PADDING, TABLE_WIDE_MIN } from './theme.ts';
+import { CSS, LOG_AREAS, LOG_CSS, LOG_WIDE_MIN, NARROW_CSS, PAGE_NARROW_MAX, TABLE_COLUMNS, TABLE_CSS, TABLE_PADDING, TABLE_PHONE_MAX, TABLE_WIDE_MIN } from './theme.ts';
 
 const GAP = 16;
 /** A grid template's minimum width: each track's px, or a minmax()'s minimum. */
@@ -17,8 +17,10 @@ test('each list stacks before its wide layout would squeeze Details below its mi
     assert.ok(m.details >= 260, `${k}: Details keeps at least 260px`);
   }
   // the container queries stack at or above the wide minimum
-  const limits = [...TABLE_CSS.matchAll(/@container tbl-(ov|sp) \(max-width: (\d+)px\)/g)].map((x) => [x[1], Number(x[2])] as const);
-  assert.deepEqual(limits.map(([k]) => k), ['ov', 'sp']);
+  const all = [...TABLE_CSS.matchAll(/@container tbl-(ov|sp) \(max-width: (\d+)px\)/g)].map((x) => [x[1], Number(x[2])] as const);
+  assert.deepEqual(all.map(([k]) => k), ['ov', 'sp', 'ov', 'sp']); // stacked, then phone
+  const limits = all.slice(0, 2);
+  assert.ok(all.slice(2).every(([, w]) => w === TABLE_PHONE_MAX && w < limits[1][1]));
   assert.ok(limits[0][1] >= TABLE_WIDE_MIN.overview && limits[1][1] >= TABLE_WIDE_MIN.source);
   assert.match(TABLE_CSS, /grid-template-areas: "status table action" "\. details details" "\. meta meta"/);
 });
@@ -39,4 +41,26 @@ test('the Logs line grid: every area in both layouts, and the narrow one below L
   assert.match(LOG_CSS, /\.ops \.loglines \{ container: loglines \/ inline-size;/);
   assert.match(LOG_CSS, /\.ops \.lrow \{ display: grid;/);
   assert.match(LOG_CSS, new RegExp(`@container loglines \\(max-width: ${LOG_WIDE_MIN}px\\)`));
+});
+
+test('a phone: the lists drop the status column, every part full width, header included', () => {
+  for (const k of ['ov', 'sp']) {
+    assert.match(TABLE_CSS, new RegExp(`@container tbl-${k} \\(max-width: ${TABLE_PHONE_MAX}px\\) \\{ \\.ops \\.tbl-${k} \\.trow \\{ grid-template-columns: minmax\\(0, 1fr\\) auto; grid-template-areas: "status action" "table table" "details details" "meta meta"; \\} \\}`));
+  }
+  // after the stacked rules, so it wins where both match
+  assert.ok(TABLE_CSS.lastIndexOf('"status table action"') < TABLE_CSS.indexOf('"status action"'));
+});
+
+test('a narrow page: 16px gutters, fixed-column rows stack, facts go two-up', () => {
+  assert.match(NARROW_CSS, new RegExp(`@media \\(max-width: ${PAGE_NARROW_MAX}px\\)`));
+  assert.match(NARROW_CSS, /\.ops \.page \{ padding: 20px 16px 56px !important; \}/);
+  assert.match(NARROW_CSS, /\.ops \.drawer-pane \{ padding: 20px 16px 48px !important; \}/);
+  assert.match(NARROW_CSS, /\.ops \.stack-sm \{ grid-template-columns: minmax\(0, 1fr\) !important;/);
+  assert.match(NARROW_CSS, /\.ops \.facts \{ grid-template-columns: repeat\(2, minmax\(0, 1fr\)\) !important; \}/);
+  // the Logs narrow grid keeps Step at least 40px, so its head never overlaps Status
+  assert.match(LOG_CSS, /grid-template-columns: 60px 52px minmax\(40px, 1fr\) 58px;/);
+});
+
+test('the Dive’s stylesheet includes the list, Logs and narrow-page rules', () => {
+  for (const [name, part] of [['TABLE_CSS', TABLE_CSS], ['LOG_CSS', LOG_CSS], ['NARROW_CSS', NARROW_CSS]] as const) assert.ok(CSS.includes(part), name);
 });

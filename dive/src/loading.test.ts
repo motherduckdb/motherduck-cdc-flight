@@ -2,6 +2,7 @@
 // list ("0 tables", "No actions") shows only after its query answered with no rows.
 // The screens are bundled as the Dive is, with runtime/query-stub.tsx as the query hook,
 // and rendered to HTML in one fixed query state.
+import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import * as esbuild from 'esbuild';
@@ -57,10 +58,14 @@ const NOT_STARTED: StubAnswer = {}; // before the first fetch: neither loading n
 
 /** Render `screen` with each query answering `answers[name]` (any other query: no rows). */
 function render(screen: 'overview' | 'source' | 'drawer', answers: Partial<Record<Name, StubAnswer>>): string {
+  return renderHtml(screen, answers).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+}
+/** The same, as HTML (for a class or an attribute). */
+function renderHtml(screen: 'overview' | 'source' | 'drawer', answers: Partial<Record<Name, StubAnswer>>): string {
   const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
   g.__answer = (sql) => answers[nameOf(sql)] ?? answers.other ?? { data: [] };
   g.__diveState = { view: screen === 'overview' ? 'overview' : 'source', source: 'shop', table: screen === 'drawer' ? 'public.orders' : null };
-  return mod.exports.render(screen).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  return mod.exports.render(screen);
 }
 
 const COUNTS = /\b0 tables|0 enabled|0 of 0|No source has reported|No status for source|has no status in cdc_ops|No actions on this table/;
@@ -204,7 +209,8 @@ function logsText(answers: Partial<Record<Name, StubAnswer>>, f: LogFilter = LOG
   const mine = Q.runLogs(logQuery('shop', f));
   g.__answer = (sql) => (sql === mine ? answers.runLogs : answers[nameOf(sql)]) ?? { data: [] };
   g.__diveState = { view: 'logs', source: 'shop', table: null, logs: f };
-  return mod.exports.render('logs').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  // a <wbr> is a place to wrap, not a space
+  return mod.exports.render('logs').replace(/<wbr\/?>/g, '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 }
 const LINE = { source_id: 'shop', run_id: 'r1', command: 'ingest', flight_name: 'cdc-shop-ingest', flight_run_id: '01a22e3b-aaaa', run_at_s: 1796076833, run_status: 'failed', run_lines: 2, redacted: 1, dropped: 3 };
 
@@ -239,6 +245,14 @@ test('Logs: runs with their header, lines, warning note, redacted badge and drop
   // the approved column heads, once per run, over its lines
   assert.match(text, /cdc-shop-ingest run 01a22e3b .*Time Kind Step Status Table Details \S+ event apply_unit ok public\.orders/i);
   assert.equal(text.split('Time Kind Step Status Table Details').length - 1, 1);
+});
+
+test('Logs: a snake_case step or status may wrap at its underscores, not mid-word', () => {
+  const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
+  g.__answer = (sql) => (nameOf(sql) === 'runLogs' ? { data: [{ ...LINE, seq: 0, ts_s: 1, kind: 'event', node: 'append_durable', status: 'not_started', level: null, table_name: null, fields: '{}' }] } : { data: [] });
+  g.__diveState = { view: 'logs', source: 'shop', table: null };
+  const out = mod.exports.render('logs');
+  assert.ok(out.includes('append_<wbr/>durable') && out.includes('not_<wbr/>started'), out.slice(-600));
 });
 
 test('Logs: the column heads and the lines share one grid by area, so they line up at any width', () => {
@@ -289,6 +303,28 @@ test('Logs: "Older lines" past a page, "Newest lines" once paged back', () => {
   const failed = logsText({ runLogs: { error: new Error('boom') } }, { ...LOG_DEFAULTS, page: 1 });
   assert.ok(failed.includes('boom') && failed.includes('Newest lines') && !failed.includes('Older lines'));
   assert.doesNotMatch(logsText({ runLogs: { error: new Error('boom') } }), /Newest lines/); // the first page: nowhere to go back to
+});
+
+test('a phone: the rows of fixed columns and the fact lists carry the classes that reflow them', () => {
+  const page = renderHtml('source', {
+    sourceStatus: { data: [{ ...SOURCE, retained_bytes: 1000, safe_wal_size: 9000 }] }, tableStatus: { data: [TABLE] },
+    sourceSlots: { data: [{ source_id: 'shop', slot_name: 'md_cdc_shop', is_current: true, retained_bytes: 1000, wal_status: 'reserved', epoch: 1 }] },
+  });
+  assert.match(page, /class="stack-sm"[^>]*>(?:(?!class="stack-sm").)*md_cdc_shop/); // the slot row
+  assert.ok((page.match(/<dl class="facts"/g) ?? []).length >= 1);
+  const drawer = renderHtml('drawer', {
+    sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] },
+    tableHistory: { data: [{ source_id: 'shop', table_name: 'public.orders', at_s: 1, action: 'pause', dry_run: false, status: 'done', actor: 'alice@example.com', run_id: 'f1' }] },
+  });
+  assert.match(drawer, /<aside[^>]*class="drawer-pane"/);
+  assert.match(drawer, /class="stack-sm"/); // the History entry
+  // the page wrapper (index.tsx renders the screens inside it)
+  assert.match(readFileSync(new URL('./index.tsx', import.meta.url), 'utf8'), /<div className="page" style=\{\{ maxWidth: 1360/);
+});
+
+test('a phone: a source card’s name line wraps, so the Read replica tag is never clipped', () => {
+  const html = renderHtml('overview', { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] } });
+  assert.match(html, /<span style="display:inline-flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0"><button[^>]*aria-label="Show or hide tables for shop"/);
 });
 
 test('the links into Logs: the Source page and its Pipeline runs, and the drawer', () => {

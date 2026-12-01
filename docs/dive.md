@@ -51,7 +51,9 @@ The view (screen, source, open table, filters) is kept in the Dive's state, so a
 reopens it. The tabs are Overview, Sources and Help; Tables and Activity are hidden until
 they're designed (an old link to either opens the Overview). When the Dive is narrow (a
 MotherDuck sidebar or the AI Chat panel open), each table row stacks: status, table and
-action, then the details, then Last updated.
+action, then the details, then Last updated. On a phone (from 320 px wide) nothing scrolls
+sideways: the gutters narrow, a table row puts its status and action above the table, and
+the Source page's rows of fixed columns (slots, pins, the drawer's History) stack.
 
 | Screen | Shows | Reads |
 | --- | --- | --- |

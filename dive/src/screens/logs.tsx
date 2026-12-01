@@ -1,7 +1,7 @@
 // The Logs screen (docs/dive.md §Logs): one source's run_logs lines, grouped by run, with
 // the approved filters and states (src/logs.ts). Every viewer sees it, like the rest of the
 // cdc_ops share.
-import type { ReactNode } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { formatTs, S } from '../format';
 import { Card, Loading, useLogFilter, useLogsSettings, useRows, useView, waitFor } from '../kit';
 import { Sources } from './overview';
@@ -121,14 +121,21 @@ function RunBlock({ r }: { r: LogRun }) {
   );
 }
 
+/** A snake_case name that may wrap after each underscore (not_/started), never mid-word
+ * unless one part alone is wider than its column. <wbr> isn't copied with the text. */
+function breakable(name: string): ReactNode {
+  const parts = name.split('_');
+  return parts.length < 2 ? name : parts.map((p, i) => (i < parts.length - 1 ? <Fragment key={i}>{p}_<wbr /></Fragment> : <Fragment key={i}>{p}</Fragment>));
+}
+
 function Line({ l }: { l: LogRow }) {
   const warn = l.kind === 'warning';
   return (
     <div role="listitem" className="lrow" style={{ padding: '5px 0', borderTop: `1px solid ${RULE}`, fontFamily: MONO, fontSize: 12 }}>
       <span style={{ gridArea: 'time' }}>{timeOf(l.ts_s)}</span>
       <span style={{ gridArea: 'kind', ...caps(10, 0.1), fontFamily: MONO, color: warn ? INK : MUTED, fontWeight: warn ? 700 : 400 }}>{S(l.kind)}</span>
-      <span style={{ gridArea: 'step', overflowWrap: 'anywhere' }}>{S(l.node)}</span>
-      <span style={{ gridArea: 'status', overflowWrap: 'anywhere' }}>{S(l.status)}</span>
+      <span style={{ gridArea: 'step', overflowWrap: 'anywhere' }}>{breakable(S(l.node))}</span>
+      <span style={{ gridArea: 'status', overflowWrap: 'anywhere' }}>{breakable(S(l.status))}</span>
       <span style={{ gridArea: 'table', overflowWrap: 'anywhere' }}>{S(l.table_name)}</span>
       <span style={{ gridArea: 'details', overflowWrap: 'anywhere' }}>
         {lineText(l)}
