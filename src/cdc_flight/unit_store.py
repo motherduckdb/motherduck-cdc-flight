@@ -160,6 +160,21 @@ def descriptor_row(epoch, desc):
     )
 
 
+class Descriptors(dict):
+    """UnitReader.descriptors: {(oid, version, key hash): descriptor}, plus `exclusions`,
+    {exclusion hash (hex): names} for the page's format-3 events with an exclusion set
+    (their frames' exclusion_hash)."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.exclusions = {}
+
+    def excluded(self, event):
+        """The names an event's frame carries as EXCLUDED (none without a hash)."""
+        digest = event.get("exclusion_hash")
+        return self.exclusions[digest] if digest else frozenset()
+
+
 def descriptor_from_row(row, mapping_revision=1):
     """A stored descriptor; a format-3 unit's (cell mapping revision 2) as format 3's
     class, with no exclusions: their storage comes with column exclusion itself."""
@@ -471,24 +486,31 @@ class UnitReader:
 
     def descriptors(self, units, *, high):
         epoch, low, end = self._bounds(units, high)
-        rows, floor, position = self.execute(
+        rows = self.execute(
             "SELECT (SELECT list(d) FROM {s}descriptors_v2 d WHERE epoch=? AND "
             "EXISTS (SELECT 1 FROM {s}chunks_v2 c,"
             "unnest(from_json_strict(c.descriptor_keys,'[[\"VARCHAR\"]]')) refs(k) "
             "WHERE c.epoch=d.epoch AND c.unit_start_lsn>=? AND c.unit_start_lsn<? "
-            "AND refs.k=[d.relation_id::VARCHAR,d.version,d.key_hash])),"
+            "AND refs.k[1:3]=[d.relation_id::VARCHAR,d.version,d.key_hash])),"
             "(SELECT [floor_epoch,floor_lsn] FROM {s}retention WHERE id=1),"
             "(SELECT {'epoch':s.epoch,'high':s.confirmed_lsn,'format':p.format_version,"
             "'reader':p.min_reader,'binding_hash':p.binding_hash,'binding_json':p.binding_json} "
-            "FROM {s}source s,{s}protocol_v2 p WHERE s.id=1 AND p.id=1)",
-            [epoch, low, end],
+            "FROM {s}source s,{s}protocol_v2 p WHERE s.id=1 AND p.id=1),"
+            # A format-3 ref's 4th element: an exclusion set's hash (descriptor_exclusions_v3).
+            "(SELECT list(DISTINCT refs.k[4]) FROM {s}chunks_v2 c,"
+            "unnest(from_json_strict(c.descriptor_keys,'[[\"VARCHAR\"]]')) refs(k) "
+            "WHERE c.epoch=? AND c.unit_start_lsn>=? AND c.unit_start_lsn<? AND len(refs.k)=4)",
+            [epoch, low, end, epoch, low, end],
         ).fetchone()
+        rows, floor, position, hashes = rows
         self._check_position(position, epoch, high)
         self._check_floor(floor, epoch, low)
-        descriptors = {
-            (r["relation_id"], r["version"], r["key_hash"]): descriptor_from_row(r)
+        descriptors = Descriptors(
+            ((r["relation_id"], r["version"], r["key_hash"]), descriptor_from_row(r))
             for r in rows or ()
-        }
+        )
+        if hashes:
+            descriptors.exclusions = self._exclusion_sets(epoch, hashes)
         names = {}
         for desc in descriptors.values():
             key = (desc.oid, desc.version)
@@ -496,3 +518,22 @@ class UnitReader:
                 raise ValueError("descriptor key variants disagree on column names")
             names[key] = desc.names
         return descriptors
+
+    def _exclusion_sets(self, epoch, hashes):
+        """{exclusion hash (hex): excluded names} for a page's format-3 refs; each set's
+        recorded row must exist and match its hash (a missing one is corruption, never
+        "no exclusions")."""
+        rows = self.execute(
+            "SELECT DISTINCT exclusion_hash,excluded FROM {s}descriptor_exclusions_v3 "
+            "WHERE epoch=? AND list_contains(?::VARCHAR[],exclusion_hash)",
+            [epoch, list(hashes)],
+        ).fetchall()
+        out = {}
+        for digest, excluded in rows:
+            names = frozenset(json.loads(excluded))
+            if format3.exclusion_hash(names).hex() != digest or out.get(digest, names) != names:
+                raise ValueError("a descriptor's recorded exclusion set doesn't match its hash")
+            out[digest] = names
+        if set(hashes) - set(out):
+            raise ValueError("a descriptor's recorded exclusion set is missing")
+        return out

@@ -9,7 +9,7 @@ import logging
 import tempfile
 import uuid
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -29,12 +29,15 @@ from cdc_flight.mirror import (
     Blocked,
     Column,
     ColumnMap,
+    ExclusionState,
     MirrorColumns,
     RetiredColumn,
     cast_sql,
+    exclusion_step,
     float_keys,
     fold,
     reconcile,
+    with_exclusion,
 )
 from cdc_flight.retention import (
     PinMissing,
@@ -401,6 +404,7 @@ OPTIONAL_STATE = (
     "retired_columns",
     "dropped_columns",
     "type_mapping",
+    "excluded_columns",
 )
 
 
@@ -450,7 +454,7 @@ class Apply:
             "previews": (("decided", "VARCHAR"),),
             # A log-only generation's type mapping revision (start-from-log writes it;
             # Backfill.ADDED_COLUMNS replaces this entry with all of GENERATION_COLUMNS).
-            "generations": (("type_mapping", "INTEGER"),),
+            "generations": (("type_mapping", "INTEGER"), ("excluded_columns", "VARCHAR")),
             "apply_state": (
                 ("key_version", "INTEGER"),
                 ("held_since", "TIMESTAMPTZ"),
@@ -483,6 +487,10 @@ class Apply:
                 # text), copied from its generations row: a mirror keeps its types until a
                 # resync builds a new generation (dev-docs/design.md, type mapping).
                 ("type_mapping", "INTEGER"),
+                # Column exclusion: the generation's set and the names its frames have shown
+                # excluded (mirror.ExclusionState, generation-scoped JSON; NULL: none), its
+                # start copied from its generations row.
+                ("excluded_columns", "VARCHAR"),
             ),
         }
     )
@@ -722,6 +730,11 @@ class Apply:
         start = self._initial_position(epoch)
         # The new generation's type mapping (types_for: native once gated).
         types = types_for([dict(zip("cgn", r)) for r in self.execute(RELEASES_SQL).fetchall()])
+        # Column exclusion: the registry's list, never written even where older frames
+        # still carry values (before ingest activated it).
+        self.refuse_widened(relation_id, table)
+        excluded = self.registry_exclusion(relation_id)
+        excluded = ExclusionState(excluded).to_json(generation) if excluded else None
         with self.transaction():
             if self.execute(
                 "SELECT 1 FROM {m}apply_state WHERE relation_id=?", [relation_id]
@@ -735,9 +748,9 @@ class Apply:
                 "create_log_only",
                 "generation_insert",
                 "INSERT INTO {m}generations (generation_id,relation_id,mode,epoch,pin_lsn,"
-                "marker_lsn,state,created_at,type_mapping) VALUES (?,?,?,?,?,?,'published',"
-                "current_timestamp,?)",
-                [generation, relation_id, mode, epoch, start, start, types],
+                "marker_lsn,state,created_at,type_mapping,excluded_columns) VALUES "
+                "(?,?,?,?,?,?,'published',current_timestamp,?,?)",
+                [generation, relation_id, mode, epoch, start, start, types, excluded],
             )
             inserted(
                 self,
@@ -745,11 +758,34 @@ class Apply:
                 "apply_insert",
                 "INSERT INTO {m}apply_state (relation_id,schema_name,table_name,key_columns,"
                 "generation_id,epoch,applied_through_lsn,columns,state,token,guard,updated_at,"
-                "hold_code_at,key_version,type_mapping) VALUES (?,?,?,?,?,?,?,NULL,'live',0,"
-                "uuid()::VARCHAR,current_timestamp,current_timestamp,0,?)",
+                "hold_code_at,key_version,type_mapping,excluded_columns) VALUES "
+                "(?,?,?,?,?,?,?,NULL,'live',0,uuid()::VARCHAR,current_timestamp,"
+                "current_timestamp,0,?,?)",
                 [relation_id, schema, name, json.dumps(list(keys)), generation, epoch, start]
-                + [types],
+                + [types, excluded],
             )
+
+    def refuse_widened(self, relation_id, table):
+        """While an unverified widening stands (exclusion.py; the registry's flag), no new
+        generation starts: every non-key column would be excluded from it (every column of
+        an insert-only table). The hold's own text says the way out."""
+        from cdc_flight.exclusion import UNVERIFIED_DETAIL
+
+        row = self.execute(
+            "SELECT to_json(t)->>'exclusion_widened' FROM {s}tables t WHERE relation_id=?",
+            [relation_id],
+        ).fetchone()
+        if row and row[0] == "true":
+            raise ApplyError(f"{table}: {UNVERIFIED_DETAIL}")
+
+    def registry_exclusion(self, relation_id):
+        """The table's configured excluded names (cdc_internal's registry; exclusion.py),
+        read whether or not this store has the exclusion columns yet."""
+        row = self.execute(
+            "SELECT to_json(t) FROM {s}tables t WHERE relation_id=?", [relation_id]
+        ).fetchone()
+        listed = json.loads(row[0]).get("excluded_columns") if row else None
+        return frozenset(json.loads(listed)["names"]) if listed else frozenset()
 
     def transfer_quietly(self, relation_id, generation, epoch, lsn, keep=None):
         try:
@@ -874,8 +910,13 @@ class Apply:
             f"'ignore_deletes':{optional['ignore_deletes']},"
             f"'retired_columns':{optional['retired_columns']},"
             f"'dropped_columns':{optional['dropped_columns']},"
-            f"'type_mapping':{optional['type_mapping']},'detail':detail,"
-            "'held':coalesce(expires_at>current_timestamp,false)} "
+            f"'type_mapping':{optional['type_mapping']},"
+            f"'excluded_columns':{optional['excluded_columns']},'detail':detail,"
+            "'held':coalesce(expires_at>current_timestamp,false),"
+            # A resync in progress (a hold's text says so).
+            "'resyncing':(SELECT count(*)>0 FROM {m}generations g WHERE "
+            "g.relation_id=apply_state.relation_id AND g.state IN ('snapshotting',"
+            "'catching_up'))} "
             "FROM {m}apply_state WHERE relation_id=(SELECT relation_id FROM r)),"
             "(SELECT {'cut':cut_lsn,'reason':reason} FROM {s}key_changes "
             "WHERE relation_id=(SELECT relation_id FROM r) "
@@ -905,8 +946,9 @@ class Apply:
         current = held = None
         if state is not None:
             values = list(state.values())
-            current = self._state_dict(values[:15])
-            current["detail"], held = values[15], values[16]
+            current = self._state_dict(values[:16])
+            current["detail"], held = values[16], values[17]
+            current["exclusion"] = replace(current["exclusion"], resyncing=bool(values[18]))
             current["retire"] = retire_active(releases)
             current["gate_closed"] = not current["retire"]  # only apply's own head says so
             current["maps"] = column_maps(maps)
@@ -941,7 +983,7 @@ class Apply:
             "schema_name,table_name,coalesce(key_version,0),token,"
             f"{optional['capture_mode']},{optional['ignore_deletes']},"
             f"{optional['retired_columns']},{optional['dropped_columns']},"
-            f"{optional['type_mapping']} "
+            f"{optional['type_mapping']},{optional['excluded_columns']} "
             "FROM {m}apply_state WHERE relation_id=?",
             [relation_id],
         ).fetchone()
@@ -955,6 +997,7 @@ class Apply:
         retired = row[12] if len(row) > 12 else None
         dropped = row[13] if len(row) > 13 else None
         types = (row[14] if len(row) > 14 else None) or TEXT_TYPES
+        exclusion = ExclusionState.from_json(row[15] if len(row) > 15 else None, generation)
         columns = None if columns is None else [Column(*c) for c in json.loads(columns)]
         return dict(
             capture_mode=mode,  # None: keyed; "append": keyless insert-only
@@ -967,6 +1010,7 @@ class Apply:
             removed=removed_from(retired, generation),
             dropped_columns=dropped,  # the table's own setting (NULL: the source's)
             types=types,  # the generation's type mapping revision (mirror.TYPE_MAPPINGS)
+            exclusion=exclusion,  # the generation's excluded columns (mirror.ExclusionState)
             drop_mode=drop_mode.effective(dropped, self.config.dropped_columns),
             retire=False,  # dropped-column handling; head() sets it from the release level
             state=state,
@@ -1071,14 +1115,30 @@ class Apply:
         fence has passed). Only when they changed, so a steady run writes nothing more.
         Each irreversible step gets a runs row too: a retired column's frozen values
         discarded by its re-add, and a column remove mode dropped from the mirror."""
+        if columns.exclusion is not None:  # column exclusion's state (exclusion_step)
+            self.execute(
+                "UPDATE {m}apply_state SET excluded_columns=? WHERE relation_id=? AND token=?",
+                [columns.exclusion.to_json(current["generation"]), relation_id, token],
+            )
         unchanged = tuple(columns.retired) == tuple(current.get("retired", ()))
-        if unchanged and not columns.removed and not columns.readded and not columns.renamed:
+        if (
+            unchanged
+            and not columns.removed
+            and not columns.readded
+            and not columns.renamed
+            and not columns.excluded
+        ):
             return
         removed = (*current.get("removed", ()), *columns.removed)
-        self.execute(
-            "UPDATE {m}apply_state SET retired_columns=? WHERE relation_id=? AND token=?",
-            [retired_json(current["generation"], columns.retired, removed), relation_id, token],
-        )
+        if not unchanged or columns.removed:
+            self.execute(
+                "UPDATE {m}apply_state SET retired_columns=? WHERE relation_id=? AND token=?",
+                [
+                    retired_json(current["generation"], columns.retired, removed),
+                    relation_id,
+                    token,
+                ],
+            )
         before = {r.column.name: r for r in current.get("retired", ())}
         live = {c.name for c in columns}
         audit = (
@@ -1112,6 +1172,17 @@ class Apply:
                 )
                 for r in columns.removed
                 if r.column.name not in live
+            ]
+            + [
+                (
+                    "column_excluded",
+                    name,
+                    f"excluded at commit {at}",
+                    "its retired copy was removed from the mirror"
+                    if retired_copy
+                    else "removed from the mirror; its values are no longer kept",
+                )
+                for name, at, retired_copy in columns.excluded
             ]
         )
         run = current.get("run_id") or uuid.uuid4().hex
@@ -1160,7 +1231,8 @@ class Apply:
         # so table-membership never loads mirror2.
         from cdc_flight.mirror2 import to_v1
 
-        by_version, presented = {}, []
+        by_version, presented, indices = {}, [], {}
+        sets = getattr(descriptors_by_key, "excluded", None)
         for event in events:
             if event["op"] == "truncate":
                 presented.append(dict(event, full_old=False, payload={"old": None, "new": None}))
@@ -1171,7 +1243,18 @@ class Apply:
             known = by_version.setdefault(event["schema_version"], desc)
             if known.json != desc.json:
                 raise ValueError("one schema version with two relation descriptors")
-            presented.append(to_v1(event, desc.names))
+            # Format 3: the names the event's frame excludes (its exclusion_hash's set),
+            # EXCLUDED exactly at their indices (to_v1 checks), and the step's set.
+            excluded = sets(event) if sets is not None else frozenset()
+            if not excluded:
+                presented.append(to_v1(event, desc.names))
+                continue
+            at = indices.get((desc.names, excluded))
+            if at is None:
+                at = indices[(desc.names, excluded)] = tuple(
+                    i for i, name in enumerate(desc.names) if name in excluded
+                )
+            presented.append(dict(to_v1(event, desc.names, None, at), excluded=excluded))
         descriptors = {v: d.json for v, d in by_version.items()}
         self._v1_descriptors.update(descriptors)
         return presented, descriptors
@@ -1216,26 +1299,42 @@ class Apply:
         blocked = None
         usable = events
         retire = current.get("retire", False)
+        start = current.get("exclusion") or ExclusionState()
         while True:
             columns = current["columns"]
             if retire and columns is not None:
                 columns = MirrorColumns(columns, current.get("retired", ()))
-            # Each version once; with dropped-column handling, each change of version in
-            # event order instead (a drop and a re-add return to an earlier layout, and so
-            # to its version), with every event's step for strip_readded.
+            exclusion, dropped = start, []
+            # Each step once: a version and its frames' exclusion set (an exclusion change
+            # re-describes a relation under the same version). With dropped-column
+            # handling, each change of step in event order instead (a drop and a re-add
+            # return to an earlier layout, and so to its version), with every event's step
+            # for strip_readded.
             seen, steps, previous = [], [], None
             try:
                 for event in usable:
                     version = event["schema_version"]
-                    if event["op"] == "truncate" or version == previous:
+                    step_key = (version, event.get("excluded", frozenset()))
+                    if event["op"] == "truncate" or step_key == previous:
                         steps.append(len(seen) - 1)
                         continue
-                    if not retire and version in seen:
+                    if not retire and step_key in seen:
                         continue
-                    seen.append(version)
+                    seen.append(step_key)
                     steps.append(len(seen) - 1)
-                    previous = version
+                    previous = step_key
                     try:
+                        if exclusion or step_key[1]:
+                            # Before reconcile: a newly excluded live column leaves the
+                            # mirror; one seen excluded back with values holds.
+                            columns, exclusion, gone = exclusion_step(
+                                columns,
+                                exclusion,
+                                step_key[1],
+                                descriptors[version],
+                                event["commit_lsn"],
+                            )
+                            dropped.extend(gone)
                         columns = reconcile(
                             columns,
                             descriptors[version],
@@ -1249,6 +1348,7 @@ class Apply:
                             mapping=current.get("maps", {}).get((version, event["commit_lsn"]))
                             if retire
                             else None,
+                            hidden=exclusion.names,
                         )
                         if not retire:
                             _back_below_the_level(columns, current)
@@ -1269,6 +1369,7 @@ class Apply:
                     if version not in full_identity:
                         full_identity[version] = json.loads(descriptors[version])["identity"] == "f"
                     event["full_old"] = full_identity[version]
+                columns = with_exclusion(columns, dropped, start, exclusion)
                 names = [c.name for c in columns] if columns else []
                 images = fold(
                     {},
@@ -1427,6 +1528,7 @@ class Apply:
             r.column.name for r in getattr(columns, "removed", ()) if r.column.name not in final
         ]
         target = current["target"]
+        self._drop_excluded(target, columns)
         for name in removed:  # remove mode: before any write to the table
             try:
                 self.execute(f"ALTER TABLE {target} DROP COLUMN IF EXISTS {quoted(name)}")
@@ -1461,6 +1563,21 @@ class Apply:
             if column.name in physical:
                 self.execute(f"ALTER TABLE {target} DROP COLUMN {quoted(column.name)}")
             self.execute(f"ALTER TABLE {target} ADD COLUMN {quoted(column.name)} {column.dtype}")
+
+    def _drop_excluded(self, target, columns):
+        """Column exclusion: a column ingest now excludes (or a retired copy of its name)
+        leaves the mirror whatever the dropped-columns setting, before any write."""
+        for name in dict.fromkeys(n for n, _, _ in getattr(columns, "excluded", ())):
+            try:
+                self.execute(f"ALTER TABLE {target} DROP COLUMN IF EXISTS {quoted(name)}")
+            except duckdb.Error as exc:
+                raise Blocked(
+                    "needs_action",
+                    f"column {name!r} is now excluded but can't be removed from the mirror "
+                    f"({str(exc).splitlines()[0]}); drop what depends on it, then use the "
+                    '"Retry" action',
+                    code="drop_failed",
+                ) from None
 
     def _merge(self, target, keys, columns, path, *, precheck=True):
         retired = _retired_in_batch(columns)

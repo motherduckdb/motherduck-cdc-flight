@@ -40,11 +40,25 @@ from cdc_flight.apply import (
     create_mirror_table,
     types_for,
 )
-from cdc_flight.backfill import BackfillResult, GenerationFailed, standby_backfill
+from cdc_flight.backfill import (
+    BackfillResult,
+    GenerationFailed,
+    WaitingForIngest,
+    exclusion_change,
+    generation_excluded,
+    standby_backfill,
+)
 from cdc_flight.config import quoted, table_name
 from cdc_flight.generations import ACTIVE
 from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.mirror import RESERVED_PREFIX, TEXT_TYPES, Blocked, cast_sql, type_kept
+from cdc_flight.mirror import (
+    RESERVED_PREFIX,
+    TEXT_TYPES,
+    Blocked,
+    ExclusionState,
+    cast_sql,
+    type_kept,
+)
 from cdc_flight.pg_connect import check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
 from cdc_flight.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
@@ -75,9 +89,10 @@ def lsn_int(text):
     return (int(high, 16) << 32) + int(low, 16)
 
 
-def source_refusal(pg, config, relation_id, columns=None):
+def source_refusal(pg, config, relation_id, columns=None, excluded=()):
     """Why the source table can't be snapshotted, or None: kind, identity, publication,
-    and (inside the snapshot) the generation's columns."""
+    and (inside the snapshot) the generation's columns (`excluded`: its excluded names,
+    never generation columns)."""
     found = query(pg, "SELECT relkind,relreplident FROM pg_class WHERE oid=%s", [relation_id])
     if not found or tuple(found[0]) != ("r", "f"):
         return "needs a non-partitioned table with REPLICA IDENTITY FULL"
@@ -96,6 +111,7 @@ def source_refusal(pg, config, relation_id, columns=None):
             "AND NOT attisdropped AND attgenerated='' ORDER BY attnum",
             [relation_id],
         )
+        if r[0] not in excluded
     ] != [(c.name, c.type_oid, c.typmod) for c in columns]:
         return "changed its columns"
     return None
@@ -165,6 +181,9 @@ def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
     columns, _ = backfill.catalog(relation_id, table, types)
     if any(c.name.startswith(RESERVED_PREFIX) for c in columns):
         raise ApplyError(f"{table}: reserved column prefix")
+    # Column exclusion, as Backfill.start: the copy never reads an excluded column.
+    excluded = backfill.start_exclusion(relation_id, table, epoch, columns, ())
+    columns = [c for c in columns if c.name not in excluded]
     generation = uuid.uuid4().hex
     staging = f"{name}__gen_{generation[:12]}"
     backfill.pin_generation(table, relation_id, generation, epoch, low, deadline)
@@ -186,11 +205,13 @@ def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
                 "INSERT INTO {m}generations (generation_id,relation_id,mode,epoch,pin_lsn,"
                 "state,created_at,staging,key_columns,columns,chunks,rows,scan_done,catchup_lsn,"
                 "token,holder,expires_at,guard,updated_at,key_version,copy_started,"
-                "deletes_ignored,finality_mode,type_mapping) VALUES (?,?,?,?,?,'snapshotting',"
-                "current_timestamp,?,'[]',?,0,0,false,?,1,?,current_timestamp+?*INTERVAL "
-                "'1 second',uuid()::VARCHAR,current_timestamp,0,false,0,?,?)",
+                "deletes_ignored,finality_mode,type_mapping,excluded_columns) VALUES "
+                "(?,?,?,?,?,'snapshotting',current_timestamp,?,'[]',?,0,0,false,?,1,?,"
+                "current_timestamp+?*INTERVAL '1 second',uuid()::VARCHAR,current_timestamp,0,"
+                "false,0,?,?,?)",
                 [generation, relation_id, MODE, epoch, low, staging, column_json(columns), low]
-                + [run_id, backfill.config.lease_seconds, writer, types],
+                + [run_id, backfill.config.lease_seconds, writer, types]
+                + [ExclusionState(excluded).to_json(generation) if excluded else None],
             )
             target = f"{backfill.mirror}.{quoted(schema)}.{quoted(staging)}"
             current = dict(target=target, keys=(), schema=schema, capture_mode="append")
@@ -267,7 +288,9 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
         repl = None
         if fault:
             fault("after_import")
-        why = source_refusal(imp, config, gen["relation_id"], gen["columns"])
+        why = source_refusal(
+            imp, config, gen["relation_id"], gen["columns"], generation_excluded(gen)
+        )
         if why:
             raise GenerationFailed(f"before the snapshot, the source table {why}")
         if deadline is not None:
@@ -391,6 +414,7 @@ def catch_up(backfill, table, gen, token, *, deadline, fault=None):
             columns=column_json(columns),
             deletes_ignored=(gen["deletes_ignored"] or 0) + rows.deletes_ignored,
             last_truncate_lsn=rows.truncate_lsn or gen["last_truncate_lsn"],
+            **exclusion_change(columns, gen),
         )
         lease = backfill.lease(gen["generation_id"], token)
         try:
@@ -425,6 +449,8 @@ def run_table(backfill, table, relation_id, *, run_id, deadline=None, fault=None
             gen, token = start(backfill, table, relation_id, run_id, deadline=deadline, fault=fault)
         except LeaseBusy:
             return BackfillResult(table, "", "busy")
+        except WaitingForIngest as exc:
+            return BackfillResult(table, "", "waiting_for_ingest", detail=str(exc))
         except ApplyError as exc:
             gen = backfill.active(relation_id)
             if gen is None:

@@ -28,6 +28,7 @@ HOLD_CODES = frozenset(
         "history_lost",
         "retention_expired",
         "truncate",
+        "column_unexcluded",  # column exclusion: an excluded column back with values
         # catalog checks (catalog_checks.REASONS): needs_resync, or needs_action (append)
         "pk_replaced",
         "partitions_changed",

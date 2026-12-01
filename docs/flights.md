@@ -609,7 +609,10 @@ deadline. Then, while the status is `snapshotting`, `catching_up`,
 own `MOTHERDUCK_FLIGHT_ID`, never a config value).
 
 - Every re-triggered run passes `CDC_BACKFILL_START=0`. It only resumes the active
-  generation, so a retry never starts a second one.
+  generation, so a retry never starts a second one. The exception is a resync that
+  couldn't start yet because a column was removed from the table's excluded columns
+  and the "Ingest" Flight hasn't caught up with that change: it returns
+  `waiting_for_ingest` with no generation, and its re-triggered run starts again.
 - The chain stops on `published`, `failed` (exit 2), `idle`, or `busy`. `busy`
   means another run or an unexpired lease holds the generation, and that run's
   chain continues.

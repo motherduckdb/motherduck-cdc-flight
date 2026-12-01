@@ -198,5 +198,8 @@ def changes_row(relation_id, epoch, unit_start_lsn, frame_ordinal, excluded, rea
 CHANGES_INSERT = (
     "INSERT INTO {s}exclusion_changes (relation_id,epoch,unit_start_lsn,frame_ordinal,"
     "exclusion_hash,names,reason,recorded_at) VALUES (?,?,?,?,?,?,?,current_timestamp) "
-    "ON CONFLICT DO NOTHING"
+    # A later change at the same position is the set in force there: the latest wins (rows
+    # are written in order), also once an earlier one waited in exclusion_pending.
+    "ON CONFLICT DO UPDATE SET exclusion_hash=excluded.exclusion_hash,names=excluded.names,"
+    "reason=excluded.reason,recorded_at=excluded.recorded_at"
 )

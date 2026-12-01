@@ -30,6 +30,14 @@ from cdc_flight.format2 import UNCHANGED as UNCHANGED
 # The fold reads cells and never mutates them; read-only, so it can't start to.
 _NULL = MappingProxyType({"kind": "null", "value": None})
 _UNCHANGED = MappingProxyType({"kind": "unchanged", "value": None})
+# Format 3: a column ingest excludes (no value, ever). The fold sets nothing from it, and
+# it is never a mirror column (exclusion_step), so it's never read as absent or unknown.
+_EXCLUDED = MappingProxyType({"kind": "excluded", "value": None})
+EXCLUDED = 4  # format3.EXCLUDED (not imported: format 2 consumers don't load format 3)
+
+
+def _cell(kind):
+    return _NULL if kind == NULL else _EXCLUDED if kind == EXCLUDED else _UNCHANGED
 
 
 class Malformed(ValueError):
@@ -50,7 +58,7 @@ class Cells(Mapping):
         kind = self._kinds[i]
         if kind == TEXT:
             return {"kind": "value", "value": self._values[i]}
-        return _NULL if kind == NULL else _UNCHANGED
+        return _cell(kind)
 
     def __contains__(self, name):
         return name in self._positions
@@ -66,17 +74,23 @@ class Cells(Mapping):
             if kind == TEXT:
                 yield name, {"kind": "value", "value": value}
             else:
-                yield name, _NULL if kind == NULL else _UNCHANGED
+                yield name, _cell(kind)
 
 
-def cells(image, names, positions):
-    """A row image as Cells, or None; rejects a malformed image."""
+def cells(image, names, positions, excluded=()):
+    """A row image as Cells, or None; rejects a malformed image. `excluded`: the column
+    indices the event's exclusion set covers (format 3), EXCLUDED there and nowhere else."""
     if image is None:
         return None
     values, kinds = image["values"], image["kinds"]
     if len(values) != len(names) or len(kinds) != len(names):
         raise Malformed("row image width differs from its descriptor")
-    if kinds and (min(kinds) < NULL or max(kinds) > TEXT):
+    if excluded:
+        if any(kinds[i] != EXCLUDED for i in excluded) or kinds.count(EXCLUDED) != len(excluded):
+            raise Malformed("EXCLUDED cells differ from the exclusion set")
+        if min(kinds) < NULL or max(kinds) > EXCLUDED:
+            raise Malformed("ABSENT or an unknown tag in a source row image")
+    elif kinds and (min(kinds) < NULL or max(kinds) > TEXT):
         raise Malformed("ABSENT or an unknown tag in a source row image")
     # A TEXT cell must carry its value (None would stage as NULL). C-level counts: as many
     # Nones as non-TEXT cells. A TEXT None offset by a non-TEXT cell carrying a value
@@ -87,18 +101,19 @@ def cells(image, names, positions):
     return Cells(names, positions, values, kinds)
 
 
-def to_v1(event, names, positions=None):
+def to_v1(event, names, positions=None, excluded=()):
     """One logical event as the dict mirror.fold reads. The envelope (commit_lsn,
-    event_ordinal, commit_ts_us, txid, relation_id, ..., op) passes through unchanged."""
+    event_ordinal, commit_ts_us, txid, relation_id, ..., op) passes through unchanged.
+    `excluded`: the indices of the names the event's frame excludes (format 3)."""
     if positions is None:
         positions = {name: i for i, name in enumerate(names)}
     kind = event["old_tuple_kind"]
     if kind not in (OLD_NONE, OLD_KEY, OLD_FULL):
         raise Malformed(f"unknown old_tuple_kind {kind!r}")
-    old = cells(event["old"], names, positions)
+    old = cells(event["old"], names, positions, excluded)
     if (old is None) != (kind == OLD_NONE):
         raise Malformed("old_tuple_kind disagrees with the old image")
-    new = cells(event["new"], names, positions)
+    new = cells(event["new"], names, positions, excluded)
     return dict(event, full_old=kind == OLD_FULL, payload={"old": old, "new": new})
 
 

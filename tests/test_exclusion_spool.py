@@ -155,3 +155,129 @@ def test_a_durable_open_unit_recovers_its_exclusion_sets_and_replays(tmp_path, d
                 replay.feed(wire)
     finally:
         side.con.close()
+
+
+@pytest.mark.parametrize("described", [True, False], ids=["relation", "unit-start"])
+def test_a_list_changed_inside_an_open_unit_replays_and_activates_past_the_prefix(
+    tmp_path, monkeypatch, described
+):
+    """An active store, a durable open unit written with no exclusion, then a list for the
+    table (no history for this unit): the prefix replays under the set its descriptors
+    recorded (none), and the list activates at the first Relation message past it,
+    recorded as configured. Before, the run started under the list and refused the
+    replay as differing, which never completed the unit."""
+    from test_exclusion_ingest import stored_anywhere
+
+    from cdc_flight import ingest_backend
+    from cdc_flight.ingest_backend import Backend2
+
+    side = Side(tmp_path, "c1", "sql", LAYOUT, max_commits=3, apply_options={})
+    try:
+        with side.log.transaction():
+            ex.ensure_objects(side.log.execute)
+        cells = ("1", "2.5", "plain")
+        commit(side, 100, cells)
+        commit(side, 110, ("2", "2.5", "plain"))
+        columns = LAYOUT["columns"]
+        baseline = ex.Baseline((1, 2, 3), tuple(c[1] for c in columns), (20, 1700, 25), 3)
+        state = ex.Exclusion(frozenset({"t"}), frozenset({3}), baseline)
+        side.log.execute(
+            "UPDATE {s}tables SET excluded_columns=?,exclusion_baseline=? WHERE relation_id=?",
+            [state.to_json(), baseline.to_json(), OID],
+        )
+        side.log.execute("UPDATE {s}protocol_v2 SET min_reader=?", [ex.EXCLUSION_READER])
+        side.log.forget()
+        catalog = [(i + 1, c[1], c[2], 3) for i, c in enumerate(columns)]
+        monkeypatch.setattr(ingest_backend, "query", lambda regular, sql, params: catalog)
+        side.log.acquire("writer")
+        try:
+            recovery = side.log.recovery()
+            assert recovery.open_anchor is not None and recovery.prefix
+            backend = Backend2(side.log)
+            backend.setup_exclusions(recovery, regular=None)
+            assert backend.exclusions[OID] == frozenset()  # the prefix's set
+            assert backend.pending_configured == []  # not at this unit's start
+            spool = backend.spool(
+                side.log_config,
+                {OID: ("id",), 102: ("id",), 900: ("id",)},
+                900,
+                "marker",
+                recovery,
+            )
+            relation = pgstream.relation(OID, "public", "items", "f", columns)
+            items = []
+            for wire in (
+                relation,
+                *_commit_wire(100, cells),
+                *_commit_wire(110, ("2",) + cells[1:]),
+            ):
+                items += spool.feed(wire)  # the prefix replays byte-identically
+            if described:  # a Relation message past the prefix: active from it
+                wires = (relation, *_commit_wire(120, ("3", "2.5", "SECRET-c1")))
+            else:
+                # pgoutput sent the Relation message inside the prefix (once per session):
+                # the open unit ends under its set, and the next unit starts under the list.
+                wires = (*_commit_wire(120, ("3", "2.5", "plain")),)
+                wires += (*_commit_wire(130, ("4", "2.5", "SECRET-c1")),)
+                wires += (*_commit_wire(140, ("5", "2.5", "SECRET-c1-b")),)  # a durable chunk
+            for wire in wires:
+                items += spool.feed(wire)
+            events = spool.drain_exclusion_events()
+            assert [e[3:5] for e in events] == [(frozenset({"t"}), "configured")]
+            for event in events:
+                spool.add_exclusion_event(event)
+            side.log.append(items, partition_day="20261106")
+        finally:
+            side.log.release()
+        assert stored_anywhere(side.log, "SECRET-c1") == 0
+        rows = side.log.execute(
+            "SELECT names,reason FROM {s}exclusion_changes WHERE relation_id=?", [OID]
+        ).fetchall()
+        assert rows == [('["t"]', "configured")]
+    finally:
+        side.con.close()
+
+
+def _commit_wire(lsn, cells):
+    return (
+        pgstream.begin(lsn, lsn, 7),
+        pgstream.insert(OID, cells),
+        pgstream.commit(lsn, lsn + 5, lsn),
+    )
+
+
+def test_a_later_change_at_the_same_position_replaces_the_history_row():
+    """A change waiting in exclusion_pending and a later one at the same position: the
+    latest is the set in force there (ON CONFLICT DO UPDATE, rows written in order)."""
+    import duckdb
+
+    con = duckdb.connect()
+    con.execute("CREATE SCHEMA s")
+    run = lambda sql, params=None: con.execute(sql.replace("{s}", "s."), params or [])  # noqa: E731
+    run(ex.CHANGES_DDL)
+    run(ex.CHANGES_INSERT, ex.changes_row(1, 1, 90, 2, {"a"}, "verified"))
+    run(ex.CHANGES_INSERT, ex.changes_row(1, 1, 90, 2, {"a", "b"}, ex.UNVERIFIED))
+    assert run("SELECT names,reason FROM s.exclusion_changes").fetchall() == [
+        ('["a", "b"]', ex.UNVERIFIED)
+    ]
+
+
+def test_a_flagged_table_that_widens_further_records_unverified():
+    """C3: an already-widened table's verify answers every non-key column with reason
+    unverified_schema_change and no registry change: a new column grows the set and is
+    recorded with that reason; the same set again records nothing."""
+    calls = []
+
+    def verify(oid, relation):
+        calls.append(oid)
+        names = frozenset(n for _f, n, _t, _m in relation.columns if n != "id")
+        return names, ex.UNVERIFIED, None
+
+    s = spool(exclusions={101: {"a", "b"}}, verify=verify)
+    s.feed(REL)
+    assert s.drain_exclusion_events() == []  # nothing grew
+    txn(s, 100, pgstream.insert(101, ("1", "x", "y")))
+    wider = pgstream.relation(101, "public", "items", "f", COLS + ((0, "c", 25, -1),))
+    s.feed(wider)
+    (event,) = s.drain_exclusion_events()
+    assert event[3:5] == (frozenset({"a", "b", "c"}), ex.UNVERIFIED)

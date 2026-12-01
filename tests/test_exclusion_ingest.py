@@ -206,3 +206,98 @@ def test_an_unverified_widening_stays_and_holds_in_the_next_run(stores, populate
     assert stored_anywhere(log, SECRET) == 0
     assert len(changes(log, oid)) == rows
     assert oid in log.exclusion_holds
+
+
+def mirror_hits(backfill, text):
+    """Rows of any table in the mirror database (mirror tables, staging, _cdc) holding
+    `text`."""
+    con, database = backfill.con, backfill.config.mirror_database
+    tables = con.execute(
+        "SELECT schema_name,table_name FROM duckdb_tables() WHERE database_name=?", [database]
+    ).fetchall()
+    return sum(
+        con.execute(
+            f'SELECT count(*) FROM "{database}"."{schema}"."{table}" t '
+            "WHERE to_json(t)::VARCHAR LIKE ?",
+            [f"%{text}%"],
+        ).fetchone()[0]
+        for schema, table in tables
+    )
+
+
+@pytest.mark.postgres
+def test_a_resync_under_a_list_never_reads_the_column(stores, populated2):  # noqa: F811
+    """The privacy test for a snapshot and its apply: rows holding the sentinel exist at
+    the source before the resync; the snapshot's SELECT leaves the column out, the
+    catch-up and apply see EXCLUDED cells, and no value reaches the log or the mirror."""
+    from dataclasses import replace
+
+    from cdc_flight.apply2 import Apply2
+
+    source, other, ingest, log, backfill, retention = populated2
+    big = f"{source.schema}.big"
+    stamp(log, ex.EXCLUSION)
+    assert run_once(ingest, log).status == "drained"
+    oid = configure(log, source, big, {"v"})
+    source.execute("UPDATE big SET v=%s WHERE id %% 5 = 0", [SECRET])
+    assert run_once(ingest, log).status == "drained"
+    statuses, snapshot_columns = [], None
+    for i in range(200):
+        result = backfill.run_table(big, max_chunks=4)
+        statuses.append(result.status)
+        gen = backfill.active(oid)
+        if snapshot_columns is None and gen is not None:
+            snapshot_columns = [c.name for c in gen["columns"]]  # its SELECT list
+        if result.status in ("published", "failed", "refused"):
+            break
+        source.execute("INSERT INTO big VALUES (%s, %s, 'n')", [800000 + i, SECRET + "-c"])
+        assert run_once(ingest, log).status == "drained"
+    assert result.status == "published", (result, statuses[-3:])
+    # The snapshot's own columns (its SELECT list) never had it: a later DROP isn't enough.
+    assert snapshot_columns == ["id", "note"]
+    published = backfill.generation(result.generation)
+    assert json.loads(published["excluded_columns"])["names"] == ["v"]
+    apply = Apply2(stores[0].con, replace(backfill.config, tables=(big,)), retention=retention())
+    source.execute("INSERT INTO big VALUES (900009, %s, 'after')", [SECRET + "-a"])
+    assert run_once(ingest, log).status == "drained"
+    [outcome] = apply.run()
+    assert outcome.status == "caught_up", outcome
+    current = apply.state(oid)
+    assert [c.name for c in current["columns"]] == ["id", "note"]
+    assert current["exclusion"].names == {"v"}
+    assert mirror_hits(backfill, SECRET) == 0
+    assert stored_anywhere(log, SECRET) == 0
+    mirrored = apply.con.execute(f"SELECT count(*) FROM {current['target']}").fetchone()[0]
+    assert mirrored == source.execute("SELECT count(*) FROM big")[0][0]
+
+
+@pytest.mark.postgres
+def test_a_resync_waits_for_ingest_to_stop_excluding_a_removed_column(stores, populated2):  # noqa: F811
+    source, other, ingest, log, backfill, retention = populated2
+    big = f"{source.schema}.big"
+    stamp(log, ex.EXCLUSION)
+    assert run_once(ingest, log).status == "drained"
+    oid = configure(log, source, big, {"v"})
+    source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
+    assert run_once(ingest, log).status == "drained"
+    assert changes(log, oid)[-1][0] == '["v"]'
+    # The list loses v; ingest hasn't run since, so its last recorded set still has it.
+    log.execute(
+        "UPDATE {s}tables SET excluded_columns=? WHERE relation_id=?",
+        [json.dumps(dict(names=[], attnums=[])), oid],
+    )
+    # Nothing starts and nothing fails: the run waits (the chain re-triggers the start).
+    result = backfill.run_table(big, max_chunks=1)
+    assert (result.status, result.generation) == ("waiting_for_ingest", "")
+    assert result.detail == (
+        f'{big}: waiting for the "Ingest" Flight to catch up with the change to its excluded '
+        "columns; the resync starts after its next run"
+    )
+    assert backfill.active(oid) is None
+    # The next ingest run records the shorter set; the re-triggered start then snapshots,
+    # with the column (no longer excluded).
+    assert run_once(ingest, log).status == "drained"
+    assert changes(log, oid)[-1] == ("[]", "configured")
+    result = backfill.run_table(big, max_chunks=1)
+    assert result.status == "snapshotting", result
+    assert [c.name for c in backfill.active(oid)["columns"]] == ["id", "v", "note"]

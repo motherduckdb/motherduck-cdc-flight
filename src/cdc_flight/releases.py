@@ -2,6 +2,7 @@
 
 import logging
 
+from cdc_flight.exclusion import EXCLUSION
 from cdc_flight.mirror import COLUMN_RETIRE, FORMAT3, NATIVE_TYPES  # noqa: F401 (tests read them here)
 
 logger = logging.getLogger(__name__)
@@ -28,7 +29,9 @@ RELEASE_STAMPED = ("apply", "backfill", "table-action", "table-membership", "qua
 # so they record their level too (record_release, record_deployed); RELEASE_STAMPED's own
 # uses (the keyless guard, dropped columns, native types) are unchanged.
 LOG_READERS = RELEASE_STAMPED + ("ingest", "compact", "epoch", "delete-source")
-STAMP = {command: FORMAT3 for command in LOG_READERS}
+# Column exclusion (exclusion.EXCLUSION): a configured list activates only once every log
+# reader handles EXCLUDED cells (apply folds them and drops the column).
+STAMP = {command: EXCLUSION for command in LOG_READERS}
 # Every other Flight command needs no stamp; why is RELEASE_UNSTAMPED in
 # tests/test_keyless_guard.py (kept out of the Flight code).
 

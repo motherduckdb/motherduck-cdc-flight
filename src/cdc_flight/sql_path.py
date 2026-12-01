@@ -13,7 +13,7 @@ import duckdb
 
 from cdc_flight import sql_fold
 from cdc_flight.apply import _DryRun
-from cdc_flight.mirror import Blocked, reconcile
+from cdc_flight.mirror import Blocked, ExclusionState, reconcile
 
 # C4: a page's frames are read client-side in one piece only when its charged wire
 # bytes (the unit ledger's bytes, known before any frame is read) are at most this:
@@ -65,9 +65,19 @@ class SqlImages:
         return sql_fold.source_sql(self.batch.layout, self.relation_id, self.batch.frames)
 
 
+def excluded_positions(descriptors, desc):
+    """{exclusion hash: the 1-based positions of its names in `desc`} for every exclusion
+    set of the page (format 3; empty without any): the SQL plan's EXCLUDED check."""
+    return {
+        digest: tuple(i + 1 for i, name in enumerate(desc.names) if name in names)
+        for digest, names in getattr(descriptors, "exclusions", {}).items()
+    }
+
+
 def versions_of(descriptors, relation_id):
     """sql_fold.plan_sql's `versions` for one relation: {version: (column count, key
-    positions)}. None: one version under two key layouts (the Python fold decides)."""
+    positions, {exclusion hash: excluded positions})}. None: one version under two key
+    layouts (the Python fold decides)."""
     versions = {}
     for (oid, _, _), desc in descriptors.items():
         if oid != relation_id:
@@ -77,11 +87,12 @@ def versions_of(descriptors, relation_id):
         versions[desc.version] = (
             len(desc.names),
             tuple(desc.names.index(k) + 1 for k in desc.keys),
+            excluded_positions(descriptors, desc),
         )
     return versions
 
 
-def decide(relation_id, facts, descriptors, columns, keys, retired=(), types=1):
+def decide(relation_id, facts, descriptors, columns, keys, retired=(), types=1, exclusion=None):
     """Whether one table's page folds in SQL, from the page's facts and the table's own
     mirror `columns` and `keys` (read under its lease).
 
@@ -93,7 +104,11 @@ def decide(relation_id, facts, descriptors, columns, keys, retired=(), types=1):
     `retired`: the table's retired column names. A page that changes the column set (a
     column lost, or a retired one back) falls back as "column_set": only the Python fold
     retires, re-adds or holds (Apply.fold_batch); the SQL fold never changes it.
-    `types`: the mirror's type mapping revision (mirror.reconcile)."""
+    `types`: the mirror's type mapping revision (mirror.reconcile). `exclusion`: the
+    generation's (mirror.ExclusionState): the SQL fold takes a page only when its events'
+    exclusion set is the generation's, every name of it already seen excluded; any other
+    page ("exclusion": a set that changes, or values still present for a name) folds in
+    Python, which drops, records or holds (mirror.exclusion_step)."""
     if facts.block_at is not None:
         return facts.block_reason, None, None
     if facts.key_changes:
@@ -102,14 +117,19 @@ def decide(relation_id, facts, descriptors, columns, keys, retired=(), types=1):
         return None, columns, None
     if len(facts.layouts) != 1:
         return "layouts", None, None
-    version, key_hash = facts.layouts[0]
+    version, key_hash, *rest = facts.layouts[0]
+    digest = rest[0] if rest else None
+    step = descriptors.exclusions[digest] if digest else frozenset()
+    exclusion = exclusion or ExclusionState()
+    if step != exclusion.names or exclusion.seen != exclusion.names:
+        return "exclusion", None, None
     desc = descriptors.get((relation_id, version, key_hash))
     if desc is None:
         raise ValueError("format-2 event references an unknown descriptor")
     if tuple(desc.keys) != tuple(keys):
         return "key_layout", None, None  # the Python path holds needs_resync
     try:
-        merged = reconcile(columns, desc.json, keys, types=types)
+        merged = reconcile(columns, desc.json, keys, types=types, hidden=step)
     except Blocked:
         names = set(desc.names)
         if any(c.name not in names for c in columns or ()):
