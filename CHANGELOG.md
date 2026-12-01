@@ -16,14 +16,15 @@ exclusion are one-way for a source.
   - Set the list with the "Change excluded columns" action (a dry-run preview, then a confirmed run), or when
     enabling a table (the "Enable" action's `CDC_EXCLUDE`). `apply_status.excluded_columns` lists a table's.
   - Adding an exclusion takes effect from the next ingest run; the mirror drops the column then. Values
-    captured earlier stay in the change log until compaction drops those days. Removing an exclusion starts a
-    resync.
+    captured before then stay in the change log until compaction drops those days, after every mirror of the
+    source has applied them, and in any database history (snapshots, point-in-time restore) until it expires.
+    Removing an exclusion starts a resync.
   - Ingest checks the source catalog at every schema change of such a table. A change it can't match to the
     excluded columns (a rename of one of them) hides every column except the key and holds the table.
   - One-way: once an exclusion takes effect on a source, an earlier release refuses the source.
 - **Native mirror types**: a table's mirror built after every Flight runs this release (a new table, or a
-  resync) maps uuid to UUID, interval to INTERVAL, and one-dimensional arrays of common types to LISTs, instead
-  of VARCHAR. Existing mirrors keep their types until resynced. The "Resync" action's `CDC_TYPES=text` keeps
+  resync) maps uuid to UUID, interval to INTERVAL, and one-dimensional arrays of common types to LISTs
+  (interval and arrays outside key columns), instead of VARCHAR. Existing mirrors keep their types until resynced. The "Resync" action's `CDC_TYPES=text` keeps
   PostgreSQL's text form for a table whose values native types can't hold
   ([docs/how-it-works.md](docs/how-it-works.md)).
 - **A resync that ingest hasn't caught up with waits** (`waiting_for_ingest`) and starts after the next
