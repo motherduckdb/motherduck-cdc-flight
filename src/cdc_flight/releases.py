@@ -75,14 +75,7 @@ def format3_ready(rows):
     change log (LOG_READERS) has recorded FORMAT3 or later, or is declared not deployed.
     `rows`: [{'c': command, 'g': level, 'n': not_deployed_by}]. Read only while the store
     is format 2; once it says 3 nothing consults it again."""
-    by_command = {r["c"]: r for r in rows or ()}
-    for command in LOG_READERS:
-        row = by_command.get(command)
-        if row is None or (row["g"] is None and row["n"] is None):
-            return False
-        if row["g"] is not None and row["g"] < FORMAT3:
-            return False
-    return True
+    return not format3_waiting(rows)
 
 
 def declare_absent(execute, command, actor):
