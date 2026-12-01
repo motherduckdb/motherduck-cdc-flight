@@ -11,6 +11,10 @@ notifier"): plan, then --apply --expect <digest>, as scripts/deploy_flights.py d
   defaults) and installs the alerts view.
 - The file holds names, never secret values; the channels' keys are in a Flights secret,
   checked by name only.
+- `routes = "none"` deploys it with no channels: alerts are evaluated and recorded in
+  `alert_state`, nothing is sent, and no secret is needed (one is attached only if the file
+  names it, for HEARTBEAT_URL). An empty or missing `routes` is refused, so that's never an
+  accident.
 """
 
 import argparse
@@ -32,6 +36,7 @@ COMMAND = "notify"
 SOURCE = "*"
 DEFAULT_SCHEDULE = "*/5 * * * *"
 MAX_RUNTIME_S = 240  # below the notifier's lease (notifier.LEASE_S)
+NO_CHANNELS_LINE = "channels: none (alerts recorded only)"
 CHART = Path(__file__).resolve().parents[1] / "flights/charts/notify.mmd"
 SCHEMA = {
     "": {"org", "notifier", "alerts"},
@@ -61,7 +66,7 @@ class NotifierFile:
     name: str
     schedule: str
     instance: str | None
-    secret: str
+    secret: str | None  # None: no channels and no secret named
     config: dict
     alerts: tuple
     database: str
@@ -105,14 +110,24 @@ def load(path):
     instance = n.get("instance", "F4")
     if instance not in df.INSTANCES:
         raise SourceError(f"notifier.instance must be one of {df.INSTANCES}")
-    secret = n.get("secret", notifier.SECRET)
-    if not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", secret):
+    routes = n.get("routes", "")
+    if not isinstance(routes, str) or not routes.strip():
+        raise SourceError(
+            'notifier.routes is required, for example "slack:page,notify,digest", '
+            'or "none" for no channels'
+        )
+    no_channels = routes.strip() == notifier.NO_CHANNELS
+    # No channels: no secret unless named (it can hold HEARTBEAT_URL).
+    secret = n.get("secret", None if no_channels else notifier.SECRET)
+    if secret is not None and (
+        not isinstance(secret, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]{0,63}", secret)
+    ):
         raise SourceError("notifier.secret must be a Flights secret name")
     database = n.get("ops_database", notifier.DATABASE)
     config = {
         "CDC_OPS_DATABASE": database,
-        "CDC_ALERT_SECRET": secret,
-        "CDC_ALERT_ROUTES": n.get("routes", ""),
+        "CDC_ALERT_SECRET": secret or "",
+        "CDC_ALERT_ROUTES": routes.strip(),
         "CDC_ALERT_DIVE_URL": n.get("dive_url", ""),
         "CDC_ALERT_DIGEST_HOUR_UTC": str(n.get("digest_hour_utc", 8)),
         "CDC_ALERT_MESSAGE_DETAIL": n.get("message_detail", "names"),
@@ -127,8 +142,6 @@ def load(path):
         raise SourceError(
             "notifier settings must be strings (digest_hour_utc and smtp_port numbers)"
         )
-    if not config["CDC_ALERT_ROUTES"]:
-        raise SourceError('notifier.routes is required, for example "slack:page,notify,digest"')
     # The notifier validates its config the same way at run time; refuse it here first.
     # Secrets are checked by name (preconditions); here they're stand-ins.
     probe = {**config, **{f"{secret}_{k}": "set" for k in notifier.SECRET_KEYS}}
@@ -150,7 +163,7 @@ def desired(nf):
         source_code=build_notifier.source(),
         requirements_txt=build_notifier.requirements(),
         config=dict(nf.config),
-        secrets=(nf.secret,),
+        secrets=(nf.secret,) if nf.secret else (),
         instance=nf.instance,
         max_runtime_sec=MAX_RUNTIME_S,
         schedule=nf.schedule,
@@ -229,7 +242,7 @@ def main(argv=None, md=None):
         raise SystemExit(
             f"refused: this token is signed in to the organization {org!r}, the file names {nf.org!r}"
         )
-    if nf.secret not in md.secret_names():
+    if nf.secret and nf.secret not in md.secret_names():
         raise SystemExit(
             f"refused: missing Flights secret {nf.secret!r} (create it in the MotherDuck UI)"
         )
@@ -238,6 +251,8 @@ def main(argv=None, md=None):
         f"notifier in {nf.org} ({len(build_notifier.source().encode())} bytes, {build_notifier.requirements().strip()}):"
     )
     print("  " + step.line())
+    if nf.config["CDC_ALERT_ROUTES"] == notifier.NO_CHANNELS:
+        print("  " + NO_CHANNELS_LINE)
     for line in df.alert_lines(nf.alerts):
         print("  " + line.replace("alerts:", "alerts (every source's defaults):", 1))
     dig = df.digest(nf.org, [step], nf.alerts)

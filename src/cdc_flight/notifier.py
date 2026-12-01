@@ -40,6 +40,7 @@ SECRET_KEYS = (
     "HEARTBEAT_URL",
 )
 CHANNELS = ("slack", "webhook", "pagerduty", "email")
+NO_CHANNELS = "none"  # CDC_ALERT_ROUTES for no channels: alerts recorded, never sent
 LEASE_S = 300  # above the Flight's max runtime (deploy: 240 s)
 RESOLVE_ABSENT_RUNS = 2  # an alert resolves once absent this many evaluations...
 RESOLVE_ABSENT_S = 240  # ...at least this far apart (the flap guard)
@@ -125,8 +126,11 @@ class Settings:
 
 
 def parse_routes(text):
-    """'slack:page,notify,digest;pagerduty:page' -> {channel: {severities}}."""
+    """'slack:page,notify,digest;pagerduty:page' -> {channel: {severities}}. 'none' (no
+    channels, chosen at deploy) -> {}: alerts are evaluated and recorded, nothing is sent."""
     routes = {}
+    if text.strip() == NO_CHANNELS:
+        return routes
     for part in filter(None, (p.strip() for p in text.split(";"))):
         channel, _, levels = part.partition(":")
         channel = channel.strip()
@@ -513,7 +517,9 @@ def _open(con, settings, a, now_s, counts):
         [key, now_s - FLAP_WINDOW_S],
     ).fetchone()[0]
     flapping = reopens >= FLAP_REOPENS
-    sendable = a["severity"] != alert_rules.DIGEST
+    # No channels: nothing is queued and the episode stays un-notified, so a channel added
+    # later sends it (_still_open).
+    sendable = a["severity"] != alert_rules.DIGEST and bool(settings.routes)
     # A page always goes out; a flapping notify says so once (its first flapping episode),
     # then waits for an hour of being continuously open (_still_open).
     send = sendable and (
@@ -537,23 +543,28 @@ def _open(con, settings, a, now_s, counts):
 def _still_open(con, settings, a, e, now_s, counts):
     q = quote(settings.database)
     up = RANK[a["severity"]] < RANK[e["severity"]]
+    live = bool(settings.routes)
+    # Un-notified: held while flapping (sent after an hour open), or opened with no channels
+    # (sent once a channel is routed).
     late = (
-        not e["notified"]
+        live
+        and not e["notified"]
         and a["severity"] != alert_rules.DIGEST
-        and now_s - e["first_seen_s"] >= FLAP_QUIET_S
+        and (not e["flapping"] or now_s - e["first_seen_s"] >= FLAP_QUIET_S)
     )
     con.execute(
         f"UPDATE {q}.main.alert_state SET last_seen_at = to_timestamp(?), absent_count = 0, first_absent_at = NULL, "
         "message = ?, action = ?, source_label = ?, severity = CASE WHEN ? THEN ? ELSE severity END, "
         "notified = notified OR ? WHERE alert_key = ? AND episode = ?",
-        [now_s, a["message"], a["action"], a.get("source_label"), up, a["severity"], up or late,
-         a["alert_key"], e["episode"]],
+        [now_s, a["message"], a["action"], a.get("source_label"), up, a["severity"],
+         (up and live) or late, a["alert_key"], e["episode"]],
     )  # fmt: skip
     if up and e["notified"]:
         counts["escalated"] += 1
         queue(con, settings, a, e["episode"], "escalate", flapping=e["flapping"])
-    elif up or late:
-        # held while flapping, now escalated or open for an hour: its open message, once
+    elif (up and live) or late:
+        # held (flapping, or no channel until now), now escalated, open for an hour or routed:
+        # its open message, once
         queue(con, settings, a, e["episode"], "open")
 
 
@@ -914,7 +925,11 @@ def run(con, settings, transport, lister=None, now_s=None):
         result["sent"], result["failed"] = deliver(
             con, settings, transport, now_s if now_s is not None else read_at
         )
-        step("deliver", "failed" if result["failed"] else "ok", rows=result["sent"])
+        if not settings.routes:
+            result["channels"] = NO_CHANNELS
+            step("deliver", "skipped")
+        else:
+            step("deliver", "failed" if result["failed"] else "ok", rows=result["sent"])
         step("heartbeat", "running")
         try:
             transport.ping()

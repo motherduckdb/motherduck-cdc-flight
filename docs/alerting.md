@@ -176,6 +176,27 @@ sent every time, marked "(flapping)". No resolve is sent for an alert whose open
   the Flight's run log says why (and the external heartbeat monitor, if set, alerts).
 - A deleted source's open alerts close without a resolve message.
 
+### Without a channel
+
+To start before any channel exists, set `routes = "none"`. An empty or missing `routes` is
+refused, so a notifier with no channels is always a choice.
+- The notifier evaluates alerts every run and keeps their episodes in `cdc_ops.alert_state`
+  (opened, escalated, resolved), and the `alerts` view, the heartbeat and the observations
+  work as usual.
+- Nothing is sent and nothing is written to `alert_outbox`, so there's no digest and no
+  `notifier_failing`.
+- No Flights secret is needed. Name one with `secret` only for `HEARTBEAT_URL`.
+- The plan shows `channels: none (alerts recorded only)`.
+
+To add a channel later:
+1. Create the Flights secret with the channel's keys (below).
+2. Set `routes` (and `secret`, if it isn't `cdc_alerts`) in the notifier file.
+3. Plan and apply again. The update replaces the Flight's config and secret.
+
+The first run after the update sends each alert that's still open, once (and its resolve
+later). Alerts that opened and resolved while there was no channel are never sent; their
+episodes stay in `alert_state`.
+
 ### Channels and settings
 
 Routes and options are the Flight's config; the channels' keys are in one Flights secret
@@ -183,7 +204,7 @@ Routes and options are the Flight's config; the channels' keys are in one Flight
 
 | Config | Meaning |
 |---|---|
-| `CDC_ALERT_ROUTES` | `channel:severities;…`, for example `slack:page,notify,digest;pagerduty:page`. Channels: `slack`, `webhook`, `pagerduty`, `email` |
+| `CDC_ALERT_ROUTES` | `channel:severities;…`, for example `slack:page,notify,digest;pagerduty:page`. Channels: `slack`, `webhook`, `pagerduty`, `email`. `none`: no channels (above) |
 | `CDC_ALERT_DIVE_URL` | the operations Dive's link, added to every message |
 | `CDC_ALERT_DIGEST_HOUR_UTC` | the digest's hour, 0–23 (default 8) |
 | `CDC_ALERT_MESSAGE_DETAIL` | `names` (default) or `ids`: `ids` sends only source ids and rule names, no labels, table names or texts, and a hash in place of the alert key (keys embed table names) |
