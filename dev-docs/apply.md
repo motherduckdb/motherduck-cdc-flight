@@ -200,8 +200,27 @@ Types follow the design's type mapping ([design.md](design.md#type-mapping)). Va
 cast inside the MERGE, so a value the mirror type rejects fails the transaction.
 In detail:
 
-- Arrays, `uuid`, `interval`, network types, enums, domains, ranges and unknown
-  types are stored as their PostgreSQL text form. Arrays are not converted to JSON.
+- **Type mapping revisions.** Each generation records its revision
+  (`generations.type_mapping`, copied to `apply_state.type_mapping`; NULL is 1), fixed when
+  it starts (`apply.types_for`): revision 2 (native) once every stamped Flight records
+  `NATIVE_TYPES`, unless the owner's resync asked for text (`CDC_TYPES=text`); else 1. A
+  mirror never changes revision: reconcile, the SQL path, backfill's catalog and
+  `type_identity` all map under the mirror's own revision, and a column keeps a stored
+  revision-1 type (`mirror.kept_dtype`: one an older build added, or a source retype to a
+  natively mapped type, which goes through `type_kept` as in revision 1).
+- **Revision 1 (text):** arrays, `uuid`, `interval`, network types, enums, domains, ranges
+  and unknown types are stored as their PostgreSQL text form. Arrays are not converted to
+  JSON.
+- **Revision 2 (native):** `uuid` is `UUID`, key or not (PostgreSQL prints one canonical
+  text per value, so the folds' text grouping still matches the typed key). Outside the
+  key, `interval` is `INTERVAL` and one-dimensional arrays of mapped element types are
+  LISTs; in the key they stay text (interval equality normalizes, as float `-0` does).
+  `cast_sql` parses PostgreSQL's interval output (IntervalStyle `postgres`, pinned by the
+  binding) and array output strictly in SQL, the same expression in both folds, backfill
+  and append: months, days and microseconds stay apart; a bare `NULL` element is NULL and a
+  quoted `"NULL"` is the string. A value that doesn't fit (a multi-dimensional array,
+  non-default bounds, an infinite interval) fails the cast: a hold, whose detail names the
+  "Resync" action with text types. Everything else is as revision 1.
 - `numeric` without a typmod, or with precision above 38 or a negative scale, is
   `VARCHAR` text. Inference from observed values (DECIMAL(38,s)) is not
   implemented.

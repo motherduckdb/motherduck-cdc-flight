@@ -69,6 +69,7 @@ FLIGHT_CONFIG = {
         "CDC_BACKFILL_TABLE",
         "CDC_BACKFILL_ABANDON",
         "CDC_BACKFILL_START",
+        "CDC_BACKFILL_TYPES",
         "CDC_BACKFILL_CHUNK_ROWS",
         "CDC_APPEND_SNAPSHOT_MAX_BYTES",
         "CDC_PUBLICATION",
@@ -92,6 +93,7 @@ FLIGHT_CONFIG = {
         "CDC_RENAMES",
         "CDC_DROPS",
         "CDC_DROP_MODE",
+        "CDC_TYPES",
         "CDC_CONFIRM",
         "CDC_DRY_RUN",
         "CDC_PREVIEW_ID",
@@ -214,6 +216,8 @@ def flight_id(environ, key, default=""):
 CHAIN_STATE = (
     "CDC_BACKFILL_TABLE",
     "CDC_BACKFILL_START",
+    # Read only when a run starts a generation (its type mapping): never carried.
+    "CDC_BACKFILL_TYPES",
     "CDC_BACKFILL_ABANDON",
     "CDC_BACKFILL_STALLED_RUNS",
     "CDC_BACKFILL_WAITING_RUNS",
@@ -387,6 +391,7 @@ def after_backfill(result, chain, trigger, *, ingest_lsn=0, sleep=time.sleep):
         **chain.carried,
         "CDC_BACKFILL_TABLE": chain.table,
         "CDC_BACKFILL_START": "0",
+        "CDC_BACKFILL_TYPES": "",
         "CDC_BACKFILL_ABANDON": "",
         "CDC_BACKFILL_STALLED_RUNS": str(stalled),
         "CDC_BACKFILL_WAITING_RUNS": str(waiting),

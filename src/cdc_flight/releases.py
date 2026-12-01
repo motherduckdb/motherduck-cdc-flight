@@ -2,7 +2,7 @@
 
 import logging
 
-from cdc_flight.mirror import COLUMN_RETIRE
+from cdc_flight.mirror import COLUMN_RETIRE, NATIVE_TYPES  # noqa: F401 (COLUMN_RETIRE: tests read it here)
 
 logger = logging.getLogger(__name__)
 
@@ -21,7 +21,9 @@ APPEND_SNAPSHOT = 2
 RELEASE_STAMPED = ("apply", "backfill", "table-action", "table-membership", "quarantine")
 # Each stamped command records the release level its code carries: the levels are
 # cumulative, so one number per command says every guard it has.
-STAMP = {command: COLUMN_RETIRE for command in RELEASE_STAMPED}
+# Native mirror types (NATIVE_TYPES): a new generation takes type mapping revision 2 only
+# once every stamped command runs it (apply.types_for).
+STAMP = {command: NATIVE_TYPES for command in RELEASE_STAMPED}
 # Every other Flight command needs no stamp; why is RELEASE_UNSTAMPED in
 # tests/test_keyless_guard.py (kept out of the Flight code).
 

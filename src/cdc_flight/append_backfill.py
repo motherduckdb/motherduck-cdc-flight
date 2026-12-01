@@ -31,7 +31,15 @@ from cdc_flight.append_apply import (
     start_decision,
     write_append,
 )
-from cdc_flight.apply import DATA_ERRORS, ApplyError, LeaseBusy, column_json, create_mirror_table
+from cdc_flight.apply import (
+    DATA_ERRORS,
+    RELEASES_SQL,
+    ApplyError,
+    LeaseBusy,
+    column_json,
+    create_mirror_table,
+    types_for,
+)
 from cdc_flight.backfill import BackfillResult, GenerationFailed, standby_backfill
 from cdc_flight.config import quoted, table_name
 from cdc_flight.generations import ACTIVE
@@ -149,7 +157,12 @@ def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
     epoch, low, writer = backfill.start_position()
     backfill.check_writer(table, writer)
     schema, name = table_name(table)
-    columns, _ = backfill.catalog(relation_id, table)
+    # The new generation's type mapping (apply.types_for), as Backfill.start.
+    types = types_for(
+        [dict(zip("cgn", r)) for r in backfill.execute(RELEASES_SQL).fetchall()],
+        backfill.requested_types,
+    )
+    columns, _ = backfill.catalog(relation_id, table, types)
     if any(c.name.startswith(RESERVED_PREFIX) for c in columns):
         raise ApplyError(f"{table}: reserved column prefix")
     generation = uuid.uuid4().hex
@@ -173,11 +186,11 @@ def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
                 "INSERT INTO {m}generations (generation_id,relation_id,mode,epoch,pin_lsn,"
                 "state,created_at,staging,key_columns,columns,chunks,rows,scan_done,catchup_lsn,"
                 "token,holder,expires_at,guard,updated_at,key_version,copy_started,"
-                "deletes_ignored,finality_mode) VALUES (?,?,?,?,?,'snapshotting',"
+                "deletes_ignored,finality_mode,type_mapping) VALUES (?,?,?,?,?,'snapshotting',"
                 "current_timestamp,?,'[]',?,0,0,false,?,1,?,current_timestamp+?*INTERVAL "
-                "'1 second',uuid()::VARCHAR,current_timestamp,0,false,0,?)",
+                "'1 second',uuid()::VARCHAR,current_timestamp,0,false,0,?,?)",
                 [generation, relation_id, MODE, epoch, low, staging, column_json(columns), low]
-                + [run_id, backfill.config.lease_seconds, writer],
+                + [run_id, backfill.config.lease_seconds, writer, types],
             )
             target = f"{backfill.mirror}.{quoted(schema)}.{quoted(staging)}"
             current = dict(target=target, keys=(), schema=schema, capture_mode="append")

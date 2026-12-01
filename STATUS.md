@@ -80,12 +80,12 @@ in the Dive (from the upgrade-experience item). The items below keep their detai
    caching or vendoring them is an option, not started.
 6. **Read replica follow-ups.** Ending an ingest run early when the heartbeat job has stopped (needs a design
    round; never when upstream contact is unknown). Failover and promotion are unsupported.
-7. **Native mirror types** (needs a design). Types without a safe native match land as VARCHAR in PostgreSQL's
-   text form today: uuid, interval, arrays, network types, enums, ranges ([docs/how-it-works.md](docs/how-it-works.md#types-in-the-mirror)).
-   Proposal: map uuid to UUID, interval to INTERVAL, and one-dimensional arrays of mapped types to LIST, so they
-   query natively; views over the mirror stay the way to cast until then. The type mapping is part of the frozen
-   change-log format, so it needs a versioned format change, a per-table cutover (existing mirrors keep their
-   types until a resync) and golden and recovery evidence.
+7. **Native mirror types** (in progress). uuid maps to UUID, interval to INTERVAL, and one-dimensional arrays of
+   mapped types to LIST ([docs/how-it-works.md](docs/how-it-works.md#types-in-the-mirror)). The type mapping is
+   not part of the change-log format: the log keeps PostgreSQL's text, and apply casts it. So it needs no store
+   migration. A mirror keeps the type mapping its generation was built with (`apply_state.type_mapping`); a new
+   generation (a new table or a resync) takes the native mapping once every stamped Flight runs release level
+   `NATIVE_TYPES`. Network types, enums and ranges stay text.
 8. **UPDATE and DELETE on keyless tables** (needs a design). Append mode captures inserts only: an UPDATE
    holds the table, and a DELETE holds it unless `ignore_deletes` is set. Candidates under `REPLICA
    IDENTITY FULL`: a multiset delete/update matching one row equal to the old image, or recording each

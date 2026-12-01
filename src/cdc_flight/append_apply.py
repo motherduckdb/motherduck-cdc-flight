@@ -14,7 +14,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from cdc_flight import publication_commands as pub
-from cdc_flight.apply import PG_EPOCH_US, ApplyError, _DryRun, pin_holds
+from cdc_flight.apply import PG_EPOCH_US, RELEASES_SQL, ApplyError, _DryRun, pin_holds, types_for
 from cdc_flight.config import LeaseBusy, quoted, table_name
 from cdc_flight.generation_commands import inserted
 from cdc_flight.mirror import Blocked, cast_sql, reconcile
@@ -75,7 +75,13 @@ def append_batch(apply, relation_id, current, events, descriptors):
             try:
                 # Identity-agnostic: reconcile's identity checks are about a key.
                 value = json.loads(descriptors[version])
-                columns = reconcile(columns, dict(value, identity="f"), (), append=True)
+                columns = reconcile(
+                    columns,
+                    dict(value, identity="f"),
+                    (),
+                    append=True,
+                    types=current.get("types", 1),
+                )
             except Blocked as exc:
                 exc.commit_lsn = commit
                 if getattr(exc, "diff", None) is not None:
@@ -327,6 +333,8 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                 )
             if claim is not None:
                 claim()
+            # The new generation's type mapping (apply.types_for: native once gated).
+            types = types_for([dict(zip("cgn", r)) for r in apply.execute(RELEASES_SQL).fetchall()])
             if audit is not None:
                 apply.execute(
                     "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,"
@@ -350,9 +358,10 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                     "INSERT INTO {m}apply_state (relation_id,schema_name,table_name,key_columns,"
                     "generation_id,epoch,applied_through_lsn,columns,state,token,guard,"
                     "updated_at,hold_code_at,key_version,capture_mode,ignore_deletes,"
-                    "deletes_ignored) VALUES (?,?,?,'[]',?,?,?,NULL,'live',0,uuid()::VARCHAR,"
-                    "current_timestamp,current_timestamp,?,'append',?,0)",
-                    [relation_id, schema, name, generation, epoch, start, version, ignore_deletes],
+                    "deletes_ignored,type_mapping) VALUES (?,?,?,'[]',?,?,?,NULL,'live',0,"
+                    "uuid()::VARCHAR,current_timestamp,current_timestamp,?,'append',?,0,?)",
+                    [relation_id, schema, name, generation, epoch, start, version, ignore_deletes]
+                    + [types],
                 )
             else:
                 kept = _keep_mirror(apply, schema, name, old)
@@ -365,7 +374,7 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                     "generation_id=?,epoch=?,applied_through_lsn=?,columns=NULL,state='live',"
                     "detail=NULL,blocked_commit_lsn=NULL,blocked_unit_start_lsn=NULL,"
                     "held_since=NULL,key_version=?,capture_mode='append',ignore_deletes=?,"
-                    "deletes_ignored=0,last_truncate_lsn=NULL,guard=uuid()::VARCHAR,"
+                    "deletes_ignored=0,last_truncate_lsn=NULL,type_mapping=?,guard=uuid()::VARCHAR,"
                     "holder=NULL,expires_at=NULL,hold_code=NULL,hold_code_at=current_timestamp,"
                     "updated_at=current_timestamp "
                     "WHERE relation_id=? AND token=?",
@@ -377,6 +386,7 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                         start,
                         version,
                         ignore_deletes,
+                        types,
                         relation_id,
                         token,
                     ],

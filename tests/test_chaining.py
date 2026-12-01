@@ -124,6 +124,7 @@ def test_each_continue_status_retriggers_resume_only(status):
     assert overrides == {
         "CDC_BACKFILL_TABLE": "s.t",
         "CDC_BACKFILL_START": "0",
+        "CDC_BACKFILL_TYPES": "",
         "CDC_BACKFILL_ABANDON": "",
         "CDC_BACKFILL_STALLED_RUNS": "0",
         "CDC_BACKFILL_WAITING_RUNS": "0",
