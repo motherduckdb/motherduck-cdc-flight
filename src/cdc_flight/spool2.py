@@ -230,7 +230,10 @@ class Spool:
             return
         names, reason, registry = self.verify(oid, relation)
         widened = frozenset(current) | frozenset(names)
-        if widened != current or reason is not None:
+        # A change to record: the set grew, or the registry state changed (a verified step
+        # that only moved the baseline, or the first unverified widening). A flagged table
+        # that widens further records its own reason (unverified_schema_change).
+        if widened != current or registry is not None:
             self.exclusions[oid] = widened
             self.add_exclusion_event(
                 (oid, self.anchor, self.frame_count, widened, reason or "verified", registry)

@@ -112,6 +112,13 @@ class Backend2:
         ready = ex.exclusion_ready(releases)
         anchor = recovery.open_anchor
         self.states, self.keys = {}, {}
+        # Each relation's set at the start of the durable prefix (its first descriptor there).
+        prefix_sets, configuring = {}, {}
+        for chunk in recovery.prefix if anchor is not None else ():
+            for desc in chunk.descriptors:
+                if desc.oid not in prefix_sets:
+                    gone = getattr(desc, "excluded", ())
+                    prefix_sets[desc.oid] = frozenset(desc.names[i] for i in gone)
         for oid, listed, baseline, keys in rows:
             listed = json.loads(listed)
             state = ex.Exclusion(
@@ -131,10 +138,13 @@ class Backend2:
             if anchor is not None:  # replay: the sets recorded for this open unit
                 before = [n for u, o, n, _r in past if u < anchor or (u == anchor and o == 0)]
                 if not before:
-                    if active:
-                        before = [state.names]  # replays as written, or refuses as differing
-                    else:
+                    if not active:
                         continue  # activates at the next unit start
+                    # No history for this open unit (the list changed while it was open):
+                    # the durable prefix replays under the set its descriptors recorded, and
+                    # the list activates at the first Relation message past it.
+                    before = [prefix_sets.get(oid, frozenset())]
+                    configuring[oid] = state.names
                 start = before[-1]
                 self.recorded[oid] = [(o, n) for u, o, n, _r in past if u == anchor and o > 0]
             elif widened:
@@ -169,11 +179,12 @@ class Backend2:
             )
             registry = None
             if oid in self.widened:
-                # Already widened (the registry says so): every non-key column, no new row.
+                # Already widened (the registry says so): every non-key column. A row only
+                # if that grows (a new column), recorded as the unverified widening it is.
                 everything = frozenset(
                     name for _f, name, _t, _m in relation.columns if name not in self.keys[oid]
                 )
-                return everything, None, None
+                return everything, ex.UNVERIFIED, None
             if verdict.reason == ex.UNVERIFIED:
                 log.exclusion_holds = frozenset(log.exclusion_holds | {oid})
                 self.widened.add(oid)
@@ -185,6 +196,10 @@ class Backend2:
                     verdict.exclusion.baseline.to_json(),
                     False,
                 )
+            if oid in configuring and verdict.reason != ex.UNVERIFIED:
+                # The list activating past an open unit's prefix (the C1 path above).
+                configuring.pop(oid)
+                return verdict.excluded, "configured", registry
             return verdict.excluded, verdict.reason, registry
 
         self.verify = verify if self.exclusions else None
