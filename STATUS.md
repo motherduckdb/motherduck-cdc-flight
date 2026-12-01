@@ -66,12 +66,12 @@ in the Dive (from the upgrade-experience item). The items below keep their detai
    tables included, and a tombstone keeps every writer from bringing them back
    ([operations.md](docs/operations.md#the-delete-source-flight)).
 3. **Column exclusion at ingest** (format 3). **Done:** ingest's side (the registry list, the strict attnum check,
-   EXCLUDED cells, the history, min_reader 4) and apply's ([dev-docs/apply.md](dev-docs/apply.md#excluded-columns):
+   EXCLUDED cells, the history, min_reader 4), apply's ([dev-docs/apply.md](dev-docs/apply.md#excluded-columns):
    each generation's set, the DROP on activation, the `column_unexcluded` hold, snapshots without the column, both
-   folds); log readers stamp level 6. **Next:** the owner surface: the "Change excluded columns" action (its preview,
-   the one-way door, a resync on removal, clearing an unverified widening), the "Enable" action's input,
-   `apply_status.excluded_columns`, docs/tables.md, the unverified hold's next step pointing at the action, and the
-   Dive.
+   folds; log readers stamp level 6) and the owner surface ([docs/tables.md](docs/tables.md#excluded-columns): the
+   table-membership Flight's `exclude-columns`, the "Change excluded columns" action, and the "Enable" action's
+   `CDC_EXCLUDE`; `apply_status.excluded_columns`). **Next:** the Dive's "Change excluded columns" form and its
+   display of `apply_status.excluded_columns` (the Flight keys are marked not yet sent in tests/test_dive_queries.py).
 4. **Raising the ingest ceiling.** The TPC-C log analysis is done: format-2 ingest is bound by MotherDuck
    appends (about 1.13 s per ~5.9k-frame batch, about 230 txn/s); a longer schedule, a native decoder and
    splitting slots each buy little or need a large design. Ingest logs per-append timing; the next step

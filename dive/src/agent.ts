@@ -88,6 +88,8 @@ const OWNER_LABEL: Record<string, string> = {
   ...Object.fromEntries(Object.entries(ACTIONS).map(([a, x]) => [a, x.label])),
   'accept-types': 'Confirm type change',
   'start-snapshot': 'Start first copy',
+  // Column exclusion's action (table-membership exclude-columns); its Dive form follows.
+  'exclude-columns': 'Change excluded columns',
 };
 
 /** Naming actions to the user (DEVELOPING.md "Docs rules"). */

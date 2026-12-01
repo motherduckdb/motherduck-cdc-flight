@@ -996,6 +996,15 @@ def test_membership_decision_fields_are_pinned():
     assert mf.DECISION_FIELDS == {
         "add": ("oid", "published", "by_oid", "holder", *mf.POSITION, "config_revision"),
         "remove": ("row", "active_generation", *mf.POSITION, "config_revision"),
+        "exclude-columns": (
+            "oid",
+            "excluded",
+            "widened",
+            "columns",
+            "resync",
+            *mf.POSITION,
+            "config_revision",
+        ),
     }
 
 

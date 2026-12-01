@@ -203,3 +203,133 @@ CHANGES_INSERT = (
     "ON CONFLICT DO UPDATE SET exclusion_hash=excluded.exclusion_hash,names=excluded.names,"
     "reason=excluded.reason,recorded_at=excluded.recorded_at"
 )
+
+
+# The owner surface: the "Change excluded columns" action and the "Enable" action's input
+# (membership.exclude_columns, membership.add_table). Approved texts.
+
+
+def configured(names, live, relnatts):
+    """The registry state for a list the owner sets: X, E (the attnums of its names now)
+    and P (the live columns now)."""
+    baseline = Baseline(
+        tuple(a for a, _, _ in live),
+        tuple(n for _, n, _ in live),
+        tuple(t for _, _, t in live),
+        relnatts,
+    )
+    attnums = frozenset(a for a, n, _ in live if n in names)
+    return Exclusion(frozenset(names), attnums, baseline)
+
+
+def parse_names(text):
+    """CDC_EXCLUDED_COLUMNS / CDC_EXCLUDE: comma-separated names (blank: none)."""
+    names = [n.strip() for n in (text or "").split(",")]
+    names = [n for n in names if n]
+    if len(set(names)) != len(names):
+        raise ValueError("a column is listed twice")
+    return tuple(sorted(names))
+
+
+def digest(names):
+    """The confirm literal's short digest of a list (format 3's exclusion hash)."""
+    value = exclusion_hash(names)
+    return value.hex()[:12] if value else "none"
+
+
+def confirmation(table, names):
+    return f"EXCLUDE COLUMNS {table} {digest(names)}"
+
+
+def quoted_names(names):
+    return ", ".join(f"'{n}'" for n in sorted(names))
+
+
+def _columns(names):
+    return ("column " if len(names) == 1 else "columns ") + quoted_names(names)
+
+
+def refusal(table, names, live, keys, heartbeat):
+    """Why a list can't be set (C1-C3), or None."""
+    if table == heartbeat:
+        return f"{table} is the source's heartbeat table; its columns can't be excluded"
+    present = {n for _, n, _ in live}
+    for name in sorted(names):
+        if name in keys:
+            return f"{table}: '{name}' is a key column, so it can't be excluded"
+        if name not in present:
+            return f"{table}: the source table has no column '{name}'"
+    return None
+
+
+def preview(table, before, after, *, widened, captured, one_way, waiting, unmanaged):
+    """The "Change excluded columns" action's preview (B1-B7), joined with "; "."""
+    added, removed = sorted(after - before), sorted(before - after)
+    parts = []
+    if added:
+        own = "its values" if len(added) == 1 else "their values"
+        parts.append(
+            f'{_columns(added)} will be excluded from the "Ingest" Flight\'s next run '
+            f"onward: {own} won't be stored in MotherDuck from then on, and the mirror "
+            f"drops {'it' if len(added) == 1 else 'them'}"
+        )
+        if captured:
+            parts.append(
+                "values captured before then stay in the change log until compaction drops "
+                "those days, after every mirror of the source has applied them, and in any "
+                "database history (snapshots, point-in-time restore) until it expires"
+            )
+        if one_way:
+            parts.append(
+                "this is one-way for the source: once an exclusion takes effect, older "
+                "releases without column exclusion can no longer run this source"
+            )
+        if waiting:
+            parts.append(
+                "it takes effect once every Flight that reads the change log runs a release "
+                "with column exclusion; until then the columns are still captured"
+            )
+    if removed:
+        parts.append(
+            f"{_columns(removed)} will no longer be excluded; the mirror has no values for "
+            f"{'it' if len(removed) == 1 else 'them'}, so this starts a resync, which waits "
+            'for the "Ingest" Flight\'s next run'
+        )
+    if widened:
+        parts.append(
+            "this confirms the excluded columns after a column change that couldn't be "
+            "matched, and resyncs the table"
+        )
+    if unmanaged:
+        parts.append(
+            f"{table} isn't enabled yet: the list applies before any of its values are captured"
+        )
+    first = parts[0]
+    if not first.startswith(table):
+        parts[0] = f"{table}: {first}"
+    return "; ".join(parts)
+
+
+def done(table, after, resync):
+    """The action's result (D)."""
+    if after:
+        own = "are" if len(after) > 1 else "is"
+        text = (
+            f'{table}: {_columns(after)} {own} excluded from the "Ingest" Flight\'s next run onward'
+        )
+    else:
+        text = f"{table}: no columns are excluded"
+    return text + ("; a resync started" if resync else "")
+
+
+def already(table, names):
+    shown = quoted_names(names) if names else "none"
+    return f"{table}'s excluded columns are already {shown}"
+
+
+def enable_text(names):
+    """The "Enable" action's preview addition (E)."""
+    return (
+        f"{_columns(names)} {'are' if len(names) > 1 else 'is'} excluded from the start, so "
+        f"{'their values are' if len(names) > 1 else 'its values are'} never captured"
+    )

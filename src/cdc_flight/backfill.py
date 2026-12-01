@@ -364,6 +364,9 @@ class Backfill(SqlWrite, Apply):
         ).fetchone()
         if held and held[0]:
             raise ApplyError(f"{table}: source table {held[0]} ({held[1]}); backfill refused")
+        # An unverified widening first: its text names the way out (the key-change wait
+        # its hold queues would only say to run ingest).
+        self.refuse_widened(relation_id, table)
         epoch, low, writer = self.start_position()
         self.check_writer(table, writer)
         schema, name = table_name(table)

@@ -193,6 +193,10 @@ TABLES: Mapping[str, tuple[str, int]] = {
     "membership:_add_append": ("out_of_scope", 1),
     "membership:_relabel": ("out_of_scope", 1),
     "membership:remove_table.action": ("out_of_scope", 1),
+    # Column exclusion's list: with the registration ("Enable"), and the "Change excluded
+    # columns" action (exclusion.py).
+    "membership:add_table.action": ("out_of_scope", 1),
+    "membership:exclude_columns.action": ("out_of_scope", 1),
     "retention_common:RetentionBase.statements": ("out_of_scope", 1),  # upgrade DDL
 }
 PINS: Mapping[str, tuple[str, int]] = {

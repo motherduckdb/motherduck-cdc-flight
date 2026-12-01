@@ -111,6 +111,23 @@ def _retired(ops, config):
     )
 
 
+def _excluded(ops, config):
+    """apply_status.excluded_columns: the current generation's excluded names
+    (mirror.ExclusionState's JSON), or NULL (none, or no such column yet)."""
+    have = ops.con.execute(
+        "SELECT count(*) FROM duckdb_columns() WHERE database_name=? AND schema_name='_cdc' "
+        "AND table_name='apply_state' AND column_name='excluded_columns'",
+        [config.mirror_database],
+    ).fetchone()[0]
+    if not have:
+        return "NULL"
+    return (
+        "CASE WHEN json_extract_string(s.excluded_columns,'$.generation_id')=s.generation_id "
+        "AND json_array_length(s.excluded_columns,'$.names')>0 "
+        "THEN json_extract(s.excluded_columns,'$.names')::VARCHAR END"
+    )
+
+
 def _schema_diff(ops, config):
     """apply_status.schema_diff: the mirror's, while the table is held schema_changed or
     type_changed by the statement that wrote it."""
@@ -202,6 +219,7 @@ def apply_snapshot(
             + ",".join(_APPEND)
             + ",hold_code,retired_columns,schema_diff,"
             + ",".join(_DROPPED)
+            + ",excluded_columns"
             if v2
             else ""
         ),
@@ -220,6 +238,8 @@ def apply_snapshot(
             + _schema_diff(ops, config)
             + ","
             + _dropped(ops, config, log, drop_default)
+            + ","
+            + _excluded(ops, config)
             if v2
             else ""
         ),

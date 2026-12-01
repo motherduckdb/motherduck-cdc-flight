@@ -81,6 +81,17 @@ POSITION = ("format_version", "source_epoch", "partial")
 DECISION_FIELDS = {
     "add": ("oid", "published", "by_oid", "holder", *POSITION, "config_revision"),
     "remove": ("row", "active_generation", *POSITION, "config_revision"),
+    # The registry's list and flag, the source's live columns (the baseline) and whether
+    # it resyncs.
+    "exclude-columns": (
+        "oid",
+        "excluded",
+        "widened",
+        "columns",
+        "resync",
+        *POSITION,
+        "config_revision",
+    ),
 }
 FIELDS = DECISION_FIELDS
 
@@ -94,8 +105,8 @@ def promised(observed):
 
 
 # A membership result that registered a table whose mirror a backfill must build.
-NEEDS_BACKFILL = ("added", "adopted", "reactivated")
-DONE = (*NEEDS_BACKFILL, "relabelled", "removed")
+NEEDS_BACKFILL = ("added", "adopted", "reactivated", "excluded_resync")
+DONE = (*NEEDS_BACKFILL, "relabelled", "removed", "excluded")
 
 
 def confirmation(table):
@@ -126,6 +137,18 @@ def _ignore_deletes(text):
     return "ignore_deletes", text == "1"
 
 
+def _names(key, name):
+    def parse(text):
+        from cdc_flight.exclusion import parse_names
+
+        try:
+            return name, parse_names(text)
+        except ValueError as exc:
+            raise InputError(f"{key}: {exc}") from None
+
+    return parse
+
+
 def _check(action, table, values):
     """A forced remove needs the typed confirmation, exactly; nothing else takes one.
     CDC_IGNORE_DELETES=1 needs CDC_MODE=append. Defaults (keyed, 0) hash as unset."""
@@ -135,6 +158,8 @@ def _check(action, table, values):
         values.pop("mode")
     if values.get("ignore_deletes") is False:
         values.pop("ignore_deletes")
+    if action == "exclude-columns":
+        return  # its literal comes from the dry run; the library checks it exactly
     force, confirm = values.get("force", False), values.get("confirm")
     if not force:
         if confirm is not None:
@@ -147,14 +172,21 @@ def _check(action, table, values):
 
 MEMBERSHIP = Spec(
     KEYS,
-    {"add": ("CDC_TABLE",), "remove": ("CDC_TABLE",)},
+    {"add": ("CDC_TABLE",), "remove": ("CDC_TABLE",), "exclude-columns": ("CDC_TABLE",)},
     {
         "CDC_FORCE": _force,
         "CDC_CONFIRM": _confirm,
         "CDC_MODE": _mode,
         "CDC_IGNORE_DELETES": _ignore_deletes,
+        "CDC_EXCLUDE": _names("CDC_EXCLUDE", "exclude"),
+        "CDC_EXCLUDED_COLUMNS": _names("CDC_EXCLUDED_COLUMNS", "excluded_columns"),
     },
-    optional={"add": ("CDC_MODE", "CDC_IGNORE_DELETES"), "remove": ("CDC_FORCE", "CDC_CONFIRM")},
+    optional={
+        "add": ("CDC_MODE", "CDC_IGNORE_DELETES", "CDC_EXCLUDE"),
+        "remove": ("CDC_FORCE", "CDC_CONFIRM"),
+        # Blank CDC_EXCLUDED_COLUMNS: none excluded.
+        "exclude-columns": ("CDC_EXCLUDED_COLUMNS", "CDC_CONFIRM"),
+    },
     check=_check,
 )
 
@@ -285,7 +317,22 @@ def perform(log, apply, pg, inputs, *, run_id, actor, owner, trigger, run=None, 
             owner.publication,
             table,
             # Only when set (the defaults are unset): a keyed add calls exactly as before.
-            **{k: inputs.values[k] for k in ("mode", "ignore_deletes") if k in inputs.values},
+            **{
+                k: inputs.values[k]
+                for k in ("mode", "ignore_deletes", "exclude")
+                if k in inputs.values
+            },
+            dry_run=inputs.dry_run,
+            **hooks,
+        )
+    elif inputs.action == "exclude-columns":
+        result = membership.exclude_columns(
+            log,
+            apply,
+            pg(),
+            table,
+            inputs.values.get("excluded_columns", ()),
+            confirm=inputs.values.get("confirm"),
             dry_run=inputs.dry_run,
             **hooks,
         )
@@ -315,8 +362,13 @@ def perform(log, apply, pg, inputs, *, run_id, actor, owner, trigger, run=None, 
             lambda: record_preview(log, run_id, inputs, decided, PREVIEWS),
             effect=previews,
         )
-        # A forced remove's literal (checked at parse); none for anything else.
-        confirm = inputs.values.get("confirm")
+        # A forced remove's literal (checked at parse); the "Change excluded columns"
+        # action's from this dry run; none for anything else.
+        confirm = (
+            result.observed.get("confirm")
+            if inputs.action == "exclude-columns"
+            else inputs.values.get("confirm")
+        )
         return _out(inputs, result, run_id, preview_id=run_id, confirm=confirm)
     run.step("decide", "ok", branch="act")
     # The registry is named as the effect only when the run changed it: a refusal (a stale
@@ -352,10 +404,16 @@ def perform(log, apply, pg, inputs, *, run_id, actor, owner, trigger, run=None, 
         # The table *is* added: the way on is its backfill, not another add.
         run.step("trigger", "failed", flight="backfill", error=type(exc).__name__)
         out = _out(inputs, result, run_id)
+        detail = (
+            f"{table}: the excluded columns changed, but starting its resync failed "
+            f"({type(exc).__name__})"
+            if result.status == "excluded_resync"
+            else f"{table} was {result.status}, but starting its backfill failed "
+            f"({type(exc).__name__})"
+        )
         out.update(
             status="failed",
-            detail=f"{table} was {result.status}, but starting its backfill failed "
-            f"({type(exc).__name__})",
+            detail=detail,
             next_steps=[f"resync {table} (table-action)"],
         )
         return out

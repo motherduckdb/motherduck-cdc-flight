@@ -76,6 +76,9 @@ class Backend2:
         log = self.log
         self.exclusions, self.recorded, self.verify = {}, {}, None
         self.configuring = {}
+        # This run's holds only: a widened table is held again below from its registry
+        # flag, which the "Change excluded columns" action clears.
+        log.exclusion_holds = frozenset()
         if log.config.format_version != 3:
             return
         # From the registration read this run already made: no statement when no table
