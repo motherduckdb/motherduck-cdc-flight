@@ -10,7 +10,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import { ActionButton, ActionContext, PanelView, type ActionSpec, type PanelHandlers, type PanelState, type Row, type Started } from '../src/action';
 import { flightLiteral, reduce, typedConfirmation, type AuditResult, type Event, type Outcome, type Phase } from '../src/actions';
-import { finishRecovery, fixOptions } from '../src/fixes';
+import { excludeSpec, finishRecovery, fixOptions } from '../src/fixes';
 import type { SourceRow, TableRow } from '../src/model';
 import { OptionCard } from '../src/screens/drawer';
 import { compactSpec, DangerCard, dangerCards, resyncNextSpec } from '../src/screens/source';
@@ -49,6 +49,8 @@ const T = {
   notStartedOver: table({ kind: 'not_started', status: 'needs_action', state: null, capture_mode: 'append', detail: 'public.accounts: is 5368709120 bytes, over the append snapshot limit 1073741824 (CDC_APPEND_SNAPSHOT_MAX_BYTES): use start-from-log, or raise the limit' }),
   insertInvalid: table({ kind: 'append_invalid', status: 'needs_action', state: null, detail: 'public.accounts: append mode needs REPLICA IDENTITY FULL' }),
   unknown: table({ kind: 'unknown', status: 'unknown', state: 'odd' }),
+  excluded: table({ excluded_columns: '["email","phone"]' }),
+  unverified: table({ kind: 'catalog_changed', status: 'needs_action', state: 'needs_action', reason: 'unverified_schema_change', excluded_columns: '["email"]' }),
 };
 const SOURCE = { source_id: 'logs', epoch: 1 } as unknown as SourceRow;
 const opt = (t: TableRow, name: string): ActionSpec => fixOptions(t).find((o) => o.name === name)!.spec!;
@@ -85,6 +87,8 @@ const ENTRIES: Entry[] = [
   { code: 'REMOVE', unreachable: [17], id: 'remove', name: 'Remove (a table the source holds)', opener: 'Drawer (held) → Remove card → “Preview remove”', spec: opt(T.held, 'Remove'), would: 'remove public.accounts: stop capturing it and release its pins; the mirror table is kept', done: 'remove public.accounts: done' },
   { code: 'REMOVE-F', unreachable: [17], id: 'remove', name: 'Remove (forced)', opener: 'Drawer (live) → Remove card → “Preview remove”', spec: opt(T.live, 'Remove'), would: 'remove public.accounts: stop capturing it and release its pins; the mirror table is kept', done: 'remove public.accounts: done' },
   { code: 'ENABLE', unreachable: [17], id: 'add', name: 'Enable', opener: 'Source page → Not enabled row → “Enable”; drawer → Enable card', spec: opt(T.notEnabled, 'Enable'), would: 'register public.accounts, then rebuild it from a snapshot', done: 'add public.accounts: started', triggered: 'backfill run 12', drain: true },
+  { code: 'EXCLUDE', unreachable: [17], id: 'exclude', name: 'Change excluded columns', opener: 'Drawer → Excluded columns → “Change excluded columns”', spec: excludeSpec(T.excluded), would: "column 'ssn' will be excluded from the \"Ingest\" Flight's next run onward: its values won't be stored in MotherDuck from then on, and the mirror drops it; values captured before then stay in the change log until compaction drops those days, after every mirror of the source has applied them, and in any database history (snapshots, point-in-time restore) until it expires", observed: { oid: 16384, excluded: ['email', 'phone'], widened: false, confirm: 'EXCLUDE COLUMNS public.accounts 0123456789ab', resync: false }, done: "public.accounts: columns 'email', 'phone', 'ssn' are excluded from the \"Ingest\" Flight's next run onward" },
+  { code: 'EXCLUDE-U', unreachable: [17], id: 'exclude', name: 'Change excluded columns (unverified hold)', opener: 'Drawer (held unverified_schema_change) → Change excluded columns card', spec: opt(T.unverified, 'Change excluded columns'), would: "confirm the excluded columns of public.accounts after a column change it couldn't match; this resyncs the table", observed: { oid: 16384, excluded: ['email'], widened: true, confirm: 'EXCLUDE COLUMNS public.accounts 0123456789ab', resync: true }, done: "public.accounts: column 'email' is excluded from the \"Ingest\" Flight's next run onward; a resync started", triggered: 'backfill run 12' },
   { code: 'QUARANTINE', unreachable: [17], id: 'quarantine', name: 'Quarantine', opener: 'Drawer (blocked) → Quarantine card → “Preview quarantine”', spec: opt(T.blocked, 'Quarantine'), would: "quarantine: the whole unit 1A/7E..1A/7F (3 commits), held on commit 1A/7E80 (KeyError: 'id'); rows touched by unit 1A/7E..1A/7F (3 commits) in public.accounts may diverge until a resync", done: 'quarantine: done', observed: { state: 'needs_action', unit_commit_count: 3 } },
   { code: 'SFL', unreachable: [17], id: 'sfl', name: 'Start from log', opener: 'Drawer (insert-only hold) → Start from log card → “Preview start from log”', spec: opt(T.insertChanged, 'Start from log'), would: 'start the mirror from the log at the current position: only rows inserted from then on are captured (rows already in the table are not copied); it replaces the current generation (held): its mirror table is renamed aside, rows kept', done: 'started from the log at epoch 1, lsn 1A/80000000: rows inserted before it are not in the mirror; the previous mirror is kept as public.accounts__gen_3f9c2a7b' },
   { code: 'COMPACT', unreachable: [14, 17], id: 'compact', name: 'Compact now', opener: 'Source page → Change log retention → “Compact now”', spec: compactSpec('logs'), would: "compact now with the owner's settings", done: 'compact: started', triggered: 'compact run 7' },
@@ -119,6 +123,8 @@ function snaps(e: Entry): Snap[] {
   const p = e.id;
   const nameNeeded = typedConfirmation(e.spec.action, e.spec.inputs);
   const out: Snap[] = [];
+  if (e.spec.field)
+    out.push({ n: 2, label: 'Before the preview (its form)', ids: ['form.field.label', 'form.field.help', 'form.btn.preview', `${p}.field`], state: { ...base, text: e.spec.field.value } });
   if (literal && e.spec.inputs.confirm === undefined)
     out.push({ n: 2, label: 'Before the preview (typed first, text typed in)', ids: ['typed.would', 'typed.cost', 'typed.prompt', 'typed.btn', `${p}.typed`, `${p}.would`], state: { ...base } });
   out.push(
@@ -245,15 +251,16 @@ function Row_({ children, min = 520 }: { children: ReactNode; min?: number }) {
   return <div style={{ display: 'grid', gridTemplateColumns: `repeat(auto-fill, minmax(min(${min}px, 100%), 1fr))`, gap: 18, alignItems: 'start' }}>{children}</div>;
 }
 
-const CARD_ID: Record<string, string> = { Retry: 'card.retry', Quarantine: 'card.quarantine', Resync: 'card.resync', Resume: 'card.resume', Pause: 'card.pause', Remove: 'card.remove', 'Start from log': 'card.sfl', 'Accept types': 'card.accept', Enable: 'card.enable' };
+const CARD_ID: Record<string, string> = { Retry: 'card.retry', Quarantine: 'card.quarantine', Resync: 'card.resync', Resume: 'card.resume', Pause: 'card.pause', Remove: 'card.remove', 'Start from log': 'card.sfl', 'Accept types': 'card.accept', Enable: 'card.enable', 'Change excluded columns': 'card.exclude' };
 // Card IDs: fixed codes and numbers, never renumbered (append new ones).
 const CARD_STATES: [string, TableRow, string][] = [
   ['Live table (Options)', T.live, 'LIVE'], ['Paused', T.paused, 'PAUSED'], ['Blocked (a failed batch)', T.blocked, 'BLOCKED'], ['Held by the source', T.held, 'HELD'],
   ['Not enabled', T.notEnabled, 'NOTENABLED'], ['Needs resync', T.needsResync, 'NEEDSRESYNC'], ['Rebuilding', T.rebuilding, 'REBUILDING'], ['Rebuild failed', T.rebuildFailed, 'REBUILDFAILED'],
   ['Insert-only: a row changed', T.insertChanged, 'IOCHANGED'], ['Column type changed', T.typeChanged, 'TYPECHANGED'], ['Not started (keyed)', T.notStartedKeyed, 'NSKEYED'],
   ['Not started (insert-only, over the limit)', T.notStartedOver, 'NSOVER'], ['Can’t capture as insert-only', T.insertInvalid, 'IOINVALID'], ['Unknown state', T.unknown, 'UNKNOWN'],
+  ['Excluded columns unverified', T.unverified, 'UNVERIFIED'],
 ];
-const OPT_NO: Record<string, string> = { Retry: '01', Quarantine: '02', Resync: '03', Resume: '04', Pause: '05', Remove: '06', 'Start from log': '07', 'Accept types': '08', Enable: '09' };
+const OPT_NO: Record<string, string> = { Retry: '01', Quarantine: '02', Resync: '03', Resume: '04', Pause: '05', Remove: '06', 'Start from log': '07', 'Accept types': '08', Enable: '09', 'Change excluded columns': '10' };
 const DANGER_NO: Record<string, string> = { 'Recover slot': '01', 'Skip to LSN': '02', 'Delete source': '03' };
 const BLOCKED = [
   ['G-BTN-02', 'No Flight for this source', 'blocked.noflight', 'No table-action Flight is set up for logs.'],
