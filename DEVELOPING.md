@@ -222,3 +222,6 @@ measured envelope is in [docs/performance.md](docs/performance.md).
   - Never describe an action in words that could be mistaken for it, and never use an internal or API name
     (`accept-types`, `map-columns`) as the label. API and CLI names appear only in API/CLI docs and commands.
   - In the Dive, a quoted action name in a message renders as a clickable action chip that opens that action.
+  - Name a Flight the same way: its role, capitalized and in double quotes, followed by the word "Flight", e.g. the
+    "Ingest" Flight, the "Apply" Flight, the "Backfill" Flight. Don't use a Flight's deployed name
+    (`cdc-<source>-ingest`) or the bare word ("ingest") in owner-facing text.
