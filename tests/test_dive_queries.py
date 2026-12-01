@@ -1981,6 +1981,7 @@ def test_append_and_catalog_hold_states(tmp_path):
         ),
         ("pk", "needs_resync", None, catalog_checks.REASONS["pk_replaced"], "g0"),
         ("wait", "needs_resync", None, catalog_checks.REASONS["column_rewrite"], "g0"),
+        ("waits", "needs_resync", None, catalog_checks.REASONS["column_rewrite"], "g0"),
         ("typ", "needs_action", None, retyped, "g0"),
         ("facts", "live", "append", None, "g2facts0"),
         ("rfail", "live", "append", None, "g0"),
@@ -2052,6 +2053,13 @@ def test_append_and_catalog_hold_states(tmp_path):
                 " ? AS table_name, NULL AS generation_id, 'refused' AS status, ? AS detail",
                 [f"public.{t}", f"public.{t}: {why}"],
             )
+        # waits: the same wait as this release reports it, a start with no generation
+        con.execute(
+            "INSERT INTO backfill_runs BY NAME SELECT 'ap' AS source_id, 'c' AS run_id, current_timestamp AS written_at,"
+            " 'public.waits' AS table_name, '' AS generation_id, 'waiting_for_ingest' AS status,"
+            ' \'public.waits: waiting for the "Ingest" Flight to pass the source key change; the resync'
+            " starts after its next run' AS detail"
+        )
         # not_started rows (hold_code): one current, one stale (older than
         # the source's newest full snapshot, the run r2's)
         con.execute(
@@ -2086,6 +2094,7 @@ def test_append_and_catalog_hold_states(tmp_path):
         "part": ("needs_action", "catalog_changed", "partitions_changed"),
         "pk": ("needs_action", "catalog_changed", "pk_replaced"),
         "wait": ("needs_action", "catalog_changed", "column_rewrite"),
+        "waits": ("needs_action", "catalog_changed", "column_rewrite"),
         "typ": ("needs_action", "type_changed", "type_changed"),
         "ident": ("needs_action", "append_invalid", None),
         "new": ("needs_action", "not_started", None),
@@ -2113,6 +2122,7 @@ def test_append_and_catalog_hold_states(tmp_path):
         by["wait"]["waits_for_ingest"]
         and "ingest has not yet passed" in by["wait"]["refused_detail"]
     )
+    assert by["waits"]["waits_for_ingest"]
     assert not by["pk"]["waits_for_ingest"] and by["pk"]["refused_detail"] is None
     f = by["facts"]
     assert (f["capture_mode"], f["ignore_deletes"], f["deletes_ignored"]) == ("append", True, 3)
@@ -2189,7 +2199,10 @@ def test_the_dives_hold_texts_are_the_writers():
         in (src / "append_apply.py").read_text()
     )
     assert 'f"column {column.name!r} changed type in PostgreSQL' in (src / "mirror.py").read_text()
-    assert "ingest has not yet passed the source key change" in (src / "backfill.py").read_text()
+    # The waiting start's texts (WAITING_FOR_INGEST), and an earlier release's refusal
+    # (WAITS_FOR_INGEST: still matched in stored runs).
+    backfill_src = (src / "backfill.py").read_text()
+    assert backfill_src.count('waiting for the "Ingest" Flight to') == 2
     for reason in ("append_identity", "append_partitioned"):
         assert f'"{reason}"' in (src / "ingest_common.py").read_text()
 

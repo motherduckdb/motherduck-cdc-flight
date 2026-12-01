@@ -333,11 +333,12 @@ WAITING = (
 def enable_text(names, waiting=False):
     """The "Enable" action's preview addition (E); `waiting`: below the release level with
     nothing active yet, so ingest still captures them (B4's sentence)."""
-    text = (
-        f"{_columns(names)} {'are' if len(names) > 1 else 'is'} excluded from the start, so "
-        f"{'their values are' if len(names) > 1 else 'its values are'} never captured"
+    start = f"{_columns(names)} {'are' if len(names) > 1 else 'is'} excluded from the start"
+    if waiting:  # not yet: no "never captured" (the waiting sentence says until when)
+        return f"{start}; {WAITING}"
+    return (
+        f"{start}, so {'their values are' if len(names) > 1 else 'its values are'} never captured"
     )
-    return text + ("; " + WAITING if waiting else "")
 
 
 def levels(execute):
