@@ -99,7 +99,7 @@ export const NAMING_ACTIONS =
   + '(CDC_ACTION) in a reply, and never describe it in words that could be mistaken for another action.';
 
 const NOTES: Record<string, string> = {
-  add: 'CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support (an older one refuses them)',
+  add: 'CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support, and CDC_EXCLUDE one built with column exclusion (an older one refuses them)',
 };
 
 /** One row per action of each Flight the source has, from flights/actions.json (the spec

@@ -285,10 +285,7 @@ def preview(table, before, after, *, widened, captured, one_way, waiting, unmana
                 "releases without column exclusion can no longer run this source"
             )
         if waiting:
-            parts.append(
-                "it takes effect once every Flight that reads the change log runs a release "
-                "with column exclusion; until then the columns are still captured"
-            )
+            parts.append(WAITING)
     if removed:
         parts.append(
             f"{_columns(removed)} will no longer be excluded; the mirror has no values for "
@@ -327,9 +324,28 @@ def already(table, names):
     return f"{table}'s excluded columns are already {shown}"
 
 
-def enable_text(names):
-    """The "Enable" action's preview addition (E)."""
-    return (
+WAITING = (
+    "it takes effect once every Flight that reads the change log runs a release with column "
+    "exclusion; until then the columns are still captured"
+)
+
+
+def enable_text(names, waiting=False):
+    """The "Enable" action's preview addition (E); `waiting`: below the release level with
+    nothing active yet, so ingest still captures them (B4's sentence)."""
+    text = (
         f"{_columns(names)} {'are' if len(names) > 1 else 'is'} excluded from the start, so "
         f"{'their values are' if len(names) > 1 else 'its values are'} never captured"
     )
+    return text + ("; " + WAITING if waiting else "")
+
+
+def levels(execute):
+    """(active, ready): an exclusion has taken effect on the source (min_reader), and every
+    log reader runs EXCLUSION (exclusion_ready)."""
+    (min_reader,) = execute("SELECT min_reader FROM {s}protocol_v2 WHERE id=1").fetchone()
+    releases = [
+        dict(zip("cgn", r))
+        for r in execute("SELECT command,keyless_guard,not_deployed_by FROM {s}releases").fetchall()
+    ]
+    return min_reader >= EXCLUSION_READER, exclusion_ready(releases)

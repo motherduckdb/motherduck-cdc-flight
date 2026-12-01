@@ -240,6 +240,17 @@ def test_enable_with_a_list_registers_it(stores, populated2):  # noqa: F811
         log, backfill, pg, ingest.publication, table, exclude=("id",), dry_run=True
     )
     assert refused.status == "refused" and "is a key column" in refused.detail
+    # Below the release level, nothing active: ingest still captures it, and says so.
+    stamp(log, 5)
+    dry = membership.add_table(
+        log, backfill, pg, ingest.publication, table, exclude=("secret",), dry_run=True
+    )
+    assert dry.status == "would" and dry.detail.endswith(
+        "; column 'secret' is excluded from the start, so its values are never captured; "
+        "it takes effect once every Flight that reads the change log runs a release with "
+        "column exclusion; until then the columns are still captured, then start its backfill"
+    )
+    stamp(log, ex.EXCLUSION)
     dry = membership.add_table(
         log, backfill, pg, ingest.publication, table, exclude=("secret",), dry_run=True
     )

@@ -378,9 +378,11 @@ def add_table(
             )
             also = "; retire the dropped table that has this name" if retire else ""
             if exclusion is not None:
-                from cdc_flight.exclusion import enable_text
+                from cdc_flight.exclusion import enable_text, levels
 
-                also += "; " + enable_text(exclusion.names)
+                # Below the release level with nothing active, ingest still captures them.
+                active, ready = levels(log.execute)
+                also += "; " + enable_text(exclusion.names, waiting=not active and not ready)
             return MembershipResult(
                 "would", table, f"{kind} {table}{also}, then start its backfill", [], observed
             )
@@ -742,16 +744,7 @@ def exclude_columns(
             return MembershipResult("refused", table, detail, [], observed)
         literal = observed["confirm"]
         if dry_run:
-            (min_reader,) = log.execute(
-                "SELECT min_reader FROM {s}protocol_v2 WHERE id=1"
-            ).fetchone()
-            releases = [
-                dict(zip("cgn", r))
-                for r in log.execute(
-                    "SELECT command,keyless_guard,not_deployed_by FROM {s}releases"
-                ).fetchall()
-            ]
-            active = min_reader >= ex.EXCLUSION_READER
+            active, ready = ex.levels(log.execute)
             (captured,) = log.execute(
                 "SELECT count(*)>0 FROM {s}descriptors_v2 WHERE relation_id=?", [relation_id]
             ).fetchone()
@@ -762,7 +755,7 @@ def exclude_columns(
                 widened=widened,
                 captured=bool(captured),
                 one_way=not active,
-                waiting=not active and not ex.exclusion_ready(releases),
+                waiting=not active and not ready,
                 unmanaged=row["held_reason"] == "unmanaged",
             )
             return MembershipResult("would", table, text, [f"type exactly: {literal}"], observed)
@@ -779,6 +772,8 @@ def exclude_columns(
                 _require_boundary(log)
                 if consume is not None:
                     consume(observed)
+                # The compare-and-set compares the stored JSON text, which is stable
+                # (Exclusion.to_json sorts its keys and names).
                 (count,) = log.execute(
                     "UPDATE {s}tables SET excluded_columns=?,exclusion_baseline=?,"
                     "exclusion_widened=false WHERE relation_id=? AND "
