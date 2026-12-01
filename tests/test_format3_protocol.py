@@ -136,7 +136,8 @@ def rebuilt_header(row, bind, epoch):
             bytes.fromhex(row["transaction_digest"]),
             wire_length,
         )
-    return f2.EVENT_HEADER.pack(
+    gone = row["exclusion_hash"]
+    return f3.EVENT_HEADER.pack(
         f2.EVENT,
         f3.FORMAT_VERSION,
         bind,
@@ -149,6 +150,7 @@ def rebuilt_header(row, bind, epoch):
         row["relation_id"],
         bytes.fromhex(row["schema_version"]) if row["schema_version"] else f2.ZERO_HASH,
         bytes.fromhex(row["key_layout_hash"]) if row["key_layout_hash"] else f2.ZERO_HASH,
+        bytes.fromhex(gone) if gone else f2.ZERO_HASH,
         wire_length,
     )
 
@@ -277,6 +279,22 @@ def golden_values():
         exclusion_hash=f3.exclusion_hash(("note", "ssn")).hex(),
         arrow_schema=f3.FRAME_SCHEMA.to_string(),
         redacted_update=f3.redact(wire, (1, 3)).hex(),
+        event_header=f3.EVENT_HEADER.pack(
+            f2.EVENT,
+            f3.FORMAT_VERSION,
+            binding().digest,
+            1,
+            100,
+            -5,
+            7,
+            0,
+            ord("U"),
+            101,
+            bytes.fromhex("12" * 32),
+            f2.key_layout(("id",)),
+            f3.exclusion_hash(("note", "ssn")),
+            len(f3.redact(wire, (1, 3))),
+        ).hex(),
         projections=[
             {k: r[k] for k in ("op", "old", "new", "old_key", "new_key", "exclusion_hash")}
             for c in chunks

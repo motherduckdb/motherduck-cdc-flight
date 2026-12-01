@@ -32,6 +32,9 @@ FRAME_SCHEMA = f2.FRAME_SCHEMA.append(pa.field("exclusion_hash", pa.string())).w
     {**(f2.FRAME_SCHEMA.metadata or {}), b"format": b"3"}
 )
 DOMAIN = "cdc-flight:format3:"
+# Format 2's EVENT header with the relation's exclusion hash (ZERO_HASH: none) after its
+# key layout hash, so the third part of the descriptor identity is in every digest.
+EVENT_HEADER = struct.Struct("!BH32sIQqIQBI32s32s32sQ")
 _LENGTH = struct.Struct("!i")
 _COUNT = struct.Struct("!h")
 

@@ -65,8 +65,16 @@ def _frame_table(rows):
     return pa.Table.from_pylist(rows, schema=FRAME_SCHEMA)
 
 
+_FRAME_ROW_TYPE3 = pa.struct(_f3.FRAME_SCHEMA)
+
+
 def _frame_table3(rows):
-    """Format 3's frames: one builder (no format-3 hot path yet)."""
+    """Format 3's frames, with format 2's small-chunk path (one typed conversion)."""
+    if len(rows) <= 2:
+        array = pa.array(rows, type=_FRAME_ROW_TYPE3, from_pandas=False)
+        if array.null_count:
+            raise ValueError("null frame rows are invalid")
+        return pa.Table.from_struct_array(array).replace_schema_metadata(_f3.FRAME_SCHEMA.metadata)
     return pa.Table.from_pylist(rows, schema=_f3.FRAME_SCHEMA)
 
 
@@ -318,7 +326,7 @@ class Spool:
                         # Backfill writes source-owned heartbeat IDs. This close request
                         # is source content, unlike the current run's marker-match flag.
                         self.force_close = True
-        header = EVENT_HEADER.pack(
+        common = (
             EVENT,
             self.f.FORMAT_VERSION,
             self.binding_hash,
@@ -331,8 +339,13 @@ class Spool:
             oid,
             bytes.fromhex(version) if version else ZERO_HASH,
             khash,
-            len(wire),
         )
+        if self.f is _f3:
+            # Format 3 binds the relation's exclusion hash into the header (ZERO_HASH: none).
+            gone = (entry[0].exclusion_hash if entry else None) or ZERO_HASH
+            header = _f3.EVENT_HEADER.pack(*common, gone, len(wire))
+        else:
+            header = EVENT_HEADER.pack(*common, len(wire))
         self.transaction_hash.update(header)
         self.transaction_hash.update(wire)
         row = dict(

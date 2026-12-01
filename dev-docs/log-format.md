@@ -76,11 +76,10 @@ history at or below the retention floor, and stop at the captured head.high.
 <!-- frozen:log-format3 begin -->
 ## Durable contract: format 3 (column exclusion)
 
-Format 3 is format 2 with one cell kind and one rule about what is hashed, so a source can
-keep chosen columns out of MotherDuck storage. Everything not stated here is format 2's:
-headers, frame layout, ordinals, chunk and unit rules, COMMIT and TRUNCATE frames, key
-projection and the text-output binding settings. Production entry points still write
-format 2; the per-source cutover is a separate, versioned change.
+Format 3 is format 2 with one cell kind, one header field and one rule about what is
+hashed, so a source can keep chosen columns out of MotherDuck storage. Everything not
+stated here is format 2's: the COMMIT header, frame layout, ordinals, chunk and unit
+rules, TRUNCATE frames, key projection and the text-output binding settings.
 
 - FORMAT_VERSION is 3 in every EVENT and COMMIT header, the cell mapping revision is 2
   (binding and unit configuration), and every digest domain is `cdc-flight:format3:`.
@@ -98,10 +97,17 @@ format 2; the per-source cutover is a separate, versioned change.
   SHA-256 in the `exclusions` domain over the sorted, framed names, NULL when it has none.
   Descriptors are keyed by relation OID, schema version, key layout and exclusion hash,
   and every EVENT frame carries its `exclusion_hash` (a new nullable frame column; NULL
-  on COMMIT and TRUNCATE frames).
-- The exclusion set is fixed for a unit. A durable open prefix replays byte-identically
-  only under the set it was written with; another set is refused as a differing prefix.
+  on COMMIT and TRUNCATE frames). The EVENT header is format 2's with the exclusion hash
+  (ZERO_HASH for none) after the key layout hash, so every digest binds it.
+- The configured exclusion list changes only at a unit boundary. Within a unit, a
+  relation's set only widens, at a Relation message. Each change is recorded durably with
+  its position, and a replay applies the recorded sets: a durable open prefix replays
+  byte-identically only under the sets it was written with, and any other set is refused
+  as a differing prefix.
 <!-- frozen:log-format3 end -->
+
+Production entry points still write format 2; the per-source cutover to format 3 is a
+separate, versioned change.
 
 ## Pipeline, feedback and resources
 

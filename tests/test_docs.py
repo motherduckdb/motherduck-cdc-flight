@@ -17,7 +17,7 @@ FROZEN = re.compile(r"<!-- frozen:(\S+) begin -->\n(.*?)\n<!-- frozen:\1 end -->
 # versioned cutover in DEVELOPING.md, "Frozen protocols", and its own review.
 PINS = {
     "log-format": "aae0ef01e60fc61f4d824fe52f0d883e9c18d9d6462b6e8167ca44f878b508cd",
-    "log-format3": "073c6aaa32ebede28d170153a7fee6783bb25676e87d139ff497b2482127c155",
+    "log-format3": "736ad2afe13e4fdaa88509bfa23de8f75a589884763cb775bfb97bd69aa489dc",
     "apply-consumers": "1431f5d88f2141dd1bcdb8a3de0ebae42ee090d6e3c3deabdcd45a46769ffb4a",
     "apply-float-keys": "be21408d58796fdcc0c29cf51bb0abe843caa8c339154679d5cedd332925339a",
     "apply-protocol": "beebee49ab7fc7348bcd0d22dd13b245613a8f5cecce6bbaf50c8b6ee72f5a7e",
