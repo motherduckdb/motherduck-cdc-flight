@@ -616,6 +616,11 @@ def check(config, *, create_objects=False, slot=None, fault=None, registry=None,
         version = int(query(con, "SHOW server_version_num")[0][0])
         if version < 130000:
             raise PreflightError("PostgreSQL 13 or newer is required")
+        # Before wal_level: on an Aurora reader its advice can't work (standby.AURORA_READER).
+        from cdc_flight.standby import AURORA_READER, aurora_reader
+
+        if aurora_reader(con):
+            raise PreflightError(AURORA_READER)
         if query(con, "SHOW wal_level")[0][0] != "logical":
             raise PreflightError("set wal_level=logical and restart PostgreSQL")
         if query(con, "SHOW server_encoding")[0][0] != "UTF8":
