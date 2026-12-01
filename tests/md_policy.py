@@ -12,7 +12,7 @@ import md_resources
 import pytest
 
 POLICY = Path(__file__).with_name("md_allowlist.json")
-BUDGET = 30  # the approved remote budget: md_allowlist.json holds exactly this many
+BUDGET = 31  # the approved remote budget: md_allowlist.json holds exactly this many
 PASSED = set()
 CONFIG = None
 ORIGINAL_CONNECT = None

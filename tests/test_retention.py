@@ -76,7 +76,7 @@ def test_pins_advance_after_commit_quiet_tables_and_floor(stores, tmp_path):
     first = ingest(h, "20260101", w.txn(rel, w.insert(1, ("1", "a", "t", "1.00"))))
     second = ingest(h, "20260102", w.txn(w.insert(1, ("2", "b", "t", "2.00"))))
     assert status(h, "20260101") == [("sealed",)]
-    # S5's one MotherDuck placement (within the 30-case budget): a pair around the
+    # S5's one MotherDuck placement (within the 31-case budget): a pair around the
     # first drop; the second, before any prune, also checks the floor's shape (A3b).
     before = audited(h, remote=True)
     retention = h.apply.retention
