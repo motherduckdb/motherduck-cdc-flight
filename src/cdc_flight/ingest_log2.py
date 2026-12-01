@@ -1743,7 +1743,8 @@ class IngestLog2(LogBase):
         (no key cut the end read holds back), and every column of a keyless table is "every
         non-key column", so applying those frames would drop the whole mirror. A key_changes
         row with the reason is its catalog hold (apply_run._limit); one already pending
-        stands."""
+        stands. Only a new generation passes it (a resync's snapshot, or start-from-log):
+        the "Quarantine" action takes only a poison hold's blocked commit, never this."""
         row = self.execute(
             "SELECT capture_mode='append',coalesce(key_version,0) FROM {s}tables "
             "WHERE relation_id=?",

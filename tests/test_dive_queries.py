@@ -1273,7 +1273,9 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
     # CDC_MODE and CDC_IGNORE_DELETES (append-mode add): they reach the Dive with the
     # release that supports append capture. The Dive sends every key it lists, and a
     # table-membership Flight deployed earlier lacks them.
-    not_yet_sent = ("CDC_MODE", "CDC_IGNORE_DELETES")
+    # CDC_EXCLUDE and CDC_EXCLUDED_COLUMNS (column exclusion) reach it with the Dive's
+    # "Change excluded columns" form, in a follow-up.
+    not_yet_sent = ("CDC_MODE", "CDC_IGNORE_DELETES", "CDC_EXCLUDE", "CDC_EXCLUDED_COLUMNS")
 
     def accepted(flight):
         return tuple(k for k in FLIGHT_CONFIG[names[flight]] if k not in not_yet_sent)
@@ -1298,7 +1300,7 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
     assert flights_used == set(names)
     # start-snapshot and accept-types reach the Dive in a follow-up
     # that wires their panel forms; until then they run through MD_RUN_FLIGHT or the CLI.
-    not_yet_rendered = {"start-snapshot", "accept-types"}
+    not_yet_rendered = {"start-snapshot", "accept-types", "exclude-columns"}
     assert (
         set(SNAPSHOT["actions"])
         == (set(action_flight.USES) | {a for spec in list(specs.values())[1:] for a in spec.uses})

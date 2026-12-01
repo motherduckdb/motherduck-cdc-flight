@@ -137,6 +137,10 @@ FLIGHT_CONFIG = {
         "CDC_CONFIRM",
         "CDC_MODE",
         "CDC_IGNORE_DELETES",
+        # Column exclusion: the "Enable" action's list, and the "Change excluded columns"
+        # action's (exclude-columns).
+        "CDC_EXCLUDE",
+        "CDC_EXCLUDED_COLUMNS",
         "CDC_DRY_RUN",
         "CDC_PREVIEW_ID",
         "CDC_REQUEST_ID",

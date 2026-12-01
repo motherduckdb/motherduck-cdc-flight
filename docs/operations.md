@@ -225,6 +225,7 @@ mirror statement set both, so a later state change by an older build never shows
 | `truncate` | needs_resync | a TRUNCATE in the table's history |
 | `column_unexcluded` | needs_resync | a column the table excludes arrives with values again (it was removed from the table's excluded columns), and the mirror has no values for it; the "Resync" action |
 | `pk_replaced`, `partitions_changed`, `column_default_fill`, `column_rewrite` | needs_resync (keyed); `partitions_changed` is needs_action for append | a catalog check ([tables.md](tables.md#source-ddl)); the "Resync" action, or the "Start from log" action for append |
+| `unverified_schema_change` | needs_resync (keyed); needs_action for append | the table's columns changed in a way that can't be matched to its excluded columns, so every column except the key is hidden from then on ([tables.md](tables.md#excluded-columns)); the "Change excluded columns" action, which confirms the list and resyncs the table |
 | `paused` | paused | an operator paused the table |
 | `not_started` | not_started | registered, with no generation and none running (a running one shows in `backfill_status`); the "Start first copy" action, or see `backfill_runs` for a refused first backfill |
 | `dropped`, `renamed`, `replaced`, `unpublished`, `unmanaged`, `removed`, `invalid_kind`, `no_select`, `no_key`, `identity_not_full`, `leaf_invalid`, `publication_filter`, `append_identity`, `append_partitioned` | the registry's | the log's `held_reason`, verbatim (preflight's table checks and membership) |

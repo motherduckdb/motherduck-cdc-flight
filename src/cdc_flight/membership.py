@@ -245,9 +245,13 @@ def add_table(
     check=None,
     consume=None,
     wait=0,
+    exclude=(),
 ):
     """As remove_table: `check` before any write (the relabel's mirror rename included),
     `consume` inside the registry transaction. PostgreSQL is only read.
+
+    `exclude`: column names excluded from the start (the "Enable" action's CDC_EXCLUDE):
+    set with the registration, so no value of them is ever captured (exclusion.py).
 
     `mode="append"`: insert-only capture of a keyless table (`ignore_deletes` only
     there): registered with no key, never backfilled; its mirror starts from the log
@@ -288,6 +292,15 @@ def add_table(
         except PreflightError as exc:
             return MembershipResult("refused", table, str(exc))
         relation_id = info["oid"]
+        exclusion = None
+        if exclude:
+            from cdc_flight import exclusion as ex
+
+            live, relnatts = exclusion_catalog(pg, relation_id)
+            why = ex.refusal(table, exclude, live, info["keys"], log.config.heartbeat)
+            if why:
+                return MembershipResult("refused", table, why)
+            exclusion = ex.configured(frozenset(exclude), live, relnatts)
         published = query(
             pg,
             "SELECT 1 FROM pg_publication_rel r JOIN pg_publication p ON p.oid=r.prpubid "
@@ -364,18 +377,35 @@ def add_table(
                 "register" if row is None else "adopt" if current == "unmanaged" else "re-activate"
             )
             also = "; retire the dropped table that has this name" if retire else ""
+            if exclusion is not None:
+                from cdc_flight.exclusion import enable_text, levels
+
+                # Below the release level with nothing active, ingest still captures them.
+                active, ready = levels(log.execute)
+                also += "; " + enable_text(exclusion.names, waiting=not active and not ready)
             return MembershipResult(
                 "would", table, f"{kind} {table}{also}, then start its backfill", [], observed
             )
         try:
             if check is not None:
                 check(observed)
+            if exclusion is not None:
+                from cdc_flight.exclusion import ensure_objects
+
+                with log.transaction():
+                    ensure_objects(log.execute)  # add-only DDL, before the guarded write
             with log.transaction():
                 log.guard()
                 _require_boundary(log)
                 if consume is not None:
                     consume(observed)
                 _add(log, relation_id, schema, name, keys, row, current, retire)
+                if exclusion is not None:  # with the registration: before any capture
+                    log.execute(
+                        "UPDATE {s}tables SET excluded_columns=?,exclusion_baseline=?,"
+                        "exclusion_widened=false WHERE relation_id=?",
+                        [exclusion.to_json(), exclusion.baseline.to_json(), relation_id],
+                    )
         except Refused as exc:
             return refused(exc)
         status = "added" if row is None else "adopted" if current == "unmanaged" else "reactivated"
@@ -624,3 +654,144 @@ def _relabel(log, apply, run_id, row, schema, name, consume=None):
             else []
         ),
     )
+
+
+def exclusion_catalog(pg, relation_id):
+    """The source table's live columns (pgoutput's set), [(attnum, name, type OID)] in
+    attnum order, and relnatts: what a configured list's baseline records."""
+    rows = query(
+        pg,
+        "SELECT a.attnum,a.attname,a.atttypid,c.relnatts FROM pg_class c LEFT JOIN "
+        "pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped AND "
+        "a.attgenerated='' WHERE c.oid=%s ORDER BY a.attnum",
+        [relation_id],
+    )
+    live = [(int(a), n, int(t)) for a, n, t, _ in rows if a is not None]
+    return live, int(rows[0][3]) if rows else 0
+
+
+# The "Change excluded columns" action (exclusion.py; dev-docs/apply.md, excluded columns) --
+
+
+def exclude_columns(
+    log,
+    apply,
+    pg,
+    table,
+    names,
+    *,
+    confirm=None,
+    dry_run=False,
+    check=None,
+    consume=None,
+    wait=0,
+):
+    """Set a table's excluded columns in the registry, under the ingest lease at a unit
+    boundary (ingest activates a list only at a unit start). The baseline is the source's
+    live columns now, so ingest's strict check starts from them. A dry run previews it with
+    the confirmation the real run needs. Removing a name, or confirming the list after an
+    unverified widening (which this clears), needs a resync: the result says so, and the
+    Flight starts it (status excluded_resync)."""
+    from cdc_flight import exclusion as ex
+
+    after = frozenset(names)
+
+    def action(run_id):
+        position, drain = _unit_observation(log, table)
+        if drain is not None:
+            return drain
+        rows = [
+            r
+            for r in log.registry()
+            if f"{r['schema_name']}.{r['table_name']}" == table and r["held_reason"] != "removed"
+        ]
+        rows.sort(key=lambda r: r["held_reason"] == "unmanaged")
+        if not rows:
+            return MembershipResult(
+                "refused", table, f"{table} is not registered; run preflight and ingest first"
+            )
+        row = rows[0]
+        relation_id = row["relation_id"]
+        if resolve(pg, *table_name(table)) is None:
+            return MembershipResult("refused", table, "no such table in PostgreSQL")
+        live, relnatts = exclusion_catalog(pg, relation_id)
+        (catalog,) = log.execute(
+            "SELECT coalesce(catalog_key,key_columns) FROM {s}tables WHERE relation_id=?",
+            [relation_id],
+        ).fetchone()
+        keys = tuple(json.loads(catalog or "[]"))
+        listed = row.get("excluded_columns")
+        before = frozenset(json.loads(listed)["names"]) if listed else frozenset()
+        widened = bool(row.get("exclusion_widened"))
+        current = apply.state(relation_id)
+        resync = current is not None and bool(before - after or widened)
+        observed = dict(
+            oid=relation_id,
+            excluded=sorted(before),
+            widened=widened,
+            columns=[list(c) for c in live],
+            unit_position=position,
+            confirm=ex.confirmation(table, after),
+            resync=resync,
+        )
+        why = ex.refusal(table, after, live, keys, log.config.heartbeat)
+        if why:
+            return MembershipResult("refused", table, why, [], observed)
+        if after == before and not widened:
+            return MembershipResult("already", table, ex.already(table, after), [], observed)
+        if resync and apply.active_generation(relation_id):
+            detail = "a backfill is already running for this table"
+            return MembershipResult("refused", table, detail, [], observed)
+        literal = observed["confirm"]
+        if dry_run:
+            active, ready = ex.levels(log.execute)
+            (captured,) = log.execute(
+                "SELECT count(*)>0 FROM {s}descriptors_v2 WHERE relation_id=?", [relation_id]
+            ).fetchone()
+            text = ex.preview(
+                table,
+                before,
+                after,
+                widened=widened,
+                captured=bool(captured),
+                one_way=not active,
+                waiting=not active and not ready,
+                unmanaged=row["held_reason"] == "unmanaged",
+            )
+            return MembershipResult("would", table, text, [f"type exactly: {literal}"], observed)
+        if confirm != literal:
+            return MembershipResult("refused", table, f"type exactly: {literal}", [], observed)
+        state = ex.configured(after, live, relnatts)
+        try:
+            if check is not None:
+                check(observed)
+            with log.transaction():
+                ex.ensure_objects(log.execute)  # add-only DDL, before the guarded write
+            with log.transaction():
+                log.guard()
+                _require_boundary(log)
+                if consume is not None:
+                    consume(observed)
+                # The compare-and-set compares the stored JSON text, which is stable
+                # (Exclusion.to_json sorts its keys and names).
+                (count,) = log.execute(
+                    "UPDATE {s}tables SET excluded_columns=?,exclusion_baseline=?,"
+                    "exclusion_widened=false WHERE relation_id=? AND "
+                    "coalesce(excluded_columns,'')=coalesce(?,'') AND "
+                    "coalesce(exclusion_widened,false)=?",
+                    [state.to_json(), state.baseline.to_json(), relation_id, listed, widened],
+                ).fetchone()
+                if count != 1:
+                    raise Refused(
+                        "the table's excluded columns changed since they were read; run a new "
+                        "dry run"
+                    )
+        except Refused as exc:
+            return MembershipResult("refused", table, str(exc), [], observed)
+        log.forget()
+        status = "excluded_resync" if resync else "excluded"
+        return MembershipResult(status, table, ex.done(table, after, resync), [], observed)
+
+    if dry_run:
+        return action(None)
+    return _leased(log, action, wait) or MembershipResult("busy", table, "ingest holds the lease")

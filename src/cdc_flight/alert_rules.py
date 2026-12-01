@@ -96,9 +96,7 @@ HOLD_NEXT = {
     "partitions_changed": 'the "Resync" action, or the "Start from log" action for an insert-only table',
     "column_default_fill": 'the "Resync" action, or the "Start from log" action for an insert-only table',
     "column_rewrite": 'the "Resync" action, or the "Start from log" action for an insert-only table',
-    # The "Change excluded columns" action (its hold detail names it) comes with that
-    # action; until then a resync rebuilds the table under its configured list.
-    "unverified_schema_change": 'the "Resync" action',
+    "unverified_schema_change": 'the "Change excluded columns" action, which confirms the list and resyncs the table',
     "paused": 'the "Resume" action',
     "not_started": 'the "Start first copy" action (ask the agent), or see backfill_runs for a refused first backfill',
     "append_identity": _REGISTRY,
