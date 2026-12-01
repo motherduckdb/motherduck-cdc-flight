@@ -183,8 +183,12 @@ refused, so a notifier with no channels is always a choice.
 - The notifier evaluates alerts every run and keeps their episodes in `cdc_ops.alert_state`
   (opened, escalated, resolved), and the `alerts` view, the heartbeat and the observations
   work as usual.
-- Nothing is sent and nothing is written to `alert_outbox`, so there's no digest and no
-  `notifier_failing`.
+- Nothing is sent and nothing is written to `alert_outbox`, so there's no digest. After a
+  day there's no `notifier_failing` either; until then it's recorded for messages a channel
+  failed to deliver before the switch.
+- Switching a notifier that has channels to `none` drops its waiting messages, and no
+  resolve is sent for an alert that resolves meanwhile. An incident already open in
+  PagerDuty then never resolves on its own: resolve it there.
 - No Flights secret is needed. Name one with `secret` only for `HEARTBEAT_URL`.
 - The plan shows `channels: none (alerts recorded only)`.
 
