@@ -76,6 +76,11 @@ def test_load_builds_the_config(tmp_path):
     "edit, message",
     [
         (('routes = "slack:page,notify,digest;pagerduty:page"', ""), "routes is required"),
+        (('routes = "slack:page,notify,digest;pagerduty:page"', 'routes = "  "'), 'or "none"'),
+        (
+            ('routes = "slack:page,notify,digest;pagerduty:page"', 'routes = "none;slack"'),
+            "unknown channel",
+        ),
         (
             ('routes = "slack:page,notify,digest;pagerduty:page"', 'routes = "sms:page"'),
             "unknown channel",
@@ -181,3 +186,38 @@ def test_the_chart_and_the_progress_lines_agree():
     source = (ROOT / "src/cdc_flight/notifier.py").read_text()
     steps = set(re.findall(r'step\("([a-z_]+)"', source))
     assert nodes == steps, nodes ^ steps
+
+
+NO_CHANNELS = FILE.replace('routes = "slack:page,notify,digest;pagerduty:page"', 'routes = "none"')
+
+
+def test_no_channels_deploys_without_a_secret(tmp_path, capsys):
+    m = md()
+    m.secrets = set()  # no cdc_alerts secret in the org: not needed
+    path = write(tmp_path, NO_CHANNELS)
+    nf = dn.load(path)
+    assert nf.secret is None and nf.config["CDC_ALERT_ROUTES"] == "none"
+    code, out, summary = run(m, path, capsys=capsys)
+    assert code == 0 and "  channels: none (alerts recorded only)\n" in out
+    code, out, summary = run(m, path, "--apply", capsys=capsys)
+    assert summary["result"] == "ok" and summary["registry"] == "written", summary
+    [flight] = [f for f in m.flights_.values() if f["summary"]["flight_name"] == "cdc-notifier"]
+    version = flight["versions"][-1]
+    assert version["flight_secret_names"] == [] and version["config"]["CDC_ALERT_ROUTES"] == "none"
+
+
+def test_no_channels_attaches_a_named_secret(tmp_path):
+    nf = dn.load(
+        write(
+            tmp_path,
+            NO_CHANNELS.replace(
+                "digest_hour_utc = 7", 'digest_hour_utc = 7\nsecret = "cdc_alerts"'
+            ),
+        )
+    )
+    assert nf.secret == "cdc_alerts" and dn.desired(nf).secrets == ("cdc_alerts",)
+
+
+def test_routed_channels_print_no_none_line(tmp_path, capsys):
+    code, out, _ = run(md(), write(tmp_path), capsys=capsys)
+    assert code == 0 and "channels: none" not in out
