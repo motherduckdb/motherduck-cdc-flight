@@ -703,6 +703,10 @@ def backfill_main(args):
             con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
             con.execute("SET TimeZone='UTC'")
             backfill = Backfill(con, config)
+            # A new generation's types: "text" from the "Resync" action's CDC_TYPES.
+            backfill.requested_types = os.getenv("CDC_BACKFILL_TYPES", "") or None
+            if backfill.requested_types not in (None, "native", "text"):
+                raise SystemExit("CDC_BACKFILL_TYPES must be native or text")
             backfill.initialize()
             record_release(backfill.execute, "backfill", os.environ)  # D5: Flight only
             if abandon:

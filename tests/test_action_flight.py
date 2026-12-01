@@ -278,6 +278,7 @@ def test_the_flight_declares_only_the_action_inputs():
         "CDC_RENAMES",  # map-columns
         "CDC_DROPS",
         "CDC_DROP_MODE",
+        "CDC_TYPES",  # resync and start-snapshot: the new generation's mirror types
         "CDC_CONFIRM",  # accept-types' and set-dropped-columns' real run
         "CDC_DRY_RUN",
         "CDC_PREVIEW_ID",
@@ -606,7 +607,7 @@ def test_resync_triggers_the_baked_backfill_flight_with_exactly_the_built_config
     trigger = Trigger()
     out = go(h, trigger=trigger, preview_id=would["preview_id"], **env)
     assert out["status"] == "done", out
-    expected = {"CDC_BACKFILL_TABLE": table, "CDC_BACKFILL_START": "1"}
+    expected = {"CDC_BACKFILL_TABLE": table, "CDC_BACKFILL_START": "1", "CDC_BACKFILL_TYPES": ""}
     assert trigger.calls == [(BACKFILL_FLIGHT, expected)]
     passed = set(trigger.calls[0][1])
     assert passed <= set(FLIGHT_CONFIG["backfill"]) and not passed & OWNER_ONLY
@@ -659,7 +660,14 @@ def test_resync_all_starts_one_backfill_for_the_longest_held_table(stores, tmp_p
     assert out["status"] == "done" and out["remaining"] == 2
     assert out["next_steps"] == ["resync-all again"]
     assert trigger.calls == [
-        (BACKFILL_FLIGHT, {"CDC_BACKFILL_TABLE": "public.other", "CDC_BACKFILL_START": "1"})
+        (
+            BACKFILL_FLIGHT,
+            {
+                "CDC_BACKFILL_TABLE": "public.other",
+                "CDC_BACKFILL_START": "1",
+                "CDC_BACKFILL_TYPES": "",
+            },
+        )
     ]
     assert runs_rows(h)[-1][:2] == (rel(h, "public.other"), "resync-all")
     # "again" while that generation runs picks the next table.
@@ -1017,7 +1025,14 @@ def test_start_snapshot_triggers_the_first_backfill_of_a_not_started_table(store
     out = go(h, trigger=trigger, preview_id=would["preview_id"], **env)
     assert out["status"] == "done", out
     assert trigger.calls == [
-        (BACKFILL_FLIGHT, {"CDC_BACKFILL_TABLE": "public.fourth", "CDC_BACKFILL_START": "1"})
+        (
+            BACKFILL_FLIGHT,
+            {
+                "CDC_BACKFILL_TABLE": "public.fourth",
+                "CDC_BACKFILL_START": "1",
+                "CDC_BACKFILL_TYPES": "",
+            },
+        )
     ]
     assert out["triggered"]["flight"] == "backfill" and out["triggered"]["run_number"] == 7
     status = mirror_sql(

@@ -260,6 +260,12 @@ def _drop_mode(text):
     return "drop_mode", text
 
 
+def _types(text):
+    if text not in ("native", "text"):
+        raise InputError("CDC_TYPES must be native or text")
+    return "types", text
+
+
 def _dropped(text):
     if text not in table_actions.DROPPED_VALUES:
         values = ", ".join(table_actions.DROPPED_VALUES)
@@ -278,8 +284,13 @@ TABLE_ACTION = Spec(
         "CDC_RENAMES": _renames,
         "CDC_DROPS": _drops,
         "CDC_DROP_MODE": _drop_mode,
+        "CDC_TYPES": _types,
     },
     optional={
+        # The new generation's mirror types: "text" keeps PostgreSQL's text form for
+        # uuid, interval and arrays (the way out for values native types can't hold).
+        "resync": ("CDC_TYPES",),
+        "start-snapshot": ("CDC_TYPES",),
         "accept-types": ("CDC_CONFIRM",),
         "set-dropped-columns": ("CDC_CONFIRM",),
         "map-columns": ("CDC_RENAMES", "CDC_DROPS", "CDC_DROP_MODE", "CDC_CONFIRM"),
@@ -678,20 +689,24 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
         relation_id, observed, refused = resync_check(apply, inputs)
         if refused:
             return decided("refused", refused)
-        target, overrides = owner.backfill_flight, backfill_config(table)
+        types = "text" if inputs.values.get("types") == "text" else ""
+        target, overrides = owner.backfill_flight, backfill_config(table, types)
         cost = (
             append_resync_cost(table, observed)
             if observed["capture_mode"] == "append"
             else RESYNC_COST[observed["state"]]
         )
-        what = f"resync {table}: {cost}"
+        what = f"resync {table}: {cost}" + (" (text types)" if types else "")
         steps = []
     elif action == "start-snapshot":
         relation_id, observed, refused = snapshot_check(apply, inputs)
         if refused:
             return decided(refused.status, refused)
-        target, overrides = owner.backfill_flight, backfill_config(table)
-        what = f"start the first snapshot of {table} (a backfill from the source)"
+        types = "text" if inputs.values.get("types") == "text" else ""
+        target, overrides = owner.backfill_flight, backfill_config(table, types)
+        what = f"start the first snapshot of {table} (a backfill from the source)" + (
+            " (text types)" if types else ""
+        )
         steps = []
     elif action == "resync-all":
         observed, pick = resync_pick(apply)

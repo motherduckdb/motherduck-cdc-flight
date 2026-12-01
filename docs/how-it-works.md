@@ -100,8 +100,20 @@ reads PostgreSQL directly, for its snapshot. The states a table moves through ar
 | text, varchar(n), char(n) | VARCHAR (the length isn't kept, so later widening fits) |
 | json, jsonb | JSON |
 | bytea | BLOB |
-| arrays, uuid, interval, network types, enums, domains, ranges and other types | VARCHAR (PostgreSQL's text form) |
+| uuid | UUID (native types; else VARCHAR) |
+| interval | INTERVAL (native types, not in the key; else VARCHAR). Months, days and microseconds are kept apart, as PostgreSQL stores them |
+| one-dimensional arrays of integers, floats, boolean, text/varchar/char, uuid, date, timestamp, timestamptz or numeric(p,s) | a LIST of the element's type, such as `BIGINT[]` or `VARCHAR[]` (native types, not in the key; else VARCHAR) |
+| network types, enums, domains, ranges, other arrays and other types | VARCHAR (PostgreSQL's text form) |
 | generated columns | never captured ([limits.md](limits.md)) |
+
+**Native types** apply to a table's mirror built after every Flight of the source runs a release with them: a
+new table, or a resync. A mirror built earlier keeps VARCHAR for those columns until it's resynced, and a column
+added later to it stays VARCHAR too. An array PostgreSQL stores with more than one dimension or non-default
+bounds (`{{1,2},{3,4}}`, `[0:2]={1,2,3}`), or a PostgreSQL 17 infinite interval, can't be held natively: it holds
+the table. The Dive shows it as a sync failure, `InvalidInputException applying transaction <n>` (a hold's
+detail never carries a value). On a table with native types, that means a value they can't hold. The way out is
+the "Resync" action with text types (`CDC_TYPES=text`), which builds that table's mirror with PostgreSQL's text
+form for these types.
 
 Every mirror table also has `_cdc_commit_lsn` and `_cdc_updated_at` (the source commit time). A
 keyed table has a primary key on its replica identity. An append (insert-only, keyless) table has no

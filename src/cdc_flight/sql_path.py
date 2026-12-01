@@ -81,7 +81,7 @@ def versions_of(descriptors, relation_id):
     return versions
 
 
-def decide(relation_id, facts, descriptors, columns, keys, retired=()):
+def decide(relation_id, facts, descriptors, columns, keys, retired=(), types=1):
     """Whether one table's page folds in SQL, from the page's facts and the table's own
     mirror `columns` and `keys` (read under its lease).
 
@@ -92,7 +92,8 @@ def decide(relation_id, facts, descriptors, columns, keys, retired=()):
 
     `retired`: the table's retired column names. A page that changes the column set (a
     column lost, or a retired one back) falls back as "column_set": only the Python fold
-    retires, re-adds or holds (Apply.fold_batch); the SQL fold never changes it."""
+    retires, re-adds or holds (Apply.fold_batch); the SQL fold never changes it.
+    `types`: the mirror's type mapping revision (mirror.reconcile)."""
     if facts.block_at is not None:
         return facts.block_reason, None, None
     if facts.key_changes:
@@ -108,7 +109,7 @@ def decide(relation_id, facts, descriptors, columns, keys, retired=()):
     if tuple(desc.keys) != tuple(keys):
         return "key_layout", None, None  # the Python path holds needs_resync
     try:
-        merged = reconcile(columns, desc.json, keys)
+        merged = reconcile(columns, desc.json, keys, types=types)
     except Blocked:
         names = set(desc.names)
         if any(c.name not in names for c in columns or ()):

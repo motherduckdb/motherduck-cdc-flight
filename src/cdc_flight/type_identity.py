@@ -17,7 +17,7 @@ import hashlib
 import json
 
 from cdc_flight.apply import ApplyError, LeaseBusy, table_name
-from cdc_flight.mirror import Column, duck_type, type_kept
+from cdc_flight.mirror import TEXT_TYPES, Column, duck_type, kept_dtype, type_kept
 from cdc_flight.preflight import query
 
 
@@ -36,10 +36,30 @@ def _source_types(pg, relation_ids):
 
 def _mirrors(apply):
     rows = apply.execute(
-        "SELECT relation_id,schema_name,table_name,columns FROM {m}apply_state "
+        "SELECT relation_id,schema_name,table_name,columns,key_columns,"
+        f"{apply._optional_state()['type_mapping']} FROM {{m}}apply_state "
         "WHERE columns IS NOT NULL ORDER BY schema_name,table_name"
     ).fetchall()
-    return [(rid, f"{s}.{t}", [Column(*c) for c in json.loads(cols)]) for rid, s, t, cols in rows]
+    return [
+        (
+            rid,
+            f"{s}.{t}",
+            MirrorTypes(
+                [Column(*c) for c in json.loads(cols)],
+                types=types or TEXT_TYPES,
+                keys=tuple(json.loads(keys or "[]")),
+            ),
+        )
+        for rid, s, t, cols, keys, types in rows
+    ]
+
+
+class MirrorTypes(list):
+    """A mirror's stored columns, with its type mapping revision and key columns."""
+
+    def __init__(self, columns, types=TEXT_TYPES, keys=()):
+        super().__init__(columns)
+        self.types, self.keys = types, keys
 
 
 def _compare(columns, source):
@@ -49,7 +69,10 @@ def _compare(columns, source):
         current = source.get(column.name)
         if current is None:
             continue  # dropped or renamed: reconcile holds that already, unchanged
-        other = Column(column.name, duck_type(*current), *current)
+        types, keys = getattr(columns, "types", TEXT_TYPES), getattr(columns, "keys", ())
+        other = Column(column.name, duck_type(*current, types, column.name in keys), *current)
+        if types != TEXT_TYPES:
+            other = kept_dtype(column, other)  # as reconcile: a stored text type is kept
         if other.dtype != column.dtype or (column.type_oid, column.typmod) == current:
             continue  # a mirror type change holds already; equal needs nothing
         verdict = "widened" if type_kept(column, other) else "holds"

@@ -22,7 +22,10 @@ from cdc_flight.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-ex
 from cdc_flight.ingest_common import append_refusal, store_mismatch
 from cdc_flight.mirror import (
     COLUMN_RETIRE,
+    NATIVE,
+    NATIVE_TYPES,
     SCHEMA_CHANGED,
+    TEXT_TYPES,
     Blocked,
     Column,
     ColumnMap,
@@ -235,8 +238,10 @@ def strip_readded(events, columns, steps):
 RETIRE_COMMANDS = ("apply", "backfill", "table-action", "table-membership", "quarantine")
 
 
-def retire_active(rows):
-    """From head's releases list ({'c': command, 'g': level, 'n': not_deployed_by})."""
+def level_active(rows, level):
+    """Whether every stamped command (RETIRE_COMMANDS) records `level` or later, or is
+    declared not deployed. From head's releases list ({'c': command, 'g': level, 'n':
+    not_deployed_by})."""
     by_command = {r["c"]: r for r in rows or ()}
     for command in RETIRE_COMMANDS:
         row = by_command.get(command)
@@ -244,9 +249,27 @@ def retire_active(rows):
             return False
         if row["g"] is None and row["n"] is None:
             return False
-        if row["g"] is not None and row["g"] < COLUMN_RETIRE:
+        if row["g"] is not None and row["g"] < level:
             return False
     return True
+
+
+def retire_active(rows):
+    """Dropped-column handling's gate (COLUMN_RETIRE)."""
+    return level_active(rows, COLUMN_RETIRE)
+
+
+def types_for(rows, requested=None):
+    """The type mapping revision a NEW generation gets: native (revision 2) once every
+    stamped command runs NATIVE_TYPES, unless the owner asked for text types
+    (`requested` "text": the "Resync" action's way out for values revision 2 can't hold);
+    otherwise text (revision 1). An existing generation never changes revision."""
+    if requested == "text" or not level_active(rows, NATIVE_TYPES):
+        return TEXT_TYPES
+    return NATIVE
+
+
+RELEASES_SQL = "SELECT command AS c,keyless_guard AS g,not_deployed_by AS n FROM {s}releases"
 
 
 # Decisions over rows already read. Both the loop head (under the lease) and the
@@ -377,6 +400,7 @@ OPTIONAL_STATE = (
     "hold_code",
     "retired_columns",
     "dropped_columns",
+    "type_mapping",
 )
 
 
@@ -424,6 +448,9 @@ class Apply:
         {
             # What a preview promised, for the refusal text (action_base.stale_reason).
             "previews": (("decided", "VARCHAR"),),
+            # A log-only generation's type mapping revision (start-from-log writes it;
+            # Backfill.ADDED_COLUMNS replaces this entry with all of GENERATION_COLUMNS).
+            "generations": (("type_mapping", "INTEGER"),),
             "apply_state": (
                 ("key_version", "INTEGER"),
                 ("held_since", "TIMESTAMPTZ"),
@@ -452,6 +479,10 @@ class Apply:
                 # operations Dive's map-columns form: written with every state change, so
                 # NULL unless the current hold is one (reconcile's Blocked.diff).
                 ("schema_diff", "VARCHAR"),
+                # The generation's type mapping revision (mirror.TYPE_MAPPINGS; NULL: 1,
+                # text), copied from its generations row: a mirror keeps its types until a
+                # resync builds a new generation (dev-docs/design.md, type mapping).
+                ("type_mapping", "INTEGER"),
             ),
         }
     )
@@ -689,6 +720,8 @@ class Apply:
         """v1's statements with the recorded epoch start in place of 0: the state row
         and the pin hold the same cut, so the first page starts on the chain."""
         start = self._initial_position(epoch)
+        # The new generation's type mapping (types_for: native once gated).
+        types = types_for([dict(zip("cgn", r)) for r in self.execute(RELEASES_SQL).fetchall()])
         with self.transaction():
             if self.execute(
                 "SELECT 1 FROM {m}apply_state WHERE relation_id=?", [relation_id]
@@ -702,8 +735,9 @@ class Apply:
                 "create_log_only",
                 "generation_insert",
                 "INSERT INTO {m}generations (generation_id,relation_id,mode,epoch,pin_lsn,"
-                "marker_lsn,state,created_at) VALUES (?,?,?,?,?,?,'published',current_timestamp)",
-                [generation, relation_id, mode, epoch, start, start],
+                "marker_lsn,state,created_at,type_mapping) VALUES (?,?,?,?,?,?,'published',"
+                "current_timestamp,?)",
+                [generation, relation_id, mode, epoch, start, start, types],
             )
             inserted(
                 self,
@@ -711,9 +745,10 @@ class Apply:
                 "apply_insert",
                 "INSERT INTO {m}apply_state (relation_id,schema_name,table_name,key_columns,"
                 "generation_id,epoch,applied_through_lsn,columns,state,token,guard,updated_at,"
-                "hold_code_at,key_version) VALUES (?,?,?,?,?,?,?,NULL,'live',0,uuid()::VARCHAR,"
-                "current_timestamp,current_timestamp,0)",
-                [relation_id, schema, name, json.dumps(list(keys)), generation, epoch, start],
+                "hold_code_at,key_version,type_mapping) VALUES (?,?,?,?,?,?,?,NULL,'live',0,"
+                "uuid()::VARCHAR,current_timestamp,current_timestamp,0,?)",
+                [relation_id, schema, name, json.dumps(list(keys)), generation, epoch, start]
+                + [types],
             )
 
     def transfer_quietly(self, relation_id, generation, epoch, lsn, keep=None):
@@ -838,7 +873,8 @@ class Apply:
             f"'capture_mode':{optional['capture_mode']},"
             f"'ignore_deletes':{optional['ignore_deletes']},"
             f"'retired_columns':{optional['retired_columns']},"
-            f"'dropped_columns':{optional['dropped_columns']},'detail':detail,"
+            f"'dropped_columns':{optional['dropped_columns']},"
+            f"'type_mapping':{optional['type_mapping']},'detail':detail,"
             "'held':coalesce(expires_at>current_timestamp,false)} "
             "FROM {m}apply_state WHERE relation_id=(SELECT relation_id FROM r)),"
             "(SELECT {'cut':cut_lsn,'reason':reason} FROM {s}key_changes "
@@ -869,8 +905,8 @@ class Apply:
         current = held = None
         if state is not None:
             values = list(state.values())
-            current = self._state_dict(values[:14])
-            current["detail"], held = values[14], values[15]
+            current = self._state_dict(values[:15])
+            current["detail"], held = values[15], values[16]
             current["retire"] = retire_active(releases)
             current["gate_closed"] = not current["retire"]  # only apply's own head says so
             current["maps"] = column_maps(maps)
@@ -904,7 +940,8 @@ class Apply:
             "SELECT generation_id,epoch,applied_through_lsn,columns,state,key_columns,"
             "schema_name,table_name,coalesce(key_version,0),token,"
             f"{optional['capture_mode']},{optional['ignore_deletes']},"
-            f"{optional['retired_columns']},{optional['dropped_columns']} "
+            f"{optional['retired_columns']},{optional['dropped_columns']},"
+            f"{optional['type_mapping']} "
             "FROM {m}apply_state WHERE relation_id=?",
             [relation_id],
         ).fetchone()
@@ -917,6 +954,7 @@ class Apply:
         mode, ignore_deletes = row[10:12] if len(row) > 10 else (None, None)
         retired = row[12] if len(row) > 12 else None
         dropped = row[13] if len(row) > 13 else None
+        types = (row[14] if len(row) > 14 else None) or TEXT_TYPES
         columns = None if columns is None else [Column(*c) for c in json.loads(columns)]
         return dict(
             capture_mode=mode,  # None: keyed; "append": keyless insert-only
@@ -928,6 +966,7 @@ class Apply:
             retired=retired_from(retired, generation, columns),
             removed=removed_from(retired, generation),
             dropped_columns=dropped,  # the table's own setting (NULL: the source's)
+            types=types,  # the generation's type mapping revision (mirror.TYPE_MAPPINGS)
             drop_mode=drop_mode.effective(dropped, self.config.dropped_columns),
             retire=False,  # dropped-column handling; head() sets it from the release level
             state=state,
@@ -1206,6 +1245,7 @@ class Apply:
                             remove=current.get("drop_mode") == "remove",
                             retire_ts=event.get("commit_ts_us"),
                             closed=current.get("gate_closed", False),
+                            types=current.get("types", TEXT_TYPES),
                             mapping=current.get("maps", {}).get((version, event["commit_lsn"]))
                             if retire
                             else None,

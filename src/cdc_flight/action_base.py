@@ -298,9 +298,10 @@ def ensure_previews(log):
     return True
 
 
-def backfill_config(table):
-    """The only config resync passes to the backfill Flight."""
-    return {"CDC_BACKFILL_TABLE": table, "CDC_BACKFILL_START": "1"}
+def backfill_config(table, types=""):
+    """The only config resync passes to the backfill Flight. `types`: the new
+    generation's type mapping, "text" or "" (native once gated; apply.types_for)."""
+    return {"CDC_BACKFILL_TABLE": table, "CDC_BACKFILL_START": "1", "CDC_BACKFILL_TYPES": types}
 
 
 # The run's own row says who started it; the owner's token can read it.

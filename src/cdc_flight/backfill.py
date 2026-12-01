@@ -37,6 +37,7 @@ from cdc_flight import publication_commands as pub
 from cdc_flight.apply import (
     BY_NAME,
     DATA_ERRORS,
+    RELEASES_SQL,
     Apply,
     ApplyError,
     FenceLost,
@@ -44,6 +45,7 @@ from cdc_flight.apply import (
     column_json,
     create_mirror_table,
     source_from,
+    types_for,
 )
 from cdc_flight.config import quoted, table_name
 from cdc_flight.format2 import TEXT
@@ -51,7 +53,15 @@ from cdc_flight.generation_spec import STATES
 from cdc_flight.generation_spec import check as check_command
 from cdc_flight.generations import ACTIVE, stale_generation
 from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.mirror import RESERVED_PREFIX, Blocked, Column, cast_sql, duck_type, type_kept
+from cdc_flight.mirror import (
+    RESERVED_PREFIX,
+    TEXT_TYPES,
+    Blocked,
+    Column,
+    cast_sql,
+    duck_type,
+    type_kept,
+)
 from cdc_flight.pg_connect import catalog_key, check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
 from cdc_flight.retention import (
@@ -104,6 +114,9 @@ GENERATION_COLUMNS = {
     # and, external mode only, the highest standby replay position read after a chunk's
     # snapshot, persisted with that chunk (B once the scan is done).
     "finality_mode": "VARCHAR",
+    # The generation's type mapping revision (mirror.TYPE_MAPPINGS; NULL: 1), fixed at its
+    # start (apply.types_for) and copied to apply_state at publication.
+    "type_mapping": "INTEGER",
     "replay_bound": "UBIGINT",
 }
 
@@ -157,6 +170,9 @@ class Backfill(SqlWrite, Apply):
         # batches redone on the Python fold. Never persisted per batch.
         self.fold = fold
         self.fold_stats = {}
+        # The owner's choice for a new generation's types ("text": the "Resync" action's
+        # CDC_TYPES way out; None: native once gated). Set by the backfill CLI.
+        self.requested_types = None
         # generation_id -> a unit end below which the marker search found no match.
         # Complete units are immutable, so a polling search resumes there.
         self._searched = {}
@@ -201,8 +217,9 @@ class Backfill(SqlWrite, Apply):
                 con.close()
                 setattr(self, attribute, None)
 
-    def catalog(self, relation_id, table):
-        """Current published columns (pgoutput's set: not dropped, not generated)."""
+    def catalog(self, relation_id, table, types=TEXT_TYPES, keys=()):
+        """Current published columns (pgoutput's set: not dropped, not generated), mapped
+        under the generation's type mapping revision `types` (`keys`: its key columns)."""
         schema, name = table_name(table)
         found = query(
             self.pg,
@@ -219,7 +236,9 @@ class Backfill(SqlWrite, Apply):
             "ORDER BY attnum",
             [relation_id],
         )
-        columns = [Column(n, duck_type(oid, mod), oid, mod) for n, oid, mod, _ in rows]
+        columns = [
+            Column(n, duck_type(oid, mod, types, n in keys), oid, mod) for n, oid, mod, _ in rows
+        ]
         return columns, {n: fmt for n, _, _, fmt in rows}
 
     def verify_source(self, table, gen):
@@ -230,7 +249,12 @@ class Backfill(SqlWrite, Apply):
         dropped, renamed or retyped column, or a changed key, is not.
         """
         try:
-            columns, types = self.catalog(gen["relation_id"], table)
+            columns, types = self.catalog(
+                gen["relation_id"],
+                table,
+                gen.get("type_mapping") or TEXT_TYPES,
+                gen["key_columns"] or (),
+            )
         except ApplyError as exc:
             raise GenerationFailed(str(exc)) from exc
         current = {c.name: c for c in columns}
@@ -301,6 +325,7 @@ class Backfill(SqlWrite, Apply):
             keys=gen["key_columns"],
             schema=schema,
             epoch=gen["epoch"],
+            types=gen.get("type_mapping") or TEXT_TYPES,
         )
 
     def start(self, table, *, fault=None, deadline=None):
@@ -316,7 +341,6 @@ class Backfill(SqlWrite, Apply):
         epoch, low, writer = self.start_position()
         self.check_writer(table, writer)
         schema, name = table_name(table)
-        columns, _ = self.catalog(relation_id, table)
         # The generation is keyed on the source's current key, which may differ
         # from the key registered at preflight (a resync after a key change). Every
         # change in [L, H) must be under this key: ingest must have recorded it,
@@ -344,6 +368,13 @@ class Backfill(SqlWrite, Apply):
             raise ApplyError(
                 f"{table}: ingest has not yet passed the source key change; run ingest, then retry"
             )
+        # A new generation's type mapping: native once every stamped Flight runs it, unless
+        # the owner asked for text types (the "Resync" action's CDC_TYPES).
+        types = types_for(
+            [dict(zip("cgn", r)) for r in self.execute(RELEASES_SQL).fetchall()],
+            self.requested_types,
+        )
+        columns, _ = self.catalog(relation_id, table, types, keys)
         names = [c.name for c in columns]
         if any(n.startswith(RESERVED_PREFIX) for n in names) or not set(keys) <= set(names):
             raise ApplyError(f"{table}: reserved column prefix or missing key columns")
@@ -367,6 +398,7 @@ class Backfill(SqlWrite, Apply):
                 current,
                 version,
                 writer,
+                types,
             )
         except (duckdb.ConstraintException, duckdb.TransactionException) as exc:
             if isinstance(exc, duckdb.TransactionException) and not is_conflict(exc):
@@ -446,6 +478,7 @@ class Backfill(SqlWrite, Apply):
         current,
         version,
         writer="self",
+        types=TEXT_TYPES,
     ):
         with self.transaction():
             commands.inserted(
@@ -461,9 +494,9 @@ class Backfill(SqlWrite, Apply):
                 "generation_insert",
                 "INSERT INTO {m}generations (generation_id,relation_id,mode,epoch,pin_lsn,state,"
                 "created_at,staging,key_columns,columns,chunks,rows,scan_done,catchup_lsn,token,"
-                "guard,updated_at,key_version,finality_mode) VALUES (?,?,'snapshot',?,?,"
-                "'snapshotting',current_timestamp,?,?,?,0,0,false,?,0,uuid()::VARCHAR,"
-                "current_timestamp,?,?)",
+                "guard,updated_at,key_version,finality_mode,type_mapping) VALUES (?,?,'snapshot',"
+                "?,?,'snapshotting',current_timestamp,?,?,?,0,0,false,?,0,uuid()::VARCHAR,"
+                "current_timestamp,?,?,?)",
                 [
                     generation,
                     relation_id,
@@ -475,6 +508,7 @@ class Backfill(SqlWrite, Apply):
                     low,
                     version,
                     writer,
+                    types,
                 ],
             )
             create_mirror_table(self.con, self.mirror, current, columns)
@@ -814,7 +848,12 @@ class Backfill(SqlWrite, Apply):
             raise GenerationFailed(CATCHUP_OOM.format(page[0].start, page[-1].end)) from exc
         facts = PageFacts(*row[4:])
         reason, columns, layout = decide(
-            relation_id, facts, descriptors, current["columns"], current["keys"]
+            relation_id,
+            facts,
+            descriptors,
+            current["columns"],
+            current["keys"],
+            types=current.get("types", TEXT_TYPES),
         )
         if reason is not None:
             return self._fallback(reason, read)
@@ -999,8 +1038,9 @@ class Backfill(SqlWrite, Apply):
                         "INSERT INTO {m}apply_state (relation_id,schema_name,table_name,"
                         "key_columns,generation_id,epoch,applied_through_lsn,columns,state,token,"
                         "guard,updated_at,hold_code_at,key_version,capture_mode,ignore_deletes,"
-                        "deletes_ignored,last_truncate_lsn) VALUES (?,?,?,'[]',?,?,?,?,'live',0,"
-                        "uuid()::VARCHAR,current_timestamp,current_timestamp,?,'append',?,?,?)",
+                        "deletes_ignored,last_truncate_lsn,type_mapping) VALUES (?,?,?,'[]',?,?,?,?,"
+                        "'live',0,uuid()::VARCHAR,current_timestamp,current_timestamp,?,'append',?,"
+                        "?,?,?)",
                         [
                             relation_id,
                             schema,
@@ -1013,6 +1053,7 @@ class Backfill(SqlWrite, Apply):
                             ignore_deletes,
                             ignored,
                             truncated,
+                            gen.get("type_mapping"),
                         ],
                     )
                 elif append:
@@ -1026,7 +1067,8 @@ class Backfill(SqlWrite, Apply):
                         "UPDATE {m}apply_state SET generation_id=?,epoch=?,applied_through_lsn=?,"
                         "columns=?,key_columns='[]',schema_name=?,table_name=?,key_version=?,"
                         "capture_mode='append',ignore_deletes=?,deletes_ignored=?,"
-                        "last_truncate_lsn=?,state='live',detail=NULL,blocked_commit_lsn=NULL,"
+                        "last_truncate_lsn=?,type_mapping=?,state='live',detail=NULL,"
+                        "blocked_commit_lsn=NULL,"
                         "blocked_unit_start_lsn=NULL,held_since=NULL,hold_code=NULL,"
                         "hold_code_at=current_timestamp,updated_at=current_timestamp "
                         "WHERE relation_id=? AND token=? AND generation_id=?",
@@ -1041,6 +1083,7 @@ class Backfill(SqlWrite, Apply):
                             ignore_deletes,
                             ignored,
                             truncated,
+                            gen.get("type_mapping"),
                             relation_id,
                             apply_token,
                             previous["generation"],
@@ -1054,8 +1097,8 @@ class Backfill(SqlWrite, Apply):
                         "apply_insert",
                         "INSERT INTO {m}apply_state (relation_id,schema_name,table_name,"
                         "key_columns,generation_id,epoch,applied_through_lsn,columns,state,token,"
-                        "guard,updated_at,hold_code_at,key_version) VALUES (?,?,?,?,?,?,?,?,'live',"
-                        "0,uuid()::VARCHAR,current_timestamp,current_timestamp,?)",
+                        "guard,updated_at,hold_code_at,key_version,type_mapping) VALUES (?,?,?,?,?,?,"
+                        "?,?,'live',0,uuid()::VARCHAR,current_timestamp,current_timestamp,?,?)",
                         [
                             relation_id,
                             schema,
@@ -1066,6 +1109,7 @@ class Backfill(SqlWrite, Apply):
                             gen["marker_lsn"],
                             column_json(gen["columns"]),
                             gen["key_version"],
+                            gen.get("type_mapping"),
                         ],
                     )
                 else:
@@ -1076,7 +1120,8 @@ class Backfill(SqlWrite, Apply):
                         "apply_cas",
                         "UPDATE {m}apply_state SET generation_id=?,epoch=?,applied_through_lsn=?,"
                         "columns=?,key_columns=?,schema_name=?,table_name=?,key_version=?,"
-                        "state='live',detail=NULL,blocked_commit_lsn=NULL,blocked_unit_start_lsn=NULL,"
+                        "type_mapping=?,state='live',detail=NULL,blocked_commit_lsn=NULL,"
+                        "blocked_unit_start_lsn=NULL,"
                         "held_since=NULL,"
                         "hold_code=NULL,hold_code_at=current_timestamp,updated_at=current_timestamp "
                         "WHERE relation_id=? AND token=? AND generation_id=?",
@@ -1089,6 +1134,7 @@ class Backfill(SqlWrite, Apply):
                             schema,
                             name,
                             gen["key_version"],
+                            gen.get("type_mapping"),
                             relation_id,
                             apply_token,
                             previous["generation"],

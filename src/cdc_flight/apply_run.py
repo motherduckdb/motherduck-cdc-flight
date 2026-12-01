@@ -532,6 +532,7 @@ class ApplyRun(SqlWrite, Apply):
             current["columns"],
             current["keys"],
             {r.column.name for r in current.get("retired", ())},
+            current.get("types", 1),
         )
         if reason is not None:
             return self._fallback(reason)
