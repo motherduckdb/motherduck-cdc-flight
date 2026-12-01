@@ -725,3 +725,66 @@ def test_a_tombstoned_sources_open_alerts_close_silently(h):
     assert (
         h.con.execute("SELECT resolution FROM cdc_ops.main.alert_state").fetchone()[0] == "deleted"
     )
+
+
+def test_no_channels_records_alerts_and_sends_nothing(h, capsys):
+    """routes 'none' (chosen at deploy): episodes open and resolve in alert_state as usual,
+    no outbox row is written, no digest is queued, and the run never errors."""
+    settings = notifier.Settings({"CDC_ALERT_ROUTES": "none", "CDC_ALERT_DIGEST_HOUR_UTC": "0"})
+    assert settings.routes == {}
+    h.lost()
+    t0 = NOW.timestamp()
+    r = h.run(now_s=t0, settings=settings)
+    assert (r["status"], r["opened"], r["sent"], r["failed"]) == ("done", 1, 0, 0)
+    assert r["channels"] == "none" and r["digest"] is True  # the day is marked, nothing queued
+    assert "@flight-run deliver skipped" in capsys.readouterr().out
+    h.healthy()
+    h.run(now_s=t0 + 300, settings=settings)
+    h.run(now_s=t0 + 600, settings=settings)
+    state = h.con.execute(
+        "SELECT rule, resolution FROM cdc_ops.main.alert_state ORDER BY first_seen_at"
+    ).fetchall()
+    assert state == [("slot_lost", "resolved")]
+    assert h.outbox() == [] and h.t.sent == []
+    assert notifier.failing_channels(h.con, "cdc_ops") == {}
+
+
+def test_switching_to_no_channels_skips_waiting_messages(h):
+    h.lost()
+    h.t.down.add("pagerduty")
+    h.run()
+    h.run(settings=notifier.Settings({"CDC_ALERT_ROUTES": "none"}))
+    assert ("pagerduty", "open", "skipped") in h.outbox()
+    assert notifier.failing_channels(h.con, "cdc_ops") == {}
+
+
+def test_a_channel_added_later_sends_the_open_alerts_once(h):
+    none = notifier.Settings({"CDC_ALERT_ROUTES": "none"})
+    h.lost()
+    t0 = NOW.timestamp()
+    h.run(now_s=t0, settings=none)
+    assert h.con.execute("SELECT notified FROM cdc_ops.main.alert_state").fetchall() == [(False,)]
+    r = h.run(now_s=t0 + 300)  # ENV routes slack and pagerduty for pages
+    assert sorted((c, e) for c, e, *_ in h.t.sent) == [("pagerduty", "open"), ("slack", "open")]
+    assert r["sent"] == 2
+    h.run(now_s=t0 + 600)
+    assert len(h.t.sent) == 2  # once
+    h.healthy()
+    h.run(now_s=t0 + 900)
+    h.run(now_s=t0 + 1200)
+    assert sorted((c, e) for c, e, *_ in h.t.sent[2:]) == [
+        ("pagerduty", "resolve"),
+        ("slack", "resolve"),
+    ]
+
+
+def test_an_alert_resolved_with_no_channels_is_never_sent(h):
+    none = notifier.Settings({"CDC_ALERT_ROUTES": "none"})
+    h.lost()
+    t0 = NOW.timestamp()
+    h.run(now_s=t0, settings=none)
+    h.healthy()
+    h.run(now_s=t0 + 300, settings=none)
+    h.run(now_s=t0 + 600, settings=none)
+    h.run(now_s=t0 + 900)
+    assert h.t.sent == [] and h.outbox() == []

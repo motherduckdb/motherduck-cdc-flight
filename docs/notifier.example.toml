@@ -3,7 +3,7 @@
 org = "my-org"                 # the MotherDuck organization (the deploy refuses another)
 
 [notifier]
-routes = "slack:page,notify,digest;pagerduty:page"   # channel:severities;…
+routes = "slack:page,notify,digest;pagerduty:page"   # channel:severities;…, or "none": alerts recorded only
 dive_url = ""                  # the operations Dive's link, added to every message
 digest_hour_utc = 8            # the daily digest's hour (UTC)
 # message_detail = "ids"       # send no labels, table names or texts
