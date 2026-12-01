@@ -85,13 +85,16 @@ export const REDACTED = 'A value was redacted from this run’s lines. Please re
 export const WARNING_DETAILS = 'Details are in the Flight’s run log.';
 export const dropped = (n: number) => `${n} line${n === 1 ? ' was' : 's were'} dropped (over the per-run limit).`;
 export const OLDER = 'Older lines';
+export const NEWEST = 'Newest lines';
 
 /** Which empty state shows when the query answered with no lines. `enabled`:
- * flights.logs_enabled (null: unknown, as before the column or before a redeploy). */
+ * flights.logs_enabled (null: unknown, as before the column or before a redeploy). A failed
+ * run's "killed, or failed before it connected" holds only when logs are known to be on;
+ * otherwise logs being off explains it as well, so that state shows instead. */
 export function emptyText(enabled: boolean | null, f: LogFilter): string {
   if (enabled === false) return LOGS_OFF;
-  if (f.run && f.run.status === 'failed') return RUN_NO_LINES;
-  return enabled === null ? NO_LINES_UNKNOWN : NO_LINES;
+  if (enabled === null) return NO_LINES_UNKNOWN;
+  return f.run && f.run.status === 'failed' ? RUN_NO_LINES : NO_LINES;
 }
 
 // Lines ------------------------------------------------------------------------------------

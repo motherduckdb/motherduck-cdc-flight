@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Q from './queries';
-import { LOG_DEFAULTS, LOGS_OFF, logQuery, NO_LINES, NO_LINES_UNKNOWN, REDACTED, WARNING_DETAILS } from './logs';
+import { LOG_DEFAULTS, LOGS_OFF, logQuery, NO_LINES, NO_LINES_UNKNOWN, PAGE_LINES, REDACTED, RUN_NO_LINES, WARNING_DETAILS, type LogFilter } from './logs';
 import type { StubAnswer } from '../runtime/query-stub';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -197,11 +197,13 @@ test('"0.2.0 is available" links to that release on PyPI, in a new tab, beside "
   }
 });
 
-/** The Logs screen's text, each query answering `answers[name]` (any other: no rows). */
-function logsText(answers: Partial<Record<Name, StubAnswer>>): string {
+/** The Logs screen's text under filter `f`, each query answering `answers[name]` (any other:
+ * no rows; runLogs is the query for `f`). */
+function logsText(answers: Partial<Record<Name, StubAnswer>>, f: LogFilter = LOG_DEFAULTS): string {
   const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
-  g.__answer = (sql) => answers[nameOf(sql)] ?? { data: [] };
-  g.__diveState = { view: 'logs', source: 'shop', table: null };
+  const mine = Q.runLogs(logQuery('shop', f));
+  g.__answer = (sql) => (sql === mine ? answers.runLogs : answers[nameOf(sql)]) ?? { data: [] };
+  g.__diveState = { view: 'logs', source: 'shop', table: null, logs: f };
   return mod.exports.render('logs').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
 }
 const LINE = { source_id: 'shop', run_id: 'r1', command: 'ingest', flight_name: 'cdc-shop-ingest', flight_run_id: '01a22e3b-aaaa', run_at_s: 1796076833, run_status: 'failed', run_lines: 2, redacted: 1, dropped: 3 };
@@ -234,6 +236,40 @@ test('Logs: runs with their header, lines, warning note, redacted badge and drop
   assert.ok(text.includes('Redacted') && text.includes(REDACTED));
   assert.ok(text.includes('3 lines were dropped (over the per-run limit).'));
   assert.doesNotMatch(text, /Older lines/); // a page or less
+});
+
+test('Logs: a failed run with no lines says why only when logs are known on', () => {
+  const failed: LogFilter = { ...LOG_DEFAULTS, run: { id: 'r1', status: 'failed' } };
+  const setting = (logs_enabled: boolean | null) => ({ logsSetting: { data: [{ source_id: 'shop', logs_enabled, logs_days: 7 }] }, runLogs: { data: [] } });
+  assert.ok(logsText(setting(true), failed).includes(RUN_NO_LINES));
+  const unknown = logsText(setting(null), failed);
+  assert.ok(unknown.includes(NO_LINES_UNKNOWN) && !unknown.includes(RUN_NO_LINES));
+  assert.ok(logsText(setting(false), failed).includes(LOGS_OFF));
+});
+
+test('Logs: a run chip hides the Window buttons, which don’t apply to a run', () => {
+  const runs = (f: LogFilter) => logsText({ runLogs: { data: [] } }, f);
+  assert.match(runs(LOG_DEFAULTS), /Window 1 h 24 h 7 d/);
+  const run = runs({ ...LOG_DEFAULTS, run: { id: '13b1e6ebcafe', status: null } });
+  assert.doesNotMatch(run, /Window|24 h/);
+  assert.match(run, /Run 13b1e6eb/);
+  // a table chip keeps them
+  assert.match(runs({ ...LOG_DEFAULTS, table: 'public.orders' }), /Window 1 h 24 h 7 d/);
+});
+
+test('Logs: "Older lines" past a page, "Newest lines" once paged back', () => {
+  const many = (n: number) => ({ runLogs: { data: Array.from({ length: n }, (_, i) => ({ ...LINE, seq: i, ts_s: 1796076834, kind: 'event', node: 'n', status: 'ok', level: null, table_name: null, fields: '{}' })) } });
+  const first = logsText(many(PAGE_LINES + 1));
+  assert.ok(first.includes('Older lines') && !first.includes('Newest lines'));
+  const middle = logsText(many(PAGE_LINES + 1), { ...LOG_DEFAULTS, page: 1 });
+  assert.ok(middle.includes('Older lines') && middle.includes('Newest lines'));
+  assert.ok(middle.indexOf('Older lines') < middle.indexOf('Newest lines'));
+  const last = logsText(many(3), { ...LOG_DEFAULTS, page: 2 });
+  assert.ok(!last.includes('Older lines') && last.includes('Newest lines'));
+  // paged past the end (lines aged out): the empty state, and the way back
+  const past = logsText({ runLogs: { data: [] }, logsSetting: { data: [{ source_id: 'shop', logs_enabled: true, logs_days: 7 }] } }, { ...LOG_DEFAULTS, page: 3 });
+  assert.ok(past.includes(NO_LINES) && past.includes('Newest lines'));
+  assert.doesNotMatch(logsText({ runLogs: PENDING }, { ...LOG_DEFAULTS, page: 1 }), /Newest lines/); // not while loading
 });
 
 test('the links into Logs: the Source page and its Pipeline runs, and the drawer', () => {

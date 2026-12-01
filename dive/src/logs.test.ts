@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  byRun, dropped, emptyText, fieldsText, LOG_DEFAULTS, logQuery, LOGS_NOTE, LOGS_OFF, NO_LINES, NO_LINES_UNKNOWN, PAGE_LINES, REDACTED,
+  byRun, dropped, emptyText, fieldsText, LOG_DEFAULTS, logQuery, LOGS_NOTE, LOGS_OFF, NEWEST, NO_LINES, NO_LINES_UNKNOWN, PAGE_LINES, REDACTED,
   RUN_NO_LINES, runParts, WARNING_DETAILS, warningText, windowsFor, type LogRow,
 } from './logs.ts';
 
@@ -13,16 +13,17 @@ test('the approved copy, exactly', () => {
   assert.equal(RUN_NO_LINES, 'This run wrote no log lines: it was killed, or failed before it connected. Its run log in MotherDuck has the details.');
   assert.equal(REDACTED, 'A value was redacted from this run’s lines. Please report it to MotherDuck support: it means a code path logged something it shouldn’t.');
   assert.equal(WARNING_DETAILS, 'Details are in the Flight’s run log.');
+  assert.equal(NEWEST, 'Newest lines');
   assert.equal(dropped(3), '3 lines were dropped (over the per-run limit).');
   assert.equal(dropped(1), '1 line was dropped (over the per-run limit).');
 });
 
-test('which empty state: off, a failed run, unknown, or simply none', () => {
+test('which empty state: off, unknown, a failed run, or simply none', () => {
   const run = (status: string | null) => ({ ...LOG_DEFAULTS, run: { id: 'r1', status } });
   assert.equal(emptyText(false, LOG_DEFAULTS), LOGS_OFF);
   assert.equal(emptyText(false, run('failed')), LOGS_OFF); // off explains it better
-  assert.equal(emptyText(true, run('failed')), RUN_NO_LINES);
-  assert.equal(emptyText(null, run('failed')), RUN_NO_LINES);
+  assert.equal(emptyText(true, run('failed')), RUN_NO_LINES); // only when logs are known on
+  assert.equal(emptyText(null, run('failed')), NO_LINES_UNKNOWN); // logs may be off: say so
   assert.equal(emptyText(true, run('done')), NO_LINES);
   assert.equal(emptyText(true, LOG_DEFAULTS), NO_LINES);
   assert.equal(emptyText(null, LOG_DEFAULTS), NO_LINES_UNKNOWN); // NULL or no column: unknown, never "off"

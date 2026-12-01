@@ -78,9 +78,9 @@ run has none at all. The screen says so under its heading.
 - **Filters:** Window (1 h, 24 h by default, or 7 d, capped at the source's retention),
   Command (All, ingest, apply, backfill, compact, actions, preflight), Show (Events, Warnings,
   Results, Notes; Timings off by default), "Failed runs only", and a removable chip for the
-  table or run it was opened on.
+  table or run it was opened on. With a run chip set, Window isn't shown: it doesn't apply.
 - **Rows:** grouped by run, newest run first, each run's lines in order, 500 lines a page, then
-  "Older lines". A run's header has its command, time, status (from its result line), line
+  "Older lines", and "Newest lines" back to the first page once paged. A run's header has its command, time, status (from its result line), line
   count, and the Flight's name with the Flight run id to copy (MotherDuck has no documented
   link to one run). A line shows its time, kind, node, status, table and fields. A warning
   shows its message template with `?` for each value the capture dropped, its error type, and
@@ -89,7 +89,8 @@ run has none at all. The screen says so under its heading.
   (`flights.logs_enabled`); "No log lines in this window." when it's on. When the setting is
   unknown (a source not redeployed since the setting was added, or a `flights` table without
   the column), the empty line also says logs may be off. A failed run opened from elsewhere
-  that wrote nothing says it was killed or failed before it connected. A run whose meta line
+  that wrote nothing says it was killed or failed before it connected, but only when logs are
+  known to be on; otherwise the off or unknown line shows. A run whose meta line
   counts a redacted value gets a **Redacted** badge asking for a report to MotherDuck support,
   since it means a code path logged something it shouldn't; dropped lines (over the per-run
   limit) are counted under the header.
