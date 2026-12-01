@@ -12,13 +12,14 @@ from dataclasses import asdict
 
 import pyarrow as pa
 
+from cdc_flight import format2 as _f2
+from cdc_flight import format3 as _f3
 from cdc_flight.format2 import (
     ABSENT,
     COMMIT,
     COMMIT_HEADER,
     EVENT,
     EVENT_HEADER,
-    FORMAT_VERSION,
     FRAME_SCHEMA,
     NO_OLD,
     OLD_FULL,
@@ -31,7 +32,6 @@ from cdc_flight.format2 import (
     Descriptor,
     UnitComplete,
     UnitConfig,
-    domain,
     image,
     key_layout,
     project,
@@ -44,6 +44,9 @@ from cdc_flight.pgoutput import decode
 OP_TAG = {"insert": ord("I"), "update": ord("U"), "delete": ord("D"), "truncate": ord("T")}
 TERMINAL_HEADER = struct.Struct("!BH32sIQqIQQ")  # COMMIT_HEADER without its digest field
 _FRAME_ROW_TYPE = pa.struct(FRAME_SCHEMA)
+# The protocol modules a spool can write: format 2 (production) and format 3 (column
+# exclusion; dev-docs/log-format.md, format 3), which no production entry point selects yet.
+PROTOCOLS = {2: _f2, 3: _f3}
 
 
 def _small_frame_table(rows):
@@ -62,6 +65,11 @@ def _frame_table(rows):
     return pa.Table.from_pylist(rows, schema=FRAME_SCHEMA)
 
 
+def _frame_table3(rows):
+    """Format 3's frames: one builder (no format-3 hot path yet)."""
+    return pa.Table.from_pylist(rows, schema=_f3.FRAME_SCHEMA)
+
+
 class Spool:
     def __init__(
         self,
@@ -77,14 +85,27 @@ class Spool:
         terminal=None,
         clock=time.monotonic,
         max_descriptor_bytes=64 * 1024 * 1024,
+        protocol=2,
+        exclusions=None,
     ):
+        # `protocol`: the format written (PROTOCOLS). `exclusions` (format 3 only): {relation
+        # OID: column names} whose cells are EXCLUDED and redacted before any hash.
+        if protocol not in PROTOCOLS:
+            raise ValueError("unsupported change-log format")
+        self.f = PROTOCOLS[protocol]
+        if exclusions and protocol < 3:
+            raise ValueError("column exclusion needs format 3")
+        self.exclusions = {oid: frozenset(names) for oid, names in (exclusions or {}).items()}
+        if type(binding) is not (_f3.Binding if protocol == 3 else _f2.Binding):
+            raise ValueError("the binding belongs to another change-log format")
         self.config = config
         self.epoch = uint(config.epoch, 32, "epoch")
         self.binding = binding
         if binding.source_id != config.source_id:
             raise ValueError("source binding mismatch")
         self.binding_hash = binding.digest
-        self.unit_config = unit_config or UnitConfig(chunk_bytes=config.chunk_bytes)
+        unit_type = _f3.UnitConfig if protocol == 3 else UnitConfig
+        self.unit_config = unit_config or unit_type(chunk_bytes=config.chunk_bytes)
         if self.unit_config.mapping_revision != binding.mapping_revision:
             raise ValueError("unit cell mapping revision mismatch")
         self.key_columns = {oid: tuple(keys) for oid, keys in key_columns.items()}
@@ -120,7 +141,7 @@ class Spool:
     def _start_unit(self, anchor):
         self.anchor = anchor
         self.unit_header = self.unit_config.header(self.binding_hash, self.epoch, anchor)
-        self.chain = hashlib.sha256(domain("prefix") + self.unit_header).digest()
+        self.chain = hashlib.sha256(self.f.domain("prefix") + self.unit_header).digest()
         self.frame_count = self.event_count = self.members = self.unit_bytes = 0
         self.rows, self.descriptors = [], {}
         self.buffer_bytes = self.descriptor_bytes = 0
@@ -132,7 +153,7 @@ class Spool:
     def _start_chunk(self):
         self.chunk_first = self.frame_count
         self.chunk_hash = hashlib.sha256(
-            domain("chunk") + self.unit_header + ORDINAL.pack(self.chunk_first)
+            self.f.domain("chunk") + self.unit_header + ORDINAL.pack(self.chunk_first)
         )
         self.chunk_events = self.chunk_members = 0
 
@@ -143,7 +164,7 @@ class Spool:
         names = tuple(col[1] for col in relation.columns)
         keys = self.key_columns[oid]
         indices = tuple(names.index(k) if k in names else -1 for k in keys)
-        desc = Descriptor(
+        fields = (
             oid,
             relation.version,
             names,
@@ -154,6 +175,12 @@ class Spool:
             relation.name,
             indices,
         )
+        if self.f is _f3:
+            excluded = _f3.excluded_indices(names, self.exclusions.get(oid, ()), indices)
+            gone = tuple(names[i] for i in excluded)
+            desc = _f3.Descriptor(*fields, excluded, _f3.exclusion_hash(gone))
+        else:
+            desc = Descriptor(*fields)
         size = len(desc.json.encode()) + sum(len(k.encode()) for k in keys)
         previous = self.relations.get(oid)
         total = self.cache_bytes + size - (previous[2] if previous else 0)
@@ -162,9 +189,13 @@ class Spool:
         self.relations[oid] = (desc, indices, size)
         self.cache_bytes = total
 
+    def _key(self, desc):
+        key = (desc.oid, desc.version, desc.key_hash)
+        return key + (desc.exclusion_hash,) if self.f is _f3 else key
+
     def _keep_descriptor(self, entry):
         desc, _indices, size = entry
-        key = (desc.oid, desc.version, desc.key_hash)
+        key = self._key(desc)
         if key not in self.descriptors:
             if self.descriptor_bytes + size > self.max_descriptor_bytes:
                 # Memory pressure cannot invent a replay-dependent chunk boundary.
@@ -226,7 +257,7 @@ class Spool:
                 self.unit_opened = self.clock()
             self.ordinal = self.transaction_bytes = 0
             self.transaction_hash = hashlib.sha256(
-                domain("transaction")
+                self.f.domain("transaction")
                 + struct.pack(
                     "!32sIQqI",
                     self.binding_hash,
@@ -259,7 +290,13 @@ class Spool:
             for cells in (msg["old"], msg["new"]):
                 if cells is not None and len(cells) != len(desc.names):
                     raise ValueError("tuple/descriptor width mismatch")
-            old, new = image(msg["old"]), image(msg["new"])
+            if self.f is _f3:
+                # Redacted before anything is hashed, charged or stored (format 3).
+                old = _f3.image(msg["old"], desc.excluded)
+                new = _f3.image(msg["new"], desc.excluded)
+                wire = _f3.redact(wire, desc.excluded)
+            else:
+                old, new = image(msg["old"]), image(msg["new"])
             old_key, new_key = project(old, indices), project(new, indices)
             # decode() has validated this marker; keep K versus O without a second parser.
             marker = wire[5]
@@ -283,7 +320,7 @@ class Spool:
                         self.force_close = True
         header = EVENT_HEADER.pack(
             EVENT,
-            FORMAT_VERSION,
+            self.f.FORMAT_VERSION,
             self.binding_hash,
             self.epoch,
             self.commit,
@@ -315,6 +352,9 @@ class Spool:
             truncate_oids=oids,
             truncate_options=options,
         )
+        if self.f is _f3:
+            gone = entry[0].exclusion_hash if entry else None
+            row["exclusion_hash"] = gone.hex() if gone else None
         out = self._add(row, header, wire, logical_events)
         if entry:
             self._keep_descriptor(entry)
@@ -329,7 +369,7 @@ class Spool:
             raise ValueError("invalid commit boundary")
         terminal = TERMINAL_HEADER.pack(
             COMMIT,
-            FORMAT_VERSION,
+            self.f.FORMAT_VERSION,
             self.binding_hash,
             self.epoch,
             self.commit,
@@ -343,7 +383,7 @@ class Spool:
         digest = self.transaction_hash.digest()
         header = COMMIT_HEADER.pack(
             COMMIT,
-            FORMAT_VERSION,
+            self.f.FORMAT_VERSION,
             self.binding_hash,
             self.epoch,
             self.commit,
@@ -401,7 +441,7 @@ class Spool:
             raise ValueError("cannot cut a recorded complete unit")
         out = [self._flush()] if self.rows else []
         digest = hashlib.sha256(
-            domain("terminal")
+            self.f.domain("terminal")
             + self.unit_header
             + self.chain
             + struct.pack(
@@ -447,15 +487,20 @@ class Spool:
             raise ValueError("cannot flush an empty chunk")
         for row in self.rows:
             if row["record_kind"] == EVENT and row["relation_id"]:
-                desc = self.descriptors[
-                    (
-                        row["relation_id"],
-                        row["schema_version"],
-                        bytes.fromhex(row["key_layout_hash"]),
-                    )
-                ]
+                key = (
+                    row["relation_id"],
+                    row["schema_version"],
+                    bytes.fromhex(row["key_layout_hash"]),
+                )
+                if self.f is _f3:
+                    gone = row["exclusion_hash"]
+                    key += (bytes.fromhex(gone) if gone else None,)
+                desc = self.descriptors[key]
                 for name in ("old", "new"):
-                    validate_image(row[name], len(desc.names))
+                    if self.f is _f3:
+                        _f3.validate_image(row[name], len(desc.names), desc.excluded)
+                    else:
+                        validate_image(row[name], len(desc.names))
                     if row[name] is not None and ABSENT in row[name]["kinds"]:
                         raise ValueError("ABSENT is not a source tuple cell tag")
                 for name in ("old_key", "new_key"):
@@ -468,10 +513,13 @@ class Spool:
                     or ((row["old"] is None) != (row["old_tuple_kind"] == NO_OLD))
                 ):
                     raise ValueError("invalid K/O old tuple presence")
-        table = _frame_table(self.rows)
+        if self.f is _f3:
+            for row in self.rows:
+                row.setdefault("exclusion_hash", None)
+        table = _frame_table3(self.rows) if self.f is _f3 else _frame_table(self.rows)
         digest = self.chunk_hash.digest()
         self.chain = hashlib.sha256(
-            domain("chain")
+            self.f.domain("chain")
             + self.chain
             + self.unit_header
             + struct.pack(

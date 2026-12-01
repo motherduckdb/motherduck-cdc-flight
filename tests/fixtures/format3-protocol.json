@@ -1,0 +1,282 @@
+{
+ "arrow_schema": "record_kind: uint8\nunit_start_lsn: uint64\nframe_ordinal: uint64\nsource_epoch: uint32\ncommit_lsn: uint64\nevent_ordinal: uint64\ncommit_ts_us: int64\ntxid: uint32\nrelation_id: uint32\nschema_name: string\ntable_name: string\nschema_version: string\nkey_layout_hash: string\nop: string\nold: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nnew: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nold_key: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nnew_key: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nold_tuple_kind: uint8\ntruncate_oids: list<item: uint32>\n  child 0, item: uint32\ntruncate_options: uint8\nend_lsn: uint64\nend_ts_us: int64\ntransaction_digest: string\nwire_length: uint64\nexclusion_hash: string\n-- schema metadata --\nformat: '3'",
+ "binding": "3eb2c76dfa843bf5e53c0b03d780547f62cffc033d2cbdfcc10861c2530bf7c3",
+ "cell_tags": [
+  0,
+  1,
+  2,
+  3,
+  4
+ ],
+ "chunks": [
+  [
+   0,
+   3,
+   492,
+   "3d6d1a90d67a24063ce8ee3e71ac63ff04b32439fdaffe0e0406482dd1ad15eb",
+   "b7f471ced6ca12b08f06927f95239564f3544cb6b062a08cdd1c770798aba21a"
+  ],
+  [
+   3,
+   3,
+   555,
+   "621dc4df84117e878ff57517746890f1955adeb4e5fd53777d2a7418e582be95",
+   "528e0705ab577c8e4a59f4ac1a4943601f56ce9aa80845cf3ceec76b45911100"
+  ],
+  [
+   6,
+   1,
+   141,
+   "2e1d40b63d80ff73435b52dcf5fcf8af364191372e205e972e9d4b7bc668788c",
+   "43f7ccd9d419babeb020cd3f103f0b80df41493943b4f06952535059bb6f08a4"
+  ],
+  [
+   0,
+   3,
+   476,
+   "f6eb7254191ff2a1936940c8d3c59563f0a5e12d12868aca3b85ead642ba23bb",
+   "3ceefa853c1c877c1a58bc67a8823d0eb1ca5dccb94e0c6c33a37d55259d1cc0"
+  ],
+  [
+   3,
+   1,
+   141,
+   "3de16d7b8fb28a2fcde688bdf589120cc7f74d39ae05fdbba3b017f3c214129f",
+   "086488a42e4cc4596b1d78a49560061350eb90a71e1ceac0b03cc903ad7ce2ef"
+  ]
+ ],
+ "exclusion_hash": "f99867301f36957fcd47cab102f38534332e2a34c1b1f71828a601b271d8020f",
+ "format_version": 3,
+ "mapping_revision": 2,
+ "projections": [
+  {
+   "exclusion_hash": "f99867301f36957fcd47cab102f38534332e2a34c1b1f71828a601b271d8020f",
+   "new": {
+    "kinds": [
+     3,
+     4,
+     3,
+     4
+    ],
+    "values": [
+     "1",
+     null,
+     "v1",
+     null
+    ]
+   },
+   "new_key": {
+    "kinds": [
+     3
+    ],
+    "values": [
+     "1"
+    ]
+   },
+   "old": null,
+   "old_key": null,
+   "op": "insert"
+  },
+  {
+   "exclusion_hash": null,
+   "new": {
+    "kinds": [
+     3,
+     3
+    ],
+    "values": [
+     "9",
+     "plain"
+    ]
+   },
+   "new_key": {
+    "kinds": [
+     3
+    ],
+    "values": [
+     "9"
+    ]
+   },
+   "old": null,
+   "old_key": null,
+   "op": "insert"
+  },
+  {
+   "exclusion_hash": "f99867301f36957fcd47cab102f38534332e2a34c1b1f71828a601b271d8020f",
+   "new": {
+    "kinds": [
+     3,
+     4,
+     3,
+     4
+    ],
+    "values": [
+     "1",
+     null,
+     "v1",
+     null
+    ]
+   },
+   "new_key": {
+    "kinds": [
+     3
+    ],
+    "values": [
+     "1"
+    ]
+   },
+   "old": {
+    "kinds": [
+     3,
+     4,
+     3,
+     4
+    ],
+    "values": [
+     "1",
+     null,
+     "v0",
+     null
+    ]
+   },
+   "old_key": {
+    "kinds": [
+     3
+    ],
+    "values": [
+     "1"
+    ]
+   },
+   "op": "update"
+  },
+  {
+   "exclusion_hash": "f99867301f36957fcd47cab102f38534332e2a34c1b1f71828a601b271d8020f",
+   "new": {
+    "kinds": [
+     3,
+     4,
+     3,
+     4
+    ],
+    "values": [
+     "1",
+     null,
+     "v2",
+     null
+    ]
+   },
+   "new_key": {
+    "kinds": [
+     3
+    ],
+    "values": [
+     "1"
+    ]
+   },
+   "old": {
+    "kinds": [
+     3,
+     4,
+     1,
+     4
+    ],
+    "values": [
+     "1",
+     null,
+     null,
+     null
+    ]
+   },
+   "old_key": {
+    "kinds": [
+     3
+    ],
+    "values": [
+     "1"
+    ]
+   },
+   "op": "update"
+  },
+  {
+   "exclusion_hash": "f99867301f36957fcd47cab102f38534332e2a34c1b1f71828a601b271d8020f",
+   "new": null,
+   "new_key": null,
+   "old": {
+    "kinds": [
+     3,
+     4,
+     3,
+     4
+    ],
+    "values": [
+     "1",
+     null,
+     "v2",
+     null
+    ]
+   },
+   "old_key": {
+    "kinds": [
+     3
+    ],
+    "values": [
+     "1"
+    ]
+   },
+   "op": "delete"
+  },
+  {
+   "exclusion_hash": "f99867301f36957fcd47cab102f38534332e2a34c1b1f71828a601b271d8020f",
+   "new": null,
+   "new_key": null,
+   "old": {
+    "kinds": [
+     3,
+     4,
+     1,
+     4
+    ],
+    "values": [
+     "1",
+     null,
+     null,
+     null
+    ]
+   },
+   "old_key": {
+    "kinds": [
+     3
+    ],
+    "values": [
+     "1"
+    ]
+   },
+   "op": "delete"
+  },
+  {
+   "exclusion_hash": null,
+   "new": null,
+   "new_key": null,
+   "old": null,
+   "old_key": null,
+   "op": "truncate"
+  }
+ ],
+ "redacted_byte": "78",
+ "redacted_update": "55000000654f0004740000000131786e784e00047400000001317874000000017678",
+ "unit_header": "00000000000000176364632d666c696768743a666f726d6174333a756e69743eb2c76dfa843bf5e53c0b03d780547f62cffc033d2cbdfcc10861c2530bf7c300000001000000000000005a00000000000000010000000000000064000000000040000000000000000000fa0000000000a0000000000000000013880000000000000002",
+ "units": [
+  [
+   111,
+   7,
+   1188,
+   "b36dbaf7d5c995559ab8a868552396c47def87b358f682df50aa6169ac2a5b3c"
+  ],
+  [
+   131,
+   4,
+   617,
+   "f6e5ed2c83fcbb06c9e3f56559e432e54e63fe96b22061361e83b8c400003619"
+  ]
+ ]
+}

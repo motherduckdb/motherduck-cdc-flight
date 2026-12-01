@@ -73,6 +73,36 @@ Readers accept only epoch starts/complete unit ends, refuse straddles/gaps and
 history at or below the retention floor, and stop at the captured head.high.
 <!-- frozen:log-format end -->
 
+<!-- frozen:log-format3 begin -->
+## Durable contract: format 3 (column exclusion)
+
+Format 3 is format 2 with one cell kind and one rule about what is hashed, so a source can
+keep chosen columns out of MotherDuck storage. Everything not stated here is format 2's:
+headers, frame layout, ordinals, chunk and unit rules, COMMIT and TRUNCATE frames, key
+projection and the text-output binding settings. Production entry points still write
+format 2; the per-source cutover is a separate, versioned change.
+
+- FORMAT_VERSION is 3 in every EVENT and COMMIT header, the cell mapping revision is 2
+  (binding and unit configuration), and every digest domain is `cdc-flight:format3:`.
+- Cell tags are format 2's plus EXCLUDED (4), with no value. An excluded column's cell is
+  EXCLUDED in `new`, in a FULL `old` and in a key-only `old`, whatever it was on the wire:
+  text, null or unchanged TOAST. Its null-ness is not kept. A key column can't be
+  excluded, so `old_key` and `new_key` never hold one.
+- The redacted wire is the received message with each excluded column's TupleData cell
+  (`t` with its length and bytes, `n` or `u`), in every tuple, replaced by the single byte
+  `x`, which is not a pgoutput tag. The transaction and chunk digests, charged bytes,
+  `wire_length` and so every chunk boundary are computed over the redacted wire. A message
+  of a relation with no exclusions is hashed as received. The golden's oracle rebuilds the
+  redacted wire from the stored frame alone (EXCLUDED → `x`) and recomputes every digest.
+- A relation's exclusion set is part of its descriptor's identity: `exclusion_hash`, a
+  SHA-256 in the `exclusions` domain over the sorted, framed names, NULL when it has none.
+  Descriptors are keyed by relation OID, schema version, key layout and exclusion hash,
+  and every EVENT frame carries its `exclusion_hash` (a new nullable frame column; NULL
+  on COMMIT and TRUNCATE frames).
+- The exclusion set is fixed for a unit. A durable open prefix replays byte-identically
+  only under the set it was written with; another set is refused as a differing prefix.
+<!-- frozen:log-format3 end -->
+
 ## Pipeline, feedback and resources
 
 One destination worker uploads while the main thread reads/spools the next batch
