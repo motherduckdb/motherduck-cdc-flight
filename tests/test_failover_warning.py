@@ -16,16 +16,21 @@ from cdc_flight.preflight import (
 
 
 @pytest.mark.parametrize(
-    ("external", "aurora", "expected"),
+    ("external", "aurora", "version", "expected"),
     [
-        (False, False, FAILOVER_PRIMARY),
-        (False, True, FAILOVER_AURORA),
-        (True, False, FAILOVER_EXTERNAL),
-        (True, True, FAILOVER_EXTERNAL),
+        (False, False, 170011, FAILOVER_PRIMARY),
+        (False, True, 170011, FAILOVER_AURORA),
+        (False, True, 170000, FAILOVER_AURORA),
+        # Only Aurora PostgreSQL 17 is qualified: other majors keep the general warning.
+        (False, True, 160000, FAILOVER_PRIMARY),
+        (False, True, 169999, FAILOVER_PRIMARY),
+        (False, True, 180000, FAILOVER_PRIMARY),
+        (True, False, 170011, FAILOVER_EXTERNAL),
+        (True, True, 170011, FAILOVER_EXTERNAL),
     ],
 )
-def test_one_warning_by_mode_and_server(external, aurora, expected):
-    assert failover_warning(external=external, aurora=aurora) == expected
+def test_one_warning_by_mode_server_and_version(external, aurora, version, expected):
+    assert failover_warning(external=external, aurora=aurora, version=version) == expected
 
 
 def test_the_aurora_warning_keeps_the_recovery_steps_for_another_cluster():
