@@ -317,3 +317,57 @@ def test_every_log_reader_records_the_format3_level():
     for command in LOG_READERS + ("preflight",):
         record_deployed(lambda sql, params: written.append(params[0]), command, "f")
     assert written == list(LOG_READERS)  # preflight never opens the log
+
+
+# Each command that opens the log records its own level -------------------------------
+
+# The module whose run records each LOG_READERS command's level (a Flight left out of a
+# deploy, or rolled back, is only seen through its own run). table-action and quarantine
+# share action_flight's runner, which records the command it runs.
+RECORDED_IN = {
+    "ingest": "cli",
+    "apply": "cli",
+    "backfill": "cli",
+    "compact": "compact",
+    "epoch": "epoch_flight",
+    "delete-source": "delete_source_flight",
+    "table-membership": "membership_flight",
+}
+SHARED_RUNNER = ("action_flight", ("table-action", "quarantine"))
+
+
+def _record_release_calls():
+    import ast
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1] / "src/cdc_flight"
+    found = {}
+    for path in sorted(root.glob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if (
+                isinstance(node, ast.Call)
+                and getattr(node.func, "id", None) == "record_release"
+                and len(node.args) >= 2
+            ):
+                arg = node.args[1]
+                key = arg.value if isinstance(arg, ast.Constant) else f"<{ast.unparse(arg)}>"
+                found.setdefault(key, set()).add(path.stem)
+    return found
+
+
+def test_every_log_reader_records_its_level_from_its_own_run():
+    calls = _record_release_calls()
+    module, shared = SHARED_RUNNER
+    assert set(RECORDED_IN) | set(shared) == set(LOG_READERS)
+    for command, where in RECORDED_IN.items():
+        assert where in calls.get(command, set()), (command, calls)
+    assert module in calls.get("<command>", set()), calls  # action_flight's runner
+    from cdc_flight import quarantine_flight
+
+    assert "quarantine" in _source(quarantine_flight)  # runs action_flight with its command
+
+
+def _source(module):
+    from pathlib import Path
+
+    return Path(module.__file__).read_text()

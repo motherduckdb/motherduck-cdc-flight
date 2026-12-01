@@ -117,6 +117,8 @@ separate, versioned change. Every command that opens the change log already read
   format 2 gains the column before its first format-3 row.
 - **Chunks** of cell mapping revision 2 are validated as format 3's (schema, header size,
   descriptors). Until column exclusion stores exclusion sets, a chunk with one is refused.
+- **EXCLUDED cells** are still malformed to apply (both folds), so a table whose frames
+  hold one is held, until column exclusion defines how they fold (its own release level).
 - **Release level:** every command that opens the log records `FORMAT3` (5)
   (`releases.LOG_READERS`: the stamped commands plus ingest, compact, epoch and
   delete-source), on each Flight run and at deploy, for the cutover's gate.
