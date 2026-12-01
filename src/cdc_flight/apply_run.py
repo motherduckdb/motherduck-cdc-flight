@@ -48,6 +48,7 @@ from cdc_flight.sql_path import (
     SqlImages,
     SqlWrite,
     decide,
+    excluded_positions,
     versions_of,
 )
 
@@ -533,6 +534,7 @@ class ApplyRun(SqlWrite, Apply):
             current["keys"],
             {r.column.name for r in current.get("retired", ())},
             current.get("types", 1),
+            current.get("exclusion"),
         )
         if reason is not None:
             return self._fallback(reason)
@@ -585,7 +587,9 @@ class ApplyRun(SqlWrite, Apply):
             if oid in plan.layouts_ambiguous:
                 continue
             positions = tuple(desc.names.index(k) + 1 for k in desc.keys)
-            relations.append((oid, version, len(desc.names), positions))
+            relations.append(
+                (oid, version, len(desc.names), positions, excluded_positions(descriptors, desc))
+            )
         only = judged - plan.layouts_ambiguous
         plan.judged = frozenset(only)
         try:

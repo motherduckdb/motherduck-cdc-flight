@@ -75,7 +75,8 @@ removed with the "Remove" action, without force.
   - for insert-only tables, `append_update`, `append_delete`, `append_keyed_frames` and
     `partitions_changed`.
 - **Needs resync:**
-  - `key_changed`, `epoch_changed`, `history_lost`, `truncate` and `retention_expired`;
+  - `key_changed`, `epoch_changed`, `history_lost`, `truncate`, `retention_expired` and
+    `column_unexcluded` (a column the table excludes is back with values);
   - from the catalog check, `pk_replaced`, `partitions_changed`, `column_default_fill`,
     `column_rewrite` and `unverified_schema_change` (column exclusion's check).
 - **Paused:** `paused`.

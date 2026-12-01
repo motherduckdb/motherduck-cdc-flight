@@ -32,6 +32,7 @@ from test_sql_fold_e2e import (
 
 from cdc_flight import format3 as f3
 from cdc_flight.ingest_log2 import _validate_chunk_rows
+from cdc_flight.exclusion import EXCLUSION
 from cdc_flight.mirror import FORMAT3
 from cdc_flight.releases import LOG_READERS, RELEASE_STAMPED, STAMP, record_deployed
 from cdc_flight.spool2 import Spool
@@ -316,7 +317,11 @@ def test_every_log_reader_records_the_format3_level():
         "epoch",
         "delete-source",
     }
-    assert set(STAMP) == set(LOG_READERS) and set(STAMP.values()) == {FORMAT3}
+    assert (
+        set(STAMP) == set(LOG_READERS)
+        and set(STAMP.values()) == {EXCLUSION}
+        and EXCLUSION > FORMAT3
+    )
     written = []
     for command in LOG_READERS + ("preflight",):
         record_deployed(lambda sql, params: written.append(params[0]), command, "f")

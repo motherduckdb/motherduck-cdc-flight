@@ -1353,6 +1353,7 @@
     "history_lost": "needs_resync",
     "retention_expired": "needs_resync",
     "truncate": "needs_resync",
+    "column_unexcluded": "needs_resync",
     "paused": "paused",
     "not_started": "not_started",
     "removed": "removed",

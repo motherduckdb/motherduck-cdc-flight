@@ -114,6 +114,17 @@ def chain(**kw):
     return BackfillChain("s.t", self_flight_id=SELF_ID, delay_seconds=7, **kw)
 
 
+def test_a_start_waiting_for_ingest_retriggers_the_start():
+    """A resync after a change to excluded columns, before ingest caught up: no generation
+    yet, so the re-trigger starts again (CDC_BACKFILL_START=1), after the back-off."""
+    trigger, slept = Recorder(), []
+    result = backfill_result("waiting_for_ingest", 0, 0, generation="")
+    outcome, _ = after_backfill(result, chain(), trigger, sleep=slept.append)
+    assert outcome == "triggered" and slept == [7]
+    [(_, overrides)] = trigger.calls
+    assert overrides["CDC_BACKFILL_START"] == "1"
+
+
 @pytest.mark.parametrize("status", CONTINUE)
 def test_each_continue_status_retriggers_resume_only(status):
     trigger, slept = Recorder(), []

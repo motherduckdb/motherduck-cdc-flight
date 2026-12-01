@@ -56,7 +56,8 @@ HOLD_KIND = {
         "schema_changed", "source_mismatch", "poison", "missing_baseline", "incomplete_insert",
         "unsupported_change", "key_cell", "key_change_ambiguous", "pin_invariant", "drop_failed")},
     **{c: "needs_resync" for c in (
-        "key_changed", "epoch_changed", "history_lost", "retention_expired", "truncate")},
+        "key_changed", "epoch_changed", "history_lost", "retention_expired", "truncate",
+        "column_unexcluded")},
     "paused": "paused",
     "not_started": "not_started",
     "removed": "removed",
@@ -90,6 +91,7 @@ HOLD_NEXT = {
     "history_lost": 'the "Resync" action',
     "retention_expired": 'the "Resync" action',
     "truncate": 'the "Resync" action',
+    "column_unexcluded": 'the "Resync" action',
     "pk_replaced": 'the "Resync" action, or the "Start from log" action for an insert-only table',
     "partitions_changed": 'the "Resync" action, or the "Start from log" action for an insert-only table',
     "column_default_fill": 'the "Resync" action, or the "Start from log" action for an insert-only table',
