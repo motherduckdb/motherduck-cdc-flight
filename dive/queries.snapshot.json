@@ -1486,5 +1486,6 @@
     "leaf_invalid": "registry",
     "publication_filter": "registry"
   },
-  "preview_minutes": 15
+  "preview_minutes": 15,
+  "enable_exclusion": "columns? '.*? excluded from the start.*?(?=, then start its backfill|$)"
 }

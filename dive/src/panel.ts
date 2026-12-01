@@ -246,8 +246,7 @@ export function consequence(action: string, inputs: { force?: boolean }, detail:
     }
     case 'add': {
       // the Flight's sentence for columns excluded from the start, as it wrote it
-      // (the sentence up to the backfill clause, whichever form the Flight's release writes)
-      const m = /columns? '.*? excluded from the start.*?(?=, then start its backfill|$)/.exec(d);
+      const m = ENABLE_EXCLUSION.exec(d);
       return m ? `${m[0].charAt(0).toUpperCase()}${m[0].slice(1)}.` : null;
     }
     case 'remove':
@@ -265,6 +264,12 @@ export function consequence(action: string, inputs: { force?: boolean }, detail:
       return null;
   }
 }
+
+/** The "Enable" preview's sentence for columns excluded from the start (exclusion.enable_text),
+ * up to membership.add_table's ", then start its backfill", whichever form the Flight's
+ * release writes. Coupled to both texts: tests/test_dive_queries.py checks it against them
+ * (the snapshot carries its source). */
+export const ENABLE_EXCLUSION = /columns? '.*? excluded from the start.*?(?=, then start its backfill|$)/;
 
 /** The note an expired preview shows where its buttons are (user, 2026-11-12). */
 export const EXPIRED_NOTE = 'Preview expired, re-run preview to continue.';

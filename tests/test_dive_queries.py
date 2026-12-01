@@ -2298,6 +2298,28 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
     assert "duckdb_columns()" in optional
 
 
+def test_the_enable_previews_exclusion_sentence_is_found_whole():
+    """The panel shows the Flight's sentence for columns excluded from the start (panel.ts
+    ENABLE_EXCLUSION, carried in the snapshot): every form exclusion.enable_text writes,
+    up to membership.add_table's backfill clause, which the pattern stops at."""
+    import inspect
+    import re
+
+    from cdc_flight import exclusion, membership
+
+    tail = ", then start its backfill"
+    # the boundary the pattern relies on, as add_table writes its dry-run detail
+    assert "{also}" + tail + '"' in inspect.getsource(membership.add_table)
+    pattern = re.compile(SNAPSHOT["enable_exclusion"])
+    for names in (("ssn",), ("email", "phone")):
+        for waiting in (False, True):
+            sentence = exclusion.enable_text(names, waiting=waiting)
+            for also in ("", "; retire the dropped table that has this name"):
+                detail = f"register public.users{also}; {sentence}{tail}"
+                assert pattern.search(detail).group(0) == sentence, (names, waiting, also)
+    assert pattern.search("register public.users" + tail) is None
+
+
 def test_the_preview_has_an_example_preview_per_action():
     """Each action's simulated dry run reads its own example `would` row (the preview), never
     another action's (user report: a resync preview showed pause's detail)."""
