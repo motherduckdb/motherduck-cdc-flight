@@ -34,7 +34,14 @@ from cdc_flight.mirror import (
     reconcile,
 )
 from cdc_flight.pgoutput import Cell, Event, Relation, normalize
-from cdc_flight.preflight import FAILOVER_EXTERNAL, FAILOVER_PRIMARY, PreflightError, check, query
+from cdc_flight.preflight import (
+    FAILOVER_AURORA,
+    FAILOVER_EXTERNAL,
+    FAILOVER_PRIMARY,
+    PreflightError,
+    check,
+    query,
+)
 from cdc_flight.source import Source
 from cdc_flight.spool2 import Spool as Spool2
 
@@ -1045,6 +1052,7 @@ def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase
     log, info = bootstrap_log(stores[0].con, ingest_config, create_objects=True)
     assert FAILOVER_PRIMARY in info.warnings
     assert FAILOVER_EXTERNAL not in info.warnings
+    assert FAILOVER_AURORA not in info.warnings  # plain PostgreSQL isn't Aurora
     apply = ApplyRun(stores[0].con, apply_config)
     apply.initialize()
     for table in apply_config.tables:
