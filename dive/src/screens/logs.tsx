@@ -68,9 +68,10 @@ export function LogsPage() {
           {runs.map((r) => <RunBlock key={r.run_id} r={r} />)}
         </div>
       ) : <p style={{ margin: 0, color: MUTED }}>{emptyText(mine?.enabled ?? null, f)}</p>)}
-      {!body && (older || f.page > 0) ? (
+      {/* a failed read past the first page keeps the way back to the newest lines */}
+      {(!body && older) || (f.page > 0 && (!body || lines.error !== null)) ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-          {older ? <button type="button" onClick={() => set({ page: f.page + 1 })} style={toggle(false)}>{OLDER}</button> : null}
+          {!body && older ? <button type="button" onClick={() => set({ page: f.page + 1 })} style={toggle(false)}>{OLDER}</button> : null}
           {f.page > 0 ? <button type="button" onClick={() => set({ page: 0 })} style={toggle(false)}>{NEWEST}</button> : null}
         </div>
       ) : null}
