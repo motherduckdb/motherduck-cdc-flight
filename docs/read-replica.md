@@ -34,6 +34,9 @@ On the read replica (preflight checks each one, on the read replica only):
 - A free replication slot and WAL sender (`max_replication_slots`, `max_wal_senders`).
 - The read replica instance's **own endpoint**. Preflight refuses RDS/Aurora cluster, reader,
   custom-cluster and proxy endpoints: they may move to another instance.
+- Not an Aurora reader. Aurora readers don't support logical decoding, so preflight refuses
+  an Aurora reader's instance endpoint too. Capture from the cluster (writer) endpoint in
+  primary mode instead.
 
 The CDC role needs `REPLICATION` (on RDS: `GRANT rds_replication TO <role>;`) and `SELECT` on the
 captured tables and the heartbeat table. It needs no `INSERT` or `UPDATE` anywhere. Optionally,
@@ -277,7 +280,7 @@ the profile and region the human names (`AWS_PROFILE=... AWS_REGION=...`).
 | Amazon RDS for PostgreSQL (read replica) | 16.15 | Yes (2026-11-15) | the slot, snapshot and exactly-once tests, on RDS |
 | Amazon RDS for PostgreSQL (read replica) | 17.11 | Yes (2026-11-28) | a fresh end-to-end setup following [setup.md](setup.md) and this page: preflight `ready`, backfill, ingest and apply under a background write load, the pg_cron heartbeat, and the Dive |
 | Amazon RDS for PostgreSQL | 18 | Not qualified | untested |
-| Aurora PostgreSQL | — | Not qualified | untested; its readers aren't physical streaming replicas, and its cluster and reader endpoints are refused |
+| Aurora PostgreSQL (reader) | 17.11 | Not supported (2026-12-01) | Aurora readers don't do logical decoding: Aurora turns `rds.logical_replication` off on every reader, so a reader reports `wal_level = replica`. Preflight refuses a reader's instance endpoint and its cluster and reader endpoints. Capture from the cluster (writer) endpoint instead, as a primary: qualified on 17.11 ([limits.md](limits.md#tested-setups)) |
 | Google Cloud SQL, Azure Database for PostgreSQL, Supabase, Neon, Crunchy Bridge, others | — | Not qualified | untested |
 
 "Not qualified" means not tested, not known not to work.

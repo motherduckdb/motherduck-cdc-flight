@@ -8,7 +8,7 @@ commands that never run a preflight (table-membership) don't load it.
 import psycopg2
 import psycopg2.errors
 
-from cdc_flight.pg_connect import STATEMENT_TIMEOUT, PreflightError, query
+from cdc_flight.pg_connect import STATEMENT_TIMEOUT, PreflightError, is_aurora, query
 from cdc_flight.preflight import sql_name, sql_table
 
 # Hostname parts of RDS/Aurora endpoints that aren't one instance's (reader, cluster,
@@ -23,10 +23,31 @@ def endpoint_refusal(host):
         part in lowered for part in RDS_NOT_AN_INSTANCE
     ):
         return (
-            "a standby source needs the replica instance's own endpoint, not a cluster, "
-            "reader or proxy endpoint: it may move to another instance"
+            "a standby source needs one replica instance's own endpoint (an RDS read replica, "
+            "or a Multi-AZ DB cluster's reader instance), not a cluster, reader or proxy "
+            "endpoint, which may move to another instance. For Aurora, "
+            "use the cluster (writer) endpoint in primary mode: Aurora readers don't support "
+            "logical decoding"
         )
     return None
+
+
+AURORA_READER = (
+    "Aurora readers don't support logical decoding: capture from the cluster (writer) "
+    "endpoint in primary mode"
+)
+
+
+def in_recovery(con):
+    return bool(query(con, "SELECT pg_is_in_recovery()")[0][0])
+
+
+def aurora_reader(con):
+    """Whether `con` is on an Aurora reader instance: in recovery, on Aurora
+    (pg_connect.is_aurora). An instance endpoint reaches one past endpoint_refusal, and
+    Aurora turns logical replication off on every reader at each start, so "set
+    wal_level=logical" would send the owner the wrong way."""
+    return in_recovery(con) and is_aurora(con)
 
 
 class WaitingForPrimary(PreflightError):

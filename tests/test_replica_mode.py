@@ -125,7 +125,12 @@ def test_registration_reads_a_store_from_before_the_columns_as_self():
     ],
 )
 def test_reader_cluster_and_proxy_endpoints_are_refused(host):
-    assert "instance's own endpoint" in endpoint_refusal(host)
+    assert endpoint_refusal(host) == (
+        "a standby source needs one replica instance's own endpoint (an RDS read replica, or a "
+        "Multi-AZ DB cluster's reader instance), not a cluster, reader or proxy endpoint, which "
+        "may move to another instance. For Aurora, use the cluster (writer) endpoint in primary "
+        "mode: Aurora readers don't support logical decoding"
+    )
 
 
 @pytest.mark.parametrize(
@@ -408,3 +413,103 @@ def test_a_standby_safe_wal_size_is_rebased_on_replay():
     # A primary's is PostgreSQL's own.
     (slot,) = observed_slots(Rows([base]), "s", "s", 1)
     assert slot["safe_wal_size"] == 98582921216
+
+
+# Aurora readers (refused before the wal_level advice, which can't work there) ----------
+
+
+def test_an_aurora_reader_is_recognized_by_recovery_and_aurora_version(monkeypatch):
+    from cdc_flight import pg_connect, standby
+
+    answers = {}
+
+    def fake(con, sql, *args):
+        return [[answers["aurora" if "aurora_version" in sql else "recovery"]]]
+
+    monkeypatch.setattr(standby, "query", fake)
+    monkeypatch.setattr(pg_connect, "query", fake)
+    for recovery, aurora, expected in (
+        (True, True, True),
+        (True, False, False),  # a vanilla standby
+        (False, True, False),  # an Aurora writer
+        (False, False, False),
+    ):
+        answers.update(recovery=recovery, aurora=aurora)
+        assert standby.aurora_reader(None) is expected
+
+
+@pytest.mark.postgres
+def test_preflight_refuses_an_aurora_reader_before_the_wal_level_advice(
+    private_pg_database, monkeypatch
+):
+    """A real PostgreSQL with an aurora_version() function, and recovery assumed (a primary
+    can't be put in recovery here): preflight refuses with the Aurora text."""
+    import psycopg2
+
+    from cdc_flight import standby
+    from cdc_flight.config import IngestConfig
+    from cdc_flight.pg_connect import PreflightError
+    from cdc_flight.pg_connect import is_aurora as pg_is_aurora
+    from cdc_flight.preflight import check
+    from cdc_flight.preflight import connect as pg_connect
+
+    dsn = private_pg_database
+    config = IngestConfig(
+        "aurora", "aurora_slot", "aurora_pub", ("public.t",), heartbeat="public.pulse",
+        dsn=dsn, allow_local=True,
+    )  # fmt: skip
+    con = pg_connect(config)
+    try:
+        assert not standby.aurora_reader(con)  # a vanilla PostgreSQL: never
+        assert not pg_is_aurora(con)
+    finally:
+        con.close()
+    with psycopg2.connect(dsn) as admin, admin.cursor() as cur:
+        cur.execute(
+            "CREATE FUNCTION aurora_version() RETURNS text LANGUAGE sql AS $$SELECT '17.11.2'$$"
+        )
+    monkeypatch.setattr(standby, "in_recovery", lambda con: True)
+    with pytest.raises(PreflightError) as refused:
+        check(config)
+    assert str(refused.value) == standby.AURORA_READER
+    con = pg_connect(config)
+    try:
+        assert pg_is_aurora(con)  # the shared helper sees the function
+    finally:
+        con.close()
+    assert "wal_level" not in str(refused.value)
+
+
+def test_an_aurora_reader_is_refused_before_the_wal_level_advice(monkeypatch):
+    """The order, without a server: an Aurora reader whose wal_level isn't logical (as on
+    every Aurora reader) gets the Aurora text, never "set wal_level=logical"."""
+    from cdc_flight import pg_connect, preflight, standby
+    from cdc_flight.config import IngestConfig
+    from cdc_flight.pg_connect import PreflightError
+
+    answers = {
+        "SHOW server_version_num": "170011",
+        "SHOW wal_level": "replica",
+        "SELECT pg_is_in_recovery()": True,
+    }
+
+    def fake(con, sql, *args):
+        if "aurora_version" in sql:
+            return [[True]]
+        return [[answers[sql]]]
+
+    class Con:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(preflight, "connect", lambda config, **kw: Con())
+    monkeypatch.setattr(preflight, "query", fake)
+    monkeypatch.setattr(standby, "query", fake)
+    monkeypatch.setattr(pg_connect, "query", fake)
+    config = IngestConfig(
+        "aurora", "aurora_slot", "aurora_pub", ("public.t",), heartbeat="public.pulse",
+        dsn="host=127.0.0.1 port=5432 dbname=x user=y", allow_local=True,
+    )  # fmt: skip
+    with pytest.raises(PreflightError) as refused:
+        preflight.check(config)
+    assert str(refused.value) == standby.AURORA_READER

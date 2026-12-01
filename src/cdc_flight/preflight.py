@@ -16,6 +16,7 @@ from cdc_flight.pg_connect import (  # noqa: F401
     check_formats,
     connect,
     connection_options,
+    is_aurora,
     query,
 )
 
@@ -24,10 +25,28 @@ FAILOVER_PRIMARY = (
     "a failover or major upgrade can leave the new server without this slot: then run the "
     "epoch Flight's recover-slot and resync every table"
 )
+# On Aurora the slot is on the cluster's shared storage: it survives a failover or a reboot
+# within the cluster at the confirmed position. Qualified on Aurora PostgreSQL 17 only, so
+# other majors keep FAILOVER_PRIMARY (AURORA_QUALIFIED is server_version_num's range).
+FAILOVER_AURORA = (
+    "Aurora keeps this slot through a failover or reboot within the cluster, so ingest "
+    "continues; a major version upgrade, or a move to another cluster (a restore, clone or "
+    "Global Database switchover), leaves it without this slot: then run the epoch Flight's "
+    "recover-slot and resync every table"
+)
+AURORA_QUALIFIED = range(170000, 180000)
 FAILOVER_EXTERNAL = (
     "promotion or failover of this read replica (standby) isn't supported: after one, "
     "recreate the source against a new read replica and backfill it"
 )
+
+
+def failover_warning(*, external, aurora, version):
+    """The one failover warning preflight always reports, by source mode and server
+    (version is server_version_num)."""
+    if external:
+        return FAILOVER_EXTERNAL
+    return FAILOVER_AURORA if aurora and version in AURORA_QUALIFIED else FAILOVER_PRIMARY
 
 
 @dataclass
@@ -616,6 +635,11 @@ def check(config, *, create_objects=False, slot=None, fault=None, registry=None,
         version = int(query(con, "SHOW server_version_num")[0][0])
         if version < 130000:
             raise PreflightError("PostgreSQL 13 or newer is required")
+        # Before wal_level: on an Aurora reader its advice can't work (standby.AURORA_READER).
+        from cdc_flight.standby import AURORA_READER, aurora_reader
+
+        if aurora_reader(con):
+            raise PreflightError(AURORA_READER)
         if query(con, "SHOW wal_level")[0][0] != "logical":
             raise PreflightError("set wal_level=logical and restart PostgreSQL")
         if query(con, "SHOW server_encoding")[0][0] != "UTF8":
@@ -940,7 +964,11 @@ def check(config, *, create_objects=False, slot=None, fault=None, registry=None,
             warnings.append(
                 "max_slot_wal_keep_size is unlimited; size source WAL retention explicitly"
             )
-        warnings.append(FAILOVER_EXTERNAL if external else FAILOVER_PRIMARY)
+        warnings.append(
+            failover_warning(
+                external=external, aurora=not external and is_aurora(con), version=version
+            )
+        )
         warnings += standby_warnings
         return SourceInfo(
             (system_id, database_oid),

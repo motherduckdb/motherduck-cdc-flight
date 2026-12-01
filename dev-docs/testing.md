@@ -1,6 +1,6 @@
 # Testing policy and ten-minute budget
 
-The full routine suite is all local/unit/PostgreSQL tests plus exactly **29 mandatory
+The full routine suite is all local/unit/PostgreSQL tests plus exactly **30 mandatory
 MotherDuck nodes**, tracked with one-line reasons in
 [`tests/md_allowlist.json`](../tests/md_allowlist.json). New `stores` tests default
 to local only. Adding a remote case requires replacing an entry in that fixed budget.
@@ -16,7 +16,7 @@ python3 scripts/md_suite.py artifacts/md-suite.log
 
 The tracked runner uses `.venv/bin/python`, four xdist workers, one-case scheduler
 chunks and `--md-suite` to
-require that all 29 remote cases are collected and pass. It enables MotherDuck,
+require that all 30 remote cases are collected and pass. It enables MotherDuck,
 excludes opt-in benchmarks, loads token authentication from environment/ignored
 `.env`, and refuses browser authentication. A missing token or PG DSN fails before
 tests run. A missing/renamed allowlisted node or skipped mandatory case cannot be green.
@@ -178,7 +178,8 @@ Before this policy, a 128-MD-case full run took 28m28s and reported 6,433.58 rem
 worker-seconds; other runs took 15m15s and the user observed roughly 35 minutes.
 The original 20-case proposal accounted for 853.53 worker-seconds in that slow log;
 eight cheap engine/fixture proofs were added to make the approved budget 28. Phase 3
-added a 29th case (concurrent `cdc_ops` status writers; about 11 s).
+added a 29th case (concurrent `cdc_ops` status writers; about 11 s). The format-3 cutover added a 30th (a real
+ingest run cuts to format 3 on a MotherDuck day begun in format 2; about 11 s).
 Those sums are not a measured runtime prediction. Record the bounded run's wall
 time and slot/concurrency context when validating the change. The old multi-minute
 `md_gate` tier timings no longer describe routine commands.

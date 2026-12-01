@@ -81,3 +81,9 @@ def check_formats(show):
         raise PreflightError("bytea_output must be hex for the replication role")
     if int(show("extra_float_digits")) < 1:
         raise PreflightError("extra_float_digits must be at least 1 for exact float output")
+
+
+def is_aurora(con):
+    """Whether `con` is on Aurora PostgreSQL (its aurora_version() function exists), from
+    the server, never the hostname. Shared by preflight's Aurora checks."""
+    return bool(query(con, "SELECT to_regproc('aurora_version') IS NOT NULL")[0][0])
