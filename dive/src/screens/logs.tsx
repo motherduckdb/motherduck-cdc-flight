@@ -6,11 +6,11 @@ import { formatTs, S } from '../format';
 import { Card, Loading, useLogFilter, useLogsSettings, useRows, useView, waitFor } from '../kit';
 import { Sources } from './overview';
 import {
-  byRun, COMMANDS, dropped, emptyText, KINDS, lineText, LOG_DEFAULTS, LOGS_NOTE, logQuery, NEWEST, OLDER, PAGE_LINES, REDACTED, runParts,
+  byRun, COMMANDS, dropped, emptyText, KINDS, LINE_HEADS, lineText, LOG_DEFAULTS, LOGS_NOTE, logQuery, NEWEST, OLDER, PAGE_LINES, REDACTED, runParts,
   shortId, WARNING_DETAILS, windowsFor, type LogFilter, type LogKind, type LogRow, type LogRun,
 } from '../logs';
 import * as Q from '../queries';
-import { caps, CARD, INK, MONO, MUTED, pill, RULE, STATUS, toggle } from '../theme';
+import { caps, CARD, INK, LOG_AREAS, MONO, MUTED, pill, RULE, STATUS, toggle } from '../theme';
 
 /** A line's time of day, in the viewer's time zone (the Dive's usual format, time part). */
 const timeOf = (s: unknown) => formatTs(s).split(' ')[1] ?? '';
@@ -111,7 +111,10 @@ function RunBlock({ r }: { r: LogRun }) {
       </div>
       {r.redacted > 0 ? <p style={{ margin: 0, fontSize: 13 }}>{REDACTED}</p> : null}
       {r.dropped > 0 ? <p style={{ margin: 0, fontSize: 13, color: MUTED }}>{dropped(r.dropped)}</p> : null}
-      <div role="list" style={{ display: 'flex', flexDirection: 'column' }}>
+      <div role="list" className="loglines">
+        <div aria-hidden="true" className="lrow" style={{ padding: '2px 0 5px' }}>
+          {LINE_HEADS.map((h, i) => <span key={h} style={{ gridArea: LOG_AREAS[i], ...caps(10, 0.1), color: MUTED }}>{h}</span>)}
+        </div>
         {r.lines.map((l) => <Line key={l.seq} l={l} />)}
       </div>
     </Card>
@@ -121,13 +124,13 @@ function RunBlock({ r }: { r: LogRun }) {
 function Line({ l }: { l: LogRow }) {
   const warn = l.kind === 'warning';
   return (
-    <div role="listitem" style={{ display: 'grid', gridTemplateColumns: '72px 76px minmax(0, 0.9fr) 72px minmax(0, 1fr) minmax(0, 2.4fr)', gap: 10, padding: '5px 0', borderTop: `1px solid ${RULE}`, fontFamily: MONO, fontSize: 12, alignItems: 'baseline' }}>
-      <span>{timeOf(l.ts_s)}</span>
-      <span style={{ ...caps(10, 0.1), fontFamily: MONO, color: warn ? INK : MUTED, fontWeight: warn ? 700 : 400 }}>{S(l.kind)}</span>
-      <span style={{ overflowWrap: 'anywhere' }}>{S(l.node)}</span>
-      <span>{S(l.status)}</span>
-      <span style={{ overflowWrap: 'anywhere' }}>{S(l.table_name)}</span>
-      <span style={{ overflowWrap: 'anywhere' }}>
+    <div role="listitem" className="lrow" style={{ padding: '5px 0', borderTop: `1px solid ${RULE}`, fontFamily: MONO, fontSize: 12 }}>
+      <span style={{ gridArea: 'time' }}>{timeOf(l.ts_s)}</span>
+      <span style={{ gridArea: 'kind', ...caps(10, 0.1), fontFamily: MONO, color: warn ? INK : MUTED, fontWeight: warn ? 700 : 400 }}>{S(l.kind)}</span>
+      <span style={{ gridArea: 'step', overflowWrap: 'anywhere' }}>{S(l.node)}</span>
+      <span style={{ gridArea: 'status', overflowWrap: 'anywhere' }}>{S(l.status)}</span>
+      <span style={{ gridArea: 'table', overflowWrap: 'anywhere' }}>{S(l.table_name)}</span>
+      <span style={{ gridArea: 'details', overflowWrap: 'anywhere' }}>
         {lineText(l)}
         {warn ? <span style={{ display: 'block', fontFamily: 'inherit', color: MUTED }}>{WARNING_DETAILS}</span> : null}
       </span>
