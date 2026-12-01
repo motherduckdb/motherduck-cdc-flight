@@ -88,8 +88,6 @@ const OWNER_LABEL: Record<string, string> = {
   ...Object.fromEntries(Object.entries(ACTIONS).map(([a, x]) => [a, x.label])),
   'accept-types': 'Confirm type change',
   'start-snapshot': 'Start first copy',
-  // Column exclusion's action (table-membership exclude-columns); its Dive form follows.
-  'exclude-columns': 'Change excluded columns',
 };
 
 /** Naming actions to the user (DEVELOPING.md "Docs rules"). */
@@ -179,6 +177,7 @@ const ASK: Record<ActionName, (target: string, source: string) => string> = {
   'compact-now': (_, s) => `the "Compact now" action on ${s}`,
   add: (t) => `the "Enable" action on ${t}`,
   remove: (t) => `the "Remove" action on ${t}`,
+  'exclude-columns': (t) => `the "Change excluded columns" action on ${t}`,
   quarantine: (t) => `the "Quarantine" action on ${t}`,
   'recover-slot': (_, s) => `the "Recover slot" action on ${s}`,
   'skip-to-lsn': (_, s) => `the "Skip to LSN" action on ${s}`,

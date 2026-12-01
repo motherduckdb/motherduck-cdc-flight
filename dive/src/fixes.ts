@@ -5,7 +5,8 @@
 import type { ActionSpec } from './action';
 import { RESYNC_COST } from './actions';
 import { formatInt } from './format';
-import { lostColumns, mapsColumns, retiredColumns, type TableRow } from './model';
+import { excludedColumns, lostColumns, mapsColumns, retiredColumns, type TableRow } from './model';
+import { ENABLE_EXCLUDE_FIELD, EXCLUDE_FIELD } from './panel';
 
 export type FixOption = {
   name: string;
@@ -145,6 +146,16 @@ export function fixOptions(t: TableRow): FixOption[] {
     ],
   });
   const na = (o: FixOption, why: string): FixOption => ({ ...o, na: why, spec: undefined, suggested: false });
+  // An unverified column change (the "Ingest" Flight hides every non-key column): the owner
+  // confirms the list, which resyncs the table. It replaces Resync for this hold only.
+  const unverified = t.reason === 'unverified_schema_change';
+  const exclude = (): FixOption => ({
+    name: 'Change excluded columns',
+    does: 'Confirm which columns to exclude; this resyncs the table.',
+    cost: '',
+    suggested: true,
+    spec: excludeSpec(t),
+  });
 
   // A schema change that loses columns: the owner says what happened to each (approved, D).
   // Nothing suggested: only the owner knows whether a column was renamed or dropped.
@@ -182,6 +193,7 @@ export function fixOptions(t: TableRow): FixOption[] {
         remove(),
       ];
     case 'catalog_changed':
+      if (unverified) return append ? [exclude(), startFromLog(), remove()] : [exclude(), remove()];
       return append ? [{ ...resync(), suggested: true }, startFromLog(), remove()] : [{ ...resync(), suggested: true }, remove()];
     case 'type_changed':
       // no suggestion: the fix depends on whether the change could rewrite values (runbook.ts)
@@ -241,7 +253,7 @@ export function fixOptions(t: TableRow): FixOption[] {
           does: 'Start capturing this table and rebuild it in the replica from a fresh snapshot.',
           cost: 'The table appears in the replica once its first rebuild finishes.',
           suggested: true,
-          spec: { ...base, action: 'add', verb: 'enable', would: 'Start ingesting changelogs for this table into MotherDuck, and build the replica table from a fresh snapshot.', cost: 'The replica table appears once its first snapshot finishes.', inputs: { table: t.table_name } },
+          spec: { ...base, action: 'add', verb: 'enable', would: 'Start ingesting changelogs for this table into MotherDuck, and build the replica table from a fresh snapshot.', cost: 'The replica table appears once its first snapshot finishes.', inputs: { table: t.table_name }, field: { input: 'exclude', ...ENABLE_EXCLUDE_FIELD, value: '' } },
         },
       ];
     case 'removed': // the registry removed it: nothing to do
@@ -251,6 +263,21 @@ export function fixOptions(t: TableRow): FixOption[] {
     default: // ok, stale, waiting: a live table
       return [na(retry(), NOTHING_FAILED), na(quarantine(), NOTHING_FAILED), resync(), pause(), remove()];
   }
+}
+
+/** The "Change excluded columns" action on a table: its form, prefilled with the table's list.
+ * The preview, refusal and result are the Flight's own text (panel.ts VERBATIM). */
+export function excludeSpec(t: Pick<TableRow, 'source_id' | 'table_name' | 'excluded_columns'>): ActionSpec {
+  const current = excludedColumns(t.excluded_columns).join(', ');
+  return {
+    source: t.source_id,
+    target: t.table_name,
+    action: 'exclude-columns',
+    verb: 'change excluded columns',
+    would: '',
+    inputs: { table: t.table_name, excludedColumns: current },
+    field: { input: 'excludedColumns', ...EXCLUDE_FIELD, value: current },
+  };
 }
 
 /**

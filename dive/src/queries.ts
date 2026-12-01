@@ -379,6 +379,8 @@ export const OPTIONAL_COLUMNS: Record<string, string> = {
   'apply_status.retired_columns': 'VARCHAR',
   'apply_status.dropped_columns': 'VARCHAR',
   'apply_status.dropped_columns_source': 'VARCHAR',
+  // column exclusion: the names the current generation excludes, JSON ["name", ...]; NULL: none
+  'apply_status.excluded_columns': 'VARCHAR',
   'backfill_status.pin_lsn': 'UBIGINT',
   'backfill_runs.detail': 'VARCHAR',
   'ingest_status.standby': 'VARCHAR',
@@ -458,6 +460,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            ${opt(has, 'apply_status', 'deletes_ignored')}, ${opt(has, 'apply_status', 'last_truncate_lsn')},
            ${opt(has, 'apply_status', 'schema_diff')}, ${opt(has, 'apply_status', 'retired_columns')},
            ${opt(has, 'apply_status', 'dropped_columns')}, ${opt(has, 'apply_status', 'dropped_columns_source')},
+           ${opt(has, 'apply_status', 'excluded_columns')},
            coalesce(${has.has('apply_status.hold_code') ? 'hold_code' : 'NULL'}, ${reasonOf('detail')}) AS reason,
            CASE WHEN applied_through_epoch = epoch AND applied_through_lsn = applied_lsn
                 THEN ${epochS('applied_through_commit_ts')} END AS updated_at_s
@@ -535,7 +538,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            coalesce(h.held_since, CASE WHEN a.reason IN (${REGISTRY_CODES}) THEN a.held_since END) AS hold_since,
            g.generation_id AS gen_id, g.gen_state, g.chunks, g.chunks_total, g.created_at AS gen_created_at,
            gr.gen_error, gr.gen_run_at, gr.gen_run_status, p.expires_at_us,
-           a.capture_mode, a.ignore_deletes, a.deletes_ignored, a.last_truncate_lsn, a.schema_diff, a.retired_columns, a.dropped_columns, a.dropped_columns_source, a.reason,
+           a.capture_mode, a.ignore_deletes, a.deletes_ignored, a.last_truncate_lsn, a.schema_diff, a.retired_columns, a.dropped_columns, a.dropped_columns_source, a.excluded_columns, a.reason,
            CASE WHEN g.gen_mode = 'log_incomplete' AND g.gen_state = 'published' AND g.generation_id = a.generation_id
                 THEN g.gen_pin_lsn END AS log_start_lsn,
            CASE WHEN a.capture_mode = 'append' AND k.kept_generation IS NOT NULL
@@ -623,7 +626,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
               THEN ${lsn('c.blocked_unit_start_lsn')} || '..' || ${lsn('c.blocked_unit_end_lsn')} END AS blocked_unit,
          ${lsn('c.pin_lsn')} AS pin_lsn, ${epochS('c.pin_updated_at')} AS pin_moved_at_s,
          c.quarantines, c.changes_7d,
-         c.reason, c.capture_mode, c.ignore_deletes, c.deletes_ignored, ${lsn('c.last_truncate_lsn')} AS last_truncate_lsn, c.schema_diff, c.retired_columns, c.dropped_columns, c.dropped_columns_source,
+         c.reason, c.capture_mode, c.ignore_deletes, c.deletes_ignored, ${lsn('c.last_truncate_lsn')} AS last_truncate_lsn, c.schema_diff, c.retired_columns, c.dropped_columns, c.dropped_columns_source, c.excluded_columns,
          ${lsn('c.log_start_lsn')} AS log_start_lsn, c.kept_aside,
          -- a failed rebuild beside a live mirror (any state but rebuild_failed's own)
          CASE WHEN c.gen_state = 'failed' AND kind <> 'rebuild_failed' AND c.gen_id IS DISTINCT FROM c.generation_id
@@ -1029,13 +1032,13 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   tableStatus: {
     sql: tableStatus,
     columns: ['source_id', 'table_name', 'relation_id', 'status', 'kind', 'state', 'detail', 'behind_s', 'expires_in_s', 'expires_at_s', 'since_at_s', 'held_for_s', 'actor', 'actor_action', 'chunks', 'chunks_total', 'generation_id', 'gen_state', 'gen_run_status', 'updated_at_s', 'durable_at_s', 'epoch', 'source_epoch', 'applied_lsn', 'checkpoint_lsn', 'blocked_commit_lsn', 'blocked_unit', 'pin_lsn', 'pin_moved_at_s', 'quarantines', 'changes_7d',
-      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
+      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'excluded_columns', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
   },
   // the same status on an ops db without any optional column (an older writer's)
   tableStatusOld: {
     sql: (f: Filters) => tableStatus(f, new Set()),
     columns: ['source_id', 'table_name', 'relation_id', 'status', 'kind', 'state', 'detail', 'behind_s', 'expires_in_s', 'expires_at_s', 'since_at_s', 'held_for_s', 'actor', 'actor_action', 'chunks', 'chunks_total', 'generation_id', 'gen_state', 'gen_run_status', 'updated_at_s', 'durable_at_s', 'epoch', 'source_epoch', 'applied_lsn', 'checkpoint_lsn', 'blocked_commit_lsn', 'blocked_unit', 'pin_lsn', 'pin_moved_at_s', 'quarantines', 'changes_7d',
-      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
+      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'excluded_columns', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
   },
   opsColumns: { sql: opsColumns, columns: ['col'] },
   actionFlights: { sql: () => actionFlights(), columns: ['source_id', 'command', 'flight_id'] },

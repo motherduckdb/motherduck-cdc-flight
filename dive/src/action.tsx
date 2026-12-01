@@ -27,7 +27,7 @@ import {
   type Phase,
 } from './actions';
 import { N, S, formatTs, listOf, rowsOf } from './format';
-import { auditNext, consequence, defaultChoices, renameTargets, sendable, unsendableText, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
+import { auditNext, consequence, defaultChoices, FIELD_PREVIEW, VERBATIM, type TextField, renameTargets, sendable, unsendableText, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
 import { CHECK_MS, clock, manualAllowed, passStep, refreshDue, refreshGivenUp } from './refresh';
 import { RefreshTick, useReadOnly, useRows } from './kit';
@@ -53,6 +53,8 @@ export type ActionSpec = {
   cost?: string;
   /** map-columns: the form's rows and choices (the hold's schema_diff) */
   columns?: MapColumns;
+  /** a text field filled before the preview (column exclusion) */
+  field?: TextField;
   /** the actions its result text may name ("Retry" action), by label: chips in the panel */
   next?: Record<string, ActionSpec | undefined>;
 };
@@ -279,6 +281,7 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
   const [toLsn, setToLsn] = useState(spec.inputs.toLsn ?? '');
   const [choices, setChoices] = useState<Record<string, ColumnChoice>>(() => (spec.columns ? defaultChoices(spec.columns) : {}));
   const setChoice = (name: string, c: ColumnChoice) => setChoices((cs) => ({ ...cs, [name]: c }));
+  const [text, setText] = useState(spec.field?.value ?? '');
   const [startError, setStartError] = useState<string | null>(null);
   const [tech, setTech] = useState(false);
 
@@ -362,7 +365,7 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
   }, [ticking]);
 
   // The typed-first actions send their exact confirmation on every run, the dry run too.
-  const { typedFirst, formFirst, inputs, literal, literalOk } = panelInputs(spec, typed, toLsn, choices);
+  const { typedFirst, formFirst, inputs, literal, literalOk } = panelInputs(spec, typed, toLsn, choices, text);
   // The inputs a preview covered, frozen when it starts: the real run sends exactly these.
   const frozen = useRef<ActionInputs>(inputs);
 
@@ -431,8 +434,8 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
 
   return (
     <PanelView
-      s={{ spec, flightId, phase, confirming, row, current, terminal, waiting: terminal !== null && settled.current !== terminal.runId, now, readyAt, typed, confirmName, toLsn, choices, startError, tech, startPending: start.isPending }}
-      on={{ close, setTech, setTyped, setConfirmName, setToLsn, setChoice, preview, run, finishRun, runAgain, stopWaiting: () => setGaveUp(true), setConfirming }}
+      s={{ spec, flightId, phase, confirming, row, current, terminal, waiting: terminal !== null && settled.current !== terminal.runId, now, readyAt, typed, confirmName, toLsn, choices, text, startError, tech, startPending: start.isPending }}
+      on={{ close, setTech, setTyped, setConfirmName, setToLsn, setChoice, setText, preview, run, finishRun, runAgain, stopWaiting: () => setGaveUp(true), setConfirming }}
     />
   );
 }
@@ -456,6 +459,8 @@ export type PanelState = {
   toLsn: string;
   /** map-columns: the form's answers, by missing column */
   choices?: Record<string, ColumnChoice>;
+  /** a form's text field (spec.field), as typed */
+  text?: string;
   startError: string | null;
   tech: boolean;
   startPending: boolean;
@@ -467,6 +472,7 @@ export type PanelHandlers = {
   setConfirmName: (v: string) => void;
   setToLsn: (v: string) => void;
   setChoice?: (name: string, c: ColumnChoice) => void;
+  setText?: (v: string) => void;
   preview: () => void;
   run: () => void;
   finishRun: () => void;
@@ -477,7 +483,7 @@ export type PanelHandlers = {
 
 export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelHandlers; inline?: boolean }) {
   const { spec, flightId, phase, confirming, row, current, terminal, waiting, now, readyAt, typed, confirmName, toLsn, startError, tech, startPending } = s;
-  const { typedFirst, formFirst, inputs, literal, literalOk } = panelInputs(spec, typed, toLsn, s.choices);
+  const { typedFirst, formFirst, inputs, literal, literalOk } = panelInputs(spec, typed, toLsn, s.choices, s.text);
   const running = panelRunning(phase.kind, startPending);
   const step = panelStep(phase.kind, confirming, phase.kind === 'finished' ? phase.step : undefined);
   const timedOut = previewTimedOut(phase.kind, current?.launchedAt ?? null, terminal !== null, now, PREVIEW_TIMEOUT_MS);
@@ -522,6 +528,9 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
           {formFirst && spec.columns && (phase.kind === 'idle' || (phase.kind === 'finished' && phase.step === 'preview')) ? (
             <MapColumnsForm columns={spec.columns} choices={s.choices ?? {}} set={on.setChoice ?? (() => {})} />
           ) : null}
+          {formFirst && spec.field && (phase.kind === 'idle' || (phase.kind === 'finished' && phase.step === 'preview')) ? (
+            <FieldForm field={spec.field} value={s.text ?? spec.field.value} set={on.setText ?? (() => {})} />
+          ) : null}
           {typedFirst && (phase.kind === 'idle' || (phase.kind === 'finished' && !(phase.outcome === 'waiting' && phase.previewId))) && spec.inputs.confirm === undefined ? (
             <Box bg={PAGE}>
               <p style={{ margin: 0, fontWeight: 600 }}>{spec.would}</p>
@@ -559,7 +568,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
             <>
               <Box bg={CARD} role="status">
                 <p style={{ margin: 0, fontWeight: 600, fontSize: 16 }}>Preview Actions</p>
-                <p style={{ margin: 0 }}><strong style={{ fontWeight: 600 }}>Impact:</strong> {spec.would}</p>
+                <p style={{ margin: 0 }}><strong style={{ fontWeight: 600 }}>Impact:</strong> {impact(spec, phase.result)}</p>
                 {(() => {
                   const c = consequence(spec.action, spec.inputs, phase.result.detail);
                   return c ? <p style={{ margin: 0, fontSize: 13 }}>{c}</p> : null;
@@ -575,7 +584,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
             <>
               <Box bg={CARD}>
                 <p style={{ margin: 0, fontWeight: 600, fontSize: 16 }}>Confirm {nameOf(spec)}</p>
-                <p style={{ margin: 0 }}>{spec.would}</p>
+                <p style={{ margin: 0 }}>{impact(spec, phase.result)}</p>
                 {(() => {
                   // the same consequence line, next to the typed confirmation
                   const c = consequence(spec.action, spec.inputs, phase.result.detail);
@@ -650,7 +659,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
             <button type="button" onClick={on.close} disabled={running} style={BUTTON(CARD, running)}>{phase.kind === 'ready' || phase.kind === 'previewing' || phase.kind === 'awaiting_row' || phase.kind === 'idle' ? 'Cancel' : 'Close'}</button>
           ) : null}
           {(typedFirst || formFirst) && phase.kind === 'idle' ? (
-            <button type="button" onClick={on.preview} disabled={!literalOk || startPending} style={BUTTON(INK, !literalOk)}><span style={{ color: literalOk ? CARD : undefined }}>Preview {spec.verb}</span></button>
+            <button type="button" onClick={on.preview} disabled={!literalOk || startPending} style={BUTTON(INK, !literalOk)}><span style={{ color: literalOk ? CARD : undefined }}>{spec.field ? FIELD_PREVIEW : `Preview ${spec.verb}`}</span></button>
           ) : null}
           {phase.kind === 'ready'
             ? readyButtons(confirming, expired).map((b) =>
@@ -671,6 +680,22 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
         </div>
       </section>
     </div>
+  );
+}
+
+/** What a preview would do: the Dive's words, or the Flight's own (VERBATIM). */
+const impact = (spec: ActionSpec, result: AuditResult) => (VERBATIM.includes(spec.action) ? result.detail ?? '' : spec.would);
+
+/** A form's text field (column exclusion): label, input and help, before the preview. */
+export function FieldForm({ field, value, set }: { field: TextField; value: string; set: (v: string) => void }) {
+  return (
+    <Box bg={PAGE}>
+      <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <span style={{ ...caps(11, 0.12), color: MUTED }}>{field.label}</span>
+        <input value={value} onChange={(e) => set(e.target.value)} style={INPUT} aria-describedby="field-help" />
+        <span id="field-help" style={{ fontSize: 12, color: MUTED }}>{field.help}</span>
+      </label>
+    </Box>
   );
 }
 
