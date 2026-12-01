@@ -414,7 +414,9 @@ def perform(log, apply, pg, inputs, *, run_id, actor, owner, trigger, run=None, 
         out.update(
             status="failed",
             detail=detail,
-            next_steps=[f"resync {table} (table-action)"],
+            next_steps=['use the "Resync" action']
+            if result.status == "excluded_resync"
+            else [f"resync {table} (table-action)"],
         )
         return out
     run.step("trigger", "ok", flight="backfill", run=number if number is not None else 0)

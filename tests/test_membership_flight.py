@@ -20,7 +20,7 @@ from test_actions_spec import enveloped
 from test_backfill import drive
 from test_explainer import branches, drift
 from test_phase2 import Harness
-from test_schema_cases import schema_source  # noqa: F401 (fixture)
+from test_schema_cases import CASES, schema_source  # noqa: F401 (fixture)
 from test_table_actions import LOCAL, caught_up_items
 from test_table_hold import add_to_publication, ingest_once, recreate
 
@@ -488,6 +488,37 @@ def test_busy_after_the_wait_leaves_the_preview_unspent(stores, schema_source): 
         holder.release()
     assert out["status"] == "busy" and not previews(schema_source)[0][2]
     assert go(schema_source, action="add", table=table, preview_id=preview)["result"] == "added"
+
+
+@LOCAL
+@PG
+def test_a_failed_resync_start_after_an_exclusion_change_says_so(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+    capsys,
+):
+    """The "Change excluded columns" action changed the list (its registry write is the
+    library's, tested in test_exclusion_owner), but its resync didn't start."""
+    source, ingest, *_ = schema_source
+    table = f"{source.schema}.{CASES[0]}"
+    done = membership.MembershipResult("excluded_resync", table, "changed", [], {})
+    monkeypatch.setattr(membership, "exclude_columns", lambda *a, **k: done)
+    out = go(
+        schema_source,
+        trigger=Trigger(RuntimeError("no")),
+        run=Run(),
+        action="exclude-columns",
+        table=table,
+        excluded_columns="a",
+        confirm="EXCLUDE COLUMNS x",
+        preview_id=str(uuid.uuid4()),
+    )
+    assert out["status"] == "failed", out
+    assert out["detail"] == (
+        f"{table}: the excluded columns changed, but starting its resync failed (RuntimeError)"
+    )
+    assert out["next_steps"] == ['use the "Resync" action']
 
 
 @LOCAL
