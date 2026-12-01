@@ -49,11 +49,12 @@ together as one change-log format version so a store migrates once; alerting; an
 in the Dive (from the upgrade-experience item). The items below keep their detail.
 
 
-1. **Provider qualification**, in this order: Amazon Aurora PostgreSQL, Supabase, Neon, Google Cloud SQL for
-   PostgreSQL, Azure Database for PostgreSQL. Each run checks enabling logical replication and the grants, TLS with
-   `verify-full` (only RDS CA bundles ship today; Cloud SQL and Azure likely need another CA option), whether a
-   Flight can reach it (IPv4-only egress versus IPv6-only endpoints, private networking), poolers, what failover
-   does to the slot, idle suspension (Neon), and a full ingest, backfill, apply and delete-source cycle. Results go
+1. **Provider qualification**, in this order: Amazon Aurora PostgreSQL (**done** 2026-12-01: 17.11 from the writer;
+   readers aren't supported), Supabase (next), Neon, Google Cloud SQL for PostgreSQL, Azure Database for
+   PostgreSQL. Each run checks enabling logical replication and the grants, TLS with `verify-full` (only RDS
+   CA bundles ship today; Cloud SQL and Azure likely need another CA option), whether a Flight can reach it
+   (IPv4-only egress versus IPv6-only endpoints, private networking), poolers, what failover does to the slot,
+   idle suspension (Neon), and a full ingest, backfill, apply and delete-source cycle. Results go
    into the qualification tables in [docs/read-replica.md](docs/read-replica.md) and [docs/limits.md](docs/limits.md).
 2. **CDC logs in MotherDuck.** Optionally write each Flight run's structured log lines to a table in the operations
    database, with a retention period (7 days by default), tagged with the run, the Flight, the source and, where
