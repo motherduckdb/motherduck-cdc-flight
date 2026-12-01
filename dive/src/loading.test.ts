@@ -270,6 +270,10 @@ test('Logs: "Older lines" past a page, "Newest lines" once paged back', () => {
   const past = logsText({ runLogs: { data: [] }, logsSetting: { data: [{ source_id: 'shop', logs_enabled: true, logs_days: 7 }] } }, { ...LOG_DEFAULTS, page: 3 });
   assert.ok(past.includes(NO_LINES) && past.includes('Newest lines'));
   assert.doesNotMatch(logsText({ runLogs: PENDING }, { ...LOG_DEFAULTS, page: 1 }), /Newest lines/); // not while loading
+  // a failed read past the first page: its error, and still the way back (never "Older")
+  const failed = logsText({ runLogs: { error: new Error('boom') } }, { ...LOG_DEFAULTS, page: 1 });
+  assert.ok(failed.includes('boom') && failed.includes('Newest lines') && !failed.includes('Older lines'));
+  assert.doesNotMatch(logsText({ runLogs: { error: new Error('boom') } }), /Newest lines/); // the first page: nowhere to go back to
 });
 
 test('the links into Logs: the Source page and its Pipeline runs, and the drawer', () => {

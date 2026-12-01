@@ -80,9 +80,10 @@ run has none at all. The screen says so under its heading.
   Results, Notes; Timings off by default), "Failed runs only", and a removable chip for the
   table or run it was opened on. With a run chip set, Window isn't shown: it doesn't apply.
 - **Rows:** grouped by run, newest run first, each run's lines in order, 500 lines a page, then
-  "Older lines", and "Newest lines" back to the first page once paged. A run's header has its command, time, status (from its result line), line
-  count, and the Flight's name with the Flight run id to copy (MotherDuck has no documented
-  link to one run). A line shows its time, kind, node, status, table and fields. A warning
+  "Older lines", and "Newest lines" back to the first page once paged (also after a failed
+  read). A run's header has its command, time, status (from its result line), line count, and
+  the Flight's name with the Flight run id to copy (MotherDuck has no documented link to one
+  run). A line shows its time, kind, node, status, table and fields. A warning
   shows its message template with `?` for each value the capture dropped, its error type, and
   "Details are in the Flight’s run log."
 - **States:** Loading; "Logs are off for this source…" when the deployed setting is off
