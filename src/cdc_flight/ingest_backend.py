@@ -40,7 +40,7 @@ class Backend2:
         durable open unit is pending (a format-2 prefix completes in format 2) and every
         command that opens the log runs FORMAT3 (releases.format3_ready). Returns the
         recovery the run streams from: format 3's after a cut, else the one given."""
-        from cdc_flight.releases import format3_ready
+        from cdc_flight.releases import format3_ready, format3_waiting
 
         if self.log.config.format_version == 3 or recovery.open_anchor is not None:
             return recovery
@@ -51,7 +51,10 @@ class Backend2:
             ).fetchall()
         ]
         if not format3_ready(rows):
-            logger.info("format-3 cutover waits: not every log reader runs release level 5")
+            logger.info(
+                "format-3 cutover waits for: %s (below release level 5, or not recorded)",
+                ", ".join(format3_waiting(rows)),
+            )
             return recovery
         cut = self.log.cut_to_format3(fault)
         logger.warning("format-3 cutover: the change log is format 3 from %s", cut)

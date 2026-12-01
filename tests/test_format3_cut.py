@@ -194,6 +194,40 @@ def test_a_durable_open_format2_unit_completes_before_the_cut(tmp_path):
         side.con.close()
 
 
+def test_the_cut_itself_refuses_a_durable_open_unit(tmp_path):
+    """The in-transaction check, not only the backend's: nothing changes."""
+    side = Side(tmp_path, "inner", "sql", LAYOUT, max_commits=3, apply_options={}, protocol=2)
+    try:
+        commit(side, 100, cells(1))
+        commit(side, 110, cells(2))
+        before = protocol(side.log)
+        side.log.acquire("writer")
+        try:
+            with pytest.raises(SourceMismatch, match="open unit"):
+                side.log.cut_to_format3()
+        finally:
+            side.log.release()
+        assert protocol(side.log)[:3] == before[:3] and side.log.config.format_version == 2
+    finally:
+        side.con.close()
+
+
+def test_declaring_a_command_absent_never_overwrites_its_stamp(tmp_path):
+    from cdc_flight.releases import declare_absent
+
+    side = Side(tmp_path, "absent", "sql", LAYOUT, max_commits=1, apply_options={}, protocol=2)
+    try:
+        stamp(side.log, level=FORMAT3 - 1)  # an older destructive Flight ran once
+        declare_absent(side.log.execute, "epoch", "deploy")
+        row = side.log.execute(
+            "SELECT keyless_guard,not_deployed_by FROM {s}releases WHERE command='epoch'"
+        ).fetchone()
+        assert row == (FORMAT3 - 1, None)
+        assert not run_cut(side)  # the gate keeps waiting for it
+    finally:
+        side.con.close()
+
+
 def test_an_older_reader_refuses_the_cut_store(tmp_path, monkeypatch):
     side = Side(tmp_path, "old", "sql", LAYOUT, max_commits=1, apply_options={}, protocol=2)
     try:

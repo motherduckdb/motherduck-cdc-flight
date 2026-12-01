@@ -1484,7 +1484,17 @@ def main(argv=None, md=None, version=None):
         try:
             from cdc_flight.releases import LOG_READERS
 
-            opted_out = tuple(c for c in LOG_READERS if c in ORDER and c not in src.commands())
+            # An opted-out log reader is declared not deployed only when it has no Flight:
+            # one left from an earlier deploy may still run (an older build would refuse a
+            # format-3 store), so the format-3 cutover's gate keeps waiting for it.
+            skipped = [s for s in steps if s.action == "opted out" and s.command in LOG_READERS]
+            opted_out = tuple(s.command for s in skipped if s.flight_id is None)
+            waiting = [s.command for s in skipped if s.flight_id is not None]
+            if waiting:
+                summary["format3_gate"] = (
+                    "waits for " + ", ".join(waiting) + ": opted out, but its Flight exists "
+                    "(redeploy it with this release, or delete it)"
+                )
             summary["releases"] = md.record_releases(src.source, rows, absent=opted_out)
         except Exception as exc:
             summary.update(releases=f"failed:{type(exc).__name__}", result="releases_failed")

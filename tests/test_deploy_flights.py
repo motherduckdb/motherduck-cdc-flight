@@ -389,6 +389,10 @@ def test_the_destructive_flights_are_an_explicit_opt_out_and_never_deleted(tmp_p
     before = len(md.flights_)
     code, out = run(md, path, "--apply", capsys=capsys)
     assert code == 0 and len(md.flights_) == before and "opted out" in out
+    # Their Flights exist (an older build may still run them): not declared absent, and the
+    # summary says the format-3 cutover waits for them.
+    assert md.absent == ()
+    assert '"format3_gate": "waits for epoch, delete-source' in out
 
 
 def test_the_optional_read_only_role_is_table_memberships_alone(tmp_path, capsys):

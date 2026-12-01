@@ -440,6 +440,8 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         # The format-3 cutover, once every log reader runs it (a no-op after it).
         if hasattr(backend, "cut_format3"):
             recovery = backend.cut_format3(recovery, fault)
+            if getattr(log.config, "format_version", 2) == 3 and hasattr(config, "text_binding"):
+                config = log.config  # the run's own copy follows the cut (same settings)
         # Holds, cleared holds and unmanaged members, under the lease (nothing in
         # steady state); unmanaged rows join key_columns before the spool needs them.
         log.record_tables(info.held, info.present, info.unmanaged, info.held_names)

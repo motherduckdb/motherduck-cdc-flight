@@ -38,9 +38,12 @@ else changes for the source, and no table is resynced. A new source starts in fo
   a risk to the source database (see `max_slot_wal_keep_size` in [setup.md](setup.md), and the
   `ingest_failing` and `wal_retained` alerts in [alerting.md](alerting.md)). The way back is
   to deploy this release again, not an earlier one.
-- **Before deploying from an older checkout,** check whether the source has switched: once
-  `protocol_v2.format_version` in the source's change-log schema is 3, only this release or a
-  later one can run it.
+- **Before deploying from an older checkout,** check whether the source has switched. Once
+  `SELECT format_version FROM cdc_internal."<source>".protocol_v2` returns 3 (`cdc_internal` is
+  the default `CDC_DATABASE`), only this release or a later one can run the source.
+- **A destructive Flight that still exists** but was opted out (`[destructive] enabled = false`
+  after an earlier deploy created it) keeps the switch waiting: the deploy's summary names it
+  (`format3_gate`). Redeploy it with this release, or delete it.
 - **A source that opted out of the destructive Flights** (`[destructive] enabled = false`):
   the deploy declares them not deployed, so the switch doesn't wait for them.
 - **The switch waits** while any Flight of the source still runs an earlier release, for

@@ -57,6 +57,19 @@ def declare_not_deployed(execute, command, actor):
     )
 
 
+def format3_waiting(rows):
+    """The LOG_READERS commands the format-3 gate waits for (format3_ready's complement)."""
+    by_command = {r["c"]: r for r in rows or ()}
+    out = []
+    for command in LOG_READERS:
+        row = by_command.get(command)
+        if row is None or (row["g"] is None and row["n"] is None):
+            out.append(command)
+        elif row["g"] is not None and row["g"] < FORMAT3:
+            out.append(command)
+    return out
+
+
 def format3_ready(rows):
     """The cutover's gate (dev-docs/log-format.md, format 3): every command that opens the
     change log (LOG_READERS) has recorded FORMAT3 or later, or is declared not deployed.
