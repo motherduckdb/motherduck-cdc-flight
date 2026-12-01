@@ -1,6 +1,6 @@
 [project]
 name = "motherduck-pg-cdc-flight"
-version = "0.1.0"
+version = "0.2.0"
 description = "Bounded PostgreSQL CDC ingestion into MotherDuck"
 requires-python = ">=3.12"
 license = "Apache-2.0"
