@@ -76,7 +76,7 @@ def test_open_refuses_untagged_store_before_any_creation(database, legacy):
     "mutation,reason",
     [
         ("UPDATE f2.protocol_v2 SET format_version=1", "unsupported source"),
-        ("UPDATE f2.protocol_v2 SET min_reader=3", "unsupported source"),
+        ("UPDATE f2.protocol_v2 SET min_reader=4", "unsupported source"),
         ("DELETE FROM f2.protocol_v2", "missing or ambiguous"),
         ("DELETE FROM f2.unit_configs_v2", "immutable unit"),
         ("UPDATE f2.unit_configs_v2 SET binding_hash='wrong'", "immutable unit"),

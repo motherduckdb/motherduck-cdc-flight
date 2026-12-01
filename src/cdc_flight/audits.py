@@ -293,7 +293,7 @@ def _audit(run, database, source_id, mirror, lease_seconds, previous, shape):
     s = f"{quoted(database)}.{quoted(source_id)}."
     row = run.select(_log_sql(s, retention), [ROW_CAP + 1])
     protocol, source, epochs, units, ret, pins, dropped, evidence = row
-    if protocol is None or protocol["format_version"] != 2 or protocol["min_reader"] > 2:
+    if protocol is None or protocol["format_version"] not in (2, 3) or protocol["min_reader"] > 3:
         run.inconclusive(
             log_audits + log_pairs + mirror_audits + mirror_pairs,
             "unsupported or missing protocol_v2 row",

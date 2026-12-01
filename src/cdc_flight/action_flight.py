@@ -335,9 +335,9 @@ def unit_arguments(apply, inputs):
     if observed is None:
         return {}, None
     shown = _shown(observed)
-    if observed.get("format_version") != 2:
+    if observed.get("format_version") not in (2, 3):
         return {}, ActionResult(
-            "refused", table, "the store did not report format_version 2", [], shown
+            "refused", table, "the store did not report format_version 2 or 3", [], shown
         )
     needed = ("source_epoch", "unit_start_lsn", "unit_end_lsn")
     missing = [name for name in needed if name not in observed]

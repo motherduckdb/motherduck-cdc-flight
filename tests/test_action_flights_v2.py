@@ -412,7 +412,8 @@ def test_only_format2_is_promised():
     observed = dict(unit_observation())
     v2 = type("V2", (), {"format_version": 2})()
     assert af.decision("pause", observed, store=v2)["format_version"] == 2
-    for version in (1, 3):
+    assert af.decision("pause", dict(observed, format_version=3), store=v2)["format_version"] == 3
+    for version in (1, 4):
         with pytest.raises(Refused, match=f"unsupported store format {version}"):
             af.decision("pause", dict(observed, format_version=version), store=v2)
     # The store is required; without one (None) the decision refuses.
@@ -434,7 +435,7 @@ def test_a_format2_observation_missing_a_promised_field_refuses_before_any_write
 
 
 def test_an_unknown_format_is_refused_before_any_write(core):
-    core.set(format_version=3)
+    core.set(format_version=4)
     out = quarantine(core, dry_run=True)
     assert out["status"] == "refused" and core.calls == 0
     assert core.previews() == []

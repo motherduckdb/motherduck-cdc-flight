@@ -13,6 +13,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from cdc_flight import catalog_checks
+from cdc_flight import format3 as f3
 from cdc_flight import lifecycle_commands as lc
 from cdc_flight.config import IngestConfig, quoted
 from cdc_flight.format2 import (
@@ -35,6 +36,7 @@ from cdc_flight.format2 import (
     validate_image,
     validate_projection,
 )
+from cdc_flight.format3 import READABLE, READER
 from cdc_flight.ingest_common import (
     ADDED_COLUMNS,
     GUARD,
@@ -100,9 +102,15 @@ class IngestConfig2(IngestConfig):
         if self.unit_config.mapping_revision != self.text_binding.mapping_revision:
             raise ValueError("unit config and text binding mapping revisions differ")
 
+    @property
+    def format_version(self):
+        """The change-log format this configuration writes: its binding's cell mapping
+        revision says which (1: format 2; 2: format 3)."""
+        return 3 if self.text_binding.mapping_revision == 2 else 2
+
     def binding(self):
         value = json.loads(super().binding())
-        value.update(format_version=2)
+        value.update(format_version=self.format_version)
         # Wire/mapping identity is authoritative in protocol_v2; keeping it out
         # of registry identity lets a mismatched binary acquire solely to report
         # a guarded needs_action before recovery refuses to stream.
@@ -183,8 +191,14 @@ def _validate_chunk_rows(chunk):
         raise ValueError("invalid frame range")
     _hash(chunk.digest, "chunk digest")
     _hash(chunk.chain_digest, "chunk chain")
+    # A format-3 chunk (cell mapping revision 2): its schema, header size, EXCLUDED cells
+    # and the exclusion hash in its descriptor identity (dev-docs/log-format.md, format 3).
+    v3 = chunk.mapping_revision == f3.CELL_MAPPING_REVISION
+    schema, header_size = (
+        (f3.FRAME_SCHEMA, f3.EVENT_HEADER.size) if v3 else (FRAME_SCHEMA, EVENT_HEADER.size)
+    )
     if not isinstance(chunk.table, pa.Table) or not chunk.table.schema.equals(
-        FRAME_SCHEMA, check_metadata=True
+        schema, check_metadata=True
     ):
         raise ValueError("frame Arrow schema mismatch")
     if chunk.table.num_rows != chunk.count:
@@ -193,6 +207,13 @@ def _validate_chunk_rows(chunk):
     for desc in chunk.descriptors:
         _validate_descriptor(desc)
         identity = (desc.oid, desc.version, desc.key_hash.hex())
+        if v3:
+            if not isinstance(desc, f3.Descriptor):
+                raise ValueError("a format-3 chunk needs format-3 descriptors")
+            identity += (desc.exclusion_hash.hex() if desc.exclusion_hash else None,)
+            if desc.exclusion_hash is not None:
+                # Exclusion sets are stored with column exclusion itself (a later release).
+                raise ValueError("this store doesn't record exclusion sets yet")
         if identity in descriptors:
             raise ValueError("duplicate chunk descriptor")
         descriptors[identity] = desc
@@ -218,7 +239,7 @@ def _validate_chunk_rows(chunk):
         if type(row["commit_ts_us"]) is not int or not -(1 << 63) <= row["commit_ts_us"] < 1 << 63:
             raise ValueError("invalid transaction timestamp")
         if row["record_kind"] == EVENT:
-            size += 8 + EVENT_HEADER.size + row["wire_length"]
+            size += 8 + header_size + row["wire_length"]
             if row["op"] == "truncate":
                 oids = row["truncate_oids"]
                 if type(oids) is not list or not oids or row["relation_id"] != 0:
@@ -237,6 +258,8 @@ def _validate_chunk_rows(chunk):
                 events += len(oids)
             else:
                 identity = (row["relation_id"], row["schema_version"], row["key_layout_hash"])
+                if v3:
+                    identity += (row["exclusion_hash"],)
                 desc = descriptors.get(identity)
                 if desc is None or (row["schema_name"], row["table_name"]) != (
                     desc.namespace,
@@ -244,7 +267,10 @@ def _validate_chunk_rows(chunk):
                 ):
                     raise ValueError("frame descriptor mismatch")
                 for name in ("old", "new"):
-                    validate_image(row[name], len(desc.names))
+                    if v3:
+                        f3.validate_image(row[name], len(desc.names), desc.excluded)
+                    else:
+                        validate_image(row[name], len(desc.names))
                     if row[name] is not None and ABSENT in row[name]["kinds"]:
                         raise ValueError("ABSENT in source image")
                 for name in ("old_key", "new_key"):
@@ -608,15 +634,15 @@ class IngestLog2(LogBase):
             "ON u.epoch=s.epoch AND u.unit_start_lsn=s.open_unit_anchor "
             "WHERE s.id=1 AND p.id=1"
         ).fetchone()
-        if row is None or row[10] != 2 or row[11] > 2:
+        if row is None or row[10] != self.config.format_version or row[11] > READER:
             raise SourceMismatch("unsupported or unregistered source format")
         epoch, confirmed, anchor, revision, binding = row[:5]
         if binding != self.config.text_binding.digest.hex():
-            raise SourceMismatch("format-2 source binding mismatch")
+            raise SourceMismatch("source binding mismatch")
         if anchor is not None and (anchor != confirmed or row[8] is None or not row[9]):
             raise SourceMismatch("inconsistent durable open unit position")
         return dict(
-            format_version=2,
+            format_version=row[10],
             source_epoch=epoch,
             checkpoint=confirmed,
             confirmed_end=confirmed,
@@ -700,8 +726,8 @@ class IngestLog2(LogBase):
             "SELECT format_version,min_reader,binding_hash,active_revision,"
             "(SELECT open_unit_anchor FROM {s}source WHERE id=1),server_major,binding_json FROM {s}protocol_v2 WHERE id=1"
         ).fetchone()
-        if row is None or row[0] != 2 or row[1] > 2:
-            raise SourceMismatch("format-2 protocol binding or reader capability mismatch")
+        if row is None or row[0] not in READABLE or row[1] > READER:
+            raise SourceMismatch("protocol binding or reader capability mismatch")
         return row
 
     def protocol_changed(self, reason, recorded, observed, anchor, protocol=None):
@@ -710,12 +736,14 @@ class IngestLog2(LogBase):
         with self.transaction():
             count = self.execute(
                 GUARD + " AND EXISTS (SELECT 1 FROM {s}protocol_v2 WHERE id=1 "
-                "AND format_version=2 AND min_reader<=2 AND binding_hash=? AND active_revision=?)",
+                "AND format_version=? AND min_reader<=? AND binding_hash=? AND active_revision=?)",
                 [
                     self.config.lease_seconds,
                     self.token,
                     self.epoch,
                     self.slot_name,
+                    protocol[0],
+                    READER,
                     protocol[2],
                     protocol[3],
                 ],
@@ -735,12 +763,14 @@ class IngestLog2(LogBase):
         try:
             count = self.execute(
                 GUARD + " AND EXISTS (SELECT 1 FROM {s}protocol_v2 WHERE id=1 "
-                "AND format_version=2 AND min_reader<=2 AND binding_hash=? AND active_revision=?)",
+                "AND format_version=? AND min_reader<=? AND binding_hash=? AND active_revision=?)",
                 [
                     self.config.lease_seconds,
                     self.token,
                     self.epoch,
                     self.slot_name,
+                    self.config.format_version,
+                    READER,
                     self.config.text_binding.digest.hex(),
                     self.config.unit_config.revision,
                 ],
@@ -1484,7 +1514,8 @@ class IngestLog2(LogBase):
                 anchor,
                 protocol,
             )
-        unit_config = UnitConfig(**recorded_config)
+        kind = f3.UnitConfig if recorded_config.get("mapping_revision") == 2 else UnitConfig
+        unit_config = kind(**recorded_config)
         if anchor is not None and anchor != confirmed:
             raise SourceMismatch("open unit anchor differs from confirmed end")
         open_units = self.execute(
@@ -1501,7 +1532,9 @@ class IngestLog2(LogBase):
                 [epoch, anchor],
             ).fetchall()
             descriptors = {
-                (r["relation_id"], r["version"], r["key_hash"]): descriptor_from_row(r)
+                (r["relation_id"], r["version"], r["key_hash"]): descriptor_from_row(
+                    r, unit_config.mapping_revision
+                )
                 for r in self.execute(
                     "SELECT list(d) FROM {s}descriptors_v2 d WHERE epoch=? AND EXISTS "
                     "(SELECT 1 FROM {s}chunks_v2 c,unnest(from_json_strict(c.descriptor_keys,'[[\"VARCHAR\"]]')) refs(k) "
@@ -1545,9 +1578,13 @@ class IngestLog2(LogBase):
             epoch, confirmed, self.config.text_binding, unit_config, anchor, tuple(prefix)
         )
 
+    def _domain(self, name):
+        """The digest domain of this configuration's format (2 or 3)."""
+        return f3.domain(name) if self.config.format_version == 3 else domain(name)
+
     def _new_unit(self, anchor):
         chain = hashlib.sha256(
-            domain("prefix")
+            self._domain("prefix")
             + self.config.unit_config.header(self.config.text_binding.digest, self.epoch, anchor)
         ).hexdigest()
         return dict(
@@ -1585,7 +1622,7 @@ class IngestLog2(LogBase):
             self.config.text_binding.digest, self.epoch, chunk.unit_start_lsn
         )
         expected_chain = hashlib.sha256(
-            domain("chain")
+            self._domain("chain")
             + bytes.fromhex(state["chain_digest"])
             + header
             + struct.pack(
@@ -1659,7 +1696,7 @@ class IngestLog2(LogBase):
             self.config.text_binding.digest, self.epoch, terminal.unit_start_lsn
         )
         digest = hashlib.sha256(
-            domain("terminal")
+            self._domain("terminal")
             + header
             + bytes.fromhex(state["chain_digest"])
             + struct.pack(
@@ -1818,14 +1855,23 @@ class IngestLog2(LogBase):
                 if fresh:
                     if (day, self.epoch) in days and days[day, self.epoch]["status"] != "active":
                         raise ValueError("cannot append to a sealed day")
+                    v3 = self.config.format_version == 3
                     if day not in {r["day"] for r in days.values() if r["status"] != "dropped"}:
-                        self.con.register("cdc_v2_empty", FRAME_SCHEMA.empty_table())
+                        empty = (f3.FRAME_SCHEMA if v3 else FRAME_SCHEMA).empty_table()
+                        self.con.register("cdc_v2_empty", empty)
                         try:
                             self.execute(
                                 f"CREATE TABLE {{s}}frames_v2_{day} AS SELECT * FROM cdc_v2_empty"
                             )
                         finally:
                             self.con.unregister("cdc_v2_empty")
+                    elif v3:
+                        # A day begun in format 2 gains format 3's column before its first
+                        # format-3 row (readers project NULL for a day without it).
+                        self.execute(
+                            f"ALTER TABLE {{s}}frames_v2_{day} "
+                            "ADD COLUMN IF NOT EXISTS exclusion_hash VARCHAR"
+                        )
                     identities = [(c.unit_start_lsn, c.first_frame) for c in fresh]
                     if any(a >= b for a, b in zip(identities, identities[1:])):
                         raise ValueError("fresh chunks are not in source order")

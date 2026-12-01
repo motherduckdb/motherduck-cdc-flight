@@ -55,7 +55,7 @@ def frames_sql(days, epoch, low, end):
             raise ValueError("invalid frame bound")
     if not days:
         raise ValueError("complete unit has no physical frame days")
-    return " UNION ALL ".join(
+    return " UNION ALL BY NAME ".join(
         f"SELECT * FROM {{s}}frames_v2_{day} WHERE source_epoch={epoch} "
         f"AND unit_start_lsn>={low} AND unit_start_lsn<{end}"
         for day in days

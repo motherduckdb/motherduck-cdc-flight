@@ -7,8 +7,10 @@ by a member COMMIT LSN, and every data read is bounded by a snapshotted high.
 import json
 from dataclasses import dataclass
 
+from cdc_flight import format3
 from cdc_flight.config import quoted
 from cdc_flight.format2 import Binding, Descriptor, uint
+from cdc_flight.format3 import READABLE, READER
 from cdc_flight.ingest_common import SourceMismatch
 from cdc_flight.retention_common import HistoryDropped, PinMissing
 
@@ -158,8 +160,11 @@ def descriptor_row(epoch, desc):
     )
 
 
-def descriptor_from_row(row):
-    return Descriptor(
+def descriptor_from_row(row, mapping_revision=1):
+    """A stored descriptor; a format-3 unit's (cell mapping revision 2) as format 3's
+    class, with no exclusions: their storage comes with column exclusion itself."""
+    kind = format3.Descriptor if mapping_revision == format3.CELL_MAPPING_REVISION else Descriptor
+    return kind(
         row["relation_id"],
         row["version"],
         tuple(json.loads(row["names"])),
@@ -183,7 +188,9 @@ def stored_binding(payload, digest, source_id):
             "mapping_revision",
         }:
             raise ValueError("unknown stored binding fields")
-        binding = Binding(
+        # The binding's class follows its cell mapping revision: 1 is format 2's, 2 format 3's.
+        kind = {1: Binding, 2: format3.Binding}.get(value["mapping_revision"], Binding)
+        binding = kind(
             value["source_id"],
             tuple(tuple(p) for p in value["settings"]),
             tuple(tuple(p) for p in value["extensions"]),
@@ -250,9 +257,10 @@ class UnitReader:
         ).fetchone()
         if (
             row is None
-            or row[4] != 2
-            or row[5] > 2
-            or json.loads(row[7]).get("format_version") != 2
+            or row[4] not in READABLE
+            or row[5] > READER
+            # The registered identity names the same format as the protocol record.
+            or json.loads(row[7]).get("format_version") != row[4]
         ):
             raise SourceMismatch("unsupported or unregistered source format")
         self._binding = stored_binding(row[8], row[6], self.config.source_id)
@@ -348,8 +356,8 @@ class UnitReader:
             position is None
             or position["epoch"] != epoch
             or position["high"] < high
-            or position["format"] != 2
-            or position["reader"] > 2
+            or position["format"] not in READABLE
+            or position["reader"] > READER
         ):
             raise SourceMismatch("reader source/epoch/version changed")
         binding = stored_binding(
@@ -394,7 +402,7 @@ class UnitReader:
         # One statement: frames and checks share a snapshot. Row 1 is the checks; frames
         # follow as rows (a list(STRUCT) value costs ~3x the time and memory in Python).
         cursor = self.execute(
-            "WITH physical AS MATERIALIZED (" + " UNION ALL ".join(branches) + "), "
+            "WITH physical AS MATERIALIZED (" + " UNION ALL BY NAME ".join(branches) + "), "
             "checks AS (SELECT 0 AS _part,"
             "(SELECT [floor_epoch,floor_lsn] FROM {s}retention WHERE id=1) AS _floor,"
             "(SELECT {'epoch':s.epoch,'high':s.confirmed_lsn,'format':p.format_version,"

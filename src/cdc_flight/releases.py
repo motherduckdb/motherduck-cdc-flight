@@ -2,7 +2,7 @@
 
 import logging
 
-from cdc_flight.mirror import COLUMN_RETIRE, NATIVE_TYPES  # noqa: F401 (COLUMN_RETIRE: tests read it here)
+from cdc_flight.mirror import COLUMN_RETIRE, FORMAT3, NATIVE_TYPES  # noqa: F401 (tests read them here)
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +23,12 @@ RELEASE_STAMPED = ("apply", "backfill", "table-action", "table-membership", "qua
 # cumulative, so one number per command says every guard it has.
 # Native mirror types (NATIVE_TYPES): a new generation takes type mapping revision 2 only
 # once every stamped command runs it (apply.types_for).
-STAMP = {command: NATIVE_TYPES for command in RELEASE_STAMPED}
+# Format 3 (FORMAT3): a source's change log cuts over only once every command that opens
+# it reads format 3. That is the stamped set above plus the Flights with no mirror stamp,
+# so they record their level too (record_release, record_deployed); RELEASE_STAMPED's own
+# uses (the keyless guard, dropped columns, native types) are unchanged.
+LOG_READERS = RELEASE_STAMPED + ("ingest", "compact", "epoch", "delete-source")
+STAMP = {command: FORMAT3 for command in LOG_READERS}
 # Every other Flight command needs no stamp; why is RELEASE_UNSTAMPED in
 # tests/test_keyless_guard.py (kept out of the Flight code).
 
@@ -58,7 +63,7 @@ def record_deployed(execute, command, flight_id):
     as that Flight's first run would record it. A gated feature then activates on the
     deploy instead of waiting for every on-demand Flight to run. An older build's own run
     still records its lower level (a rollback deploy records the lower level too)."""
-    if command not in RELEASE_STAMPED:
+    if command not in LOG_READERS:
         return
     execute(
         "INSERT INTO {s}releases AS r (command,keyless_guard,flight_id,recorded_at) "
@@ -102,7 +107,7 @@ def record_release(execute, command, environ):
     rollback to a pre-guard release can't be seen. Best effort: a failure only keeps
     append mode refused longer. Returns whether a row was written."""
     flight = environ.get("MOTHERDUCK_FLIGHT_ID")
-    if not flight or command not in RELEASE_STAMPED:
+    if not flight or command not in LOG_READERS:
         return False
     try:
         row = execute(

@@ -753,10 +753,17 @@
       "commands": [
         "apply",
         "backfill",
+        "compact",
+        "delete-source",
+        "epoch",
+        "ingest",
         "quarantine",
         "table-action",
         "table-membership"
-      ]
+      ],
+      "not_executed": {
+        "preflight": "preflight never opens the change log, so it records no release level (releases.LOG_READERS)"
+      }
     },
     {
       "kind": "md_create",

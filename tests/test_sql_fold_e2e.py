@@ -35,8 +35,17 @@ NUMERIC_5_2 = ((5 << 16) | 2) + 4
 U = pgstream.UNCHANGED
 
 
+def as_format3(log):
+    """Mark a freshly initialized store as format 3, as the cutover (or a format-3
+    bootstrap) records it: protocol_v2 and the registered identity say 3. Test-only: no
+    production path writes format 3 yet."""
+    log.execute("UPDATE {s}protocol_v2 SET format_version=3,min_reader=3 WHERE id=1")
+    # The registered identity (written at register) already names the configuration's
+    # format (IngestConfig2.format_version: 3 for a format-3 binding).
+
+
 class Side:
-    def __init__(self, tmp, tag, fold, layout, *, max_commits, apply_options):
+    def __init__(self, tmp, tag, fold, layout, *, max_commits, apply_options, protocol=2):
         name = f"cdc_p0_sf_{tag}"
         mirror = name + "_mirror"
         con = duckdb.connect(str(tmp / f"{name}.duckdb"))
@@ -46,13 +55,22 @@ class Side:
         store = Store(con, name, mirror)
         store.initialize()
         base = f2_config().__class__(**{**f2_config().__dict__, "database": name})
+        if protocol == 3:
+            from test_format3_protocol import binding as binding3
+
+            from cdc_flight import format3
+
+            text_binding = binding3()
+            units = format3.UnitConfig(max_commits=max_commits, chunk_frames=3)
+        else:
+            text_binding, units = binding(), UnitConfig(max_commits=max_commits, chunk_frames=3)
         self.log_config = IngestConfig2(
-            **base.__dict__,
-            text_binding=binding(),
-            unit_config=UnitConfig(max_commits=max_commits, chunk_frames=3),
+            **base.__dict__, text_binding=text_binding, unit_config=units
         )
         self.log = IngestLog2(con, self.log_config)
         self.log.initialize()
+        if protocol == 3:
+            as_format3(self.log)
         keys = list(layout["keys"])
         self.log.register(
             ("system", 1),
@@ -73,6 +91,7 @@ class Side:
             start_lsn=START,
             unit_config=self.log_config.unit_config,
             clock=lambda: 0,
+            protocol=protocol,
         )
         self.config = ApplyConfig(
             "f2", (TABLE, OTHER_TABLE), database=name, mirror_database=mirror, **apply_options
@@ -145,13 +164,29 @@ class Side:
         return out
 
 
-def run_pair(tmp_path, layout, script, *, max_commits=2, **apply_options):
+def run_pair(tmp_path, layout, script, *, max_commits=2, protocol=2, **apply_options):
     """script: list of ("commit", [messages]) / ("apply",) steps. Returns both snapshots
     and the SQL side's fold_stats."""
     tmp_path.mkdir(parents=True, exist_ok=True)
     sides = [
-        Side(tmp_path, "o", "python", layout, max_commits=max_commits, apply_options=apply_options),
-        Side(tmp_path, "s", "sql", layout, max_commits=max_commits, apply_options=apply_options),
+        Side(
+            tmp_path,
+            "o",
+            "python",
+            layout,
+            max_commits=max_commits,
+            apply_options=apply_options,
+            protocol=protocol,
+        ),
+        Side(
+            tmp_path,
+            "s",
+            "sql",
+            layout,
+            max_commits=max_commits,
+            apply_options=apply_options,
+            protocol=protocol,
+        ),
     ]
     results = [[], []]
     lsn = 100

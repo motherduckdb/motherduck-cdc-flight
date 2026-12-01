@@ -48,7 +48,7 @@ class Retention2(RetentionBase):
         row = self.execute(
             "SELECT format_version,min_reader FROM {s}protocol_v2 WHERE id=1"
         ).fetchone()
-        if row is None or row[0] != 2 or row[1] > 2:
+        if row is None or row[0] not in (2, 3) or row[1] > 3:
             raise SourceMismatch("unsupported unit retention format")
         super().initialize()
 

@@ -230,6 +230,9 @@ COLUMN_RETIRE = 3
 # The release level from which a new generation's mirror takes native types (type mapping
 # revision NATIVE; apply.types_for reads it).
 NATIVE_TYPES = 4
+# The release level from which every command that opens the change log reads format 3
+# (dev-docs/log-format.md, format 3): the gate for a source's cutover (releases.LOG_READERS).
+FORMAT3 = 5
 
 
 class Blocked(Exception):

@@ -637,7 +637,10 @@ class LogBase:
         if row is None:
             raise LeaseBusy("another ingest run holds the lease")
         token, epoch, slot_name, guard, confirmed, read_at, lifecycle, previous, binding = row
-        if json.loads(binding).get("format_version", 1) != self.format_version:
+        # The store's registered format: this backend's, or (format 2's backend) the one its
+        # configuration writes (IngestConfig2.format_version: 2 or 3).
+        expected = getattr(self.config, "format_version", self.format_version)
+        if json.loads(binding).get("format_version", 1) != expected:
             raise SourceMismatch("source format does not match this ingest backend")
         if not self.allow_lifecycle:
             refuse_lifecycle(self.config.source_id, lifecycle)

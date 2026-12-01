@@ -52,11 +52,15 @@ class Backend2:
             )
 
     def spool(self, config, keys, heartbeat_oid, marker, recovery):
+        from cdc_flight import format3
+
         spool = Spool2(
             config,
             keys,
             heartbeat_oid,
             marker,
+            # The store's recorded format: its binding's class (format 3's: mapping 2).
+            protocol=3 if isinstance(recovery.binding, format3.Binding) else 2,
             binding=recovery.binding,
             start_lsn=recovery.confirmed_end,
             unit_config=recovery.unit_config,

@@ -351,15 +351,15 @@ def actor_of(con, started_by):
 
 
 def decision(action, observed, fields, store):
-    """The fields a preview promises. Only format 2 exists: the store is required, and
-    one that doesn't declare format_version 2 (the class attribute), an observation
+    """The fields a preview promises. The store is required: one that isn't of the
+    format-2 family (its class attribute; it reads formats 2 and 3), an observation
     reporting any other format, or a missing promised field refuses before any write."""
     if getattr(store, "format_version", None) != 2:
         raise Refused(
             f"unsupported store format {getattr(store, 'format_version', None)}: "
             "only format 2 stores are served"
         )
-    if observed.get("format_version", 2) != 2:
+    if observed.get("format_version", 2) not in (2, 3):
         raise Refused(f"unsupported store format {observed['format_version']}")
     names = fields[action]
     missing = [name for name in names if name not in observed]
