@@ -501,6 +501,10 @@ def main(owner, environ=None):
                 return None, f"the source is not a format-2 store ({exc}); run preflight first"
             if not ensure_previews(log):
                 return None, "the source is not initialized; run preflight first"
+            # The release level this Flight reads (releases.LOG_READERS: format 3).
+            from cdc_flight.releases import record_release
+
+            record_release(log.execute, "epoch", os.environ)
             return log, None
 
         log, refusal = explain.step(run, "attach", attach)

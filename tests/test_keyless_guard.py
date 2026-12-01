@@ -257,7 +257,7 @@ def test_the_release_stamp_is_written_inside_a_flight_only_and_when_it_differs(s
         ).fetchall()
 
     assert not record_release(execute, "apply", {})  # a local CLI run
-    assert not record_release(execute, "compact", {"MOTHERDUCK_FLIGHT_ID": "f1"})
+    assert not record_release(execute, "preflight", {"MOTHERDUCK_FLIGHT_ID": "f1"})  # no log
     assert stamps() == []
     assert record_release(execute, "apply", {"MOTHERDUCK_FLIGHT_ID": "f1"})
     (first,) = stamps()
@@ -340,12 +340,12 @@ def test_a_deploy_records_the_release_level_and_an_older_run_lowers_it(stores):
     declaration cleared; an unstamped command is ignored. A run of an older build that
     stamps after the deploy (it started before it) records its lower level: the gate
     closes until that command's next run (it fails closed)."""
-    from cdc_flight.releases import RELEASE_STAMPED, declare_not_deployed, record_deployed
+    from cdc_flight.releases import LOG_READERS, declare_not_deployed, record_deployed
 
     env = Env(stores)
     execute = env.apply.execute
     declare_not_deployed(execute, "quarantine", "cli:owner")
-    for command in (*RELEASE_STAMPED, "compact"):
+    for command in (*LOG_READERS, "preflight"):
         record_deployed(execute, command, f"id-{command}")
     rows = {
         c: (g, f, by)
@@ -353,8 +353,8 @@ def test_a_deploy_records_the_release_level_and_an_older_run_lowers_it(stores):
             "SELECT command,keyless_guard,flight_id,not_deployed_by FROM {s}releases"
         ).fetchall()
     }
-    assert set(rows) == set(RELEASE_STAMPED)
-    assert all(rows[c] == (STAMP[c], f"id-{c}", None) for c in RELEASE_STAMPED), rows
+    assert set(rows) == set(LOG_READERS)  # every command that opens the log; not preflight
+    assert all(rows[c] == (STAMP[c], f"id-{c}", None) for c in LOG_READERS), rows
     # The older run's own stamp, as its record_release writes it (a lower level).
     execute(
         "UPDATE {s}releases SET keyless_guard=1,recorded_at=current_timestamp "

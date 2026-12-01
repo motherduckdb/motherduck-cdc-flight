@@ -184,6 +184,10 @@ def main():
             else:
                 log = open_log(con, config)
                 config = log.config
+                # The release level this Flight reads (releases.LOG_READERS: format 3).
+                from cdc_flight.releases import record_release
+
+                record_release(log.execute, "ingest", os.environ)
                 slot = log.registered_slot()
                 info = explain.step(run, "preflight", lambda: prepare(None))
         except psycopg2.ProgrammingError as exc:

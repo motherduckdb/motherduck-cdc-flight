@@ -107,7 +107,21 @@ rules, TRUNCATE frames, key projection and the text-output binding settings.
 <!-- frozen:log-format3 end -->
 
 Production entry points still write format 2; the per-source cutover to format 3 is a
-separate, versioned change.
+separate, versioned change. Every command that opens the change log already reads both:
+- **Version checks** accept a store at format 2 or 3 with `min_reader` up to 3 (`format3.READABLE`,
+  `format3.READER`). A stored binding and unit configuration are read back as format 3's
+  when their cell mapping revision is 2, and the registered identity must name the same
+  format as `protocol_v2`.
+- **Frames** are read from day tables by column name (`UNION ALL BY NAME`), so a day begun
+  in format 2 (without `exclusion_hash`) and a format-3 day share a page. A day begun in
+  format 2 gains the column before its first format-3 row.
+- **Chunks** of cell mapping revision 2 are validated as format 3's (schema, header size,
+  descriptors). Until column exclusion stores exclusion sets, a chunk with one is refused.
+- **EXCLUDED cells** are still malformed to apply (both folds), so a table whose frames
+  hold one is held, until column exclusion defines how they fold (its own release level).
+- **Release level:** every command that opens the log records `FORMAT3` (5)
+  (`releases.LOG_READERS`: the stamped commands plus ingest, compact, epoch and
+  delete-source), on each Flight run and at deploy, for the cutover's gate.
 
 ## Pipeline, feedback and resources
 

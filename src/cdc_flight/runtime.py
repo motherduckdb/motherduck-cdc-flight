@@ -8,8 +8,10 @@ replication connection to reconstruct the recorded binding and unit config.
 import json
 from dataclasses import fields
 
+from cdc_flight import format3 as f3
 from cdc_flight.config import IngestConfig, quoted
 from cdc_flight.format2 import UnitConfig
+from cdc_flight.format3 import READABLE, READER
 from cdc_flight.ingest_common import NOT_SET_UP, NotSetUp, bound
 from cdc_flight.ingest_log import SourceMismatch
 from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
@@ -79,7 +81,7 @@ def open_log(con, config, *, create=False, binding=None, unit_config=None, serve
         config_json,
         source_identity,
     ) = rows[0]
-    if version != 2 or minimum is None or minimum > 2:
+    if version not in READABLE or minimum is None or minimum > READER:
         raise SourceMismatch("unsupported source protocol")
     if config_digest != digest or config_json is None:
         raise SourceMismatch("missing or inconsistent immutable unit configuration")
@@ -88,7 +90,9 @@ def open_log(con, config, *, create=False, binding=None, unit_config=None, serve
         values = json.loads(config_json)
         if type(values) is not dict or set(values) != {f.name for f in fields(UnitConfig)}:
             raise ValueError("incomplete immutable unit configuration")
-        recorded_config = UnitConfig(**values)
+        # Its class follows its cell mapping revision (format 2: 1; format 3: 2).
+        kind = f3.UnitConfig if values.get("mapping_revision") == 2 else UnitConfig
+        recorded_config = kind(**values)
         if recorded_config.revision != revision:
             raise ValueError("unit configuration revision differs")
         configured = _configured(config, recorded_binding, recorded_config, major)
