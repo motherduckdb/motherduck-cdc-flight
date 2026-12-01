@@ -125,7 +125,12 @@ def test_registration_reads_a_store_from_before_the_columns_as_self():
     ],
 )
 def test_reader_cluster_and_proxy_endpoints_are_refused(host):
-    assert "instance's own endpoint" in endpoint_refusal(host)
+    assert endpoint_refusal(host) == (
+        "a standby source needs one replica instance's own endpoint (an RDS read replica, or a "
+        "Multi-AZ DB cluster's reader instance), not a cluster, reader or proxy endpoint, which "
+        "may move to another instance. For Aurora, use the cluster (writer) endpoint in primary "
+        "mode: Aurora readers don't support logical decoding"
+    )
 
 
 @pytest.mark.parametrize(
@@ -473,3 +478,38 @@ def test_preflight_refuses_an_aurora_reader_before_the_wal_level_advice(
     finally:
         con.close()
     assert "wal_level" not in str(refused.value)
+
+
+def test_an_aurora_reader_is_refused_before_the_wal_level_advice(monkeypatch):
+    """The order, without a server: an Aurora reader whose wal_level isn't logical (as on
+    every Aurora reader) gets the Aurora text, never "set wal_level=logical"."""
+    from cdc_flight import pg_connect, preflight, standby
+    from cdc_flight.config import IngestConfig
+    from cdc_flight.pg_connect import PreflightError
+
+    answers = {
+        "SHOW server_version_num": "170011",
+        "SHOW wal_level": "replica",
+        "SELECT pg_is_in_recovery()": True,
+    }
+
+    def fake(con, sql, *args):
+        if "aurora_version" in sql:
+            return [[True]]
+        return [[answers[sql]]]
+
+    class Con:
+        def close(self):
+            pass
+
+    monkeypatch.setattr(preflight, "connect", lambda config, **kw: Con())
+    monkeypatch.setattr(preflight, "query", fake)
+    monkeypatch.setattr(standby, "query", fake)
+    monkeypatch.setattr(pg_connect, "query", fake)
+    config = IngestConfig(
+        "aurora", "aurora_slot", "aurora_pub", ("public.t",), heartbeat="public.pulse",
+        dsn="host=127.0.0.1 port=5432 dbname=x user=y", allow_local=True,
+    )  # fmt: skip
+    with pytest.raises(PreflightError) as refused:
+        preflight.check(config)
+    assert str(refused.value) == standby.AURORA_READER
