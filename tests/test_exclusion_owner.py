@@ -216,11 +216,15 @@ def test_confirming_after_an_unverified_widening_clears_it(stores, populated2, m
     # The unverified hold queued a key change; a resync starts once ingest has passed it
     # (as after any catalog hold): a unit past its cut closes after a few commits.
     for i in range(6):
-        try:
-            result = backfill.run_table(big, max_chunks=1)
+        result = backfill.run_table(big, max_chunks=1)
+        if result.status != "waiting_for_ingest":
             break
-        except ApplyError as exc:
-            assert "has not yet passed the source key change" in str(exc)
+        # Nothing started, nothing failed: the chain re-triggers the start.
+        assert (result.generation, result.detail) == (
+            "",
+            f'{big}: waiting for the "Ingest" Flight to pass the source key change; the '
+            "resync starts after its next run",
+        )
         source.execute("INSERT INTO big VALUES (%s, 'x', 'y')", [900010 + i])
         assert run_once(ingest, log).status == "drained"
     assert result.status == "snapshotting", result
@@ -246,7 +250,7 @@ def test_enable_with_a_list_registers_it(stores, populated2):  # noqa: F811
         log, backfill, pg, ingest.publication, table, exclude=("secret",), dry_run=True
     )
     assert dry.status == "would" and dry.detail.endswith(
-        "; column 'secret' is excluded from the start, so its values are never captured; "
+        "; column 'secret' is excluded from the start; "
         "it takes effect once every Flight that reads the change log runs a release with "
         "column exclusion; until then the columns are still captured, then start its backfill"
     )

@@ -394,8 +394,11 @@ class Backfill(SqlWrite, Apply):
         ).fetchone()
         # (epoch, LSN) order: a version from an earlier epoch is behind L.
         if new_from is not None and (epoch, low) < tuple(new_from):
-            raise ApplyError(
-                f"{table}: ingest has not yet passed the source key change; run ingest, then retry"
+            # Nothing started: the run waits, and the chain re-triggers the start once the
+            # "Ingest" Flight has run (run_table's waiting_for_ingest).
+            raise WaitingForIngest(
+                f'{table}: waiting for the "Ingest" Flight to pass the source key change; the '
+                "resync starts after its next run"
             )
         # A new generation's type mapping: native once every stamped Flight runs it, unless
         # the owner asked for text types (the "Resync" action's CDC_TYPES).

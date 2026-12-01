@@ -401,8 +401,11 @@ const codesOf = (...kinds: string[]) => Object.keys(HOLD_CODE_KIND).filter((c) =
 /** Registry codes: a hold even before ingest's holds list carries it. */
 const REGISTRY_CODES = codesOf('registry', 'append_invalid', 'removed', 'not_enabled');
 /** Backfill's refusal while ingest hasn't yet passed a catalog hold's cut (backfill.py):
- * the next ingest run clears it, so the Dive reads it as waiting, not failed. */
+ * the next ingest run clears it, so the Dive reads it as waiting, not failed. An earlier
+ * release refused (status refused); now the start waits (status waiting_for_ingest, no
+ * generation) with WAITING_FOR_INGEST's text, for a key change or excluded columns. */
 export const WAITS_FOR_INGEST = 'ingest has not yet passed the source key change';
+export const WAITING_FOR_INGEST = 'waiting for the "Ingest" Flight to';
 const reasonOf = (detail: string) => `CASE
       WHEN regexp_matches(${detail}, '^append_update: ') THEN 'append_update'
       WHEN regexp_matches(${detail}, '^append_delete: ') THEN 'append_delete'
@@ -496,7 +499,8 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     -- the table's newest refused backfill start (no generation): over the snapshot limit,
     -- or waiting for ingest to pass a catalog hold
     SELECT source_id, table_name, ${opt(has, 'backfill_runs', 'detail', 'refused_detail')}, written_at AS refused_at
-    FROM ${T('backfill_runs')} WHERE status = 'refused' AND table_name IS NOT NULL${bySource(f)}
+    FROM ${T('backfill_runs')} WHERE (status = 'refused' OR (status = 'waiting_for_ingest' AND coalesce(generation_id, '') = ''))
+      AND table_name IS NOT NULL${bySource(f)}
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY written_at DESC) = 1
   ), awaiting AS (
     -- an insert-only table registered with no mirror generation yet (apply_run)
@@ -625,7 +629,8 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
          CASE WHEN c.gen_state = 'failed' AND kind <> 'rebuild_failed' AND c.gen_id IS DISTINCT FROM c.generation_id
               THEN c.gen_error END AS rebuild_error,
          CASE WHEN kind <> 'not_started' THEN c.refused_detail END AS refused_detail,
-         contains(coalesce(c.refused_detail, ''), ${q(WAITS_FOR_INGEST)}) AS waits_for_ingest
+         (contains(coalesce(c.refused_detail, ''), ${q(WAITS_FOR_INGEST)})
+           OR contains(coalesce(c.refused_detail, ''), ${q(WAITING_FOR_INGEST)})) AS waits_for_ingest
   FROM classed c
   -- who started it: the newest real run of the matching action before it began
   LEFT JOIN LATERAL (
