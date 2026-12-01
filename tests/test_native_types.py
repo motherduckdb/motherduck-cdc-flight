@@ -158,7 +158,12 @@ def test_an_older_builds_generic_cast_errors_or_agrees(duck, oid, typmod, _expr,
     assert expected is not None and generic == expected
 
 
-def test_the_corpus_is_postgresqls_own_output(pg_dsn):
+# PostgreSQL 13 can't print an interval of 2^31 hours or more ("interval out of range"), so
+# it never sends the int64 bounds; PostgreSQL 14 and later do.
+PG14_ONLY = ("2562047788 hours",)
+
+
+def test_the_corpus_is_postgresqls_own_output(pg_dsn, pg_version):
     """CORPUS's text forms are what the server under test prints, under the binding's
     pinned settings (IntervalStyle postgres, DateStyle ISO, UTC, extra_float_digits)."""
     import psycopg2
@@ -169,6 +174,8 @@ def test_the_corpus_is_postgresqls_own_output(pg_dsn):
             "SET extra_float_digits=1"
         )
         for _oid, _typmod, expr, text, _expected in CORPUS:
+            if pg_version < 140000 and any(part in expr for part in PG14_ONLY):
+                continue
             cur.execute(f"SELECT ({expr})::text")
             assert cur.fetchone()[0] == text, expr
 
