@@ -165,7 +165,9 @@ class Descriptors(dict):
     {exclusion hash (hex): names} for the page's format-3 events with an exclusion set
     (their frames' exclusion_hash)."""
 
-    exclusions = {}
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.exclusions = {}
 
     def excluded(self, event):
         """The names an event's frame carries as EXCLUDED (none without a hash)."""

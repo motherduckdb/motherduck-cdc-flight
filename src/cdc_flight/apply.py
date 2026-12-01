@@ -732,6 +732,7 @@ class Apply:
         types = types_for([dict(zip("cgn", r)) for r in self.execute(RELEASES_SQL).fetchall()])
         # Column exclusion: the registry's list, never written even where older frames
         # still carry values (before ingest activated it).
+        self.refuse_widened(relation_id, table)
         excluded = self.registry_exclusion(relation_id)
         excluded = ExclusionState(excluded).to_json(generation) if excluded else None
         with self.transaction():
@@ -763,6 +764,19 @@ class Apply:
                 [relation_id, schema, name, json.dumps(list(keys)), generation, epoch, start]
                 + [types, excluded],
             )
+
+    def refuse_widened(self, relation_id, table):
+        """While an unverified widening stands (exclusion.py; the registry's flag), no new
+        generation starts: every non-key column would be excluded from it (every column of
+        an insert-only table). The hold's own text says the way out."""
+        from cdc_flight.exclusion import UNVERIFIED_DETAIL
+
+        row = self.execute(
+            "SELECT to_json(t)->>'exclusion_widened' FROM {s}tables t WHERE relation_id=?",
+            [relation_id],
+        ).fetchone()
+        if row and row[0] == "true":
+            raise ApplyError(f"{table}: {UNVERIFIED_DETAIL}")
 
     def registry_exclusion(self, relation_id):
         """The table's configured excluded names (cdc_internal's registry; exclusion.py),

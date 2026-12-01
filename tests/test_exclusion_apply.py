@@ -15,9 +15,11 @@ test_sql_fold_e2e does:
 import json
 
 import pgstream
-from test_sql_fold_e2e import OID, OTHER_TABLE, TABLE, Side, text_layout
+import pytest
+from test_sql_fold_e2e import HEARTBEAT, OID, OTHER, OTHER_TABLE, TABLE, Side, text_layout
 
 from cdc_flight import exclusion as ex
+from cdc_flight.apply import ApplyError
 from cdc_flight.mirror import (
     Column,
     ExclusionState,
@@ -202,3 +204,84 @@ def test_the_exclusion_step_rules():
     assert after == ExclusionState(frozenset({"t"}), frozenset({"t"}))
     out, _, dropped = exclusion_step(cols, ExclusionState(), frozenset({"a"}), desc, 130)
     assert dropped == (("a", 130, False),) and [c.name for c in out] == ["id"]
+
+
+@pytest.mark.parametrize("end_read", [True, False], ids=["after-run", "mid-run"])
+def test_an_append_tables_unverified_widening_holds_before_any_drop(tmp_path, end_read):
+    """A keyless (insert-only) table's failed check excludes every column. Its hold is
+    written with the widened frames (a key_changes row with the reason, cut at the
+    widening unit's start), so apply holds there, before any frame that would drop the
+    whole mirror, whether or not ingest's end read has run."""
+    from cdc_flight.spool2 import Spool
+
+    side = Side(tmp_path, "ap", "python", LAYOUT, max_commits=1, apply_options={})
+    try:
+        with side.log.transaction():
+            ex.ensure_objects(side.log.execute)
+        p = side.log.prefix
+        side.con.execute(
+            f"UPDATE {p}tables SET capture_mode='append',key_columns='[]',catalog_key=NULL "
+            "WHERE relation_id=?",
+            [OTHER],
+        )
+        side.log.forget()
+        side.catalog_keys.pop(OTHER)
+        failed = []
+
+        def verify(oid, relation):
+            if not failed:
+                return frozenset(), None, None
+            names = frozenset(n for _f, n, _t, _m in relation.columns)
+            return names, ex.UNVERIFIED, ('{"attnums": [2], "names": ["v"]}', "{}", True)
+
+        side.spool = Spool(
+            side.log_config,
+            {OID: ("id",), OTHER: (), HEARTBEAT: ("id",)},
+            HEARTBEAT,
+            "marker",
+            binding=side.log_config.text_binding,
+            start_lsn=side.log.checkpoint(),
+            unit_config=side.log_config.unit_config,
+            clock=lambda: 0,
+            protocol=3,
+            exclusions={OTHER: frozenset()},
+            verify=verify,
+        )
+        other = pgstream.relation(
+            OTHER, "public", "others", "f", ((0, "id", 25, -1), (0, "v", 25, -1))
+        )
+        side.feed([relation(), other])
+        side.apply.start_append(OTHER_TABLE, accept_incomplete=True)
+        lsn = 100
+        for key in ("1", "2"):
+            side.feed([pgstream.begin(lsn, lsn, 7), pgstream.insert(OTHER, (key, "v" + key)),
+                       pgstream.commit(lsn, lsn + 5, lsn)])  # fmt: skip
+            lsn += 10
+        assert side.apply.apply_table(OTHER_TABLE, "r1").status == "caught_up"
+        failed.append(1)  # a column change the strict check can't match
+        wire = [other, pgstream.begin(lsn, lsn, 7), pgstream.insert(OTHER, ("3", SECRET)),
+                pgstream.commit(lsn, lsn + 5, lsn)]  # fmt: skip
+        # As ingest's Backend2.spool for its run: the spool's events are recorded with the
+        # frames (the log forgets it at each end read).
+        side.log._spool = side.spool
+        if end_read:
+            side.feed(wire)
+        else:  # the append only: apply runs before ingest's end read
+            items = [i for w in wire for i in side.spool.feed(w)]
+            side.log.acquire("writer")
+            try:
+                side.log.append(items, partition_day="20261106")
+            finally:
+                side.log.release()
+        result = side.apply.apply_table(OTHER_TABLE, "r2")
+        assert result.status == "needs_action" and result.detail == ex.UNVERIFIED_DETAIL
+        m = side.apply.mirror
+        described = [c[0] for c in side.con.execute(f"DESCRIBE {m}.public.others").fetchall()]
+        assert described[:2] == ["id", "v"]
+        kept = side.con.execute(f"SELECT id,v FROM {m}.public.others ORDER BY id").fetchall()
+        assert kept == [("1", "v1"), ("2", "v2")]
+        # No new generation while the widening stands: its text says the way out.
+        with pytest.raises(ApplyError, match="Change excluded columns"):
+            side.apply.start_append(OTHER_TABLE, accept_incomplete=True)
+    finally:
+        side.con.close()

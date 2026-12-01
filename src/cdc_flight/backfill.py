@@ -547,17 +547,12 @@ class Backfill(SqlWrite, Apply):
             create_mirror_table(self.con, self.mirror, current, columns)
 
     def start_exclusion(self, relation_id, table, epoch, columns, keys):
-        """A new generation's excluded names: the registry's list (every non-key column
-        while an unverified widening stands). A column the list no longer excludes waits
+        """A new generation's excluded names: the registry's list (refused while an
+        unverified widening stands: the owner confirms the list first). A column the list no longer excludes waits
         for ingest to stop excluding it (its last recorded set this epoch), or the
         catch-up's frames would carry EXCLUDED cells for a column the snapshot captured."""
         names = self.registry_exclusion(relation_id)
-        widened = self.execute(
-            "SELECT to_json(t)->>'exclusion_widened' FROM {s}tables t WHERE relation_id=?",
-            [relation_id],
-        ).fetchone()[0]
-        if widened == "true":
-            names = frozenset(c.name for c in columns if c.name not in keys)
+        self.refuse_widened(relation_id, table)
         has_history = self.execute(
             "SELECT count(*) FROM duckdb_tables() WHERE database_name=? AND schema_name=? "
             "AND table_name='exclusion_changes'",

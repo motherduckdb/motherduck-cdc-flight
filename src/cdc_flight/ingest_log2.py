@@ -1703,7 +1703,7 @@ class IngestLog2(LogBase):
         with its registry state, in this append's transaction; the first non-empty
         exclusion also raises min_reader to EXCLUSION_READER (an older build, which would
         capture the column in clear, then refuses the store)."""
-        from cdc_flight.exclusion import CHANGES_INSERT, EXCLUSION_READER, changes_row
+        from cdc_flight.exclusion import CHANGES_INSERT, EXCLUSION_READER, UNVERIFIED, changes_row
 
         if self._spool is not None:
             for oid, unit, ordinal, names, reason, registry in self._spool.drain_exclusion_events():
@@ -1729,11 +1729,40 @@ class IngestLog2(LogBase):
                     "exclusion_widened=? WHERE relation_id=?",
                     [*change["registry"], change["row"][0]],
                 )
+            if change["row"][6] == UNVERIFIED:
+                self._append_exclusion_hold(change["row"][0], change["row"][2])
         if any(c["row"][4] is not None for c in written):
             self.execute(
                 "UPDATE {s}protocol_v2 SET min_reader=greatest(min_reader,?) WHERE id=1",
                 [EXCLUSION_READER],
             )
+
+    def _append_exclusion_hold(self, oid, unit):
+        """An append table's unverified widening holds in the same transaction as the frames
+        it widens, at the widening unit's start: its apply limit is the confirmed position
+        (no key cut the end read holds back), and every column of a keyless table is "every
+        non-key column", so applying those frames would drop the whole mirror. A key_changes
+        row with the reason is its catalog hold (apply_run._limit); one already pending
+        stands."""
+        row = self.execute(
+            "SELECT capture_mode='append',coalesce(key_version,0) FROM {s}tables "
+            "WHERE relation_id=?",
+            [oid],
+        ).fetchone()
+        if not row or not row[0]:
+            return  # keyed: held back by its key cut until the end read holds it
+        pending, top = self.execute(
+            "SELECT count(*) FILTER (WHERE version>? AND reason IS NOT NULL),"
+            "coalesce(max(version),0) FROM {s}key_changes WHERE relation_id=?",
+            [row[1], oid],
+        ).fetchone()
+        if pending:
+            return
+        self.execute(
+            "INSERT INTO {s}key_changes (relation_id,version,key_columns,cut_lsn,new_from_lsn,"
+            "epoch,reason) VALUES (?,?,NULL,?,?,?,'unverified_schema_change')",
+            [oid, max(row[1], top) + 1, unit, unit, self.epoch],
+        )
 
     def _domain(self, name):
         """The digest domain of this configuration's format (2 or 3)."""

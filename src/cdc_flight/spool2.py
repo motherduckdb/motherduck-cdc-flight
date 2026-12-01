@@ -98,6 +98,7 @@ class Spool:
         exclusions=None,
         verify=None,
         recorded=None,
+        configuring=None,
     ):
         # `protocol`: the format written (PROTOCOLS). `exclusions` (format 3 only): {relation
         # OID: column names} whose cells are EXCLUDED and redacted before any hash.
@@ -116,6 +117,10 @@ class Spool:
             oid: sorted((int(o), frozenset(n)) for o, n in changes)
             for oid, changes in (recorded or {}).items()
         }
+        # Lists that activate in this run past a durable open unit's prefix {oid: names}: at
+        # the relation's first Relation message past it, or the next unit start, whichever
+        # comes first (recorded as configured).
+        self.configuring = {oid: frozenset(n) for oid, n in (configuring or {}).items()}
         # Changes made in this run, for ingest to record durably (exclusion_changes): (oid,
         # unit start, frame ordinal of the relation's next frame, names, reason).
         self.exclusion_events = []
@@ -226,6 +231,9 @@ class Spool:
             if changes:
                 self.exclusions[oid] = changes[-1]
             return
+        if oid in self.configuring:
+            self._configure(oid)
+            current = self.exclusions.get(oid)
         if current is None or self.verify is None:
             return
         names, reason, registry = self.verify(oid, relation)
@@ -238,6 +246,25 @@ class Spool:
             self.add_exclusion_event(
                 (oid, self.anchor, self.frame_count, widened, reason or "verified", registry)
             )
+
+    def _configure(self, oid):
+        """A configuring list takes effect here (past the prefix): the relation's set widens
+        to it, its descriptor (when described) is re-made, and the change is recorded."""
+        names = self.configuring.pop(oid)
+        current = frozenset(self.exclusions.get(oid, ()))
+        widened = current | names
+        if widened == current:
+            return
+        self.exclusions[oid] = widened
+        entry = self.relations.get(oid)
+        if entry is not None:
+            desc, indices, size = entry
+            excluded = _f3.excluded_indices(desc.names, widened, indices)
+            gone = tuple(desc.names[i] for i in excluded)
+            fields = [getattr(desc, f) for f in _f2.Descriptor.__dataclass_fields__]
+            desc = _f3.Descriptor(*fields, excluded, _f3.exclusion_hash(gone))
+            self.relations[oid] = (desc, indices, size)
+        self.add_exclusion_event((oid, self.anchor, self.frame_count, widened, "configured", None))
 
     def add_exclusion_event(self, event):
         """(oid, unit start, frame ordinal, names, reason, registry state or None). A later
@@ -539,6 +566,8 @@ class Spool:
         out.append(complete)
         self.replay, self.replay_end, self.replay_index, self.terminal = (), 0, 0, None
         self._start_unit(self.last_end)
+        for oid in list(self.configuring):  # the run's first unit past the open one
+            self._configure(oid)
         return out
 
     def poll(self):

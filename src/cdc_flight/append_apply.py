@@ -359,7 +359,9 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                 claim()
             # The new generation's type mapping (apply.types_for: native once gated).
             types = types_for([dict(zip("cgn", r)) for r in apply.execute(RELEASES_SQL).fetchall()])
-            # Column exclusion: the registry's list (Apply._start_from_log).
+            # Column exclusion: the registry's list (Apply._start_from_log); none while an
+            # unverified widening stands (it would exclude every column).
+            apply.refuse_widened(relation_id, table)
             excluded = apply.registry_exclusion(relation_id)
             excluded = ExclusionState(excluded).to_json(generation) if excluded else None
             if audit is not None:

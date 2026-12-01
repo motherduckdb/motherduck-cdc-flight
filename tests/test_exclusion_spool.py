@@ -157,8 +157,9 @@ def test_a_durable_open_unit_recovers_its_exclusion_sets_and_replays(tmp_path, d
         side.con.close()
 
 
+@pytest.mark.parametrize("described", [True, False], ids=["relation", "unit-start"])
 def test_a_list_changed_inside_an_open_unit_replays_and_activates_past_the_prefix(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, described
 ):
     """An active store, a durable open unit written with no exclusion, then a list for the
     table (no history for this unit): the prefix replays under the set its descriptors
@@ -211,7 +212,15 @@ def test_a_list_changed_inside_an_open_unit_replays_and_activates_past_the_prefi
                 *_commit_wire(110, ("2",) + cells[1:]),
             ):
                 items += spool.feed(wire)  # the prefix replays byte-identically
-            for wire in (relation, *_commit_wire(120, ("3", "2.5", "SECRET-c1"))):
+            if described:  # a Relation message past the prefix: active from it
+                wires = (relation, *_commit_wire(120, ("3", "2.5", "SECRET-c1")))
+            else:
+                # pgoutput sent the Relation message inside the prefix (once per session):
+                # the open unit ends under its set, and the next unit starts under the list.
+                wires = (*_commit_wire(120, ("3", "2.5", "plain")),)
+                wires += (*_commit_wire(130, ("4", "2.5", "SECRET-c1")),)
+                wires += (*_commit_wire(140, ("5", "2.5", "SECRET-c1-b")),)  # a durable chunk
+            for wire in wires:
                 items += spool.feed(wire)
             events = spool.drain_exclusion_events()
             assert [e[3:5] for e in events] == [(frozenset({"t"}), "configured")]

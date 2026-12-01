@@ -22,6 +22,7 @@ class Backend2:
         # unit's recorded changes, the catalog check, and configured lists to record.
         self.exclusions, self.recorded, self.verify = {}, {}, None
         self.pending_configured, self.widened = [], set()
+        self.configuring = {}
         # "Current as of" (ops): the last COMMIT frame's commit_ts_us per unit, from this
         # run's durable chunks, and (epoch, end, ts) of the last unit made durable (ts None
         # when its last commit was durable before this run). Memory only, no statement.
@@ -74,6 +75,7 @@ class Backend2:
 
         log = self.log
         self.exclusions, self.recorded, self.verify = {}, {}, None
+        self.configuring = {}
         if log.config.format_version != 3:
             return
         # From the registration read this run already made: no statement when no table
@@ -196,13 +198,12 @@ class Backend2:
                     verdict.exclusion.baseline.to_json(),
                     False,
                 )
-            if oid in configuring and verdict.reason != ex.UNVERIFIED:
-                # The list activating past an open unit's prefix (the C1 path above).
-                configuring.pop(oid)
-                return verdict.excluded, "configured", registry
             return verdict.excluded, verdict.reason, registry
 
         self.verify = verify if self.exclusions else None
+        # Lists activating past an open unit's prefix (the spool's next Relation message of
+        # the relation, or its next unit start).
+        self.configuring = configuring
 
     def verify_session(self, show, regular):
         binding = self.log.config.text_binding
@@ -238,6 +239,7 @@ class Backend2:
             exclusions=self.exclusions or None,
             verify=self.verify,
             recorded=self.recorded or None,
+            configuring=getattr(self, "configuring", None) or None,
             binding=recovery.binding,
             start_lsn=recovery.confirmed_end,
             unit_config=recovery.unit_config,

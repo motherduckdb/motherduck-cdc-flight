@@ -423,7 +423,13 @@ column's cells as EXCLUDED and keys each frame by its relation's exclusion set
   checks EXCLUDED cells exactly at that set's columns (any other placement is malformed),
   and its layout never names an excluded column. Catch-up folds the same way and records
   a changed set on the generation row (`progress_catchup`).
-- Append (insert-only) tables follow the same rules (`append_batch`).
+- Append (insert-only) tables follow the same rules (`append_batch`). An unverified
+  widening there excludes every column, and an insert-only mirror is history a resync
+  can't rebuild: ingest writes its hold (a `key_changes` row with the reason, cut at the
+  widening unit's start) in the same transaction as the widened frames, so apply stops
+  before them whether or not the run reached its end read.
+- While an unverified widening stands (the registry's `exclusion_widened`), no new
+  generation starts (resync, start from the log): the owner confirms the list first.
 
 ## Key changes
 

@@ -33,6 +33,8 @@ APPEND_REASONS = {
         'a partition of the source table was attached or detached; use the "Start from log" '
         "action (rows already in the table aren't copied)"
     ),
+    # Column exclusion's failed check (exclusion.py): ingest writes the hold with the frames.
+    "unverified_schema_change": REASONS["unverified_schema_change"],
 }
 
 
