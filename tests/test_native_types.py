@@ -15,7 +15,7 @@ import duckdb
 import pgstream
 import pytest
 from test_column_retire import I, drive, same
-from test_sql_fold_e2e import OID
+from test_sql_fold_e2e import OID, TABLE
 
 from cdc_flight import apply as apply_module
 from cdc_flight.apply import types_for
@@ -240,25 +240,38 @@ NATIVE_LAYOUT = dict(
 K1, K2 = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11", "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a12"
 
 
+STARTED = []  # (table, generations.type_mapping, apply_state.type_mapping) per start
+
+
 def drive_native(tmp_path, monkeypatch, script, *, gated=True):
     """Both folds over the real Spool and IngestLog2 (test_column_retire.drive), the table
     started from the log with every stamped Flight recorded at NATIVE_TYPES (gated: the
     real gate, apply.types_for, picks the revision) or with none recorded."""
     monkeypatch.setattr("test_column_retire.AB", NATIVE_LAYOUT)
-    if gated:
-        real = apply_module.Apply.start_from_log
+    STARTED.clear()
+    real = apply_module.Apply.start_from_log
 
-        def start(apply, table, **options):
-            if not apply.execute("SELECT 1 FROM {s}releases LIMIT 1").fetchone():
-                for command in RELEASE_STAMPED:
-                    apply.execute(
-                        "INSERT INTO {s}releases (command,keyless_guard,flight_id,recorded_at) "
-                        "VALUES (?,?,'f',current_timestamp)",
-                        [command, NATIVE_TYPES],
-                    )
-            return real(apply, table, **options)
+    def start(apply, table, **options):
+        if gated and not apply.execute("SELECT 1 FROM {s}releases LIMIT 1").fetchone():
+            for command in RELEASE_STAMPED:
+                apply.execute(
+                    "INSERT INTO {s}releases (command,keyless_guard,flight_id,recorded_at) "
+                    "VALUES (?,?,'f',current_timestamp)",
+                    [command, NATIVE_TYPES],
+                )
+        out = real(apply, table, **options)
+        relation_id = apply.registered(table)[0]
+        STARTED.append(
+            (table,)
+            + apply.execute(
+                "SELECT g.type_mapping,a.type_mapping FROM {m}apply_state a JOIN {m}generations g "
+                "USING (generation_id) WHERE a.relation_id=?",
+                [relation_id],
+            ).fetchone()
+        )
+        return out
 
-        monkeypatch.setattr(apply_module.Apply, "start_from_log", start)
+    monkeypatch.setattr(apply_module.Apply, "start_from_log", start)
     return drive(tmp_path, script, level=None)
 
 
@@ -276,6 +289,8 @@ def test_both_folds_write_native_values(tmp_path, monkeypatch):
         )
     )
     assert out["state"] == "live"
+    # A log-only generation records its revision too (generations and apply_state).
+    assert (TABLE, NATIVE, NATIVE) in STARTED
     rows = {str(r["id"]): r for r in out["rows"]}
     assert set(rows) == {K1, K2}
     assert rows[K1]["tags"] == ["x"] and rows[K1]["ns"] == [3]
@@ -312,3 +327,51 @@ def test_below_the_level_the_same_table_is_text(tmp_path, monkeypatch):
     )
     assert out["state"] == "live"
     assert out["rows"] == [dict(id=K1, iv="1 day", tags="{{a}}", ns="{1}")]
+    assert (TABLE, TEXT_TYPES, TEXT_TYPES) in STARTED
+
+
+# The stored-type rule outside reconcile -------------------------------------------------
+
+
+def test_the_types_report_keeps_a_stored_text_type_on_a_native_mirror():
+    """`cdc-flight-tables types` on a revision-2 mirror whose uuid column an older build
+    stored as text (oid 25): the source's uuid retype is a held retype under the same
+    mirror type (VARCHAR), not a mirror type change it would skip."""
+    from cdc_flight.type_identity import MirrorTypes, _compare
+
+    stored = MirrorTypes([Column("u", "VARCHAR", 25, -1)], types=NATIVE, keys=("id",))
+    assert _compare(stored, {"u": (2950, -1)}) == [("u", [25, -1], [2950, -1], "holds")]
+    native = MirrorTypes([Column("u", "UUID", 2950, -1)], types=NATIVE, keys=("id",))
+    assert _compare(native, {"u": (2950, -1)}) == []
+
+
+def test_the_confirm_type_trial_keeps_a_stored_text_type_on_a_native_mirror():
+    """ "Confirm type change"'s trial (table_actions.type_change) on the same mirror: the
+    change is offered, not refused as a mirror type change."""
+    from types import SimpleNamespace
+
+    from cdc_flight import table_actions
+
+    version, key_hash = "v2", "k"
+    descriptor = SimpleNamespace(
+        json=desc([("id", 20, -1), ("u", 2950, -1)]),
+    )
+    reader = SimpleNamespace(
+        units=lambda epoch, start, end: ["page"],
+        events=lambda page, relation_id, high: [
+            dict(commit_lsn=7, schema_version=version, key_layout_hash=key_hash, op="update")
+        ],
+        descriptors=lambda page, high: {(OID, version, key_hash): descriptor},
+    )
+    state = dict(
+        types=NATIVE,
+        keys=("id",),
+        columns=[Column("id", "BIGINT", 20, -1), Column("u", "VARCHAR", 25, -1)],
+    )
+    apply = SimpleNamespace(reader=reader, state=lambda relation_id: state)
+    observed = dict(unit_start_lsn=1, unit_end_lsn=9, blocked=7, epoch=1)
+    assert table_actions.type_change(apply, OID, observed) == (
+        version,
+        [["u", [25, -1], [2950, -1]]],
+        None,
+    )

@@ -110,8 +110,10 @@ reads PostgreSQL directly, for its snapshot. The states a table moves through ar
 new table, or a resync. A mirror built earlier keeps VARCHAR for those columns until it's resynced, and a column
 added later to it stays VARCHAR too. An array PostgreSQL stores with more than one dimension or non-default
 bounds (`{{1,2},{3,4}}`, `[0:2]={1,2,3}`), or a PostgreSQL 17 infinite interval, can't be held natively: it holds
-the table. The way out is the "Resync" action with text types (`CDC_TYPES=text`), which builds that table's
-mirror with PostgreSQL's text form for these types.
+the table. The Dive shows it as a sync failure, `InvalidInputException applying transaction <n>` (a hold's
+detail never carries a value). On a table with native types, that means a value they can't hold. The way out is
+the "Resync" action with text types (`CDC_TYPES=text`), which builds that table's mirror with PostgreSQL's text
+form for these types.
 
 Every mirror table also has `_cdc_commit_lsn` and `_cdc_updated_at` (the source commit time). A
 keyed table has a primary key on its replica identity. An append (insert-only, keyless) table has no

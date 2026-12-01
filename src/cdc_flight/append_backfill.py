@@ -44,7 +44,7 @@ from cdc_flight.backfill import BackfillResult, GenerationFailed, standby_backfi
 from cdc_flight.config import quoted, table_name
 from cdc_flight.generations import ACTIVE
 from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.mirror import RESERVED_PREFIX, Blocked, cast_sql, type_kept
+from cdc_flight.mirror import RESERVED_PREFIX, TEXT_TYPES, Blocked, cast_sql, type_kept
 from cdc_flight.pg_connect import check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
 from cdc_flight.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
@@ -509,7 +509,9 @@ def verify_source(backfill, table, gen):
     """At the marker: kind, identity and the generation's columns (added ones are fine:
     catch-up adds them, as apply does)."""
     try:
-        current = {c.name: c for c in backfill.catalog(gen["relation_id"], table)[0]}
+        # Mapped under the generation's own type mapping, as its columns were.
+        types = gen.get("type_mapping") or TEXT_TYPES
+        current = {c.name: c for c in backfill.catalog(gen["relation_id"], table, types)[0]}
     except ApplyError as exc:
         raise GenerationFailed(str(exc)) from exc
     for column in gen["columns"]:

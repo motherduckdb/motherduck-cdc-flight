@@ -448,6 +448,9 @@ class Apply:
         {
             # What a preview promised, for the refusal text (action_base.stale_reason).
             "previews": (("decided", "VARCHAR"),),
+            # A log-only generation's type mapping revision (start-from-log writes it;
+            # Backfill.ADDED_COLUMNS replaces this entry with all of GENERATION_COLUMNS).
+            "generations": (("type_mapping", "INTEGER"),),
             "apply_state": (
                 ("key_version", "INTEGER"),
                 ("held_since", "TIMESTAMPTZ"),
@@ -732,8 +735,9 @@ class Apply:
                 "create_log_only",
                 "generation_insert",
                 "INSERT INTO {m}generations (generation_id,relation_id,mode,epoch,pin_lsn,"
-                "marker_lsn,state,created_at) VALUES (?,?,?,?,?,?,'published',current_timestamp)",
-                [generation, relation_id, mode, epoch, start, start],
+                "marker_lsn,state,created_at,type_mapping) VALUES (?,?,?,?,?,?,'published',"
+                "current_timestamp,?)",
+                [generation, relation_id, mode, epoch, start, start, types],
             )
             inserted(
                 self,

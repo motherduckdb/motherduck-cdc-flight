@@ -346,9 +346,9 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                 "create_log_only_append",
                 "generation_insert",
                 "INSERT INTO {m}generations (generation_id,relation_id,mode,epoch,pin_lsn,"
-                "marker_lsn,state,created_at) VALUES (?,?,'log_incomplete',?,?,?,'published',"
-                "current_timestamp)",
-                [generation, relation_id, epoch, start, start],
+                "marker_lsn,state,created_at,type_mapping) VALUES (?,?,'log_incomplete',?,?,?,"
+                "'published',current_timestamp,?)",
+                [generation, relation_id, epoch, start, start, types],
             )
             if token is None:
                 inserted(

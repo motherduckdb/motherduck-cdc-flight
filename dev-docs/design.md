@@ -357,6 +357,9 @@ replaced table holds alone while the rest of the source runs. The mirror column 
 Values stay PostgreSQL text in the log; apply casts them in the MERGE (`mirror.duck_type`, `mirror.cast_sql`).
 The mapping isn't part of the change-log format. Each generation records its revision: 1 (text) or 2 (native,
 once every stamped Flight runs `NATIVE_TYPES`); a mirror keeps its revision until a resync (dev-docs/apply.md).
+The strict parsers cost: on MotherDuck (v1.5.6), 100,000 rows of an interval, a 10-element `text[]`, a
+10-element `int8[]` and a uuid cast in 1.51 s, against 0.31 s as text (about 5x, about 12 µs a row for the four
+columns); only new generations of tables with such columns pay it.
 A value the mirror type can't hold fails the cast and holds the table; nothing is coerced.
 
 | Postgres | MotherDuck mirror | Note |
