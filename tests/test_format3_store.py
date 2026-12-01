@@ -31,8 +31,8 @@ from test_sql_fold_e2e import (
 )
 
 from cdc_flight import format3 as f3
-from cdc_flight.ingest_log2 import _validate_chunk_rows
 from cdc_flight.exclusion import EXCLUSION
+from cdc_flight.ingest_log2 import _validate_chunk_rows
 from cdc_flight.mirror import FORMAT3
 from cdc_flight.releases import LOG_READERS, RELEASE_STAMPED, STAMP, record_deployed
 from cdc_flight.spool2 import Spool

@@ -111,7 +111,12 @@ def test_an_activation_drops_the_column_and_the_sql_fold_resumes(tmp_path):
         pair.commit(pgstream.update(OID, ("1", "a1b", SECRET + "-2"), ("1", "a1", "t1"), "O"))
         pair.apply()
         snap, stats = pair.snapshots()
-        assert [c[0] for c in snap["described"]] == ["id", "a", "_cdc_commit_lsn", "_cdc_updated_at"]
+        assert [c[0] for c in snap["described"]] == [
+            "id",
+            "a",
+            "_cdc_commit_lsn",
+            "_cdc_updated_at",
+        ]
         assert snap["secret"] == 0
         assert [r[1] for r in snap["items"]] == ["a1b", "a2"]
         state = json.loads(snap["excluded"][0])
