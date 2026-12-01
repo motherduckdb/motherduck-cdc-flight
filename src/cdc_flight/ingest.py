@@ -437,6 +437,9 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         if fault:
             fault("after_lease")
         recovery = backend.recover()
+        # The format-3 cutover, once every log reader runs it (a no-op after it).
+        if hasattr(backend, "cut_format3"):
+            recovery = backend.cut_format3(recovery, fault)
         # Holds, cleared holds and unmanaged members, under the lease (nothing in
         # steady state); unmanaged rows join key_columns before the spool needs them.
         log.record_tables(info.held, info.present, info.unmanaged, info.held_names)

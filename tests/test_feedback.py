@@ -17,6 +17,7 @@ from test_format2_protocol import SETTINGS
 from test_phase1 import pg_phase1  # noqa: F401
 from test_phase2 import ITEMS, Wire, relation_message
 
+from cdc_flight import format3
 from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.config import IngestConfig
 from cdc_flight.format2 import Binding, UnitConfig
@@ -35,6 +36,8 @@ def spool(config, keys, heartbeat_oid, start_lsn):
         heartbeat_oid,
         "m",
         binding=config.text_binding,
+        # A bootstrapped store is format 3; the spool follows its recorded binding.
+        protocol=3 if isinstance(config.text_binding, format3.Binding) else 2,
         start_lsn=start_lsn,
         unit_config=config.unit_config,
         clock=lambda: 0,

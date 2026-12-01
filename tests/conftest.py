@@ -190,7 +190,7 @@ def drain_only_units(monkeypatch):
     under parallel tests on a slow runner those limits fall at arbitrary points. A test
     that asserts where units start or end pins them out of reach."""
     from cdc_flight import bootstrap
-    from cdc_flight.format2 import UnitConfig
+    from cdc_flight.format3 import UnitConfig  # bootstrap's (a new store is format 3)
 
     monkeypatch.setattr(
         bootstrap,

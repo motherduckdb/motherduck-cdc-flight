@@ -106,8 +106,23 @@ rules, TRUNCATE frames, key projection and the text-output binding settings.
   as a differing prefix.
 <!-- frozen:log-format3 end -->
 
-Production entry points still write format 2; the per-source cutover to format 3 is a
-separate, versioned change. Every command that opens the change log already reads both:
+A new source is bootstrapped in format 3 (`format3_from_lsn` 0), and an existing one is cut
+over in place, automatically:
+- **The gate** (`releases.format3_ready`): every command that opens the log
+  (`releases.LOG_READERS`) has recorded `FORMAT3` (5) or later, or is declared not deployed
+  (the deploy declares the opted-out `[destructive]` Flights). It is read only while the
+  store is format 2; once the store says 3, nothing consults it, and a gate that falls back
+  never reverts the store.
+- **The cut** (`IngestLog2.cut_to_format3`, from `Backend2.cut_format3` under the ingest
+  lease, after recovery and before the stream): only with no durable open unit (a format-2
+  prefix completes in format 2 first), in one fenced transaction, its `ALTER` (adding
+  `protocol_v2.format3_from_lsn` to an older store) first: a new unit configuration
+  revision with the same sizes and cell mapping revision 2, `protocol_v2` at format 3 with
+  `min_reader` 3, the format-3 binding and `format3_from_lsn` at the confirmed end, and the
+  registered identity at format 3. The run then recovers again and streams format 3.
+- **One-way:** an older build refuses the store from then on (docs/upgrading.md).
+
+Every command that opens the change log reads both formats:
 - **Version checks** accept a store at format 2 or 3 with `min_reader` up to 3 (`format3.READABLE`,
   `format3.READER`). A stored binding and unit configuration are read back as format 3's
   when their cell mapping revision is 2, and the registered identity must name the same

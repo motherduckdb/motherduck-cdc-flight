@@ -1,6 +1,9 @@
 """Explicit v2 setup; existing control clients use runtime.open_log without PG I/O."""
 
-from cdc_flight.format2 import Binding, UnitConfig
+# A new source's change log is format 3 from its first unit (dev-docs/log-format.md,
+# format 3): bootstrap consults no gate (there's no store, so no levels yet), and an older
+# Flight refuses the new store.
+from cdc_flight.format3 import Binding, UnitConfig
 from cdc_flight.ingest_common import SourceMismatch
 from cdc_flight.runtime import _catalog, _configured, open_log
 

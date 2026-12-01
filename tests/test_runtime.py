@@ -6,6 +6,7 @@ from dataclasses import replace
 import duckdb
 import pytest
 from test_format2_protocol import binding, config
+from test_format3_protocol import binding as binding3
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
 from cdc_flight import bootstrap as provisioning
@@ -124,7 +125,7 @@ def test_bootstrap_records_the_preflight_slot_position_and_ownership(database, m
 
     con, cfg = database
     calls = []
-    monkeypatch.setattr(provisioning, "source_binding", lambda cfg: (binding(), 13))
+    monkeypatch.setattr(provisioning, "source_binding", lambda cfg: (binding3(), 13))
     info = SourceInfo(
         ("system", 1),
         98765,
@@ -138,7 +139,7 @@ def test_bootstrap_records_the_preflight_slot_position_and_ownership(database, m
         if kwargs.get("rehearse"):
             return None  # the fresh store's rehearsal (preflight.check, rehearse=True)
         calls.append((configured.server_major, kwargs["create_objects"]))
-        assert configured.text_binding == binding()
+        assert configured.text_binding == binding3()
         return info
 
     monkeypatch.setattr(preflight, "check", check)
@@ -184,7 +185,7 @@ def test_partial_bootstrap_never_silently_adopts_or_loses_ownership(database, mo
 
     con, cfg = database
     calls = []
-    monkeypatch.setattr(provisioning, "source_binding", lambda cfg: (binding(), 16))
+    monkeypatch.setattr(provisioning, "source_binding", lambda cfg: (binding3(), 16))
 
     def check(configured, **kwargs):
         if kwargs.get("rehearse"):
@@ -234,7 +235,7 @@ def test_concurrent_bootstrap_loser_never_provisions_or_claims_objects(tmp_path,
 
     def capture(configured):
         barrier.wait(timeout=10)
-        return binding(), 16
+        return binding3(), 16
 
     def check(configured, **kwargs):
         if kwargs.get("rehearse"):
@@ -342,7 +343,7 @@ def test_missing_objects_probe_does_not_poison_the_following_explicit_bootstrap(
     from cdc_flight import preflight
 
     con, cfg = database
-    monkeypatch.setattr(provisioning, "source_binding", lambda cfg: (binding(), 16))
+    monkeypatch.setattr(provisioning, "source_binding", lambda cfg: (binding3(), 16))
     calls = []
 
     def check(configured, **kwargs):

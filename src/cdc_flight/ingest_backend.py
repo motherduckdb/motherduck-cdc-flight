@@ -1,5 +1,7 @@
 """Small representation hooks for the single pipelined ingest loop."""
 
+import logging
+
 import pyarrow.compute as pc
 
 from cdc_flight.format2 import COMMIT, OUTPUT_SETTINGS, UnitComplete
@@ -8,6 +10,8 @@ from cdc_flight.ingest_log import SourceMismatch
 from cdc_flight.preflight import query
 from cdc_flight.spool2 import Spool as Spool2
 from cdc_flight.unit_progress import Progress
+
+logger = logging.getLogger(__name__)
 
 
 class Backend2:
@@ -29,6 +33,29 @@ class Backend2:
             else {}
         )
         return recovery
+
+    def cut_format3(self, recovery, fault=None):
+        """The automatic format-3 cutover (dev-docs/log-format.md, format 3), under the
+        lease, after recovery and before any stream: when the store is format 2, no
+        durable open unit is pending (a format-2 prefix completes in format 2) and every
+        command that opens the log runs FORMAT3 (releases.format3_ready). Returns the
+        recovery the run streams from: format 3's after a cut, else the one given."""
+        from cdc_flight.releases import format3_ready
+
+        if self.log.config.format_version == 3 or recovery.open_anchor is not None:
+            return recovery
+        rows = [
+            dict(zip("cgn", r))
+            for r in self.log.execute(
+                "SELECT command,keyless_guard,not_deployed_by FROM {s}releases"
+            ).fetchall()
+        ]
+        if not format3_ready(rows):
+            logger.info("format-3 cutover waits: not every log reader runs release level 5")
+            return recovery
+        cut = self.log.cut_to_format3(fault)
+        logger.warning("format-3 cutover: the change log is format 3 from %s", cut)
+        return self.recover()
 
     def verify_session(self, show, regular):
         binding = self.log.config.text_binding
