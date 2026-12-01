@@ -22,6 +22,7 @@ from test_expiry import lagging, on, vars_of
 from test_phase2 import Harness
 from test_table_actions import caught_up_items, lsn_of, poisoned, quarantine
 
+from cdc_flight import ops as flight_ops
 from cdc_flight import ops_apply, ops_compact, ops_ingest
 from cdc_flight.backfill import Backfill
 from cdc_flight.compact import run_compaction
@@ -884,6 +885,9 @@ def logged(tmp_path, monkeypatch):
                     "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name) VALUES (?, ?, ?, ?)",
                     [SOURCE, command, flight, f"cdc-{SOURCE}-{command}"],
                 )  # fmt: skip
+
+            # a flush in 00:00-01:00 UTC prunes past retention: keep run-ancient whatever the hour
+            monkeypatch.setattr(flight_ops, "prune_window", lambda: False)
 
             def ingest():
                 flightlog.emit("table", "ok", key="public.orders", rows=3)

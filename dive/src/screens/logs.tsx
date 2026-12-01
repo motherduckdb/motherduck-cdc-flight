@@ -6,7 +6,7 @@ import { formatTs, S } from '../format';
 import { Card, Loading, useLogFilter, useLogsSettings, useRows, useView, waitFor } from '../kit';
 import { Sources } from './overview';
 import {
-  byRun, COMMANDS, dropped, emptyText, KINDS, lineText, LOG_DEFAULTS, LOGS_NOTE, logQuery, OLDER, PAGE_LINES, REDACTED, runParts,
+  byRun, COMMANDS, dropped, emptyText, KINDS, lineText, LOG_DEFAULTS, LOGS_NOTE, logQuery, NEWEST, OLDER, PAGE_LINES, REDACTED, runParts,
   shortId, WARNING_DETAILS, windowsFor, type LogFilter, type LogKind, type LogRow, type LogRun,
 } from '../logs';
 import * as Q from '../queries';
@@ -27,6 +27,7 @@ export function LogsPage() {
   if (!source) return <Sources />; // an old or hand-made link without a source
   const rows = lines.rows as unknown as LogRow[];
   const runs = byRun(rows.slice(0, PAGE_LINES));
+  const older = rows.length > PAGE_LINES;
   // an empty answer waits for the setting too, so the empty state never guesses
   const body = waitFor(lines) ?? (!rows.length && settings.loading ? <Loading /> : null);
   return (
@@ -41,9 +42,12 @@ export function LogsPage() {
       </div>
 
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 22px', alignItems: 'center' }}>
-        <Group label="Window">
-          {windows.map((w) => <button key={w.key} type="button" aria-pressed={f.window === w.key} onClick={() => set({ window: w.key })} style={toggle(f.window === w.key)}>{w.label}</button>)}
-        </Group>
+        {/* a run is found whatever its age: the window doesn't apply, so it isn't offered */}
+        {f.run ? null : (
+          <Group label="Window">
+            {windows.map((w) => <button key={w.key} type="button" aria-pressed={f.window === w.key} onClick={() => set({ window: w.key })} style={toggle(f.window === w.key)}>{w.label}</button>)}
+          </Group>
+        )}
         <Group label="Command">
           {COMMANDS.map((c) => <button key={c.key} type="button" aria-pressed={f.command === c.key} onClick={() => set({ command: c.key })} style={toggle(f.command === c.key)}>{c.label}</button>)}
         </Group>
@@ -62,11 +66,14 @@ export function LogsPage() {
       {body ?? (runs.length ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           {runs.map((r) => <RunBlock key={r.run_id} r={r} />)}
-          {rows.length > PAGE_LINES ? (
-            <button type="button" onClick={() => set({ page: f.page + 1 })} style={{ ...toggle(false), alignSelf: 'flex-start' }}>{OLDER}</button>
-          ) : null}
         </div>
       ) : <p style={{ margin: 0, color: MUTED }}>{emptyText(mine?.enabled ?? null, f)}</p>)}
+      {!body && (older || f.page > 0) ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {older ? <button type="button" onClick={() => set({ page: f.page + 1 })} style={toggle(false)}>{OLDER}</button> : null}
+          {f.page > 0 ? <button type="button" onClick={() => set({ page: 0 })} style={toggle(false)}>{NEWEST}</button> : null}
+        </div>
+      ) : null}
     </>
   );
 }
