@@ -91,6 +91,11 @@ class Binding:
     settings: tuple
     extensions: tuple = ()
     mapping_revision: int = CELL_MAPPING_REVISION
+    # The format this binding belongs to: its one cell mapping revision (None: this
+    # module's CELL_MAPPING_REVISION, read at check time) and its digest domain
+    # (format3.Binding overrides both; format 2's are unchanged).
+    MAPPING = None
+    DOMAIN = "cdc-flight:format2:"
 
     def __post_init__(self):
         if not isinstance(self.source_id, str) or not self.source_id:
@@ -109,7 +114,7 @@ class Binding:
             raise ValueError("output settings must be text")
         if settings["server_encoding"] != "UTF8" or settings["client_encoding"] != "UTF8":
             raise ValueError("format 2 requires UTF8 server and client encodings")
-        if self.mapping_revision != CELL_MAPPING_REVISION:
+        if self.mapping_revision != (self.MAPPING or CELL_MAPPING_REVISION):
             raise ValueError("unsupported cell mapping revision")
         if any(
             not isinstance(item, tuple)
@@ -124,7 +129,7 @@ class Binding:
     @property
     def digest(self):
         parts = [
-            domain("binding"),
+            framed((self.DOMAIN + "binding").encode("ascii")),
             framed(self.source_id.encode()),
             struct.pack("!I", self.mapping_revision),
         ]
@@ -148,18 +153,20 @@ class UnitConfig:
     chunk_bytes: int = 10 * 1024 * 1024
     chunk_frames: int = 5000
     mapping_revision: int = CELL_MAPPING_REVISION
+    MAPPING = None  # as Binding's
+    DOMAIN = "cdc-flight:format2:"
 
     def __post_init__(self):
         for name in self.__dataclass_fields__:
             uint(getattr(self, name), 64, name)
             if getattr(self, name) == 0:
                 raise ValueError(f"{name} must be positive")
-        if self.mapping_revision != CELL_MAPPING_REVISION:
+        if self.mapping_revision != (self.MAPPING or CELL_MAPPING_REVISION):
             raise ValueError("unsupported cell mapping revision")
 
     def header(self, binding, epoch, anchor):
         return (
-            domain("unit")
+            framed((self.DOMAIN + "unit").encode("ascii"))
             + binding
             + struct.pack("!IQ", epoch, anchor)
             + struct.pack("!7Q", *(getattr(self, k) for k in self.__dataclass_fields__))
