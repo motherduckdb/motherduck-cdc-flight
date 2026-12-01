@@ -35,7 +35,7 @@ export default function CdcOperations() {
       <style>{CSS}</style>
       <OpsDatabase.Provider value={opsDatabase(REQUIRED_DATABASES[0].path)}>
       <ActionProvider>
-      <div style={{ maxWidth: 1360, margin: '0 auto', padding: '28px 40px 72px', display: 'flex', flexDirection: 'column', gap: 22 }}>
+      <div className="page" style={{ maxWidth: 1360, margin: '0 auto', padding: '28px 40px 72px', display: 'flex', flexDirection: 'column', gap: 22 }}>
         <header style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 16 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             <h1 style={{ margin: 0, fontWeight: 400, ...caps(15, 0.16) }}>Postgres → MotherDuck replication</h1>
