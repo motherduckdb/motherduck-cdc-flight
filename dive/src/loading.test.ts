@@ -236,6 +236,21 @@ test('Logs: runs with their header, lines, warning note, redacted badge and drop
   assert.ok(text.includes('Redacted') && text.includes(REDACTED));
   assert.ok(text.includes('3 lines were dropped (over the per-run limit).'));
   assert.doesNotMatch(text, /Older lines/); // a page or less
+  // the approved column heads, once per run, over its lines
+  assert.match(text, /cdc-shop-ingest run 01a22e3b .*Time Kind Step Status Table Details \S+ event apply_unit ok public\.orders/i);
+  assert.equal(text.split('Time Kind Step Status Table Details').length - 1, 1);
+});
+
+test('Logs: the column heads and the lines share one grid by area, so they line up at any width', () => {
+  const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
+  g.__answer = (sql) => (nameOf(sql) === 'runLogs' ? { data: [{ ...LINE, seq: 0, ts_s: 1, kind: 'event', node: 'n', status: 'ok', level: null, table_name: null, fields: '{}' }] } : { data: [] });
+  g.__diveState = { view: 'logs', source: 'shop', table: null };
+  const out = mod.exports.render('logs');
+  assert.match(out, /role="list" class="loglines"/);
+  const rows = out.split('class="lrow"').slice(1).map((r) => [...r.split('role="listitem"')[0].matchAll(/grid-area:([a-z]+)/g)].map((m) => m[1]));
+  assert.equal(rows.length, 2); // the heads and the one line
+  assert.deepEqual(rows[0], ['time', 'kind', 'step', 'status', 'table', 'details']);
+  assert.deepEqual(rows[1].slice(0, 6), rows[0]);
 });
 
 test('Logs: a failed run with no lines says why only when logs are known on', () => {

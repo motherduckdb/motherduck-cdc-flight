@@ -83,9 +83,10 @@ run has none at all. The screen says so under its heading.
   "Older lines", and "Newest lines" back to the first page once paged (also after a failed
   read). A run's header has its command, time, status (from its result line), line count, and
   the Flight's name with the Flight run id to copy (MotherDuck has no documented link to one
-  run). A line shows its time, kind, node, status, table and fields. A warning
-  shows its message template with `?` for each value the capture dropped, its error type, and
-  "Details are in the Flight’s run log."
+  run). Each run's lines sit under the heads Time, Kind, Step (the run_logs `node`), Status,
+  Table and Details (the line's fields); on a narrow screen each line, and the heads, stack
+  Table and Details under the other four. A warning shows its message template with `?` for
+  each value the capture dropped, its error type, and "Details are in the Flight’s run log."
 - **States:** Loading; "Logs are off for this source…" when the deployed setting is off
   (`flights.logs_enabled`); "No log lines in this window." when it's on. When the setting is
   unknown (a source not redeployed since the setting was added, or a `flights` table without

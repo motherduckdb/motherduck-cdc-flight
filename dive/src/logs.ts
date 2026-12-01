@@ -85,6 +85,8 @@ export const REDACTED = 'A value was redacted from this run’s lines. Please re
 export const WARNING_DETAILS = 'Details are in the Flight’s run log.';
 export const dropped = (n: number) => `${n} line${n === 1 ? ' was' : 's were'} dropped (over the per-run limit).`;
 export const OLDER = 'Older lines';
+/** The line table's column heads (USER-APPROVED 2026-12-01). "Step" is run_logs.node. */
+export const LINE_HEADS = ['Time', 'Kind', 'Step', 'Status', 'Table', 'Details'] as const;
 export const NEWEST = 'Newest lines';
 
 /** Which empty state shows when the query answered with no lines. `enabled`:

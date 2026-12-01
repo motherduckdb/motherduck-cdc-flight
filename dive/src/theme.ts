@@ -136,6 +136,26 @@ export const TABLE_CSS = `
   }
 `;
 
+/**
+ * The Logs screen's line table (screens/logs.tsx): its column heads and each line share one
+ * grid by area, so the heads line up with the lines at every width. Wide, one row per line;
+ * when the table is narrower than LOG_WIDE_MIN (a phone, or the AI Chat panel open), each
+ * line stacks: time, kind, step and status, then the table, then the details, under heads
+ * stacked the same way.
+ */
+export const LOG_WIDE_MIN = 760;
+export const LOG_AREAS = ['time', 'kind', 'step', 'status', 'table', 'details'] as const;
+export const LOG_CSS = `
+  .ops .loglines { container: loglines / inline-size; display: flex; flex-direction: column; }
+  .ops .lrow { display: grid; column-gap: 10px; row-gap: 2px; align-items: baseline;
+    grid-template-columns: 72px 76px minmax(0, 0.9fr) 72px minmax(0, 1fr) minmax(0, 2.4fr);
+    grid-template-areas: "time kind step status table details"; }
+  @container loglines (max-width: ${LOG_WIDE_MIN}px) {
+    .ops .lrow { column-gap: 8px; grid-template-columns: 60px 52px minmax(0, 1fr) 58px;
+      grid-template-areas: "time kind step status" ". table table table" ". details details details"; }
+  }
+`;
+
 export const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Cousine:wght@400;700&family=Inter:wght@300;400;500;600&family=JetBrains+Mono:wght@400;500&display=swap');
   .ops { font-family: ${SANS}; color: ${INK}; font-size: 14px; line-height: 1.45; background: ${PAGE}; min-height: 100vh; }
@@ -146,4 +166,5 @@ export const CSS = `
   .ops .rowhover:hover { background: ${HOVER}; }
   .ops .linkish { background: none; border: none; padding: 0; color: ${INK}; text-decoration: underline; font-size: 13px; }
   ${TABLE_CSS}
+  ${LOG_CSS}
 `;
