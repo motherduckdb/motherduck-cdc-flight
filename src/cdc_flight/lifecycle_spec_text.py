@@ -167,6 +167,8 @@ SOURCE: Mapping[str, tuple[str, int]] = {
     "ingest_log2:IngestLog2._record_progress": ("out_of_scope", 1),
     "ingest_log2:IngestLog2.append": ("out_of_scope", 1),
     "ingest_log2:IngestLog2.protocol_changed": ("out_of_scope", 1),
+    # The format-3 cutover's registered identity (dev-docs/log-format.md, format 3).
+    "ingest_log2:IngestLog2.cut_to_format3": ("out_of_scope", 1),
     "retention2:Retention2.drop_partition": ("out_of_scope", 1),
 }
 SOURCE_EPOCHS: Mapping[str, tuple[str, int]] = {

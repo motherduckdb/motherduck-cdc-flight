@@ -82,7 +82,7 @@ def test_a_format2_day_takes_format3_rows_and_pages_union_by_name(tmp_path, fold
     layout = dict(
         identity="f", keys=("id",), columns=((1, "id", 25, -1), (0, "a", 25, -1), (0, "b", 25, -1))
     )
-    side = Side(tmp_path, "mix", fold, layout, max_commits=1, apply_options={})
+    side = Side(tmp_path, "mix", fold, layout, max_commits=1, apply_options={}, protocol=2)
     try:
         lsn = 100
 
@@ -364,7 +364,10 @@ def test_every_log_reader_records_its_level_from_its_own_run():
     assert module in calls.get("<command>", set()), calls  # action_flight's runner
     from cdc_flight import quarantine_flight
 
-    assert "quarantine" in _source(quarantine_flight)  # runs action_flight with its command
+    # quarantine runs action_flight's runner with its own command (a call, not a mention).
+    assert 'action_flight.main(owner, environ, QUARANTINE, fault=fault, command="quarantine")' in (
+        _source(quarantine_flight)
+    )
 
 
 def _source(module):

@@ -42,7 +42,7 @@ def pending_key_observations(payload):
 
 
 PROTOCOL = {
-    "protocol_v2": "id INTEGER PRIMARY KEY,format_version INTEGER,min_reader INTEGER,binding_hash VARCHAR,binding_json VARCHAR,active_revision UBIGINT,server_major INTEGER,last_capped_epoch UINTEGER,last_capped_anchor UBIGINT,last_capped_commit UBIGINT,last_capped_frame UBIGINT",
+    "protocol_v2": "id INTEGER PRIMARY KEY,format_version INTEGER,min_reader INTEGER,binding_hash VARCHAR,binding_json VARCHAR,active_revision UBIGINT,server_major INTEGER,last_capped_epoch UINTEGER,last_capped_anchor UBIGINT,last_capped_commit UBIGINT,last_capped_frame UBIGINT,format3_from_lsn UBIGINT",
     "unit_configs_v2": "revision UBIGINT PRIMARY KEY,binding_hash VARCHAR,config_json VARCHAR",
     "units_v2": "epoch UINTEGER,unit_start_lsn UBIGINT,end_lsn UBIGINT,complete BOOLEAN,config_revision UBIGINT,member_count UBIGINT,event_count UBIGINT,frame_count UBIGINT,bytes UBIGINT,chain_digest VARCHAR,digest VARCHAR,first_commit UBIGINT,last_commit UBIGINT,tail_commit UBIGINT,tail_ordinal UBIGINT,last_end UBIGINT,tail_txid UINTEGER,tail_timestamp BIGINT,abandoned_into_epoch UINTEGER,abandoned_reason VARCHAR,abandoned_frame_end UBIGINT,PRIMARY KEY(epoch,unit_start_lsn)",
     "chunks_v2": "id VARCHAR PRIMARY KEY,epoch UINTEGER,unit_start_lsn UBIGINT,first_frame UBIGINT,n UBIGINT,event_count UBIGINT,member_count UBIGINT,bytes UBIGINT,digest VARCHAR,chain_digest VARCHAR,partition_day VARCHAR,config_revision UBIGINT,mapping_revision UBIGINT,descriptor_keys VARCHAR",

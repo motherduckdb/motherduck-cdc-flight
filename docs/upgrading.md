@@ -27,6 +27,28 @@ tables and columns, so earlier code keeps working except where a section says ot
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to the format-3 change log (0.2.0)
+
+A source's change log moves to format 3 on its own, once every Flight of the source runs
+this release: the first ingest run after that switches it in place, at a unit end. Nothing
+else changes for the source, and no table is resynced. A new source starts in format 3.
+
+- **It can't be undone.** After the switch, a Flight running an earlier release refuses the
+  source: ingest stops, and the replication slot keeps WAL until ingest runs again, which is
+  a risk to the source database (see `max_slot_wal_keep_size` in [setup.md](setup.md), and the
+  `ingest_failing` and `wal_retained` alerts in [alerting.md](alerting.md)). The way back is
+  to deploy this release again, not an earlier one.
+- **Before deploying from an older checkout,** check whether the source has switched. Once
+  `SELECT format_version FROM cdc_internal."<source>".protocol_v2` returns 3 (`cdc_internal` is
+  the default `CDC_DATABASE`), only this release or a later one can run the source.
+- **A destructive Flight that still exists** but was opted out (`[destructive] enabled = false`
+  after an earlier deploy created it) keeps the switch waiting: the deploy's summary names it
+  (`format3_gate`). Redeploy it with this release, or delete it.
+- **A source that opted out of the destructive Flights** (`[destructive] enabled = false`):
+  the deploy declares them not deployed, so the switch doesn't wait for them.
+- **The switch waits** while any Flight of the source still runs an earlier release, for
+  example one left out of a deploy. Its next run records the new level.
+
 ### Upgrading to the delete-source cleanup version
 
 `deploy_flights.py` now refuses `[flights.delete-source] max_runtime_sec` below 300, the room

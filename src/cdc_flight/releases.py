@@ -57,6 +57,50 @@ def declare_not_deployed(execute, command, actor):
     )
 
 
+def format3_waiting(rows):
+    """The LOG_READERS commands the format-3 gate waits for (format3_ready's complement)."""
+    by_command = {r["c"]: r for r in rows or ()}
+    out = []
+    for command in LOG_READERS:
+        row = by_command.get(command)
+        if row is None or (row["g"] is None and row["n"] is None):
+            out.append(command)
+        elif row["g"] is not None and row["g"] < FORMAT3:
+            out.append(command)
+    return out
+
+
+def format3_ready(rows):
+    """The cutover's gate (dev-docs/log-format.md, format 3): every command that opens the
+    change log (LOG_READERS) has recorded FORMAT3 or later, or is declared not deployed.
+    `rows`: [{'c': command, 'g': level, 'n': not_deployed_by}]. Read only while the store
+    is format 2; once it says 3 nothing consults it again."""
+    by_command = {r["c"]: r for r in rows or ()}
+    for command in LOG_READERS:
+        row = by_command.get(command)
+        if row is None or (row["g"] is None and row["n"] is None):
+            return False
+        if row["g"] is not None and row["g"] < FORMAT3:
+            return False
+    return True
+
+
+def declare_absent(execute, command, actor):
+    """The deploy's declaration that this source has no Flight for a log reader it opted
+    out of (a [destructive] command), so the cutover's gate needn't wait for it. A command
+    a Flight already stamped keeps its stamp (that Flight may still exist and run)."""
+    if command not in LOG_READERS:
+        raise ReleaseError(f"command must be one of {', '.join(LOG_READERS)}")
+    execute(
+        "INSERT INTO {s}releases AS r (command,keyless_guard,flight_id,recorded_at,"
+        "not_deployed_by,not_deployed_at) VALUES (?,NULL,NULL,current_timestamp,?,"
+        "current_timestamp) ON CONFLICT (command) DO UPDATE SET "
+        "not_deployed_by=excluded.not_deployed_by,not_deployed_at=excluded.not_deployed_at,"
+        "recorded_at=excluded.recorded_at WHERE r.keyless_guard IS NULL",
+        [command, actor],
+    )
+
+
 def record_deployed(execute, command, flight_id):
     """The deploy's record (scripts/deploy_flights.py, after a clean read-back): the
     command's Flight now runs this release, so its level is this code's STAMP, exactly

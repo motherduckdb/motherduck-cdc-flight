@@ -848,7 +848,7 @@ class MD:
                 pass
         return result
 
-    def record_releases(self, source, rows, database=DEFAULT_DATABASE):
+    def record_releases(self, source, rows, database=DEFAULT_DATABASE, absent=()):
         """Record each deployed stamped command's release level in the source's change log
         (releases.record_deployed), in one transaction: 'written', or 'skipped:no_store'
         when the source has no change log yet (its first preflight creates it, and its
@@ -882,6 +882,10 @@ class MD:
         try:
             for row in rows:
                 releases.record_deployed(execute, row["command"], row["id"])
+            # A log reader this source opted out of ([destructive]): declared not
+            # deployed, so the format-3 cutover's gate needn't wait for its Flight.
+            for command in absent:
+                releases.declare_absent(execute, command, "deploy")
             self.con.execute("COMMIT")
         except BaseException:
             try:
@@ -1478,7 +1482,20 @@ def main(argv=None, md=None, version=None):
     summary["releases"] = "skipped:read_back_failed"
     if ok:
         try:
-            summary["releases"] = md.record_releases(src.source, rows)
+            from cdc_flight.releases import LOG_READERS
+
+            # An opted-out log reader is declared not deployed only when it has no Flight:
+            # one left from an earlier deploy may still run (an older build would refuse a
+            # format-3 store), so the format-3 cutover's gate keeps waiting for it.
+            skipped = [s for s in steps if s.action == "opted out" and s.command in LOG_READERS]
+            opted_out = tuple(s.command for s in skipped if s.flight_id is None)
+            waiting = [s.command for s in skipped if s.flight_id is not None]
+            if waiting:
+                summary["format3_gate"] = (
+                    "waits for " + ", ".join(waiting) + ": opted out, but its Flight exists "
+                    "(redeploy it with this release, or delete it)"
+                )
+            summary["releases"] = md.record_releases(src.source, rows, absent=opted_out)
         except Exception as exc:
             summary.update(releases=f"failed:{type(exc).__name__}", result="releases_failed")
             ok = False

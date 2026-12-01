@@ -127,8 +127,9 @@ class FakeMD:
         f["versions"].append(v)
         f["summary"]["current_version"] += 1
 
-    def record_releases(self, source, rows):
+    def record_releases(self, source, rows, absent=()):
         self.recorded.append((source, [r["command"] for r in rows]))
+        self.absent = tuple(absent)
         if isinstance(self.releases, Exception):
             raise self.releases
         return self.releases
@@ -381,11 +382,17 @@ def test_the_destructive_flights_are_an_explicit_opt_out_and_never_deleted(tmp_p
     assert code == 0
     assert [c[1] for c in md.calls if isinstance(c, tuple)] == CORE_AND_ACTIONS
     assert "epoch             cdc-shop-epoch                           opted out" in out
+    # The opted-out log readers are declared absent, so the format-3 cutover needn't wait.
+    assert md.absent == ("epoch", "delete-source")
     # Created earlier, then opted out: left alone.
     run(md, source_file(tmp_path), "--apply", capsys=capsys)
     before = len(md.flights_)
     code, out = run(md, path, "--apply", capsys=capsys)
     assert code == 0 and len(md.flights_) == before and "opted out" in out
+    # Their Flights exist (an older build may still run them): not declared absent, and the
+    # summary says the format-3 cutover waits for them.
+    assert md.absent == ()
+    assert '"format3_gate": "waits for epoch, delete-source' in out
 
 
 def test_the_optional_read_only_role_is_table_memberships_alone(tmp_path, capsys):

@@ -710,12 +710,17 @@ class IngestLog2(LogBase):
             )
             self.execute(
                 "INSERT INTO {s}protocol_v2 (id,format_version,min_reader,binding_hash,"
-                "active_revision,server_major,binding_json) VALUES (1,2,2,?,?,?,?)",
+                "active_revision,server_major,binding_json,format3_from_lsn) "
+                "VALUES (1,?,?,?,?,?,?,?)",
                 [
+                    self.config.format_version,
+                    READER if self.config.format_version == 3 else 2,
                     self.config.text_binding.digest.hex(),
                     self.config.unit_config.revision,
                     self.config.server_major,
                     encoded(asdict(self.config.text_binding)),
+                    # A store bootstrapped in format 3 is format 3 from its first unit.
+                    0 if self.config.format_version == 3 else None,
                 ],
             )
 
@@ -826,6 +831,76 @@ class IngestLog2(LogBase):
             )
         self.config = replace(self.config, unit_config=unit_config)
         self._days = None
+
+    def cut_to_format3(self, fault=None):
+        """The in-place cutover (dev-docs/log-format.md, format 3), at a complete unit end
+        with no durable open unit, in one fenced transaction: its one ALTER first, then a
+        format-3 unit configuration revision (the same sizes, cell mapping revision 2),
+        protocol_v2 at format 3 (min_reader 3, the format-3 binding, the new revision and
+        format3_from_lsn: the confirmed end) and the registered identity at format 3. The
+        caller checked the gate (releases.format3_ready) under the lease. Returns the cut's
+        position, or None when the store already says 3. One-way: an older build refuses
+        the store from here on."""
+        if self.config.format_version == 3:
+            return None
+        if self._spool is not None and (self._spool.active or self._spool.frame_count):
+            raise SourceMismatch("drain the in-memory unit before the format-3 cutover")
+        old = self.config
+        binding = f3.Binding(
+            old.text_binding.source_id, old.text_binding.settings, old.text_binding.extensions
+        )
+        sizes = {
+            k: getattr(old.unit_config, k)
+            for k in old.unit_config.__dataclass_fields__
+            if k not in ("revision", "mapping_revision")
+        }
+        units = f3.UnitConfig(revision=old.unit_config.revision + 1, **sizes)
+        with self.transaction():
+            # A store created before format 3 lacks the column; the ALTER precedes every
+            # write of this transaction (the guard's included).
+            self.execute(
+                "ALTER TABLE {s}protocol_v2 ADD COLUMN IF NOT EXISTS format3_from_lsn UBIGINT"
+            )
+            self.guard()
+            anchor, cut = self.execute(
+                "SELECT open_unit_anchor,confirmed_lsn FROM {s}source WHERE id=1"
+            ).fetchone()
+            if anchor is not None:
+                raise SourceMismatch("a durable open unit completes in format 2 first")
+            if fault:
+                fault("cut_before_protocol")
+            self.execute(
+                "INSERT INTO {s}unit_configs_v2 (revision,binding_hash,config_json) VALUES (?,?,?)",
+                [units.revision, binding.digest.hex(), encoded(asdict(units))],
+            )
+            count = self.execute(
+                "UPDATE {s}protocol_v2 SET format_version=3,min_reader=3,binding_hash=?,"
+                "binding_json=?,active_revision=?,format3_from_lsn=? "
+                "WHERE id=1 AND format_version=2 AND binding_hash=? AND active_revision=?",
+                [
+                    binding.digest.hex(),
+                    encoded(asdict(binding)),
+                    units.revision,
+                    cut,
+                    old.text_binding.digest.hex(),
+                    old.unit_config.revision,
+                ],
+            ).fetchone()[0]
+            if count != 1:
+                raise SourceMismatch("the protocol record changed under the format-3 cutover")
+            identity = json.loads(
+                self.execute("SELECT binding FROM {s}source WHERE id=1").fetchone()[0]
+            )
+            identity["format_version"] = 3
+            self.execute(
+                "UPDATE {s}source SET binding=? WHERE id=1",
+                [json.dumps(identity, sort_keys=True)],
+            )
+            if fault:
+                fault("cut_before_commit")
+        self.config = replace(old, text_binding=binding, unit_config=units)
+        self._days = None
+        return cut
 
     def _clear_registry(self):
         self._registry = self._registration = self._keys = self._registered = None

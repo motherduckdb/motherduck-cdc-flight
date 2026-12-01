@@ -35,6 +35,8 @@ NUMERIC_5_2 = ((5 << 16) | 2) + 4
 U = pgstream.UNCHANGED
 
 
+# The suite's default store is format 3 (new sources bootstrap at format 3); a format-2 store
+# is protocol=2 (test_format3_store compares the two).
 def as_format3(log):
     """Mark a freshly initialized store as format 3, as the cutover (or a format-3
     bootstrap) records it: protocol_v2 and the registered identity say 3. Test-only: no
@@ -45,7 +47,7 @@ def as_format3(log):
 
 
 class Side:
-    def __init__(self, tmp, tag, fold, layout, *, max_commits, apply_options, protocol=2):
+    def __init__(self, tmp, tag, fold, layout, *, max_commits, apply_options, protocol=3):
         name = f"cdc_p0_sf_{tag}"
         mirror = name + "_mirror"
         con = duckdb.connect(str(tmp / f"{name}.duckdb"))
@@ -164,7 +166,7 @@ class Side:
         return out
 
 
-def run_pair(tmp_path, layout, script, *, max_commits=2, protocol=2, **apply_options):
+def run_pair(tmp_path, layout, script, *, max_commits=2, protocol=3, **apply_options):
     """script: list of ("commit", [messages]) / ("apply",) steps. Returns both snapshots
     and the SQL side's fold_stats."""
     tmp_path.mkdir(parents=True, exist_ok=True)
