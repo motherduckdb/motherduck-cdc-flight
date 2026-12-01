@@ -116,6 +116,9 @@ export const TABLE_COLUMNS = {
 } as const;
 export const TABLE_PADDING = { overview: 40, source: 44 } as const;
 const STACKED = `grid-template-columns: 140px minmax(0, 1fr) auto; grid-template-areas: "status table action" ". details details" ". meta meta";`;
+/** A phone (the list under TABLE_PHONE_MAX): no status column, every part the full width. */
+export const TABLE_PHONE_MAX = 520;
+const PHONE = `grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "status action" "table table" "details details" "meta meta";`;
 export const TABLE_CSS = `
   .ops .tbl { container-type: inline-size; overflow-x: auto; }
   .ops .tbl-ov { container-name: tbl-ov; }
@@ -134,6 +137,24 @@ export const TABLE_CSS = `
     .ops .tbl-sp .wide-only { display: none; }
     .ops .tbl-sp .stacked-only { display: flex; }
   }
+  @container tbl-ov (max-width: ${TABLE_PHONE_MAX}px) { .ops .tbl-ov .trow { ${PHONE} } }
+  @container tbl-sp (max-width: ${TABLE_PHONE_MAX}px) { .ops .tbl-sp .trow { ${PHONE} } }
+`;
+
+/**
+ * A narrow page (a phone): the page and the drawer keep a 16px gutter; a row of fixed
+ * columns (.stack-sm: a slot, a pin, a History entry) stacks its parts; a three-up list of
+ * facts (.facts) goes two-up. !important, because these grids set their columns inline.
+ */
+export const PAGE_NARROW_MAX = 600;
+export const NARROW_CSS = `
+  @media (max-width: ${PAGE_NARROW_MAX}px) {
+    .ops .page { padding: 20px 16px 56px !important; }
+    .ops .drawer-pane { padding: 20px 16px 48px !important; }
+    .ops .stack-sm { grid-template-columns: minmax(0, 1fr) !important; row-gap: 2px !important; }
+    .ops .stack-sm > * { text-align: left !important; }
+    .ops .facts { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+  }
 `;
 
 /**
@@ -151,7 +172,7 @@ export const LOG_CSS = `
     grid-template-columns: 72px 76px minmax(0, 0.9fr) 72px minmax(0, 1fr) minmax(0, 2.4fr);
     grid-template-areas: "time kind step status table details"; }
   @container loglines (max-width: ${LOG_WIDE_MIN}px) {
-    .ops .lrow { column-gap: 8px; grid-template-columns: 60px 52px minmax(0, 1fr) 58px;
+    .ops .lrow { column-gap: 8px; grid-template-columns: 60px 52px minmax(40px, 1fr) 58px;
       grid-template-areas: "time kind step status" ". table table table" ". details details details"; }
   }
 `;
@@ -167,4 +188,5 @@ export const CSS = `
   .ops .linkish { background: none; border: none; padding: 0; color: ${INK}; text-decoration: underline; font-size: 13px; }
   ${TABLE_CSS}
   ${LOG_CSS}
+  ${NARROW_CSS}
 `;

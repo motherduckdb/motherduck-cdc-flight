@@ -147,7 +147,7 @@ export function Drawer() {
   return (
     <div style={{ position: 'fixed', inset: 0, zIndex: 10, display: 'flex', justifyContent: 'flex-end' }}>
       <div aria-hidden="true" onClick={v.closeTable} style={{ position: 'absolute', inset: 0, background: 'rgba(56, 56, 56, 0.35)' }} />
-      <aside aria-labelledby="drawer-title" style={{ position: 'relative', width: '100%', maxWidth: 720, height: '100%', overflowY: 'auto', boxSizing: 'border-box', background: CARD, borderLeft: `2px solid ${INK}`, padding: '24px 28px 56px', display: 'flex', flexDirection: 'column', gap: 22 }}>
+      <aside aria-labelledby="drawer-title" className="drawer-pane" style={{ position: 'relative', width: '100%', maxWidth: 720, height: '100%', overflowY: 'auto', boxSizing: 'border-box', background: CARD, borderLeft: `2px solid ${INK}`, padding: '24px 28px 56px', display: 'flex', flexDirection: 'column', gap: 22 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12 }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
             <p style={{ margin: 0, fontSize: 13, color: MUTED }}>Source <NameLink onClick={() => v.go('source', v.source)}>{s ? sourceName(s) : v.source}</NameLink></p>
@@ -254,7 +254,7 @@ export function Drawer() {
 
             <Section title="History">
               {hist.fallback ?? (audit.length ? audit.slice(0, 20).map((a, i) => (
-                <div key={i} style={{ display: 'grid', gridTemplateColumns: '190px minmax(0, 1fr) 110px', gap: 12, padding: '8px 0', borderTop: `1px solid ${RULE}`, alignItems: 'baseline' }}>
+                <div key={i} className="stack-sm" style={{ display: 'grid', gridTemplateColumns: '190px minmax(0, 1fr) 110px', gap: 12, padding: '8px 0', borderTop: `1px solid ${RULE}`, alignItems: 'baseline' }}>
                   <span style={{ fontFamily: MONO, fontSize: 12 }}>{formatTs(a.at_s)}</span>
                   <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
                     <span>{who(S(a.actor))} {a.dry_run ? `previewed the "${actionLabel(S(a.action))}" action` : AUDIT_VERB[S(a.action)] ?? `used the "${actionLabel(S(a.action))}" action`}</span>
