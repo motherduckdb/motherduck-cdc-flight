@@ -58,6 +58,7 @@ from cdc_flight.mirror import (
     TEXT_TYPES,
     Blocked,
     Column,
+    ExclusionState,
     cast_sql,
     duck_type,
     type_kept,
@@ -118,7 +119,31 @@ GENERATION_COLUMNS = {
     # start (apply.types_for) and copied to apply_state at publication.
     "type_mapping": "INTEGER",
     "replay_bound": "UBIGINT",
+    # Column exclusion: the generation's set (mirror.ExclusionState's generation-scoped
+    # JSON; NULL: none), fixed at its start from the registry's list (its snapshot leaves
+    # those columns out), widened by catch-up, and copied to apply_state at publication.
+    "excluded_columns": "VARCHAR",
 }
+
+
+class WaitingForIngest(ApplyError):
+    """A new generation can't start yet: ingest still excludes a column the table's list no
+    longer excludes (Backfill.start_exclusion). run_table returns waiting_for_ingest with no
+    generation, and the chain re-triggers the start."""
+
+
+def generation_excluded(gen):
+    """A generation's excluded names (its generations row; mirror.ExclusionState)."""
+    return ExclusionState.from_json(gen.get("excluded_columns"), gen["generation_id"]).names
+
+
+def exclusion_change(columns, gen):
+    """A catch-up batch's exclusion change for the generation row (progress_catchup's
+    excluded_columns), when its fold changed the set (mirror.with_exclusion)."""
+    exclusion = getattr(columns, "exclusion", None)
+    if exclusion is None:
+        return {}
+    return {"excluded_columns": exclusion.to_json(gen["generation_id"])}
 
 
 def standby_backfill():
@@ -326,6 +351,7 @@ class Backfill(SqlWrite, Apply):
             schema=schema,
             epoch=gen["epoch"],
             types=gen.get("type_mapping") or TEXT_TYPES,
+            exclusion=ExclusionState.from_json(gen.get("excluded_columns"), gen["generation_id"]),
         )
 
     def start(self, table, *, fault=None, deadline=None):
@@ -338,6 +364,9 @@ class Backfill(SqlWrite, Apply):
         ).fetchone()
         if held and held[0]:
             raise ApplyError(f"{table}: source table {held[0]} ({held[1]}); backfill refused")
+        # An unverified widening first: its text names the way out (the key-change wait
+        # its hold queues would only say to run ingest).
+        self.refuse_widened(relation_id, table)
         epoch, low, writer = self.start_position()
         self.check_writer(table, writer)
         schema, name = table_name(table)
@@ -365,8 +394,11 @@ class Backfill(SqlWrite, Apply):
         ).fetchone()
         # (epoch, LSN) order: a version from an earlier epoch is behind L.
         if new_from is not None and (epoch, low) < tuple(new_from):
-            raise ApplyError(
-                f"{table}: ingest has not yet passed the source key change; run ingest, then retry"
+            # Nothing started: the run waits, and the chain re-triggers the start once the
+            # "Ingest" Flight has run (run_table's waiting_for_ingest).
+            raise WaitingForIngest(
+                f'{table}: waiting for the "Ingest" Flight to pass the source key change; the '
+                "resync starts after its next run"
             )
         # A new generation's type mapping: native once every stamped Flight runs it, unless
         # the owner asked for text types (the "Resync" action's CDC_TYPES).
@@ -378,6 +410,10 @@ class Backfill(SqlWrite, Apply):
         names = [c.name for c in columns]
         if any(n.startswith(RESERVED_PREFIX) for n in names) or not set(keys) <= set(names):
             raise ApplyError(f"{table}: reserved column prefix or missing key columns")
+        # Column exclusion: the snapshot never reads an excluded column (its SELECT lists
+        # the generation's columns), and the generation never writes one.
+        excluded = self.start_exclusion(relation_id, table, epoch, columns, keys)
+        columns = [c for c in columns if c.name not in excluded]
         generation = uuid.uuid4().hex
         staging = f"{name}__gen_{generation[:12]}"
         current = dict(
@@ -399,6 +435,7 @@ class Backfill(SqlWrite, Apply):
                 version,
                 writer,
                 types,
+                ExclusionState(excluded).to_json(generation) if excluded else None,
             )
         except (duckdb.ConstraintException, duckdb.TransactionException) as exc:
             if isinstance(exc, duckdb.TransactionException) and not is_conflict(exc):
@@ -479,6 +516,7 @@ class Backfill(SqlWrite, Apply):
         version,
         writer="self",
         types=TEXT_TYPES,
+        excluded=None,
     ):
         with self.transaction():
             commands.inserted(
@@ -494,9 +532,9 @@ class Backfill(SqlWrite, Apply):
                 "generation_insert",
                 "INSERT INTO {m}generations (generation_id,relation_id,mode,epoch,pin_lsn,state,"
                 "created_at,staging,key_columns,columns,chunks,rows,scan_done,catchup_lsn,token,"
-                "guard,updated_at,key_version,finality_mode,type_mapping) VALUES (?,?,'snapshot',"
-                "?,?,'snapshotting',current_timestamp,?,?,?,0,0,false,?,0,uuid()::VARCHAR,"
-                "current_timestamp,?,?,?)",
+                "guard,updated_at,key_version,finality_mode,type_mapping,excluded_columns) "
+                "VALUES (?,?,'snapshot',?,?,'snapshotting',current_timestamp,?,?,?,0,0,false,?,0,"
+                "uuid()::VARCHAR,current_timestamp,?,?,?,?)",
                 [
                     generation,
                     relation_id,
@@ -509,9 +547,35 @@ class Backfill(SqlWrite, Apply):
                     version,
                     writer,
                     types,
+                    excluded,
                 ],
             )
             create_mirror_table(self.con, self.mirror, current, columns)
+
+    def start_exclusion(self, relation_id, table, epoch, columns, keys):
+        """A new generation's excluded names: the registry's list (refused while an
+        unverified widening stands: the owner confirms the list first). A column the list no longer excludes waits
+        for ingest to stop excluding it (its last recorded set this epoch), or the
+        catch-up's frames would carry EXCLUDED cells for a column the snapshot captured."""
+        names = self.registry_exclusion(relation_id)
+        self.refuse_widened(relation_id, table)
+        has_history = self.execute(
+            "SELECT count(*) FROM duckdb_tables() WHERE database_name=? AND schema_name=? "
+            "AND table_name='exclusion_changes'",
+            [self.config.database, self.config.source_id],
+        ).fetchone()[0]
+        if has_history:
+            latest = self.execute(
+                "SELECT names FROM {s}exclusion_changes WHERE relation_id=? AND epoch=? "
+                "ORDER BY unit_start_lsn DESC,frame_ordinal DESC LIMIT 1",
+                [relation_id, epoch],
+            ).fetchone()
+            if latest and set(json.loads(latest[0])) - names:
+                raise WaitingForIngest(
+                    f'{table}: waiting for the "Ingest" Flight to catch up with the change to '
+                    "its excluded columns; the resync starts after its next run"
+                )
+        return names
 
     def acquire_generation(self, generation_id, run_id, *, token=None):
         """The generation lease; `token` as in Apply.acquire."""
@@ -792,7 +856,10 @@ class Backfill(SqlWrite, Apply):
                     images,
                     guard=lease.guard,
                     commit_state=lambda: lease.progress_catchup(
-                        gen, catchup_lsn=boundary, columns=column_json(columns)
+                        gen,
+                        catchup_lsn=boundary,
+                        columns=column_json(columns),
+                        **exclusion_change(columns, gen),
                     ),
                     fault=fault,
                 )
@@ -854,6 +921,7 @@ class Backfill(SqlWrite, Apply):
             current["columns"],
             current["keys"],
             types=current.get("types", TEXT_TYPES),
+            exclusion=current.get("exclusion"),
         )
         if reason is not None:
             return self._fallback(reason, read)
@@ -877,7 +945,10 @@ class Backfill(SqlWrite, Apply):
                 SqlImages(batch, gen["relation_id"]),
                 guard=lease.guard,
                 commit_state=lambda: lease.progress_catchup(
-                    gen, catchup_lsn=page[-1].end, columns=column_json(columns)
+                    gen,
+                    catchup_lsn=page[-1].end,
+                    columns=column_json(columns),
+                    **exclusion_change(columns, gen),
                 ),
                 fault=fault,
             )
@@ -1038,9 +1109,9 @@ class Backfill(SqlWrite, Apply):
                         "INSERT INTO {m}apply_state (relation_id,schema_name,table_name,"
                         "key_columns,generation_id,epoch,applied_through_lsn,columns,state,token,"
                         "guard,updated_at,hold_code_at,key_version,capture_mode,ignore_deletes,"
-                        "deletes_ignored,last_truncate_lsn,type_mapping) VALUES (?,?,?,'[]',?,?,?,?,"
-                        "'live',0,uuid()::VARCHAR,current_timestamp,current_timestamp,?,'append',?,"
-                        "?,?,?)",
+                        "deletes_ignored,last_truncate_lsn,type_mapping,excluded_columns) VALUES "
+                        "(?,?,?,'[]',?,?,?,?,'live',0,uuid()::VARCHAR,current_timestamp,"
+                        "current_timestamp,?,'append',?,?,?,?,?)",
                         [
                             relation_id,
                             schema,
@@ -1054,6 +1125,7 @@ class Backfill(SqlWrite, Apply):
                             ignored,
                             truncated,
                             gen.get("type_mapping"),
+                            gen.get("excluded_columns"),
                         ],
                     )
                 elif append:
@@ -1067,7 +1139,8 @@ class Backfill(SqlWrite, Apply):
                         "UPDATE {m}apply_state SET generation_id=?,epoch=?,applied_through_lsn=?,"
                         "columns=?,key_columns='[]',schema_name=?,table_name=?,key_version=?,"
                         "capture_mode='append',ignore_deletes=?,deletes_ignored=?,"
-                        "last_truncate_lsn=?,type_mapping=?,state='live',detail=NULL,"
+                        "last_truncate_lsn=?,type_mapping=?,excluded_columns=?,state='live',"
+                        "detail=NULL,"
                         "blocked_commit_lsn=NULL,"
                         "blocked_unit_start_lsn=NULL,held_since=NULL,hold_code=NULL,"
                         "hold_code_at=current_timestamp,updated_at=current_timestamp "
@@ -1084,6 +1157,7 @@ class Backfill(SqlWrite, Apply):
                             ignored,
                             truncated,
                             gen.get("type_mapping"),
+                            gen.get("excluded_columns"),
                             relation_id,
                             apply_token,
                             previous["generation"],
@@ -1097,8 +1171,9 @@ class Backfill(SqlWrite, Apply):
                         "apply_insert",
                         "INSERT INTO {m}apply_state (relation_id,schema_name,table_name,"
                         "key_columns,generation_id,epoch,applied_through_lsn,columns,state,token,"
-                        "guard,updated_at,hold_code_at,key_version,type_mapping) VALUES (?,?,?,?,?,?,"
-                        "?,?,'live',0,uuid()::VARCHAR,current_timestamp,current_timestamp,?,?)",
+                        "guard,updated_at,hold_code_at,key_version,type_mapping,excluded_columns) "
+                        "VALUES (?,?,?,?,?,?,?,?,'live',0,uuid()::VARCHAR,current_timestamp,"
+                        "current_timestamp,?,?,?)",
                         [
                             relation_id,
                             schema,
@@ -1110,6 +1185,7 @@ class Backfill(SqlWrite, Apply):
                             column_json(gen["columns"]),
                             gen["key_version"],
                             gen.get("type_mapping"),
+                            gen.get("excluded_columns"),
                         ],
                     )
                 else:
@@ -1120,7 +1196,8 @@ class Backfill(SqlWrite, Apply):
                         "apply_cas",
                         "UPDATE {m}apply_state SET generation_id=?,epoch=?,applied_through_lsn=?,"
                         "columns=?,key_columns=?,schema_name=?,table_name=?,key_version=?,"
-                        "type_mapping=?,state='live',detail=NULL,blocked_commit_lsn=NULL,"
+                        "type_mapping=?,excluded_columns=?,state='live',detail=NULL,"
+                        "blocked_commit_lsn=NULL,"
                         "blocked_unit_start_lsn=NULL,"
                         "held_since=NULL,"
                         "hold_code=NULL,hold_code_at=current_timestamp,updated_at=current_timestamp "
@@ -1135,6 +1212,7 @@ class Backfill(SqlWrite, Apply):
                             name,
                             gen["key_version"],
                             gen.get("type_mapping"),
+                            gen.get("excluded_columns"),
                             relation_id,
                             apply_token,
                             previous["generation"],
@@ -1204,6 +1282,9 @@ class Backfill(SqlWrite, Apply):
                 gen = self.start(table, fault=fault, deadline=deadline)
             except LeaseBusy:
                 return BackfillResult(table, "", "busy")
+            except WaitingForIngest as exc:
+                # Nothing started; the chain re-triggers this start (chain.after_backfill).
+                return BackfillResult(table, "", "waiting_for_ingest", detail=str(exc))
             except ApplyError:
                 # A concurrent run claimed the table first; resume its generation.
                 gen = self.active(relation_id)

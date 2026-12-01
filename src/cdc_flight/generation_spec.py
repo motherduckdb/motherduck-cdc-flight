@@ -164,6 +164,7 @@ COMMANDS: Mapping[str, Command] = {
                 "marker_lsn",
                 "deletes_ignored",
                 "last_truncate_lsn",
+                "excluded_columns",
             ),
             cas=("token", "state", "chunks", "catchup_lsn"),
             rows={"advance": Rows((1,), False)},

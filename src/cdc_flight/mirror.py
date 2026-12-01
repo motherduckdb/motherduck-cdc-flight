@@ -290,7 +290,17 @@ class MirrorColumns(list):
       the name from the events of earlier steps).
     A plain list where nothing was retired or re-added is equivalent."""
 
-    def __init__(self, columns, retired=(), in_batch=(), readded=None, removed=(), renamed=()):
+    def __init__(
+        self,
+        columns,
+        retired=(),
+        in_batch=(),
+        readded=None,
+        removed=(),
+        renamed=(),
+        excluded=(),
+        exclusion=None,
+    ):
         super().__init__(columns)
         self.retired = tuple(retired)
         self.in_batch = tuple(in_batch)
@@ -302,11 +312,111 @@ class MirrorColumns(list):
         # events of earlier steps read `old` as `new`; `discards`: `new` was a retired
         # column, whose physical column is dropped first.
         self.renamed = tuple(renamed)
+        # Column exclusion: (name, commit, retired copy) per column this batch drops from
+        # the mirror because ingest now excludes it (never folded, staged or written), and
+        # the generation's exclusion state after the batch (None: unchanged).
+        self.excluded = tuple(excluded)
+        self.exclusion = exclusion
 
     def retired_in_batch(self):
         """The in-batch retired columns still retired (not re-added), as Columns."""
         retired = {r.column.name: r.column for r in self.retired}
         return [retired[name] for name in self.in_batch if name in retired]
+
+
+# A column the generation excludes back with values (the owner removed it from the list):
+# the mirror has no values for it, so only a resync can add it (exclusion's approved texts).
+UNEXCLUDED = "column_unexcluded"
+
+
+@dataclass(frozen=True)
+class ExclusionState:
+    """A generation's column exclusion (dev-docs/apply.md, excluded columns): `names`, the
+    columns it never writes, whatever the frames hold (its snapshot left them out, or apply
+    dropped them when ingest began excluding them); `seen`, those of them its frames have
+    shown excluded. A name in `names` but not `seen` may still carry values in frames from
+    before ingest activated it (ignored); a name in `seen` back with values was removed
+    from the list, which needs a resync. `resyncing`: a resync of the table is in progress
+    (the hold's text says so; not stored)."""
+
+    names: frozenset = frozenset()
+    seen: frozenset = frozenset()
+    resyncing: bool = False
+
+    def to_json(self, generation):
+        return json.dumps(
+            dict(generation_id=generation, names=sorted(self.names), seen=sorted(self.seen)),
+            sort_keys=True,
+        )
+
+    @classmethod
+    def from_json(cls, value, generation):
+        """apply_state.excluded_columns, generation-scoped (another generation's: none)."""
+        if not value:
+            return cls()
+        stored = json.loads(value)
+        if stored.get("generation_id") != generation:
+            return cls()
+        return cls(frozenset(stored.get("names", ())), frozenset(stored.get("seen", ())))
+
+    def __bool__(self):
+        return bool(self.names)
+
+
+def unexcluded_hold(name, resyncing):
+    if resyncing:
+        reason = f"column {name!r} is no longer excluded; a resync is in progress"
+    else:
+        reason = (
+            f"column {name!r} is no longer excluded, and the mirror has no values for it; "
+            'use the "Resync" action'
+        )
+    return Blocked("needs_resync", reason, code="column_unexcluded")
+
+
+def exclusion_step(columns, state, step, descriptor, commit):
+    """One schema step's exclusion (`step`: the names its frames carry as EXCLUDED), before
+    reconcile: returns (columns, state, dropped). A live mirror column the step newly
+    excludes leaves the mirror (dropped: (name, commit, False)), whatever the
+    dropped-columns setting, and so does a retired copy of an excluded name ((name,
+    commit, True)): a retired column keeps values. Raises the needs_resync hold for a
+    column the generation has seen excluded that comes back with values. reconcile is then
+    given `state.names` as `hidden`."""
+    value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
+    present = [name for _flags, name, _oid, _mod in value["columns"]]
+    back = [name for name in present if name in state.seen and name not in step]
+    if back:
+        raise unexcluded_hold(back[0], state.resyncing)
+    after = ExclusionState(state.names | step, state.seen | step, state.resyncing)
+    if columns is None or not step:
+        return columns, after, ()
+    dropped = tuple((c.name, commit, False) for c in columns if c.name in step)
+    previous = columns if isinstance(columns, MirrorColumns) else MirrorColumns(columns)
+    retired = [r for r in previous.retired if r.column.name not in step]
+    dropped += tuple(
+        (r.column.name, commit, True) for r in previous.retired if r.column.name in step
+    )
+    if not dropped:
+        return columns, after, ()
+    kept = MirrorColumns(
+        [c for c in columns if c.name not in step],
+        retired,
+        tuple(n for n in previous.in_batch if n not in step),
+        {n: i for n, i in previous.readded.items() if n not in step},
+        previous.removed,
+        previous.renamed,
+    )
+    return kept, after, dropped
+
+
+def with_exclusion(columns, dropped, before, after):
+    """A batch's columns carrying its exclusion change (MirrorColumns.excluded and
+    .exclusion) for the write; unchanged when nothing changed."""
+    if not dropped and after == before:
+        return columns
+    out = columns if isinstance(columns, MirrorColumns) else MirrorColumns(columns or ())
+    out.excluded, out.exclusion = tuple(dropped), after
+    return out
 
 
 @dataclass(frozen=True)
@@ -372,6 +482,7 @@ def reconcile(
     retire_ts=None,
     closed=False,
     types=TEXT_TYPES,
+    hidden=frozenset(),
 ):
     """Return the mirror columns after accepting descriptor, or raise Blocked.
 
@@ -395,9 +506,11 @@ def reconcile(
     handling exists but isn't active yet (the release level), so a lost column's hold
     says how to get it handled. `types`: the mirror's type mapping revision
     (apply_state.type_mapping); a column keeps a stored revision-1 type (kept_dtype).
+    `hidden`: the generation's excluded names (exclusion_step), never mirror columns: left
+    out of the step's columns before anything else compares them.
     """
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
-    incoming = descriptor_columns(value, types, keys)
+    incoming = [c for c in descriptor_columns(value, types, keys) if c.name not in hidden]
     if columns is not None and types != TEXT_TYPES:
         stored = {c.name: c for c in columns}
         incoming = [kept_dtype(stored[c.name], c) if c.name in stored else c for c in incoming]

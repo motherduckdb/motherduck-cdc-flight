@@ -168,11 +168,13 @@ No PostgreSQL connection.
 ### `table-membership`
 
 Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_FORCE`, `CDC_CONFIRM`, `CDC_MODE`,
-`CDC_IGNORE_DELETES`, plus the framework keys. `add` reads PostgreSQL.
+`CDC_IGNORE_DELETES`, `CDC_EXCLUDE`, `CDC_EXCLUDED_COLUMNS`, plus the framework keys. `add`
+and `exclude-columns` read PostgreSQL.
 
 | Action | Inputs | Confirmation | Starts | Effect |
 | --- | --- | --- | --- | --- |
-| `add` | `CDC_TABLE`; optional `CDC_MODE` (`keyed` or `append`) and `CDC_IGNORE_DELETES` (`0` or `1`, append only) | – | backfill | Registers a published table, then starts its backfill. An append add starts the snapshot only when the backfill Flight can take one; otherwise the next step is `start-from-log`. |
+| `add` | `CDC_TABLE`; optional `CDC_MODE` (`keyed` or `append`), `CDC_IGNORE_DELETES` (`0` or `1`, append only) and `CDC_EXCLUDE` (comma-separated column names) | – | backfill | Registers a published table, then starts its backfill. An append add starts the snapshot only when the backfill Flight can take one; otherwise the next step is `start-from-log`. `CDC_EXCLUDE` sets the table's excluded columns with the registration ([tables.md](tables.md#excluded-columns)). |
+| `exclude-columns` | `CDC_TABLE`; `CDC_EXCLUDED_COLUMNS` (comma-separated names, blank for none); `CDC_CONFIRM` on the real run | `EXCLUDE COLUMNS <schema.table> <digest>`, from the dry run | backfill, when a column is no longer excluded or after an unverified widening | The "Change excluded columns" action: sets the table's excluded columns, from the "Ingest" Flight's next run onward ([tables.md](tables.md#excluded-columns)). |
 | `remove` | `CDC_TABLE`; for a table that still exists, `CDC_FORCE=1` and `CDC_CONFIRM` | `REMOVE <schema.table>`, on both runs | – | Stops capturing the table. The mirror table is kept. |
 
 ### `epoch`
@@ -286,7 +288,8 @@ Per Flight:
 - **`table-action`:** `triggered` (`flight`, `run_id`, `run_number` of the started run), and
   `remaining` (`resync-all`).
 - **`table-membership`:** `result`, the core's own word (`added`, `adopted`, `reactivated`,
-  `relabelled`, `removed`, `drain_required`, …), and `triggered`.
+  `relabelled`, `removed`, `excluded`, `excluded_resync`, `drain_required`, …), and
+  `triggered`.
 - **`epoch`:** `epoch`, `slot`, `start_lsn`, `abandoned`, `clamped`, `requested_to_lsn`,
   `leftover_slot`, `pending_slot`, and the abandoned unit (`abandoned_unit_start_lsn`, …).
   These LSNs are `X/Y` text.

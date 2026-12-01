@@ -318,7 +318,9 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
             lease.progress_scan(gen, copy_started=True)
         copying = True
         gen = backfill.generation(generation_id)
-        why = ab.source_refusal(imp, config, gen["relation_id"], gen["columns"])
+        why = ab.source_refusal(
+            imp, config, gen["relation_id"], gen["columns"], ab.generation_excluded(gen)
+        )
         if why:
             raise GenerationFailed(f"before the snapshot, the source table {why}")
         if deadline is not None:

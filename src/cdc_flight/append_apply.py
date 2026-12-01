@@ -17,7 +17,14 @@ from cdc_flight import publication_commands as pub
 from cdc_flight.apply import PG_EPOCH_US, RELEASES_SQL, ApplyError, _DryRun, pin_holds, types_for
 from cdc_flight.config import LeaseBusy, quoted, table_name
 from cdc_flight.generation_commands import inserted
-from cdc_flight.mirror import Blocked, cast_sql, reconcile
+from cdc_flight.mirror import (
+    Blocked,
+    ExclusionState,
+    cast_sql,
+    exclusion_step,
+    reconcile,
+    with_exclusion,
+)
 from cdc_flight.retention import (
     HistoryDropped,
     PinMissing,
@@ -64,23 +71,33 @@ def append_batch(apply, relation_id, current, events, descriptors):
     names = [c.name for c in columns] if columns else []
     seen = set()
     rows, truncate, ignored = [], None, 0
+    start = current.get("exclusion") or ExclusionState()
+    exclusion, dropped = start, []
     for event in events:
         op, commit = event["op"], event["commit_lsn"]
         if op == "truncate":
             rows, truncate = [], commit
             continue
         version = event["schema_version"]
-        if version not in seen:
-            seen.add(version)
+        # A step: a version and its frames' exclusion set (as fold_batch's).
+        step = (version, event.get("excluded", frozenset()))
+        if step not in seen:
+            seen.add(step)
             try:
                 # Identity-agnostic: reconcile's identity checks are about a key.
                 value = json.loads(descriptors[version])
+                if exclusion or step[1]:
+                    columns, exclusion, gone = exclusion_step(
+                        columns, exclusion, step[1], value, commit
+                    )
+                    dropped.extend(gone)
                 columns = reconcile(
                     columns,
                     dict(value, identity="f"),
                     (),
                     append=True,
                     types=current.get("types", 1),
+                    hidden=exclusion.names,
                 )
             except Blocked as exc:
                 exc.commit_lsn = commit
@@ -124,6 +141,7 @@ def append_batch(apply, relation_id, current, events, descriptors):
                 return _append_cut(apply, relation_id, current, events, blocked, descriptors)
             values[name] = cell["value"]
         rows.append((values, commit, event["event_ordinal"], event["commit_ts_us"]))
+    columns = with_exclusion(columns, dropped, start, exclusion)
     return events, columns, AppendRows(relation_id, rows, truncate, ignored), None
 
 
@@ -166,7 +184,13 @@ def write_append(
             if columns and current["columns"] is None:
                 apply._create(current, columns)
             elif columns:
-                for column in columns[len(current["columns"]) :]:
+                # Column exclusion first (Apply._columns_ddl's DROP), then the new columns by
+                # name (an excluded column leaves the list, so a position says nothing).
+                apply._drop_excluded(target, columns)
+                stored = {c.name for c in current["columns"]}
+                for column in columns:
+                    if column.name in stored:
+                        continue
                     apply.execute(
                         f"ALTER TABLE {target} ADD COLUMN {quoted(column.name)} {column.dtype}"
                     )
@@ -335,6 +359,11 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                 claim()
             # The new generation's type mapping (apply.types_for: native once gated).
             types = types_for([dict(zip("cgn", r)) for r in apply.execute(RELEASES_SQL).fetchall()])
+            # Column exclusion: the registry's list (Apply._start_from_log); none while an
+            # unverified widening stands (it would exclude every column).
+            apply.refuse_widened(relation_id, table)
+            excluded = apply.registry_exclusion(relation_id)
+            excluded = ExclusionState(excluded).to_json(generation) if excluded else None
             if audit is not None:
                 apply.execute(
                     "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,"
@@ -346,9 +375,9 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                 "create_log_only_append",
                 "generation_insert",
                 "INSERT INTO {m}generations (generation_id,relation_id,mode,epoch,pin_lsn,"
-                "marker_lsn,state,created_at,type_mapping) VALUES (?,?,'log_incomplete',?,?,?,"
-                "'published',current_timestamp,?)",
-                [generation, relation_id, epoch, start, start, types],
+                "marker_lsn,state,created_at,type_mapping,excluded_columns) VALUES "
+                "(?,?,'log_incomplete',?,?,?,'published',current_timestamp,?,?)",
+                [generation, relation_id, epoch, start, start, types, excluded],
             )
             if token is None:
                 inserted(
@@ -358,10 +387,11 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                     "INSERT INTO {m}apply_state (relation_id,schema_name,table_name,key_columns,"
                     "generation_id,epoch,applied_through_lsn,columns,state,token,guard,"
                     "updated_at,hold_code_at,key_version,capture_mode,ignore_deletes,"
-                    "deletes_ignored,type_mapping) VALUES (?,?,?,'[]',?,?,?,NULL,'live',0,"
-                    "uuid()::VARCHAR,current_timestamp,current_timestamp,?,'append',?,0,?)",
+                    "deletes_ignored,type_mapping,excluded_columns) VALUES (?,?,?,'[]',?,?,?,"
+                    "NULL,'live',0,uuid()::VARCHAR,current_timestamp,current_timestamp,?,"
+                    "'append',?,0,?,?)",
                     [relation_id, schema, name, generation, epoch, start, version, ignore_deletes]
-                    + [types],
+                    + [types, excluded],
                 )
             else:
                 kept = _keep_mirror(apply, schema, name, old)
@@ -374,7 +404,8 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                     "generation_id=?,epoch=?,applied_through_lsn=?,columns=NULL,state='live',"
                     "detail=NULL,blocked_commit_lsn=NULL,blocked_unit_start_lsn=NULL,"
                     "held_since=NULL,key_version=?,capture_mode='append',ignore_deletes=?,"
-                    "deletes_ignored=0,last_truncate_lsn=NULL,type_mapping=?,guard=uuid()::VARCHAR,"
+                    "deletes_ignored=0,last_truncate_lsn=NULL,type_mapping=?,excluded_columns=?,"
+                    "guard=uuid()::VARCHAR,"
                     "holder=NULL,expires_at=NULL,hold_code=NULL,hold_code_at=current_timestamp,"
                     "updated_at=current_timestamp "
                     "WHERE relation_id=? AND token=?",
@@ -387,6 +418,7 @@ def start_append(apply, table, *, accept_incomplete=False, claim=None, audit=Non
                         version,
                         ignore_deletes,
                         types,
+                        excluded,
                         relation_id,
                         token,
                     ],

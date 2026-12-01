@@ -49,6 +49,15 @@ else changes for the source, and no table is resynced. A new source starts in fo
 - **The switch waits** while any Flight of the source still runs an earlier release, for
   example one left out of a deploy. Its next run records the new level.
 
+### Column exclusion is one-way too
+
+The first time an excluded column takes effect on a source, the source's change log
+starts requiring a release with column exclusion (its `min_reader` becomes 4). An earlier
+release, which would capture the excluded column in clear, refuses the source from then
+on: ingest stops and the slot keeps WAL until a current release is deployed again. An
+exclusion that has taken effect keeps applying even if a Flight later runs an earlier
+release.
+
 ### Upgrading to the delete-source cleanup version
 
 `deploy_flights.py` now refuses `[flights.delete-source] max_runtime_sec` below 300, the room

@@ -14,7 +14,7 @@ export type FlightKind = 'table_action' | 'table_membership' | 'quarantine' | 'e
  * blank meaning unset. */
 export const FLIGHT_KEYS: Record<FlightKind, string[]> = {
   table_action: ['CDC_ACTION', 'CDC_TABLE', 'CDC_EXPECTED_STATE', 'CDC_EXPECTED_BLOCKED_LSN', 'CDC_DROPPED_COLUMNS', 'CDC_RENAMES', 'CDC_DROPS', 'CDC_DROP_MODE', 'CDC_TYPES', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
-  table_membership: ['CDC_ACTION', 'CDC_TABLE', 'CDC_FORCE', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
+  table_membership: ['CDC_ACTION', 'CDC_TABLE', 'CDC_FORCE', 'CDC_CONFIRM', 'CDC_EXCLUDE', 'CDC_EXCLUDED_COLUMNS', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
   quarantine: ['CDC_ACTION', 'CDC_TABLE', 'CDC_EXPECTED_EPOCH', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
   epoch: ['CDC_ACTION', 'CDC_EXPECTED_EPOCH', 'CDC_TO_LSN', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
   delete_source: ['CDC_ACTION', 'CDC_EXPECTED_EPOCH', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
@@ -32,6 +32,7 @@ export type ActionName =
   | 'compact-now'
   | 'add'
   | 'remove'
+  | 'exclude-columns'
   | 'quarantine'
   | 'recover-slot'
   | 'skip-to-lsn'
@@ -49,6 +50,8 @@ export const ACTIONS: Record<ActionName, { flight: FlightKind; label: string; tr
   'compact-now': { flight: 'table_action', label: 'Compact now', triggers: true },
   add: { flight: 'table_membership', label: 'Enable', triggers: true },
   remove: { flight: 'table_membership', label: 'Remove', triggers: false },
+  // starts the backfill when the change needs a resync (excluded_resync)
+  'exclude-columns': { flight: 'table_membership', label: 'Change excluded columns', triggers: true },
   quarantine: { flight: 'quarantine', label: 'Quarantine', triggers: false },
   'recover-slot': { flight: 'epoch', label: 'Recover slot', triggers: false },
   'skip-to-lsn': { flight: 'epoch', label: 'Skip to LSN', triggers: false },
@@ -61,7 +64,7 @@ export const TYPED_FIRST: ActionName[] = ['quarantine', 'recover-slot', 'skip-to
 
 /** The actions whose confirmation the dry run returns (actions.json real_run_only): the real
  * run sends it back as CDC_CONFIRM; the owner's Run in the panel is the approval. */
-export const REAL_RUN_CONFIRM: ActionName[] = ['map-columns', 'set-dropped-columns'];
+export const REAL_RUN_CONFIRM: ActionName[] = ['map-columns', 'set-dropped-columns', 'exclude-columns'];
 
 /** action_flight.RESYNC_COST, shown in a resync's preview. */
 export const RESYNC_COST: Record<string, string> = {
@@ -100,6 +103,10 @@ export type ActionInputs = {
   dropMode?: string;
   /** set-dropped-columns: retire | remove | default */
   droppedColumns?: string;
+  /** exclude-columns: the new list, comma-separated (blank: none) */
+  excludedColumns?: string;
+  /** add: columns excluded from the start, comma-separated (blank: none) */
+  exclude?: string;
 };
 
 /** The inputs a run sends; the rest only build a confirmation literal. */
@@ -116,8 +123,9 @@ const USES: Record<ActionName, SentInput[]> = {
   'set-dropped-columns': ['table', 'droppedColumns', 'confirm'],
   'resync-all': [],
   'compact-now': [],
-  add: ['table'],
+  add: ['table', 'exclude'],
   remove: ['table', 'force', 'confirm'],
+  'exclude-columns': ['table', 'excludedColumns', 'confirm'],
   quarantine: ['table', 'expectedEpoch', 'confirm'],
   'recover-slot': ['expectedEpoch', 'confirm'],
   'skip-to-lsn': ['expectedEpoch', 'toLsn', 'confirm'],
@@ -136,6 +144,8 @@ const KEY_OF: Record<SentInput, string> = {
   drops: 'CDC_DROPS',
   dropMode: 'CDC_DROP_MODE',
   droppedColumns: 'CDC_DROPPED_COLUMNS',
+  excludedColumns: 'CDC_EXCLUDED_COLUMNS',
+  exclude: 'CDC_EXCLUDE',
 };
 
 /** An LSN as the Flights write it (lsn_text): "X/Y" in upper-case hex, no leading
@@ -385,10 +395,16 @@ export const EXAMPLES: Record<ActionName, ActionInputs[]> = {
   ],
   'resync-all': [{}],
   'compact-now': [{}],
-  add: [{ table: 'public.items' }],
+  add: [{ table: 'public.items' }, { table: 'public.items', exclude: 'email, phone' }],
   remove: [
     { table: 'public.items' },
     { table: 'public.items', force: true, confirm: 'REMOVE public.items' },
+  ],
+  // blank: exclude none; a real run carries the dry run's confirmation (REAL_RUN_CONFIRM)
+  'exclude-columns': [
+    { table: 'public.items', excludedColumns: 'email, phone' },
+    { table: 'public.items', excludedColumns: '' },
+    { table: 'public.items', excludedColumns: 'email', confirm: 'EXCLUDE COLUMNS public.items 0123456789ab' },
   ],
   // The typed-first forms carry their literal for the snapshot source (phase2); a finish of an
   // earlier transition sends that transition's epoch and literal.

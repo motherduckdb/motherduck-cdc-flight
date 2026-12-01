@@ -75,9 +75,10 @@ removed with the "Remove" action, without force.
   - for insert-only tables, `append_update`, `append_delete`, `append_keyed_frames` and
     `partitions_changed`.
 - **Needs resync:**
-  - `key_changed`, `epoch_changed`, `history_lost`, `truncate` and `retention_expired`;
-  - from the catalog check, `pk_replaced`, `partitions_changed`, `column_default_fill` and
-    `column_rewrite`.
+  - `key_changed`, `epoch_changed`, `history_lost`, `truncate`, `retention_expired` and
+    `column_unexcluded` (a column the table excludes is back with values);
+  - from the catalog check, `pk_replaced`, `partitions_changed`, `column_default_fill`,
+    `column_rewrite` and `unverified_schema_change` (column exclusion's check).
 - **Paused:** `paused`.
 - **Not started:** `not_started`.
 - **Not enabled:** `unmanaged`.
@@ -195,6 +196,43 @@ the source:
     until then.
 - Both are idempotent: a retry reports `already`, or finishes a relabel interrupted
   between its two steps.
+
+## Excluded columns
+
+A table can exclude columns so their values never reach MotherDuck. The change log stores
+an excluded column's cells with no value, and the mirror has no such column.
+`apply_status.excluded_columns` lists the names the mirror excludes (JSON; NULL when none).
+
+- **Setting the list:**
+  - The "Enable" action's optional `CDC_EXCLUDE` (comma-separated names) sets it with the
+    registration, so no value of those columns is ever captured.
+  - The "Change excluded columns" action (`exclude-columns`, `CDC_EXCLUDED_COLUMNS`; blank
+    for none) changes it on any registered table, including a not-yet-enabled
+    (`unmanaged`) one. Its dry run shows what happens and the exact confirmation the real
+    run needs (`EXCLUDE COLUMNS <table> <digest>`).
+  - Key columns and the heartbeat table's columns can't be excluded.
+- **The safe order for a new table:** set the exclusion first (on the `unmanaged` row, or
+  with the "Enable" action), then add the table to the publication. A publication member
+  is logged even before it's enabled.
+- **Adding an exclusion** takes effect from the "Ingest" Flight's next run onward. The
+  mirror drops the column when apply reaches that point, whatever the table's
+  dropped-columns setting (a retired column of the same name goes too). Values captured
+  before then stay in the change log until compaction drops those days, after every
+  mirror of the source has applied them, and in any database history (snapshots,
+  point-in-time restore) until it expires. A hard purge is the "Delete source" action
+  and a new source.
+- **Removing an exclusion** needs a resync, because the mirror has no values for the
+  column: the action starts it, and it waits for the "Ingest" Flight's next run
+  (`waiting_for_ingest`). Until the new mirror is published, a change that carries the
+  column holds the table `needs_resync` (`column_unexcluded`).
+- **One-way for the source:** once an exclusion takes effect, older releases without
+  column exclusion can no longer run the source ([upgrading.md](upgrading.md)).
+- **Don't rename an excluded column on a captured table.** At every schema change of a
+  table with exclusions, ingest checks the source's catalog. A change it can't match to
+  the excluded columns (a rename of one among them) hides every column except the key
+  from then on and holds the table (`unverified_schema_change`). The "Change excluded
+  columns" action confirms the list and resyncs the table; no new generation starts
+  until then.
 
 ## Held states
 

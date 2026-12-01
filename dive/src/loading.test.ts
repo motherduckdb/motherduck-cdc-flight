@@ -27,6 +27,7 @@ export const render = (name) => renderToStaticMarkup(h(SCREENS[name]));
 export const html = render;
 // a text as the owner sees it: every action may be opened
 const owner = { open: () => {}, blocked: () => null, readOnly: null, flights: {}, flightsLoading: false };
+export const renderOwner = (name) => renderToStaticMarkup(h(ActionContext.Provider, { value: owner }, h(SCREENS[name])));
 export const renderText = (text, actions) => renderToStaticMarkup(h(ActionContext.Provider, { value: owner }, h(ActionText, { text, actions })));
 `;
 const out = esbuild.buildSync({
@@ -34,7 +35,7 @@ const out = esbuild.buildSync({
   bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', logLevel: 'silent',
   alias: { '@motherduck/react-sql-query': resolve(root, 'runtime', 'query-stub.tsx') },
 });
-const mod = { exports: {} as { render: (name: string) => string; html: (name: string) => string; renderText: (text: string, actions: Record<string, unknown>) => string } };
+const mod = { exports: {} as { render: (name: string) => string; renderOwner: (name: string) => string; html: (name: string) => string; renderText: (text: string, actions: Record<string, unknown>) => string } };
 new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
 
 type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'sourceSlots' | 'sourcePackages' | 'latestRelease' | 'runLogs' | 'logsSetting' | 'lastRuns' | 'other';
@@ -143,6 +144,32 @@ test('a lost-columns hold: its line in code style, and the dropped columns with 
   assert.match(text, /tag · dropped at the source; old values kept/);
   assert.match(text, /Dropped columns: remove them from MotherDuck \(set for this table\)/);
   assert.match(text, /Resolve missing columns .* Retry .* Resync .* Remove/);
+});
+
+test('excluded columns: the row when the table has any, and the action for the owner on every registered table', () => {
+  const drawer = (row: Record<string, unknown>, owner: boolean) => {
+    const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
+    const answers: Partial<Record<Name, StubAnswer>> = { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [{ ...TABLE, ...row }] } };
+    g.__answer = (sql) => answers[nameOf(sql)] ?? { data: [] };
+    g.__diveState = { view: 'source', source: 'shop', table: 'public.orders' };
+    return (owner ? mod.exports.renderOwner('drawer') : mod.exports.render('drawer')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').replace(/&#x27;/g, "'");
+  };
+  const some = { kind: 'ok', excluded_columns: '["email","phone"]' };
+  // approved: label, the names quoted, the hint under them
+  assert.match(drawer(some, false), /Excluded columns 'email', 'phone' Never stored in MotherDuck; the mirror has no such columns\./);
+  assert.doesNotMatch(drawer(some, false), /Change excluded columns/); // a viewer can't run it
+  assert.match(drawer(some, true), /the mirror has no such columns\. Change excluded columns/);
+  // none: no row; the owner still has the action, also on a table not enabled yet
+  for (const kind of ['ok', 'not_enabled']) {
+    assert.doesNotMatch(drawer({ kind }, false), /Excluded columns|Never stored/, kind);
+    assert.match(drawer({ kind }, true), /Excluded columns Change excluded columns/, kind);
+    assert.doesNotMatch(drawer({ kind }, true), /Never stored/, kind);
+  }
+  assert.doesNotMatch(drawer({ kind: 'removed', excluded_columns: '["email"]' }, true), /Excluded columns|Change excluded columns/);
+  // the unverified hold: its option replaces Resync, and its text's action opens it
+  const held = drawer({ status: 'needs_action', kind: 'catalog_changed', state: 'needs_action', reason: 'unverified_schema_change' }, true);
+  assert.match(held, /Change excluded columns Confirm which columns to exclude; this resyncs the table\. Change excluded columns /);
+  assert.doesNotMatch(held, /Preview resync|Preview change excluded columns/);
 });
 
 test('the History names actions by their labels, never their API names', () => {

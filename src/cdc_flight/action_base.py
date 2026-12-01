@@ -216,6 +216,9 @@ UNHASHED = {
     "accept-types": ("confirm",),
     "set-dropped-columns": ("confirm",),
     "map-columns": ("confirm",),
+    # The "Change excluded columns" action's literal comes from its dry run (the list's
+    # digest, which the hashed input already binds).
+    "exclude-columns": ("confirm",),
 }
 
 

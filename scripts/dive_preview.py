@@ -242,6 +242,9 @@ WOULD = {
     "values under the new name)",
     "set-dropped-columns": "public.example: dropped columns remove from now on (remove); "
     "retired ones stay",
+    # the Flight's own preview text (exclusion.preview), shown verbatim
+    "exclude-columns": "column 'email' will be excluded from the \"Ingest\" Flight's next run onward: "
+    "its values won't be stored in MotherDuck from then on, and the mirror drops it",
 }
 EXAMPLES = (
     """
@@ -254,7 +257,8 @@ INSERT INTO audit BY NAME
                      'dba', CASE WHEN a = 'delete-source' THEN ['DROP ROLE md_cdc_logs_owner;'] END,
                      -- the real-run-only actions' dry runs return their confirmation
                      'confirm', CASE a WHEN 'map-columns' THEN 'MAP COLUMNS public.example 0123456789ab'
-                                       WHEN 'set-dropped-columns' THEN 'SET DROPPED COLUMNS public.example remove' END) AS result,
+                                       WHEN 'set-dropped-columns' THEN 'SET DROPPED COLUMNS public.example remove'
+                                       WHEN 'exclude-columns' THEN 'EXCLUDE COLUMNS public.example 0123456789ab' END) AS result,
          'alice@example.com' AS started_by, 'dive-example-would-' || a AS request_id
   FROM (VALUES """
     + ", ".join(f"('{a}', '{d.replace(chr(39), chr(39) * 2)}')" for a, d in WOULD.items())

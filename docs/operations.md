@@ -216,14 +216,16 @@ mirror statement set both, so a later state change by an older build never shows
 | `unsupported_change` | needs_action | a change kind apply doesn't support; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
 | `key_cell` | needs_action | a replica identity cell isn't a value; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
 | `key_change_ambiguous` | needs_action | a key change with unchanged columns and no full old image; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
-| `drop_failed` | needs_action | a column dropped at the source can't be removed from the mirror (the table's dropped columns are `remove`, and something depends on the column, such as an index); drop what depends on it, or change the table's dropped-columns setting to `retire` (ask the agent), then use the "Retry" action |
+| `drop_failed` | needs_action | a column dropped at the source can't be removed from the mirror (the table's dropped columns are `remove`, and something depends on the column, such as an index); drop what depends on it, or change the table's dropped-columns setting to `retire` (ask the agent), then use the "Retry" action. Also a column the table now excludes that can't be removed: drop what depends on it, then the "Retry" action |
 | `pin_invariant` | needs_action | completing the table's retention pin transfer found the registry inconsistent (an InvariantViolation, rolled back): inspect `_cdc.tables` and `retention_pins` for the table, repair, then use the "Retry" action; the other tables keep applying |
 | `key_changed` | needs_resync | the source's replica identity key changed; the "Resync" action |
 | `epoch_changed` | needs_resync | the source's position was reset (a new epoch); the "Resync" action |
 | `history_lost` | needs_resync | the retention pin is missing or the history was dropped |
 | `retention_expired` | needs_resync | the table's pin expired (compaction) |
 | `truncate` | needs_resync | a TRUNCATE in the table's history |
+| `column_unexcluded` | needs_resync | a column the table excludes arrives with values again (it was removed from the table's excluded columns), and the mirror has no values for it; the "Resync" action |
 | `pk_replaced`, `partitions_changed`, `column_default_fill`, `column_rewrite` | needs_resync (keyed); `partitions_changed` is needs_action for append | a catalog check ([tables.md](tables.md#source-ddl)); the "Resync" action, or the "Start from log" action for append |
+| `unverified_schema_change` | needs_resync (keyed); needs_action for append | the table's columns changed in a way that can't be matched to its excluded columns, so every column except the key is hidden from then on ([tables.md](tables.md#excluded-columns)); the "Change excluded columns" action, which confirms the list and resyncs the table |
 | `paused` | paused | an operator paused the table |
 | `not_started` | not_started | registered, with no generation and none running (a running one shows in `backfill_status`); the "Start first copy" action, or see `backfill_runs` for a refused first backfill |
 | `dropped`, `renamed`, `replaced`, `unpublished`, `unmanaged`, `removed`, `invalid_kind`, `no_select`, `no_key`, `identity_not_full`, `leaf_invalid`, `publication_filter`, `append_identity`, `append_partitioned` | the registry's | the log's `held_reason`, verbatim (preflight's table checks and membership) |

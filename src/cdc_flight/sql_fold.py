@@ -32,6 +32,7 @@ from cdc_flight.config import quoted
 from cdc_flight.mirror import NEGATIVE_ZERO, cast_sql, float_keys
 
 ABSENT, NULL, UNCHANGED, TEXT = range(4)  # format2's persisted cell tags
+EXCLUDED = 4  # format 3: a column ingest excludes (format3.EXCLUDED); never a value
 VALUE_KINDS = f"({NULL},{TEXT})"
 PG_EPOCH_US = 946_684_800_000_000
 # The MERGE's baseline precheck (a WHEN NOT MATCHED ... THEN ERROR clause): ApplyRun maps
@@ -59,6 +60,14 @@ def frames_sql(days, epoch, low, end):
         f"SELECT * FROM {{s}}frames_v2_{day} WHERE source_epoch={epoch} "
         f"AND unit_start_lsn>={low} AND unit_start_lsn<{end}"
         for day in days
+    )
+
+
+def _with_exclusion_hash(frames):
+    """A page's frames with an exclusion_hash column: a format-2 day has none (NULL)."""
+    return (
+        f"SELECT * FROM ({frames}) UNION ALL BY NAME "
+        "SELECT NULL::VARCHAR AS exclusion_hash WHERE FALSE"
     )
 
 
@@ -176,14 +185,34 @@ def fold_sql(layout, relation_id):
     )
 
 
-def _malformed(image, width):
-    """mirror2.cells' refusals for one image (FALSE when the image is NULL)."""
-    v, k = f"f.{image}.values", f"f.{image}.kinds"
+def _malformed(image, width, ex, row="f"):
+    """mirror2.cells' refusals for one image (FALSE when the image is NULL). `ex`: the SQL
+    list of the event's excluded 1-based positions (NULL: an unknown set, malformed):
+    EXCLUDED exactly there."""
+    v, k = f"{row}.{image}.values", f"{row}.{image}.kinds"
     return (
-        f"(f.{image} IS NOT NULL AND (len({v})<>{width} OR len({k})<>{width} OR "
-        f"list_min({k})<{NULL} OR list_max({k})>{TEXT} OR "
+        f"({row}.{image} IS NOT NULL AND (len({v})<>{width} OR len({k})<>{width} OR "
+        f"list_min({k})<{NULL} OR list_max({k})>{EXCLUDED} OR {ex} IS NULL OR "
+        f"len(list_filter({k},x->x={EXCLUDED}))<>len({ex}) OR "
+        f"coalesce(list_bool_or(list_transform({ex},p->{k}[p]<>{EXCLUDED})),FALSE) OR "
         f"len(list_filter({v},x->x IS NULL))<>len({v})-len(list_filter({k},x->x={TEXT}))))"
     )
+
+
+def _positions(values):
+    if any(type(p) is not int or p < 1 for p in values):
+        raise ValueError("invalid descriptor layout")
+    return "[" + ",".join(str(p) for p in values) + "]::INTEGER[]"
+
+
+def _excluded_sql(excluded, column="f.exclusion_hash"):
+    """An event's excluded positions from its frame's exclusion_hash: [] without one,
+    NULL for a hash the page's descriptors don't record."""
+    whens = "".join(
+        f"WHEN {column}={literal(digest)} THEN {_positions(at)} "
+        for digest, at in sorted(excluded.items())
+    )
+    return f"(CASE WHEN {column} IS NULL THEN []::INTEGER[] {whens}ELSE NULL END)"
 
 
 def plan_sql(frames, relation_id, versions):
@@ -194,13 +223,17 @@ def plan_sql(frames, relation_id, versions):
     pairs), block_at ([commit, unit] of the first blocking event in frames() order),
     block_reason, change_at (the first key change), key_changes.
 
-    `versions`: {schema_version: (width, key 1-based positions)} from the page's
-    descriptors for this relation (metadata). An event of any other version blocks."""
+    `versions`: {schema_version: (width, key 1-based positions, {exclusion hash: excluded
+    1-based positions})} from the page's descriptors for this relation (metadata). An
+    event of any other version blocks."""
     rel = _relation(relation_id)
     malformed, key_block, changes = [], [], []
-    for version, (width, positions) in versions.items():
+    for version, (width, positions, *rest) in versions.items():
+        ex = _excluded_sql(rest[0] if rest else {})
         v = f"f.schema_version={literal(version)}"
-        malformed.append(f"({v} AND ({_malformed('old', width)} OR {_malformed('new', width)}))")
+        malformed.append(
+            f"({v} AND ({_malformed('old', width, ex)} OR {_malformed('new', width, ex)}))"
+        )
         for p in positions:
             kind, _ = key_cell(p)
             key_block.append(
@@ -231,12 +264,13 @@ def plan_sql(frames, relation_id, versions):
     )
     events = (
         f"SELECT {ORD} AS ord,f.op,f.commit_lsn,f.unit_start_lsn,f.schema_version,"
-        f"f.key_layout_hash,{reason} AS reason,{key_change} AS key_change "
+        f"f.key_layout_hash,f.exclusion_hash,{reason} AS reason,{key_change} AS key_change "
         f"FROM frames f WHERE f.record_kind=1 AND (f.relation_id={rel} OR "
         f"(f.op='truncate' AND list_contains(f.truncate_oids,{rel}::UINTEGER)))"
     )
     return (
-        f"WITH frames AS MATERIALIZED ({frames}), events AS ({events}) SELECT "
+        f"WITH frames AS MATERIALIZED ({_with_exclusion_hash(frames)}), events AS ({events}) "
+        "SELECT "
         "(SELECT [floor_epoch,floor_lsn] FROM {s}retention WHERE id=1),"
         "(SELECT {'epoch':s.epoch,'high':s.confirmed_lsn,'format':p.format_version,"
         "'reader':p.min_reader,'binding_hash':p.binding_hash,'binding_json':p.binding_json} "
@@ -248,7 +282,7 @@ def plan_sql(frames, relation_id, versions):
         "(SELECT count(*) FROM frames WHERE record_kind IS NULL OR record_kind NOT IN (1,2)),"
         "* FROM (SELECT count(*) FILTER (WHERE op IS DISTINCT FROM 'truncate') AS events,"
         "count(DISTINCT commit_lsn) FILTER (WHERE op IS DISTINCT FROM 'truncate') AS commits,"
-        "list(DISTINCT [schema_version,key_layout_hash]) "
+        "list(DISTINCT [schema_version,key_layout_hash,exclusion_hash]) "
         "FILTER (WHERE op IS DISTINCT FROM 'truncate') AS layouts,"
         "arg_min([commit_lsn,unit_start_lsn],ord) FILTER (WHERE reason IS NOT NULL) AS block_at,"
         "arg_min(reason,ord) FILTER (WHERE reason IS NOT NULL) AS block_reason,"
@@ -278,8 +312,9 @@ def page_plan_sql(frames, relations, only=None):
     {relation_id, events, commits, layouts, block_at, block_reason, change_at, key_changes},
     each field exactly what plan_sql returns for that relation alone.
 
-    `relations`: [(relation_id, schema_version, width, key 1-based positions)] from the
-    page's descriptors. They go in as a VALUES table joined per event, so the SQL's size
+    `relations`: [(relation_id, schema_version, width, key 1-based positions[, {exclusion
+    hash: excluded 1-based positions}])] from the page's descriptors: one descriptors row per
+    exclusion set (and one without), joined on the event's exclusion_hash too. They go in as a VALUES table joined per event, so the SQL's size
     doesn't grow with the relation count; the key checks are list lambdas over each
     relation's own key positions. A TRUNCATE counts for every relation it lists in
     `truncate_oids`, as logical_events expands it (spool2 writes every TRUNCATE frame with
@@ -288,21 +323,23 @@ def page_plan_sql(frames, relations, only=None):
     `only`: the relation ids to judge (the run's tables). Other relations' events are never
     judged and get no row; the page checks still cover every frame."""
     rows = []
-    for relation_id, version, width, positions in relations:
+    for relation_id, version, width, positions, *rest in relations:
         _relation(relation_id)
-        if (
-            type(width) is not int
-            or width < 0
-            or any(type(p) is not int or p < 1 for p in positions)
-        ):
+        if type(width) is not int or width < 0:
             raise ValueError("invalid descriptor layout")
-        keys = "[" + ",".join(str(p) for p in positions) + "]::INTEGER[]"
-        rows.append(f"({relation_id}::UINTEGER,{literal(version)},{width},{keys})")
+        keys = _positions(positions)
+        sets = [(None, ())] + sorted((rest[0] if rest else {}).items())
+        for digest, at in sets:
+            h = "NULL::VARCHAR" if digest is None else literal(digest)
+            rows.append(
+                f"({relation_id}::UINTEGER,{literal(version)},{width},{keys},{h},{_positions(at)})"
+            )
     descriptors = (
-        "SELECT * FROM (VALUES " + ",".join(rows) + ") d(relation_id,version,width,kp)"
+        "SELECT * FROM (VALUES " + ",".join(rows) + ") d(relation_id,version,width,kp,xh,ex)"
         if rows
         else "SELECT NULL::UINTEGER AS relation_id,NULL::VARCHAR AS version,"
-        "NULL::INTEGER AS width,NULL::INTEGER[] AS kp WHERE FALSE"
+        "NULL::INTEGER AS width,NULL::INTEGER[] AS kp,NULL::VARCHAR AS xh,"
+        "NULL::INTEGER[] AS ex WHERE FALSE"
     )
     kind = (
         "CASE WHEN e.op='delete' THEN e.old.kinds[p] WHEN e.new.kinds[p]=2 "
@@ -311,12 +348,7 @@ def page_plan_sql(frames, relations, only=None):
     new_key = "CASE WHEN e.new.kinds[p]=2 THEN e.old.values[p] ELSE e.new.values[p] END"
 
     def malformed(image):
-        v, k = f"e.{image}.values", f"e.{image}.kinds"
-        return (
-            f"(e.{image} IS NOT NULL AND (len({v})<>d.width OR len({k})<>d.width OR "
-            f"list_min({k})<{NULL} OR list_max({k})>{TEXT} OR "
-            f"len(list_filter({v},x->x IS NULL))<>len({v})-len(list_filter({k},x->x={TEXT}))))"
-        )
+        return _malformed(image, "d.width", "d.ex", row="e")
 
     reason = (
         "CASE WHEN e.op='truncate' THEN 'truncate' "
@@ -350,14 +382,15 @@ def page_plan_sql(frames, relations, only=None):
         events = f"SELECT * FROM ({events}) WHERE rel IN ({listed})"
     judged = (
         f"SELECT e.ord,e.rel,e.op,e.commit_lsn,e.unit_start_lsn,e.schema_version,"
-        f"e.key_layout_hash,{reason} AS reason,{key_change} AS key_change "
-        "FROM events e LEFT JOIN descriptors d ON d.relation_id=e.rel AND d.version=e.schema_version"
+        f"e.key_layout_hash,e.exclusion_hash,{reason} AS reason,{key_change} AS key_change "
+        "FROM events e LEFT JOIN descriptors d ON d.relation_id=e.rel AND d.version=e.schema_version "
+        "AND d.xh IS NOT DISTINCT FROM e.exclusion_hash"
     )
     per_relation = (
         "SELECT rel AS relation_id,"
         "count(*) FILTER (WHERE op IS DISTINCT FROM 'truncate') AS events,"
         "count(DISTINCT commit_lsn) FILTER (WHERE op IS DISTINCT FROM 'truncate') AS commits,"
-        "list(DISTINCT [schema_version,key_layout_hash]) "
+        "list(DISTINCT [schema_version,key_layout_hash,exclusion_hash]) "
         "FILTER (WHERE op IS DISTINCT FROM 'truncate') AS layouts,"
         "arg_min([commit_lsn,unit_start_lsn],ord) FILTER (WHERE reason IS NOT NULL) AS block_at,"
         "arg_min(reason,ord) FILTER (WHERE reason IS NOT NULL) AS block_reason,"
@@ -365,7 +398,8 @@ def page_plan_sql(frames, relations, only=None):
         "count(*) FILTER (WHERE key_change) AS key_changes FROM judged GROUP BY rel"
     )
     return (
-        f"WITH frames AS MATERIALIZED ({frames}), descriptors AS ({descriptors}), "
+        f"WITH frames AS MATERIALIZED ({_with_exclusion_hash(frames)}), "
+        f"descriptors AS ({descriptors}), "
         f"events AS ({events}), judged AS ({judged}), per_relation AS ({per_relation}) "
         f"SELECT {PAGE_CHECKS},(SELECT list(r) FROM per_relation r)"
     )

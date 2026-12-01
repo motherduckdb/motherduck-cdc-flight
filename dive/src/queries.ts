@@ -324,6 +324,7 @@ export const CATALOG_REASONS = {
   partitions_changed: "a partition of the source table was attached or detached; use the \"Resync\" action",
   column_default_fill: "a column was added with a default value, and PostgreSQL gave it to the existing rows without logging them, so the change never reached the replica; use the \"Resync\" action",
   column_rewrite: "a column was added while the source table was rewritten; use the \"Resync\" action",
+  unverified_schema_change: "the table's columns changed in a way that can't be matched to its excluded columns, so every column except the key is hidden from then on; use the \"Change excluded columns\" action to confirm which columns to exclude, which resyncs the table",
 } as const;
 export const APPEND_CATALOG_REASONS = {
   partitions_changed: "a partition of the source table was attached or detached; use the \"Start from log\" action (rows already in the table aren't copied)",
@@ -352,7 +353,7 @@ export const HOLD_CODE_KIND: Record<string, string> = {
   ...Object.fromEntries(Object.keys(CATALOG_REASONS).map((c) => [c, 'catalog_changed'])),
   ...Object.fromEntries(['schema_changed', 'source_mismatch', 'poison', 'missing_baseline', 'incomplete_insert',
     'unsupported_change', 'key_cell', 'key_change_ambiguous', 'pin_invariant', 'drop_failed'].map((c) => [c, 'blocked'])),
-  ...Object.fromEntries(['key_changed', 'epoch_changed', 'history_lost', 'retention_expired', 'truncate'].map((c) => [c, 'needs_resync'])),
+  ...Object.fromEntries(['key_changed', 'epoch_changed', 'history_lost', 'retention_expired', 'truncate', 'column_unexcluded'].map((c) => [c, 'needs_resync'])),
   paused: 'paused',
   not_started: 'not_started',
   removed: 'removed',
@@ -378,6 +379,8 @@ export const OPTIONAL_COLUMNS: Record<string, string> = {
   'apply_status.retired_columns': 'VARCHAR',
   'apply_status.dropped_columns': 'VARCHAR',
   'apply_status.dropped_columns_source': 'VARCHAR',
+  // column exclusion: the names the current generation excludes, JSON ["name", ...]; NULL: none
+  'apply_status.excluded_columns': 'VARCHAR',
   'backfill_status.pin_lsn': 'UBIGINT',
   'backfill_runs.detail': 'VARCHAR',
   'ingest_status.standby': 'VARCHAR',
@@ -400,8 +403,11 @@ const codesOf = (...kinds: string[]) => Object.keys(HOLD_CODE_KIND).filter((c) =
 /** Registry codes: a hold even before ingest's holds list carries it. */
 const REGISTRY_CODES = codesOf('registry', 'append_invalid', 'removed', 'not_enabled');
 /** Backfill's refusal while ingest hasn't yet passed a catalog hold's cut (backfill.py):
- * the next ingest run clears it, so the Dive reads it as waiting, not failed. */
+ * the next ingest run clears it, so the Dive reads it as waiting, not failed. An earlier
+ * release refused (status refused); now the start waits (status waiting_for_ingest, no
+ * generation) with WAITING_FOR_INGEST's text, for a key change or excluded columns. */
 export const WAITS_FOR_INGEST = 'ingest has not yet passed the source key change';
+export const WAITING_FOR_INGEST = 'waiting for the "Ingest" Flight to';
 const reasonOf = (detail: string) => `CASE
       WHEN regexp_matches(${detail}, '^append_update: ') THEN 'append_update'
       WHEN regexp_matches(${detail}, '^append_delete: ') THEN 'append_delete'
@@ -454,6 +460,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            ${opt(has, 'apply_status', 'deletes_ignored')}, ${opt(has, 'apply_status', 'last_truncate_lsn')},
            ${opt(has, 'apply_status', 'schema_diff')}, ${opt(has, 'apply_status', 'retired_columns')},
            ${opt(has, 'apply_status', 'dropped_columns')}, ${opt(has, 'apply_status', 'dropped_columns_source')},
+           ${opt(has, 'apply_status', 'excluded_columns')},
            coalesce(${has.has('apply_status.hold_code') ? 'hold_code' : 'NULL'}, ${reasonOf('detail')}) AS reason,
            CASE WHEN applied_through_epoch = epoch AND applied_through_lsn = applied_lsn
                 THEN ${epochS('applied_through_commit_ts')} END AS updated_at_s
@@ -495,7 +502,8 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     -- the table's newest refused backfill start (no generation): over the snapshot limit,
     -- or waiting for ingest to pass a catalog hold
     SELECT source_id, table_name, ${opt(has, 'backfill_runs', 'detail', 'refused_detail')}, written_at AS refused_at
-    FROM ${T('backfill_runs')} WHERE status = 'refused' AND table_name IS NOT NULL${bySource(f)}
+    FROM ${T('backfill_runs')} WHERE (status = 'refused' OR (status = 'waiting_for_ingest' AND coalesce(generation_id, '') = ''))
+      AND table_name IS NOT NULL${bySource(f)}
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY written_at DESC) = 1
   ), awaiting AS (
     -- an insert-only table registered with no mirror generation yet (apply_run)
@@ -530,7 +538,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            coalesce(h.held_since, CASE WHEN a.reason IN (${REGISTRY_CODES}) THEN a.held_since END) AS hold_since,
            g.generation_id AS gen_id, g.gen_state, g.chunks, g.chunks_total, g.created_at AS gen_created_at,
            gr.gen_error, gr.gen_run_at, gr.gen_run_status, p.expires_at_us,
-           a.capture_mode, a.ignore_deletes, a.deletes_ignored, a.last_truncate_lsn, a.schema_diff, a.retired_columns, a.dropped_columns, a.dropped_columns_source, a.reason,
+           a.capture_mode, a.ignore_deletes, a.deletes_ignored, a.last_truncate_lsn, a.schema_diff, a.retired_columns, a.dropped_columns, a.dropped_columns_source, a.excluded_columns, a.reason,
            CASE WHEN g.gen_mode = 'log_incomplete' AND g.gen_state = 'published' AND g.generation_id = a.generation_id
                 THEN g.gen_pin_lsn END AS log_start_lsn,
            CASE WHEN a.capture_mode = 'append' AND k.kept_generation IS NOT NULL
@@ -618,13 +626,14 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
               THEN ${lsn('c.blocked_unit_start_lsn')} || '..' || ${lsn('c.blocked_unit_end_lsn')} END AS blocked_unit,
          ${lsn('c.pin_lsn')} AS pin_lsn, ${epochS('c.pin_updated_at')} AS pin_moved_at_s,
          c.quarantines, c.changes_7d,
-         c.reason, c.capture_mode, c.ignore_deletes, c.deletes_ignored, ${lsn('c.last_truncate_lsn')} AS last_truncate_lsn, c.schema_diff, c.retired_columns, c.dropped_columns, c.dropped_columns_source,
+         c.reason, c.capture_mode, c.ignore_deletes, c.deletes_ignored, ${lsn('c.last_truncate_lsn')} AS last_truncate_lsn, c.schema_diff, c.retired_columns, c.dropped_columns, c.dropped_columns_source, c.excluded_columns,
          ${lsn('c.log_start_lsn')} AS log_start_lsn, c.kept_aside,
          -- a failed rebuild beside a live mirror (any state but rebuild_failed's own)
          CASE WHEN c.gen_state = 'failed' AND kind <> 'rebuild_failed' AND c.gen_id IS DISTINCT FROM c.generation_id
               THEN c.gen_error END AS rebuild_error,
          CASE WHEN kind <> 'not_started' THEN c.refused_detail END AS refused_detail,
-         contains(coalesce(c.refused_detail, ''), ${q(WAITS_FOR_INGEST)}) AS waits_for_ingest
+         (contains(coalesce(c.refused_detail, ''), ${q(WAITS_FOR_INGEST)})
+           OR contains(coalesce(c.refused_detail, ''), ${q(WAITING_FOR_INGEST)})) AS waits_for_ingest
   FROM classed c
   -- who started it: the newest real run of the matching action before it began
   LEFT JOIN LATERAL (
@@ -1023,13 +1032,13 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   tableStatus: {
     sql: tableStatus,
     columns: ['source_id', 'table_name', 'relation_id', 'status', 'kind', 'state', 'detail', 'behind_s', 'expires_in_s', 'expires_at_s', 'since_at_s', 'held_for_s', 'actor', 'actor_action', 'chunks', 'chunks_total', 'generation_id', 'gen_state', 'gen_run_status', 'updated_at_s', 'durable_at_s', 'epoch', 'source_epoch', 'applied_lsn', 'checkpoint_lsn', 'blocked_commit_lsn', 'blocked_unit', 'pin_lsn', 'pin_moved_at_s', 'quarantines', 'changes_7d',
-      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
+      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'excluded_columns', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
   },
   // the same status on an ops db without any optional column (an older writer's)
   tableStatusOld: {
     sql: (f: Filters) => tableStatus(f, new Set()),
     columns: ['source_id', 'table_name', 'relation_id', 'status', 'kind', 'state', 'detail', 'behind_s', 'expires_in_s', 'expires_at_s', 'since_at_s', 'held_for_s', 'actor', 'actor_action', 'chunks', 'chunks_total', 'generation_id', 'gen_state', 'gen_run_status', 'updated_at_s', 'durable_at_s', 'epoch', 'source_epoch', 'applied_lsn', 'checkpoint_lsn', 'blocked_commit_lsn', 'blocked_unit', 'pin_lsn', 'pin_moved_at_s', 'quarantines', 'changes_7d',
-      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
+      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'excluded_columns', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
   },
   opsColumns: { sql: opsColumns, columns: ['col'] },
   actionFlights: { sql: () => actionFlights(), columns: ['source_id', 'command', 'flight_id'] },

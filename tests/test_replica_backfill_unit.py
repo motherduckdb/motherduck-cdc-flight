@@ -260,6 +260,7 @@ def test_an_append_generation_records_the_sources_mode(monkeypatch):
     backfill.requested_types = None
     backfill.execute = lambda sql, params=(): SimpleNamespace(fetchall=lambda: [])
     backfill.pin_generation = lambda *a: None
+    backfill.start_exclusion = lambda *a: frozenset()  # no excluded columns
     backfill.mirror = "m"
     backfill.con = None
 
@@ -275,8 +276,8 @@ def test_an_append_generation_records_the_sources_mode(monkeypatch):
     backfill.generation = lambda generation_id: {"generation_id": generation_id}
     append_backfill.start(backfill, "public.events", 1, "r")
     (name, statement, args) = [x for x in inserted if x[0] == "generation_insert"][0]
-    assert "finality_mode,type_mapping) VALUES" in statement
-    assert args[-2:] == ["external", 1]  # no release levels recorded: text types
+    assert "finality_mode,type_mapping,excluded_columns) VALUES" in statement
+    assert args[-3:] == ["external", 1, None]  # no release levels recorded: text types
 
 
 def test_membership_names_the_primary_for_a_standby_sources_publication():

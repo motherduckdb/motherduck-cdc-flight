@@ -60,7 +60,7 @@ test('a cue always asks for a preview, naming the action by its label', () => {
 
 test('each action row comes from flights/actions.json, for the Flights the source has', () => {
   const all = actionRows({ table_action: 'a', quarantine: 'b', table_membership: 'c', epoch: 'd', delete_source: 'e' });
-  assert.deepEqual(all.map((r) => r.name), ['pause', 'resume', 'retry', 'resync', 'start-from-log', 'start-snapshot', 'accept-types', 'set-dropped-columns', 'map-columns', 'resync-all', 'compact-now', 'quarantine', 'add', 'remove', 'recover-slot', 'skip-to-lsn', 'delete-source']);
+  assert.deepEqual(all.map((r) => r.name), ['pause', 'resume', 'retry', 'resync', 'start-from-log', 'start-snapshot', 'accept-types', 'set-dropped-columns', 'map-columns', 'resync-all', 'compact-now', 'quarantine', 'add', 'remove', 'exclude-columns', 'recover-slot', 'skip-to-lsn', 'delete-source']);
   const row = (name: string) => all.find((r) => r.name === name)?.value;
   assert.equal(row('pause'), 'table-action Flight; CDC_ACTION=pause; needs CDC_TABLE, CDC_EXPECTED_STATE; no confirmation; the owner sees it as the "Pause" action');
   assert.equal(row('resync-all'), 'table-action Flight; CDC_ACTION=resync-all; no other inputs; no confirmation; starts the backfill Flight; the owner sees it as the "Resync next queued table" action');
@@ -68,7 +68,7 @@ test('each action row comes from flights/actions.json, for the Flights the sourc
   assert.equal(row('accept-types'), 'table-action Flight; CDC_ACTION=accept-types; needs CDC_TABLE; optional CDC_CONFIRM; confirmation on the real run only, as the dry run returns it: ACCEPT TYPES {table} {digest}; the owner sees it as the "Confirm type change" action (no Dive button; ask the agent)');
   assert.equal(row('start-snapshot'), 'table-action Flight; CDC_ACTION=start-snapshot; needs CDC_TABLE; optional CDC_TYPES; no confirmation; starts the backfill Flight; the owner sees it as the "Start first copy" action (no Dive button; ask the agent)');
   assert.deepEqual(all.filter((r) => r.value.endsWith('(no Dive button; ask the agent)')).map((r) => r.name), ['start-snapshot', 'accept-types']);
-  assert.equal(row('add'), 'table-membership Flight; CDC_ACTION=add; needs CDC_TABLE; optional CDC_MODE, CDC_IGNORE_DELETES; no confirmation; starts the backfill Flight; CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support (an older one refuses them); the owner sees it as the "Enable" action');
+  assert.equal(row('add'), 'table-membership Flight; CDC_ACTION=add; needs CDC_TABLE; optional CDC_MODE, CDC_IGNORE_DELETES, CDC_EXCLUDE; no confirmation; starts the backfill Flight; CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support, and CDC_EXCLUDE one built with column exclusion (an older one refuses them); the owner sees it as the "Enable" action');
   assert.equal(row('remove'), 'table-membership Flight; CDC_ACTION=remove; needs CDC_TABLE; optional CDC_FORCE, CDC_CONFIRM; with CDC_FORCE=1, confirmation on both runs, exactly: REMOVE {table}; the owner sees it as the "Remove" action');
   assert.deepEqual(actionRows({ epoch: 'd' }).map((r) => r.name), ['recover-slot', 'skip-to-lsn']);
   assert.deepEqual(actionRows({}), []);

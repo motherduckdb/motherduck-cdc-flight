@@ -85,6 +85,12 @@ just like a still-active lease.
   `b` side by side and of the same mirror type, looks like "b dropped": the mirror's `a`
   then mixes `a`'s old values with `b`'s. The same holds for a shift of names along
   neighbouring columns ending in a drop. After such DDL, use the "Resync" action on the table.
+- **Renaming an excluded column holds the table.** Column exclusion follows a column by its
+  number in the source catalog. A rename of an excluded column, or any change ingest can't
+  match against the catalog, hides every column except the key from then on and holds the
+  table. One sequence can still slip past that check: several renames and a drop and re-add
+  of an excluded column (at least five DDL statements) completed while ingest is behind,
+  which can be hours after an outage. Don't rename excluded columns on a captured table.
 - **`ADD COLUMN ... DEFAULT`** holds a keyed table at the catalog check (`needs_resync`)
   instead of leaving existing mirror rows NULL; an append table's rows stay NULL (a
   warning). The "Resync" action fixes it.

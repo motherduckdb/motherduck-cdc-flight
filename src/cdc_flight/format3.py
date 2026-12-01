@@ -25,9 +25,10 @@ from cdc_flight import format2 as f2
 
 FORMAT_VERSION = 3
 # The store formats this build reads (a store records one: protocol_v2.format_version), and
-# the highest min_reader it satisfies.
+# the highest min_reader it satisfies: 4, a store with an active column exclusion
+# (exclusion.EXCLUSION_READER), which an older build refuses.
 READABLE = (2, 3)
-READER = 3
+READER = 4
 CELL_MAPPING_REVISION = 2
 EXCLUDED = 4
 CELL_CODES = {**f2.CELL_CODES, "excluded": EXCLUDED}

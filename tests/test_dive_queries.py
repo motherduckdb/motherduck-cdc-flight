@@ -631,7 +631,7 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
         assert again == []  # idempotent: nothing on a current schema
     screens = every(path)
     assert screens.pop("statusAsOf") == [{"as_of_at_s": None}]  # an aggregate: no status yet
-    assert len(screens.pop("opsColumns")) == 15  # the probe: every optional column exists
+    assert len(screens.pop("opsColumns")) == 16  # the probe: every optional column exists
     assert all(rows == [] for rows in screens.values())
 
 
@@ -1979,6 +1979,7 @@ def test_append_and_catalog_hold_states(tmp_path):
         ),
         ("pk", "needs_resync", None, catalog_checks.REASONS["pk_replaced"], "g0"),
         ("wait", "needs_resync", None, catalog_checks.REASONS["column_rewrite"], "g0"),
+        ("waits", "needs_resync", None, catalog_checks.REASONS["column_rewrite"], "g0"),
         ("typ", "needs_action", None, retyped, "g0"),
         ("facts", "live", "append", None, "g2facts0"),
         ("rfail", "live", "append", None, "g0"),
@@ -2010,6 +2011,9 @@ def test_append_and_catalog_hold_states(tmp_path):
             "UPDATE apply_status SET retired_columns = ?, dropped_columns = 'remove',"
             " dropped_columns_source = 'table' WHERE table_name = 'typ'",
             [RETIRED],
+        )
+        con.execute(
+            "UPDATE apply_status SET excluded_columns = '[\"email\",\"phone\"]' WHERE table_name = 'typ'"
         )
         # facts: started from the log at S (its own generation), replacing g1 (kept aside)
         con.execute(
@@ -2050,6 +2054,13 @@ def test_append_and_catalog_hold_states(tmp_path):
                 " ? AS table_name, NULL AS generation_id, 'refused' AS status, ? AS detail",
                 [f"public.{t}", f"public.{t}: {why}"],
             )
+        # waits: the same wait as this release reports it, a start with no generation
+        con.execute(
+            "INSERT INTO backfill_runs BY NAME SELECT 'ap' AS source_id, 'c' AS run_id, current_timestamp AS written_at,"
+            " 'public.waits' AS table_name, '' AS generation_id, 'waiting_for_ingest' AS status,"
+            ' \'public.waits: waiting for the "Ingest" Flight to pass the source key change; the resync'
+            " starts after its next run' AS detail"
+        )
         # not_started rows (hold_code): one current, one stale (older than
         # the source's newest full snapshot, the run r2's)
         con.execute(
@@ -2084,6 +2095,7 @@ def test_append_and_catalog_hold_states(tmp_path):
         "part": ("needs_action", "catalog_changed", "partitions_changed"),
         "pk": ("needs_action", "catalog_changed", "pk_replaced"),
         "wait": ("needs_action", "catalog_changed", "column_rewrite"),
+        "waits": ("needs_action", "catalog_changed", "column_rewrite"),
         "typ": ("needs_action", "type_changed", "type_changed"),
         "ident": ("needs_action", "append_invalid", None),
         "new": ("needs_action", "not_started", None),
@@ -2104,6 +2116,9 @@ def test_append_and_catalog_hold_states(tmp_path):
         "table",
     )
     assert (by["chg"]["retired_columns"], by["chg"]["dropped_columns"]) == (None, None)
+    # the excluded columns, for the drawer's row; NULL when none
+    assert by["typ"]["excluded_columns"] == '["email","phone"]'
+    assert by["chg"]["excluded_columns"] is None
     assert "over the append snapshot limit" in by["new"]["detail"]
     assert by["first"]["detail"] == "the snapshot copy was interrupted; start over"
     assert by["rfail"]["rebuild_error"] == "the snapshot copy was interrupted; start over"
@@ -2111,6 +2126,7 @@ def test_append_and_catalog_hold_states(tmp_path):
         by["wait"]["waits_for_ingest"]
         and "ingest has not yet passed" in by["wait"]["refused_detail"]
     )
+    assert by["waits"]["waits_for_ingest"]
     assert not by["pk"]["waits_for_ingest"] and by["pk"]["refused_detail"] is None
     f = by["facts"]
     assert (f["capture_mode"], f["ignore_deletes"], f["deletes_ignored"]) == ("append", True, 3)
@@ -2187,7 +2203,10 @@ def test_the_dives_hold_texts_are_the_writers():
         in (src / "append_apply.py").read_text()
     )
     assert 'f"column {column.name!r} changed type in PostgreSQL' in (src / "mirror.py").read_text()
-    assert "ingest has not yet passed the source key change" in (src / "backfill.py").read_text()
+    # The waiting start's texts (WAITING_FOR_INGEST), and an earlier release's refusal
+    # (WAITS_FOR_INGEST: still matched in stored runs).
+    backfill_src = (src / "backfill.py").read_text()
+    assert backfill_src.count('waiting for the "Ingest" Flight to') == 2
     for reason in ("append_identity", "append_partitioned"):
         assert f'"{reason}"' in (src / "ingest_common.py").read_text()
 
@@ -2248,7 +2267,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
             deploy_dive.create_schema(con)
     _, rows = read(full, "opsColumns")
     names = {r["col"] for r in rows}
-    assert len(names) == 15  # every optional column is one the deploy creates
+    assert len(names) == 16  # every optional column is one the deploy creates
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{old}' AS cdc_ops")
         con.execute("USE cdc_ops")
@@ -2277,6 +2296,28 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
         "public.pk": ("catalog_changed", "pk_replaced", None),
     }
     assert "duckdb_columns()" in optional
+
+
+def test_the_enable_previews_exclusion_sentence_is_found_whole():
+    """The panel shows the Flight's sentence for columns excluded from the start (panel.ts
+    ENABLE_EXCLUSION, carried in the snapshot): every form exclusion.enable_text writes,
+    up to membership.add_table's backfill clause, which the pattern stops at."""
+    import inspect
+    import re
+
+    from cdc_flight import exclusion, membership
+
+    tail = ", then start its backfill"
+    # the boundary the pattern relies on, as add_table writes its dry-run detail
+    assert "{also}" + tail + '"' in inspect.getsource(membership.add_table)
+    pattern = re.compile(SNAPSHOT["enable_exclusion"])
+    for names in (("ssn",), ("email", "phone")):
+        for waiting in (False, True):
+            sentence = exclusion.enable_text(names, waiting=waiting)
+            for also in ("", "; retire the dropped table that has this name"):
+                detail = f"register public.users{also}; {sentence}{tail}"
+                assert pattern.search(detail).group(0) == sentence, (names, waiting, also)
+    assert pattern.search("register public.users" + tail) is None
 
 
 def test_the_preview_has_an_example_preview_per_action():

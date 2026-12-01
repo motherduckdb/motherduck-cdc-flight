@@ -5,6 +5,7 @@ import * as Q from './queries.ts';
 import { ALL, QUERIES } from './queries.ts';
 import { PYPI_JSON } from './release.ts';
 import { LOG_DEFAULTS, logQuery, type LogFilter } from './logs.ts';
+import { ENABLE_EXCLUSION } from './panel.ts';
 
 /** The Logs filters tests/test_dive_queries.py runs against rows the real writer wrote. */
 const LOG_FILTERS: Record<string, Partial<LogFilter>> = {
@@ -57,6 +58,8 @@ export function render(): string {
         resync_cost: RESYNC_COST,
         hold_code_kind: Q.HOLD_CODE_KIND,
         preview_minutes: PREVIEW_MINUTES,
+        // the Enable preview's exclusion sentence, as the panel finds it (panel.ts)
+        enable_exclusion: ENABLE_EXCLUSION.source,
       },
       null,
       2,

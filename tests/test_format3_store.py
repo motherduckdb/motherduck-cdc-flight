@@ -31,6 +31,7 @@ from test_sql_fold_e2e import (
 )
 
 from cdc_flight import format3 as f3
+from cdc_flight.exclusion import EXCLUSION
 from cdc_flight.ingest_log2 import _validate_chunk_rows
 from cdc_flight.mirror import FORMAT3
 from cdc_flight.releases import LOG_READERS, RELEASE_STAMPED, STAMP, record_deployed
@@ -286,10 +287,14 @@ def side_config():
     return config()
 
 
-def test_the_store_refuses_exclusion_sets_for_now():
-    _validate_chunk_rows(_chunk())  # no exclusions: accepted
-    with pytest.raises(ValueError, match="exclusion sets"):
-        _validate_chunk_rows(_chunk({101: ("v",)}))
+def test_the_store_checks_an_exclusion_set_against_its_hash():
+    _validate_chunk_rows(_chunk())  # no exclusions
+    chunk = _chunk({101: ("v",)})
+    _validate_chunk_rows(chunk)  # a consistent exclusion set
+    (desc,) = chunk.descriptors
+    wrong = replace(desc, exclusion_hash=f3.exclusion_hash(("other",)))
+    with pytest.raises(ValueError, match="exclusion hash"):
+        _validate_chunk_rows(replace(chunk, descriptors=(wrong,)))
 
 
 def test_a_format3_chunk_needs_format3_descriptors():
@@ -312,7 +317,11 @@ def test_every_log_reader_records_the_format3_level():
         "epoch",
         "delete-source",
     }
-    assert set(STAMP) == set(LOG_READERS) and set(STAMP.values()) == {FORMAT3}
+    assert (
+        set(STAMP) == set(LOG_READERS)
+        and set(STAMP.values()) == {EXCLUSION}
+        and EXCLUSION > FORMAT3
+    )
     written = []
     for command in LOG_READERS + ("preflight",):
         record_deployed(lambda sql, params: written.append(params[0]), command, "f")

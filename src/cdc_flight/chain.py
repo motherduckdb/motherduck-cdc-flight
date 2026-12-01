@@ -137,6 +137,10 @@ FLIGHT_CONFIG = {
         "CDC_CONFIRM",
         "CDC_MODE",
         "CDC_IGNORE_DELETES",
+        # Column exclusion: the "Enable" action's list, and the "Change excluded columns"
+        # action's (exclude-columns).
+        "CDC_EXCLUDE",
+        "CDC_EXCLUDED_COLUMNS",
         "CDC_DRY_RUN",
         "CDC_PREVIEW_ID",
         "CDC_REQUEST_ID",
@@ -388,7 +392,11 @@ def after_backfill(result, chain, trigger, *, ingest_lsn=0, sleep=time.sleep):
     overrides = {
         **chain.carried,
         "CDC_BACKFILL_TABLE": chain.table,
-        "CDC_BACKFILL_START": "0",
+        # Resume only, except a start still waiting for ingest (no generation yet: a
+        # resync after a change to excluded columns; Backfill.start_exclusion).
+        "CDC_BACKFILL_START": "1"
+        if result.status == "waiting_for_ingest" and not result.generation
+        else "0",
         "CDC_BACKFILL_ABANDON": "",
         "CDC_BACKFILL_STALLED_RUNS": str(stalled),
         "CDC_BACKFILL_WAITING_RUNS": str(waiting),

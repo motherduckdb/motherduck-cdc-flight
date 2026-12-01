@@ -143,7 +143,10 @@ APPLY_V2 = extended(
         # dropped-column handling is active for the source (every Flight at its release;
         # the same on every row of the source).
         # The first two are NULL until apply reports them (an older writer: retire).
-        "dropped_columns VARCHAR,dropped_columns_source VARCHAR,dropped_columns_active BOOLEAN",
+        "dropped_columns VARCHAR,dropped_columns_source VARCHAR,dropped_columns_active BOOLEAN,"
+        # Column exclusion: the names the current generation excludes (never mirror
+        # columns), JSON ["name", ...]; NULL when none (or a mirror an older build wrote).
+        "excluded_columns VARCHAR",
         # Per table: the time at the row's applied_lsn (NULL when unknown or the run's row).
         "apply_runs": "format_version INTEGER,units_applied BIGINT,"
         "applied_through_commit_ts TIMESTAMPTZ",

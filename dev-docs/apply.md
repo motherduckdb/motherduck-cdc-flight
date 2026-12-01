@@ -35,14 +35,16 @@ A gap, overlap, incomplete unit or a unit straddling the high fails the read rat
 than skipping. A read whose history went below the retention floor becomes a
 `needs_resync` hold for apply, or a failed generation for backfill. Expiry holds
 a mirror before releasing its pin. On the Python fold, frames are decoded to the
-same event dicts that format 1 produced, so the fold sees identical input.
+same event dicts that format 1 produced, so the fold sees identical input. A format-3
+frame's EXCLUDED cells (exactly at its exclusion set's columns; anywhere else the image
+is malformed) are read as excluded: they never set a value.
 
 **Where apply folds.** `ApplyRun` decides per table and page, inside its read:
 - **The SQL fold** (`src/cdc_flight/sql_fold.py`), the default. One plan statement
   over the page's frames returns `frames()`' checks (position, retention floor,
   per-unit counts and gaps over the whole page, unknown record kinds, in that order)
-  and the decision inputs: event and commit counts, the schema versions and key
-  layouts, the first blocking event and the first key change. The MERGE's source then
+  and the decision inputs: event and commit counts, the schema versions, key
+  layouts and exclusion sets, the first blocking event and the first key change. The MERGE's source then
   folds the frames in SQL where they are stored, so no frame reaches the Flight. The
   baseline precheck is the MERGE's own `WHEN NOT MATCHED ... THEN ERROR` clause, mapped
   to the same `needs_action` hold. Same round trips as the Python fold: the plan
@@ -65,7 +67,8 @@ same event dicts that format 1 produced, so the fold sees identical input.
   the plan rules the page out of the common case: a quarantined unit in the page, a
   blocking event (non-value key cell, incomplete insert, TRUNCATE of the table,
   unsupported op), a malformed image, a key change (the whole page, not a unit cut),
-  more than one schema version or key layout, a key layout other than the mirror's, or
+  more than one schema version or key layout, a key layout other than the mirror's, an
+  exclusion set other than the generation's (or one its frames haven't shown yet), or
   a `reconcile` refusal. It holds, bisects poison and quarantines exactly as before. A
   data error from the SQL MERGE is bisected on this path, so poison holds are identical.
 
@@ -265,7 +268,13 @@ cannot commit. Then it repeats:
    by ledger bytes (`max_batch_bytes`, default 256 MiB) and at 512 units. One
    larger unit is still applied whole. Every unit must be complete, with its end at
    or below H.
-3. Reconcile each schema version in event order. Identical columns and appended
+3. Reconcile each step in event order: a schema version and its frames' exclusion
+   set. First the step's excluded columns: a live column the step newly excludes is
+   dropped from the mirror whatever the dropped-columns setting (so is a retired
+   column of that name), and joins the generation's set; a column of the set that the
+   generation's frames have shown excluded and that comes back with values holds the
+   table as `needs_resync`. The generation's excluded columns are then left out of the
+   step, and are never mirror columns. Identical columns and appended
    columns are accepted. Varchar widening is accepted because the mirror type is
    unchanged. A renamed or retyped column, or a changed replica identity, holds the
    table. A dropped column holds it too, unless dropped-column handling is active
@@ -276,7 +285,7 @@ cannot commit. Then it repeats:
    accepted as mapped: each missing column renamed to a new one or dropped.
 4. Fold events in `(commit_lsn, event_ordinal)` order into one image per key.
    SQL NULL, unchanged TOAST and a column absent from the event's schema version
-   are distinct. Unchanged cells inherit from an earlier image in the batch, then
+   are distinct; an excluded cell sets nothing. Unchanged cells inherit from an earlier image in the batch, then
    the FULL old image, then the existing mirror row. A changed key deletes the old
    key and upserts the new one; a TOASTed key unchanged on the new tuple is
    recovered from the FULL old image. A key-only old tuple is used only for its
@@ -288,7 +297,7 @@ cannot commit. Then it repeats:
    new name in the events of the versions before the mapped one.
 5. Stage images as Parquet (the Python fold), or fold in the MERGE's source (the SQL
    fold, format 2's default; see Where apply folds), then in one mirror transaction:
-   guard, DROP each column the batch removes (remove mode), RENAME each column a
+   guard, DROP each column the batch excludes or removes (remove mode), RENAME each column a
    mapping renames (dropping a retired column of the new name first), create the table,
    or ADD each column not in the stored list (by name; a re-added retired column is
    dropped and added again), verify every partial
@@ -387,6 +396,40 @@ action; or the "Resync" action).
 - **Residual misdetection** (no attnum in pgoutput): a shift of names along
   consecutive columns of the same mirror type ending in a drop (`DROP a; RENAME b TO
   a` between two writes) reads as a drop of the last name. See limits.md.
+
+## Excluded columns
+
+Column exclusion at ingest (format 3; [log-format.md](log-format.md)) stores an excluded
+column's cells as EXCLUDED and keys each frame by its relation's exclusion set
+(`exclusion_hash`). Apply's side (`mirror.ExclusionState`, `mirror.exclusion_step`):
+- **Each generation records its set** (`generations.excluded_columns`, copied to
+  `apply_state.excluded_columns` at publication; generation-scoped JSON with the names and
+  the ones its frames have shown excluded). A snapshot's `SELECT` lists the generation's
+  columns, which never include an excluded one; a start from the log takes the registry's
+  list. Apply never writes a column of its generation's set, whatever the frames hold, so
+  frames from before ingest activated a name still carry values that are ignored.
+- **A step that newly excludes a live column drops it** before any write of the batch,
+  whatever the table's dropped-columns setting: a retired column keeps values, so a
+  retired copy of the name is dropped too. The name joins the set, and each drop gets a
+  `column_excluded` runs row. A DROP the mirror refuses holds `drop_failed`.
+- **A name the frames have shown excluded, back with values,** was removed from the list:
+  the mirror has no values for it, so the step holds `needs_resync` (`column_unexcluded`).
+  A resync's snapshot waits until ingest's last recorded set no longer excludes it, or
+  its catch-up would replay EXCLUDED cells for a column the snapshot captured: until then
+  `run_table` returns `waiting_for_ingest` with no generation, and the chain re-triggers
+  the start (`CDC_BACKFILL_START=1`; `chain.after_backfill`).
+- **Only the Python fold changes a set.** The SQL fold takes a page only when its one
+  exclusion set is the generation's and the generation has seen all of it excluded; it
+  checks EXCLUDED cells exactly at that set's columns (any other placement is malformed),
+  and its layout never names an excluded column. Catch-up folds the same way and records
+  a changed set on the generation row (`progress_catchup`).
+- Append (insert-only) tables follow the same rules (`append_batch`). An unverified
+  widening there excludes every column, and an insert-only mirror is history a resync
+  can't rebuild: ingest writes its hold (a `key_changes` row with the reason, cut at the
+  widening unit's start) in the same transaction as the widened frames, so apply stops
+  before them whether or not the run reached its end read.
+- While an unverified widening stands (the registry's `exclusion_widened`), no new
+  generation starts (resync, start from the log): the owner confirms the list first.
 
 ## Key changes
 
