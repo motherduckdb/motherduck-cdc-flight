@@ -429,8 +429,8 @@ only when external).
 uv run python scripts/build_flight.py ingest artifacts/ingest_flight.py --package <SHA> --pg-ca rds-global
 ```
 
-Two names: `rds-global` (every RDS region's roots) and `rds-us-east-1` (that region's
-roots). Use `rds-global`.
+Three names: `rds-global` (every RDS region's roots), `rds-us-east-1` (that region's
+roots) and `supabase` (Supabase's root). For RDS and Aurora, use `rds-global`.
 
 - **What it forces.** Every PostgreSQL connection the Flight opens (preflight, ingest
   including its replication stream, backfill, and the table-membership, epoch and
@@ -469,6 +469,15 @@ roots). Use `rds-global`.
 - `rds-us-east-1` (inline in `pg_ca.py`): the us-east-1 bundle, from
   `https://truststore.pki.rds.amazonaws.com/us-east-1/us-east-1-bundle.pem`. Its three
   roots are also in the global bundle.
+- `supabase` (inline in `pg_ca.py`): Supabase's self-signed root, `Supabase Root 2021 CA`
+  (serial `6CBC4CA1DEB63F692D0A2024C67289C2D13D54F6`, valid to 2031-04-26), from the
+  project dashboard's SSL configuration download (`prod-ca-2021.crt`). Two projects in
+  different regions served the same file, byte for byte. **Not yet verified against a
+  Supabase server's certificate chain:** no connection from a Flight has completed a
+  handshake with it (Flights reach a Supabase project only through the paid IPv4 add-on;
+  see [setup.md](setup.md#2-the-human-prepares-the-postgresql-server-stop)). Run
+  `scripts/check_pg_tls.py <ENV_VAR_NAME> supabase` against the project before relying
+  on it.
 
 **Rotation.** A server certificate renewed under the same CA family needs no change. When AWS
 adds roots (a new region or CA generation), they ship in a new package release; rebuild and
@@ -477,9 +486,9 @@ table-membership, epoch, delete-source), under the usual update and rollback rul
 ([Updating and rolling back a Flight](#updating-and-rolling-back-a-flight)). A run whose CA
 bytes don't match their pin fails before it connects.
 
-- **Not RDS:** only the RDS bundles ship today. Another provider (Aurora uses
-  the same RDS CAs; Cloud SQL, Azure, or a self-managed server) needs its own pinned
-  `pg_ca.CAS` entry. The alternative, the system trust store (`sslrootcert=system`), would
+- **Other providers:** the RDS bundles and Supabase's root ship today. Another provider
+  (Aurora uses the same RDS CAs; Cloud SQL, Azure, or a self-managed server) needs its own
+  pinned `pg_ca.CAS` entry. The alternative, the system trust store (`sslrootcert=system`), would
   trust any public CA for a name.
 
 ## Config

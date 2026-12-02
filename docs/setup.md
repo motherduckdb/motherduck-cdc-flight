@@ -138,6 +138,23 @@ for step 4's links.
    let preflight be the first network test. Either way, preflight (step 8) is the first
    connection from MotherDuck itself.
 
+**Supabase** (not qualified yet: [limits.md](limits.md#tested-setups)):
+- **Reachability needs the IPv4 add-on (a paid plan).** Flights connect over IPv4 only, and a
+  Supabase project's direct host (`db.<ref>.supabase.co`) has only an IPv6 address unless the
+  project has the IPv4 add-on. The connection poolers (Supavisor, `*.pooler.supabase.com`)
+  have IPv4 addresses but can't carry logical replication, and preflight refuses them. So a
+  project on the Free plan can't be a source.
+- **Logical replication is already on** (`wal_level = logical`), so item 1 needs no change.
+- **WAL retention cap (item 2):** `max_slot_wal_keep_size` is unlimited by default. Supabase
+  lets you set it with its CLI (`supabase postgres-config update --config
+  max_slot_wal_keep_size=<size>`); size it below the project's disk.
+- **Slots:** smaller computes allow 5 replication slots, and Supabase Realtime can use up to 2
+  of them. Check that two are free (item 2).
+- **Major version upgrades drop logical replication slots.** After one, run the epoch Flight's
+  recover-slot and resync every table.
+- **TLS:** build the Flights with `--pg-ca supabase` ([flights.md](flights.md#postgresql-tls-verify-full));
+  that root hasn't been checked against a Supabase server yet.
+
 **Read replica:** item 1 applies to both instances, item 2 to the read replica (it holds
 the slot), and the network rule admits the read replica's endpoint. Add `hot_standby_feedback = on` and, for the
 recommended pg_cron heartbeat, `pg_cron` in `shared_preload_libraries` and
