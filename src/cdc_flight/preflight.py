@@ -1,5 +1,6 @@
 """Validate explicitly selected PostgreSQL objects before provisioning CDC."""
 
+import logging
 import socket
 from dataclasses import dataclass, field, replace
 
@@ -20,6 +21,8 @@ from cdc_flight.pg_connect import (  # noqa: F401
     is_aurora,
     query,
 )
+
+logger = logging.getLogger(__name__)
 
 # The failover warning, by source mode (docs/how-it-works.md, docs/read-replica.md).
 FAILOVER_PRIMARY = (
@@ -511,14 +514,20 @@ def observed_empty(con, table):
     statement = sql.SQL("SELECT NOT EXISTS (SELECT 1 FROM {})").format(
         sql.Identifier(table["schema"], table["name"])
     )
-    query(con, "BEGIN")
+    # READ COMMITTED whatever the session default: guarded_read's checks run here.
+    query(con, "BEGIN ISOLATION LEVEL READ COMMITTED")
     try:
         with row_security.guarded_read(con, con, table["oid"], table["schema"], table["name"]):
             empty = query(con, statement)[0][0]
     except row_security.Refused:
         empty = False
-    except psycopg2.errors.InsufficientPrivilege:
+    except psycopg2.errors.InsufficientPrivilege as exc:
         # row_security=off refused a filtered read (or SELECT is gone): never "empty".
+        logger.info(
+            "%s: emptiness not observed (%s); treated as not empty",
+            table["name"],
+            type(exc).__name__,
+        )
         empty = False
     finally:
         query(con, "ROLLBACK")
@@ -771,6 +780,12 @@ def check(
         ddl = ddl_plan(config, registry and [f"{t['schema']}.{t['name']}" for t in tables])
         missing = []
         heartbeat = query(con, "SELECT to_regclass(%s)::oid", [config.heartbeat])[0][0]
+        if heartbeat:
+            why = row_security.heartbeat_refusal(
+                config.heartbeat, row_security.state(con, heartbeat)
+            )
+            if why:
+                raise PreflightError(why)
         pub = query(
             con,
             "SELECT puballtables,pubinsert,pubupdate,pubdelete,pubtruncate,pubviaroot "

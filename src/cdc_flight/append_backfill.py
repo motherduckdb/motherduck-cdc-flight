@@ -127,9 +127,9 @@ def refusal(backfill, table, relation_id):
     ).fetchone()
     if held and held[0]:
         return f"source table {held[0]} ({held[1]}); backfill refused"
-    why = backfill.row_security_refusal(relation_id, table)
+    why = backfill.row_security_refusal(relation_id, table, named=False)
     if why:
-        return why.removeprefix(f"{table}: ")  # the caller names the table
+        return why  # the caller names the table
     if backfill_running(backfill, relation_id):
         return "already has an active backfill"
     decision = start_decision(backfill, relation_id)[0]
@@ -307,7 +307,10 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
         # post-check runs before finish_scan, so a change mid-copy never sets scan_done
         # (and copy_started makes the interrupted copy fatal).
         relation = (gen["relation_id"], *table_name(table))
-        with rls_failures(relation), row_security.guarded_read(imp, backfill.pg, *relation):
+        with (
+            rls_failures(relation, backfill.pg),
+            row_security.guarded_read(imp, backfill.pg, *relation),
+        ):
             gen = _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault)
         wal = query(backfill.pg, current_sql(PRIMARY))[0][0]
         with backfill.held(generation_id, token) as lease:

@@ -215,7 +215,12 @@ def test_a_read_outside_guarded_read_fails_on_a_policy_path_table(env):
     try:
         with pytest.raises(psycopg2.errors.InsufficientPrivilege) as raised:
             query(con, f"SELECT count(*) FROM {t}")
-        assert row_security.filtered(raised.value)
+        assert raised.value.pgcode == "42501"
+        # The table is readable through guarded_read, so this isn't a "now applies" stop:
+        # a read that skipped the guard is a bug, re-raised as it is.
+        assert not row_security.filtered(raised.value, con, env.oid(t))
+        env.sql(f"DROP POLICY read_all ON {t}")
+        assert row_security.filtered(raised.value, con, env.oid(t))
         # row_security_active is the role's state whatever the GUC (N4).
         assert query(con, "SELECT row_security_active(%s)", [env.oid(t)])[0][0] is True
     finally:
@@ -422,3 +427,42 @@ def test_logical_decoding_carries_what_policies_hide(private_pg_database):
     finally:
         e.sql("SELECT pg_drop_replication_slot(%s)", [slot])
         e.close()
+
+
+def test_a_lost_select_grant_is_not_read_as_row_security(env):
+    t = env.table("nogrant")
+    env.sql(f"REVOKE SELECT ON {t} FROM {env.role}")
+    con = env.connect()
+    try:
+        with pytest.raises(psycopg2.errors.InsufficientPrivilege) as raised:
+            query(con, f"SELECT count(*) FROM {t}")
+        assert not row_security.filtered(raised.value, con, env.oid(t))
+    finally:
+        con.close()
+
+
+def test_guarded_read_on_one_connection_requires_read_committed(env):
+    t = env.table("iso")
+    con = env.connect()
+    con.set_session(isolation_level="REPEATABLE READ", autocommit=False)
+    try:
+        with pytest.raises(RuntimeError, match="read committed"):
+            with row_security.guarded_read(con, con, env.oid(t), *t.split(".")):
+                pass
+    finally:
+        con.rollback()
+        con.close()
+
+
+def test_the_heartbeat_must_be_outside_row_security(env):
+    t = env.table("pulse")
+    assert row_security.heartbeat_refusal(t, env.state(t)) is None
+    env.sql(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
+    env.sql(read_all(env, t))  # a read-all policy isn't enough for its writes
+    assert f"ALTER TABLE {t} DISABLE ROW LEVEL SECURITY;" in row_security.heartbeat_refusal(
+        t, env.state(t)
+    )
+    env.sql(f"ALTER TABLE {t} OWNER TO {env.role}")
+    assert row_security.heartbeat_refusal(t, env.state(t)) is None
+    env.sql(f"ALTER TABLE {t} FORCE ROW LEVEL SECURITY")
+    assert "NO FORCE ROW LEVEL SECURITY" in row_security.heartbeat_refusal(t, env.state(t))

@@ -165,17 +165,19 @@ def exclusion_change(columns, gen):
 
 
 @contextmanager
-def rls_failures(relation):
+def rls_failures(relation, check):
     """A read that row-level security stopped (row_security.py) fails the generation:
-    guarded_read's refusal, or row_security=off's error on a read RLS would filter."""
+    guarded_read's refusal, or row_security=off's error on a read RLS would filter.
+    `check`: a connection usable after the read's transaction failed (the reading one,
+    once its `with con` has rolled back, or an autocommit one)."""
     try:
         yield
     except row_security.Refused as exc:
         raise GenerationFailed(str(exc)) from exc
     except psycopg2.errors.InsufficientPrivilege as exc:
-        if not row_security.filtered(exc):
+        oid, schema, name = relation
+        if not row_security.filtered(exc, check, oid):
             raise
-        _, schema, name = relation
         raise GenerationFailed(row_security.stopped(f"{schema}.{name}")) from exc
 
 
@@ -299,10 +301,10 @@ class Backfill(SqlWrite, Apply):
         ]
         return columns, {n: fmt for n, _, _, fmt in rows}
 
-    def row_security_refusal(self, relation_id, table):
+    def row_security_refusal(self, relation_id, table, *, named=True):
         """Why row-level security keeps the role from reading the whole table, or None
         (row_security.py). A captured table isn't held for it, so every start checks."""
-        return row_security.refusal(table, row_security.state(self.pg, relation_id))
+        return row_security.refusal(table, row_security.state(self.pg, relation_id), named=named)
 
     def verify_source(self, table, gen):
         """Fail the generation if the source no longer matches what it builds.
@@ -800,7 +802,7 @@ class Backfill(SqlWrite, Apply):
         transaction, before the chunk reaches staging."""
         con = self.snapshot_pg
         try:
-            with rls_failures(relation), con:
+            with rls_failures(relation, con), con:
                 self._chunk_settings(con)
                 with row_security.guarded_read(con, con, *relation):
                     rows, size, capped = self._fetch_chunk(con, statement, params)
@@ -810,7 +812,9 @@ class Backfill(SqlWrite, Apply):
 
     def _chunk_settings(self, con):
         with con.cursor() as cur:
-            cur.execute("SET TRANSACTION READ ONLY")
+            # First in the transaction, whatever the session default: row_security's
+            # checks run on this connection and must see each statement's catalogs.
+            cur.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY")
             cur.execute(
                 sql.SQL("SET LOCAL statement_timeout={}").format(
                     sql.Literal(f"{int(self.config.chunk_timeout_seconds)}s")

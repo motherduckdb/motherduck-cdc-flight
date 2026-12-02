@@ -15,6 +15,7 @@ from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_checks import ingest_once
 
 from cdc_flight import append_backfill as ab
+from cdc_flight import row_security
 from cdc_flight.apply import ApplyError
 from cdc_flight.backfill import Backfill
 
@@ -45,8 +46,8 @@ class Role:
             )
         )
 
-    def backfill(self, backfill, **changes):
-        dsn = make_dsn(backfill.config.dsn, options=f"-c role={self.name}")
+    def backfill(self, backfill, *, options="", **changes):
+        dsn = make_dsn(backfill.config.dsn, options=f"-c role={self.name} {options}".strip())
         config = dataclasses.replace(backfill.config, dsn=dsn, **changes)
         return Backfill(backfill.con, config)
 
@@ -141,6 +142,34 @@ def test_rls_that_starts_applying_to_an_exempt_read_fails_it(keyed, monkeypatch)
     monkeypatch.setattr(as_role, "_fetch_chunk", enabled_mid_read)
     result = drive(as_role, table, ingest, log)
     assert result.status == "failed" and "now applies" in result.detail, result
+
+
+def test_a_policy_committed_before_the_lock_is_seen_under_a_repeatable_read_default(
+    keyed, monkeypatch
+):
+    """The chunk transaction is READ COMMITTED whatever the session default: a restrictive
+    policy committed between the path check and the lock is seen by the pre-check, so
+    the chunk fails instead of reading through it."""
+    source, ingest, log, backfill, apply, role = keyed
+    table = f"{source.schema}.t_default"
+    role.rls("t_default")
+    as_role = role.backfill(backfill, options="-c default_transaction_isolation=repeatable\\ read")
+    real = row_security.state
+    fired = []
+
+    def state(con, oid):
+        current = real(con, oid)
+        if not fired and con is as_role._snapshot_pg:
+            fired.append(True)  # after the first check, before the lock
+            source.execute(
+                "CREATE POLICY late ON t_default AS RESTRICTIVE FOR SELECT USING (false)"
+            )
+        return current
+
+    monkeypatch.setattr(row_security, "state", state)
+    result = drive(as_role, table, ingest, log)
+    assert fired and result.status == "failed", result
+    assert "restrictive row-level security policy late" in result.detail, result
 
 
 @pytest.fixture

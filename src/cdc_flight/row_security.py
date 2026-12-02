@@ -108,8 +108,14 @@ def _table(name):
 SETUP = "docs/setup.md, Row-level security"
 
 
-def refusal(name, current):
-    """Why `name` can't be read in full by the connecting role, or None."""
+def refusal(name, current, *, named=True):
+    """Why `name` can't be read in full by the connecting role, or None. `named=False`
+    leaves out the leading "<name>: " for a caller that names the table itself."""
+    why = _refusal(name, current)
+    return why if why is None or named else why.removeprefix(f"{name}: ")
+
+
+def _refusal(name, current):
     if current is None or current.readable:
         return None
     role, table = _quote(current.role), _table(name)
@@ -138,6 +144,23 @@ def refusal(name, current):
     )
 
 
+def heartbeat_refusal(name, current):
+    """The heartbeat is written and read under row_security=off, so RLS must not apply to
+    the role on it at all (a read-all policy isn't enough for its writes)."""
+    if current is None or not current.active:
+        return None
+    table, role = _table(name), _quote(current.role)
+    fix = (
+        f"ALTER TABLE {table} NO FORCE ROW LEVEL SECURITY;"
+        if current.forced and current.owner
+        else f"ALTER TABLE {table} DISABLE ROW LEVEL SECURITY;"
+    )
+    return (
+        f"the heartbeat table {name} has row-level security that applies to {role}, the role "
+        f"this Flight connects as, so its writes and reads fail; ask the DBA to run: {fix}"
+    )
+
+
 def report(name, current):
     """Re-preflight's warning for a captured table that is no longer fully readable:
     its changes still apply (the WAL isn't filtered); a resync is refused."""
@@ -155,7 +178,8 @@ def changed(name, role):
 
 
 def stopped(name):
-    """A read that row_security=off refused: RLS began to apply after the read was
+    """A read that row_security=off refused. Only an exempt read can get there (the
+    policy path reads with row_security on): RLS began to apply after the read was
     qualified as exempt."""
     return (
         f"{name}: row-level security now applies to the role this Flight connects as; the "
@@ -177,6 +201,14 @@ def guarded_read(con, check, oid, schema, name):
     the read, check again; a different state raises Refused before the caller commits
     anything it read. Raises Refused for a relation that isn't readable."""
     qualified = f"{schema}.{name}"
+    if check is con:
+        # The checks must see the catalogs as of each statement: under REPEATABLE READ
+        # (a DBA may make it the role's or database's default) a policy committed between
+        # the first check and the lock would be invisible to both checks while the
+        # planner applies it. Callers set READ COMMITTED on the transaction.
+        isolation = query(con, "SHOW transaction_isolation")[0][0]
+        if isolation != "read committed":
+            raise RuntimeError(f"guarded_read on one connection needs read committed ({isolation})")
     first = state(check, oid)
     if first is None:
         raise Refused(f"{qualified}: the source table no longer exists")
@@ -198,8 +230,14 @@ def guarded_read(con, check, oid, schema, name):
         raise Refused(changed(qualified, before.role))
 
 
-def filtered(exc):
-    """True for the error `row_security = off` raises on a read RLS would filter."""
-    return isinstance(exc, psycopg2.errors.InsufficientPrivilege) and "row-level security" in (
-        getattr(getattr(exc, "diag", None), "message_primary", None) or ""
-    )
+def filtered(exc, check, oid):
+    """True when `exc` is the error `row_security = off` raises on a read RLS would
+    filter: SQLSTATE 42501 (never the message text, which lc_messages localizes) and the
+    relation, re-read on `check` (a usable connection: not the failed transaction), is
+    no longer fully readable. A lost SELECT grant is also 42501: that stays as it was."""
+    if not isinstance(exc, psycopg2.errors.InsufficientPrivilege):
+        return False
+    current = state(check, oid)
+    if not check.autocommit:
+        check.rollback()
+    return current is not None and not current.readable

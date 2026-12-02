@@ -33,6 +33,11 @@ CONFLICT_DETAIL = (
 )
 
 
+# Which server a session reached: its address, port and start time (a restarted or
+# another instance at the same address differs).
+SERVER = "SELECT host(inet_server_addr()),inet_server_port(),pg_postmaster_start_time()"
+
+
 class ReplayBehind(Exception):
     """The standby's replay position is below the generation's L (a lagging standby):
     the run ends `waiting_for_replay`, nothing changed."""
@@ -58,7 +63,7 @@ def read_chunk(backfill, statement, params, gen, *, relation):
     byte-capped, R)."""
     con, bound = backfill.snapshot_pg, gen["replay_bound"] or 0
     try:
-        with rls_failures(relation), con:
+        with rls_failures(relation, con), con:
             backfill._chunk_settings(con)
             with con.cursor() as cur:
                 cur.execute(f"SELECT pg_is_in_recovery(),{current_lsn(STANDBY)}-'0/0'::pg_lsn")
@@ -336,7 +341,18 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
         # post-check runs before finish_scan, so a change mid-copy never sets scan_done
         # (and copy_started makes the interrupted copy fatal).
         relation = (gen["relation_id"], *ab.table_name(table))
-        with rls_failures(relation), row_security.guarded_read(imp, backfill.pg, *relation):
+        # The checks run on backfill.pg, a connection of its own: with a DSN that reaches
+        # more than one standby it must be the server the copy reads, or they'd describe
+        # another server's replay.
+        if ab.query(imp, SERVER)[0] != ab.query(backfill.pg, SERVER)[0]:
+            raise GenerationFailed(
+                "the backfill's connections reached different standbys (the DSN resolves to "
+                "more than one server); use an endpoint that reaches one standby"
+            )
+        with (
+            rls_failures(relation, backfill.pg),
+            row_security.guarded_read(imp, backfill.pg, *relation),
+        ):
             gen = ab._copy_rows(backfill, imp, cur, table, gen, token, deadline, fault)
         with backfill.held(generation_id, token) as lease:
             lease.finish_scan(
