@@ -18,7 +18,8 @@ maintenance actions, which are also implemented as Flights.
 - [Operations](docs/operations.md): the `cdc_ops` status database and the operator-action Flights;
   [the action Flights API](docs/actions-api.md), for scripts and agents;
   [the operations Dive](docs/dive.md); [runbooks](docs/runbooks.md).
-- [Alerting](docs/alerting.md): alert rules, their severities and per-source thresholds (in progress for 0.2.0).
+- [Alerting](docs/alerting.md): the `alerts` view, its rules, severities and per-source thresholds,
+  and the notifier Flight that sends alerts to Slack, a webhook, PagerDuty or email, or only records them.
 - [Tables](docs/tables.md): which tables are captured, held states, and what source DDL does.
 - [Retention](docs/retention.md): compaction and consumer expiry; [upgrading](docs/upgrading.md).
 - [A read replica (standby) as the source](docs/read-replica.md).
