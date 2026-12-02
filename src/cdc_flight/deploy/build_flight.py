@@ -173,7 +173,7 @@ def _fetch(url):
 def on_pypi(version, fetch=_fetch):
     """Refuse a release that PyPI doesn't serve: its tag can exist before (or without) the
     publish, and a Flight pinned to it would fail its install on every run. PyPI must
-    return 200 for X.Y.Z, with at least one file, not yanked."""
+    return 200 for the version (X.Y.Z or X.Y.ZrcN), with at least one file, not yanked."""
     status, body = fetch(PYPI_JSON.format(package=PACKAGE, version=version))
     if status is None:
         raise ValueError(f"--package {version}: PyPI couldn't be reached to check the release")
