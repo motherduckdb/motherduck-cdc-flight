@@ -35,7 +35,33 @@ def source_binding(config):
 OBJECT_STAGES = frozenset({"objects_missing", "after_objects_created", "after_objects_present"})
 
 
-def bootstrap_log(con, config, *, create_objects=False, fault=None):
+def deployed(con, config, ops_database):
+    """releases.deployed_levels for a new source, from cdc_ops.flights (`ops_database`;
+    None, a local store or no such table: nothing deployed, so the gate stays closed)."""
+    import importlib.metadata
+
+    import duckdb
+
+    from cdc_flight.attach import LocalStore, attach_motherduck
+    from cdc_flight.config import quoted
+    from cdc_flight.releases import deployed_levels
+
+    if not ops_database:
+        return {}, [], False
+    try:
+        if not attach_motherduck(con, config.database, ops_database):
+            return {}, [], False
+        rows = con.execute(
+            f"SELECT command,flight_id,package_version FROM {quoted(ops_database)}.main.flights "
+            "WHERE source_id=?",
+            [config.source_id],
+        ).fetchall()
+    except (LocalStore, duckdb.Error):
+        return {}, [], False
+    return deployed_levels(rows, importlib.metadata.version("motherduck-pg-cdc-flight"))
+
+
+def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database=None):
     """Return (log, SourceInfo) using the same factory for CLI and embedding clients.
 
     Refuse legacy metadata before any PostgreSQL I/O. For a fresh store, observe
@@ -72,16 +98,26 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None):
         binding, major = source_binding(config)
         unit_config = UnitConfig(chunk_bytes=config.chunk_bytes)
         configured = _configured(config, binding, unit_config, major)
+        # The deploy ran before this store existed and recorded no levels: the ones it would
+        # have (the source's Flights in cdc_ops) decide the first registration's identity
+        # check, and are recorded below so the first ingest run agrees.
+        flights, absent, identity_default = deployed(con, config, ops_database)
         # A non-provisioning probe must not poison an empty store when objects
         # are missing. Provisioning still requires the durable marker first, so it
         # rehearses every check (including whether this role can create the objects)
         # before the marker: a refusal leaves no incomplete bootstrap behind.
         if create_objects:
-            rehearsed = check(configured, create_objects=True, fault=fault, rehearse=True)
+            rehearsed = check(
+                configured,
+                create_objects=True,
+                fault=fault,
+                rehearse=True,
+                identity_default=identity_default,
+            )
             if rehearsed:
                 fault("after_standby_slot")
         else:
-            info = check(configured, fault=fault)
+            info = check(configured, fault=fault, identity_default=identity_default)
         log = open_log(
             con,
             configured,
@@ -97,11 +133,23 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None):
                 if stage in OBJECT_STAGES:
                     fault(stage)
 
-            info = check(configured, create_objects=True, fault=objects_only)
+            info = check(
+                configured,
+                create_objects=True,
+                fault=objects_only,
+                identity_default=identity_default,
+            )
         if rehearsed:
             info.created.update(rehearsed)  # the rehearsal made the standby slot
         elif info.timeline is not None and not info.created.get("slot"):
             info.warnings.append(adopted_slot_warning(configured))
+    if not catalog:
+        from cdc_flight.releases import declare_absent, record_deployed
+
+        for command, flight_id in flights.items():
+            record_deployed(log.execute, command, flight_id)
+        for command in absent:
+            declare_absent(log.execute, command, "preflight")
     fault("before_register")
     log.register(
         info.identity, info.initial_lsn, info.tables, created=info.created, timeline=info.timeline

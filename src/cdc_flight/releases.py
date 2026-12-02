@@ -38,6 +38,24 @@ IDENTITY_DEFAULT = 7
 STAMP = {command: IDENTITY_DEFAULT for command in LOG_READERS}
 
 
+# The log readers a deploy file's `[destructive] enabled = false` leaves undeployed
+# (deploy_flights.DESTRUCTIVE; tests check they agree).
+DESTRUCTIVE_READERS = ("epoch", "delete-source")
+
+
+def deployed_levels(flights, version):
+    """What a deploy would have recorded, from this source's cdc_ops.flights rows
+    ([(command, flight_id, package_version)]): (deployed {command: flight_id} for the log
+    readers deployed at `version`, absent [destructive readers with no Flight], ready).
+    A new source's first registration uses it: the deploy ran before its store existed,
+    so it recorded nothing (deploy_flights: skipped:no_store)."""
+    deployed = {c: f for c, f, v in flights if c in LOG_READERS and v == version}
+    listed = {c for c, _, _ in flights}
+    absent = [c for c in DESTRUCTIVE_READERS if c not in listed]
+    ready = all(c in deployed or c in absent for c in LOG_READERS)
+    return deployed, absent, ready
+
+
 def identity_default_from(execute):
     """identity_default_ready over a store's recorded release levels (`execute`: the log
     store's, with its `{s}` prefix)."""

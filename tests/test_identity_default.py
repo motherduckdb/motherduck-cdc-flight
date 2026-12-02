@@ -170,3 +170,96 @@ def test_an_out_of_line_key_is_logged_in_the_old_tuple():
     assert update["new"][0].kind == "unchanged", (version, update["new"][0])
     assert update["old"] is not None, f"no old tuple on PostgreSQL {version}"
     assert update["old"][0].value == key, version
+
+
+def test_a_new_sources_levels_come_from_its_deployed_flights():
+    """The deploy ran before the store existed (it recorded nothing): what it would have
+    recorded, from cdc_ops.flights rows."""
+    from cdc_flight.deploy.deploy_flights import DESTRUCTIVE
+    from cdc_flight.releases import DESTRUCTIVE_READERS, LOG_READERS, deployed_levels
+
+    assert DESTRUCTIVE_READERS == DESTRUCTIVE
+    every = [(c, f"id-{c}", "0.3.0") for c in LOG_READERS]
+    assert deployed_levels(every, "0.3.0")[2] is True
+    opted_out = [r for r in every if r[0] not in DESTRUCTIVE]
+    deployed, absent, ready = deployed_levels(opted_out, "0.3.0")
+    assert ready and absent == list(DESTRUCTIVE) and set(deployed) == set(LOG_READERS) - set(absent)
+    older = [(c, f, "0.2.0" if c == "apply" else v) for c, f, v in every]
+    assert deployed_levels(older, "0.3.0")[2] is False  # an apply at an older release
+    assert deployed_levels([], "0.3.0")[2] is False  # nothing deployed (a local bootstrap)
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("deployed_ready", [True, False], ids=["flights-deployed", "none"])
+def test_a_new_source_registers_and_ingests_a_default_identity_table(
+    stores, monkeypatch, deployed_ready
+):
+    """A new source whose deploy ran before preflight: the first registration takes the
+    deployed Flights' levels (cdc_ops.flights, simulated) and records them, so the first
+    ingest run doesn't hold the default-identity TOAST table. With no Flights deployed (a
+    local bootstrap), FULL is still required, as before."""
+    import os
+
+    import conftest
+    from psycopg2 import sql
+
+    from cdc_flight import bootstrap
+    from cdc_flight.config import IngestConfig
+    from cdc_flight.preflight import PreflightError, query
+    from cdc_flight.releases import DESTRUCTIVE_READERS, LOG_READERS
+    from cdc_flight.source import Source
+
+    dsn = os.getenv("CDC_TEST_PG_DSN")
+    if not dsn:
+        pytest.skip("set CDC_TEST_PG_DSN for real PostgreSQL probes")
+    s, _ = stores
+    flights = {c: f"id-{c}" for c in LOG_READERS if c not in DESTRUCTIVE_READERS}
+    monkeypatch.setattr(
+        bootstrap,
+        "deployed",
+        lambda con, config, ops: (
+            (flights, list(DESTRUCTIVE_READERS), True) if deployed_ready else ({}, [], False)
+        ),
+    )
+    with Source(dsn) as source:
+        schema = source.schema
+        source.execute("CREATE TABLE docs (id int PRIMARY KEY, body text)")  # DEFAULT identity
+        source.execute("INSERT INTO docs VALUES (1, 'a')")
+        ingest = IngestConfig(
+            "rif",
+            "pr_" + schema,
+            "pr_" + schema,
+            (f"{schema}.docs",),
+            heartbeat=schema + ".pulse",
+            database=s.database.strip('"'),
+            dsn=dsn,
+            allow_local=True,
+            flush_seconds=0.1,
+            runtime_seconds=60,
+        )
+        try:
+            if not deployed_ready:
+                with pytest.raises(PreflightError, match="REPLICA IDENTITY FULL"):
+                    bootstrap.bootstrap_log(s.con, ingest, create_objects=True)
+                return
+            log, _ = bootstrap.bootstrap_log(s.con, ingest, create_objects=True)
+            levels = dict(log.execute("SELECT command,keyless_guard FROM {s}releases").fetchall())
+            assert all(levels[c] == IDENTITY_DEFAULT for c in flights), levels
+            source.execute("UPDATE docs SET body = 'b' WHERE id = 1")
+            assert run_once(log.config, log).status == "drained"
+            held = log.execute(
+                "SELECT held_reason FROM {s}tables WHERE table_name='docs'"
+            ).fetchone()
+            assert held == (None,), held
+        finally:
+            conftest.wait_slot_released(source.con, ingest.slot)
+            query(
+                source.con,
+                "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots "
+                "WHERE slot_name=%s AND NOT active",
+                [ingest.slot],
+            )
+            query(
+                source.con,
+                sql.SQL("DROP PUBLICATION IF EXISTS {}").format(sql.Identifier(ingest.publication)),
+            )

@@ -716,11 +716,11 @@ def check(
             # CDC_TABLES (optional afterwards; the registry is the table set) names them.
             if not config.tables:
                 raise PreflightError("CDC_TABLES is required to register")
-            # A first registration's Flights are all this release (a new source has no
-            # older ones), so the default replica identity is accepted.
+            # A first registration: `identity_default` from the Flights the deploy put in
+            # cdc_ops (bootstrap.deployed), which it records with the registration.
             for name in config.tables:
                 found = resolve(con, *table_name(name))
-                tables.append(validate_table(con, name, found, identity_default=True))
+                tables.append(validate_table(con, name, found, identity_default=identity_default))
         else:
             tables, held, present, stale, undeclared, held_names = classify(
                 con, config, registry, identity_default

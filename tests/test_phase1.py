@@ -758,8 +758,9 @@ def test_partition_leaf_identity_is_validated(stores, pg_phase1):
     with pytest.raises(TableInvalid, match="leaf partition"):
         validate_table(source.con, name, found)
     assert validate_table(source.con, name, found, identity_default=True)["name"] == "partitioned"
-    # A first registration's Flights are all this release: the default identity is accepted.
-    assert check(config, create_objects=True).tables[0]["name"] == "partitioned"
+    # A first registration whose deployed Flights are all this release accepts it.
+    registered = check(config, create_objects=True, identity_default=True)
+    assert registered.tables[0]["name"] == "partitioned"
 
 
 def test_capped_replay_no_progress_is_visible(config, log, tmp_path):
