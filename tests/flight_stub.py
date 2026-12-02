@@ -13,7 +13,9 @@ import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("build_flight", ROOT / "scripts/build_flight.py")
+SPEC = importlib.util.spec_from_file_location(
+    "build_flight", ROOT / "src/cdc_flight/deploy/build_flight.py"
+)
 build_flight = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build_flight)
 

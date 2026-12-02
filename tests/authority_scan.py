@@ -20,7 +20,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import build_flight  # noqa: E402
+from cdc_flight.deploy import build_flight  # noqa: E402
 
 CONFIG_KEY = re.compile(r"^CDC_[A-Z0-9_]+$")
 RUNTIME_KEY = re.compile(r"^(CDC|MOTHERDUCK)_[A-Z0-9_]+$")

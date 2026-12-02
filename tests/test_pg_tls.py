@@ -30,8 +30,9 @@ from cdc_flight.runtime import open_log
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import build_flight  # noqa: E402
 from flight_stub import SHA, VERSION, assert_stub_ok, stub_env, stub_for  # noqa: E402
+
+from cdc_flight.deploy import build_flight  # noqa: E402
 
 CA = "rds-us-east-1"
 PASSWORD = "tls-test-password-marker"

@@ -35,7 +35,7 @@ def main(repo):
             "cdc_flight" if name == "__init__.py" else f"cdc_flight.{name[:-3]}"
         )
     # build_flight.py's ENTRY, read without importing it (it imports from src/).
-    tree = ast.parse((repo / "scripts/build_flight.py").read_text())
+    tree = ast.parse((repo / "src/cdc_flight/deploy/build_flight.py").read_text())
     entry = next(
         ast.literal_eval(node.value)
         for node in tree.body

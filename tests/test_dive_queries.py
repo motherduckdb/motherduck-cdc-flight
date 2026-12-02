@@ -34,7 +34,9 @@ SNAPSHOT = json.loads((ROOT / "dive" / "queries.snapshot.json").read_text())
 SOURCE = SNAPSHOT["source"]
 EXAMPLE_RUN = "00000000-0000-4000-8000-000000000000"  # dive/src/queries.ts
 EXAMPLE_REQUEST = "dive-example-request"  # dive/src/queries.ts
-_spec = importlib.util.spec_from_file_location("deploy_dive", ROOT / "scripts" / "deploy_dive.py")
+_spec = importlib.util.spec_from_file_location(
+    "deploy_dive", ROOT / "src/cdc_flight/deploy/deploy_dive.py"
+)
 deploy_dive = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(deploy_dive)
 

@@ -733,7 +733,7 @@ def test_the_source_default_is_baked_once():
         assert drop_mode.effective(None, "retire") == "retire"  # a config's (tests, CLI)
     finally:
         drop_mode._baked = None
-    path = Path(__file__).resolve().parents[1] / "scripts/build_flight.py"
+    path = Path(__file__).resolve().parents[1] / "src/cdc_flight/deploy/build_flight.py"
     spec = importlib.util.spec_from_file_location("build_flight", path)
     bf = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(bf)
