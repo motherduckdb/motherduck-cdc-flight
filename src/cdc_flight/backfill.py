@@ -22,6 +22,7 @@ import logging
 import tempfile
 import time
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -31,7 +32,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from psycopg2 import sql
 
-from cdc_flight import deletes_mode, generations, sql_fold, sql_path
+from cdc_flight import deletes_mode, generations, row_security, sql_fold, sql_path
 from cdc_flight import generation_commands as commands
 from cdc_flight import publication_commands as pub
 from cdc_flight.apply import (
@@ -163,6 +164,21 @@ def exclusion_change(columns, gen):
     return {"excluded_columns": exclusion.to_json(gen["generation_id"])}
 
 
+@contextmanager
+def rls_failures(relation):
+    """A read that row-level security stopped (row_security.py) fails the generation:
+    guarded_read's refusal, or row_security=off's error on a read RLS would filter."""
+    try:
+        yield
+    except row_security.Refused as exc:
+        raise GenerationFailed(str(exc)) from exc
+    except psycopg2.errors.InsufficientPrivilege as exc:
+        if not row_security.filtered(exc):
+            raise
+        _, schema, name = relation
+        raise GenerationFailed(row_security.stopped(f"{schema}.{name}")) from exc
+
+
 def standby_backfill():
     """The standby backfill module, imported lazily: only an external source's backfill
     (CDC_HEARTBEAT_WRITER=external) uses it."""
@@ -282,6 +298,11 @@ class Backfill(SqlWrite, Apply):
             Column(n, duck_type(oid, mod, types, n in keys), oid, mod) for n, oid, mod, _ in rows
         ]
         return columns, {n: fmt for n, _, _, fmt in rows}
+
+    def row_security_refusal(self, relation_id, table):
+        """Why row-level security keeps the role from reading the whole table, or None
+        (row_security.py). A captured table isn't held for it, so every start checks."""
+        return row_security.refusal(table, row_security.state(self.pg, relation_id))
 
     def verify_source(self, table, gen):
         """Fail the generation if the source no longer matches what it builds.
@@ -408,6 +429,9 @@ class Backfill(SqlWrite, Apply):
         ).fetchone()
         if held and held[0]:
             raise ApplyError(f"{table}: source table {held[0]} ({held[1]}); backfill refused")
+        why = self.row_security_refusal(relation_id, table)
+        if why:
+            raise ApplyError(f"{why}; backfill refused")
         # An unverified widening first: its text names the way out (the key-change wait
         # its hold queues would only say to run ingest).
         self.refuse_widened(relation_id, table)
@@ -715,10 +739,14 @@ class Backfill(SqlWrite, Apply):
         if self.external(gen):
             limit = self._chunk_rows
             rows, size, capped, replay = standby_backfill().read_chunk(
-                self, statement, [*params, limit], gen
+                self, statement, [*params, limit], gen, relation=(gen["relation_id"], schema, name)
             )
         else:
-            rows, size, capped = self.read_chunk(statement, [*params, self.config.chunk_rows])
+            rows, size, capped = self.read_chunk(
+                statement,
+                [*params, self.config.chunk_rows],
+                relation=(gen["relation_id"], schema, name),
+            )
         positions = [next(i for i, c in enumerate(columns) if c.name == k) for k in keys]
         last = [rows[-1][i] for i in positions] if rows else json.loads(gen["chunk_key"] or "null")
         current = self.staging_current(gen, schema)
@@ -765,14 +793,17 @@ class Backfill(SqlWrite, Apply):
                 fault("after_chunk_commit")
         return len(rows)
 
-    def read_chunk(self, statement, params):
+    def read_chunk(self, statement, params, *, relation):
         """Stream one chunk with a server-side cursor, stopping at max_chunk_bytes
-        of text. Returns (rows, text bytes, byte-capped)."""
+        of text. Returns (rows, text bytes, byte-capped). `relation` (oid, schema, name):
+        the read runs under row_security.guarded_read, whose post-check is inside this
+        transaction, before the chunk reaches staging."""
         con = self.snapshot_pg
         try:
-            with con:
+            with rls_failures(relation), con:
                 self._chunk_settings(con)
-                rows, size, capped = self._fetch_chunk(con, statement, params)
+                with row_security.guarded_read(con, con, *relation):
+                    rows, size, capped = self._fetch_chunk(con, statement, params)
         except (psycopg2.errors.UndefinedColumn, psycopg2.errors.UndefinedTable) as exc:
             raise GenerationFailed(f"source table changed during backfill: {type(exc).__name__}")
         return rows, size, capped

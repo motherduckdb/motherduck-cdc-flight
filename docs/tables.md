@@ -116,6 +116,12 @@ that also restricts apply and backfill to its tables.
 | its OID, not in the publication | `unpublished` | held |
 | its OID, failing a per-table check | see below | held; after the DBA's fix, a resync |
 
+**Row-level security.** Preflight and add-table refuse a new table that row-level security
+keeps the CDC role from reading in full (`row_security`; see
+[setup.md](setup.md#3-the-dba-script-part-1-the-role-stop)). It isn't a hold: a captured
+table in that state keeps applying its changes, preflight reports it as a warning, and its
+backfill or resync is refused until it's fixed.
+
 **Per-table checks** (preflight's checks about one table) hold that table and never
 the source:
 

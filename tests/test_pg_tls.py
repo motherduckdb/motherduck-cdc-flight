@@ -234,7 +234,7 @@ def test_unbaked_tls_options_are_unchanged(dsn, allow_local, expect):
     )
     options = preflight.connection_options(config(dsn, allow_local))
     # Format 2 pins text output independently of transport authentication.
-    assert options.pop("options").endswith("-c client_encoding=UTF8")
+    assert options.pop("options").endswith("-c client_encoding=UTF8 -c row_security=off")
     assert options == {**base, **expect}
 
 
