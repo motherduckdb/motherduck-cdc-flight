@@ -2,7 +2,7 @@
 
 The CLI calls these with live objects, and the drift tests call the same functions,
 so the lines a Flight prints are the lines the tests check against
-flights/charts/<command>.mmd. Everything that reaches the run goes through
+src/cdc_flight/deploy/charts/<command>.mmd. Everything that reaches the run goes through
 flightlog, which never raises and does no I/O but printing. The only extra reads
 here are the backfill's resume state and row estimate, made once before the run.
 """

@@ -56,10 +56,8 @@ from cdc_flight import (
 )
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.config import DEFAULT_DATABASE, identifier
-from cdc_flight.deploy import build_flight
+from cdc_flight.deploy import build_flight, origin
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS
-
-ROOT = Path(__file__).resolve().parents[3]  # the checkout
 
 # Creation order: a Flight's dependencies come first (ingest bakes apply's id into its
 # config; the action Flights bake backfill's and compact's into their OWNER).
@@ -869,11 +867,11 @@ class MD:
         from cdc_flight.attach import attach_motherduck
         from cdc_flight.config import quoted
 
-        # The level recorded is this code's: it must be the package being deployed (the
-        # checkout pinned() checked), not some other installed cdc_flight.
-        here = Path(releases.__file__).resolve()
-        if not here.is_relative_to(build_flight.ROOT / "src"):
-            raise RuntimeError(f"cdc_flight is imported from {here}, not this checkout's src/")
+        # The level recorded is this code's: the cdc_flight these deploy tools belong to (the
+        # checkout pinned() checked, or the installed release), never some other copy.
+        here = Path(releases.__file__).resolve().parent
+        if here != origin.HERE.parent:
+            raise RuntimeError(f"cdc_flight is imported from {here}, not {origin.HERE.parent}")
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -1459,9 +1457,11 @@ def main(argv=None, md=None, version=None):
         src = load_source(args.source_file)
     except SourceError as exc:
         raise SystemExit(f"{args.source_file}: {exc}") from None
+    except OSError as exc:
+        raise SystemExit(f"{args.source_file}: {exc.strerror}") from None
     try:
         if version is None:
-            version = build_flight.pinned(src.package)
+            version = build_flight.release_version(src.package, args.source_file.name)
         if build_flight.released(src.package):
             build_flight.on_pypi(src.package)  # a release must be installable before a plan
     except ValueError as exc:
@@ -1472,7 +1472,10 @@ def main(argv=None, md=None, version=None):
     # The notifier's id, for the kicks; part of the desired config, so in the plan digest.
     src = dataclasses.replace(src, notify_flight=md.notify_flight_id())
     steps = plan(md, src, version, adopt=args.adopt, disable_ingest=args.disable_ingest)
-    print(f"source {src.source} in {src.org} at {src.package[:12]} (version {version}):")
+    if origin.checkout_root() is None:
+        print(f"source {src.source} in {src.org}, release {version} (installed package):")
+    else:
+        print(f"source {src.source} in {src.org} at {src.package[:12]} (version {version}):")
     for step in steps:
         print("  " + step.line())
     refused = [s for s in steps if s.action == "REFUSE"]

@@ -864,7 +864,7 @@ def deliver(con, settings, transport, now_s, budget_s=60):
 
 
 def step(node, state, **fields):
-    """A Flight Explainer progress line (flights/charts/notify.mmd)."""
+    """A Flight Explainer progress line (src/cdc_flight/deploy/charts/notify.mmd)."""
     extra = "".join(f" {k}={v}" for k, v in fields.items())
     print(f"@flight-run {node} {state}{extra}", flush=True)
 

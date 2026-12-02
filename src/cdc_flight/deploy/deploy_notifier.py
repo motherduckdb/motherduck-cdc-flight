@@ -26,7 +26,7 @@ import tomllib
 from pathlib import Path
 
 from cdc_flight import notifier
-from cdc_flight.deploy import build_notifier
+from cdc_flight.deploy import build_notifier, origin
 from cdc_flight.deploy import deploy_flights as df
 
 COMMAND = "notify"
@@ -34,7 +34,7 @@ SOURCE = "*"
 DEFAULT_SCHEDULE = "*/5 * * * *"
 MAX_RUNTIME_S = 240  # below the notifier's lease (notifier.LEASE_S)
 NO_CHANNELS_LINE = "channels: none (alerts recorded only)"
-CHART = Path(__file__).resolve().parents[3] / "flights/charts/notify.mmd"
+CHART = Path(__file__).resolve().parent / "charts" / "notify.mmd"
 SCHEMA = {
     "": {"org", "notifier", "alerts"},
     "notifier": {
@@ -233,6 +233,8 @@ def main(argv=None, md=None):
         nf = load(args.file)
     except SourceError as exc:
         raise SystemExit(f"{args.file}: {exc}") from None
+    except OSError as exc:
+        raise SystemExit(f"{args.file}: {exc.strerror}") from None
     md = md or df.MD(df.connect())
     org, user = md.user_info()
     if org != nf.org:
@@ -244,6 +246,7 @@ def main(argv=None, md=None):
             f"refused: missing Flights secret {nf.secret!r} (create it in the MotherDuck UI)"
         )
     step = plan(md, nf, adopt=args.adopt)
+    print(f"notifier, {origin.describe()}:")
     print(
         f"notifier in {nf.org} ({len(build_notifier.source().encode())} bytes, {build_notifier.requirements().strip()}):"
     )

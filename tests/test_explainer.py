@@ -1,6 +1,6 @@
 """Flight Explainer instrumentation: charts, progress lines, and their agreement.
 
-Charts are flights/charts/<command>.mmd (passed as the Flight's metadata.chart). The
+Charts are src/cdc_flight/deploy/charts/<command>.mmd (passed as the Flight's metadata.chart). The
 drift tests run the same explain.* functions the CLI runs, on real local or PG
 scenarios, capture stdout, and check every line against that command's chart the way
 the Flight Explainer does (MotherDuck's get_flight_viz_guide). They also require the
@@ -92,7 +92,7 @@ def parse_chart(text):
 
 
 def chart(command):
-    return parse_chart((ROOT / "flights/charts" / f"{command}.mmd").read_text())
+    return parse_chart((ROOT / "src/cdc_flight/deploy/charts" / f"{command}.mmd").read_text())
 
 
 @pytest.mark.parametrize("command", COMMANDS)
@@ -115,7 +115,7 @@ def test_build_writes_the_chart_next_to_the_stub(tmp_path):
     out = tmp_path / "ingest_flight.py"
     build_flight.write("ingest", out, SHA, VERSION)
     chart_file = out.with_suffix(".chart.mmd")
-    assert chart_file.read_text() == (ROOT / "flights/charts/ingest.mmd").read_text()
+    assert chart_file.read_text() == (ROOT / "src/cdc_flight/deploy/charts/ingest.mmd").read_text()
     assert "@flight-run" not in chart_file.read_text()
     # The chart is never in the source.
     assert "flowchart" not in out.read_text()

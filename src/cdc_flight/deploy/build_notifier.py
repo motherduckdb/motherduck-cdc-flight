@@ -11,12 +11,16 @@ each run); the external heartbeat monitor covers that.
 
 import argparse
 import hashlib
+import importlib.metadata
 import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[3]  # the checkout
-SRC = ROOT / "src" / "cdc_flight"
+from cdc_flight.deploy import origin
+
+# The cdc_flight package this module belongs to: a checkout's src/cdc_flight, or the
+# installed release's.
+SRC = Path(__file__).resolve().parents[1]
 # In load order: each imports only those before it.
 MODULES = ("ops_schema", "alert_rules", "alert_view", "notifier")
 LIMIT = 200_000  # MotherDuck's Flight source limit
@@ -44,9 +48,14 @@ if __name__ == "__main__":
 
 
 def duckdb_pin():
-    """The duckdb version the package pins (pyproject.toml): MotherDuck's supported one."""
-    deps = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["dependencies"]
-    [pin] = [d for d in deps if d.startswith("duckdb==")]
+    """The duckdb version the package pins: MotherDuck's supported one. From the checkout's
+    pyproject.toml, else the installed release's metadata (the same string)."""
+    root = origin.checkout_root()
+    if root is not None:
+        deps = tomllib.loads((root / "pyproject.toml").read_text())["project"]["dependencies"]
+    else:
+        deps = importlib.metadata.requires(origin.PACKAGE) or []
+    [pin] = [d for d in deps if d.startswith("duckdb==") and ";" not in d]
     return pin
 
 

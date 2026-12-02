@@ -31,6 +31,7 @@ Documentation = "https://github.com/motherduckdb/motherduck-pg-cdc-flight/tree/m
 cdc-flight = "cdc_flight.cli:main"
 cdc-flight-tables = "cdc_flight.tables_cli:main"
 cdc-flight-label = "cdc_flight.label_cli:main"
+cdc-flight-deploy = "cdc_flight.deploy.main:main"
 
 [dependency-groups]
 dev = [
@@ -48,11 +49,14 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["src/cdc_flight"]
 
+# hatch_build.py adds the operations Dive's bundle (when built) to both artifacts.
+[tool.hatch.build.hooks.custom]
+
 # The sdist holds what a source build needs, the changelog and the license files: no tests (they need
-# PostgreSQL and MotherDuck fixtures), Dive, docs or scripts. tests/test_dist.py checks both
-# artifacts' file lists.
+# PostgreSQL and MotherDuck fixtures), Dive sources, docs or scripts; the build hook adds the Dive's
+# bundle. tests/test_dist.py checks both artifacts' file lists.
 [tool.hatch.build.targets.sdist]
-only-include = ["src/cdc_flight", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE"]
+only-include = ["src/cdc_flight", "hatch_build.py", "README.md", "CHANGELOG.md", "LICENSE", "NOTICE"]
 
 [tool.hatch.metadata.hooks.fancy-pypi-readme]
 content-type = "text/markdown"

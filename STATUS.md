@@ -62,18 +62,23 @@ experimental release without official support. How to work in the repository is 
 **Planned for 0.3.0:**
 
 - dropping the `REPLICA IDENTITY FULL` requirement for tables with TOAST-able columns (**done**, item 11);
-- Supabase qualification (item 1), with what it needs: a CA option per provider, and IPv6 reachability or a
-  documented workaround;
+- a CA-file option: a customer's own CA certificate baked into the Flights, so any database can use
+  `verify-full` (item 1);
+- SSH tunnels through a bastion host, for databases without a public endpoint (item 13);
+- refusing tables with row-level security that would make a backfill read fewer rows than exist (item 14);
 - delete-source removing its own Flights (item 8);
 - a soft-delete mode (**done**, item 12);
-- upgrade commands that need no repository checkout (item 7).
+- upgrade commands that need no repository checkout (**done**, item 7).
 
 A pre-production soak on realistic traffic follows 0.3.0. The items below keep their detail.
 
 1. **Provider qualification**, in this order: Amazon Aurora PostgreSQL (**done** 2026-12-01: 17.11 from the writer;
-   readers aren't supported), Supabase (next), Neon, Google Cloud SQL for PostgreSQL, Azure Database for
-   PostgreSQL. Each run checks enabling logical replication and the grants, TLS with `verify-full` (only RDS
-   CA bundles ship today; Cloud SQL and Azure likely need another CA option), whether a Flight can reach it
+   readers aren't supported), Supabase, Neon, Google Cloud SQL for PostgreSQL, Azure Database for
+   PostgreSQL. **Supabase findings so far:** Flights have no IPv6 egress and Supabase's direct endpoint is
+   IPv6-only, so a source needs a paid plan with the IPv4 add-on (the Free plan can't be a source); the
+   projects checked share one self-signed CA root, which the CA-file option can bake. Each run checks
+   enabling logical replication and the grants, TLS with `verify-full` (RDS CA bundles ship; other providers will
+   use the CA-file option), whether a Flight can reach it
    (IPv4-only egress versus IPv6-only endpoints, private networking), poolers, what failover does to the slot,
    idle suspension (Neon), and a full ingest, backfill, apply and delete-source cycle. Results go
    into the qualification tables in [docs/read-replica.md](docs/read-replica.md) and [docs/limits.md](docs/limits.md).
@@ -96,10 +101,11 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
    Next: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
    would also catch a same-name drop and re-add.
-7. **Upgrade experience.** Ship the deploy tools (`deploy_flights.py`, `deploy_dive.py` and
-   `deploy_notifier.py`) as package commands, so an upgrade is `pip install -U` plus one command without a
-   repository checkout. **Done in 0.2.0:** the Dive shows each source's package version and flags a newer
-   release on PyPI ([docs/dive.md](docs/dive.md#package-version)).
+7. **Upgrade experience.** **Done:** the deploy tools ship as `cdc-flight-deploy flights|dive|notifier`,
+   so an upgrade is one `uvx --from motherduck-pg-cdc-flight==X.Y.Z` command per step, without a
+   repository checkout; an installed command deploys its own release only, and a commit pin still uses a
+   checkout's `scripts/` ([docs/upgrading.md](docs/upgrading.md)). **Done in 0.2.0:** the Dive shows each
+   source's package version and flags a newer release on PyPI ([docs/dive.md](docs/dive.md#package-version)).
 8. **delete-source stops its own Flights.** Today delete-source deletes the source but leaves its Flights deployed,
    so the scheduled ingest and apply keep running and refuse every time ("source … was deleted"). It could unschedule or
    delete the source's Flights itself (it knows their ids from `cdc_ops.flights`), or `deploy_flights.py` could offer a
@@ -121,6 +127,16 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    5), changes the frozen apply-protocol steps 4 and 5 in soft mode only, and a resync drops the tombstones
    ([dev-docs/apply.md](dev-docs/apply.md#soft-deletes), [docs/tables.md](docs/tables.md#soft-deletes)).
    History tables (every change kept as a row) get a design only.
+13. **SSH tunnels.** The PostgreSQL Flights connect through an SSH bastion host when the database has no
+   public endpoint: a pinned host key, a private key in a Flights secret, the tunnel settings baked into the
+   Flights like the CA, and `verify-full` through the tunnel wherever a CA option covers the database (an RDS
+   database behind a tunnel must use the RDS CA).
+   Flights can reach port 22 outbound. Transport only: no log format or fold-rule change.
+14. **Row-level security.** A table whose policies would hide rows from the replication role reads as
+   fewer rows (or as empty) without an error. Source connections will turn that into an error, and preflight
+   will refuse such tables before a backfill. A table still qualifies when the role is exempt (it owns the table
+   without `FORCE ROW LEVEL SECURITY`, or has `BYPASSRLS`) or has its own policy that reads every row; a table
+   already published is reported, not refused.
 
 ## Constraints
 

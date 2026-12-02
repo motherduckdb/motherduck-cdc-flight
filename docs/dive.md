@@ -495,11 +495,12 @@ Run this as the owner of `cdc_ops` and its Flights, only with approval:
 1. Create the share of `cdc_ops`, named after it, with `UPDATE AUTOMATIC`: for the org,
    `CREATE SHARE cdc_ops FROM cdc_ops (ACCESS ORGANIZATION, VISIBILITY DISCOVERABLE, UPDATE AUTOMATIC)`;
    for the owner only, `(ACCESS RESTRICTED, UPDATE AUTOMATIC)`. It returns the share URL.
-2. Bundle the Dive: `cd dive && npm ci && npm run bundle`. This needs Node.js 22; without
-   it, bundle in a `node:22` container ([setup.md](setup.md#tools)).
-3. Dry run: `uv run python scripts/deploy_dive.py --share md:_share/cdc_ops/<id>`. It prints the
-   plan and connects to nothing.
-4. Deploy: `uv run python scripts/deploy_dive.py --share … --expect-user <owner> --apply`.
+2. Dry run: `cdc-flight-deploy dive --share md:_share/cdc_ops/<id>`, run as
+   `uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy dive …` (or after
+   `pip install`). The release ships the bundled Dive. It prints the plan and connects to nothing.
+   From a checkout, bundle first (`cd dive && npm ci && npm run bundle`, Node.js 22, or a `node:22`
+   container, [setup.md](setup.md#tools)) and run `uv run python scripts/deploy_dive.py` instead.
+3. Deploy: `cdc-flight-deploy dive --share … --expect-user <owner> --apply`.
    - **The action Flights need no flag** when `deploy_flights.py --apply` has written the
      source's rows to `cdc_ops.flights`: the Dive reads them at runtime.
    - **A source deployed before `cdc_ops.flights` existed** has no rows until its next
