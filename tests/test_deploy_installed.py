@@ -235,3 +235,17 @@ def test_the_notifier_pin_from_metadata_equals_pyproject():
     assert json.dumps(build_notifier.requirements()) == json.dumps(
         build_notifier.duckdb_pin() + "\n"
     )
+
+
+def test_installed_mode_takes_a_release_candidate_as_a_release(monkeypatch):
+    """An installed 0.3.0rc1 deploys a 0.3.0rc1 pin, and refuses 0.3.0 (and vice versa) with
+    the release message, never the commit one."""
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.3.0rc1")
+    assert origin.release("0.3.0rc1", "shop.toml") == "0.3.0rc1"
+    with pytest.raises(
+        origin.OriginError, match='pins package = "0.3.0". Set package = "0.3.0rc1"'
+    ):
+        origin.release("0.3.0", "shop.toml")
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.3.0")
+    with pytest.raises(origin.OriginError, match="uvx --from motherduck-pg-cdc-flight==0.3.0rc1"):
+        origin.release("0.3.0rc1", "shop.toml")

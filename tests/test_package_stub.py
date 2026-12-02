@@ -446,7 +446,7 @@ def test_a_release_pin_is_its_tag_checked_out_and_merged(repo):
         build_flight.pinned(VERSION, repo, "main")
     _git(repo, "switch", "-q", "--detach", f"v{VERSION}")
     assert build_flight.pinned(VERSION, repo, "main") == VERSION
-    for bad in ("0.1", "v0.1.0", "0.1.0rc1", "main"):
+    for bad in ("0.1", "v0.1.0", "0.1.0-rc1", "0.1.0RC1", "0.1.0a1", "main"):
         with pytest.raises(ValueError, match="40-hex commit SHA or a released version"):
             build_flight.pinned(bad, repo, "main")
     # A tag on an unmerged commit, and one whose pyproject names another version.
