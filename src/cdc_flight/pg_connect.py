@@ -4,7 +4,7 @@ import psycopg2
 from psycopg2.extensions import parse_dsn
 from psycopg2.extras import LogicalReplicationConnection
 
-from cdc_flight import pg_ca
+from cdc_flight import pg_ca, ssh_tunnel
 from cdc_flight.text_settings import connection_settings
 
 KEEPALIVE = "-c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3"
@@ -33,7 +33,13 @@ def connection_options(config):
         options["ssl_min_protocol_version"] = "TLSv1.2"
     else:
         options.setdefault("sslmode", "disable" if config.allow_local else "require")
-    pg_ca.note_options(options)
+    if ssh_tunnel.baked():
+        # A baked tunnel (ssh_tunnel.py): libpq connects to the local forward; `host` stays,
+        # so verify-full checks the database's own name and sends it as SNI.
+        host, port = ssh_tunnel.check_target(options, config.allow_local)
+        options["hostaddr"] = "127.0.0.1"
+        options["port"] = str(ssh_tunnel.local_port(host, port))
+    pg_ca.note_options(options, via="ssh" if ssh_tunnel.baked() else None)
     return options
 
 
@@ -46,11 +52,22 @@ def connect(config, *, replication=False, keepalive=False):
     if keepalive:
         options["options"] = f"{options['options']} {KEEPALIVE}"
         options.update(keepalives="1", keepalives_idle="30", keepalives_interval="10")
+    refused = ssh_tunnel.refusals()
+    try:
+        if replication:
+            con = psycopg2.connect(**options, connection_factory=LogicalReplicationConnection)
+        else:
+            con = psycopg2.connect(**options)
+    except psycopg2.OperationalError:
+        # Through a tunnel, a forward the bastion refused reaches libpq as a closed
+        # connection: say it was the bastion (E4), not the database.
+        error = ssh_tunnel.forward_refused(refused)
+        if error is not None:
+            raise error from None
+        raise
     if replication:
-        con = psycopg2.connect(**options, connection_factory=LogicalReplicationConnection)
         pg_ca.note_in_use(con.info.ssl_in_use)
         return con
-    con = psycopg2.connect(**options)
     pg_ca.note_in_use(con.info.ssl_in_use)
     con.autocommit = True
     query(con, f"SET statement_timeout='{STATEMENT_TIMEOUT}'")

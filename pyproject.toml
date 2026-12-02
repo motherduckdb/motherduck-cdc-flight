@@ -22,6 +22,19 @@ classifiers = [
 ]
 dependencies = ["duckdb==1.5.6", "psycopg2-binary==2.9.11", "psycopg[binary]==3.3.7", "pyarrow==23.0.1"]
 
+# `[ssh]`: an SSH tunnel to a bastion host (cdc_flight/ssh_tunnel.py), installed only by the Flights of
+# a source with one. Pinned exactly, its whole closure (uv pip compile; tests/test_ssh_extra.py).
+[project.optional-dependencies]
+ssh = [
+    "bcrypt==5.1.0",
+    "cffi==2.1.1",
+    "cryptography==51.0.0",
+    "invoke==3.0.3",
+    "paramiko==5.1.0",
+    "pycparser==3.12",
+    "pynacl==1.6.2",
+]
+
 [project.urls]
 Homepage = "https://github.com/motherduckdb/motherduck-pg-cdc-flight"
 Repository = "https://github.com/motherduckdb/motherduck-pg-cdc-flight"
@@ -40,6 +53,7 @@ dev = [
     "ruff>=0.12,<1",
     "pytest-xdist>=3.6,<4",
     "basedpyright==1.40.2",
+    "motherduck-pg-cdc-flight[ssh]",
 ]
 
 [build-system]
@@ -76,6 +90,7 @@ markers = [
     "motherduck: requires CDC_TEST_MD=1",
     "md_gate: heavy MotherDuck test; runs only with CDC_TEST_MD_GATE=1 or -m md_gate",
     "replica: needs a primary + standby pair (compose profile replica, CDC_TEST_REPLICA_DSNS)",
+    "ssh: needs the SSH bastion pair (compose profile ssh, CDC_TEST_SSH_DIR)",
 ]
 
 [tool.ruff]

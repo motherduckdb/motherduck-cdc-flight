@@ -42,13 +42,41 @@ def lsn_text(lsn):
     return f"{lsn >> 32:X}/{lsn & 0xFFFFFFFF:X}"
 
 
+def connect(conninfo, timeout):
+    """libpq's non-blocking connect, polled here within `timeout` seconds. psycopg's blocking
+    PGconn.connect holds the GIL while it waits, which would stall an SSH tunnel's forward
+    (ssh_tunnel.py runs in this process's threads). The result is what PQconnectdb returns:
+    check its status."""
+    conn = pq.PGconn.connect_start(conninfo)
+    deadline = time.monotonic() + timeout
+    status = pq.PollingStatus.WRITING
+    while conn.status != pq.ConnStatus.BAD and status not in (
+        pq.PollingStatus.OK,
+        pq.PollingStatus.FAILED,
+    ):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if status == pq.PollingStatus.READING:
+            select.select([conn.socket], [], [], remaining)
+        else:
+            select.select([], [conn.socket], [], remaining)
+        status = pq.PollingStatus(conn.connect_poll())
+    return conn
+
+
 class ReplicationStream:
     def __init__(self, options, *, fence=None):
+        from cdc_flight import ssh_tunnel
+
         conninfo = make_dsn(**options, replication="database")
-        self.conn = pq.PGconn.connect(conninfo.encode())
+        refused = ssh_tunnel.refusals()
+        self.conn = connect(conninfo.encode(), float(options.get("connect_timeout") or 10))
         if self.conn.status != pq.ConnStatus.OK:
             self.conn.finish()
-            raise ReplicationError("replication connection failed")
+            error = ssh_tunnel.forward_refused(refused)
+            # A forward the bastion refused (ssh_tunnel E4) is named; libpq's text never is.
+            raise ReplicationError(str(error) if error else "replication connection failed")
         self.fence = fence
         self.acked = None
         self.fenced = None

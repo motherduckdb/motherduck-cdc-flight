@@ -8,7 +8,8 @@
         "flight_id",
         "motherduck_token",
         "pg_dsn",
-        "run_id"
+        "run_id",
+        "ssh_key"
       ],
       "postgres": {
         "connect": "replication",
@@ -43,7 +44,8 @@
         "flight_id",
         "motherduck_token",
         "pg_dsn",
-        "run_id"
+        "run_id",
+        "ssh_key"
       ],
       "postgres": {
         "connect": "replication",
@@ -120,7 +122,8 @@
         "flight_id",
         "motherduck_token",
         "pg_dsn",
-        "run_id"
+        "run_id",
+        "ssh_key"
       ],
       "postgres": {
         "connect": "replication",
@@ -233,7 +236,8 @@
         "flight_id",
         "motherduck_token",
         "pg_dsn",
-        "run_id"
+        "run_id",
+        "ssh_key"
       ],
       "postgres": {
         "connect": "catalog",
@@ -299,7 +303,8 @@
         "flight_id",
         "motherduck_token",
         "pg_dsn",
-        "run_id"
+        "run_id",
+        "ssh_key"
       ],
       "postgres": {
         "connect": "replication",
@@ -338,7 +343,8 @@
         "flight_id",
         "motherduck_token",
         "pg_dsn",
-        "run_id"
+        "run_id",
+        "ssh_key"
       ],
       "postgres": {
         "connect": "replication",
@@ -391,7 +397,8 @@
     "motherduck_token": "the runtime's MotherDuck token",
     "pg_dsn": "the PostgreSQL DSN, from the variable CDC_DSN_ENV or OWNER.dsn_env names",
     "flight_id": "the runtime's MOTHERDUCK_FLIGHT_ID",
-    "run_id": "the runtime's MOTHERDUCK_FLIGHT_RUN_ID"
+    "run_id": "the runtime's MOTHERDUCK_FLIGHT_RUN_ID",
+    "ssh_key": "the SSH tunnel's private key, from <secret>_SSH_PRIVATE_KEY (ssh_tunnel.key_variable), only when a tunnel is baked"
   },
   "sites": [
     {
@@ -1135,6 +1142,22 @@
       "effect": "message",
       "commands": [],
       "note": "the owner's statements to fix the first registration's members, in a refusal"
+    },
+    {
+      "kind": "env",
+      "module": "ssh_tunnel",
+      "function": "load_key",
+      "token": "<key_variable(secret)>",
+      "slot": "ssh_key",
+      "effect": "reads",
+      "commands": [
+        "backfill",
+        "delete-source",
+        "epoch",
+        "ingest",
+        "preflight",
+        "table-membership"
+      ]
     },
     {
       "kind": "pg_write",

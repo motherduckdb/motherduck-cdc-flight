@@ -203,15 +203,16 @@ def label(options):
     return "system" if root == "system" else "dsn" if root else "default"
 
 
-def note_options(options):
+def note_options(options, via=None):
     """Record what a connection asks for; the first time, log one line (stderr, never
-    the DSN): `postgres tls=<sslmode> ca=<label>`."""
+    the DSN): `postgres tls=<sslmode> ca=<label>`, plus ` via=ssh` through a tunnel."""
     global _requested, _logged
     _requested = (options.get("sslmode"), label(options))
     if not _logged:
         _logged = True
         mode, ca = _requested
-        print(f"postgres tls={mode} ca={ca or 'none'}", file=sys.stderr, flush=True)
+        line = f"postgres tls={mode} ca={ca or 'none'}" + (f" via={via}" if via else "")
+        print(line, file=sys.stderr, flush=True)
 
 
 def note_in_use(in_use):

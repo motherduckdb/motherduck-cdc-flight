@@ -251,7 +251,7 @@ def test_the_replication_stream_gets_the_forced_options(monkeypatch):
     from cdc_flight import replication
 
     class PGconn:  # psycopg's PGconn is immutable: replace the module replication uses
-        connect = staticmethod(capture)
+        connect_start = staticmethod(capture)
 
     monkeypatch.setattr(replication, "pq", type("pq", (), dict(PGconn=PGconn)))
     pg_ca.bake(CA)
@@ -292,7 +292,9 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
     calls = {}
     for name in sorted(modules):
         text = (ROOT / "src/cdc_flight" / f"{name}.py").read_text()
-        found = re.findall(r"psycopg2?\.connect\(|PGconn\.connect\(|\bconnect\(\*\*", text)
+        found = re.findall(
+            r"psycopg2?\.connect\(|PGconn\.connect(?:_start)?\(|\bconnect\(\*\*", text
+        )
         if found:
             calls[name] = len(found)
     # pg_connect: preflight's connection layer, split out so backfill can import
