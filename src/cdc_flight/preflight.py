@@ -628,6 +628,63 @@ def classify(con, config, registry, identity_default=False):
     return tables, held, present, stale, undeclared, names
 
 
+POOLER = (
+    "connection poolers can't carry logical replication; use the database's direct endpoint "
+    "(on Supabase: db.<project-ref>.supabase.co, which needs the IPv4 add-on)"
+)
+IPV6_ONLY = (
+    "the database host resolves only to IPv6 addresses, and MotherDuck Flights connect over "
+    "IPv4; use an endpoint with an IPv4 address (some providers sell one as an add-on, for "
+    "example Supabase's IPv4 add-on)"
+)
+NO_ADDRESS = (
+    "the database host doesn't resolve to any address; check the host name in the secret's DSN"
+)
+
+
+# getaddrinfo's definite "this name has no address of that family" answers (the last two
+# are platform-dependent). Any other failure (EAI_AGAIN, EAI_FAIL, ...) may be temporary,
+# so it gets the general text, never advice about the host or the provider.
+NO_SUCH_ADDRESS = tuple(
+    code
+    for code in (
+        socket.EAI_NONAME,
+        getattr(socket, "EAI_NODATA", None),
+        getattr(socket, "EAI_ADDRFAMILY", None),
+    )
+    if code is not None
+)
+NO_IPV4 = "direct host has no reachable IPv4 DNS address"
+
+
+def _lookup(host, port, family):
+    """True: addresses; False: definitely none of that family; None: the lookup failed
+    in another (possibly temporary) way."""
+    try:
+        socket.getaddrinfo(host, int(port), family, socket.SOCK_STREAM)
+        return True
+    except socket.gaierror as exc:
+        return False if exc.errno in NO_SUCH_ADDRESS else None
+    except OSError:
+        return None
+
+
+def ipv4_refusal(host, port=5432):
+    """Why a Flight can't reach `host` over IPv4, or None. Flights have no IPv6 route, so
+    a host with only AAAA records is told apart from one that doesn't resolve at all;
+    only definite answers are classified. The host itself is never in the message (it
+    comes from the DSN)."""
+    ipv4 = _lookup(host, port, socket.AF_INET)
+    if ipv4:
+        return None
+    if ipv4 is None:
+        return NO_IPV4
+    ipv6 = _lookup(host, port, socket.AF_INET6)
+    if ipv6 is None:
+        return NO_IPV4
+    return IPV6_ONLY if ipv6 else NO_ADDRESS
+
+
 def check(
     config,
     *,
@@ -668,9 +725,7 @@ def check(
         if not host or host.startswith("/") or host in ("localhost", "127.0.0.1", "::1"):
             raise PreflightError("use a direct IPv4 Postgres host reachable from the Flight region")
         if "pooler" in host.lower() or port in ("6432", "6543"):
-            raise PreflightError(
-                "connection poolers are unsupported; use the direct database endpoint"
-            )
+            raise PreflightError(POOLER)
         # A baked Flight forces verify-full whatever the DSN says (connection_options).
         if not pg_ca.baked() and options.get("sslmode", "require") not in (
             "require",
@@ -681,10 +736,9 @@ def check(
         # Through a tunnel the bastion resolves the host (often a private name): the channel
         # probe below replaces this check.
         if not ssh_tunnel.baked():
-            try:
-                socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_STREAM)
-            except OSError as exc:
-                raise PreflightError("direct host has no reachable IPv4 DNS address") from exc
+            why = ipv4_refusal(host, port)
+            if why:
+                raise PreflightError(why)
     if ssh_tunnel.baked():
         # Each tunnel step has its own error (ssh_tunnel E1-E10), before any PostgreSQL
         # connection: the DSN target, the bastion, its host key, the key, the forward.

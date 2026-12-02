@@ -633,3 +633,35 @@ def test_the_base_package_imports_without_the_extra():
     )
     out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
     assert out.stdout.strip() == "ok", out.stderr[-2000:]
+
+
+def test_preflight_probes_the_tunnel_instead_of_resolving_the_host(monkeypatch):
+    """With a tunnel, the bastion resolves the database host (often a private name): preflight
+    never runs its Flight-side IPv4 check of the host, and probes the tunnel first instead."""
+    from cdc_flight import preflight
+    from cdc_flight.config import IngestConfig
+
+    ssh_tunnel.bake(
+        dict(
+            host="bastion.example.com",
+            port=22,
+            user=USER,
+            host_key=line(paramiko_key(ed25519_pem())),
+            secret=SECRET,
+        )
+    )
+    probed = []
+
+    def probe(host, port):
+        probed.append((host, port))
+        raise ssh_tunnel.TunnelError(ssh_tunnel.E1.format(port=22))
+
+    monkeypatch.setattr(ssh_tunnel, "probe", probe)
+    monkeypatch.setattr(preflight, "ipv4_refusal", lambda *a: pytest.fail("resolved the host"))
+    monkeypatch.setattr(preflight, "connect", lambda *a, **k: pytest.fail("connected"))
+    dsn = "host=db.internal.example port=5432 dbname=shop user=cdc password=x"
+    config = IngestConfig("shop", "slot", "pub", ("public.t",), dsn=dsn)
+    with pytest.raises(preflight.PreflightError) as exc:
+        preflight.check(config)
+    assert str(exc.value) == ssh_tunnel.E1.format(port=22)
+    assert probed == [("db.internal.example", 5432)]
