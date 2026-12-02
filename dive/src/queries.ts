@@ -932,7 +932,10 @@ export const auditRun = (requestId: string) => `
          result ->> 'confirm' AS confirm,
          -- delete-source: what it drops itself (a dry run's drop, a real run's dropped)
          -- and the statements it leaves for a DBA
-         coalesce(result -> 'dropped', result -> 'drop')::VARCHAR AS drops, (result -> 'dba')::VARCHAR AS dba
+         coalesce(result -> 'dropped', result -> 'drop')::VARCHAR AS drops, (result -> 'dba')::VARCHAR AS dba,
+         -- and its source's Flights: their schedules turned off (a real run's flights), or
+         -- the ones it would turn off (a dry run's would_unschedule)
+         (result -> 'flights')::VARCHAR AS flights, (result -> 'would_unschedule')::VARCHAR AS would_unschedule
   FROM ${T('audit')} WHERE request_id = ${q(requestId)}
   ORDER BY written_at DESC LIMIT 1`;
 export const EXAMPLE_RUN = '00000000-0000-4000-8000-000000000000';
@@ -1057,7 +1060,7 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   sourceSlots: { sql: sourceSlots, columns: ['source_id', 'slot_name', 'epoch', 'is_current', 'role', 'active', 'wal_status', 'retained_bytes', 'lag_bytes'] },
   auditRun: {
     sql: () => auditRun(EXAMPLE_REQUEST),
-    columns: ['run_id', 'request_id', 'action', 'dry_run', 'at_s', 'status', 'table_name', 'detail', 'next_steps', 'triggered', 'remaining', 'lifecycle', 'actor', 'observed', 'confirm', 'drops', 'dba'],
+    columns: ['run_id', 'request_id', 'action', 'dry_run', 'at_s', 'status', 'table_name', 'detail', 'next_steps', 'triggered', 'remaining', 'lifecycle', 'actor', 'observed', 'confirm', 'drops', 'dba', 'flights', 'would_unschedule'],
   },
   lastTransition: { sql: lastTransition, columns: ['source_id', 'action', 'expected_epoch', 'to_lsn', 'confirm', 'at_s'] },
   statusAsOf: { sql: statusAsOf, columns: ['as_of_at_s'] },

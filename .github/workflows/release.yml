@@ -51,6 +51,10 @@ jobs:
           node-version: "22"
       - run: npm ci && npm run bundle
         working-directory: dive
+        env:
+          # the Dive's docs links pin to this release (dive/scripts/bundle-dive.ts); blank on a
+          # manual run, which links main
+          CDC_DOCS_REF: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '' }}
       - run: uv build -o dist
         env:
           CDC_REQUIRE_DIVE_BUNDLE: "1"

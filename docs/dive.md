@@ -358,7 +358,15 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
    preview saw (`audit.result.observed`). The "Delete source" action also lists what it drops itself
    (`result.drop`, and after a real run what it dropped, `result.dropped`; nothing, for a
    source set up before the pipeline recorded what it created) and the statements it leaves
-   for a DBA (`result.dba`), shown once. **Continue to confirm** opens the Confirm step (Back
+   for a DBA (`result.dba`), shown once, and the source's Flights whose schedules it turns off
+   (`result.would_unschedule`, under "It turns off the schedule of", each named by its role, for
+   example the "Ingest" Flight, with "The source’s Flights stay deployed and refuse to act on this
+   source. Delete them in MotherDuck when you no longer need their run history, or ask the agent
+   beside this Dive."). After a real run it lists "Schedule turned off" (`result.flights`). Its
+   result adds "Its Flights no longer run on a schedule. To delete them, which also deletes their run
+   history, ask the agent beside this Dive." only when none can still run, "No Flights were recorded
+   for this source; turn off their schedules in MotherDuck." when it had none, and one line per
+   Flight whose schedule may still run. **Continue to confirm** opens the Confirm step (Back
    returns to the preview). Run unlocks 3 s after reaching Confirm. No countdown is shown: after
    14 of the preview's 15 minutes, Continue to confirm and Run give way to **Re-run Preview** (a
    fresh dry run), with "Preview expired, re-run preview to continue.", so a stale preview is
@@ -450,11 +458,19 @@ queries and their data.
     ([upgrading.md](upgrading.md)).
   - **A log lines row** names `cdc_ops.main.run_logs`, one row per line, keyed by
     `(source_id, run_id)`, with `fields` as JSON.
-  - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to.
+  - **Removing leftover Flights:** with a "Delete source" Flight, a row tells the agent how to delete a
+    deleted source's Flights when the user asks (from the deletion's audit rows; the "Delete source"
+    Flight last; never the "Notifier" Flight or another source's), the one exception rule 1 makes
+    ([operations.md](operations.md#removing-leftover-flights)).
+  - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to. A Dive
+    built at a release's tag links that release's docs (`v<version>`); any other build links `main`.
 - **The Help tab shows it** in full for each source with action Flights, and **the Source
   page** as a collapsed **Agent guide** panel, with the same rows, so
   people see exactly what the agent is told. The query runs while the page is open, whether
   the panel is open or not.
+- **The Overview's Agent guide** (owner only): a collapsed panel, "What the agent beside this Dive is
+  told about removing leftover Flights", with only that row and its context, so the agent still finds
+  it once a deleted source has left the Dive.
 - **The Overview's note:** under the heading, every viewer sees "Use AI Chat to trigger
   maintenance operations. Instruct the AI agent to follow this Dive’s Agent guide."
 - **Cues:** under the table drawer's options, the Recovery panel's button and the Danger zone's

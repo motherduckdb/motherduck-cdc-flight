@@ -50,6 +50,7 @@ from cdc_flight import (
     delete_source_flight,
     deletes_mode,
     drop_mode,
+    flight_schedules,
     ops_cleanup,
     run_logs,
     ssh_tunnel,
@@ -85,8 +86,8 @@ class Defaults:
 
 
 # The setup table (docs/setup.md, step 5): one place, read by the tests too.
-# delete-source's floor: its lease wait plus the cdc_ops cleanup must fit before its audit
-# row is written (docs/operations.md, the delete-source Flight).
+# delete-source's floor: its lease wait, turning off its Flights' schedules and the cdc_ops
+# cleanup must fit before its audit row is written (docs/operations.md, the delete-source Flight).
 DELETE_SOURCE_MIN_RUNTIME = 300
 
 DEFAULTS = {
@@ -431,7 +432,8 @@ def load_source(path):
             raise SourceError(
                 f"flights.delete-source.max_runtime_sec must be at least "
                 f"{DELETE_SOURCE_MIN_RUNTIME}: it waits up to {delete_source_flight.WAIT} s "
-                "for the ingest lease, then removes the source's cdc_ops rows (up to "
+                f"for the ingest lease, turns off its Flights' schedules (up to "
+                f"{flight_schedules.DEADLINE} s), then removes the source's cdc_ops rows (up to "
                 f"{ops_cleanup.LARGE_SECONDS} s for the run logs) before its audit row is written"
             )
         instance = table.get("instance", d.instance)
