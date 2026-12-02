@@ -441,7 +441,7 @@ def main(owner, environ=None):
     """The table-membership Flight. Returns the exit code: 0 done, already or would;
     2 refused; 3 busy; 1 failed."""
     environ = os.environ if environ is None else environ
-    run = Run()  # Flight Explainer lines; see flights/charts/table-membership.mmd
+    run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/table-membership.mmd
     try:
         inputs = parse(environ, MEMBERSHIP)
     except InputError as exc:

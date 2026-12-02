@@ -1,6 +1,6 @@
 """Flight Explainer progress lines: `@flight-run <node> <status> [field=value ...]`.
 
-The chart lives in the Flight's `metadata.chart` (flights/charts/<command>.mmd), never in
+The chart lives in the Flight's `metadata.chart` (src/cdc_flight/deploy/charts/<command>.mmd), never in
 the source; node ids are the join key. Emitting never fails or slows a run:
 - one write plus a flush per line, under a lock (the ingest upload thread emits too);
 - every error is swallowed. After a broken stdout (BrokenPipeError, OSError) emitting

@@ -159,9 +159,12 @@ sent every time, marked "(flapping)". No resolve is sent for an alert whose open
 3. Plan, then apply the plan you approved:
 
    ```bash
-   uv run python scripts/deploy_notifier.py notifier.toml
-   uv run python scripts/deploy_notifier.py notifier.toml --apply --expect <digest>
+   uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy notifier notifier.toml
+   uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy notifier notifier.toml --apply --expect <digest>
    ```
+
+   The notifier runs the code of the release that deploys it. From a checkout,
+   `uv run python scripts/deploy_notifier.py` takes the same flags and deploys the checkout's code.
 
 - The plan shows the Flight's create or update and the `[alerts]` defaults, and its digest
   covers both.

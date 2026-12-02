@@ -66,7 +66,7 @@ experimental release without official support. How to work in the repository is 
   documented workaround;
 - delete-source removing its own Flights (item 8);
 - a soft-delete mode (**done**, item 12);
-- upgrade commands that need no repository checkout (item 7).
+- upgrade commands that need no repository checkout (**done**, item 7).
 
 A pre-production soak on realistic traffic follows 0.3.0. The items below keep their detail.
 
@@ -96,10 +96,11 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
    Next: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
    would also catch a same-name drop and re-add.
-7. **Upgrade experience.** Ship the deploy tools (`deploy_flights.py`, `deploy_dive.py` and
-   `deploy_notifier.py`) as package commands, so an upgrade is `pip install -U` plus one command without a
-   repository checkout. **Done in 0.2.0:** the Dive shows each source's package version and flags a newer
-   release on PyPI ([docs/dive.md](docs/dive.md#package-version)).
+7. **Upgrade experience.** **Done:** the deploy tools ship as `cdc-flight-deploy flights|dive|notifier`,
+   so an upgrade is one `uvx --from motherduck-pg-cdc-flight==X.Y.Z` command per step, without a
+   repository checkout; an installed command deploys its own release only, and a commit pin still uses a
+   checkout's `scripts/` ([docs/upgrading.md](docs/upgrading.md)). **Done in 0.2.0:** the Dive shows each
+   source's package version and flags a newer release on PyPI ([docs/dive.md](docs/dive.md#package-version)).
 8. **delete-source stops its own Flights.** Today delete-source deletes the source but leaves its Flights deployed,
    so the scheduled ingest and apply keep running and refuse every time ("source … was deleted"). It could unschedule or
    delete the source's Flights itself (it knows their ids from `cdc_ops.flights`), or `deploy_flights.py` could offer a

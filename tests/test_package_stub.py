@@ -315,7 +315,12 @@ def test_the_pin_is_a_checked_out_commit_merged_into_main(repo):
         build_flight.pinned(merged, repo, "no-such-ref")
     # The stub's literals come from this checkout: it must be the pinned commit, clean.
     _git(repo, "switch", "-q", "main")
-    for path in ("src/b.py", "scripts/build_flight.py", "flights/charts/x.mmd", "pyproject.toml"):
+    for path in (
+        "src/b.py",
+        "scripts/build_flight.py",
+        "src/cdc_flight/deploy/charts/x.mmd",
+        "pyproject.toml",
+    ):
         (repo / path).parent.mkdir(parents=True, exist_ok=True)
         before = (repo / path).read_text() if (repo / path).exists() else None
         (repo / path).write_text("changed\n")

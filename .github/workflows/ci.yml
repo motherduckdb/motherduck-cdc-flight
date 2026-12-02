@@ -124,3 +124,12 @@ jobs:
       - run: npm run typecheck
       - run: npm test
       - run: npm run bundle
+      # The bundle ships in the package (hatch_build.py): the wheel and sdist carry it, and
+      # an installed cdc-flight-deploy uploads exactly these bytes.
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --dev --locked
+        working-directory: .
+      - run: uv run pytest -q -rs tests/test_dist.py tests/test_deploy_installed.py
+        working-directory: .

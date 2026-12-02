@@ -199,7 +199,7 @@ MotherDuck's Flight Explainer shows a live, step-by-step view of the run: per-st
 status, timing, rows, the tables it wrote, branches taken, and the Flights it
 triggered.
 - The lines join to a Mermaid chart by node id. The charts are
-  `flights/charts/<command>.mmd`; the build copies one next to each stub.
+  `src/cdc_flight/deploy/charts/<command>.mmd`; the build copies one next to each stub.
 - **Pass the chart as the Flight's `metadata.chart`** when you create it, and again on
   every update. The field is a full replacement, so send the whole file each time.
   It is never part of the source.
@@ -315,15 +315,19 @@ Never put the DSN in config. Config is visible to everyone who can run the Fligh
 
 ## Deploy a source's Flights
 
-`scripts/deploy_flights.py` creates or updates all of a source's Flights from one source
+`cdc-flight-deploy flights` creates or updates all of a source's Flights from one source
 file, through MotherDuck's SQL functions (`MD_CREATE_FLIGHT`, `MD_UPDATE_FLIGHT`, …) with
-the owner's token (`motherduck_token`):
+the owner's token (`motherduck_token`). Run the release the file pins; it refuses any other:
 
 ```sh
-git fetch origin --tags && git switch --detach <SHA>   # the file's `package` (a release: v<X.Y.Z>)
-uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml            # the plan and its digest
-uv run --env-file .env python scripts/deploy_flights.py ~/cdc/shop.toml --apply --expect <digest>
+uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy flights ~/cdc/shop.toml   # the plan and its digest
+uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy flights ~/cdc/shop.toml --apply --expect <digest>
 ```
+
+A commit pin needs a checkout of that commit and `scripts/deploy_flights.py`, which takes the
+same flags (`git switch --detach <SHA>`, then `uv run --env-file .env python
+scripts/deploy_flights.py ~/cdc/shop.toml`). The plan's first line says which code built it:
+`release X.Y.Z (installed package)`, or the checkout's commit.
 
 - **The source file** (TOML, [`deploy_flights.example.toml`](deploy_flights.example.toml)
   shows every key) names the organization, the source, the package commit, the CA and
