@@ -161,6 +161,7 @@ def test_the_installed_release_builds_what_the_checkout_builds(installed, tmp_pa
         "import contextlib, io\n"
         "from cdc_flight.deploy import build_flight, build_notifier, deploy_dive\n"
         "import test_deploy_flights as t, test_deploy_notifier as tn\n"
+        "from test_deploy_notifier import md as fake_notifier_md\n"
         "build_flight.on_pypi = lambda version: None\n"
         "plans = {}\n"
         f"for name, path in { ({k: str(v) for k, v in files.items()})!r}.items():\n"
@@ -170,7 +171,7 @@ def test_the_installed_release_builds_what_the_checkout_builds(installed, tmp_pa
         "    plans[name] = out.getvalue()\n"
         "out = io.StringIO()\n"
         "with contextlib.redirect_stdout(out):\n"
-        f"    tn.dn.main([{str(notifier)!r}], md=tn.md())\n"
+        f"    tn.dn.main([{str(notifier)!r}], md=fake_notifier_md())\n"
         "plans['notifier'] = out.getvalue()\n"
         "bundle = deploy_dive.BUNDLE\n"
         "print(json.dumps(dict(\n"
@@ -196,6 +197,7 @@ def test_the_installed_release_builds_what_the_checkout_builds(installed, tmp_pa
     import io
 
     import test_deploy_notifier as tn
+    from test_deploy_notifier import md as fake_notifier_md
 
     for name, path in files.items():
         out = io.StringIO()
@@ -205,7 +207,7 @@ def test_the_installed_release_builds_what_the_checkout_builds(installed, tmp_pa
         assert theirs == DIGEST.search(out.getvalue()).group(1), name
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        tn.dn.main([str(notifier)], md=tn.md())
+        tn.dn.main([str(notifier)], md=fake_notifier_md())
     theirs = DIGEST.search(found["plans"]["notifier"]).group(1)
     assert theirs == DIGEST.search(out.getvalue()).group(1), "notifier"
 
