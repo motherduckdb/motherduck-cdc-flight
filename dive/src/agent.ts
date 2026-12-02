@@ -9,11 +9,14 @@ import type { ActionName, FlightKind } from './actions.ts';
 import { ACTIONS, PREVIEW_MINUTES } from './actions.ts';
 import { COMMANDS, type SourceFlights } from './flights.ts';
 import { PYPI_JSON } from './release.ts';
+import { docsUrl } from './docs.ts';
 
 export { COMMANDS };
 import SPEC from '../../flights/actions.json';
 
-export const REFERENCE_URL = 'https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/main/docs/actions-api.md';
+export const REFERENCE_URL = docsUrl('actions-api.md');
+/** docs/operations.md's steps for removing a deleted source's Flights (rule 1's exception). */
+export const LEFTOVER_URL = docsUrl('operations.md#removing-leftover-flights');
 
 /** Under the Overview's heading, for every viewer (approved text). */
 export const AI_CHAT_NOTE = 'Use AI Chat to trigger maintenance operations. Instruct the AI agent to follow this Dive’s Agent guide.';
@@ -21,7 +24,8 @@ export const AI_CHAT_NOTE = 'Use AI Chat to trigger maintenance operations. Inst
 /** The rules, as approved. Changing them changes what the agent is told: keep them in step
  * with docs/actions-api.md §Operating a source as an agent. */
 export const RULES: readonly string[] = [
-  'Act on this source only by running the action Flights listed here. Never write to the ops database or to the replica databases yourself, and never create, edit, schedule or delete a Flight.',
+  // approved (user, 2026-12-03): the one exception, removing a deleted source's leftover Flights
+  `Act on this source only by running the action Flights listed here. Never write to the ops database or to the replica databases yourself, and never create, edit, schedule or delete a Flight, except when the user asks you to remove the Flights a deleted source left behind: then follow the "Removing leftover Flights" row in this guide ([steps](${LEFTOVER_URL})).`,
   `Every action is two runs: a dry run with CDC_DRY_RUN=1, then a real run with CDC_PREVIEW_ID set to the dry run's run id and the same inputs, within ${PREVIEW_MINUTES} minutes. Use a fresh CDC_REQUEST_ID on each run. One exception: for an action whose row says "confirmation on the real run only", only the real run sends CDC_CONFIRM, set to the text the dry run returned.`,
   'Take the expected values (state, blocked LSN, epoch) from the ops database just before the dry run, not from memory or from an earlier answer.',
   "After the dry run, show the user detail and next_steps, and the exact confirmation text when the action has one. Start the real run only after the user says to in this chat. Never decide a confirmation on the user's behalf: show it, and send it only after the user approves it in this chat.",
@@ -145,6 +149,7 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
   if (flights.table_action) rows.push({ n: rows.length + 1, kind: 'advice', name: 'If a column changed type', value: TYPE_CHANGED_ADVICE(db) });
   rows.push({ n: rows.length + 1, kind: 'advice', name: 'Naming actions', value: NAMING_ACTIONS });
   rows.push({ n: rows.length + 1, kind: 'advice', name: 'Package version', value: PACKAGE_ADVICE(db) });
+  if (flights.delete_source) rows.push({ n: rows.length + 1, kind: 'advice', name: LEFTOVER_NAME, value: LEFTOVER_ADVICE(db) });
   const used = new Set(actionRows(flights).flatMap((r) => placeholdersOf(r.value)));
   for (const [name, value] of Object.entries(PLACEHOLDERS(db))) {
     if (used.has(name)) rows.push({ n: rows.length + 1, kind: 'placeholder', name: `{${name}}`, value });
@@ -156,13 +161,36 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
   return rows;
 }
 
+/** Removing a deleted source's Flights (approved, user 2026-12-03): rule 1's one exception.
+ * In every guide of a source with a "Delete source" Flight, and alone on the Overview, where
+ * the agent still finds it once the source has left the Dive (leftoverRows). */
+export const LEFTOVER_NAME = 'Removing leftover Flights';
+export const LEFTOVER_ADVICE = (db: string): string =>
+  `Only when the user asks to delete the Flights of a source that the "Delete source" action deleted. That action turns off their schedules and keeps them. First check that ${db}.main.deleted_sources lists the source. Take the Flights from every ${db}.main.audit row with action = 'delete-source', dry_run = false and this source_id: the union of their result.flights (command, name, id), one entry per id. A later re-run can list none. Also take ${db}.main.flights for the source, if its rows are still there. Show the user the list, naming each Flight by its role (for example the "Ingest" Flight). Say that deleting a Flight also deletes its run history and logs, and that this can't be undone. Delete only after the user says to in this chat. Delete one Flight at a time, by id, with MotherDuck's delete-Flight call (MD_DELETE_FLIGHT), after checking that MD_GET_FLIGHT shows that name. Delete the "Delete source" Flight last. Never delete a Flight that isn't in that list, another source's Flight, or the "Notifier" Flight.`;
+
+/** The Overview's guide: only the leftover-Flights row and the context it needs (not the
+ * per-source rules, which speak of "this source" and its listed Flights). */
+export function leftoverRows(db = 'cdc_ops'): GuideRow[] {
+  return [
+    { n: 1, kind: 'advice', name: LEFTOVER_NAME, value: LEFTOVER_ADVICE(db) },
+    { n: 2, kind: 'context', name: 'ops database', value: `${db} (this Dive reads its share as "ops"); results are in ${db}.main.audit` },
+    { n: 3, kind: 'context', name: 'reference', value: `Full reference: ${REFERENCE_URL}` },
+  ];
+}
+
 const lit = (s: string) => `'${s.replace(/'/g, "''")}'`;
 
 /** The guide as one constant query (reads no table). */
-export function guideSql(rows: GuideRow[]): string {
+export function guideSql(rows: GuideRow[], about = 'how to act on this source. Follow these rules.'): string {
   const values = rows.map((r) => `  (${r.n}, ${lit(r.kind)}, ${lit(r.name)}, ${lit(r.value)})`).join(',\n');
-  return `-- Agent guide: how to act on this source. Follow these rules.\nSELECT * FROM (VALUES\n${values}\n) AS guide(n, kind, name, value)\nORDER BY n`;
+  return `-- Agent guide: ${about}\nSELECT * FROM (VALUES\n${values}\n) AS guide(n, kind, name, value)\nORDER BY n`;
 }
+
+/** The Overview guide's query (leftoverRows). */
+export const leftoverSql = (db = 'cdc_ops'): string => guideSql(leftoverRows(db), 'removing the Flights a deleted source left behind. Follow this row.');
+
+/** The Overview guide's summary line (approved, user 2026-12-03). */
+export const LEFTOVER_SUMMARY = 'What the agent beside this Dive is told about removing leftover Flights';
 
 /** What each action's cue asks the agent to preview, in words. */
 const ASK: Record<ActionName, (target: string, source: string) => string> = {

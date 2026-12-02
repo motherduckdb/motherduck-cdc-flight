@@ -195,6 +195,17 @@ test('delete handling: the row, its source, the hint for kept rows, and the acti
     assert.doesNotMatch(drawer(row, true), /Deletes:|Change delete handling/, JSON.stringify(row));
 });
 
+test('the Overview’s Agent guide: only for the owner, only the leftover-Flights row', () => {
+  const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
+  g.__answer = (sql) => (sql.includes('-- Agent guide: removing the Flights')
+    ? { data: [{ n: 1, kind: 'advice', name: 'Removing leftover Flights', value: 'Only when the user asks' }] }
+    : { data: [] });
+  g.__diveState = { view: 'overview' };
+  const text = (html: string) => html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(text(mod.exports.renderOwner('overview')), /Agent guide What the agent beside this Dive is told about removing leftover Flights/);
+  assert.doesNotMatch(text(mod.exports.render('overview')), /Agent guide|leftover Flights/);
+});
+
 test('the History names actions by their labels, never their API names', () => {
   const at = 1_764_000_000;
   const hist = [

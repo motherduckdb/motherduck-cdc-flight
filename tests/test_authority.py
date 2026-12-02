@@ -27,7 +27,7 @@ from authority_scan import (
 AUTHORITY = json.loads((ROOT / "flights/authority.json").read_text())
 BUDGETS = json.loads((ROOT / "flights/budgets.json").read_text())
 COMMANDS = tuple(build_flight.ENTRY)
-KINDS = ("env", "pg_write", "md_create", "run_flight")
+KINDS = ("env", "pg_write", "md_create", "run_flight", "update_flight")
 SITE_FIELDS = {
     "kind", "module", "function", "token", "effect", "commands", "not_executed", "slot", "note",
 }  # fmt: skip

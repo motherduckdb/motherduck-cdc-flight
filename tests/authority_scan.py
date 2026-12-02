@@ -6,7 +6,9 @@ A *site* is one place in a Flight's code that uses authority beyond plain config
 - `pg_write`: a PostgreSQL write or DDL (PostgreSQL-only tokens, or a write verb in a
   psycopg2 `sql.SQL(...)` template);
 - `md_create`: a MotherDuck `CREATE DATABASE` / `CREATE SCHEMA`;
-- `run_flight`: an `MD_RUN_FLIGHT` call (starting another Flight).
+- `run_flight`: an `MD_RUN_FLIGHT` call (starting another Flight);
+- `update_flight`: an `MD_UPDATE_FLIGHT` call (changing another Flight: delete-source turns
+  off its source's Flights' schedules).
 
 Sites are keyed by (kind, module, enclosing function, token), never by line, so an edit
 elsewhere in a file doesn't churn the inventory.
@@ -173,6 +175,8 @@ def scan(module, text):
                 sites.add(("md_create", module, where, create.group(1).upper()))
             if "MD_RUN_FLIGHT" in node.value:
                 sites.add(("run_flight", module, where, "MD_RUN_FLIGHT"))
+            if "MD_UPDATE_FLIGHT" in node.value:
+                sites.add(("update_flight", module, where, "MD_UPDATE_FLIGHT"))
 
     visit(tree, "<module>")
     return sites
