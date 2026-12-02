@@ -20,7 +20,7 @@ PINS = {
     "log-format3": "736ad2afe13e4fdaa88509bfa23de8f75a589884763cb775bfb97bd69aa489dc",
     "apply-consumers": "57138f5f1b5bce2b8f59b3826779ea9a94d36ccf2c97af30a1c61a21c51c2046",
     "apply-float-keys": "be21408d58796fdcc0c29cf51bb0abe843caa8c339154679d5cedd332925339a",
-    "apply-protocol": "68d2071326c79efabe505719a0bc7c9876ce2acc8aa8de839ce6a30d4639c6c6",
+    "apply-protocol": "a084ba3441b20f0fd3af25657444da0b8af6f076455fc7118ce31b288dd87ae0",
 }
 
 

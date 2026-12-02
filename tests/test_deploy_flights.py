@@ -927,7 +927,8 @@ SOFT = {'# [apply]\n# dropped_columns = "retire"': '[apply]\ndeletes = "soft"'}
 
 def test_the_deletes_default_is_baked_into_apply_and_table_action_only(tmp_path):
     """[apply] deletes: absent or "hard" leaves every stub as before; "soft" bakes it into
-    the apply and table-action stubs, never a config key; anything else is refused."""
+    the apply, backfill and table-action stubs (backfill resolves a new generation's
+    setting), never a config key; anything else is refused."""
     plain = df.load_source(source_file(tmp_path))
     assert plain.deletes == "hard"
     soft = df.load_source(source_file(tmp_path, name="soft.toml", **SOFT))
@@ -936,7 +937,7 @@ def test_the_deletes_default_is_baked_into_apply_and_table_action_only(tmp_path)
     for command in df.ORDER:
         before = df.desired(plain, command, ids, VERSION)
         after = df.desired(soft, command, ids, VERSION)
-        baked = command in ("apply", "table-action")
+        baked = command in ("apply", "backfill", "table-action")
         assert ("DELETES = 'soft'" in after.source_code) is baked, command
         assert (before.source_code == after.source_code) is not baked, command
         assert df.baked_deletes(after.source_code) == ("soft" if baked else "hard")

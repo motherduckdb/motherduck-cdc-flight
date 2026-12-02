@@ -730,7 +730,8 @@ def fold(state, events, keys, mirror_names, *, float_keys, soft=False):
     does the same).
 
     `soft` (soft-delete mode, dev-docs/apply.md): a delete image keeps the row's last known
-    values, from an earlier image in the batch, then the FULL old image (its key always);
+    values, an earlier image's in the batch with each cell the FULL old image has replacing
+    it (its key always);
     a key change's old key is such a delete image carrying the pre-change values.
     """
     for event in events:

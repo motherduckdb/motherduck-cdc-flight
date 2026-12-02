@@ -299,8 +299,8 @@ cannot commit. Then it repeats:
    new name in the events of the versions before the mapped one.
 
    **Soft deletes** (a table with the flag columns, see Soft deletes): a delete image
-   keeps the row's last known values, from an earlier image in the batch, then the FULL
-   old image; unknown cells stay unknown. A changed key's old key is such a delete image,
+   keeps the row's last known values: an earlier image's in the batch, each cell replaced
+   where the FULL old image has one; unknown cells stay unknown. A changed key's old key is such a delete image,
    carrying the values before the change.
 5. Stage images as Parquet (the Python fold), or fold in the MERGE's source (the SQL
    fold, format 2's default; see Where apply folds), then in one mirror transaction:
@@ -461,8 +461,8 @@ instead of removing it (`deletes_mode.py`).
   its one statement.
 - **Setting.** `apply_state.deletes` (`hard`, `soft`, NULL: the source's default), set by
   the table-action `set-deletes`; the source's default is the deploy file's
-  `[apply] deletes`, baked into the apply and table-action stubs (the dropped-columns
-  pattern). An append table is never soft.
+  `[apply] deletes`, baked into the apply, backfill and table-action stubs (the
+  dropped-columns pattern; backfill resolves the setting for a new generation's staging). An append table is never soft.
 - **The gate.** The setting takes effect only once every log reader records
   `releases.SOFT_DELETES` (8) or is declared not deployed (`releases.deletes_ready`). Below
   it a table keeps what it has: no columns are added or dropped.
