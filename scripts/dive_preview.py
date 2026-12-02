@@ -244,7 +244,7 @@ WOULD = {
     "retired ones stay",
     # the Flight's own preview texts (exclusion.preview, set_deletes), shown verbatim
     "set-deletes": "public.example: deleted rows are kept from the next apply run on, marked "
-    "`_cdc_deleted` with their delete time in `_cdc_deleted_at`; rows deleted before then are "
+    "_cdc_deleted with their delete time in _cdc_deleted_at; rows deleted before then are "
     "already gone; this is one-way for the source: once a table keeps deleted rows, older "
     "releases without soft delete can no longer run this source",
     "exclude-columns": "column 'email' will be excluded from the \"Ingest\" Flight's next run onward: "
