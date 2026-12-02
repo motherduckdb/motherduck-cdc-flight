@@ -639,8 +639,8 @@ Report each to the human:
 
 If your database has no public endpoint, the PostgreSQL Flights can reach it through an SSH bastion
 host that you run. The Flight opens an SSH tunnel to the bastion and connects to the database
-through it. TLS still runs end to end between the Flight and the database: with `pg_ca` (or
-`pg_ca_file`), `verify-full` checks the database's own name, not the bastion's.
+through it. TLS still runs end to end between the Flight and the database: with `pg_ca`,
+`verify-full` checks the database's own name, not the bastion's.
 
 **The bastion is a security boundary.** Every MotherDuck customer's Flights in a region share
 the same egress addresses, so allowing only those addresses narrows who can reach the bastion
@@ -691,7 +691,7 @@ but doesn't identify you. The key and the forwarding restrictions below are what
    key over the network. Use it only if its fingerprint matches the one you read.
 6. **The deploy file:**
    ```toml
-   pg_ca = "rds-global"   # an RDS database behind a tunnel must use a CA option
+   pg_ca = "rds-global"   # an RDS or Supabase database behind a tunnel must use its CA
    [ssh]
    host = "bastion.example.com"
    port = 22
@@ -716,10 +716,10 @@ check a run, then remove the old key.
 and show both fingerprints. Confirm the new one with the bastion's administrator, update
 `host_key`, and redeploy.
 
-**Also:** enable TCP keepalives on the bastion (the kernel defaults are fine; `sshd` turns them
-on with `TCPKeepAlive yes`, the default). The Flight detects a silent bastion within about 45
-seconds. A silent network between the bastion and the database is only noticed by the
-bastion's own TCP stack ([limits.md](limits.md)).
+**Also:** the Flight notices a silent bastion within about 45 seconds. A silent network between
+the bastion and the database is noticed only when the bastion's TCP stops retransmitting (about
+15 minutes by default on Linux; lowering `net.ipv4.tcp_retries2` shortens that) or at the run's
+runtime limit ([limits.md](limits.md)).
 
 ## What the human should know
 

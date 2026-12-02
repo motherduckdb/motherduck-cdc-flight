@@ -509,7 +509,7 @@ The settings are baked into the PostgreSQL Flights' sources, like `pg_ca`. A run
 change them; changing them takes a redeploy. Those Flights install
 `motherduck-pg-cdc-flight[ssh]`, which adds pinned paramiko and cryptography. The DSN keeps the
 database's own host name, which the bastion resolves, and TLS runs end to end: with `pg_ca`,
-`verify-full` checks the database's name. An RDS database behind a tunnel must set `pg_ca`.
+`verify-full` checks the database's name. An RDS or Supabase database behind a tunnel must set `pg_ca`.
 
 The errors name the step that failed: the bastion unreachable on its port, a host key that
 doesn't match `host_key` (both fingerprints shown), the key rejected, forwarding to the database
