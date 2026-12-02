@@ -1079,7 +1079,7 @@ def set_deletes(
     if after == "soft" and not present:
         what = (
             f"{table}: deleted rows are kept from the next apply run on, marked "
-            "`_cdc_deleted` with their delete time in `_cdc_deleted_at`; rows deleted before "
+            "_cdc_deleted with their delete time in _cdc_deleted_at; rows deleted before "
             f"then are already gone; {DELETES_ONE_WAY}"
         )
     elif drop:

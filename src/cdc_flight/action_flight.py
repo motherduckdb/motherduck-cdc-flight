@@ -158,7 +158,7 @@ STATES = ("live", "paused", "needs_action", "needs_resync")
 # What a resync costs, by the state it starts from.
 # A soft table's resync (deletes_mode): the new mirror has no tombstones.
 RESYNC_SOFT = (
-    "; rows marked deleted (`_cdc_deleted`) are removed, because the replica is rebuilt "
+    "; rows marked deleted (_cdc_deleted) are removed, because the replica is rebuilt "
     "from the source"
 )
 RESYNC_COST = {

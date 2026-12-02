@@ -947,12 +947,14 @@ def test_the_deletes_default_is_baked_into_apply_and_table_action_only(tmp_path)
         df.load_source(source_file(tmp_path, name="bad.toml", **bad))
 
 
-def test_a_soft_to_hard_default_is_named_in_the_plan_and_its_digest(tmp_path, capsys):
-    """The deployed apply stub bakes soft and the file now says hard (or nothing): the
-    plan's apply line names the removal (approved text), and the digest covers it. hard to
-    soft, or soft kept, names nothing."""
+def test_a_changed_deletes_default_is_named_in_the_plan_and_its_digest(tmp_path, capsys):
+    """The deployed apply stub bakes one default and the file now says the other: the
+    plan's apply line names the consequence (approved texts), and the digest covers it.
+    A first deploy (nothing deployed) or an unchanged default names nothing."""
     md = FakeMD()
     soft = source_file(tmp_path, name="soft.toml", **SOFT)
+    code, out = run(md, soft, capsys=capsys)
+    assert code == 0 and df.DELETES_TO_SOFT not in out  # creates: no deployed default
     assert run(md, soft, "--apply", capsys=capsys)[0] == 0
     code, out = run(md, soft, capsys=capsys)
     assert code == 0 and df.DELETES_TO_HARD not in out
@@ -965,6 +967,11 @@ def test_a_soft_to_hard_default_is_named_in_the_plan_and_its_digest(tmp_path, ca
     assert step.key()[-1] == df.DELETES_TO_HARD  # in the digest
     assert run(md, hard, "--apply", capsys=capsys)[0] == 0
     assert df.DELETES_TO_HARD not in run(md, hard, capsys=capsys)[1]  # now deployed hard
+    code, out = run(md, soft, capsys=capsys)  # hard -> soft: one-way
+    lines = [line for line in out.splitlines() if df.DELETES_TO_SOFT in line]
+    assert code == 0 and len(lines) == 1 and lines[0].split()[0] == "apply", out
+    step = next(s for s in df.plan(md, df.load_source(soft), VERSION) if s.command == "apply")
+    assert step.key()[-1] == df.DELETES_TO_SOFT
 
 
 # --- the release levels (recorded after a clean read-back) --------------------------------

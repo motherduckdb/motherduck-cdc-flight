@@ -258,7 +258,10 @@ and `deletes_source` says whether that's the table's own setting (`table`) or th
 run by hand uses `hard` unless given `--deletes soft`. When the deploy file's default changes from soft to
 hard, the plan's apply line says "source default for deletes changes soft → hard: rows marked deleted will be
 removed from the tables that follow it", and the next apply run removes those rows and both
-columns from every table that follows the default.
+columns from every table that follows the default. When it changes from hard to soft, the line says
+"source default for deletes changes hard → soft: tables that follow it keep deleted rows from the next apply
+run on; this is one-way for the source: once a table keeps deleted rows, older releases without soft delete
+can no longer run this source".
 
 **Renamed columns (the "Resolve missing columns" action).** A column renamed at the source, or
 dropped together with another change, holds the table `schema_changed`. `apply_status.schema_diff` (JSON:

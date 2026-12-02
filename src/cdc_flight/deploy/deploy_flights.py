@@ -1099,7 +1099,7 @@ class Step:
     content: str = ""  # sha256 of the desired Flight (digest input)
     note: str = ""
     # A consequence the owner approves with the plan (in its digest): the source's deletes
-    # default changing soft -> hard (DELETES_TO_HARD).
+    # default changing on a deployed apply Flight (DELETES_TO_HARD, DELETES_TO_SOFT).
     warning: str = ""
 
     def line(self):
@@ -1131,6 +1131,11 @@ class Step:
 DELETES_TO_HARD = (
     "source default for deletes changes soft → hard: rows marked deleted will be removed "
     "from the tables that follow it"
+)
+DELETES_TO_SOFT = (
+    "source default for deletes changes hard → soft: tables that follow it keep deleted rows "
+    "from the next apply run on; this is one-way for the source: once a table keeps deleted "
+    "rows, older releases without soft delete can no longer run this source"
 )
 
 
@@ -1253,8 +1258,10 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
         if "schedule" in fields:
             note = f"schedule {now['schedule'] or 'none'} -> {d.schedule or 'none'}"
         warning = ""
-        if command == "apply" and baked_deletes(now["source_code"]) == "soft":
-            warning = DELETES_TO_HARD if baked_deletes(d.source_code) == "hard" else ""
+        if command == "apply":
+            before, after = baked_deletes(now["source_code"]), baked_deletes(d.source_code)
+            if before != after:
+                warning = DELETES_TO_HARD if after == "hard" else DELETES_TO_SOFT
         steps.append(
             Step(
                 command,
