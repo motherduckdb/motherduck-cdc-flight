@@ -466,3 +466,18 @@ def test_the_heartbeat_must_be_outside_row_security(env):
     assert row_security.heartbeat_refusal(t, env.state(t)) is None
     env.sql(f"ALTER TABLE {t} FORCE ROW LEVEL SECURITY")
     assert "NO FORCE ROW LEVEL SECURITY" in row_security.heartbeat_refusal(t, env.state(t))
+
+
+def test_registration_emptiness_is_read_committed_under_a_repeatable_read_default(env):
+    """observed_empty begins READ COMMITTED whatever the session default, so its checks
+    (on the same connection) and the read see the same catalogs."""
+    t = env.table("rrempty", rows=0)
+    env.sql(f"ALTER TABLE {t} ENABLE ROW LEVEL SECURITY")
+    env.sql(read_all(env, t))
+    con = env.connect()
+    try:
+        query(con, "SET default_transaction_isolation = 'repeatable read'")
+        schema, name = t.split(".")
+        assert preflight.observed_empty(con, dict(oid=env.oid(t), schema=schema, name=name))
+    finally:
+        con.close()
