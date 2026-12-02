@@ -633,7 +633,7 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
         assert again == []  # idempotent: nothing on a current schema
     screens = every(path)
     assert screens.pop("statusAsOf") == [{"as_of_at_s": None}]  # an aggregate: no status yet
-    assert len(screens.pop("opsColumns")) == 16  # the probe: every optional column exists
+    assert len(screens.pop("opsColumns")) == 18  # the probe: every optional column exists
     assert all(rows == [] for rows in screens.values())
 
 
@@ -1298,9 +1298,9 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
                 if action in literal:  # sent on every run, and exactly the Flight's
                     assert config["CDC_CONFIRM"] == literal[action](inputs), (action, run)
     assert flights_used == set(names)
-    # start-snapshot, accept-types and set-deletes reach the Dive in a follow-up
-    # that wires their panel forms; until then they run through MD_RUN_FLIGHT or the CLI.
-    not_yet_rendered = {"start-snapshot", "accept-types", "set-deletes"}
+    # start-snapshot and accept-types reach the Dive in a follow-up that wires their panel
+    # forms; until then they run through MD_RUN_FLIGHT or the CLI.
+    not_yet_rendered = {"start-snapshot", "accept-types"}
     assert (
         set(SNAPSHOT["actions"])
         == (set(action_flight.USES) | {a for spec in list(specs.values())[1:] for a in spec.uses})
@@ -2017,6 +2017,9 @@ def test_append_and_catalog_hold_states(tmp_path):
         con.execute(
             "UPDATE apply_status SET excluded_columns = '[\"email\",\"phone\"]' WHERE table_name = 'typ'"
         )
+        con.execute(
+            "UPDATE apply_status SET deletes = 'soft', deletes_source = 'table' WHERE table_name = 'typ'"
+        )
         # facts: started from the log at S (its own generation), replacing g1 (kept aside)
         con.execute(
             "INSERT INTO backfill_status BY NAME SELECT 'ap' AS source_id, g AS generation_id,"
@@ -2120,6 +2123,9 @@ def test_append_and_catalog_hold_states(tmp_path):
     assert (by["chg"]["retired_columns"], by["chg"]["dropped_columns"]) == (None, None)
     # the excluded columns, for the drawer's row; NULL when none
     assert by["typ"]["excluded_columns"] == '["email","phone"]'
+    # the delete handling and where it comes from, for the drawer's row; NULL from an older writer
+    assert (by["typ"]["deletes"], by["typ"]["deletes_source"]) == ("soft", "table")
+    assert (by["chg"]["deletes"], by["chg"]["deletes_source"]) == (None, None)
     assert by["chg"]["excluded_columns"] is None
     assert "over the append snapshot limit" in by["new"]["detail"]
     assert by["first"]["detail"] == "the snapshot copy was interrupted; start over"
@@ -2269,7 +2275,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
             deploy_dive.create_schema(con)
     _, rows = read(full, "opsColumns")
     names = {r["col"] for r in rows}
-    assert len(names) == 16  # every optional column is one the deploy creates
+    assert len(names) == 18  # every optional column is one the deploy creates
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{old}' AS cdc_ops")
         con.execute("USE cdc_ops")

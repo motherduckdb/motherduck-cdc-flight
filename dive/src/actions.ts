@@ -28,6 +28,7 @@ export type ActionName =
   | 'start-from-log'
   | 'map-columns'
   | 'set-dropped-columns'
+  | 'set-deletes'
   | 'resync-all'
   | 'compact-now'
   | 'add'
@@ -46,6 +47,7 @@ export const ACTIONS: Record<ActionName, { flight: FlightKind; label: string; tr
   'start-from-log': { flight: 'table_action', label: 'Start from log', triggers: false },
   'map-columns': { flight: 'table_action', label: 'Resolve missing columns', triggers: false },
   'set-dropped-columns': { flight: 'table_action', label: 'Change dropped-columns setting', triggers: false },
+  'set-deletes': { flight: 'table_action', label: 'Change delete handling', triggers: false },
   'resync-all': { flight: 'table_action', label: 'Resync next queued table', triggers: true },
   'compact-now': { flight: 'table_action', label: 'Compact now', triggers: true },
   add: { flight: 'table_membership', label: 'Enable', triggers: true },
@@ -64,7 +66,7 @@ export const TYPED_FIRST: ActionName[] = ['quarantine', 'recover-slot', 'skip-to
 
 /** The actions whose confirmation the dry run returns (actions.json real_run_only): the real
  * run sends it back as CDC_CONFIRM; the owner's Run in the panel is the approval. */
-export const REAL_RUN_CONFIRM: ActionName[] = ['map-columns', 'set-dropped-columns', 'exclude-columns'];
+export const REAL_RUN_CONFIRM: ActionName[] = ['map-columns', 'set-dropped-columns', 'set-deletes', 'exclude-columns'];
 
 /** action_flight.RESYNC_COST, shown in a resync's preview. */
 export const RESYNC_COST: Record<string, string> = {
@@ -103,6 +105,8 @@ export type ActionInputs = {
   dropMode?: string;
   /** set-dropped-columns: retire | remove | default */
   droppedColumns?: string;
+  /** set-deletes: hard | soft | default */
+  deletes?: string;
   /** exclude-columns: the new list, comma-separated (blank: none) */
   excludedColumns?: string;
   /** add: columns excluded from the start, comma-separated (blank: none) */
@@ -121,6 +125,7 @@ const USES: Record<ActionName, SentInput[]> = {
   'start-from-log': ['table'],
   'map-columns': ['table', 'renames', 'drops', 'dropMode', 'confirm'],
   'set-dropped-columns': ['table', 'droppedColumns', 'confirm'],
+  'set-deletes': ['table', 'deletes', 'confirm'],
   'resync-all': [],
   'compact-now': [],
   add: ['table', 'exclude'],
@@ -144,6 +149,7 @@ const KEY_OF: Record<SentInput, string> = {
   drops: 'CDC_DROPS',
   dropMode: 'CDC_DROP_MODE',
   droppedColumns: 'CDC_DROPPED_COLUMNS',
+  deletes: 'CDC_DELETES',
   excludedColumns: 'CDC_EXCLUDED_COLUMNS',
   exclude: 'CDC_EXCLUDE',
 };
@@ -392,6 +398,10 @@ export const EXAMPLES: Record<ActionName, ActionInputs[]> = {
   'set-dropped-columns': [
     ...['retire', 'remove', 'default'].map((v) => ({ table: 'public.items', droppedColumns: v })),
     { table: 'public.items', droppedColumns: 'remove', confirm: 'SET DROPPED COLUMNS public.items remove' },
+  ],
+  'set-deletes': [
+    ...['hard', 'soft', 'default'].map((v) => ({ table: 'public.items', deletes: v })),
+    { table: 'public.items', deletes: 'soft', confirm: 'SET DELETES public.items soft' },
   ],
   'resync-all': [{}],
   'compact-now': [{}],

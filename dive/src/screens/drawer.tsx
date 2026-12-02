@@ -8,7 +8,7 @@ import { AgentCue, QuestionCue } from './agent';
 import { askLostColumns, askTypeChange } from '../agent';
 import { ACTIONS, PREVIEW_MINUTES } from '../actions';
 import { actionsOf, cueSpec, excludeSpec, fixOptions, type FixOption } from '../fixes';
-import { afterTable, appendFacts, details, EXCLUDED_HINT, EXCLUDED_LABEL, excludedColumns, quotedNames, help, lastUpdated, mapsColumns, retiredColumns, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
+import { afterTable, appendFacts, DELETES_CHOICES, DELETES_HINT, DELETES_LABEL, DELETES_SHOWN, details, EXCLUDED_HINT, EXCLUDED_LABEL, excludedColumns, quotedNames, help, lastUpdated, mapsColumns, retiredColumns, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
 import { OWNER } from '../owner';
 import * as Q from '../queries';
 import { caps, CARD, DISABLED, INK, MONO, MUTED, PAGE, RULE, STATUS } from '../theme';
@@ -62,6 +62,44 @@ function DroppedColumns({ t }: { t: TableRow }) {
             ))}
           </div>
           <span style={{ fontSize: 12, color: MUTED }}>Applies to columns dropped from now on; columns already dropped stay as they are.</span>
+        </div>
+      ) : null}
+    </Section>
+  );
+}
+
+/** Delete handling (set-deletes): what a source delete does to this table's replica rows, where the
+ * setting comes from, and the "Change delete handling" control. Shown once the apply reports it;
+ * not for an insert-only table (the Flight refuses there) or a removed one. A viewer who can't run
+ * actions sees the row only. The preview, refusal and result are the Flight's own text (VERBATIM). */
+export function Deletes({ t }: { t: TableRow }) {
+  const [changing, setChanging] = useState(false);
+  const { readOnly } = useActions();
+  if (t.deletes == null || t.capture_mode === 'append' || t.kind === 'removed') return null;
+  const shown = DELETES_SHOWN[t.deletes] ?? t.deletes;
+  const own = t.deletes_source === 'table';
+  return (
+    <Section title={DELETES_LABEL}>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px 12px', alignItems: 'center' }}>
+        <span>{DELETES_LABEL}: {shown} {own ? '(set for this table)' : '(this source’s default)'}</span>
+        {readOnly ? null : (
+          <button type="button" className="linkish" aria-expanded={changing} onClick={() => setChanging(!changing)}>{ACTIONS['set-deletes'].label}</button>
+        )}
+      </div>
+      {t.deletes === 'soft' ? (
+        <span style={{ fontSize: 12, color: MUTED }}>
+          {DELETES_HINT.map((part, i) => (i % 2 ? <code key={i} style={{ fontFamily: MONO }}>{part}</code> : part))}
+        </span>
+      ) : null}
+      {changing && !readOnly ? (
+        <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+          {DELETES_CHOICES.map(([value, label]) => (
+            <ActionButton
+              key={value}
+              label={label}
+              spec={{ source: t.source_id, target: t.table_name, action: 'set-deletes', verb: 'change delete handling', would: '', inputs: { table: t.table_name, deletes: value } }}
+            />
+          ))}
         </div>
       ) : null}
     </Section>
@@ -266,6 +304,8 @@ export function Drawer() {
             <ExcludedColumns t={t} />
 
             <DroppedColumns t={t} />
+
+            <Deletes t={t} />
 
             <Section title="Change log retention">
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
