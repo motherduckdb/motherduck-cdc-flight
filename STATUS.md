@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-01. What is built, the open work, and the constraints to preserve. This is an
+Updated 2026-12-02. What is built, the open work, and the constraints to preserve. This is an
 experimental release without official support. How to work in the repository is in
 [DEVELOPING.md](DEVELOPING.md).
 
@@ -59,6 +59,17 @@ experimental release without official support. How to work in the repository is 
 
 ## Open work
 
+**Planned for 0.3.0:**
+
+- dropping the `REPLICA IDENTITY FULL` requirement for tables with TOAST-able columns (item 11);
+- Supabase qualification (item 1), with what it needs: a CA option per provider, and IPv6 reachability or a
+  documented workaround;
+- delete-source removing its own Flights (item 8);
+- a soft-delete mode (item 12);
+- upgrade commands that need no repository checkout (item 7).
+
+A pre-production soak on realistic traffic follows 0.3.0. The items below keep their detail.
+
 1. **Provider qualification**, in this order: Amazon Aurora PostgreSQL (**done** 2026-12-01: 17.11 from the writer;
    readers aren't supported), Supabase (next), Neon, Google Cloud SQL for PostgreSQL, Azure Database for
    PostgreSQL. Each run checks enabling logical replication and the grants, TLS with `verify-full` (only RDS
@@ -74,7 +85,7 @@ experimental release without official support. How to work in the repository is 
    stall seen with many tables on one page. Sources over 50 tables are unprofiled.
 3. **5,000 tpmC with the package install** is untested and close (about 1.4 s of a 3.2 s margin); the
    `*/3` ceiling and apply lag are unmeasured. Dependency installs over 10 s happen in about 1 in 55 runs;
-   caching or vendoring them is an option, not started.
+   caching or vendoring them is an option, not started, and waits for support in the Flights platform.
 4. **Read replica follow-ups.** Ending an ingest run early when the heartbeat job has stopped (needs a design
    round; never when upstream contact is unknown). Failover and promotion are unsupported.
 5. **UPDATE and DELETE on keyless tables** (needs a design). Append mode captures inserts only: an UPDATE
@@ -85,10 +96,10 @@ experimental release without official support. How to work in the repository is 
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
    Next: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
    would also catch a same-name drop and re-add.
-7. **Upgrade experience.** Ship the deploy tools as package commands (for example `cdc-flight-deploy` for
-   `deploy_flights.py` and `deploy_dive.py`), so an upgrade is `pip install -U` plus one command without a
-   repository checkout; and show each source's package version in the Dive, flagging a newer release on PyPI.
-   Alerting adds a step: the notifier is deployed separately (`deploy_notifier.py`).
+7. **Upgrade experience.** Ship the deploy tools (`deploy_flights.py`, `deploy_dive.py` and
+   `deploy_notifier.py`) as package commands, so an upgrade is `pip install -U` plus one command without a
+   repository checkout. **Done in 0.2.0:** the Dive shows each source's package version and flags a newer
+   release on PyPI ([docs/dive.md](docs/dive.md#package-version)).
 8. **delete-source stops its own Flights.** Today delete-source deletes the source but leaves its Flights deployed,
    so the scheduled ingest and apply keep running and refuse every time ("source … was deleted"). It could unschedule or
    delete the source's Flights itself (it knows their ids from `cdc_ops.flights`), or `deploy_flights.py` could offer a
@@ -101,6 +112,13 @@ experimental release without official support. How to work in the repository is 
    remote md_suite nodes (31 nodes ran in 507 s of the 600 s cap); still unconverted to
    typed specs: the other `apply_state` writers, ingest's hot-path source writes and the registry's
    hold/key writes.
+11. **Tables with TOAST-able columns without `REPLICA IDENTITY FULL`.** Preflight requires `REPLICA IDENTITY FULL`
+   on them (`identity_not_full`), because an update omits a large value it didn't change
+   ([docs/how-it-works.md](docs/how-it-works.md#what-to-watch-on-the-source)). Dropping the requirement needs
+   a design first, checked against the fold rules and the change-log format; a format change would need its
+   own version plan.
+12. **Soft-delete mode.** A mode that marks a deleted row in the mirror instead of removing it. History
+   tables (every change kept as a row) get a design only.
 
 ## Constraints
 
