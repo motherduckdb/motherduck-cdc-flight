@@ -123,45 +123,91 @@ def test_a_direct_url_install_is_refused(installed, tmp_path):
     assert found.startswith("refused: this motherduck-pg-cdc-flight is installed from a URL")
 
 
+# Source shapes from test_deploy_flights, each pinned to this release.
+SHAPES = {
+    "example": {},
+    "ingest_enabled": {"enabled = false": "enabled = true"},
+    "destructive_opt_out": {"enabled = true": "enabled = false"},
+    "soft_deletes": t.SOFT,
+    "logs_absent": {"[logs]\nenabled = true\ndays = 7": ""},
+    "logs_3_days": {"days = 7": "days = 3"},
+}
+DIGEST = re.compile(r"^plan digest: (\w+)$", re.M)
+
+
+def plans(tmp_path):
+    """Each shape's source file, plus the alerts shape and the notifier file."""
+    files = {
+        name: t.source_file(tmp_path, name=f"{name}.toml", **{t.SHA: VERSION, **edits})
+        for name, edits in SHAPES.items()
+    }
+    files["alerts"] = t.source_file(
+        tmp_path, text=t.EXAMPLE.read_text() + t.ALERTS, name="alerts.toml", **{t.SHA: VERSION}
+    )
+    import test_deploy_notifier as tn
+
+    return files, tn.write(tmp_path)
+
+
 def test_the_installed_release_builds_what_the_checkout_builds(installed, tmp_path):
     """Charts, the notifier (its embedded modules and duckdb pin) and the Dive are the
-    checkout's bytes; so is the plan digest of a source deploy against the same MotherDuck."""
+    checkout's bytes; so is the plan digest of every source shape and of the notifier,
+    against the same MotherDuck."""
     from cdc_flight.deploy import build_flight, deploy_dive
 
-    path = t.source_file(tmp_path, **{t.SHA: VERSION})
+    files, notifier = plans(tmp_path)
     found = probe(
         installed,
         "import contextlib, io\n"
         "from cdc_flight.deploy import build_flight, build_notifier, deploy_dive\n"
-        "import test_deploy_flights as t\n"
+        "import test_deploy_flights as t, test_deploy_notifier as tn\n"
         "build_flight.on_pypi = lambda version: None\n"
+        "plans = {}\n"
+        f"for name, path in { ({k: str(v) for k, v in files.items()})!r}.items():\n"
+        "    out = io.StringIO()\n"
+        "    with contextlib.redirect_stdout(out):\n"
+        "        t.df.main([path], md=t.FakeMD())\n"
+        "    plans[name] = out.getvalue()\n"
         "out = io.StringIO()\n"
         "with contextlib.redirect_stdout(out):\n"
-        f"    t.df.main([{str(path)!r}], md=t.FakeMD())\n"
+        f"    tn.dn.main([{str(notifier)!r}], md=tn.md())\n"
+        "plans['notifier'] = out.getvalue()\n"
+        "bundle = deploy_dive.BUNDLE\n"
         "print(json.dumps(dict(\n"
         "    charts={c: build_flight.chart(c) for c in build_flight.FLIGHT_CONFIG},\n"
         "    notifier=build_notifier.source(), pin=build_notifier.duckdb_pin(),\n"
-        "    dive=deploy_dive.BUNDLE.read_text(), description=deploy_dive.description(),\n"
-        "    plan=out.getvalue())))\n",
+        "    dive=bundle.read_text() if bundle.is_file() else None,\n"
+        "    description=deploy_dive.description() if deploy_dive.META.is_file() else None,\n"
+        "    plans=plans)))\n",
         tmp_path,
     )
     assert found["charts"] == {c: build_flight.chart(c) for c in build_flight.FLIGHT_CONFIG}
     assert found["notifier"] == build_notifier.source()
     assert found["pin"] == build_notifier.duckdb_pin()
-    assert found["description"] == deploy_dive.description()
-    if deploy_dive.BUNDLE.is_file():
-        assert found["dive"] == deploy_dive.BUNDLE.read_text()
-    plan = found["plan"]
-    assert f", release {VERSION} (installed package):" in plan.splitlines()[0]
-    # The checkout's plan of the same release (pinned() would read the tag v<VERSION>).
+    # The wheel carries the bundle and its description exactly when the build had a bundle.
+    bundle = deploy_dive.BUNDLE
+    assert found["dive"] == (bundle.read_text() if bundle.is_file() else None)
+    assert found["description"] == (deploy_dive.description() if bundle.is_file() else None)
+    assert set(found["plans"]) == {*files, "notifier"}
+    for name, plan in found["plans"].items():
+        assert ", release" in plan and "(installed package):" in plan, (name, plan[:200])
+    # The checkout's plans of the same release (pinned() would read the tag v<VERSION>).
     import contextlib
     import io
 
+    import test_deploy_notifier as tn
+
+    for name, path in files.items():
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            t.df.main([str(path)], md=t.FakeMD(), version=VERSION)
+        theirs = DIGEST.search(found["plans"][name]).group(1)
+        assert theirs == DIGEST.search(out.getvalue()).group(1), name
     out = io.StringIO()
     with contextlib.redirect_stdout(out):
-        t.df.main([str(path)], md=t.FakeMD(), version=VERSION)
-    digest = re.compile(r"^plan digest: (\w+)$", re.M)
-    assert digest.search(plan).group(1) == digest.search(out.getvalue()).group(1)
+        tn.dn.main([str(notifier)], md=tn.md())
+    theirs = DIGEST.search(found["plans"]["notifier"]).group(1)
+    assert theirs == DIGEST.search(out.getvalue()).group(1), "notifier"
 
 
 def test_the_console_script_dispatches_each_subcommand(capsys):

@@ -475,7 +475,12 @@ def main(argv=None):
         and v is not None
     }
     try:
-        version = release_version(args.package, "--package")
+        if origin.checkout_root() is None:
+            # One stub at a time is a checkout tool; an installed release deploys whole sources.
+            raise ValueError(
+                "builds stubs from a checkout; to deploy a release use cdc-flight-deploy"
+            )
+        version = pinned(args.package)
         if released(args.package):
             on_pypi(args.package)
         token = args.token_secret

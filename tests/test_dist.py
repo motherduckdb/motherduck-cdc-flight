@@ -94,4 +94,9 @@ def test_the_wheel_ships_the_dive_bundle_as_built(built):
     assert bundle == BUNDLE.read_bytes()
     assert meta == (ROOT / "dive/src/meta.ts").read_bytes()
     text = bundle.decode()
-    assert str(ROOT) not in text and "/home/" not in text and "/Users/" not in text
+    for path in (str(ROOT), "/home/", "/Users/", "/tmp/", "/runner/"):
+        assert path not in text, path
+    # esbuild's module comments are relative to dive/: one level up reaches the repository
+    # (`// ../flights/actions.json`), never beyond it.
+    assert "../../" not in text
+    assert all(line.startswith("// ../flights/") for line in text.splitlines() if "../" in line)
