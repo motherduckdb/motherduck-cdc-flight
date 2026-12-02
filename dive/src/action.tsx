@@ -27,7 +27,7 @@ import {
   type Phase,
 } from './actions';
 import { N, S, formatTs, listOf, rowsOf } from './format';
-import { auditNext, consequence, defaultChoices, FIELD_PREVIEW, VERBATIM, type TextField, renameTargets, sendable, unsendableText, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView } from './panel';
+import { auditNext, consequence, defaultChoices, FIELD_PREVIEW, VERBATIM, type TextField, renameTargets, sendable, unsendableText, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView , flightRole, scheduleFlights, SCHEDULE_HEADING, SCHEDULE_NOTE, SCHEDULE_STEP } from './panel';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
 import { CHECK_MS, clock, manualAllowed, passStep, refreshDue, refreshGivenUp } from './refresh';
 import { RefreshTick, useReadOnly, useRows } from './kit';
@@ -337,6 +337,9 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
           atS: r.at_s == null ? null : N(r.at_s),
           observed,
           lists: deleteLists(r.drops, r.dba),
+          ...(r.flights !== undefined || r.would_unschedule !== undefined
+            ? { flights: scheduleFlights(r.flights), wouldUnschedule: scheduleFlights(r.would_unschedule) }
+            : {}),
         }
       : null;
     setRow(result);
@@ -714,9 +717,13 @@ function Kv({ k, v }: { k: string; v: string }) {
   );
 }
 
-/** A delete's next steps repeat its DBA statements ("the DBA runs: …"); the lists show them. */
-const withoutListed = (steps: string[] | undefined, row: Row | null) =>
-  row?.lists?.dba.length ? steps?.filter((x) => !x.startsWith('the DBA runs: ')) : steps;
+/** A delete's next steps repeat its DBA statements ("the DBA runs: …") and its Flights'
+ * schedules; the lists and the result's lines show them. */
+const withoutListed = (steps: string[] | undefined, row: Row | null) => {
+  let out = row?.lists?.dba.length ? steps?.filter((x) => !x.startsWith('the DBA runs: ')) : steps;
+  if (row?.flights !== undefined) out = out?.filter((x) => !SCHEDULE_STEP.test(x));
+  return out;
+};
 
 /** The Flight's next steps, one per line. */
 function Steps({ steps }: { steps?: string[] }) {
@@ -735,7 +742,16 @@ function Steps({ steps }: { steps?: string[] }) {
  * set up before the pipeline tracked what it created drops nothing itself. */
 function Lists({ row, real = false }: { row: Row | null; real?: boolean }) {
   const l = row?.lists;
-  if (!l) return null;
+  // the source's Flights: which schedules it turns off (a preview) or turned off (a run)
+  const off = (real ? row?.flights?.filter((f) => f.status === 'unscheduled') : row?.wouldUnschedule) ?? [];
+  const schedules = off.length ? (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+      <h3 style={{ margin: 0, ...caps(12, 0.12), fontWeight: 400, color: MUTED }}>{real ? SCHEDULE_HEADING.real : SCHEDULE_HEADING.preview}</h3>
+      <ul style={{ margin: 0, paddingLeft: 18 }}>{off.map((f) => <li key={f.id ?? f.command} style={{ fontSize: 13 }}>{flightRole(f.command)}</li>)}</ul>
+      {real ? null : <p style={{ margin: 0, fontSize: 13 }}>{SCHEDULE_NOTE}</p>}
+    </div>
+  ) : null;
+  if (!l) return schedules;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -754,6 +770,7 @@ function Lists({ row, real = false }: { row: Row | null; real?: boolean }) {
           <p style={{ margin: 0, fontSize: 13 }}>Nothing.</p>
         )}
       </div>
+      {schedules}
     </div>
   );
 }

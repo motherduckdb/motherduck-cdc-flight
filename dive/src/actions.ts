@@ -258,7 +258,14 @@ export type AuditResult = {
   startedBy?: string | null;
   /** a real_run_only action's confirmation, from its dry run (REAL_RUN_CONFIRM) */
   confirm?: string | null;
+  /** delete-source: its source's Flights and what it did to their schedules (a real run),
+   * or which it would turn off (a dry run); undefined from a Flight that predates them */
+  flights?: ScheduleFlight[] | null;
+  wouldUnschedule?: ScheduleFlight[] | null;
 };
+
+/** One of a deleted source's Flights (delete-source's result.flights / would_unschedule). */
+export type ScheduleFlight = { command: string; name?: string; id?: string; status?: string };
 
 /** The inputs a real run sends: the preview's, plus the confirmation its dry run returned
  * for a REAL_RUN_CONFIRM action (null when that is missing: nothing to send). */

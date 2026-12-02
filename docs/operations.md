@@ -643,8 +643,20 @@ uv run python scripts/build_flight.py delete-source out/delete_source.py --packa
 - **The secret:** a role with `REPLICATION` that owns the publication and the heartbeat. Use
   `max_runtime_sec` 600 (the deploy's default). `deploy_flights.py` refuses less than 300: the
   run waits up to 120 s for the ingest lease, then removes the `cdc_ops` rows (up to 60 s for
-  the run logs) before its audit row is written. Afterwards, remove the source from your deploy files and remove its
-  Flights' crons and grants.
+  the run logs) before its audit row is written. Afterwards, remove the source from your deploy files. The Flights
+  stay deployed with their schedules off: see [Removing leftover Flights](#removing-leftover-flights).
+- **Its Flights' schedules are turned off,** after the source reads `deleted` and before its `cdc_ops` rows go. The
+  Flights themselves are kept. For each of the source's rows in `cdc_ops.flights`, other than the running "Delete
+  source" Flight, the run checks with `MD_GET_FLIGHT` that the Flight exists, has the row's name and is owned by the
+  Flight's own user (`current_user`, whoever started the run). It then turns an active schedule off with
+  `MD_UPDATE_FLIGHT(schedule_cron := '')`. A turned-off schedule reads `DISABLED` and keeps its cron. The result's
+  `flights` lists each Flight with `unscheduled`, `was_unscheduled`, `skipped:<why>` (`self`, `missing`, `renamed`,
+  `owner`) or `failed:<Type>`; the dry run lists the ones it would turn off in `would_unschedule` (shown, not part of
+  the preview's promise). This is best effort: it never changes the deletion's status. A Flight whose schedule
+  couldn't be turned off keeps the source's `cdc_ops.flights` rows, so running the Flight again (`already`) retries
+  it; `next_steps` names it. The step has a 40-second budget; Flights it doesn't reach in time are
+  `failed:Deadline`, for a re-run. A deploy that started before the deletion may restore a schedule: running the Flight
+  again turns it off.
 - **Reusing the id** (not recommended: a deleted source id is final): `deploy_flights.py`
   refuses a deleted source. Drop the source's store schema and recreate it (preflight
   registers it again) first. Then `--reuse-deleted-source <id>` clears the tombstone with the
@@ -656,6 +668,25 @@ uv run python scripts/build_flight.py delete-source out/delete_source.py --packa
   objects only; the change log and every mirror are kept. The preview also covers the
   source's epoch and whether a unit is open (a unit opening or closing in between needs a
   new dry run), but not its checkpoint: an ingest run in between doesn't stale it.
+
+
+### Removing leftover Flights
+
+The "Delete source" action turns off the schedules of a deleted source's Flights and keeps them. To delete them as
+well:
+
+1. Check that `cdc_ops.main.deleted_sources` lists the source.
+2. List its Flights: the union of `result.flights` (command, name, id) over the source's real-run delete-source rows in
+   `cdc_ops.main.audit` (`action = 'delete-source'`, `dry_run = false`). A re-run after a clean deletion lists none,
+   so take every row. Add the source's rows in `cdc_ops.main.flights` while they remain.
+3. Delete each one by id with `MD_DELETE_FLIGHT`, after checking its name with `MD_GET_FLIGHT`. Delete the "Delete
+   source" Flight last.
+4. Deleting a Flight also deletes its versions, runs and logs, and they can't be recovered. The `cdc_ops` audit keeps
+   the actions' results.
+5. Never delete the "Notifier" Flight (it serves every source) or another source's Flights.
+
+The agent beside the Dive follows these steps when the user asks: its Agent guide's "Removing leftover Flights" row,
+on the Overview and in each source's guide, is the one exception to its rule against changing a Flight.
 
 ### The table-membership Flight
 

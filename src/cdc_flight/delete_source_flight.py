@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass, fields
 
 import duckdb
 
-from cdc_flight import explain, ops, ops_cleanup, pg_ca
+from cdc_flight import explain, flight_schedules, ops, ops_cleanup, pg_ca
 from cdc_flight.action_base import (
     EXIT,
     InputError,
@@ -263,6 +263,56 @@ def perform(log, config, inputs, *, run_id, actor, owner, run=None, started_by=N
     )
 
 
+def schedules(con, owner, inputs, out, run, self_id):
+    """The source's Flights' schedules (flight_schedules.py), on cleanup_ops's paths and
+    before it, while the `flights` rows are still there. A dry run (`would`, or `already` for
+    a deleted source) lists `would_unschedule`; a real run whose source reads deleted
+    (`done`, `already`) turns them off and lists every Flight in `flights`. Best effort:
+    shown, never promised (not a decision field), and the status and exit code stay the
+    deletion's. Never on `waiting`: a source still `deleting` keeps its schedules."""
+    status = out.get("status")
+    args = (con, owner.database, owner.source_id, owner.ops_database, self_id)
+    if inputs.dry_run and status in ("would", "already"):
+        found = flight_schedules.preview(*args)
+        return out if found is None else dict(out, would_unschedule=found)
+    if inputs.dry_run or status not in ("done", "already"):
+        return out
+    run.step("unschedule", "running", effect="flights:schedule")
+    flights = flight_schedules.unschedule(*args)
+    steps = list(out.get("next_steps") or [])
+    if flights is None:
+        run.step("unschedule", "skipped", branch="unreadable")
+        steps.append(
+            "the source's Flights couldn't be read: turn off their schedules in MotherDuck"
+        )
+        return dict(out, next_steps=steps)
+    failed = [f for f in flights if str(f["status"]).startswith("failed:")]
+    run.step(
+        "unschedule",
+        "failed" if failed else "ok",
+        rows=sum(1 for f in flights if f["status"] == "unscheduled"),
+    )
+    for f in flights:
+        why = {
+            flight_schedules.SKIP_RENAMED: "its name changed",
+            flight_schedules.SKIP_OWNER: "it's owned by someone else",
+        }.get(f["status"])
+        if f["status"].startswith("failed:"):
+            steps.append(
+                f"turn off the schedule of {f['name']} in MotherDuck, or run delete-source again"
+            )
+        elif why:
+            steps.append(
+                f"{f['name']} wasn't changed ({why}): turn off its schedule in MotherDuck if it "
+                "still runs"
+            )
+    if not flights:
+        steps.append(
+            "no Flights were recorded for this source: turn off their schedules in MotherDuck"
+        )
+    return dict(out, flights=flights, next_steps=steps)
+
+
 def cleanup_ops(con, owner, inputs, out, run):
     """The source's cdc_ops rows (ops_cleanup.py). A dry run (`would`, or `already` for a
     deleted source) counts them per table: shown, never promised (ingest moves them). A
@@ -282,8 +332,10 @@ def cleanup_ops(con, owner, inputs, out, run):
     if inputs.dry_run or status not in ("done", "already"):
         return out
     run.step("cleanup", "running", effect=f"table:{owner.ops_database}.main.deleted_sources")
+    # A Flight whose schedule couldn't be turned off keeps the `flights` rows for a re-run.
+    keep = ("flights",) if flight_schedules.any_failed(out.get("flights")) else ()
     outcome, removed = ops_cleanup.remove(
-        con, owner.database, owner.source_id, owner.ops_database, out.get("run_id")
+        con, owner.database, owner.source_id, owner.ops_database, out.get("run_id"), keep=keep
     )
     kind = outcome.split(":", 1)
     if kind[0] == "done":
@@ -359,7 +411,9 @@ def main(owner, environ=None):
                 explain.failed(run, exc)
                 raise
         # Every result line has the envelope, whichever path built it.
-        out = cleanup_ops(con, owner, inputs, envelope(out), run)
+        self_id = environ.get("MOTHERDUCK_FLIGHT_ID", "")
+        out = schedules(con, owner, inputs, envelope(out), run, self_id)
+        out = cleanup_ops(con, owner, inputs, out, run)
         finish(con, owner, inputs, out, run, started_by=started_by, tls=pg_ca.fields())
     finally:
         # Skipped once the cleanup has written the tombstone: the audit row carries this run.

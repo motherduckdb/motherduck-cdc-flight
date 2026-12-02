@@ -1,6 +1,6 @@
 // The action panel's pure parts: the result box's words and the preview's observed facts
 // (kept out of action.tsx so they test without a browser runtime).
-import { ACTIONS, flightLiteral, needsNewPreview, TYPED_FIRST, type ActionInputs, type ActionName, type Phase } from './actions';
+import { ACTIONS, flightLiteral, needsNewPreview, TYPED_FIRST, type ActionInputs, type ActionName, type Phase, type ScheduleFlight } from './actions';
 import { PAGE, STATUS } from './theme';
 import type { MapColumns } from './model';
 
@@ -83,6 +83,55 @@ const DONE: Partial<Record<ActionName, string>> = {
   'skip-to-lsn': 'The slot has moved forward and a new epoch has begun. Every replica table needs a resync (the "Resync next queued table" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
   'delete-source': 'This source has been deleted. The replica databases and the change log are kept.',
 };
+/** delete-source's Flights (approved copy, user 2026-12-02/03). Each is named by its role,
+ * in quotes, plus "Flight" (DEVELOPING.md); a command without a role is never named. */
+const ROLES: Record<string, string> = {
+  preflight: 'Preflight', ingest: 'Ingest', apply: 'Apply', backfill: 'Backfill', compact: 'Compact',
+  'table-action': 'Table action', 'table-membership': 'Table membership', quarantine: 'Quarantine', epoch: 'Epoch', 'delete-source': 'Delete source',
+};
+export const flightRole = (command: string): string => (ROLES[command] ? `the "${ROLES[command]}" Flight` : 'another of this source’s Flights');
+const upper = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+export const SCHEDULE_HEADING = { preview: 'It turns off the schedule of', real: 'Schedule turned off' };
+export const SCHEDULE_NOTE = 'The source’s Flights stay deployed and refuse to act on this source. Delete them in MotherDuck when you no longer need their run history, or ask the agent beside this Dive.';
+export const ALL_OFF = 'Its Flights no longer run on a schedule. To delete them, which also deletes their run history, ask the agent beside this Dive.';
+export const NONE_RECORDED = 'No Flights were recorded for this source; turn off their schedules in MotherDuck.';
+/** Statuses that leave nothing running on a schedule. */
+const OFF = new Set(['unscheduled', 'was_unscheduled', 'skipped:self', 'skipped:missing']);
+const SKIP_WHY: Record<string, string> = { 'skipped:renamed': 'its name changed', 'skipped:owner': 'it’s owned by someone else' };
+
+/** result.flights or result.would_unschedule as a list; null when absent or unreadable. */
+export function scheduleFlights(v: unknown): ScheduleFlight[] | null {
+  if (v == null || v === '') return null;
+  try {
+    const x = typeof v === 'string' ? JSON.parse(v) : v;
+    return Array.isArray(x) ? x.filter((f) => f && typeof f === 'object' && typeof f.command === 'string') : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The done text: the third sentence only when it's true (user, 2026-12-03); none from a
+ * Flight that predates the list. */
+export function deleteDoneText(flights: ScheduleFlight[] | null | undefined): string {
+  const base = DONE['delete-source'] ?? '';
+  if (flights == null) return base;
+  if (!flights.length) return `${base} ${NONE_RECORDED}`;
+  return flights.every((f) => OFF.has(String(f.status))) ? `${base} ${ALL_OFF}` : base;
+}
+
+/** One line per Flight whose schedule may still run: a failed one, or one left alone. */
+export function scheduleLines(flights: ScheduleFlight[] | null | undefined): string[] {
+  return (flights ?? []).flatMap((f) => {
+    const status = String(f.status ?? '');
+    if (status.startsWith('failed:')) return [`Turn off the schedule of ${flightRole(f.command)} in MotherDuck.`];
+    const why = SKIP_WHY[status];
+    return why ? [`${upper(flightRole(f.command))} wasn’t changed: ${why}. Turn off its schedule in MotherDuck if it still runs.`] : [];
+  });
+}
+
+/** The Flight's own next steps about schedules, which the lines above replace in the panel. */
+export const SCHEDULE_STEP = /^(turn off the schedule of |no Flights were recorded for this source|the source's Flights couldn't be read)|^\S+ wasn't changed \(/;
+
 export const doneText = (action: ActionName, title?: string): string =>
   title === 'Finish recovery' ? 'The leftover slot has been dropped.' : DONE[action] ?? `${NAME[action]} completed.`;
 
@@ -184,10 +233,14 @@ export function resultView(
     const pending = steps.map((x) => /slot (\S+) was kept: run/.exec(x)?.[1]).find(Boolean);
     if (leftover) return { title: 'Old Slot Still In Use', text: `The previous replication slot ${leftover} still has a reader and keeps retaining WAL. Use the "Finish recovery" action again once the reader stops.`, next: '', bg: STATUS.stale.bg, again: false };
     if (pending) return { title: 'Recovery Not Finished', text: `Slot ${pending} was kept. Use the "${spec.title ?? ACTIONS[spec.action].label}" action again to finish.`, next: '', bg: STATUS.stale.bg, again: false };
+    if (spec.action === 'delete-source' && r.flights !== undefined)
+      return { title: `${name} Completed`, text: deleteDoneText(r.flights), next: scheduleLines(r.flights).join(' '), bg: PAGE, again: false };
     return { title: `${name} Completed`, text: verbatim ? r.detail ?? '' : '', next: '', bg: PAGE, again: false };
   }
   if (verbatim && r.detail) return { title: `${name} ${r.triggered ? 'Started' : 'Completed'}`, text: r.detail, next: '', bg: r.triggered ? STATUS.rebuilding.bg : STATUS.ok.bg, again: false };
   if (r.triggered) return { title: `${name} Started`, text: startedText(spec.action, r.triggered, /exact snapshot|kept aside/.test(r.detail ?? '')), next: remaining, bg: STATUS.rebuilding.bg, again: false };
+  if (spec.action === 'delete-source')
+    return { title: `${name} Completed`, text: deleteDoneText(r.flights), next: scheduleLines(r.flights).join(' '), bg: STATUS.ok.bg, again: false };
   return { title: `${name} Completed`, text: doneText(spec.action, spec.title), next: '', bg: STATUS.ok.bg, again: false };
 }
 

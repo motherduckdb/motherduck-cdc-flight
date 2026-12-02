@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "note": "Runtime authority per Flight command. Data, checked against the code by tests/test_authority.py; never shipped in a Flight. 'sites' lists every place in a Flight's code that reads a non-config environment value, writes or runs DDL on PostgreSQL, creates a MotherDuck database or schema, or starts another Flight; each site names the commands that execute it. A command's authority is the union of its sites. 'granted' is what its credentials allow today (no narrowing yet); 'enforced' names what actually limits it. Every command that can reach a site's module is either in its 'commands' or in its 'not_executed' with the reason (message sites execute for none).",
+  "note": "Runtime authority per Flight command. Data, checked against the code by tests/test_authority.py; never shipped in a Flight. 'sites' lists every place in a Flight's code that reads a non-config environment value, writes or runs DDL on PostgreSQL, creates a MotherDuck database or schema, starts another Flight, or changes another Flight; each site names the commands that execute it. A command's authority is the union of its sites. 'granted' is what its credentials allow today (no narrowing yet); 'enforced' names what actually limits it. Every command that can reach a site's module is either in its 'commands' or in its 'not_executed' with the reason (message sites execute for none).",
   "commands": {
     "preflight": {
       "secrets": [
@@ -1233,6 +1233,29 @@
         "table-membership"
       ],
       "note": "the run log rows' tags, only when the stub baked logs on"
+    },
+    {
+      "kind": "env",
+      "module": "delete_source_flight",
+      "function": "main",
+      "token": "MOTHERDUCK_FLIGHT_ID",
+      "slot": "flight_id",
+      "effect": "reads",
+      "commands": [
+        "delete-source"
+      ],
+      "note": "its own id, which the schedule step skips"
+    },
+    {
+      "kind": "update_flight",
+      "module": "flight_schedules",
+      "function": "unschedule",
+      "token": "MD_UPDATE_FLIGHT",
+      "effect": "executes",
+      "commands": [
+        "delete-source"
+      ],
+      "note": "turns off the schedules of its deleted source's Flights (schedule_cron := ''), after checking each one's name and owner; deletes none"
     }
   ]
 }

@@ -1466,10 +1466,13 @@ def test_the_panel_reads_a_deletes_drop_list_and_dba_statements(scenario):
         drop=[],
         dba=dba,
         retained_bytes=0,
+        would_unschedule=[{"command": "ingest", "name": "cdc-x-ingest", "id": "i"}],
     )
     (row,) = s.ops.read()["auditRun"]
     assert row["action"] == "delete-source" and row["status"] == "would"
     assert json.loads(row["drops"]) == [] and json.loads(row["dba"]) == dba
+    # the Flights whose schedules it would turn off; none yet on a real run
+    assert json.loads(row["would_unschedule"])[0]["command"] == "ingest" and row["flights"] is None
     # The real run writes what it dropped as `dropped`, and repeats the DBA statements as its
     # next steps (the panel shows them once).
     dropped = [{"kind": "slot", "name": "cdc_slot"}, {"kind": "publication", "name": "cdc_pub"}]
@@ -1486,10 +1489,14 @@ def test_the_panel_reads_a_deletes_drop_list_and_dba_statements(scenario):
         dropped=dropped,
         dba=dba[:1],
         next_steps=[f"the DBA runs: {dba[0]}"],
+        flights=[{"command": "ingest", "name": "cdc-x-ingest", "id": "i", "status": "unscheduled"}],
     )
     (row,) = s.ops.read()["auditRun"]
     assert row["dry_run"] is False and row["status"] == "done"
     assert json.loads(row["drops"]) == dropped and json.loads(row["dba"]) == dba[:1]
+    assert (
+        json.loads(row["flights"])[0]["status"] == "unscheduled" and row["would_unschedule"] is None
+    )
 
 
 def test_a_128_membership_flight_takes_the_dives_add_without_its_mode_keys():

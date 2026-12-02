@@ -80,9 +80,11 @@ def counts(con, store, source_id, database):
         return None
 
 
-def remove(con, store, source_id, database, run_id, *, large_seconds=LARGE_SECONDS):
-    """(outcome, {table: rows removed}): the tombstone, then each table's rows. Never
-    raises; `outcome` is `done`, `partial:<Type>` or `skipped:<why>`."""
+def remove(con, store, source_id, database, run_id, *, keep=(), large_seconds=LARGE_SECONDS):
+    """(outcome, {table: rows removed}): the tombstone, then each table's rows, except the
+    tables in `keep` (delete-source keeps `flights` while a Flight's schedule couldn't be
+    turned off, so a re-run still has its id: flight_schedules.py). Never raises; `outcome`
+    is `done`, `partial:<Type>` or `skipped:<why>`."""
     removed = {}
     try:
         skipped = _attach(con, store, database)
@@ -101,7 +103,7 @@ def remove(con, store, source_id, database, run_id, *, large_seconds=LARGE_SECON
         )
         have = _tables(con, database)
         for table, where in PER_SOURCE.items():
-            if table not in have:
+            if table not in have or table in keep:
                 continue
             seconds = large_seconds if table in LARGE else WATCHDOG
             row = _timed(
