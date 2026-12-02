@@ -5,8 +5,8 @@
 Alerting is two parts:
 - **An `alerts` view in `cdc_ops`:** one row per active alert, with its severity, source,
   table, message and start time, for any monitoring tool to read.
-- **A notifier Flight:** sends each new and each resolved alert once, to Slack, a webhook or
-  email.
+- **A notifier Flight:** sends each new and each resolved alert once, to Slack, a webhook,
+  PagerDuty or email.
 
 ## The `alerts` view
 
