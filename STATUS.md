@@ -111,8 +111,9 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    Next:
    - settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
      would also catch a same-name drop and re-add;
-   - widen a `DECIMAL` or VARCHAR-compatible mirror column in place when the source type grows, instead of
-     holding the table for a resync;
+   - widen a mirror column in place when a source widening changes its mirror type (a larger `DECIMAL`
+     precision or scale, a wider integer under native types), instead of holding the table for a resync;
+     varchar widenings are already kept;
    - an opt-in, per-source policy for an incompatible type change: add a new mirror column for the new type
      instead of holding.
 7. **Upgrade experience.** **Done:** the deploy tools ship as `cdc-flight-deploy flights|dive|notifier`,
@@ -156,10 +157,10 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    value, so the column can still be joined and compared without its clear value. It needs its own key design
    (where the key lives, rotation) and is likely a change-log format change, so it needs a version and cutover
    plan.
-16. **Row filters** (0.4.0). A table with a row filter in the publication (PostgreSQL 15+) is refused today
-   (`publication_filter`, [docs/limits.md](docs/limits.md)), because a filter changes what pgoutput sends: an
-   UPDATE that moves a row into or out of the filter arrives as an INSERT or a DELETE. Supporting them needs a
-   design.
+16. **Row filters** (0.4.0). A table with a row filter (or a column list) in the publication (PostgreSQL 15+)
+   is refused today (`publication_filter`, [docs/limits.md](docs/limits.md)). A row filter changes what
+   pgoutput sends: an UPDATE that moves a row into or out of the filter arrives as an INSERT or a DELETE.
+   Supporting row filters needs a design.
 17. **Slot loss and failover** (0.4.0).
    - Small: after a slot recovery, one action that resyncs every queued table, instead of one table per
      "Resync next queued table" action.
