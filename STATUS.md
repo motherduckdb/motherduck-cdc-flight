@@ -61,7 +61,7 @@ experimental release without official support. How to work in the repository is 
 
 **Planned for 0.3.0:**
 
-- dropping the `REPLICA IDENTITY FULL` requirement for tables with TOAST-able columns (item 11);
+- dropping the `REPLICA IDENTITY FULL` requirement for tables with TOAST-able columns (design first; item 11);
 - Supabase qualification (item 1), with what it needs: a CA option per provider, and IPv6 reachability or a
   documented workaround;
 - delete-source removing its own Flights (item 8);
