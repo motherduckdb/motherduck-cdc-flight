@@ -242,7 +242,11 @@ WOULD = {
     "values under the new name)",
     "set-dropped-columns": "public.example: dropped columns remove from now on (remove); "
     "retired ones stay",
-    # the Flight's own preview text (exclusion.preview), shown verbatim
+    # the Flight's own preview texts (exclusion.preview, set_deletes), shown verbatim
+    "set-deletes": "public.example: deleted rows are kept from the next apply run on, marked "
+    "`_cdc_deleted` with their delete time in `_cdc_deleted_at`; rows deleted before then are "
+    "already gone; this is one-way for the source: once a table keeps deleted rows, older "
+    "releases without soft delete can no longer run this source",
     "exclude-columns": "column 'email' will be excluded from the \"Ingest\" Flight's next run onward: "
     "its values won't be stored in MotherDuck from then on, and the mirror drops it",
 }
@@ -258,6 +262,7 @@ INSERT INTO audit BY NAME
                      -- the real-run-only actions' dry runs return their confirmation
                      'confirm', CASE a WHEN 'map-columns' THEN 'MAP COLUMNS public.example 0123456789ab'
                                        WHEN 'set-dropped-columns' THEN 'SET DROPPED COLUMNS public.example remove'
+                                       WHEN 'set-deletes' THEN 'SET DELETES public.example soft'
                                        WHEN 'exclude-columns' THEN 'EXCLUDE COLUMNS public.example 0123456789ab' END) AS result,
          'alice@example.com' AS started_by, 'dive-example-would-' || a AS request_id
   FROM (VALUES """

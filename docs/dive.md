@@ -335,6 +335,7 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
 | Table drawer → a column dropped or renamed at the source | The hold line names the missing and new columns (`apply_status.schema_diff`). The "Resolve missing columns" action opens a form before the preview: for each missing column, renamed to a new column of the same type, dropped keeping its old values in MotherDuck (new rows get NULL), or dropped and removed with its values. A new column dropped earlier is marked: a rename onto it discards its kept values. A column whose name has a comma or a colon, or starts or ends with a space, can't be sent to the Flight: the form says so and points to the "Resync" action. The dry run checks the mapping exactly as the next "Retry" action applies it and returns the confirmation the real run sends. Then the "Retry", "Resync" and "Remove" actions; nothing suggested. |
 | Table drawer → Excluded columns | The columns excluded at ingest (`apply_status.excluded_columns`), as `'email', 'phone'`, with "Never stored in MotherDuck; the mirror has no such columns." Shown only when the table has any. The owner gets the "Change excluded columns" action here on every registered table, enabled or not: a "Columns to exclude" field prefilled with the current list (blank excludes none), then Preview and Run. Its preview, refusals and results are the Flight's own text, unchanged ([tables.md](tables.md#excluded-columns)). |
 | Table drawer → Dropped columns | The columns dropped at the source whose old values the replica keeps (`apply_status.retired_columns`), and the table's setting for the next drop: keep old values or remove them from MotherDuck, set for the table or the source's default. The "Change dropped-columns setting" action offers: keep old values, remove from MotherDuck, or use the source default. |
+| Table drawer → Deletes | What a source delete does to the table's replica rows (`apply_status.deletes`): "kept and marked" or "removed", set for the table or the source's default (`deletes_source`). For kept rows: "Deleted rows stay in the replica with `_cdc_deleted` set; filter with `WHERE NOT _cdc_deleted`." Not shown for an insert-only table. The owner's "Change delete handling" action offers: keep and mark, remove, or use the source default. Its preview, refusals and results are the Flight's own text, unchanged ([tables.md](tables.md#soft-deletes)). |
 | Overview and Source page rows | Fix / Resume / Enable / Progress open the table's drawer; Source page → Not enabled → Enable opens the panel for the "Enable" action. |
 | Source page → Change log retention | "Compact now" |
 | Source page → Recovery | "Resync next queued table" (one rebuild per run; it says how many remain) |
@@ -350,8 +351,8 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
    <source>`). For those it is typed first.
    Finish recovery carries the earlier transition's literal, so nothing is typed.
    The "Resolve missing columns", "Change excluded columns" and "Enable" actions wait for
-   their forms. The first two and the "Change dropped-columns
-   setting" action take their confirmation on the real run only: the dry run returns it
+   their forms. The first two, the "Change dropped-columns
+   setting" action and the "Change delete handling" action take their confirmation on the real run only: the dry run returns it
    (`audit.result.confirm`), and Run sends it back. Nothing is typed.
 2. **Preview result, then Confirm:** the finished preview stays on the Preview step, showing what it would do, the Flight's own detail and what the
    preview saw (`audit.result.observed`). The "Delete source" action also lists what it drops itself

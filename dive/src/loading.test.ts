@@ -172,6 +172,29 @@ test('excluded columns: the row when the table has any, and the action for the o
   assert.doesNotMatch(held, /Preview resync|Preview change excluded columns/);
 });
 
+test('delete handling: the row, its source, the hint for kept rows, and the action for the owner', () => {
+  const drawer = (row: Record<string, unknown>, owner: boolean) => {
+    const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
+    const answers: Partial<Record<Name, StubAnswer>> = { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [{ ...TABLE, kind: 'ok', ...row }] } };
+    g.__answer = (sql) => answers[nameOf(sql)] ?? { data: [] };
+    g.__diveState = { view: 'source', source: 'shop', table: 'public.orders' };
+    return (owner ? mod.exports.renderOwner('drawer') : mod.exports.render('drawer')).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  };
+  // approved: label "Deletes", the value, the hint under kept rows
+  const soft = drawer({ deletes: 'soft', deletes_source: 'table' }, true);
+  assert.match(soft, /Deletes Deletes: kept and marked \(set for this table\) Change delete handling Deleted rows stay in the replica with _cdc_deleted set; filter with WHERE NOT _cdc_deleted \./);
+  const hard = drawer({ deletes: 'hard', deletes_source: 'source' }, true);
+  assert.match(hard, /Deletes: removed \(this source’s default\) Change delete handling/);
+  assert.doesNotMatch(hard, /_cdc_deleted/);
+  // a viewer who can't run it sees the row only
+  const viewer = drawer({ deletes: 'soft', deletes_source: 'table' }, false);
+  assert.match(viewer, /Deletes: kept and marked \(set for this table\) Deleted rows stay/);
+  assert.doesNotMatch(viewer, /Change delete handling/);
+  // not reported (an older writer), insert-only, removed: no section
+  for (const row of [{}, { deletes: 'hard', capture_mode: 'append' }, { deletes: 'soft', kind: 'removed' }])
+    assert.doesNotMatch(drawer(row, true), /Deletes:|Change delete handling/, JSON.stringify(row));
+});
+
 test('the History names actions by their labels, never their API names', () => {
   const at = 1_764_000_000;
   const hist = [

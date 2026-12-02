@@ -53,7 +53,7 @@ export function deleteLists(drops: unknown, dba: unknown): { drops: string[]; db
  */
 export const NAME: Record<ActionName, string> = {
   pause: 'Pause', resume: 'Resume', retry: 'Retry', resync: 'Resync', 'start-from-log': 'Start From Log',
-  'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Change Dropped-Columns Setting', 'exclude-columns': 'Change Excluded Columns',
+  'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Change Dropped-Columns Setting', 'set-deletes': 'Change Delete Handling', 'exclude-columns': 'Change Excluded Columns',
   'resync-all': 'Resync', 'compact-now': 'Compaction', add: 'Enable', remove: 'Remove', quarantine: 'Quarantine',
   'recover-slot': 'Recover Slot', 'skip-to-lsn': 'Skip To LSN', 'delete-source': 'Delete Source',
 };
@@ -62,7 +62,7 @@ export const nameOf = (spec: { action: ActionName; title?: string }) => (spec.ti
 export const RUNNING: Record<ActionName, string> = {
   pause: 'Pausing table sync', resume: 'Resuming table sync', retry: 'Retrying table sync', resync: 'Resyncing table',
   'start-from-log': 'Starting table from the changelogs', 'map-columns': 'Resolving missing columns',
-  'set-dropped-columns': 'Changing the dropped-columns setting', 'resync-all': 'Resyncing next queued table', 'compact-now': 'Compacting change log',
+  'set-dropped-columns': 'Changing the dropped-columns setting', 'set-deletes': 'Changing delete handling', 'resync-all': 'Resyncing next queued table', 'compact-now': 'Compacting change log',
   'exclude-columns': 'Changing excluded columns',
   add: 'Enabling table', remove: 'Removing table', quarantine: 'Quarantining batch', 'recover-slot': 'Recovering slot',
   'skip-to-lsn': 'Skipping to LSN', 'delete-source': 'Deleting source',
@@ -101,7 +101,7 @@ const ALREADY: Record<ActionName, string> = {
   'map-columns': 'This mapping is already recorded. Use the "Retry" action to apply it.',
   'set-dropped-columns': 'This table already uses that setting.',
   // shown only without the Flight's own text (VERBATIM)
-  'exclude-columns': 'Nothing to do.',
+  'exclude-columns': 'Nothing to do.', 'set-deletes': 'Nothing to do.',
   'resync-all': 'No table needs a resync.', 'compact-now': 'The change log is already compacted.', add: 'This table is already enabled.',
   remove: 'This table is already removed.', quarantine: 'This batch is already set aside.',
   'recover-slot': 'This source already has a working slot.', 'skip-to-lsn': 'This source is already past that position.',
@@ -323,7 +323,7 @@ export const ENABLE_EXCLUDE_FIELD = { label: 'Columns to exclude (optional)', he
 /** The preview button of a form with a text field. */
 export const FIELD_PREVIEW = 'Preview';
 /** Actions whose preview, refusal and result show the Flight's own text, unchanged. */
-export const VERBATIM: ActionName[] = ['exclude-columns'];
+export const VERBATIM: ActionName[] = ['exclude-columns', 'set-deletes'];
 
 /** One missing column's answer in the Resolve missing columns form. */
 export type ColumnChoice = { kind: 'rename'; to: string } | { kind: 'drop'; mode: 'retire' | 'remove' };

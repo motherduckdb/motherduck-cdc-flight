@@ -72,7 +72,7 @@ test('the unverified hold: "Change excluded columns" replaces Resync, for that c
 });
 
 test('the Flight’s preview, refusals and results, shown as it wrote them', () => {
-  assert.deepEqual(VERBATIM, ['exclude-columns']);
+  assert.ok(VERBATIM.includes('exclude-columns'));
   const spec = { action: 'exclude-columns' as const, verb: 'change excluded columns', inputs: { table: 'public.users' } };
   const refused = "public.users: 'id' is a key column, so it can't be excluded";
   assert.equal(resultView({ kind: 'finished', step: 'preview', outcome: 'refused', result: { status: 'refused', detail: refused }, message: '' }, spec).text, `Reason: ${refused}`);

@@ -29,6 +29,9 @@ export type TableRow = {
    * (table) or the source default (source); NULL from an older writer: retire, the default */
   dropped_columns?: string | null;
   dropped_columns_source?: string | null;
+  /** set-deletes: the resolved handling (hard | soft) and where it comes from (table | source) */
+  deletes?: string | null;
+  deletes_source?: string | null;
   /** the names the current generation excludes, as JSON (apply_status.excluded_columns); NULL: none */
   excluded_columns?: string | null;
 };
@@ -289,6 +292,14 @@ export function excludedColumns(json: string | null | undefined): string[] {
 // Column exclusion's drawer row (USER-APPROVED 2026-12-01) ------------------------------------
 export const EXCLUDED_LABEL = 'Excluded columns';
 export const EXCLUDED_HINT = 'Never stored in MotherDuck; the mirror has no such columns.';
+
+/** Delete handling (set-deletes; approved wording, 2026-12-02): the drawer's row label,
+ * the resolved value, and the hint shown for kept rows. The hint's code spans are its parts' odd entries. */
+export const DELETES_LABEL = 'Deletes';
+export const DELETES_SHOWN: Record<string, string> = { soft: 'kept and marked', hard: 'removed' };
+export const DELETES_HINT = ['Deleted rows stay in the replica with ', '_cdc_deleted', ' set; filter with ', 'WHERE NOT _cdc_deleted', '.'];
+/** The "Change delete handling" choices: CDC_DELETES value and button label. */
+export const DELETES_CHOICES: [string, string][] = [['soft', 'Keep and mark'], ['hard', 'Remove'], ['default', 'Use the source default']];
 /** The row's value: each name quoted, as 'email', 'phone'. */
 export const quotedNames = (names: string[]) => names.map((n) => `'${n}'`).join(', ');
 

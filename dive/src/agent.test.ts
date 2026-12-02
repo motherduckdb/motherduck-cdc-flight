@@ -12,8 +12,8 @@ test('the guide holds the seven rules, then only the Flights the source has and 
   assert.deepEqual(rows.filter((r) => r.kind === 'rule').map((r) => r.value), [...RULES]);
   assert.deepEqual(rows.filter((r) => r.kind === 'flight').map((r) => [r.name, r.value]), [['table-action', ids.table_action], ['epoch', ids.epoch]]);
   assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database', 'log lines']);
-  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(11).fill('action'), 'action', 'action', 'advice', 'advice', 'advice', ...Array(6).fill('placeholder'), 'context', 'context', 'context']);
-  assert.deepEqual(rows.filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{source}', '{next_epoch}', '{to_lsn}', '{digest}', '{dropped_columns}']);
+  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(12).fill('action'), 'action', 'action', 'advice', 'advice', 'advice', ...Array(7).fill('placeholder'), 'context', 'context', 'context']);
+  assert.deepEqual(rows.filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{source}', '{next_epoch}', '{to_lsn}', '{digest}', '{dropped_columns}', '{deletes}']);
   assert.equal(rows.find((r) => r.name === 'source')?.value, 'shop');
 });
 
@@ -28,7 +28,7 @@ test('the rules carry the approved protocol', () => {
   assert.match(RULES[1], /for an action whose row says "confirmation on the real run only", only the real run sends CDC_CONFIRM/);
   // Every action the rule covers says exactly that in its row.
   const realRunOnly = actionRows({ table_action: 'a' }).filter((r) => r.value.includes('confirmation on the real run only'));
-  assert.deepEqual(realRunOnly.map((r) => r.name), ['accept-types', 'set-dropped-columns', 'map-columns']);
+  assert.deepEqual(realRunOnly.map((r) => r.name), ['accept-types', 'set-dropped-columns', 'set-deletes', 'map-columns']);
   assert.equal(RULES[3], "After the dry run, show the user detail and next_steps, and the exact confirmation text when the action has one. Start the real run only after the user says to in this chat. Never decide a confirmation on the user's behalf: show it, and send it only after the user approves it in this chat.");
   assert.match(RULES[4], /Read status, not the exit code/);
   assert.ok(RULES[6].endsWith(REFERENCE_URL));
@@ -60,7 +60,7 @@ test('a cue always asks for a preview, naming the action by its label', () => {
 
 test('each action row comes from flights/actions.json, for the Flights the source has', () => {
   const all = actionRows({ table_action: 'a', quarantine: 'b', table_membership: 'c', epoch: 'd', delete_source: 'e' });
-  assert.deepEqual(all.map((r) => r.name), ['pause', 'resume', 'retry', 'resync', 'start-from-log', 'start-snapshot', 'accept-types', 'set-dropped-columns', 'map-columns', 'resync-all', 'compact-now', 'quarantine', 'add', 'remove', 'exclude-columns', 'recover-slot', 'skip-to-lsn', 'delete-source']);
+  assert.deepEqual(all.map((r) => r.name), ['pause', 'resume', 'retry', 'resync', 'start-from-log', 'start-snapshot', 'accept-types', 'set-dropped-columns', 'set-deletes', 'map-columns', 'resync-all', 'compact-now', 'quarantine', 'add', 'remove', 'exclude-columns', 'recover-slot', 'skip-to-lsn', 'delete-source']);
   const row = (name: string) => all.find((r) => r.name === name)?.value;
   assert.equal(row('pause'), 'table-action Flight; CDC_ACTION=pause; needs CDC_TABLE, CDC_EXPECTED_STATE; no confirmation; the owner sees it as the "Pause" action');
   assert.equal(row('resync-all'), 'table-action Flight; CDC_ACTION=resync-all; no other inputs; no confirmation; starts the backfill Flight; the owner sees it as the "Resync next queued table" action');
@@ -79,7 +79,7 @@ test('every placeholder in a confirmation template is defined for the agent', ()
   const used = new Set(all.flatMap((r) => placeholdersOf(r.value)));
   assert.deepEqual([...used].sort(), Object.keys(PLACEHOLDERS('cdc_ops')).sort());
   assert.match(PLACEHOLDERS('ops_prod').next_epoch, /^ops_prod\.main\.ingest_status\.epoch \+ 1/);
-  assert.deepEqual(guideRows('shop', { table_action: 'a' }).filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{digest}', '{dropped_columns}']);
+  assert.deepEqual(guideRows('shop', { table_action: 'a' }).filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{digest}', '{dropped_columns}', '{deletes}']);
 });
 
 test('the Overview note is the approved text', () => {
