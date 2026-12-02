@@ -147,11 +147,12 @@ for step 4's links.
 - **Logical replication is already on** (`wal_level = logical`), so item 1 needs no change.
 - **WAL retention cap (item 2):** `max_slot_wal_keep_size` is unlimited by default. Supabase
   lets you set it with its CLI (`supabase postgres-config update --config
-  max_slot_wal_keep_size=<size>`); size it below the project's disk.
+  max_slot_wal_keep_size=<size> --remote=<project-ref> --experimental`); size it below the
+  project's disk.
 - **Slots:** smaller computes allow 5 replication slots, and Supabase Realtime can use up to 2
   of them. Check that two are free (item 2).
 - **Major version upgrades drop logical replication slots.** After one, use the "Recover slot"
-  action, then resync every table.
+  action, then the "Resync next queued table" action.
 - **TLS:** build the Flights with `--pg-ca supabase` ([flights.md](flights.md#postgresql-tls-verify-full));
   that root hasn't been checked against a Supabase server yet.
 

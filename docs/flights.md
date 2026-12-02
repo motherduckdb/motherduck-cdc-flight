@@ -484,7 +484,8 @@ adds roots (a new region or CA generation), they ship in a new package release; 
 redeploy **every PostgreSQL Flight** of the source from it (preflight, ingest, backfill,
 table-membership, epoch, delete-source), under the usual update and rollback rules
 ([Updating and rolling back a Flight](#updating-and-rolling-back-a-flight)). A run whose CA
-bytes don't match their pin fails before it connects.
+bytes don't match their pin fails before it connects. Supabase's root expires 2031-04-26; a replacement root
+ships the same way, in a new package release.
 
 - **Other providers:** the RDS bundles and Supabase's root ship today. Another provider
   (Aurora uses the same RDS CAs; Cloud SQL, Azure, or a self-managed server) needs its own
