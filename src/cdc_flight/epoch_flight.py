@@ -473,7 +473,7 @@ def main(owner, environ=None):
     1 failed."""
     environ = os.environ if environ is None else environ
     deadline = epoch_module._clock() + RUN_SECONDS - MARGIN_SECONDS
-    run = Run()  # Flight Explainer lines; see flights/charts/epoch.mmd
+    run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/epoch.mmd
     try:
         inputs = parse(environ, EPOCH)
     except InputError as exc:

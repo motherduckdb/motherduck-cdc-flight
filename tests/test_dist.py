@@ -15,6 +15,11 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
+# The operations Dive's bundle (`npm run bundle`, untracked): when built, hatch_build.py ships
+# it, with dive/src/meta.ts, in both artifacts. CI's dive job builds it and runs this file.
+BUNDLE = ROOT / "dive/.build/index.tsx"
+DIVE_WHEEL = {"cdc_flight/deploy/dive/index.tsx", "cdc_flight/deploy/dive/meta.ts"}
+DIVE_SDIST = {"dive/.build/index.tsx", "dive/src/meta.ts"}
 
 
 def tracked(prefix):
@@ -39,7 +44,8 @@ def test_the_wheel_is_the_package_and_its_dist_info(built):
     wheel, _ = built
     names = set(zipfile.ZipFile(wheel).namelist())
     package = {n for n in names if n.startswith("cdc_flight/")}
-    assert package == {n.removeprefix("src/") for n in tracked("src/cdc_flight")}
+    dive = DIVE_WHEEL if BUNDLE.is_file() else set()
+    assert package == {n.removeprefix("src/") for n in tracked("src/cdc_flight")} | dive
     info = {n.split("/", 1)[1] for n in names - package}
     assert info == {
         "METADATA", "WHEEL", "RECORD", "entry_points.txt", "licenses/LICENSE", "licenses/NOTICE",
@@ -54,10 +60,13 @@ def test_the_sdist_is_the_source_build_and_the_license_files(built):
     files = {m.name.split("/", 1)[1] for m in members if m.isfile()}
     expected = tracked("src/cdc_flight") | {
         "README.md", "CHANGELOG.md", "LICENSE", "NOTICE", "pyproject.toml", "PKG-INFO",
+        "hatch_build.py",
         ".gitignore",  # hatchling always adds the root .gitignore
     }  # fmt: skip
-    assert files == expected
-    assert not {n for n in names if n.split("/")[0] in ("tests", "dive", "docs", "scripts")}
+    dive = DIVE_SDIST if BUNDLE.is_file() else set()
+    assert files == expected | dive
+    assert not {n for n in names - dive if n.split("/")[0] in ("tests", "docs", "scripts")}
+    assert {n for n in files if n.startswith("dive/")} == dive
 
 
 def test_the_metadata_has_no_issue_tracker_and_absolute_readme_links(built):
@@ -71,3 +80,23 @@ def test_the_metadata_has_no_issue_tracker_and_absolute_readme_links(built):
     body = metadata.split("\n\n", 1)[1]
     links = re.findall(r"\]\(([^)]+)\)", body)
     assert links and all(link.startswith(("https://", "#")) for link in links), links
+
+
+def test_the_wheel_ships_the_dive_bundle_as_built(built):
+    """The bundle cdc-flight-deploy dive uploads is the npm build's bytes, with no path from
+    the build machine in it."""
+    if not BUNDLE.is_file():
+        pytest.skip("the Dive isn't bundled (npm run bundle in dive/; CI's dive job runs this)")
+    wheel, _ = built
+    with zipfile.ZipFile(wheel) as z:
+        bundle = z.read("cdc_flight/deploy/dive/index.tsx")
+        meta = z.read("cdc_flight/deploy/dive/meta.ts")
+    assert bundle == BUNDLE.read_bytes()
+    assert meta == (ROOT / "dive/src/meta.ts").read_bytes()
+    text = bundle.decode()
+    for path in (str(ROOT), "/home/", "/Users/", "/tmp/", "/runner/"):
+        assert path not in text, path
+    # esbuild's module comments are relative to dive/: one level up reaches the repository
+    # (`// ../flights/actions.json`), never beyond it.
+    assert "../../" not in text
+    assert all(line.startswith("// ../flights/") for line in text.splitlines() if "../" in line)

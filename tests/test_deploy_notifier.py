@@ -182,7 +182,7 @@ def test_a_missing_secret_or_org_is_refused(tmp_path):
 
 def test_the_chart_and_the_progress_lines_agree():
     """Every chart node is a step the notifier reports, and every step is in the chart."""
-    chart = (ROOT / "flights/charts/notify.mmd").read_text()
+    chart = (ROOT / "src/cdc_flight/deploy/charts/notify.mmd").read_text()
     nodes = set(re.findall(r"\b([a-z_]+)[\[{]", chart))
     source = (ROOT / "src/cdc_flight/notifier.py").read_text()
     steps = set(re.findall(r'step\("([a-z_]+)"', source))

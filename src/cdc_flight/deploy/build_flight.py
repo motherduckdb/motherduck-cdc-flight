@@ -21,6 +21,7 @@ import urllib.request
 from pathlib import Path
 
 from cdc_flight.chain import FLIGHT_CONFIG
+from cdc_flight.deploy import origin
 
 # Each command's entry function in cdc_flight/cli.py (tests/authority_scan.py follows its
 # imports; scripts/check_package.py reads this dict from the source).
@@ -50,8 +51,8 @@ ACTION_COMMANDS = {
 PG_COMMANDS = ("backfill", "delete-source", "epoch", "ingest", "preflight", "table-membership")
 # MotherDuck's Flight source limit (the build.flight_source_bytes budget).
 LIMIT = 200_000
-# The checkout: src/cdc_flight/deploy/ is three levels below it.
-ROOT = Path(__file__).resolve().parents[3]
+# The Flight Explainer charts (package data, so an installed deploy has them).
+CHARTS = Path(__file__).resolve().parent / "charts"
 
 
 def literals(text):
@@ -126,7 +127,7 @@ TOKEN_KEY = "CDC_FLIGHT_GITHUB_TOKEN"
 TOKEN_NAMES = (TOKEN_KEY, f"{TOKEN_SECRET}_{TOKEN_KEY}")
 MAIN_REF = "origin/main"
 # What a package build reads from the checkout: these must be the pinned commit's.
-CLEAN = ("src", "scripts", "flights", "pyproject.toml")
+CLEAN = ("src", "scripts", "pyproject.toml")
 
 
 RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
@@ -188,11 +189,16 @@ def requirements(sha, token=None):
     return f"{PACKAGE} @ git+{scheme}://{userinfo}{host}{path}@{sha}\n"
 
 
-def pinned(sha, repo=ROOT, main_ref=MAIN_REF):
+def pinned(sha, repo=None, main_ref=MAIN_REF):
     """The package version for `sha`: a full commit SHA, or a release X.Y.Z (its tag
     vX.Y.Z's commit). The commit must be merged into main_ref and checked out, clean, in
     repo: the stub's literals and config template come from this checkout, so they must be
     the pinned commit's. A release's pyproject version must be X.Y.Z."""
+
+    if repo is None:
+        repo = origin.checkout_root()
+        if repo is None:
+            raise ValueError("--package: pinning a commit or tag needs a checkout")
 
     def git(*args):
         return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
@@ -214,8 +220,8 @@ def pinned(sha, repo=ROOT, main_ref=MAIN_REF):
         raise ValueError(f"--package: {sha} isn't merged into {main_ref} (or it is missing)")
     if git("rev-parse", "HEAD").stdout.strip() != sha:
         raise ValueError(f"--package: build from a checkout of {sha}, not of HEAD")
-    # src/ (the OWNER check), scripts/ (this template, FLIGHT_CONFIG's builder), flights/
-    # (the chart) and pyproject.toml (the version).
+    # src/ (the OWNER check, this template, the charts), scripts/ (the shims) and
+    # pyproject.toml (the version).
     if git("status", "--porcelain", "--", *CLEAN).stdout:
         raise ValueError(f"--package: uncommitted changes under {', '.join(CLEAN)}")
     project = tomllib.loads((Path(repo) / "pyproject.toml").read_text())["project"]
@@ -224,6 +230,14 @@ def pinned(sha, repo=ROOT, main_ref=MAIN_REF):
     if release and project["version"] != version:
         raise ValueError(f"--package: tag v{version}'s pyproject says {project['version']}")
     return project["version"]
+
+
+def release_version(package, file="src.toml"):
+    """The version a deploy of `package` builds: pinned() in a checkout; installed, this
+    release only (origin.release)."""
+    if origin.checkout_root() is None:
+        return origin.release(package, file)
+    return pinned(package)
 
 
 STUB = """# cdc_flight Flight stub. The code is the motherduck-pg-cdc-flight package, which this
@@ -367,8 +381,8 @@ def stub(
 
 
 def chart(command):
-    """The Flight Explainer chart for a command (flights/charts/<command>.mmd)."""
-    return (ROOT / "flights/charts" / f"{command}.mmd").read_text()
+    """The Flight Explainer chart for a command (cdc_flight/deploy/charts/<command>.mmd)."""
+    return (CHARTS / f"{command}.mmd").read_text()
 
 
 def write(
@@ -461,6 +475,11 @@ def main(argv=None):
         and v is not None
     }
     try:
+        if origin.checkout_root() is None:
+            # One stub at a time is a checkout tool; an installed release deploys whole sources.
+            raise ValueError(
+                "builds stubs from a checkout; to deploy a release use cdc-flight-deploy"
+            )
         version = pinned(args.package)
         if released(args.package):
             on_pypi(args.package)

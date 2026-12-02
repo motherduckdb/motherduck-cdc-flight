@@ -1106,7 +1106,6 @@ def test_deploy_dry_run_connects_to_nothing(tmp_path, monkeypatch, capsys):
         'const INJECTED_OWNER = "__CDC_OWNER__";'
     )
     monkeypatch.setattr(deploy_dive, "BUNDLE", bundle)
-    monkeypatch.setattr(deploy_dive, "ROOT", tmp_path)
     monkeypatch.delenv("MOTHERDUCK_TOKEN", raising=False)
     monkeypatch.delenv("motherduck_token", raising=False)
     share = "md:_share/cdc_ops/" + str(uuid.uuid4())

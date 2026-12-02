@@ -302,7 +302,7 @@ def cleanup_ops(con, owner, inputs, out, run):
 def main(owner, environ=None):
     """Exit codes: 0 done, already, would or waiting; 2 refused; 1 failed."""
     environ = os.environ if environ is None else environ
-    run = Run()  # Flight Explainer lines; see flights/charts/delete-source.mmd
+    run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/delete-source.mmd
     try:
         inputs = parse(environ, DELETE)
     except InputError as exc:

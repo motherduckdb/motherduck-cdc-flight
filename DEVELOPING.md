@@ -16,8 +16,12 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
 ## Repository layout
 
 - `src/cdc_flight/`: the package every Flight installs (module map below).
-- `scripts/`: building and deploying Flights (`build_flight.py`, `deploy_flights.py`), the Dive
-  (`deploy_dive.py`, `dive_preview.py`), package checks and performance tools (`scripts/perf/`).
+- `src/cdc_flight/deploy/`: the deploy tools (building and deploying Flights, the Dive and the
+  notifier, and the Flight Explainer charts), shipped as the `cdc-flight-deploy` command. `origin.py`
+  decides between a checkout (any merged commit or tag) and an installed release (that release only).
+- `scripts/`: the deploy tools' checkout form (`build_flight.py`, `deploy_flights.py`,
+  `deploy_dive.py`, `deploy_notifier.py`: shims over `cdc_flight.deploy`), `dive_preview.py`, package
+  checks and performance tools (`scripts/perf/`).
 - `flights/`: the Flights' authority and budget registries, chart, and on-demand benchmarks.
 - `dive/`: the operations Dive (React), its tests and third-party notices.
 - `tests/`: the suite; `tests/reference/` holds frozen reference copies used as oracles.
@@ -170,7 +174,10 @@ generation. To pick them up:
 
 ## The Dive
 
-Developing, previewing and testing the Dive: [dev-docs/dive.md](dev-docs/dive.md). Third-party code in
+Developing, previewing and testing the Dive: [dev-docs/dive.md](dev-docs/dive.md). The package
+ships the bundle (`npm run bundle`, dive/.build/index.tsx) for `cdc-flight-deploy dive`:
+`hatch_build.py` adds it to the sdist and wheel when it's built, and the release workflow builds it
+first and fails without it (`CDC_REQUIRE_DIVE_BUNDLE=1`). Third-party code in
 `dive/` is listed in `dive/THIRD_PARTY.md`.
 
 ## Performance work
