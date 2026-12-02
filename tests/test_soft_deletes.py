@@ -149,8 +149,8 @@ def test_the_action_turns_a_table_soft_from_the_next_apply_run(source):
     preview = s.action("soft")
     assert preview.status == "would"
     assert preview.detail == (
-        f"{TABLE}: deleted rows are kept from the next apply run on, marked `_cdc_deleted` "
-        "with their delete time in `_cdc_deleted_at`; rows deleted before then are already "
+        f"{TABLE}: deleted rows are kept from the next apply run on, marked _cdc_deleted "
+        "with their delete time in _cdc_deleted_at; rows deleted before then are already "
         "gone; this is one-way for the source: once a table keeps deleted rows, older "
         "releases without soft delete can no longer run this source"
     )
