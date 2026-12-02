@@ -642,20 +642,47 @@ NO_ADDRESS = (
 )
 
 
+# getaddrinfo's definite "this name has no address of that family" answers (the last two
+# are platform-dependent). Any other failure (EAI_AGAIN, EAI_FAIL, ...) may be temporary,
+# so it gets the general text, never advice about the host or the provider.
+NO_SUCH_ADDRESS = tuple(
+    code
+    for code in (
+        socket.EAI_NONAME,
+        getattr(socket, "EAI_NODATA", None),
+        getattr(socket, "EAI_ADDRFAMILY", None),
+    )
+    if code is not None
+)
+NO_IPV4 = "direct host has no reachable IPv4 DNS address"
+
+
+def _lookup(host, port, family):
+    """True: addresses; False: definitely none of that family; None: the lookup failed
+    in another (possibly temporary) way."""
+    try:
+        socket.getaddrinfo(host, int(port), family, socket.SOCK_STREAM)
+        return True
+    except socket.gaierror as exc:
+        return False if exc.errno in NO_SUCH_ADDRESS else None
+    except OSError:
+        return None
+
+
 def ipv4_refusal(host, port=5432):
     """Why a Flight can't reach `host` over IPv4, or None. Flights have no IPv6 route, so
-    a host with only AAAA records is told apart from one that doesn't resolve at all.
-    The host itself is never in the message (it comes from the DSN)."""
-    try:
-        socket.getaddrinfo(host, int(port), socket.AF_INET, socket.SOCK_STREAM)
+    a host with only AAAA records is told apart from one that doesn't resolve at all;
+    only definite answers are classified. The host itself is never in the message (it
+    comes from the DSN)."""
+    ipv4 = _lookup(host, port, socket.AF_INET)
+    if ipv4:
         return None
-    except OSError:
-        pass
-    try:
-        socket.getaddrinfo(host, int(port), socket.AF_INET6, socket.SOCK_STREAM)
-    except OSError:
-        return NO_ADDRESS
-    return IPV6_ONLY
+    if ipv4 is None:
+        return NO_IPV4
+    ipv6 = _lookup(host, port, socket.AF_INET6)
+    if ipv6 is None:
+        return NO_IPV4
+    return IPV6_ONLY if ipv6 else NO_ADDRESS
 
 
 def check(

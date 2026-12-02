@@ -15,12 +15,15 @@ def config(dsn):
     return IngestConfig("shop", "slot", "pub", ("public.t",), dsn=dsn)
 
 
-def resolver(families):
-    """A fake getaddrinfo answering only for the address families given."""
+def resolver(families, *, temporary=(), code=socket.EAI_NONAME):
+    """A fake getaddrinfo answering only for the address families given; `temporary`
+    families fail with EAI_AGAIN, the others with `code`."""
 
     def getaddrinfo(host, port, family=0, *args, **kwargs):
+        if family in temporary:
+            raise socket.gaierror(socket.EAI_AGAIN, "temporary failure")
         if family not in families:
-            raise socket.gaierror(socket.EAI_NONAME, "no address")
+            raise socket.gaierror(code, "no address")
         return [(family, socket.SOCK_STREAM, 6, "", ("addr", port))]
 
     return getaddrinfo
@@ -38,6 +41,27 @@ def resolver(families):
 def test_ipv4_refusal_tells_ipv6_only_from_unresolvable(monkeypatch, families, expected):
     monkeypatch.setattr(preflight.socket, "getaddrinfo", resolver(families))
     assert preflight.ipv4_refusal(HOST, "5432") == expected
+
+
+@pytest.mark.parametrize("code", preflight.NO_SUCH_ADDRESS)
+def test_every_definite_no_address_code_is_classified(monkeypatch, code):
+    monkeypatch.setattr(preflight.socket, "getaddrinfo", resolver({socket.AF_INET6}, code=code))
+    assert preflight.ipv4_refusal(HOST, "5432") == preflight.IPV6_ONLY
+
+
+@pytest.mark.parametrize(
+    "families, temporary",
+    [
+        (set(), {socket.AF_INET}),  # the A lookup failed temporarily
+        ({socket.AF_INET6}, {socket.AF_INET}),
+        (set(), {socket.AF_INET6}),  # A: none; the AAAA lookup failed temporarily
+    ],
+)
+def test_a_temporary_lookup_failure_gets_no_advice(monkeypatch, families, temporary):
+    """EAI_AGAIN (or any failure that isn't a definite "no address") keeps the general
+    text: neither "IPv6 only" nor "check the host name" is known to be true."""
+    monkeypatch.setattr(preflight.socket, "getaddrinfo", resolver(families, temporary=temporary))
+    assert preflight.ipv4_refusal(HOST, "5432") == preflight.NO_IPV4
 
 
 @pytest.mark.parametrize(
