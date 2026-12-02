@@ -412,3 +412,75 @@ def test_float_keys_catch_up_by_canonical_value(fresh, spec, rows, changes, expe
     assert got == expected
     assert negative_zero == 0  # the staged key is written as +0 (== can't tell -0.0 apart)
     assert stats == path, stats
+
+
+# The default replica identity (0.3.0, releases.IDENTITY_DEFAULT): catch-up's deferral.
+
+
+def at_identity_default(env):
+    """Every log reader recorded at IDENTITY_DEFAULT: catch-up defers, as past the gate."""
+    from cdc_flight.releases import IDENTITY_DEFAULT, LOG_READERS
+
+    for command in LOG_READERS:
+        env.log.execute(
+            "INSERT INTO {s}releases AS r (command,keyless_guard,flight_id,recorded_at) "
+            "VALUES (?,?,'f',current_timestamp) ON CONFLICT (command) DO UPDATE SET "
+            "keyless_guard=excluded.keyless_guard",
+            [command, IDENTITY_DEFAULT],
+        )
+
+
+def partial(key):
+    """An UPDATE under the default identity leaving the TOASTed `v` unchanged."""
+    return pgstream.update(OID, (key, pgstream.UNCHANGED))
+
+
+DEFAULT_REL = pgstream.relation(OID, "public", "items", "d", COLUMNS)
+
+
+def test_a_row_updated_then_deleted_before_its_chunk_is_deferred_until_the_delete(fresh):  # noqa: F811
+    """Row 9 existed at L, was updated (v unchanged) and deleted, and its chunk was read
+    after: staging lacks it. On another page than the delete, the update is deferred (the
+    SQL MERGE refuses, the Python redo defers), the next pages take the Python fold while
+    a key waits, and the delete settles it: the generation completes."""
+
+    def scenario(env):
+        at_identity_default(env)
+        env.commit(DEFAULT_REL, partial("9"))
+        env.commit(ins("5", "e"))
+        env.commit(pgstream.delete(OID, ("9", None), "K"))
+        env.commit(ins("6", "f"))
+        return env.catch_up()
+
+    result, (rows, *_), stats = both(fresh, scenario, rows=[("1", "a")], max_batch_events=1)
+    assert result is True, result
+    assert rows == [("1", "a"), ("5", "e"), ("6", "f")]
+    assert stats.get("redo:Blocked") == 1 and stats.get("fallback:deferred", 0) >= 1, stats
+
+
+def test_a_deferred_key_with_no_delete_fails_at_h(fresh):  # noqa: F811
+    """Fail closed: a deferred key never deleted before H fails the generation with the
+    missing-baseline reason, never a silently missing row."""
+
+    def scenario(env):
+        at_identity_default(env)
+        env.commit(DEFAULT_REL, partial("9"))
+        env.commit(ins("5", "e"))
+        return env.catch_up()
+
+    result, _, stats = both(fresh, scenario, rows=[("1", "a")], max_batch_events=1)
+    assert result.startswith("failed: needs_action: update of a row absent"), result
+
+
+def test_a_key_change_of_a_deferred_key_settles_it(fresh):  # noqa: F811
+    """A key change deletes the old key: a deferred old key is settled by it."""
+
+    def scenario(env):
+        at_identity_default(env)
+        env.commit(DEFAULT_REL, partial("9"))
+        env.commit(pgstream.update(OID, ("10", "j"), ("9", None), "K"))
+        return env.catch_up()
+
+    result, (rows, *_), _ = both(fresh, scenario, rows=[("1", "a")], max_batch_events=1)
+    assert result is True, result
+    assert rows == [("1", "a"), ("10", "j")]

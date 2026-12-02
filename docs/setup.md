@@ -285,9 +285,13 @@ The agent runs these as `<role>`, with `CDC_PG_DSN` from its `.env`, never print
 **STOP.** Show the human the candidate tables, with one recommendation each:
 - **Has a key, no TOAST-capable column:** capture it keyed; the default identity is
   enough.
-- **Has a key and TOAST-capable columns** (most tables): capture it keyed, after
-  `ALTER TABLE <t> REPLICA IDENTITY FULL` (preflight refuses it otherwise:
-  `identity_not_full`).
+- **Has a key and TOAST-capable columns** (most tables): capture it keyed. The default identity is enough once
+  every Flight of the source runs 0.3.0 or later. Unchanged large values are then filled from the replica. Use
+  `ALTER TABLE <t> REPLICA IDENTITY FULL` instead only if the table's primary key values are updated: under the
+  default identity, a primary-key update on a row whose large value didn't change holds the table (the
+  "Resync" action rebuilds it), and a resync running at that moment fails and must be started again. FULL also
+  costs more: each update logs the whole old row, so the source writes more WAL and the change log grows
+  faster.
 - **Keyless, with a qualifying unique index:** make that index its key:
   `ALTER TABLE <t> ADD PRIMARY KEY USING INDEX <index>`, then `REPLICA IDENTITY FULL` if it
   has TOAST-capable columns. (`REPLICA IDENTITY USING INDEX <index>` works only for a
@@ -341,7 +345,7 @@ CREATE PUBLICATION md_cdc_<source>_pub
   and a keyless table in it fails the first registration.
 - Part 3 comes later, one statement per append table or table added later:
   `ALTER PUBLICATION md_cdc_<source>_pub ADD TABLE <t>;`, after `REPLICA IDENTITY FULL`
-  for an append table or a keyed table with TOAST-capable columns (step 5's rules).
+  for an append table, or a keyed table step 5 marked for FULL (step 5's rules).
 - Preflight creates only the slot (step 8), since the slot should start retaining WAL only
   when ingest is about to run.
 

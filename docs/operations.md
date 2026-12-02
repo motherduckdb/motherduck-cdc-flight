@@ -275,13 +275,19 @@ it was `not_started` keeps its last row; readers hide stale rows.
 Each backfill run prints its result line with `fold`, the catch-up batches it ran by
 path: `sql` (folded on MotherDuck, no frames read into the Flight) and
 `fallback:<reason>` (the Python fold: `truncate`, `layouts`, `key_layout`,
-`key_change`, `reconcile`, or a blocking event's reason). `sql` and `fallback:*`
+`key_change`, `reconcile`, `deferred` (a key waits for its delete; see below), or a blocking event's
+reason). `sql` and `fallback:*`
 add up to the batches. `redo:<error>` counts SQL batches whose MERGE refused a data
 error (or its baseline check) and that were redone once on the Python fold, reading
 their frames into the Flight. `backfill_runs` keeps the totals as `sql_batches`,
 `fallback_batches` and `redo_batches`. A resync that should have run on SQL
 but shows only fallbacks has pages the SQL fold can't take, for example several
 schema versions in one page.
+
+A resync of a table under the default identity can meet an update of a row that the snapshot
+never saw, because the row was deleted before its chunk was read. Catch-up then waits for that
+row's delete, which settles it. Such a page is redone on a slower path limited to 128 MiB of
+change-log bytes; a larger page fails the resync, and starting it again normally succeeds.
 
 **A catch-up page ran out of memory on MotherDuck.** The generation fails with
 `OutOfMemoryException in catch-up (SQL fold) units <start>..<end>`. It is not retried,

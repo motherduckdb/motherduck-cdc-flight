@@ -124,7 +124,7 @@ the source:
 | `invalid_kind` | not an ordinary or partitioned table |
 | `no_select` | the replication role lost `SELECT` |
 | `no_key` | no primary key and no replica identity index, or `REPLICA IDENTITY NOTHING` |
-| `identity_not_full` | TOAST-capable columns without `REPLICA IDENTITY FULL` |
+| `identity_not_full` | TOAST-capable columns without `REPLICA IDENTITY FULL`, only until every Flight of the source runs 0.3.0 or later |
 | `leaf_invalid` | a partition leaf without a key, or a TOAST leaf without FULL identity (the detail names the leaf) |
 | `publication_filter` | a row filter or column list on that table, PostgreSQL 15+ (the detail names the kind, never its SQL) |
 

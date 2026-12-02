@@ -1486,7 +1486,9 @@ class Apply:
                     partial = any(
                         image.op == "upsert" and not image.complete for image in images.values()
                     )
-                    self._merge(target, keys, columns, path, precheck=partial)
+                    self._merge(
+                        target, keys, columns, path, precheck=partial, defer=current.get("defer")
+                    )
                 if dry_run:
                     raise _DryRun()
                 if fault:
@@ -1579,7 +1581,11 @@ class Apply:
                     code="drop_failed",
                 ) from None
 
-    def _merge(self, target, keys, columns, path, *, precheck=True):
+    def _merge(self, target, keys, columns, path, *, precheck=True, defer=None):
+        """`defer` (backfill catch-up only, past releases.IDENTITY_DEFAULT; None for apply):
+        the generation's deferred keys. A partial upsert of a key staging lacks is then not
+        written but added to it, since a later DELETE of the key must follow in [L, H)
+        (dev-docs/backfill.md, catch-up); apply holds missing_baseline as always."""
         retired = _retired_in_batch(columns)
         columns = list(columns) + retired
         position = {c.name: i for i, c in enumerate(columns)}
@@ -1589,6 +1595,22 @@ class Apply:
             + ",_s_op,_s_known,_s_complete,_s_lsn,_s_ts FROM read_parquet(?))"
         )
         on = " AND ".join(f"m.{quoted(k)}=s.c{position[k]}" for k in keys)
+        if precheck and defer is not None:
+            raw_on = " AND ".join(
+                f"m.{quoted(k)}={cast_sql(f'r.c{position[k]}', columns[position[k]].dtype)}"
+                for k in keys
+            )
+            # The staged key cells are the fold's canonical text, as the images' keys.
+            defer.update(
+                tuple(row)
+                for row in self.con.execute(
+                    f"SELECT {','.join(f'r.c{position[k]}' for k in keys)} FROM read_parquet(?) r "
+                    "WHERE r._s_op='upsert' AND NOT r._s_complete "
+                    f"AND NOT EXISTS (SELECT 1 FROM {target} m WHERE {raw_on})",
+                    [path],
+                ).fetchall()
+            )
+            precheck = False  # the deferred ones aren't written (the INSERT below)
         missing = (
             precheck
             and (
@@ -1621,7 +1643,8 @@ class Apply:
             f"MERGE INTO {target} m USING {source} s ON {on} "
             "WHEN MATCHED AND s._s_op='delete' THEN DELETE "
             f"WHEN MATCHED THEN UPDATE SET {','.join(updates)} "
-            "WHEN NOT MATCHED AND s._s_op='upsert' THEN "
-            f"INSERT ({names},_cdc_commit_lsn,_cdc_updated_at) VALUES ({values},s._s_lsn,s._s_ts)",
+            "WHEN NOT MATCHED AND s._s_op='upsert' "
+            + ("AND s._s_complete " if defer is not None else "")
+            + f"THEN INSERT ({names},_cdc_commit_lsn,_cdc_updated_at) VALUES ({values},s._s_lsn,s._s_ts)",
             [path],
         )

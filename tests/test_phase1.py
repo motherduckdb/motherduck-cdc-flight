@@ -18,7 +18,14 @@ from cdc_flight.format2 import EVENT, Chunk, UnitComplete, UnitConfig
 from cdc_flight.ingest import run_once
 from cdc_flight.ingest_log import LeaseBusy, SourceMismatch
 from cdc_flight.ingest_log2 import IngestConfig2
-from cdc_flight.preflight import PreflightError, check, query
+from cdc_flight.preflight import (
+    PreflightError,
+    TableInvalid,
+    check,
+    query,
+    resolve,
+    validate_table,
+)
 from cdc_flight.runtime import open_log
 from cdc_flight.source import Source
 from cdc_flight.spool2 import Spool
@@ -745,11 +752,15 @@ def test_partition_leaf_identity_is_validated(stores, pg_phase1):
     source.execute("CREATE TABLE child PARTITION OF partitioned FOR VALUES FROM(0) TO(100)")
     source.execute("ALTER TABLE partitioned REPLICA IDENTITY FULL")
     config = replace(original, tables=(source.schema + ".partitioned",))
-    with pytest.raises(PreflightError, match="leaf partition"):
-        check(config, create_objects=True)
-    assert query(source.con, "SELECT to_regclass(%s)", [config.heartbeat]) == [(None,)]
-    source.execute("ALTER TABLE child REPLICA IDENTITY FULL")
-    assert check(config, create_objects=True).tables[0]["name"] == "partitioned"
+    name = source.schema + ".partitioned"
+    found = resolve(source.con, source.schema, "partitioned")
+    # Below releases.IDENTITY_DEFAULT a TOAST-capable leaf needs FULL, as the root does.
+    with pytest.raises(TableInvalid, match="leaf partition"):
+        validate_table(source.con, name, found)
+    assert validate_table(source.con, name, found, identity_default=True)["name"] == "partitioned"
+    # A first registration whose deployed Flights are all this release accepts it.
+    registered = check(config, create_objects=True, identity_default=True)
+    assert registered.tables[0]["name"] == "partitioned"
 
 
 def test_capped_replay_no_progress_is_visible(config, log, tmp_path):

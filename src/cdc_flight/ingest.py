@@ -417,7 +417,14 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
     # Preflight only validates the slot; the run uses the one read under the lease.
     if info is None:
         slot = log.registered_slot()
-        info = check(config, slot=slot, registry=log.registry())
+        from cdc_flight.releases import identity_default_from
+
+        info = check(
+            config,
+            slot=slot,
+            registry=log.registry(),
+            identity_default=identity_default_from(log.execute),
+        )
     log.register(info.identity, info.initial_lsn, info.tables, timeline=info.timeline)
     run_id = uuid.uuid4().hex
     observe["run_id"] = run_id

@@ -1537,6 +1537,8 @@ def test_backfill_catch_up_batch_counts(fresh, fold):  # noqa: F811
     )
     kinds = counting.take()
     assert kinds[:-1] == [
+        # Once per run: the release levels (catch-up's deferral under the default identity).
+        "remote:SELECT command,keyless_guard,not_deployed_by FROM releases",
         "read:unit_position",  # units(): the reader's head (format and high)
         "read:units",
         *reads,

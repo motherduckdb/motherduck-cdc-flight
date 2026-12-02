@@ -27,6 +27,7 @@ from cdc_flight.releases import (
     COLUMN_RETIRE,
     EXCLUSION,
     FORMAT3,
+    IDENTITY_DEFAULT,
     KEYLESS_GUARD,
     NATIVE_TYPES,
     STAMP,
@@ -43,8 +44,16 @@ def test_lsn_text_and_stamps():
     assert ab.lsn_int("1/9C4FF18") == (1 << 32) + 0x9C4FF18
     # Levels are cumulative: every stamped command records the current one, which passes
     # both the add rule (>= KEYLESS_GUARD) and the append snapshot's (>= APPEND_SNAPSHOT).
-    assert set(STAMP.values()) == {EXCLUSION}
-    assert EXCLUSION > FORMAT3 > NATIVE_TYPES > COLUMN_RETIRE > APPEND_SNAPSHOT > KEYLESS_GUARD
+    assert set(STAMP.values()) == {IDENTITY_DEFAULT}
+    assert (
+        IDENTITY_DEFAULT
+        > EXCLUSION
+        > FORMAT3
+        > NATIVE_TYPES
+        > COLUMN_RETIRE
+        > APPEND_SNAPSHOT
+        > KEYLESS_GUARD
+    )
 
 
 def test_config_limits():

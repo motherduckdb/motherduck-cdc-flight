@@ -2,7 +2,7 @@
 
 import logging
 
-from cdc_flight.exclusion import EXCLUSION
+from cdc_flight.exclusion import EXCLUSION  # noqa: F401 (tests read it here)
 from cdc_flight.mirror import COLUMN_RETIRE, FORMAT3, NATIVE_TYPES  # noqa: F401 (tests read them here)
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,52 @@ RELEASE_STAMPED = ("apply", "backfill", "table-action", "table-membership", "qua
 LOG_READERS = RELEASE_STAMPED + ("ingest", "compact", "epoch", "delete-source")
 # Column exclusion (exclusion.EXCLUSION): a configured list activates only once every log
 # reader handles EXCLUDED cells (apply folds them and drops the column).
-STAMP = {command: EXCLUSION for command in LOG_READERS}
+# REPLICA IDENTITY FULL optional (dev-docs/apply.md, replica identity): a TOAST-capable
+# table may use the default identity once every Flight that reads the log runs it (the
+# preflight, ingest and add-table checks, and backfill catch-up's deferral, wait for it).
+IDENTITY_DEFAULT = 7
+STAMP = {command: IDENTITY_DEFAULT for command in LOG_READERS}
+
+
+# The log readers a deploy file's `[destructive] enabled = false` leaves undeployed
+# (deploy_flights.DESTRUCTIVE; tests check they agree).
+DESTRUCTIVE_READERS = ("epoch", "delete-source")
+
+
+def deployed_levels(flights, version):
+    """What a deploy would have recorded, from this source's cdc_ops.flights rows
+    ([(command, flight_id, package_version)]): (deployed {command: flight_id} for the log
+    readers deployed at `version`, absent [destructive readers with no Flight], ready).
+    A new source's first registration uses it: the deploy ran before its store existed,
+    so it recorded nothing (deploy_flights: skipped:no_store)."""
+    deployed = {c: f for c, f, v in flights if c in LOG_READERS and v == version}
+    listed = {c for c, _, _ in flights}
+    absent = [c for c in DESTRUCTIVE_READERS if c not in listed]
+    ready = all(c in deployed or c in absent for c in LOG_READERS)
+    return deployed, absent, ready
+
+
+def identity_default_from(execute):
+    """identity_default_ready over a store's recorded release levels (`execute`: the log
+    store's, with its `{s}` prefix)."""
+    rows = execute("SELECT command,keyless_guard,not_deployed_by FROM {s}releases").fetchall()
+    return identity_default_ready([dict(zip("cgn", r)) for r in rows])
+
+
+def identity_default_ready(rows):
+    """Whether TOAST-capable tables may use the default replica identity: every command
+    that opens the log records IDENTITY_DEFAULT or later, or is declared not deployed
+    (rows: {"c": command, "g": level, "n": not_deployed_by}, as exclusion_ready's)."""
+    by_command = {r["c"]: r for r in rows or ()}
+    for command in LOG_READERS:
+        row = by_command.get(command)
+        if row is None or (row["g"] is None and row["n"] is None):
+            return False
+        if row["g"] is not None and row["g"] < IDENTITY_DEFAULT:
+            return False
+    return True
+
+
 # Every other Flight command needs no stamp; why is RELEASE_UNSTAMPED in
 # tests/test_keyless_guard.py (kept out of the Flight code).
 

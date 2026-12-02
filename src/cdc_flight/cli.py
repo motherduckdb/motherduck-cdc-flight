@@ -172,7 +172,13 @@ def main():
 
         def prepare(fault):
             nonlocal log, config
-            log, checked = bootstrap_log(con, config, create_objects=create, fault=fault)
+            log, checked = bootstrap_log(
+                con,
+                config,
+                create_objects=create,
+                fault=fault,
+                ops_database=OPS_DATABASE() if args.command == "preflight" else None,
+            )
             config = log.config
             return checked
 
