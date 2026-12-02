@@ -9,6 +9,8 @@ against the code. Neither is shipped in a Flight.
   - the PostgreSQL DDL and writes it can issue;
   - the MotherDuck databases and schemas it can create;
   - which Flights it can start, and where each target id comes from;
+  - which Flights it can change: delete-source turns off the schedules of its deleted source's
+    Flights (each checked by name and owner first), and deletes none;
   - what its credentials grant and what actually limits it.
 
   It also lists every **site** in the Flights' code that uses such authority. The test

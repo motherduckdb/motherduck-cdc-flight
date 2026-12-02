@@ -9,6 +9,7 @@ flowchart TD
   decide -->|act| act[Spend the preview and mark the source deleting, then drop what it created]:::load
   act --> outcome{Result}:::check
   outcome -->|done| done(Deleted: capture stopped; mirrors and the log kept):::transform
+  unschedule[Turn off the schedules of the source's Flights; delete none]:::load
   cleanup[Remove the source's rows from the operations database; keep its audit]:::load
   outcome -->|already| already
   outcome -->|waiting| waiting(Waiting: a reader is still attached, or the lease is busy; run again):::transform
