@@ -36,7 +36,7 @@ follows these steps every time:
 2. **Dry run first**, with `CDC_DRY_RUN=1` and a fresh `CDC_REQUEST_ID`. A dry run changes
    nothing but its own preview row.
 3. **Show the user the preview** before anything else: `detail`, `next_steps`, the relevant
-   `observed` values, and for delete-source the `drop` and `dba` lists. For an action with a
+   `observed` values, and for delete-source the `drop`, `dba` and `would_unschedule` lists. For an action with a
    confirmation, show the exact literal: the result's `confirm`.
 4. **Get the user's explicit confirmation.** For an action with a typed confirmation, the user
    approves that literal. Never confirm on the user's behalf, and never run a real run the user
@@ -55,6 +55,9 @@ follows these steps every time:
    - `done` or `already`: follow `next_steps` (for example, resync a table after a quarantine).
 8. **A `done` that starts another Flight** means it **started**: follow `triggered.run_id` to
    that run, or read `cdc_ops.backfill_status`.
+
+**Never change a Flight**, with one exception: when the user asks to remove the Flights a deleted source left behind,
+follow [Removing leftover Flights](operations.md#removing-leftover-flights). The Dive's Agent guide says the same.
 
 ## Finding a source's action Flights
 
@@ -296,7 +299,10 @@ Per Flight:
   These LSNs are `X/Y` text.
 - **`delete-source`:** `lifecycle`, and `drop`, `dba`, `retained_bytes` on a dry run, or
   `dropped`, `dba`, `retained_bytes` on a real run. Its `observed` is empty: the lists are
-  top-level.
+  top-level. Also, best effort and never reflected in `status`: `would_unschedule` on a dry run
+  (the source's Flights whose schedule it would turn off: `command`, `name`, `id`), and `flights` on
+  a real run that finds the source deleted (each Flight with `status` `unscheduled`,
+  `was_unscheduled`, `skipped:<why>` or `failed:<Type>`; [operations.md](operations.md#the-delete-source-flight)).
 
 ### Statuses and exit codes
 

@@ -1,7 +1,7 @@
 // The agent guide panel and the cues (src/agent.ts): owner only, and only for a source
 // with action Flights. Anyone else, or a read-only build, sees and issues nothing.
 import { createContext, useContext, useState } from 'react';
-import { AI_CHAT_NOTE, askAgent, guideRows, guideSql } from '../agent';
+import { AI_CHAT_NOTE, askAgent, guideRows, guideSql, LEFTOVER_SUMMARY, leftoverSql } from '../agent';
 import { useActions, type ActionSpec } from '../action';
 import { useRows } from '../kit';
 import { caps, CARD, INK, MONO, MUTED, RULE } from '../theme';
@@ -18,19 +18,34 @@ export function AgentGuide({ source, expanded = false }: { source: string; expan
   // not while the lookup runs: the injected ids it falls back on may be stale
   const show = readOnly === null && !flightsLoading && Object.values(mine).some(Boolean);
   const g = useRows(guideSql(guideRows(source, mine, db)), { enabled: show });
-  const [open, setOpen] = useState(expanded);
   if (!show) return null;
+  return <GuidePanel id={source} summary={`${expanded ? `${source} · ` : ''}What the agent beside this Dive is told about acting on ${source}`} g={g} expanded={expanded} />;
+}
+
+/** The Overview's "Agent guide": only the row for removing a deleted source's leftover
+ * Flights, so the agent still finds it once the source has left the Dive. Owner only. */
+export function LeftoverGuide() {
+  const { readOnly } = useActions();
+  const db = useContext(OpsDatabase);
+  const show = readOnly === null;
+  const g = useRows(leftoverSql(db), { enabled: show });
+  if (!show) return null;
+  return <GuidePanel id="leftover" summary={LEFTOVER_SUMMARY} g={g} />;
+}
+
+function GuidePanel({ id, summary, g, expanded = false }: { id: string; summary: string; g: ReturnType<typeof useRows>; expanded?: boolean }) {
+  const [open, setOpen] = useState(expanded);
   return (
-    <section aria-labelledby={`agent-h-${source}`} style={{ background: CARD, border: `2px solid ${INK}`, borderRadius: 14, overflow: 'hidden' }}>
-      <h3 id={`agent-h-${source}`} style={{ margin: 0 }}>
-        <button type="button" aria-expanded={open} aria-controls={`agent-body-${source}`} onClick={() => setOpen(!open)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '16px 22px', background: CARD, border: 'none', color: INK, textAlign: 'left' }}>
+    <section aria-labelledby={`agent-h-${id}`} style={{ background: CARD, border: `2px solid ${INK}`, borderRadius: 14, overflow: 'hidden' }}>
+      <h3 id={`agent-h-${id}`} style={{ margin: 0 }}>
+        <button type="button" aria-expanded={open} aria-controls={`agent-body-${id}`} onClick={() => setOpen(!open)} style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 12, padding: '16px 22px', background: CARD, border: 'none', color: INK, textAlign: 'left' }}>
           <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" style={{ transform: `rotate(${open ? 0 : -90}deg)` }}><path d="M4 6l4 4 4-4" fill="none" stroke={INK} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" /></svg>
           <span style={{ ...caps(13, 0.14), fontWeight: 400 }}>Agent guide</span>
-          <span style={{ fontSize: 13, color: MUTED }}>{expanded ? source : ''}{expanded ? ' · ' : ''}What the agent beside this Dive is told about acting on {source}</span>
+          <span style={{ fontSize: 13, color: MUTED }}>{summary}</span>
         </button>
       </h3>
       {open ? (
-        <div id={`agent-body-${source}`} style={{ borderTop: `2px solid ${INK}`, padding: '16px 22px', display: 'flex', flexDirection: 'column' }}>
+        <div id={`agent-body-${id}`} style={{ borderTop: `2px solid ${INK}`, padding: '16px 22px', display: 'flex', flexDirection: 'column' }}>
           {g.fallback ?? g.rows.map((r) => (
             <div key={String(r.n)} style={{ display: 'grid', gridTemplateColumns: '150px minmax(0, 1fr)', gap: 12, alignItems: 'baseline', padding: '8px 0', borderTop: Number(r.n) > 1 ? `1px solid ${RULE}` : undefined }}>
               <span style={{ fontSize: 12, color: MUTED }}>{String(r.name)}</span>
