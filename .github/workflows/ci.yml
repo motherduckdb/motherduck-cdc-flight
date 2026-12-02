@@ -92,6 +92,32 @@ jobs:
       - if: failure()
         run: docker compose --profile replica logs replica16-primary replica16-standby
 
+  ssh-tunnel:
+    # The SSH tunnel through OpenSSH configured as docs/setup.md documents (compose profile
+    # `ssh`): PostgreSQL only the compose network reaches, verify-full through the tunnel, the
+    # path proven by the server's view of its client, the failures, a frozen bastion. Plus the
+    # `[ssh]` extra's closure, online. Throwaway keys; no secrets.
+    name: ssh tunnel
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      CDC_SSH_DIR: ${{ github.workspace }}/tests/ssh/.run
+      CDC_TEST_SSH_DIR: ${{ github.workspace }}/tests/ssh/.run
+      CDC_TEST_SSH_PROJECT: cdc-ssh
+      CDC_REQUIRE_ONLINE: "1"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --dev --locked
+      - run: tests/ssh/make-keys.sh "$CDC_SSH_DIR"
+      - run: docker compose -p cdc-ssh --profile ssh up -d --wait ssh-pg ssh-bastion
+      - run: uv run pytest -q -rs -m ssh tests/test_ssh_sshd.py --durations=0
+      - run: uv run pytest -q -rs tests/test_ssh_tunnel.py tests/test_ssh_deploy.py
+      - if: failure()
+        run: docker compose -p cdc-ssh --profile ssh logs ssh-pg ssh-bastion
+
   package:
     # The installed package that package Flights run (docs/flights.md, "Package install"):
     # a clean venv builds and installs this checkout with the pinned build backend, and

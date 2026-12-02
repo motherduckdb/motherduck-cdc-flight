@@ -53,6 +53,7 @@ from cdc_flight import (
     flight_schedules,
     ops_cleanup,
     run_logs,
+    ssh_tunnel,
 )
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.config import DEFAULT_DATABASE, identifier
@@ -104,6 +105,9 @@ DEFAULTS = {
 INSTANCES = ("F4", "F16", "F32")
 CRON = re.compile(r"(\S+\s+){4}\S+")
 # Values that look like a credential: the file holds names only.
+# A private key pasted into the file: PEM text, or the base64 the secret holds (of
+# "-----BEGIN" and of an OpenSSH key's "openssh-key-v1" header).
+PRIVATE_KEY_MARKS = ("PRIVATE KEY", "LS0tLS1CRUdJTi", "b3BlbnNzaC1rZXktdjE")
 SECRET_LIKE = re.compile(r"password\s*=|postgres(ql)?://|://[^/\s]*@", re.I)
 # Case-sensitive shapes: a JWT (three dotted base64url parts), an AWS access key id, and any
 # run of 64+ token characters (PostgreSQL identifiers stop at 63).
@@ -164,6 +168,9 @@ class Source:
     # logs_days days. On by default; baked into every stub, never a Flight config key.
     logs_enabled: bool = True
     logs_days: int = run_logs.DEFAULT_DAYS
+    # [ssh]: an SSH tunnel through a bastion (ssh_tunnel.SETTINGS), baked into the PostgreSQL
+    # commands' stubs with the `[ssh]` extra in their requirements; None = direct.
+    ssh: dict | None = None
 
     @property
     def baked_logs_days(self):
@@ -205,6 +212,7 @@ SCHEMA = {
         "flights",
         "alerts",
         "logs",
+        "ssh",
     },  # fmt: skip
     "postgres": {
         "secret",
@@ -223,6 +231,7 @@ SCHEMA = {
     "destructive": {"enabled"},
     "apply": {"dropped_columns", "deletes"},
     "logs": {"enabled", "days"},
+    "ssh": {"host", "port", "user", "host_key", "secret"},
     "flight": {"name", "schedule", "max_runtime_sec", "instance"},
     # [alerts]: muted_until for every rule, or [alerts.<rule>] (alert_rules.RULES).
     "alert": {"threshold", "enabled", "muted_until"},
@@ -250,7 +259,9 @@ def load_source(path):
     except tomllib.TOMLDecodeError as exc:
         raise SourceError(f"not valid TOML: {exc}") from None
     _keys(raw, SCHEMA[""], "")
-    for section in ("postgres", "secrets", "preflight", "ingest", "destructive", "apply", "logs"):
+    for section in (
+        "postgres", "secrets", "preflight", "ingest", "destructive", "apply", "logs", "ssh",
+    ):  # fmt: skip
         _keys(raw.get(section, {}), SCHEMA[section], f"[{section}]")
     flights = raw.get("flights", {})
     _keys(flights, set(ORDER), "[flights]")
@@ -261,6 +272,10 @@ def load_source(path):
         if isinstance(value, dict):
             for k, v in value.items():
                 walk(v, f"{where}.{k}" if where else k)
+        elif isinstance(value, str) and any(mark in value for mark in PRIVATE_KEY_MARKS):
+            raise SourceError(f"{where} looks like a private key: the file holds names only")
+        elif where == "ssh.host_key":
+            pass  # a public key (base64), checked by ssh_tunnel.check_settings below
         elif not re.fullmatch(r"flights\.[a-z-]+\.name", where):
             # Names have their own rule (letters, digits, '-', '_', '.').
             _no_secret(value, where)
@@ -374,6 +389,19 @@ def load_source(path):
                     "secrets.package is for a private copy on GitHub; a PyPI release "
                     "installs anonymously"
                 )
+        ssh = raw.get("ssh")
+        if ssh is not None:
+            ssh = ssh_tunnel.check_settings(
+                dict(
+                    host=ssh.get("host"),
+                    port=ssh.get("port", 22),
+                    user=ssh.get("user"),
+                    host_key=ssh.get("host_key"),
+                    secret=ssh.get("secret"),
+                )
+            )
+            if ssh["secret"] in (pg_secret, membership_secret, package_secret):
+                raise SourceError("ssh.secret must be its own Flights secret")
         pre = raw.get("preflight", {})
         tables = pre.get("tables", [])
         if (
@@ -438,6 +466,7 @@ def load_source(path):
         deletes=deletes(raw.get("apply", {}).get("deletes")),
         flights=settings,
         alerts=alert_settings(raw.get("alerts", {})),
+        ssh=ssh,
         logs_enabled=flag(raw.get("logs", {}).get("enabled"), "logs.enabled", True),
         logs_days=logs_days(raw.get("logs", {}).get("days")),
     )
@@ -642,6 +671,7 @@ def desired(src, command, ids, version):
     """What the Flight should be, given the ids of the Flights it depends on."""
     s = src.flights[command]
     pg_ca = src.pg_ca if command in build_flight.PG_COMMANDS else None
+    ssh = src.ssh if command in build_flight.PG_COMMANDS else None
     token = src.package_secret or None
     code = build_flight.stub(
         command,
@@ -653,17 +683,20 @@ def desired(src, command, ids, version):
         dropped_columns=src.dropped_columns if command in drop_mode.COMMANDS else None,
         deletes=src.deletes if command in deletes_mode.COMMANDS else None,
         logs_days=src.baked_logs_days,
+        ssh=ssh,
     )
     secrets = [token] if token else []
     if command in build_flight.PG_COMMANDS:
         secrets.insert(0, src.secret_for(command))
+    if ssh is not None:
+        secrets.append(ssh["secret"])
     schedule = schedule_of(src, command)
     schedule = None if schedule == "none" else schedule
     return Desired(
         command=command,
         name=s.name,
         source_code=code,
-        requirements_txt=build_flight.requirements(src.package, token=token),
+        requirements_txt=build_flight.requirements(src.package, token=token, ssh=ssh is not None),
         config=config_values(src, command, ids),
         secrets=tuple(sorted(secrets)),
         instance=s.instance,
@@ -1287,6 +1320,8 @@ def preconditions(md, src):
             f"{src.org!r}; nothing was read or changed"
         )
     need = {src.pg_secret} | ({src.package_secret} - {""})  # preflight always connects
+    if src.ssh is not None:
+        need.add(src.ssh["secret"])
     if "table-membership" in src.commands():
         need.add(src.secret_for("table-membership"))
     missing = sorted(need - md.secret_names())
@@ -1476,6 +1511,12 @@ def main(argv=None, md=None, version=None):
         print(f"source {src.source} in {src.org}, release {version} (installed package):")
     else:
         print(f"source {src.source} in {src.org} at {src.package[:12]} (version {version}):")
+    if src.ssh is not None:
+        s = src.ssh
+        _, blob = ssh_tunnel.parse_host_key(s["host_key"])
+        print(
+            f"  ssh: {s['user']}@{s['host']}:{s['port']}, host key {ssh_tunnel.fingerprint(blob)}"
+        )
     for step in steps:
         print("  " + step.line())
     refused = [s for s in steps if s.action == "REFUSE"]

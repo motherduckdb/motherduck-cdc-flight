@@ -1,0 +1,22 @@
+# The bastion configuration the setup docs document, as the ssh-tunnel CI job runs it.
+Port 22
+HostKey /etc/ssh/ssh_host_ed25519_key
+HostKey /etc/ssh/ssh_host_rsa_key
+PermitRootLogin no
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+AuthenticationMethods publickey
+AllowUsers cdc_tunnel
+ClientAliveInterval 15
+ClientAliveCountMax 3
+
+Match User cdc_tunnel
+    AllowTcpForwarding local
+    PermitOpen pg.test:5432 wrong.test:5432
+    PermitListen none
+    X11Forwarding no
+    AllowAgentForwarding no
+    PermitTTY no
+    GatewayPorts no
+    PermitTunnel no
+    ForceCommand /bin/false
