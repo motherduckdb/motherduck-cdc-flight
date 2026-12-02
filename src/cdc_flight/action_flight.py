@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, fields
 import duckdb
 
 from cdc_flight import action_base as base
-from cdc_flight import drop_mode, explain, ops, ops_apply, table_actions
+from cdc_flight import deletes_mode, drop_mode, explain, ops, ops_apply, table_actions
 from cdc_flight.action_base import (  # noqa: F401 (re-exported)
     EXIT,
     FRAMEWORK,
@@ -92,6 +92,9 @@ USES = {
     # What apply does with this table's columns dropped at the source (CDC_CONFIRM: the
     # real run's literal).
     "set-dropped-columns": ("CDC_TABLE", "CDC_DROPPED_COLUMNS"),
+    # What a source delete does to this table's mirror row (CDC_CONFIRM: the real run's
+    # literal).
+    "set-deletes": ("CDC_TABLE", "CDC_DELETES"),
     # The owner's answer to a hold on a dropped or renamed column: what each missing
     # column became (CDC_RENAMES, CDC_DROPS, CDC_DROP_MODE optional; CDC_CONFIRM: the
     # real run's literal). Retry applies it.
@@ -134,6 +137,7 @@ DECISION_FIELDS = {
     "start-snapshot": ("generation", "active_generation", "capture_mode", "source_held"),
     "accept-types": ("state", "generation", "epoch", "blocked", *UNIT_FIELDS, "type_digest"),
     "set-dropped-columns": ("generation", "format_version", "generation_id", "dropped_columns"),
+    "set-deletes": ("generation", "format_version", "generation_id", "deletes"),
     "map-columns": (
         "state",
         "generation",
@@ -152,6 +156,11 @@ DECISION_FIELDS = {
 
 STATES = ("live", "paused", "needs_action", "needs_resync")
 # What a resync costs, by the state it starts from.
+# A soft table's resync (deletes_mode): the new mirror has no tombstones.
+RESYNC_SOFT = (
+    "; rows marked deleted (`_cdc_deleted`) are removed, because the replica is rebuilt "
+    "from the source"
+)
 RESYNC_COST = {
     "needs_resync": "a full reload of the table from the source",
     "needs_action": "replaces the held mirror table with a full reload from the source",
@@ -273,6 +282,12 @@ def _dropped(text):
     return "dropped_columns", text
 
 
+def _deletes(text):
+    if text not in table_actions.DELETES_VALUES:
+        raise InputError(f"CDC_DELETES must be one of {', '.join(table_actions.DELETES_VALUES)}")
+    return "deletes", text
+
+
 TABLE_ACTION = Spec(
     KEYS,
     USES,
@@ -281,6 +296,7 @@ TABLE_ACTION = Spec(
         "CDC_EXPECTED_BLOCKED_LSN": _blocked,
         "CDC_CONFIRM": _confirm,
         "CDC_DROPPED_COLUMNS": _dropped,
+        "CDC_DELETES": _deletes,
         "CDC_RENAMES": _renames,
         "CDC_DROPS": _drops,
         "CDC_DROP_MODE": _drop_mode,
@@ -293,6 +309,7 @@ TABLE_ACTION = Spec(
         "start-snapshot": ("CDC_TYPES",),
         "accept-types": ("CDC_CONFIRM",),
         "set-dropped-columns": ("CDC_CONFIRM",),
+        "set-deletes": ("CDC_CONFIRM",),
         "map-columns": ("CDC_RENAMES", "CDC_DROPS", "CDC_DROP_MODE", "CDC_CONFIRM"),
     },
 )
@@ -405,7 +422,15 @@ def checker(store, inputs, table=MIRROR_PREVIEWS, fields=None):
 
 # Actions whose done changes a table's apply_status row, refreshed in cdc_ops by finish
 # (quarantine runs through finish too).
-REFRESHES = ("pause", "resume", "retry", "quarantine", "start-from-log", "set-dropped-columns")
+REFRESHES = (
+    "pause",
+    "resume",
+    "retry",
+    "quarantine",
+    "start-from-log",
+    "set-dropped-columns",
+    "set-deletes",
+)
 
 
 def finish(con, owner, inputs, out, run, *, audit=ops.write_audit, started_by=None, tls=None):
@@ -418,7 +443,8 @@ def finish(con, owner, inputs, out, run, *, audit=ops.write_audit, started_by=No
         def refresh():
             # The table-action stub carries the source's dropped-columns default (the deploy
             # file's key, as apply's); the quarantine stub doesn't, so it leaves it as is.
-            default = None if inputs.action == "quarantine" else drop_mode.effective(None, "")
+            stub = inputs.action != "quarantine"
+            default = drop_mode.effective(None, "") if stub else None
             ops_apply.report_table(
                 con,
                 owner,
@@ -426,6 +452,7 @@ def finish(con, owner, inputs, out, run, *, audit=ops.write_audit, started_by=No
                 inputs.table,
                 database=owner.ops_database,
                 drop_default=default,
+                deletes_default=deletes_mode.effective(None, "") if stub else None,
             )
 
     base.finish(
@@ -469,6 +496,8 @@ def resync_check(apply, inputs):
         if refused:
             return None, None, refused
     observed["active_generation"] = apply.active_generation(relation_id)
+    # A soft table's tombstones don't survive the rebuild (the preview says so).
+    observed["soft_deletes"] = table_actions.flags_present(apply, table)
     shown = _shown(observed)
     if observed["source_held"]:
         detail = f"the source table is held ({observed['source_held']}); see cdc-flight-tables"
@@ -650,7 +679,7 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
         # typed-first one (quarantine) is the one this run checked.
         confirm = (
             result.observed.get("confirm")
-            if action in ("accept-types", "set-dropped-columns", "map-columns")
+            if action in ("accept-types", "set-dropped-columns", "set-deletes", "map-columns")
             else inputs.values.get("confirm")
         )
         return _out(inputs, result, run_id, preview_id=run_id, confirm=confirm, **extra)
@@ -697,6 +726,8 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
             else RESYNC_COST[observed["state"]]
         )
         what = f"resync {table}: {cost}" + (" (text types)" if types else "")
+        if observed.get("soft_deletes"):
+            what += RESYNC_SOFT
         steps = []
     elif action == "start-snapshot":
         relation_id, observed, refused = snapshot_check(apply, inputs)
@@ -717,6 +748,8 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
         extra = dict(remaining=observed["remaining"] - 1)
         target, overrides = owner.backfill_flight, backfill_config(table)
         what = f"resync {table} (longest held): {RESYNC_COST['needs_resync']}"
+        if table_actions.flags_present(apply, table):
+            what += RESYNC_SOFT
         steps = ["resync-all again"] if extra["remaining"] else []
     else:
         observed = {}

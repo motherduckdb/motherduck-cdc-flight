@@ -222,7 +222,7 @@ legacy stores require approved recreation and full re-backfill.
 
 ### Mirror: `<source>_mirror.<schema>.<table>`
 
-Typed columns from the Relation message plus _cdc_commit_lsn and _cdc_updated_at; a keyed table has a primary key on its replica identity. An append table has no primary key and adds _cdc_event_ordinal. Each mirror table has a current generation; a resync builds `<table>__gen_<id>` as staging and publishes it atomically with the checkpoint. Apply checkpoints, generation state and fencing tokens live in this database, next to the tables they guard.
+Typed columns from the Relation message plus _cdc_commit_lsn and _cdc_updated_at; a keyed table has a primary key on its replica identity. An append table has no primary key and adds _cdc_event_ordinal. A soft-delete table adds _cdc_deleted and _cdc_deleted_at ([apply.md](apply.md#soft-deletes)). Each mirror table has a current generation; a resync builds `<table>__gen_<id>` as staging and publishes it atomically with the checkpoint. Apply checkpoints, generation state and fencing tokens live in this database, next to the tables they guard.
 
 ### Metadata tables and where each lives
 

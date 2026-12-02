@@ -245,6 +245,7 @@ def test_the_decision_fields_are_the_reviewed_table():
         "start-snapshot": ("generation", "active_generation", "capture_mode", "source_held"),
         "accept-types": ("state", "generation", "epoch", "blocked", *af.UNIT_FIELDS, "type_digest"),
         "set-dropped-columns": ("generation", "format_version", "generation_id", "dropped_columns"),
+        "set-deletes": ("generation", "format_version", "generation_id", "deletes"),
         "map-columns": (
             "state",
             "generation",
@@ -275,6 +276,7 @@ def test_the_flight_declares_only_the_action_inputs():
         "CDC_EXPECTED_STATE",
         "CDC_EXPECTED_BLOCKED_LSN",
         "CDC_DROPPED_COLUMNS",  # set-dropped-columns
+        "CDC_DELETES",  # set-deletes
         "CDC_RENAMES",  # map-columns
         "CDC_DROPS",
         "CDC_DROP_MODE",

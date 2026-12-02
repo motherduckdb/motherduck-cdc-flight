@@ -13,7 +13,7 @@ export type FlightKind = 'table_action' | 'table_membership' | 'quarantine' | 'e
 /** The keys each action Flight declares (chain.FLIGHT_CONFIG): a run sends all of them,
  * blank meaning unset. */
 export const FLIGHT_KEYS: Record<FlightKind, string[]> = {
-  table_action: ['CDC_ACTION', 'CDC_TABLE', 'CDC_EXPECTED_STATE', 'CDC_EXPECTED_BLOCKED_LSN', 'CDC_DROPPED_COLUMNS', 'CDC_RENAMES', 'CDC_DROPS', 'CDC_DROP_MODE', 'CDC_TYPES', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
+  table_action: ['CDC_ACTION', 'CDC_TABLE', 'CDC_EXPECTED_STATE', 'CDC_EXPECTED_BLOCKED_LSN', 'CDC_DROPPED_COLUMNS', 'CDC_DELETES', 'CDC_RENAMES', 'CDC_DROPS', 'CDC_DROP_MODE', 'CDC_TYPES', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
   table_membership: ['CDC_ACTION', 'CDC_TABLE', 'CDC_FORCE', 'CDC_CONFIRM', 'CDC_EXCLUDE', 'CDC_EXCLUDED_COLUMNS', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
   quarantine: ['CDC_ACTION', 'CDC_TABLE', 'CDC_EXPECTED_EPOCH', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
   epoch: ['CDC_ACTION', 'CDC_EXPECTED_EPOCH', 'CDC_TO_LSN', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],

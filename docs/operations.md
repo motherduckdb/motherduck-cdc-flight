@@ -252,6 +252,14 @@ older release after a column was retired is safe for retired columns, except tha
 added back at the source then fails the older apply on every run (it adds a column that exists):
 roll forward.
 
+**Soft deletes.** `apply_status.deletes` is what a source delete does to the table's rows (`hard` or `soft`),
+and `deletes_source` says whether that's the table's own setting (`table`) or the source's default (`source`)
+([tables.md](tables.md#soft-deletes)). A Flight reads the source's default from its stub; `cdc-flight apply`
+run by hand uses `hard` unless given `--deletes soft`. When the deploy file's default changes from soft to
+hard, the plan's apply line says "source default for deletes changes soft → hard: rows marked deleted will be
+removed from the tables that follow it", and the next apply run removes those rows and both
+columns from every table that follows the default.
+
 **Renamed columns (the "Resolve missing columns" action).** A column renamed at the source, or
 dropped together with another change, holds the table `schema_changed`. `apply_status.schema_diff` (JSON:
 `schema_version`, `missing` and `added`, each `[name, mirror type, PostgreSQL type]`) shows what changed. The

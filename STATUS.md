@@ -61,11 +61,11 @@ experimental release without official support. How to work in the repository is 
 
 **Planned for 0.3.0:**
 
-- dropping the `REPLICA IDENTITY FULL` requirement for tables with TOAST-able columns (design first; item 11);
+- dropping the `REPLICA IDENTITY FULL` requirement for tables with TOAST-able columns (**done**, item 11);
 - Supabase qualification (item 1), with what it needs: a CA option per provider, and IPv6 reachability or a
   documented workaround;
 - delete-source removing its own Flights (item 8);
-- a soft-delete mode (item 12);
+- a soft-delete mode (**done**, item 12);
 - upgrade commands that need no repository checkout (item 7).
 
 A pre-production soak on realistic traffic follows 0.3.0. The items below keep their detail.
@@ -112,13 +112,15 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    remote md_suite nodes (31 nodes ran in 507 s of the 600 s cap); still unconverted to
    typed specs: the other `apply_state` writers, ingest's hot-path source writes and the registry's
    hold/key writes.
-11. **Tables with TOAST-able columns without `REPLICA IDENTITY FULL`.** Preflight requires `REPLICA IDENTITY FULL`
-   on them (`identity_not_full`), because an update omits a large value it didn't change
-   ([docs/how-it-works.md](docs/how-it-works.md#what-to-watch-on-the-source)). Dropping the requirement needs
-   a design first, checked against the fold rules and the change-log format; a format change would need its
-   own version plan.
-12. **Soft-delete mode.** A mode that marks a deleted row in the mirror instead of removing it. History
-   tables (every change kept as a row) get a design only.
+11. **Tables with TOAST-able columns without `REPLICA IDENTITY FULL`.** **Done:** once every Flight of a
+   source runs release level 7 (`releases.IDENTITY_DEFAULT`), the default identity is enough; unchanged
+   large values are filled from the mirror, and backfill catch-up defers a partial update of a row its
+   snapshot never read ([dev-docs/backfill.md](dev-docs/backfill.md)). No log format or fold-rule change.
+12. **Soft-delete mode.** **Done:** a table (or a source's default) can keep deleted rows, marked
+   `_cdc_deleted`, at release level 8 (`releases.SOFT_DELETES`); it's one-way for the source (`min_reader`
+   5), changes the frozen apply-protocol steps 4 and 5 in soft mode only, and a resync drops the tombstones
+   ([dev-docs/apply.md](dev-docs/apply.md#soft-deletes), [docs/tables.md](docs/tables.md#soft-deletes)).
+   History tables (every change kept as a row) get a design only.
 
 ## Constraints
 

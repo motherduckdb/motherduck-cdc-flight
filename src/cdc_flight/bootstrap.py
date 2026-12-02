@@ -1,8 +1,9 @@
 """Explicit v2 setup; existing control clients use runtime.open_log without PG I/O."""
 
 # A new source's change log is format 3 from its first unit (dev-docs/log-format.md,
-# format 3): bootstrap consults no gate (there's no store, so no levels yet), and an older
-# Flight refuses the new store.
+# format 3): the format needs no gate (an older Flight refuses the new store). The store has
+# no release levels yet, so the default-identity check reads the deployed Flights instead
+# (deployed(), releases.deployed_levels) and the first registration records them.
 import importlib.metadata
 
 import duckdb

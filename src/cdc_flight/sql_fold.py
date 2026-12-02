@@ -114,9 +114,14 @@ class Layout:
         return self.names.index(name) + 1 if name in self.names else None
 
 
-def fold_sql(layout, relation_id):
+def fold_sql(layout, relation_id, soft=False):
     """SELECT over the CTE `frames` yielding Apply.stage's rows: c0..cN as PostgreSQL text
-    plus _s_op, _s_known, _s_complete, _s_lsn, _s_ts."""
+    plus _s_op, _s_known, _s_complete, _s_lsn, _s_ts.
+
+    `soft` (soft-delete mode): a delete row carries the key's last known cells, inherited
+    only since the batch's previous delete of the key (`prev_del`), as mirror.fold's delete
+    image takes the previous upsert's values; a FULL old image's cells are set by the
+    delete itself."""
     relation_id = _relation(relation_id)
     keys = layout.keys
     key_pos = [layout.position(k) for k in keys]
@@ -129,12 +134,20 @@ def fold_sql(layout, relation_id):
         if column.name in keys or p is None:
             continue
         known_cols.append(i)
-        per_event.append(
-            f"(f.op<>'delete' AND (f.new.kinds[{p}] IN {VALUE_KINDS} OR "
-            f"({old_ok} AND f.old.kinds[{p}] IN {VALUE_KINDS}))) AS s{i},"
-            f"CASE WHEN f.new.kinds[{p}] IN {VALUE_KINDS} THEN f.new.values[{p}] "
-            f"ELSE f.old.values[{p}] END AS v{i}"
-        )
+        if soft:
+            per_event.append(
+                f"coalesce((f.op<>'delete' AND f.new.kinds[{p}] IN {VALUE_KINDS}) OR "
+                f"({old_ok} AND f.old.kinds[{p}] IN {VALUE_KINDS}),FALSE) AS s{i},"
+                f"CASE WHEN f.op<>'delete' AND f.new.kinds[{p}] IN {VALUE_KINDS} "
+                f"THEN f.new.values[{p}] ELSE f.old.values[{p}] END AS v{i}"
+            )
+        else:
+            per_event.append(
+                f"(f.op<>'delete' AND (f.new.kinds[{p}] IN {VALUE_KINDS} OR "
+                f"({old_ok} AND f.old.kinds[{p}] IN {VALUE_KINDS}))) AS s{i},"
+                f"CASE WHEN f.new.kinds[{p}] IN {VALUE_KINDS} THEN f.new.values[{p}] "
+                f"ELSE f.old.values[{p}] END AS v{i}"
+            )
         aggregates.append(f"arg_max({{'v':v{i},'o':ord}},ord) FILTER (WHERE s{i}) AS a{i}")
     events = (
         f"SELECT {ORD} AS ord,f.op,f.commit_lsn,f.commit_ts_us,"
@@ -150,6 +163,12 @@ def fold_sql(layout, relation_id):
         f"SELECT {group},max(ord) FILTER (WHERE op='delete') AS last_del,"
         "max(ord) FILTER (WHERE op='insert') AS last_ins,arg_max(op,ord) AS last_op,"
         "arg_max(commit_lsn,ord) AS lsn,arg_max(commit_ts_us,ord) AS ts"
+        + (
+            ",list_sort(list(ord) FILTER (WHERE op='delete'),'DESC')[2] AS prev_del,"
+            "max(ord) FILTER (WHERE op<>'delete') AS last_up"
+            if soft
+            else ""
+        )
         + "".join("," + a for a in aggregates)
         + f" FROM ({events}) GROUP BY {group}"
     )
@@ -160,18 +179,34 @@ def fold_sql(layout, relation_id):
             f"g.a{i}.o>=coalesce(g.last_ins,-1)),FALSE)"
         )
 
+    def tomb(i):  # soft: a delete row's segment, since the previous delete
+        return (
+            f"coalesce((g.a{i}.o>coalesce(g.prev_del,-1) AND "
+            f"g.a{i}.o>=coalesce(g.last_ins,-1)),FALSE)"
+        )
+
+    def holds(i):
+        upsert = f"(g.last_op<>'delete' AND {live(i)})"
+        return f"({upsert} OR (g.last_op='delete' AND {tomb(i)}))" if soft else upsert
+
+    # absent from this version: a known NULL for an upsert (fold's rule), and in soft mode
+    # for a delete inheriting from an upsert since the previous delete
+    absent = (
+        "(g.last_op<>'delete' OR coalesce(g.last_up>coalesce(g.prev_del,-1),FALSE))"
+        if soft
+        else "g.last_op<>'delete'"
+    )
     cells, known = [], []
     for i, column in enumerate(layout.columns):
         if column.name in keys:
             cells.append(f"g.k{keys.index(column.name)} AS c{i}")
             known.append(str(i))  # a delete stages its key; an upsert always knows it
         elif layout.position(column.name) is None:
-            # absent from this version: a known NULL for an upsert (fold's rule)
             cells.append(f"NULL::VARCHAR AS c{i}")
-            known.append(f"CASE WHEN g.last_op<>'delete' THEN {i} END")
+            known.append(f"CASE WHEN {absent} THEN {i} END")
         else:
-            cells.append(f"CASE WHEN g.last_op<>'delete' AND {live(i)} THEN g.a{i}.v END AS c{i}")
-            known.append(f"CASE WHEN g.last_op<>'delete' AND {live(i)} THEN {i} END")
+            cells.append(f"CASE WHEN {holds(i)} THEN g.a{i}.v END AS c{i}")
+            known.append(f"CASE WHEN {holds(i)} THEN {i} END")
     every = " AND ".join(live(i) for i in known_cols) or "TRUE"
     return (
         "SELECT "
@@ -405,18 +440,22 @@ def page_plan_sql(frames, relations, only=None):
     )
 
 
-def source_sql(layout, relation_id, frames):
+def source_sql(layout, relation_id, frames, soft=False):
     """The MERGE source: the fold, cast to the mirror types as Apply._merge casts."""
     casts = ",".join(f"{cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(layout.columns))
     return (
         f"(WITH frames AS ({frames}) SELECT {casts},_s_op,_s_known,_s_complete,_s_lsn,_s_ts "
-        f"FROM ({fold_sql(layout, relation_id)}))"
+        f"FROM ({fold_sql(layout, relation_id, soft)}))"
     )
 
 
-def merge_sql(target, keys, columns, source):
+def merge_sql(target, keys, columns, source, soft=False):
     """Apply._merge's MERGE, with its baseline precheck as a MERGE ERROR action: an
-    incomplete upsert of a key the mirror lacks fails the statement (and the transaction)."""
+    incomplete upsert of a key the mirror lacks fails the statement (and the transaction).
+    `soft`: soft-delete mode's clauses (deletes_mode.merge_clauses), where a row marked
+    deleted fails a partial upsert as a missing one does."""
+    from cdc_flight import deletes_mode
+
     position = {c.name: i for i, c in enumerate(columns)}
     on = " AND ".join(f"m.{quoted(k)}=s.c{position[k]}" for k in keys)
     updates = [
@@ -427,12 +466,19 @@ def merge_sql(target, keys, columns, source):
     ] + ["_cdc_commit_lsn=s._s_lsn", "_cdc_updated_at=s._s_ts"]
     names = ",".join(quoted(c.name) for c in columns)
     values = ",".join(f"s.c{i}" for i in range(len(columns)))
+    deletes, tombstones = (
+        deletes_mode.merge_clauses(updates, names, values)
+        if soft
+        else ("WHEN MATCHED AND s._s_op='delete' THEN DELETE ", "")
+    )
     return (
         f"MERGE INTO {target} m USING {source} s ON {on} "
-        "WHEN MATCHED AND s._s_op='delete' THEN DELETE "
-        f"WHEN MATCHED THEN UPDATE SET {','.join(updates)} "
-        "WHEN NOT MATCHED AND s._s_op='upsert' AND NOT s._s_complete "
+        + deletes
+        + f"WHEN MATCHED THEN UPDATE SET {','.join(updates)}"
+        + (deletes_mode.REVIVE if soft else "")
+        + " WHEN NOT MATCHED AND s._s_op='upsert' AND NOT s._s_complete "
         f"THEN ERROR {literal(BASELINE_ERROR)} "
         "WHEN NOT MATCHED AND s._s_op='upsert' THEN "
         f"INSERT ({names},_cdc_commit_lsn,_cdc_updated_at) VALUES ({values},s._s_lsn,s._s_ts)"
+        + (" " + tombstones if tombstones else "")
     )

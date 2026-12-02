@@ -215,6 +215,7 @@ def merged(observed, extra):
 UNHASHED = {
     "accept-types": ("confirm",),
     "set-dropped-columns": ("confirm",),
+    "set-deletes": ("confirm",),
     "map-columns": ("confirm",),
     # The "Change excluded columns" action's literal comes from its dry run (the list's
     # digest, which the hashed input already binds).

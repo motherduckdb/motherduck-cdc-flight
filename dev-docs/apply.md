@@ -46,9 +46,11 @@ is malformed) are read as excluded: they never set a value.
   and the decision inputs: event and commit counts, the schema versions, key
   layouts and exclusion sets, the first blocking event and the first key change. The MERGE's source then
   folds the frames in SQL where they are stored, so no frame reaches the Flight. The
-  baseline precheck is the MERGE's own `WHEN NOT MATCHED ... THEN ERROR` clause, mapped
+  baseline precheck is the MERGE's own `WHEN NOT MATCHED ... THEN ERROR` clause, and for
+  a soft-delete table its `WHEN MATCHED` clause on a row marked deleted, mapped
   to the same `needs_action` hold. Same round trips as the Python fold: the plan
-  statement takes the frames read's place.
+  statement takes the frames read's place. A soft-delete table's page folds on the SQL
+  fold too: its plan facts are unchanged, and the delete rows carry values.
 
   The plan is per page, not per table. The first table of a run to plan a page reads
   its descriptors and runs one batched statement (`page_plan_sql`): the page's checks
@@ -189,7 +191,7 @@ pins are written there in separate transactions (see Retention).
 
 | Object | Contents |
 | :---- | :---- |
-| `<mirror>.<schema>.<table>` | Typed columns in source order with appended additions, `_cdc_commit_lsn UBIGINT`, `_cdc_updated_at TIMESTAMPTZ` (source commit time) and `PRIMARY KEY` on the registered replica identity. |
+| `<mirror>.<schema>.<table>` | Typed columns in source order with appended additions, `_cdc_commit_lsn UBIGINT`, `_cdc_updated_at TIMESTAMPTZ` (source commit time) and `PRIMARY KEY` on the registered replica identity. A soft-delete table adds `_cdc_deleted` and `_cdc_deleted_at` (Soft deletes). |
 | `<mirror>._cdc.apply_state` | One row per relation: generation, epoch, `applied_through_lsn` (transaction-end LSN), mirror column list, state, held reason and blocking commit, and the apply lease (`token`, `holder`, `expires_at`, `guard`). |
 | `<mirror>._cdc.generations` | One row per generation: mode (`log`, `log_incomplete` or `snapshot`), pin LSN L, marker end LSN H, state, and for snapshots the staging table, columns, resume key, chunk and row counts, catch-up checkpoint and lease. |
 | `<mirror>._cdc.backfills` | The active snapshot generation per relation (at most one). |
@@ -295,6 +297,11 @@ cannot commit. Then it repeats:
    only. A retired column re-added in this batch is absent from the events of the
    versions before its return; a column the owner mapped as renamed is read under its
    new name in the events of the versions before the mapped one.
+
+   **Soft deletes** (a table with the flag columns, see Soft deletes): a delete image
+   keeps the row's last known values, from an earlier image in the batch, then the FULL
+   old image; unknown cells stay unknown. A changed key's old key is such a delete image,
+   carrying the values before the change.
 5. Stage images as Parquet (the Python fold), or fold in the MERGE's source (the SQL
    fold, format 2's default; see Where apply folds), then in one mirror transaction:
    guard, DROP each column the batch excludes or removes (remove mode), RENAME each column a
@@ -304,6 +311,16 @@ cannot commit. Then it repeats:
    image has a mirror row, MERGE (delete, update known columns, insert complete
    images; a column retired in this batch is written only where known), and advance
    the checkpoint by compare-and-set on generation, epoch and the previous checkpoint.
+
+   **Soft deletes:** a table turning hard first loses its rows marked deleted, in a
+   guarded transaction of its own; then the flag columns are added or dropped after the
+   table's other DDL. The MERGE updates a matched delete's known columns and sets
+   `_cdc_deleted` true, `_cdc_deleted_at` to the delete's commit time, `_cdc_commit_lsn`
+   and `_cdc_updated_at`; it inserts an unmatched delete as a tombstone, unknown columns
+   NULL (the one insert of an image that isn't complete); a complete upsert onto a
+   tombstone writes every column and clears both flags. The precheck verifies every
+   partial image has a **live** mirror row: a row marked deleted fails it as a missing
+   one does.
 
 A table with no events in the range still advances to `H`. Rerunning any range
 yields the same mirror: a crash before commit changes nothing, and a lost commit
@@ -430,6 +447,50 @@ column's cells as EXCLUDED and keys each frame by its relation's exclusion set
   before them whether or not the run reached its end read.
 - While an unverified widening stands (the registry's `exclusion_widened`), no new
   generation starts (resync, start from the log): the owner confirms the list first.
+
+## Soft deletes
+
+In soft mode a source DELETE keeps the mirror row and marks it deleted (a tombstone)
+instead of removing it (`deletes_mode.py`).
+
+- **Columns.** `_cdc_deleted BOOLEAN DEFAULT false` and `_cdc_deleted_at TIMESTAMPTZ` (the
+  delete's commit time, NULL on live rows), physical after the mirror columns and never in
+  `apply_state.columns`, like `_cdc_commit_lsn`, so reconcile never sees them. DuckDB
+  can't ALTER-add a NOT NULL column, so `_cdc_deleted` has no constraint; every write
+  sets it. A table is soft exactly when its mirror has the columns: head reads them with
+  its one statement.
+- **Setting.** `apply_state.deletes` (`hard`, `soft`, NULL: the source's default), set by
+  the table-action `set-deletes`; the source's default is the deploy file's
+  `[apply] deletes`, baked into the apply and table-action stubs (the dropped-columns
+  pattern). An append table is never soft.
+- **The gate.** The setting takes effect only once every log reader records
+  `releases.SOFT_DELETES` (8) or is declared not deployed (`releases.deletes_ready`). Below
+  it a table keeps what it has: no columns are added or dropped.
+- **One-way.** Before a table first gets the columns, apply (or backfill) raises the
+  store's `min_reader` to `SOFT_READER` (5) in a log-store transaction of its own, so an
+  older build, which would delete tombstones and revive rows without clearing the flags,
+  refuses the store. It's never lowered.
+- **Switching.** Hard to soft: apply adds the columns in its next write transaction,
+  before the MERGE; rows deleted earlier are gone. Soft to hard: the rows marked deleted
+  are removed in one guarded transaction, then the columns dropped in the next (DuckDB
+  can't ALTER a table a transaction has already written). The action does both at once;
+  apply finishes a switch the source's default made, or one interrupted between the two.
+- **Folds.** Step 4's and step 5's soft paragraphs above. The SQL fold's delete row
+  inherits only since the batch's previous delete of its key (`prev_del`), as the Python
+  fold's delete image takes the previous upsert's values; a key change falls back to the
+  Python fold as always. One live-row predicate (`deletes_mode.LIVE`) serves the Python
+  precheck, the SQL MERGE's refusal and backfill catch-up's deferral. Tombstones don't
+  depend on batching: the differential tests compare one batch against many.
+- **Resync.** A new generation starts with no tombstones (the snapshot can't contain
+  deleted rows). Its staging gets the columns when the table is soft at the start
+  (`generations.deletes`); deletes in catch-up mark rows there, and a key deleted before
+  its chunk was read leaves a tombstone with only the values its delete carried (just the
+  key under the default replica identity). Publish checks the setting again and adds, or
+  purges and drops, the columns on staging before the rename.
+- **Interactions.** Excluded columns are never mirror columns, so tombstones never carry
+  them. A retired column keeps its frozen value in a tombstone; a removed one leaves every
+  row. TRUNCATE still holds `needs_resync`. A quarantined unit's deletes leave no
+  tombstones.
 
 ## Key changes
 

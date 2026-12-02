@@ -30,6 +30,7 @@ from cdc_flight.releases import (
     IDENTITY_DEFAULT,
     KEYLESS_GUARD,
     NATIVE_TYPES,
+    SOFT_DELETES,
     STAMP,
 )
 
@@ -44,9 +45,10 @@ def test_lsn_text_and_stamps():
     assert ab.lsn_int("1/9C4FF18") == (1 << 32) + 0x9C4FF18
     # Levels are cumulative: every stamped command records the current one, which passes
     # both the add rule (>= KEYLESS_GUARD) and the append snapshot's (>= APPEND_SNAPSHOT).
-    assert set(STAMP.values()) == {IDENTITY_DEFAULT}
+    assert set(STAMP.values()) == {SOFT_DELETES}
     assert (
-        IDENTITY_DEFAULT
+        SOFT_DELETES
+        > IDENTITY_DEFAULT
         > EXCLUSION
         > FORMAT3
         > NATIVE_TYPES

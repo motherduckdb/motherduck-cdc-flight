@@ -48,6 +48,7 @@ from pathlib import Path
 from cdc_flight import (
     alert_rules,
     delete_source_flight,
+    deletes_mode,
     drop_mode,
     ops_cleanup,
     run_logs,
@@ -150,6 +151,9 @@ class Source:
     # [apply] dropped_columns: what apply does with a column dropped at the source (retire,
     # the default, or remove; drop_mode.py), baked into the apply and table-action stubs.
     dropped_columns: str = "retire"
+    # [apply] deletes: what a source delete does to the mirror row (hard, the default, or
+    # soft; deletes_mode.py), baked into the apply and table-action stubs.
+    deletes: str = "hard"
     # [alerts]: (rule, threshold, enabled, muted_until) rows for cdc_ops.alert_settings; rule
     # '*' carries a source-wide muted_until. Not a Flight setting: no plan or stub changes.
     alerts: tuple = ()
@@ -218,7 +222,7 @@ SCHEMA = {
     "preflight": {"tables", "create_objects"},
     "ingest": {"enabled"},
     "destructive": {"enabled"},
-    "apply": {"dropped_columns"},
+    "apply": {"dropped_columns", "deletes"},
     "logs": {"enabled", "days"},
     "flight": {"name", "schedule", "max_runtime_sec", "instance"},
     # [alerts]: muted_until for every rule, or [alerts.<rule>] (alert_rules.RULES).
@@ -285,6 +289,13 @@ def load_source(path):
             return drop_mode.DEFAULT
         if value not in drop_mode.MODES:
             raise SourceError(f"apply.dropped_columns must be one of {', '.join(drop_mode.MODES)}")
+        return value
+
+    def deletes(value):
+        if value is None:
+            return deletes_mode.DEFAULT
+        if value not in deletes_mode.MODES:
+            raise SourceError(f"apply.deletes must be one of {', '.join(deletes_mode.MODES)}")
         return value
 
     def logs_days(value):
@@ -424,6 +435,7 @@ def load_source(path):
         ingest_enabled=flag(raw.get("ingest", {}).get("enabled"), "ingest.enabled", False),
         destructive=flag(raw.get("destructive", {}).get("enabled"), "destructive.enabled", True),
         dropped_columns=dropped_columns(raw.get("apply", {}).get("dropped_columns")),
+        deletes=deletes(raw.get("apply", {}).get("deletes")),
         flights=settings,
         alerts=alert_settings(raw.get("alerts", {})),
         logs_enabled=flag(raw.get("logs", {}).get("enabled"), "logs.enabled", True),
@@ -639,6 +651,7 @@ def desired(src, command, ids, version):
         pg_ca=pg_ca,
         token=token,
         dropped_columns=src.dropped_columns if command in drop_mode.COMMANDS else None,
+        deletes=src.deletes if command in deletes_mode.COMMANDS else None,
         logs_days=src.baked_logs_days,
     )
     secrets = [token] if token else []
@@ -1085,6 +1098,9 @@ class Step:
     pending: tuple = ()
     content: str = ""  # sha256 of the desired Flight (digest input)
     note: str = ""
+    # A consequence the owner approves with the plan (in its digest): the source's deletes
+    # default changing soft -> hard (DELETES_TO_HARD).
+    warning: str = ""
 
     def line(self):
         what = self.action
@@ -1092,6 +1108,8 @@ class Step:
             what = "update: " + ", ".join(self.fields)
         if self.note:
             what += f" ({self.note})"
+        if self.warning:
+            what += f"; {self.warning}"
         if self.action == "REFUSE":
             what = f"REFUSE: {self.reason}"
         if self.pending:
@@ -1099,7 +1117,7 @@ class Step:
         return f"{self.command:<17} {self.name:<40} {what}"
 
     def key(self):
-        return (
+        key = (
             self.command,
             self.name,
             self.action,
@@ -1107,6 +1125,18 @@ class Step:
             self.flight_id,
             self.content,
         )
+        return key + (self.warning,) if self.warning else key
+
+
+DELETES_TO_HARD = (
+    "source default for deletes changes soft → hard: rows marked deleted will be removed "
+    "from the tables that follow it"
+)
+
+
+def baked_deletes(source_code):
+    """The deletes default an apply stub bakes (build_flight.stub): soft, else hard."""
+    return "soft" if re.search(r"^DELETES = 'soft'$", source_code, re.M) else "hard"
 
 
 def content(d):
@@ -1222,6 +1252,9 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
         note = ""
         if "schedule" in fields:
             note = f"schedule {now['schedule'] or 'none'} -> {d.schedule or 'none'}"
+        warning = ""
+        if command == "apply" and baked_deletes(now["source_code"]) == "soft":
+            warning = DELETES_TO_HARD if baked_deletes(d.source_code) == "hard" else ""
         steps.append(
             Step(
                 command,
@@ -1232,6 +1265,7 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
                 pending=d.pending,
                 content=content(d),
                 note=note,
+                warning=warning,
             )
         )
     return steps

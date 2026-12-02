@@ -46,6 +46,14 @@ def as_format3(log):
     # format (IngestConfig2.format_version: 3 for a format-3 binding).
 
 
+def stamp_soft(log):
+    """Every log reader at SOFT_DELETES, as a deploy of this release records it."""
+    from cdc_flight.releases import LOG_READERS, record_deployed
+
+    for command in LOG_READERS:
+        record_deployed(log.execute, command, f"flight-{command}")
+
+
 class Side:
     def __init__(self, tmp, tag, fold, layout, *, max_commits, apply_options, protocol=3):
         name = f"cdc_p0_sf_{tag}"
@@ -103,6 +111,8 @@ class Side:
             con, c, retention=Retention2(con, c.database, c.source_id, c.lease_seconds), fold=fold
         )
         self.apply.initialize()
+        if self.config.deletes == "soft":
+            stamp_soft(self.log)
         self.feed(
             [
                 pgstream.relation(OID, "public", "items", layout["identity"], layout["columns"]),
@@ -132,8 +142,13 @@ class Side:
         out = {"results": results}
         for name in ("items", "others"):
             try:
+                soft = (
+                    ",epoch_us(_cdc_deleted_at) AS _cdc_deleted_at"
+                    if self.config.deletes == "soft"
+                    else ""
+                )
                 out[name] = self.con.execute(
-                    f"SELECT * REPLACE (epoch_us(_cdc_updated_at) AS _cdc_updated_at) "
+                    f"SELECT * REPLACE (epoch_us(_cdc_updated_at) AS _cdc_updated_at{soft}) "
                     f"FROM {m}.public.{name} ORDER BY ALL"
                 ).fetchall()
             except duckdb.CatalogException:
@@ -574,6 +589,39 @@ def random_script(rng):
 
 
 @pytest.mark.parametrize("seed", range(SEEDS))
+def test_random_soft_streams_match(tmp_path, seed):
+    """Soft deletes: both folds leave the same mirror (tombstones included), and, with no
+    hold, the same mirror whatever the batching (one batch against many)."""
+    rng = random.Random(10_000 + seed)
+    layout, script = random_script(rng)
+    batch = rng.choice([2, 5, 100_000])
+    unit = rng.choice([1, 1, 2, 3])
+    (oracle, sql), stats = run_pair(
+        tmp_path / "many", layout, script, max_commits=unit, max_batch_events=batch, deletes="soft"
+    )
+    assert sql == oracle, (seed, json.dumps(stats))
+    assert set(stats) == {"sql"}, (seed, stats)
+    whole = [step for step in script if step[0] == "commit"]
+    (one, one_sql), _ = run_pair(tmp_path / "one", layout, whole, max_commits=unit, deletes="soft")
+    assert one_sql == one, seed
+    live = all(row[2] == "live" for row in oracle["state"] + one["state"])
+    if live:
+        assert one["items"] == oracle["items"], seed
+    SOFT_SEEDS.append((seed, live, any(row[-2] for row in oracle["items"] or ())))
+
+
+SOFT_SEEDS = []
+
+
+def test_soft_streams_compared_batchings_with_tombstones():
+    """Coverage of the soft seeds above (run after them, in file order): some compared
+    one batch against many, with a tombstone."""
+    if len(SOFT_SEEDS) < SEEDS:
+        pytest.skip("run with the soft seeds")
+    assert any(live and tomb for _, live, tomb in SOFT_SEEDS), SOFT_SEEDS
+
+
+@pytest.mark.parametrize("seed", range(SEEDS))
 def test_random_streams_match(tmp_path, seed):
     rng = random.Random(seed)
     layout, script = random_script(rng)
@@ -602,6 +650,74 @@ def test_the_merge_error_clause_is_what_holds_an_absent_partial_row(tmp_path, mo
     monkeypatch.setattr(sql_fold, "merge_sql", mutant)
     layout, script = FIXED["update_after_delete_absent"]
     (oracle, sql), _ = run_pair(tmp_path, layout, script, max_commits=1)
+    assert sql != oracle
+
+
+SOFT_FIXED = {
+    # a partial update of a row marked deleted holds, as on a missing row
+    "partial_onto_tombstone": (
+        text_layout("d"),
+        [
+            ("commit", [I("1", "x", "y")]),
+            ("apply",),
+            ("commit", [DEL(("1", None, None), "K")]),
+            ("apply",),
+            ("commit", [UPD(("1", "new", U))]),
+        ],
+    ),
+    # the mirror at V0, then {update to V1, delete} in one batch: the tombstone is V1, as
+    # across two batches
+    "update_then_delete": (
+        text_layout("d"),
+        [
+            ("commit", [I("1", "x", "y")]),
+            ("apply",),
+            ("commit", [UPD(("1", "v1", U)), DEL(("1", None, None), "K")]),
+            ("apply",),
+            ("commit", [I("1", "back", "z")]),
+        ],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SOFT_FIXED))
+def test_soft_fixed_scenarios_match(tmp_path, name):
+    layout, script = SOFT_FIXED[name]
+    (oracle, sql), stats = run_pair(tmp_path, layout, script, max_commits=1, deletes="soft")
+    assert sql == oracle, json.dumps(stats)
+    state = {row[0]: row for row in oracle["state"]}[OID]
+    if name == "partial_onto_tombstone":
+        assert state[2] == "needs_action" and "lacks a full image" in state[5]
+        assert [r[:3] for r in oracle["items"]] == [("1", "x", "y")]
+        assert oracle["items"][0][-2] is True  # still the tombstone
+    else:
+        assert state[2] == "live"
+        assert [r[:3] + (r[-2],) for r in oracle["items"]] == [("1", "back", "z", False)]
+
+
+def test_the_soft_error_clause_is_what_holds_a_partial_tombstone(tmp_path, monkeypatch):
+    """Mutant: without the soft MERGE's WHEN MATCHED (row marked deleted) ... THEN ERROR
+    clause the SQL fold would revive a tombstone from a partial image."""
+    from cdc_flight import deletes_mode
+
+    real = deletes_mode.merge_clauses
+
+    def mutant(*args, **kw):
+        deletes, tombstones = real(*args, **kw)
+        start = deletes.index("WHEN MATCHED AND NOT (")
+        return deletes[:start], tombstones
+
+    def sql_only(*args, **kw):
+        monkeypatch.setattr(deletes_mode, "merge_clauses", mutant)
+        try:
+            return real_merge(*args, **kw)
+        finally:
+            monkeypatch.setattr(deletes_mode, "merge_clauses", real)
+
+    real_merge = sql_fold.merge_sql
+    monkeypatch.setattr(sql_fold, "merge_sql", sql_only)
+    layout, script = SOFT_FIXED["partial_onto_tombstone"]
+    (oracle, sql), _ = run_pair(tmp_path, layout, script, max_commits=1, deletes="soft")
     assert sql != oracle
 
 

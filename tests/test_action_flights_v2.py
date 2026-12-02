@@ -523,6 +523,7 @@ def test_specs_keys_and_decision_fields_are_pinned():
         "start-snapshot": ("generation", "active_generation", "capture_mode", "source_held"),
         "accept-types": ("state", "generation", "epoch", "blocked", *af.UNIT_FIELDS, "type_digest"),
         "set-dropped-columns": ("generation", "format_version", "generation_id", "dropped_columns"),
+        "set-deletes": ("generation", "format_version", "generation_id", "deletes"),
         "map-columns": (
             "state",
             "generation",

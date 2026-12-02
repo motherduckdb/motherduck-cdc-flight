@@ -217,7 +217,7 @@ def scenario(seed):
     return g, version, desc, reconcile(current, desc, g.keys), frames, logical
 
 
-def oracle(g, desc, columns, logical):
+def oracle(g, desc, columns, logical, soft=False):
     full_old = json.loads(desc)["identity"] == "f"
     events = []
     for row in logical:
@@ -226,7 +226,12 @@ def oracle(g, desc, columns, logical):
             continue
         events.append(dict(to_v1(dict(row), g.names), full_old=full_old))
     return mirror.fold(
-        {}, events, g.keys, [c.name for c in columns], float_keys=mirror.float_keys(columns, g.keys)
+        {},
+        events,
+        g.keys,
+        [c.name for c in columns],
+        float_keys=mirror.float_keys(columns, g.keys),
+        soft=soft,
     )
 
 
@@ -309,9 +314,10 @@ def count_hits(hits, g, columns, logical, images):
         hits["mirror_order_differs"] += 1
 
 
-def differential(seeds, fold=sql_fold.fold_sql, plan=sql_fold.plan_sql, *, first=False):
+def differential(seeds, fold=sql_fold.fold_sql, plan=sql_fold.plan_sql, *, first=False, soft=False):
     """(coverage hits, failures) over `seeds`; a failure names its seed. With `first`, stop
-    at the first failing seed: a mutant test asks only whether any seed catches it."""
+    at the first failing seed: a mutant test asks only whether any seed catches it. `soft`:
+    soft-delete mode on both folds (delete rows carry values)."""
     con = connect()
     hits, failures = Counter(), []
     try:
@@ -330,7 +336,7 @@ def differential(seeds, fold=sql_fold.fold_sql, plan=sql_fold.plan_sql, *, first
                 failures.append(f"seed {seed}: plan counts")
                 continue
             try:
-                images, blocked = oracle(g, desc, columns, logical), None
+                images, blocked = oracle(g, desc, columns, logical, soft), None
             except Blocked as exc:
                 images, blocked = None, exc
             if blocked is not None:
@@ -353,12 +359,18 @@ def differential(seeds, fold=sql_fold.fold_sql, plan=sql_fold.plan_sql, *, first
                 hits["key_change"] += 1
                 continue
             count_hits(hits, g, columns, logical, images)
+            for image in images.values():
+                if image.op == "delete" and set(image.values) - set(g.keys):
+                    hits["tombstone_values"] += 1
             layout = sql_fold.Layout(
                 tuple(columns), g.keys, g.names, json.loads(desc)["identity"] == "f"
             )
-            got = staged(con, f"WITH frames AS ({frames_sql}) " + fold(layout, REL))
+            body = fold(layout, REL, soft) if soft else fold(layout, REL)
+            got = staged(con, f"WITH frames AS ({frames_sql}) " + body)
             with tempfile.TemporaryDirectory() as directory:
-                path = Apply.stage(None, directory, g.keys, columns, images) if images else None
+                path = (
+                    Apply.stage(None, directory, g.keys, columns, images, soft) if images else None
+                )
                 want = staged(con, f"SELECT * FROM read_parquet('{path}')") if path else []
             if got != want:
                 failures.append(f"seed {seed}: staged rows differ")
@@ -373,6 +385,15 @@ def test_the_sql_fold_matches_the_python_fold():
     hits, failures = differential(range(SEEDS))
     assert failures == [], failures[:10]
     missing = [b for b in BUCKETS if not hits[b]]
+    assert missing == [], f"coverage buckets never hit at {SEEDS} seeds: {missing}; {dict(hits)}"
+    assert not hits["tombstone_values"]  # hard mode: a delete stages its key only
+
+
+def test_the_soft_sql_fold_matches_the_python_fold():
+    """Soft-delete mode: delete rows carry the key's last known values on both folds."""
+    hits, failures = differential(range(SEEDS), soft=True)
+    assert failures == [], failures[:10]
+    missing = [b for b in BUCKETS + ("tombstone_values",) if not hits[b]]
     assert missing == [], f"coverage buckets never hit at {SEEDS} seeds: {missing}; {dict(hits)}"
 
 
@@ -407,6 +428,19 @@ FOLD_MUTANTS = {
         r"g\.a(\d+)\.o>coalesce\(g\.last_del,-1\) AND ", "", regex=True
     ),
 }
+# Soft-delete mode's own rules (fold_sql(..., soft=True)).
+SOFT_MUTANTS = {
+    "tombstone_from_last_delete": _text(
+        "coalesce(g.prev_del,-1) AND", "coalesce(g.last_del,-1) AND"
+    ),
+    "tombstone_ignores_previous_delete": _text(
+        r"g\.a(\d+)\.o>coalesce\(g\.prev_del,-1\) AND ", "", regex=True
+    ),
+    "delete_sets_no_old_cell": _text(
+        r"OR \((TRUE|FALSE) AND f\.old\.kinds", r"OR (FALSE AND f.old.kinds", regex=True
+    ),
+    "tombstone_key_only": _text("(g.last_op='delete' AND coalesce(", "(FALSE AND coalesce("),
+}
 PLAN_MUTANTS = {
     "key_cell_without_fallback": _text(
         r"WHEN f\.new\.kinds\[(\d+)\]=2 THEN f\.old\.kinds\[\d+\] ", "", regex=True
@@ -427,6 +461,15 @@ def test_a_fold_mutant_is_caught(name):
         range(SEEDS), fold=lambda *a: mutate(sql_fold.fold_sql(*a)), first=True
     )
     assert failures, f"fold mutant {name} survived {SEEDS} seeds"
+
+
+@pytest.mark.parametrize("name", sorted(SOFT_MUTANTS))
+def test_a_soft_fold_mutant_is_caught(name):
+    mutate = SOFT_MUTANTS[name]
+    _, failures = differential(
+        range(SEEDS), fold=lambda *a: mutate(sql_fold.fold_sql(*a)), first=True, soft=True
+    )
+    assert failures, f"soft fold mutant {name} survived {SEEDS} seeds"
 
 
 @pytest.mark.parametrize("name", sorted(PLAN_MUTANTS))

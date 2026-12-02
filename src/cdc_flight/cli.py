@@ -109,7 +109,17 @@ def main():
         help="apply, table-action run by hand: the source's default for a column dropped at "
         "the source (a Flight's stub bakes the deploy file's instead)",
     )
+    parser.add_argument(
+        "--deletes",
+        choices=["hard", "soft"],
+        help="apply, table-action run by hand: the source's default for a source delete "
+        "(a Flight's stub bakes the deploy file's instead)",
+    )
     args = parser.parse_args()
+    if args.deletes:
+        from cdc_flight import deletes_mode
+
+        deletes_mode.bake(args.deletes)  # refused if the stub baked another
     if args.dropped_columns:
         from cdc_flight import drop_mode
 

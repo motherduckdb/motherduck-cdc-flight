@@ -1298,9 +1298,9 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
                 if action in literal:  # sent on every run, and exactly the Flight's
                     assert config["CDC_CONFIRM"] == literal[action](inputs), (action, run)
     assert flights_used == set(names)
-    # start-snapshot and accept-types reach the Dive in a follow-up
+    # start-snapshot, accept-types and set-deletes reach the Dive in a follow-up
     # that wires their panel forms; until then they run through MD_RUN_FLIGHT or the CLI.
-    not_yet_rendered = {"start-snapshot", "accept-types"}
+    not_yet_rendered = {"start-snapshot", "accept-types", "set-deletes"}
     assert (
         set(SNAPSHOT["actions"])
         == (set(action_flight.USES) | {a for spec in list(specs.values())[1:] for a in spec.uses})

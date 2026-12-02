@@ -397,6 +397,9 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
      source. `"retire"` (the default) keeps it with each row's value at the drop; `"remove"`
      drops it from the replica table. One table can differ (`set-dropped-columns`,
      [tables.md](tables.md#source-ddl)).
+   - optional, `[apply] deletes`: what the replica does with a row deleted at the source. `"hard"` (the
+     default) removes it; `"soft"` keeps it, marked `_cdc_deleted` ([tables.md](tables.md#soft-deletes)).
+     One table can differ (`set-deletes`).
 3. **The plan.** From a clean checkout of that commit (it must include `scripts/deploy_flights.py`; the token comes from `.env`):
 
    ```sh

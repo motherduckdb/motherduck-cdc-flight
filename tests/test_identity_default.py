@@ -20,7 +20,7 @@ from test_exclusion_md import mirror_columns, publish
 
 from cdc_flight.exclusion import EXCLUSION
 from cdc_flight.ingest import run_once
-from cdc_flight.releases import IDENTITY_DEFAULT
+from cdc_flight.releases import IDENTITY_DEFAULT, STAMP
 
 DEFAULT_REL = pgstream.relation(OID, "public", "items", "d", COLUMNS)
 
@@ -244,7 +244,7 @@ def test_a_new_source_registers_and_ingests_a_default_identity_table(
                 return
             log, _ = bootstrap.bootstrap_log(s.con, ingest, create_objects=True)
             levels = dict(log.execute("SELECT command,keyless_guard FROM {s}releases").fetchall())
-            assert all(levels[c] == IDENTITY_DEFAULT for c in flights), levels
+            assert all(levels[c] == STAMP[c] >= IDENTITY_DEFAULT for c in flights), levels
             source.execute("UPDATE docs SET body = 'b' WHERE id = 1")
             assert run_once(log.config, log).status == "drained"
             held = log.execute(
