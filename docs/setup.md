@@ -150,8 +150,8 @@ for step 4's links.
   max_slot_wal_keep_size=<size>`); size it below the project's disk.
 - **Slots:** smaller computes allow 5 replication slots, and Supabase Realtime can use up to 2
   of them. Check that two are free (item 2).
-- **Major version upgrades drop logical replication slots.** After one, run the epoch Flight's
-  recover-slot and resync every table.
+- **Major version upgrades drop logical replication slots.** After one, use the "Recover slot"
+  action, then resync every table.
 - **TLS:** build the Flights with `--pg-ca supabase` ([flights.md](flights.md#postgresql-tls-verify-full));
   that root hasn't been checked against a Supabase server yet.
 
