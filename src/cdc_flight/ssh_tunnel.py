@@ -53,7 +53,7 @@ HOST_KEY_TYPES = {
 }
 # Hosts whose provider has a CA option: behind a tunnel they must be baked with one
 # (pg_ca, or a CA file), so the connection verifies the server.
-TUNNEL_CA_REQUIRED = (".rds.amazonaws.com", ".rds.amazonaws.com.cn")
+TUNNEL_CA_REQUIRED = (".rds.amazonaws.com", ".rds.amazonaws.com.cn", ".supabase.co")
 LOCAL = ("localhost", "127.0.0.1", "::1")
 _HOST = re.compile(
     r"(?=.{1,253}\Z)[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*\.?"

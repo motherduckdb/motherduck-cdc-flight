@@ -487,9 +487,10 @@ def test_the_dsn_needs_one_host_name(options):
         "DB.ABC.US-EAST-1.RDS.AMAZONAWS.COM",
         "db.abc.us-east-1.rds.amazonaws.com.",
         "db.abc.cn-north-1.rds.amazonaws.com.cn",
+        "db.abcdefghij.supabase.co",
     ],
 )
-def test_an_rds_host_behind_a_tunnel_needs_a_ca(host):
+def test_a_provider_host_behind_a_tunnel_needs_a_ca(host):
     with pytest.raises(ssh_tunnel.TunnelConfigError) as exc:
         ssh_tunnel.check_target({"host": host})
     assert str(exc.value) == ssh_tunnel.E9
