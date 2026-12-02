@@ -142,7 +142,7 @@ def literal(node):
 
 def module_tree(module):
     for path in (ROOT / "src/cdc_flight" / f"{module}.py", ROOT / "tests" / f"{module}.py",
-                 ROOT / "scripts" / f"{module}.py"):  # fmt: skip
+                 ROOT / "src/cdc_flight/deploy" / f"{module}.py", ROOT / "scripts" / f"{module}.py"):  # fmt: skip
         if path.exists():
             return ast.parse(path.read_text())
     raise LookupError(module)
@@ -313,7 +313,10 @@ def test_inventories_are_versioned_and_never_read_by_flight_code():
     assert AUTHORITY["version"] == 1 and BUDGETS["version"] == 1
     readers = [
         path.name
-        for path in [ROOT / "scripts/build_flight.py", *(ROOT / "src/cdc_flight").glob("*.py")]
+        for path in [
+            ROOT / "src/cdc_flight/deploy/build_flight.py",
+            *(ROOT / "src/cdc_flight").glob("*.py"),
+        ]
         if re.search(r"authority\.json|budgets\.json", path.read_text())
     ]
     assert readers == []
@@ -490,7 +493,7 @@ def two_roles(tmp_path):
 def deployed_secrets(path):
     import uuid
 
-    import deploy_flights
+    from cdc_flight.deploy import deploy_flights
 
     src = deploy_flights.load_source(path)
     ids = {c: str(uuid.uuid4()) for c in deploy_flights.ORDER}

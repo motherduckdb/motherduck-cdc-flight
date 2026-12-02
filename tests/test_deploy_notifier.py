@@ -10,9 +10,10 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 sys.path.insert(0, str(ROOT / "tests"))
-import build_notifier  # noqa: E402
-import deploy_notifier as dn  # noqa: E402
 from test_deploy_flights import FakeMD  # noqa: E402
+
+from cdc_flight.deploy import build_notifier  # noqa: E402
+from cdc_flight.deploy import deploy_notifier as dn  # noqa: E402
 
 FILE = """
 org = "my-org"

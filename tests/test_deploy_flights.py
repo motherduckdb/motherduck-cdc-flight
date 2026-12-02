@@ -11,8 +11,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import build_flight  # noqa: E402
-import deploy_flights as df  # noqa: E402
+from cdc_flight.deploy import build_flight  # noqa: E402
+from cdc_flight.deploy import deploy_flights as df  # noqa: E402
 
 EXAMPLE = ROOT / "docs/deploy_flights.example.toml"
 VERSION = "0.0.1"

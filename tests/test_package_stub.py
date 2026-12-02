@@ -16,7 +16,9 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-SPEC = importlib.util.spec_from_file_location("build_flight", ROOT / "scripts/build_flight.py")
+SPEC = importlib.util.spec_from_file_location(
+    "build_flight", ROOT / "src/cdc_flight/deploy/build_flight.py"
+)
 build_flight = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(build_flight)
 
@@ -235,7 +237,12 @@ def test_the_stub_checks_its_settings():
 def test_the_build_requires_package(tmp_path):
     """Every Flight is a package Flight (bundles were removed, USER 2026-11-17)."""
     result = subprocess.run(
-        [sys.executable, str(ROOT / "scripts/build_flight.py"), "ingest", str(tmp_path / "f.py")],
+        [
+            sys.executable,
+            str(ROOT / "src/cdc_flight/deploy/build_flight.py"),
+            "ingest",
+            str(tmp_path / "f.py"),
+        ],
         capture_output=True,
         text=True,
     )

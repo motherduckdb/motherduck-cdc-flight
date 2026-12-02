@@ -15,7 +15,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[3]  # the checkout
 SRC = ROOT / "src" / "cdc_flight"
 # In load order: each imports only those before it.
 MODULES = ("ops_schema", "alert_rules", "alert_view", "notifier")

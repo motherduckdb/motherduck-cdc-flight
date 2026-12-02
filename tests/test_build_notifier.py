@@ -9,7 +9,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import build_notifier  # noqa: E402
+from cdc_flight.deploy import build_notifier  # noqa: E402
 
 DRIVER = r"""
 import json, runpy, sys

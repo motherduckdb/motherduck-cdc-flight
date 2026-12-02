@@ -20,8 +20,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from cdc_flight.chain import FLIGHT_CONFIG  # noqa: E402
+from cdc_flight.chain import FLIGHT_CONFIG
 
 # Each command's entry function in cdc_flight/cli.py (tests/authority_scan.py follows its
 # imports; scripts/check_package.py reads this dict from the source).
@@ -51,7 +50,8 @@ ACTION_COMMANDS = {
 PG_COMMANDS = ("backfill", "delete-source", "epoch", "ingest", "preflight", "table-membership")
 # MotherDuck's Flight source limit (the build.flight_source_bytes budget).
 LIMIT = 200_000
-ROOT = Path(__file__).resolve().parents[1]
+# The checkout: src/cdc_flight/deploy/ is three levels below it.
+ROOT = Path(__file__).resolve().parents[3]
 
 
 def literals(text):
@@ -391,7 +391,7 @@ def write(
     output.with_suffix(".chart.mmd").write_text(chart(command))
 
 
-if __name__ == "__main__":
+def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=sorted(ENTRY))
     parser.add_argument("output", type=Path)
@@ -422,7 +422,7 @@ if __name__ == "__main__":
     # Every command: write each run's structured log lines to cdc_ops.run_logs, kept this
     # many days (1-30; run_logs.py). Omitted: logs off.
     parser.add_argument("--logs-days", type=int)
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     owner = {
         k: v
         for k, v in vars(args).items()
@@ -463,3 +463,7 @@ if __name__ == "__main__":
         f"{args.output.name}: stub for {PACKAGE} {version} at {args.package} ({how})",
         file=sys.stderr,
     )
+
+
+if __name__ == "__main__":
+    main()

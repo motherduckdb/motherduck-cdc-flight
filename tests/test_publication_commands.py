@@ -28,7 +28,7 @@ from cdc_flight.ingest import run_once
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import build_flight  # noqa: E402
+from cdc_flight.deploy import build_flight  # noqa: E402
 
 
 class Stop(Exception):

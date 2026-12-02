@@ -29,7 +29,7 @@ from cdc_flight.standby import (
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
-import deploy_flights as df  # noqa: E402
+from cdc_flight.deploy import deploy_flights as df  # noqa: E402
 
 UUID = "00000000-0000-0000-0000-000000000001"
 

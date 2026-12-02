@@ -275,7 +275,7 @@ def test_the_release_stamp_is_written_inside_a_flight_only_and_when_it_differs(s
 
 
 def test_every_flight_command_stamps_or_says_why_not():
-    path = Path(__file__).resolve().parents[1] / "scripts/build_flight.py"
+    path = Path(__file__).resolve().parents[1] / "src/cdc_flight/deploy/build_flight.py"
     spec = importlib.util.spec_from_file_location("build_flight", path)
     build_flight = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(build_flight)

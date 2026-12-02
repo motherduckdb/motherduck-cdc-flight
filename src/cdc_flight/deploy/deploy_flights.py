@@ -45,22 +45,19 @@ import sys
 import tomllib
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(ROOT / "scripts"))
-
-import build_flight  # noqa: E402
-
-from cdc_flight import (  # noqa: E402
+from cdc_flight import (
     alert_rules,
     delete_source_flight,
     drop_mode,
     ops_cleanup,
     run_logs,
 )
-from cdc_flight.chain import FLIGHT_CONFIG  # noqa: E402
-from cdc_flight.config import DEFAULT_DATABASE, identifier  # noqa: E402
-from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS  # noqa: E402
+from cdc_flight.chain import FLIGHT_CONFIG
+from cdc_flight.config import DEFAULT_DATABASE, identifier
+from cdc_flight.deploy import build_flight
+from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS
+
+ROOT = Path(__file__).resolve().parents[3]  # the checkout
 
 # Creation order: a Flight's dependencies come first (ingest bakes apply's id into its
 # config; the action Flights bake backfill's and compact's into their OWNER).

@@ -29,12 +29,11 @@ import sys
 import uuid
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(ROOT / "src"))
+from cdc_flight import ops, ops_init
+from cdc_flight.chain import FLIGHT_CONFIG
+from cdc_flight.config import quoted
 
-from cdc_flight import ops, ops_init  # noqa: E402
-from cdc_flight.chain import FLIGHT_CONFIG  # noqa: E402
-from cdc_flight.config import quoted  # noqa: E402
+ROOT = Path(__file__).resolve().parents[3]  # the checkout
 
 BUNDLE = ROOT / "dive" / ".build" / "index.tsx"
 PLACEHOLDER = "md:_share/cdc_ops/REPLACE_WITH_SHARE_ID"  # dive/src/share.ts

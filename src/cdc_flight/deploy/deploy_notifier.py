@@ -25,19 +25,16 @@ import sys
 import tomllib
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-import build_notifier  # noqa: E402
-import deploy_flights as df  # noqa: E402
-
-from cdc_flight import notifier  # noqa: E402
+from cdc_flight import notifier
+from cdc_flight.deploy import build_notifier
+from cdc_flight.deploy import deploy_flights as df
 
 COMMAND = "notify"
 SOURCE = "*"
 DEFAULT_SCHEDULE = "*/5 * * * *"
 MAX_RUNTIME_S = 240  # below the notifier's lease (notifier.LEASE_S)
 NO_CHANNELS_LINE = "channels: none (alerts recorded only)"
-CHART = Path(__file__).resolve().parents[1] / "flights/charts/notify.mmd"
+CHART = Path(__file__).resolve().parents[3] / "flights/charts/notify.mmd"
 SCHEMA = {
     "": {"org", "notifier", "alerts"},
     "notifier": {
