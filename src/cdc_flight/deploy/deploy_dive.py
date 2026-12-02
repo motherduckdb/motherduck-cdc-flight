@@ -32,14 +32,20 @@ from pathlib import Path
 from cdc_flight import ops, ops_init
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.config import quoted
+from cdc_flight.deploy import origin
 
-ROOT = Path(__file__).resolve().parents[3]  # the checkout
-
-BUNDLE = ROOT / "dive" / ".build" / "index.tsx"
+# The bundled Dive source and its description: the checkout's npm build (dive/.build) and
+# dive/src/meta.ts, or the copies a release ships as package data (cdc_flight/deploy/dive/).
+CHECKOUT = origin.checkout_root()
+if CHECKOUT is not None:
+    BUNDLE = CHECKOUT / "dive" / ".build" / "index.tsx"
+    META = CHECKOUT / "dive" / "src" / "meta.ts"
+else:
+    BUNDLE = origin.HERE / "dive" / "index.tsx"
+    META = origin.HERE / "dive" / "meta.ts"
 PLACEHOLDER = "md:_share/cdc_ops/REPLACE_WITH_SHARE_ID"  # dive/src/share.ts
 ALIAS = "ops"
 TITLE = "CDC operations"
-META = ROOT / "dive" / "src" / "meta.ts"
 
 
 def description(path=None):
@@ -212,7 +218,13 @@ def dive_source(share, path=None):
     if not SHARE.fullmatch(share):
         raise SystemExit(f"--share must look like md:_share/<database>/<uuid>, not {share!r}")
     if not path.is_file():
-        raise SystemExit("the Dive is not bundled: run `npm ci && npm run bundle` in dive/")
+        released = f"uvx --from {origin.PACKAGE}=={origin.version()} cdc-flight-deploy dive …"
+        if CHECKOUT is not None:
+            raise SystemExit(
+                f"dive/.build/index.tsx is missing: run `npm ci && npm run bundle` in dive/, "
+                f"or use the released command ({released})"
+            )
+        raise SystemExit(f"this install has no Dive bundle; use the released command ({released})")
     source = path.read_text(encoding="utf-8")
     if source.count(PLACEHOLDER) != 1:
         raise SystemExit(f"{path} must contain the share placeholder exactly once")
@@ -315,7 +327,7 @@ def main(argv=None):
         content = inject_owner(content, args.expect_user)
     if not args.apply:
         print(f"dry run: Dive {args.title!r} over {args.share} as {ALIAS!r}")
-        print(f"  {len(content) / 1024:.1f} KB of Dive source from {BUNDLE.relative_to(ROOT)}")
+        print(f"  {len(content) / 1024:.1f} KB of Dive source, {origin.describe()}")
         print(f"  then: CREATE DATABASE IF NOT EXISTS {args.database}, ATTACH it")
         print(f"  then: the add-only DDL for {', '.join(TABLES)} on {args.database}")
         print(

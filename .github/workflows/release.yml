@@ -44,7 +44,16 @@ jobs:
             echo "tag $TAG is not on a commit merged into main" >&2
             exit 1
           }
+      # The operations Dive's bundle ships in the package (cdc-flight-deploy dive);
+      # CDC_REQUIRE_DIVE_BUNDLE makes the build fail without it (hatch_build.py).
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+      - run: npm ci && npm run bundle
+        working-directory: dive
       - run: uv build -o dist
+        env:
+          CDC_REQUIRE_DIVE_BUNDLE: "1"
       - run: uv tool run --from twine==7.0.0 twine check --strict dist/*
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

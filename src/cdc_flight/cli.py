@@ -542,7 +542,7 @@ def apply_main(args):
     run = apply = None
     idle = False  # a source preflight hasn't set up: nothing to apply, nothing to report
     try:
-        run = Run()  # Flight Explainer lines; see flights/charts/apply.mmd
+        run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/apply.mmd
 
         def attach():
             con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
@@ -642,7 +642,7 @@ def compact_main():
     started, observed = time.monotonic(), {}
     try:
         con.execute("SET TimeZone='UTC'")
-        run = Run()  # Flight Explainer lines; see flights/charts/compact.mmd
+        run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/compact.mmd
         try:
             result = run_compaction(
                 config, con, on_event=explain.compaction_events(run), observe=observed
@@ -735,7 +735,7 @@ def backfill_main(args):
                 failure = dict(status="abandoned")
                 return
             deadline = time.monotonic() + config.runtime_seconds
-            run = Run()  # Flight Explainer lines; see flights/charts/backfill.mmd
+            run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/backfill.mmd
             gen = backfill.active(backfill.registered(table, append_ok=True)[0])
             total = None
             if gen is None and chain.start or gen and explain.resume_point(gen) == "scan":

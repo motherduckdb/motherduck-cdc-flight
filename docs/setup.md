@@ -432,12 +432,15 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    - optional, `[apply] deletes`: what the replica does with a row deleted at the source. `"hard"` (the
      default) removes it; `"soft"` keeps it, marked `_cdc_deleted` ([tables.md](tables.md#soft-deletes)).
      One table can differ (`set-deletes`).
-3. **The plan.** From a clean checkout of that commit (it must include `scripts/deploy_flights.py`; the token comes from `.env`):
+3. **The plan.** For a release, with that release's command (the token comes from `.env`):
 
    ```sh
-   git fetch origin --tags && git switch --detach <package SHA, or vX.Y.Z for a release>
-   uv run --env-file .env python scripts/deploy_flights.py <source file>
+   uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy flights <source file>
    ```
+
+   For a commit pin, from a clean checkout of that commit:
+   `git switch --detach <package SHA>`, then
+   `uv run --env-file .env python scripts/deploy_flights.py <source file>` (the same flags and output).
 
    It prints each Flight with its action (`create` for all on a new source), then
    `plan digest: <digest>`, and changes nothing. It refuses a token signed in to another org
@@ -452,7 +455,7 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    set up yet: run the preflight Flight, ..."}`, exit 0, no `cdc_ops` row. After that they
    find nothing to do until ingest runs. Ingest has no schedule yet. Wait for approval.
 5. **Apply exactly the approved plan:**
-   `uv run --env-file .env python scripts/deploy_flights.py <source file> --apply --expect <digest>`. If
+   the same command with `--apply --expect <digest>`. If
    anything changed since the plan, its digest differs and nothing is changed: show the new
    plan instead. It creates the Flights in dependency order, then reads every one back
    (source, requirements, config, secrets, size, runtime, schedule, chart, owner, no
@@ -580,10 +583,11 @@ A table is applied once its backfill publishes; apply needs no separate step.
 
    Always give `UPDATE AUTOMATIC`: some clients default to `MANUAL`. The statement returns
    the share's URL (`md:_share/cdc_ops/<id>`); `LIST SHARES` shows it again later.
-2. **Bundle the Dive:** `cd dive && npm ci && npm run bundle` (Node.js 22; without it, the
-   container under [Tools](#tools)).
-3. Preview: `uv run python scripts/deploy_dive.py --share md:_share/cdc_ops/<id> --expect-user <owner>`
-   (a dry run, connecting to nothing). Then the same with `--apply`. The Dive finds the
+2. Preview: `uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy dive --share
+   md:_share/cdc_ops/<id> --expect-user <owner>` (a dry run, connecting to nothing; the release ships the
+   bundled Dive). Then the same with `--apply`. From a checkout instead: bundle it first
+   (`cd dive && npm ci && npm run bundle`, Node.js 22, or the container under [Tools](#tools)), then
+   `uv run python scripts/deploy_dive.py` with the same flags. The Dive finds the
    action Flights in `cdc_ops.flights`, which step 7's apply wrote (its JSON line's
    `registry` says `written`), so it needs no list of ids.
    - **Only if `registry` didn't say `written`** (or for a source deployed before
@@ -592,7 +596,7 @@ A table is applied once its backfill publishes; apply needs no separate step.
      `{"<source>": {"table_action": "<id>", "table_membership": "<id>", "quarantine": "<id>", "epoch": "<id>", "delete_source": "<id>"}}`.
      A kind left out shows its buttons disabled (with `[destructive] enabled = false`, leave
      out `epoch` and `delete_source`). Better: fix the registry and apply step 7 again.
-4. If the human approved sharing with the org, make the Dive viewable by the org: in the
+3. If the human approved sharing with the org, make the Dive viewable by the org: in the
    MotherDuck UI (the Dive's share settings). The MCP tool `grant_access` also does it where
    it accepts Dives (`resource_type` `dive`, the Dive's id, grantee `organization`,
    permission `read`). The

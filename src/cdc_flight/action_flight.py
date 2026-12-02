@@ -800,7 +800,7 @@ def main(owner, environ=None, spec=None, *, fault=None, command="table-action"):
     with its own spec). Returns the exit code: 0 done, already or would; 2 refused;
     3 busy; 1 failed."""
     environ = os.environ if environ is None else environ
-    run = Run()  # Flight Explainer lines; see flights/charts/<command>.mmd
+    run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/<command>.mmd
     try:
         inputs = parse(environ, spec or TABLE_ACTION)
     except InputError as exc:
