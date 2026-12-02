@@ -201,6 +201,38 @@ own secret. It narrows what that Flight's credentials can do, at the cost of a s
 password and secret, and every table's `SELECT` grant goes to both roles. `deploy_flights.py`
 takes it as `membership_secret` (step 7). Steps 4, 7 and 9 note where it changes things.
 
+**Row-level security.** If a table that may be captured has row-level security (RLS)
+enabled, the CDC role must be able to read every row of it. Otherwise PostgreSQL gives a
+backfill only the rows its policies allow, with no error, and the mirror would be partial.
+Preflight and add-table refuse such a table, and a backfill refuses to start. Changes are
+captured from the WAL, which RLS doesn't filter. A table passes in one of two ways:
+
+- **RLS doesn't apply to the role:** the role has `BYPASSRLS`, or owns the table, and the
+  table isn't `FORCE ROW LEVEL SECURITY`. A non-superuser admin can give `BYPASSRLS` only if
+  their own role has it. Where the CDC role has the `REPLICATION` attribute (outside RDS and
+  Aurora), they can give it only when creating the role or before giving it
+  `REPLICATION`: `CREATE ROLE <role> LOGIN REPLICATION BYPASSRLS;`. **On RDS the master user
+  doesn't have `BYPASSRLS`, so it can't give it** (Aurora is probably the same): use the
+  policy below.
+- **A read-all policy for the role:** a policy that names the role itself (not `PUBLIC`,
+  not a group it belongs to), with no restrictive policy that applies to the role:
+
+  ```sql
+  CREATE POLICY cdc_read ON <schema>.<table> FOR SELECT TO <role> USING (true);
+  ```
+
+  The Flights check this before and after every read of such a table, and stop rather than
+  copy part of it if it changed. One change can't be detected: a group with a restrictive
+  policy granted to the role and revoked again within a single read. While a backfill reads
+  such a table it holds a lock that makes `CREATE`/`ALTER`/`DROP POLICY` on it wait, and
+  application queries on the table queue behind that waiting statement. Change policies on
+  captured tables when no backfill is running, or with a `lock_timeout`.
+
+Every other read of source tables uses `row_security = off`, as pg_dump does: a read that RLS
+would filter fails instead of returning part of a table. A captured table whose RLS later
+stops the role reading every row isn't held: its changes still apply, preflight reports it,
+and a resync is refused until it's fixed.
+
 **STOP.** Wait until the human has run part 1. Then the human puts the role's DSN in the
 agent's `.env` as `CDC_PG_DSN` (see step 4 for its form), without pasting it into the
 chat. The agent may give the form with placeholders; it never fills in the password, and
