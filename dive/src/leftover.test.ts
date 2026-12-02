@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { guideRows, leftoverRows, leftoverSql, LEFTOVER_ADVICE, LEFTOVER_NAME, LEFTOVER_SUMMARY, LEFTOVER_URL, REFERENCE_URL, RULES } from './agent.ts';
 import { DOCS_REF, docsUrl } from './docs.ts';
-import { ALL_OFF, deleteDoneText, flightRole, NONE_RECORDED, resultView, SCHEDULE_HEADING, SCHEDULE_NOTE, SCHEDULE_STEP, scheduleFlights, scheduleLines } from './panel.ts';
+import { ALL_OFF, deleteDoneText, flightRole, NONE_RECORDED, resultView, SCHEDULE_HEADING, SCHEDULE_NOTE, SCHEDULE_STEP, scheduleFlights, scheduleLines, withoutScheduleSteps } from './panel.ts';
 
 const BASE = 'This source has been deleted. The replica databases and the change log are kept.';
 
@@ -29,6 +29,8 @@ test('the done text: the third sentence only when no schedule can still run', ()
   assert.equal(deleteDoneText(undefined), BASE); // a Flight that predates the list says nothing more
   assert.equal(deleteDoneText(null), BASE);
   assert.equal(deleteDoneText([]), `${BASE} ${NONE_RECORDED}`);
+  // an `already` re-run after a clean deletion finds no rows: the first run removed them
+  assert.equal(deleteDoneText([], 'already'), BASE);
   const off = [f('ingest', 'unscheduled'), f('apply', 'was_unscheduled'), f('delete-source', 'skipped:self'), f('compact', 'skipped:missing')];
   assert.equal(deleteDoneText(off), `${BASE} ${ALL_OFF}`);
   for (const left of ['failed:IOException', 'skipped:renamed', 'skipped:owner'])
@@ -58,11 +60,27 @@ test('the Flight’s own schedule next steps are replaced by those lines; others
     'turn off the schedule of cdc-shop-ingest in MotherDuck, or run delete-source again',
     "cdc-shop-epoch wasn't changed (its name changed): turn off its schedule in MotherDuck if it still runs",
     'no Flights were recorded for this source: turn off their schedules in MotherDuck',
-    "the source's Flights couldn't be read: turn off their schedules in MotherDuck",
   ])
     assert.ok(SCHEDULE_STEP.test(step), step);
-  for (const step of ['the DBA runs: DROP PUBLICATION x;', 'run delete-source again to finish removing its cdc_ops rows'])
+  // no list for it, so the panel keeps it as the Flight wrote it
+  const unread = "the source's Flights couldn't be read: turn off their schedules in MotherDuck";
+  for (const step of ['the DBA runs: DROP PUBLICATION x;', 'run delete-source again to finish removing its cdc_ops rows', unread])
     assert.ok(!SCHEDULE_STEP.test(step), step);
+});
+
+test('with no list (Flights it couldn’t read, or an older Flight), the Flight’s steps all stay', () => {
+  const unread = "the source's Flights couldn't be read: turn off their schedules in MotherDuck";
+  const ingest = 'turn off the schedule of cdc-shop-ingest in MotherDuck, or run delete-source again';
+  assert.deepEqual(withoutScheduleSteps([unread], null), [unread]);
+  assert.deepEqual(withoutScheduleSteps([ingest, 'the DBA runs: x'], null), [ingest, 'the DBA runs: x']);
+  // with a list, the panel's own lines replace the schedule steps
+  assert.deepEqual(withoutScheduleSteps([ingest, 'the DBA runs: x'], [{ command: 'ingest', status: 'failed:X' }]), ['the DBA runs: x']);
+  const spec = { action: 'delete-source' as const, verb: 'delete', inputs: {} };
+  const done = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done', flights: null, nextSteps: [unread] }, message: '' }, spec);
+  assert.deepEqual([done.text, done.next], [BASE, '']); // the step shows under Next
+  // an older Flight's `already` keeps today's empty text
+  const old = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'already', flights: null }, message: '' }, spec);
+  assert.equal(old.text, '');
 });
 
 test('the lists parse; anything else is no list', () => {
@@ -79,6 +97,8 @@ test('the result box: done and already carry the text and the lines', () => {
   assert.deepEqual([done.text, done.next], [BASE, 'Turn off the schedule of the "Apply" Flight in MotherDuck.']);
   const already = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'already', flights: [flights[0]] }, message: '' }, spec);
   assert.deepEqual([already.text, already.next], [`${BASE} ${ALL_OFF}`, '']);
+  const rerun = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'already', flights: [] }, message: '' }, spec);
+  assert.equal(rerun.text, BASE); // not "No Flights were recorded": the first run removed the rows
 });
 
 test('rule 1’s one exception points at the row and its steps', () => {

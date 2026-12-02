@@ -306,7 +306,9 @@ def schedules(con, owner, inputs, out, run, self_id):
                 f"{f['name']} wasn't changed ({why}): turn off its schedule in MotherDuck if it "
                 "still runs"
             )
-    if not flights:
+    # none recorded: only on the deleting run; an `already` re-run after a clean cleanup reads
+    # no rows because the first run removed them
+    if not flights and status == "done":
         steps.append(
             "no Flights were recorded for this source: turn off their schedules in MotherDuck"
         )

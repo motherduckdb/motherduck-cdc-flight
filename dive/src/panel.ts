@@ -110,12 +110,14 @@ export function scheduleFlights(v: unknown): ScheduleFlight[] | null {
   }
 }
 
-/** The done text: the third sentence only when it's true (user, 2026-12-03); none from a
- * Flight that predates the list. */
-export function deleteDoneText(flights: ScheduleFlight[] | null | undefined): string {
+/** The done text: the third sentence only when it's true (user, 2026-12-03). No list (a
+ * Flight that predates it, or one that couldn't read the Flights: its next step says so):
+ * nothing more. An empty list means none were recorded only on the deleting run (`done`); an
+ * `already` re-run finds none because that run removed them. */
+export function deleteDoneText(flights: ScheduleFlight[] | null | undefined, status = 'done'): string {
   const base = DONE['delete-source'] ?? '';
   if (flights == null) return base;
-  if (!flights.length) return `${base} ${NONE_RECORDED}`;
+  if (!flights.length) return status === 'done' ? `${base} ${NONE_RECORDED}` : base;
   return flights.every((f) => OFF.has(String(f.status))) ? `${base} ${ALL_OFF}` : base;
 }
 
@@ -130,7 +132,12 @@ export function scheduleLines(flights: ScheduleFlight[] | null | undefined): str
 }
 
 /** The Flight's own next steps about schedules, which the lines above replace in the panel. */
-export const SCHEDULE_STEP = /^(turn off the schedule of |no Flights were recorded for this source|the source's Flights couldn't be read)|^\S+ wasn't changed \(/;
+export const SCHEDULE_STEP = /^(turn off the schedule of |no Flights were recorded for this source)|^\S+ wasn't changed \(/;
+
+/** The Flight's next steps the panel shows: without the schedule ones when it renders its own
+ * lines for them (a list); with no list, every step stays ("…couldn't be read…" included). */
+export const withoutScheduleSteps = (steps: string[] | undefined, flights: ScheduleFlight[] | null | undefined): string[] | undefined =>
+  flights != null ? steps?.filter((x) => !SCHEDULE_STEP.test(x)) : steps;
 
 export const doneText = (action: ActionName, title?: string): string =>
   title === 'Finish recovery' ? 'The leftover slot has been dropped.' : DONE[action] ?? `${NAME[action]} completed.`;
@@ -233,8 +240,8 @@ export function resultView(
     const pending = steps.map((x) => /slot (\S+) was kept: run/.exec(x)?.[1]).find(Boolean);
     if (leftover) return { title: 'Old Slot Still In Use', text: `The previous replication slot ${leftover} still has a reader and keeps retaining WAL. Use the "Finish recovery" action again once the reader stops.`, next: '', bg: STATUS.stale.bg, again: false };
     if (pending) return { title: 'Recovery Not Finished', text: `Slot ${pending} was kept. Use the "${spec.title ?? ACTIONS[spec.action].label}" action again to finish.`, next: '', bg: STATUS.stale.bg, again: false };
-    if (spec.action === 'delete-source' && r.flights !== undefined)
-      return { title: `${name} Completed`, text: deleteDoneText(r.flights), next: scheduleLines(r.flights).join(' '), bg: PAGE, again: false };
+    if (spec.action === 'delete-source' && r.flights != null)
+      return { title: `${name} Completed`, text: deleteDoneText(r.flights, 'already'), next: scheduleLines(r.flights).join(' '), bg: PAGE, again: false };
     return { title: `${name} Completed`, text: verbatim ? r.detail ?? '' : '', next: '', bg: PAGE, again: false };
   }
   if (verbatim && r.detail) return { title: `${name} ${r.triggered ? 'Started' : 'Completed'}`, text: r.detail, next: '', bg: r.triggered ? STATUS.rebuilding.bg : STATUS.ok.bg, again: false };

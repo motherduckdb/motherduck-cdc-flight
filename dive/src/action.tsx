@@ -27,7 +27,7 @@ import {
   type Phase,
 } from './actions';
 import { N, S, formatTs, listOf, rowsOf } from './format';
-import { auditNext, consequence, defaultChoices, FIELD_PREVIEW, VERBATIM, type TextField, renameTargets, sendable, unsendableText, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView , flightRole, scheduleFlights, SCHEDULE_HEADING, SCHEDULE_NOTE, SCHEDULE_STEP } from './panel';
+import { auditNext, consequence, defaultChoices, FIELD_PREVIEW, VERBATIM, type TextField, renameTargets, sendable, unsendableText, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView , flightRole, scheduleFlights, SCHEDULE_HEADING, SCHEDULE_NOTE, withoutScheduleSteps } from './panel';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
 import { CHECK_MS, clock, manualAllowed, passStep, refreshDue, refreshGivenUp } from './refresh';
 import { RefreshTick, useReadOnly, useRows } from './kit';
@@ -337,9 +337,9 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
           atS: r.at_s == null ? null : N(r.at_s),
           observed,
           lists: deleteLists(r.drops, r.dba),
-          ...(r.flights !== undefined || r.would_unschedule !== undefined
-            ? { flights: scheduleFlights(r.flights), wouldUnschedule: scheduleFlights(r.would_unschedule) }
-            : {}),
+          // null when the result has no list (an older Flight, or Flights it couldn't read)
+          flights: scheduleFlights(r.flights),
+          wouldUnschedule: scheduleFlights(r.would_unschedule),
         }
       : null;
     setRow(result);
@@ -721,8 +721,7 @@ function Kv({ k, v }: { k: string; v: string }) {
  * schedules; the lists and the result's lines show them. */
 const withoutListed = (steps: string[] | undefined, row: Row | null) => {
   let out = row?.lists?.dba.length ? steps?.filter((x) => !x.startsWith('the DBA runs: ')) : steps;
-  if (row?.flights !== undefined) out = out?.filter((x) => !SCHEDULE_STEP.test(x));
-  return out;
+  return withoutScheduleSteps(out, row?.flights);
 };
 
 /** The Flight's next steps, one per line. */

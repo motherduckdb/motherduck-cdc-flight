@@ -642,20 +642,20 @@ uv run python scripts/build_flight.py delete-source out/delete_source.py --packa
   then): its audit row has the result.
 - **The secret:** a role with `REPLICATION` that owns the publication and the heartbeat. Use
   `max_runtime_sec` 600 (the deploy's default). `deploy_flights.py` refuses less than 300: the
-  run waits up to 120 s for the ingest lease, then removes the `cdc_ops` rows (up to 60 s for
-  the run logs) before its audit row is written. Afterwards, remove the source from your deploy files. The Flights
+  run waits up to 120 s for the ingest lease, turns off its Flights' schedules (up to 40 s), then removes the
+  `cdc_ops` rows (up to 60 s for the run logs) before its audit row is written. Afterwards, remove the source from your deploy files. The Flights
   stay deployed with their schedules off: see [Removing leftover Flights](#removing-leftover-flights).
 - **Its Flights' schedules are turned off,** after the source reads `deleted` and before its `cdc_ops` rows go. The
   Flights themselves are kept. For each of the source's rows in `cdc_ops.flights`, other than the running "Delete
   source" Flight, the run checks with `MD_GET_FLIGHT` that the Flight exists, has the row's name and is owned by the
-  Flight's own user (`current_user`, whoever started the run). It then turns an active schedule off with
+  Flight's owner (`current_user`: the identity the Flight runs as, not whoever started the run). It then turns an active schedule off with
   `MD_UPDATE_FLIGHT(schedule_cron := '')`. A turned-off schedule reads `DISABLED` and keeps its cron. The result's
   `flights` lists each Flight with `unscheduled`, `was_unscheduled`, `skipped:<why>` (`self`, `missing`, `renamed`,
   `owner`) or `failed:<Type>`; the dry run lists the ones it would turn off in `would_unschedule` (shown, not part of
   the preview's promise). This is best effort: it never changes the deletion's status. A Flight whose schedule
   couldn't be turned off keeps the source's `cdc_ops.flights` rows, so running the Flight again (`already`) retries
-  it; `next_steps` names it. The step has a 40-second budget; Flights it doesn't reach in time are
-  `failed:Deadline`, for a re-run. A deploy that started before the deletion may restore a schedule: running the Flight
+  it; `next_steps` names it. The step has a 40-second budget, a hard cap: a Flight starts only if its lookup and
+  update fit, and the ones left are `failed:Deadline`, for a re-run. A deploy that started before the deletion may restore a schedule: running the Flight
   again turns it off.
 - **Reusing the id** (not recommended: a deleted source id is final): `deploy_flights.py`
   refuses a deleted source. Drop the source's store schema and recreate it (preflight

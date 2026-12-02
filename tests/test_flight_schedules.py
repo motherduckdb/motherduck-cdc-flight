@@ -273,4 +273,47 @@ def test_the_step_stops_at_its_deadline_and_keeps_the_rest_for_a_rerun(con):
     assert got["delete-source"] == "skipped:self"  # never counted against the deadline
     assert flight_schedules.DEADLINE_STATUS in got.values()
     assert flight_schedules.any_failed(flights)  # so the cleanup keeps the rows
-    assert flight_schedules.DEADLINE + 2 * flight_schedules.WATCHDOG <= 50
+    # a hard cap: the last Flight started still fits (its lookup and update, 2 x WATCHDOG)
+    ticks = iter(range(100))
+    flights = flight_schedules.unschedule(
+        md, "memory", SOURCE, "cdc_ops", SELF, deadline=12, clock=lambda: next(ticks)
+    )
+    got = statuses(flights)
+    # clock 1 and 2: 1 + 10 and 2 + 10 fit in 12; clock 3: 3 + 10 doesn't, so epoch never starts
+    assert (got["apply"], got["compact"], got["epoch"]) == (
+        "unscheduled",
+        "was_unscheduled",
+        flight_schedules.DEADLINE_STATUS,
+    )
+    assert flight_schedules.DEADLINE == 40
+
+
+@pytest.mark.parametrize(
+    ("message", "missing"),
+    [
+        # exactly what MD_GET_FLIGHT said for a missing id (live, 2026-12-02)
+        ('Catalog Error: Flight "6344a2f8-02bd-4b4c-97f6-c62933dbf3e9" not found', True),
+        ('Catalog Error: Flight "6344a2f8-02bd-4b4c-97f6-c62933dbf3e9" not found; retry', False),
+        ("Catalog Error: Table with name flights not found!", False),
+        ("not found", False),
+    ],
+)
+def test_only_motherduck_s_exact_not_found_is_missing(message, missing):
+    assert flight_schedules._missing(duckdb.CatalogException(message)) is missing
+    assert flight_schedules._missing(duckdb.IOException(message)) is False
+
+
+def test_none_recorded_only_on_the_deleting_run(con):
+    other = SimpleNamespace(database="memory", source_id="none", ops_database="cdc_ops")
+    real = SimpleNamespace(dry_run=False)
+    done = delete_source_flight.schedules(
+        MD(con, {}), other, real, dict(status="done"), Run(), SELF
+    )
+    assert done["next_steps"] == [
+        "no Flights were recorded for this source: turn off their schedules in MotherDuck"
+    ]
+    # an `already` re-run after a clean cleanup reads no rows: the first run removed them
+    again = delete_source_flight.schedules(
+        MD(con, {}), other, real, dict(status="already"), Run(), SELF
+    )
+    assert again["flights"] == [] and again["next_steps"] == []

@@ -20,6 +20,7 @@ status and exit code are unchanged, and a `failed` Flight keeps the `flights` ro
 """
 
 import logging
+import re
 import time
 
 import duckdb
@@ -38,7 +39,7 @@ SKIP_SELF, SKIP_MISSING, SKIP_RENAMED, SKIP_OWNER = (
 DONE_STATUSES = ("unscheduled", "was_unscheduled", SKIP_SELF, SKIP_MISSING)
 # The whole step's budget. With the lease wait before it (120 s) and the cleanup after it
 # (about 70 s, plus 60 s for run_logs), it fits delete-source's 300 s floor (deploy_flights.py).
-DEADLINE = 40  # seconds; the last Flight can add one lookup and one update (2 x WATCHDOG)
+DEADLINE = 40  # seconds, a hard cap: no Flight starts unless its lookup and update fit
 DEADLINE_STATUS = "failed:Deadline"
 
 
@@ -63,8 +64,14 @@ def source_flights(con, store, source_id, database):
         return None
 
 
+# MD_GET_FLIGHT's answer for an id with no Flight, exactly as MotherDuck words it (live,
+# 2026-12-02). Anything else, a CatalogException included, is failed:<Type>, never "missing":
+# a missing Flight counts as done, so its rows would go with its schedule possibly still on.
+MISSING = re.compile(r'Catalog Error: Flight "[^"]+" not found')
+
+
 def _missing(exc):
-    return isinstance(exc, duckdb.CatalogException) and "not found" in str(exc)
+    return isinstance(exc, duckdb.CatalogException) and MISSING.fullmatch(str(exc)) is not None
 
 
 def _get(con, flight_id):
@@ -131,7 +138,8 @@ def unschedule(
         return [dict(f, status=SKIP_SELF if f["id"] == self_id else failed) for f in flights]
     out = []
     for f in flights:
-        if f["id"] != self_id and clock() >= end:
+        # each Flight can take a lookup and an update: start one only if both fit
+        if f["id"] != self_id and clock() + 2 * WATCHDOG > end:
             out.append(dict(f, status=DEADLINE_STATUS))
             continue
         status, schedule = _check(con, f, user, self_id)
