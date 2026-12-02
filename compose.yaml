@@ -129,3 +129,47 @@ services:
       retries: 60
     ports:
       - "127.0.0.1:55628:5432"
+  # SSH tunnel (src/cdc_flight/ssh_tunnel.py), behind the `ssh` profile: a bastion with the
+  # documented sshd configuration in front of a PostgreSQL server that only the compose network
+  # reaches (no published port), as pg.test and wrong.test (its certificate names pg.test only).
+  # tests/ssh/make-keys.sh writes the throwaway keys and certificates first (CDC_SSH_DIR):
+  #   tests/ssh/make-keys.sh tests/ssh/.run && docker compose -p cdc-ssh --profile ssh up -d --wait
+  ssh-pg:
+    image: postgres:16
+    profiles: [ssh]
+    environment:
+      POSTGRES_PASSWORD: phase0-local-only
+      POSTGRES_DB: cdc_phase0
+    entrypoint: ["/ssh/pg.sh"]
+    volumes:
+      - ./tests/ssh/pg.sh:/ssh/pg.sh:ro
+      - ${CDC_SSH_DIR:-./tests/ssh/.run}:/certs:ro
+    networks:
+      sshnet:
+        aliases: [pg.test, wrong.test]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d cdc_phase0"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  ssh-bastion:
+    image: alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+    profiles: [ssh]
+    entrypoint: ["/ssh/sshd.sh"]
+    volumes:
+      - ./tests/ssh/sshd.sh:/ssh/sshd.sh:ro
+      - ${CDC_SSH_DIR:-./tests/ssh/.run}:/keys:ro
+    networks: [sshnet]
+    ports:
+      - "127.0.0.1:${CDC_SSH_PORT:-55722}:22"
+    depends_on:
+      ssh-pg:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 22"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+
+networks:
+  sshnet: {}

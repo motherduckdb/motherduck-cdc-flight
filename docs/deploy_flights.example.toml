@@ -55,6 +55,15 @@ enabled = true                 # the epoch and delete-source Flights (the Dive's
 enabled = true
 days = 7                       # 1-30; each Flight prunes its source's older rows
 
+# A database without a public endpoint, through an SSH bastion (docs/flights.md, "SSH tunnel";
+# docs/setup.md, "Bastion host (private databases)"):
+# [ssh]
+# host = "bastion.example.com"
+# port = 22
+# user = "cdc_tunnel"
+# host_key = "ssh-ed25519 AAAAC3Nz..."   # the bastion's public host key, pinned
+# secret = "cdc_ssh"                     # Flights secret with SSH_PRIVATE_KEY
+
 # Per-Flight overrides (defaults: docs/flights.md, "Deploy a source's Flights"):
 # [flights.apply]
 # schedule = "*/10 * * * *"

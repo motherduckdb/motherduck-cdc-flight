@@ -98,6 +98,22 @@ def fill(template, **values):
     return re.sub("|".join(map(re.escape, names)), lambda m: values[m.group()], template)
 
 
+def _ssh_settings(command, ssh, token):
+    """The checked SSH tunnel settings of a stub (ssh_tunnel.check_settings), or None."""
+    if ssh is None:
+        return None
+    from cdc_flight import ssh_tunnel
+
+    if command not in PG_COMMANDS:
+        raise ValueError(f"--ssh: {command} doesn't connect to PostgreSQL")
+    ssh = ssh_tunnel.check_settings(ssh)
+    # The key's variable must never be a config key (a run could set it) or the install token.
+    variable = ssh_tunnel.key_variable(ssh["secret"])
+    if variable in FLIGHT_CONFIG[command] or variable in TOKEN_NAMES or ssh["secret"] == token:
+        raise ValueError(f"--ssh-secret: {ssh['secret']!r} can't hold the SSH key")
+    return ssh
+
+
 def _settings(command, owner, pg_ca):
     """The checked OWNER and PG_CA settings of a stub."""
     if pg_ca is not None:
@@ -172,21 +188,23 @@ def on_pypi(version, fetch=_fetch):
         raise ValueError(f"--package {version}: it is yanked on PyPI")
 
 
-def requirements(sha, token=None):
+def requirements(sha, token=None, ssh=False):
     """The package Flight's requirements_txt: one line, the same for every command.
 
     A release (X.Y.Z) installs `==X.Y.Z` from PyPI, anonymously: its dependencies are
     pinned exactly in its metadata. A commit installs from GitHub, anonymously or with
     `token` (the secret's name; any name gives the same line): the token is the password,
     under a fixed user name: when authentication fails, git prints the URL's user name
-    (a token there would be in the run's log), never its password."""
+    (a token there would be in the run's log), never its password. `ssh`: the `[ssh]` extra
+    (the SSH tunnel's pinned dependencies), for a source with a tunnel."""
+    package = f"{PACKAGE}[ssh]" if ssh else PACKAGE
     if released(sha):
         if token:
             raise ValueError("a PyPI release installs anonymously: no token secret")
-        return f"{PACKAGE}=={sha}\n"
+        return f"{package}=={sha}\n"
     scheme, host, path = REPOSITORY
     userinfo = f"x-access-token:${{{TOKEN_KEY}}}@" if token else ""
-    return f"{PACKAGE} @ git+{scheme}://{userinfo}{host}{path}@{sha}\n"
+    return f"{package} @ git+{scheme}://{userinfo}{host}{path}@{sha}\n"
 
 
 def pinned(sha, repo=None, main_ref=MAIN_REF):
@@ -316,6 +334,7 @@ def stub(
     dropped_columns=None,
     logs_days=None,
     deletes=None,
+    ssh=None,
 ):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
     `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
@@ -325,8 +344,10 @@ def stub(
     when it isn't the default, so a default stub is unchanged; `deletes` (deletes_mode.py)
     likewise. `logs_days`: the run logs'
     retention (run_logs.py), an int from 1 to 30, baked into every command; None (logs
-    off) leaves the stub unchanged."""
+    off) leaves the stub unchanged. `ssh`: the SSH tunnel's settings (ssh_tunnel.SETTINGS),
+    baked into a PostgreSQL command; None leaves the stub unchanged."""
     owner = _settings(command, owner, pg_ca)
+    ssh = _ssh_settings(command, ssh, token)
     from cdc_flight import deletes_mode, drop_mode, run_logs
 
     if logs_days is not None:
@@ -346,9 +367,12 @@ def stub(
         owner_line = f"OWNER = {values!r}\n"
         argv = ' + ["--owner", OWNER]'
     pg_ca_line, bake = "", ""
+    if ssh is not None:
+        pg_ca_line = f"SSH = {json.dumps(ssh, sort_keys=True)}\n"
+        bake = "from cdc_flight import ssh_tunnel\n\nssh_tunnel.bake(SSH)\n"
     if pg_ca is not None:
-        pg_ca_line = f"PG_CA = {pg_ca!r}\n"
-        bake = "from cdc_flight import pg_ca\n\npg_ca.bake(PG_CA)\n"
+        pg_ca_line += f"PG_CA = {pg_ca!r}\n"
+        bake += "from cdc_flight import pg_ca\n\npg_ca.bake(PG_CA)\n"
     if dropped_columns not in (None, drop_mode.DEFAULT):
         pg_ca_line += f"DROPPED_COLUMNS = {dropped_columns!r}\n"
         bake += "from cdc_flight import drop_mode\n\ndrop_mode.bake(DROPPED_COLUMNS)\n"
@@ -396,6 +420,7 @@ def write(
     dropped_columns=None,
     logs_days=None,
     deletes=None,
+    ssh=None,
 ):
     """Write the stub to output and its side files next to it. `sha` and `version` must
     come from pinned()."""
@@ -409,10 +434,13 @@ def write(
         dropped_columns=dropped_columns,
         logs_days=logs_days,
         deletes=deletes,
+        ssh=ssh,
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(code)
-    output.with_suffix(".requirements.txt").write_text(requirements(sha, token=token))
+    output.with_suffix(".requirements.txt").write_text(
+        requirements(sha, token=token, ssh=ssh is not None)
+    )
     # The Flight's declared config: every key with a "" default, meaning "use the
     # default". Fill in CDC_SOURCE_ID and the secret's env name; CDC_TABLES is needed
     # only for the first preflight (unset, the registry is the table set).
@@ -457,7 +485,17 @@ def main(argv=None):
     # Every command: write each run's structured log lines to cdc_ops.run_logs, kept this
     # many days (1-30; run_logs.py). Omitted: logs off.
     parser.add_argument("--logs-days", type=int)
+    # PostgreSQL commands only: connect through an SSH bastion (ssh_tunnel.py), all five
+    # or none. The private key is in the Flights secret --ssh-secret (key SSH_PRIVATE_KEY).
+    parser.add_argument("--ssh-host")
+    parser.add_argument("--ssh-port", type=int)
+    parser.add_argument("--ssh-user")
+    parser.add_argument("--ssh-host-key", metavar="'TYPE BASE64'")
+    parser.add_argument("--ssh-secret", metavar="NAME")
     args = parser.parse_args(argv)
+    ssh_args = {
+        k: getattr(args, f"ssh_{k}") for k in ("host", "port", "user", "host_key", "secret")
+    }
     owner = {
         k: v
         for k, v in vars(args).items()
@@ -472,8 +510,15 @@ def main(argv=None):
             "logs_days",
             "deletes",
         )
+        and not k.startswith("ssh_")
         and v is not None
     }
+    given = [v is not None for v in ssh_args.values()]
+    if any(given) and not all(given):
+        raise SystemExit(
+            "build_flight.py: --ssh-host, --ssh-port, --ssh-user, --ssh-host-key and --ssh-secret go together"
+        )
+    ssh = ssh_args if all(given) else None
     try:
         if origin.checkout_root() is None:
             # One stub at a time is a checkout tool; an installed release deploys whole sources.
@@ -497,6 +542,7 @@ def main(argv=None):
             dropped_columns=args.dropped_columns,
             logs_days=args.logs_days,
             deletes=args.deletes,
+            ssh=ssh,
         )
     except (TypeError, ValueError) as exc:
         raise SystemExit(f"build_flight.py: {exc}") from None

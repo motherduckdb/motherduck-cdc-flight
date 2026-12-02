@@ -120,7 +120,8 @@ def test_frozen_regions_are_pinned():
 # Internal references kept out of the customer docs (docs/ and README.md).
 INTERNAL = [
     re.compile(r"(?<![\w&#])#\d{2,3}\b"),  # a PR number
-    re.compile(r"\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b"),  # a commit hash
+    # a commit hash (not the key type ed25519, which is all hex)
+    re.compile(r"\b(?!ed25519\b)(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b"),
     re.compile(r"(?<![\d,.])\d{7}(?![\d,.])"),  # an all-digit short commit hash
     re.compile(r"\buser (?:decision|override)|\bexplicit user\b", re.I),
     re.compile(r"\bspike item\b|\bdecision D\d\b|\(D\d\)|\btpcc_ops\b|\bcdc-demo-pg\b"),

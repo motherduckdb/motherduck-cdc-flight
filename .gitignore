@@ -25,3 +25,4 @@ artifacts/
 *.duckdb
 *.duckdb.wal
 .dive-preview/
+tests/ssh/.run/

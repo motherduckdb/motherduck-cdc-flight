@@ -9,7 +9,7 @@ import psycopg2.errors
 from psycopg2 import sql
 from psycopg2.extensions import parse_dsn
 
-from cdc_flight import pg_ca, row_security
+from cdc_flight import pg_ca, row_security, ssh_tunnel
 from cdc_flight.config import table_name
 from cdc_flight.pg_connect import (  # noqa: F401
     STATEMENT_TIMEOUT,
@@ -733,9 +733,19 @@ def check(
             "verify-full",
         ):
             raise PreflightError("TLS is required for remote Postgres connections")
-        why = ipv4_refusal(host, port)
-        if why:
-            raise PreflightError(why)
+        # Through a tunnel the bastion resolves the host (often a private name): the channel
+        # probe below replaces this check.
+        if not ssh_tunnel.baked():
+            why = ipv4_refusal(host, port)
+            if why:
+                raise PreflightError(why)
+    if ssh_tunnel.baked():
+        # Each tunnel step has its own error (ssh_tunnel E1-E10), before any PostgreSQL
+        # connection: the DSN target, the bastion, its host key, the key, the forward.
+        try:
+            ssh_tunnel.probe(*ssh_tunnel.check_target(options, config.allow_local))
+        except ssh_tunnel.TunnelError as exc:
+            raise PreflightError(str(exc)) from None
     fault("after_endpoint")
     if pg_ca.baked():
         # Defense in depth: a baked Flight connects only with verify-full against its

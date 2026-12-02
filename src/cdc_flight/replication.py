@@ -42,13 +42,41 @@ def lsn_text(lsn):
     return f"{lsn >> 32:X}/{lsn & 0xFFFFFFFF:X}"
 
 
+def connect(conninfo, timeout):
+    """libpq's non-blocking connect, polled here within `timeout` seconds. psycopg's blocking
+    PGconn.connect holds the GIL while it waits, which would stall an SSH tunnel's forward
+    (ssh_tunnel.py runs in this process's threads). The result is what PQconnectdb returns:
+    check its status."""
+    conn = pq.PGconn.connect_start(conninfo)
+    deadline = time.monotonic() + timeout
+    status = pq.PollingStatus.WRITING
+    while conn.status != pq.ConnStatus.BAD and status not in (
+        pq.PollingStatus.OK,
+        pq.PollingStatus.FAILED,
+    ):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        if status == pq.PollingStatus.READING:
+            select.select([conn.socket], [], [], remaining)
+        else:
+            select.select([], [conn.socket], [], remaining)
+        status = pq.PollingStatus(conn.connect_poll())
+    return conn
+
+
 class ReplicationStream:
     def __init__(self, options, *, fence=None):
+        from cdc_flight import ssh_tunnel
+
         conninfo = make_dsn(**options, replication="database")
-        self.conn = pq.PGconn.connect(conninfo.encode())
+        refused = ssh_tunnel.refusals()
+        self.conn = connect(conninfo.encode(), float(options.get("connect_timeout") or 10))
         if self.conn.status != pq.ConnStatus.OK:
             self.conn.finish()
-            raise ReplicationError("replication connection failed")
+            error = ssh_tunnel.forward_refused(refused)
+            # A forward the bastion refused (ssh_tunnel E4) is named; libpq's text never is.
+            raise ReplicationError(str(error) if error else "replication connection failed")
         self.fence = fence
         self.acked = None
         self.fenced = None
@@ -71,12 +99,26 @@ class ReplicationStream:
             f"START_REPLICATION SLOT {slot} LOGICAL {lsn_text(start_lsn)} "
             f"(proto_version '1', publication_names '{publication}')".encode()
         )
-        result = self.conn.get_result()
+        result = self._result()
         if result is None or result.status != pq.ExecStatus.COPY_BOTH:
             raise ReplicationError("START_REPLICATION was refused")
         self.streaming = True
         self.acked = start_lsn
         self._send_status()
+
+    def _result(self):
+        """The next result, waited for with select: psycopg's blocking get_result holds the
+        GIL while it waits, which would stall an SSH tunnel's forward (see connect)."""
+        try:
+            while self.conn.flush() == 1:
+                select.select([], [self.fileno()], [])
+            while True:
+                self.conn.consume_input()
+                if not self.conn.is_busy():
+                    return self.conn.get_result()
+                select.select([self.fileno()], [], [])
+        except psycopg.Error:
+            raise ReplicationError("the replication connection failed") from None
 
     def acknowledge(self, lsn):
         """Report `lsn` as flushed. Never moves backwards."""
