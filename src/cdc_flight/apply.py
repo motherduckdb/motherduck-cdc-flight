@@ -17,7 +17,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from cdc_flight import drop_mode
+from cdc_flight import deletes_mode, drop_mode
 from cdc_flight.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
 from cdc_flight.ingest_common import append_refusal, store_mismatch
 from cdc_flight.mirror import (
@@ -39,6 +39,7 @@ from cdc_flight.mirror import (
     reconcile,
     with_exclusion,
 )
+from cdc_flight.releases import deletes_ready
 from cdc_flight.retention import (
     PinMissing,
     Retention,
@@ -257,6 +258,20 @@ def level_active(rows, level):
     return True
 
 
+def soft_deletes(current, present, ready):
+    """Soft deletes for one table (head, under the lease): `current["soft"]` (the writes'
+    mode: the MERGE's soft clauses, the live-row precheck) and `current["soft_ddl"]` ("add":
+    the flag columns, "drop": the tombstones and the columns, or None), in the write's
+    transaction. `present`: the mirror table has the flag columns. `ready`: the release
+    level (releases.deletes_ready); below it the table keeps what it has, never changed.
+    An append table is never soft (its deletes hold or are skipped)."""
+    wanted = present
+    if ready and current.get("capture_mode") != "append":
+        wanted = current["deletes_mode"] == "soft"
+    current["soft"] = wanted
+    current["soft_ddl"] = None if wanted == present else ("add" if wanted else "drop")
+
+
 def retire_active(rows):
     """Dropped-column handling's gate (COLUMN_RETIRE)."""
     return level_active(rows, COLUMN_RETIRE)
@@ -405,6 +420,7 @@ OPTIONAL_STATE = (
     "dropped_columns",
     "type_mapping",
     "excluded_columns",
+    "deletes",
 )
 
 
@@ -491,6 +507,9 @@ class Apply:
                 # excluded (mirror.ExclusionState, generation-scoped JSON; NULL: none), its
                 # start copied from its generations row.
                 ("excluded_columns", "VARCHAR"),
+                # The table's own delete handling (hard | soft; NULL: the source's default,
+                # deletes_mode.py), set by the table-action set-deletes.
+                ("deletes", "VARCHAR"),
             ),
         }
     )
@@ -911,12 +930,17 @@ class Apply:
             f"'retired_columns':{optional['retired_columns']},"
             f"'dropped_columns':{optional['dropped_columns']},"
             f"'type_mapping':{optional['type_mapping']},"
-            f"'excluded_columns':{optional['excluded_columns']},'detail':detail,"
+            f"'excluded_columns':{optional['excluded_columns']},"
+            f"'deletes':{optional['deletes']},'detail':detail,"
             "'held':coalesce(expires_at>current_timestamp,false),"
             # A resync in progress (a hold's text says so).
             "'resyncing':(SELECT count(*)>0 FROM {m}generations g WHERE "
             "g.relation_id=apply_state.relation_id AND g.state IN ('snapshotting',"
-            "'catching_up'))} "
+            "'catching_up')),"
+            # Soft deletes: whether the mirror table has the flag columns (deletes_mode).
+            "'flags':(SELECT count(*)>0 FROM duckdb_columns() c WHERE c.database_name=? "
+            "AND c.schema_name=apply_state.schema_name AND c.table_name=apply_state.table_name "
+            f"AND c.column_name='{deletes_mode.DELETED}')}} "
             "FROM {m}apply_state WHERE relation_id=(SELECT relation_id FROM r)),"
             "(SELECT {'cut':cut_lsn,'reason':reason} FROM {s}key_changes "
             "WHERE relation_id=(SELECT relation_id FROM r) "
@@ -936,7 +960,7 @@ class Apply:
             ",(SELECT list({'v':c.schema_version,'o':c.old_name,'n':c.new_name,'k':c.kind,"
             "'m':c.mode,'c':c.commit_lsn}) FROM {m}column_maps c JOIN {m}apply_state a "
             "USING (relation_id,generation_id) WHERE c.relation_id=(SELECT relation_id FROM r))",
-            [schema, name],
+            [schema, name, self.config.mirror_database],
         ).fetchone()
         relation_id, source, key, state, change, pin, append_hold, skip, releases, maps = row
         # The next key change's cut, and its catalog reason (catalog_checks; None: a key).
@@ -946,9 +970,10 @@ class Apply:
         current = held = None
         if state is not None:
             values = list(state.values())
-            current = self._state_dict(values[:16])
-            current["detail"], held = values[16], values[17]
-            current["exclusion"] = replace(current["exclusion"], resyncing=bool(values[18]))
+            current = self._state_dict(values[:17])
+            current["detail"], held = values[17], values[18]
+            current["exclusion"] = replace(current["exclusion"], resyncing=bool(values[19]))
+            soft_deletes(current, bool(values[20]), deletes_ready(releases))
             current["retire"] = retire_active(releases)
             current["gate_closed"] = not current["retire"]  # only apply's own head says so
             current["maps"] = column_maps(maps)
@@ -983,7 +1008,7 @@ class Apply:
             "schema_name,table_name,coalesce(key_version,0),token,"
             f"{optional['capture_mode']},{optional['ignore_deletes']},"
             f"{optional['retired_columns']},{optional['dropped_columns']},"
-            f"{optional['type_mapping']},{optional['excluded_columns']} "
+            f"{optional['type_mapping']},{optional['excluded_columns']},{optional['deletes']} "
             "FROM {m}apply_state WHERE relation_id=?",
             [relation_id],
         ).fetchone()
@@ -998,6 +1023,7 @@ class Apply:
         dropped = row[13] if len(row) > 13 else None
         types = (row[14] if len(row) > 14 else None) or TEXT_TYPES
         exclusion = ExclusionState.from_json(row[15] if len(row) > 15 else None, generation)
+        deletes = row[16] if len(row) > 16 else None
         columns = None if columns is None else [Column(*c) for c in json.loads(columns)]
         return dict(
             capture_mode=mode,  # None: keyed; "append": keyless insert-only
@@ -1012,6 +1038,9 @@ class Apply:
             types=types,  # the generation's type mapping revision (mirror.TYPE_MAPPINGS)
             exclusion=exclusion,  # the generation's excluded columns (mirror.ExclusionState)
             drop_mode=drop_mode.effective(dropped, self.config.dropped_columns),
+            deletes=deletes,  # the table's own delete handling (NULL: the source's)
+            deletes_mode=deletes_mode.effective(deletes, self.config.deletes),
+            soft=False,  # soft deletes: head() sets it (soft_deletes)
             retire=False,  # dropped-column handling; head() sets it from the release level
             state=state,
             keys=tuple(json.loads(keys)),
@@ -1377,6 +1406,7 @@ class Apply:
                     current["keys"],
                     names,
                     float_keys=float_keys(columns, current["keys"]),
+                    soft=current.get("soft", False),
                 )
                 return usable, columns, images, blocked
             except Blocked as exc:
@@ -1385,16 +1415,17 @@ class Apply:
 
     # Writing --------------------------------------------------------------
 
-    def stage(self, directory, keys, columns, images):
+    def stage(self, directory, keys, columns, images, soft=False):
         """One Parquet over `columns` (and, after them, any column retired in this batch:
-        its cells known only where a pre-drop event set them)."""
+        its cells known only where a pre-drop event set them). A delete stages its key, or
+        in soft mode every cell its image knows (the tombstone's values)."""
         columns = list(columns) + _retired_in_batch(columns)
         index = {c.name: i for i, c in enumerate(columns)}
         data = {f"c{i}": [] for i in range(len(columns))}
         meta = dict(_s_op=[], _s_known=[], _s_complete=[], _s_lsn=[], _s_ts=[])
         for key, image in images.items():
             values = dict(image.values)
-            if image.op == "delete":
+            if image.op == "delete" and not soft:
                 values = dict(zip(keys, key))
             for column in columns:
                 data[f"c{index[column.name]}"].append(values.get(column.name))
@@ -1446,6 +1477,12 @@ class Apply:
             if isinstance(columns, MirrorColumns):
                 self._set_retired(relation_id, token, current, columns, boundary)
 
+        if current.get("soft_ddl") == "add" and not dry_run:
+            deletes_mode.raise_reader(self.execute)
+        if current.get("soft_ddl") == "drop" and not dry_run:
+            with self.transaction():
+                self.guard(relation_id, token)
+                deletes_mode.purge(self.execute, current["target"])
         self._write(
             current,
             columns,
@@ -1476,10 +1513,12 @@ class Apply:
         target = current["target"]
         keys = current["keys"]
         with tempfile.TemporaryDirectory(prefix="cdc_apply_") as directory:
-            path = self.stage(directory, keys, columns, images) if images else None
+            soft = current.get("soft", False)
+            path = self.stage(directory, keys, columns, images, soft) if images else None
             with self.transaction():
                 guard()
                 self._columns_ddl(current, columns)
+                self._deletes_ddl(current, columns)
                 if path:
                     # The baseline precheck can only find a row when some upsert
                     # lacks a full image; otherwise it is 0 by construction.
@@ -1487,15 +1526,28 @@ class Apply:
                         image.op == "upsert" and not image.complete for image in images.values()
                     )
                     self._merge(
-                        target, keys, columns, path, precheck=partial, defer=current.get("defer")
+                        target,
+                        keys,
+                        columns,
+                        path,
+                        precheck=partial,
+                        defer=current.get("defer"),
+                        soft=soft,
                     )
                 if dry_run:
                     raise _DryRun()
                 if fault:
                     fault("after_merge")
                 commit_state()
+            current["soft_ddl"] = None  # committed: the next page's write has nothing to do
             if fault:
                 fault("after_commit")
+
+    def _deletes_ddl(self, current, columns):
+        """Soft deletes' flag columns (soft_deletes' `soft_ddl`), after the table exists."""
+        op = current.get("soft_ddl")
+        if op and (current["columns"] is not None or columns):
+            deletes_mode.ddl(self.execute, current["target"], op)
 
     def _create(self, current, columns):
         create_mirror_table(self.con, self.mirror, current, columns)
@@ -1581,11 +1633,15 @@ class Apply:
                     code="drop_failed",
                 ) from None
 
-    def _merge(self, target, keys, columns, path, *, precheck=True, defer=None):
+    def _merge(self, target, keys, columns, path, *, precheck=True, defer=None, soft=False):
         """`defer` (backfill catch-up only, past releases.IDENTITY_DEFAULT; None for apply):
         the generation's deferred keys. A partial upsert of a key staging lacks is then not
         written but added to it, since a later DELETE of the key must follow in [L, H)
-        (dev-docs/backfill.md, catch-up); apply holds missing_baseline as always."""
+        (dev-docs/backfill.md, catch-up); apply holds missing_baseline as always.
+
+        `soft` (soft-delete mode, the table has deletes_mode's flag columns): a row marked
+        deleted counts as absent for a partial upsert (the one live-row predicate,
+        deletes_mode.LIVE), and deletes leave tombstones (deletes_mode.merge_clauses)."""
         retired = _retired_in_batch(columns)
         columns = list(columns) + retired
         position = {c.name: i for i, c in enumerate(columns)}
@@ -1595,6 +1651,7 @@ class Apply:
             + ",_s_op,_s_known,_s_complete,_s_lsn,_s_ts FROM read_parquet(?))"
         )
         on = " AND ".join(f"m.{quoted(k)}=s.c{position[k]}" for k in keys)
+        live = f" AND {deletes_mode.LIVE}" if soft else ""
         if precheck and defer is not None:
             raw_on = " AND ".join(
                 f"m.{quoted(k)}={cast_sql(f'r.c{position[k]}', columns[position[k]].dtype)}"
@@ -1606,7 +1663,7 @@ class Apply:
                 for row in self.con.execute(
                     f"SELECT {','.join(f'r.c{position[k]}' for k in keys)} FROM read_parquet(?) r "
                     "WHERE r._s_op='upsert' AND NOT r._s_complete "
-                    f"AND NOT EXISTS (SELECT 1 FROM {target} m WHERE {raw_on})",
+                    f"AND NOT EXISTS (SELECT 1 FROM {target} m WHERE {raw_on}{live})",
                     [path],
                 ).fetchall()
             )
@@ -1616,7 +1673,7 @@ class Apply:
             and (
                 self.con.execute(
                     f"SELECT count(*) FROM {source} s WHERE s._s_op='upsert' AND NOT s._s_complete "
-                    f"AND NOT EXISTS (SELECT 1 FROM {target} m WHERE {on})",
+                    f"AND NOT EXISTS (SELECT 1 FROM {target} m WHERE {on}{live})",
                     [path],
                 ).fetchone()[0]
             )
@@ -1629,22 +1686,29 @@ class Apply:
             )
         # A retired cell is written only where known (a complete image's completeness is
         # over the live columns, and says nothing about a retired one).
-        live = len(columns) - len(retired)
+        width = len(columns) - len(retired)
         updates = [
             f"{quoted(c.name)}=CASE WHEN "
-            + ("s._s_complete OR " if i < live else "")
+            + ("s._s_complete OR " if i < width else "")
             + f"list_contains(s._s_known,{i}) THEN s.c{i} ELSE m.{quoted(c.name)} END"
             for i, c in enumerate(columns)
             if c.name not in keys
         ] + ["_cdc_commit_lsn=s._s_lsn", "_cdc_updated_at=s._s_ts"]
         names = ",".join(quoted(c.name) for c in columns)
         values = ",".join(f"s.c{i}" for i in range(len(columns)))
+        deletes, tombstones = (
+            deletes_mode.merge_clauses(updates, names, values, defer=defer is not None)
+            if soft
+            else ("WHEN MATCHED AND s._s_op='delete' THEN DELETE ", "")
+        )
         self.con.execute(
             f"MERGE INTO {target} m USING {source} s ON {on} "
-            "WHEN MATCHED AND s._s_op='delete' THEN DELETE "
-            f"WHEN MATCHED THEN UPDATE SET {','.join(updates)} "
-            "WHEN NOT MATCHED AND s._s_op='upsert' "
+            + deletes
+            + f"WHEN MATCHED THEN UPDATE SET {','.join(updates)}"
+            + (deletes_mode.REVIVE if soft else "")
+            + " WHEN NOT MATCHED AND s._s_op='upsert' "
             + ("AND s._s_complete " if defer is not None else "")
-            + f"THEN INSERT ({names},_cdc_commit_lsn,_cdc_updated_at) VALUES ({values},s._s_lsn,s._s_ts)",
+            + f"THEN INSERT ({names},_cdc_commit_lsn,_cdc_updated_at) VALUES ({values},s._s_lsn,s._s_ts)"
+            + (" " + tombstones if tombstones else ""),
             [path],
         )

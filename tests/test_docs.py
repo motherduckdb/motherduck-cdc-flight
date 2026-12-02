@@ -18,9 +18,9 @@ FROZEN = re.compile(r"<!-- frozen:(\S+) begin -->\n(.*?)\n<!-- frozen:\1 end -->
 PINS = {
     "log-format": "aae0ef01e60fc61f4d824fe52f0d883e9c18d9d6462b6e8167ca44f878b508cd",
     "log-format3": "736ad2afe13e4fdaa88509bfa23de8f75a589884763cb775bfb97bd69aa489dc",
-    "apply-consumers": "149c5f24972d07ec1249ee2575d6d59c458d754bf1c62ab307dbe0deadaa227c",
+    "apply-consumers": "57138f5f1b5bce2b8f59b3826779ea9a94d36ccf2c97af30a1c61a21c51c2046",
     "apply-float-keys": "be21408d58796fdcc0c29cf51bb0abe843caa8c339154679d5cedd332925339a",
-    "apply-protocol": "0dee4d78b7a7d17fc087c2d39afb17b4d1a253b81ecb207e5a3b339761b95414",
+    "apply-protocol": "a084ba3441b20f0fd3af25657444da0b8af6f076455fc7118ce31b288dd87ae0",
 }
 
 

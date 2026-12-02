@@ -39,6 +39,9 @@ enabled = true                 # the epoch and delete-source Flights (the Dive's
 # with each row's value at the drop; "remove" drops it from the replica table.
 # [apply]
 # dropped_columns = "retire"
+# What the replica does with a row deleted at the source: "hard" (the default) removes it;
+# "soft" keeps it, marked _cdc_deleted with its delete time in _cdc_deleted_at.
+# deletes = "hard"
 
 # Alert thresholds and mutes for this source (docs/alerting.md); defaults apply otherwise.
 # [alerts]

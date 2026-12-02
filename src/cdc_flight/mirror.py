@@ -715,7 +715,7 @@ class Image:
     commit_ts_us: int = 0
 
 
-def fold(state, events, keys, mirror_names, *, float_keys):
+def fold(state, events, keys, mirror_names, *, float_keys, soft=False):
     """Fold events (already in commit/ordinal order) into per-key images.
 
     Each event is a dict with commit_lsn, commit_ts_us, op, full_old (the event's
@@ -728,6 +728,11 @@ def fold(state, events, keys, mirror_names, *, float_keys):
     `float_keys` (required; `float_keys(columns, keys)`): float key columns, grouped and
     written by canonical value, so a -0 key and a 0 key are one key (sql_fold.fold_sql
     does the same).
+
+    `soft` (soft-delete mode, dev-docs/apply.md): a delete image keeps the row's last known
+    values, an earlier image's in the batch with each cell the FULL old image has replacing
+    it (its key always);
+    a key change's old key is such a delete image carrying the pre-change values.
     """
     for event in events:
         op = event["op"]
@@ -759,8 +764,20 @@ def fold(state, events, keys, mirror_names, *, float_keys):
                 code="truncate",
             )
         if op == "delete":
-            state[key_of(old)] = Image(
-                "delete", commit_lsn=commit, commit_ts_us=event["commit_ts_us"]
+            key = key_of(old)
+            values = {}
+            if soft:
+                previous = state.get(key)
+                if previous is not None and previous.op == "upsert":
+                    values = dict(previous.values)
+                for name, cell in (old or {}).items():
+                    if name not in keys and not event.get("full_old", False):
+                        continue
+                    if cell["kind"] in ("value", "null"):
+                        values[name] = cell["value"]
+                values.update(zip(keys, key))  # the key as it is grouped
+            state[key] = Image(
+                "delete", values, commit_lsn=commit, commit_ts_us=event["commit_ts_us"]
             )
             continue
         if op not in ("insert", "update") or new is None:
@@ -814,6 +831,17 @@ def fold(state, events, keys, mirror_names, *, float_keys):
                     commit,
                     code="key_change_ambiguous",
                 )
-            state[old_key] = Image("delete", commit_lsn=commit, commit_ts_us=event["commit_ts_us"])
+            before = {}
+            if soft:  # the old key's tombstone: its values before the change
+                previous = state.get(old_key)
+                if previous is not None and previous.op == "upsert":
+                    before = dict(previous.values)
+                for name, cell in old.items():
+                    if (full_old or name in keys) and cell["kind"] in ("value", "null"):
+                        before[name] = cell["value"]
+                before.update(zip(keys, old_key))
+            state[old_key] = Image(
+                "delete", before, commit_lsn=commit, commit_ts_us=event["commit_ts_us"]
+            )
         state[new_key] = Image("upsert", values, complete, commit, event["commit_ts_us"])
     return state

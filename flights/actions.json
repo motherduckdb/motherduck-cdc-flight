@@ -41,6 +41,7 @@
     "mode": {"enum": ["keyed", "append"], "invalid": ["insert"]},
     "column_names": {"description": "comma-separated column names, each once (blank: none)", "valid": ["email", "email,phone"], "invalid": ["email,email"]},
     "dropped_columns": {"enum": ["retire", "remove", "default"], "invalid": ["keep", "Remove", ""]},
+    "deletes": {"enum": ["hard", "soft", "default"], "invalid": ["keep", "Soft", ""]},
     "renames": {"description": "old:new[,old:new]: column names without comma, colon or edge spaces, each old once", "valid": ["price:list_price", "a:b,c:d"], "invalid": ["price", "a:b,a:c", "a: b"]},
     "drops": {"description": "name[:retire|remove][,...]: column names without comma, colon or edge spaces, each once, each with its own mode or none (then CDC_DROP_MODE, else the table's setting)", "valid": ["note", "a,b", "a:retire,b:remove", "a,b:remove"], "invalid": ["a,a", "a:b", " a", "a:keep", "a:retire,a:remove"]},
     "drop_mode": {"enum": ["retire", "remove"], "invalid": ["keep", "default"]},
@@ -57,8 +58,8 @@
   "flights": {
     "table-action": {
       "default_name": "cdc-{source}-table-action",
-      "keys": ["CDC_ACTION", "CDC_TABLE", "CDC_EXPECTED_STATE", "CDC_EXPECTED_BLOCKED_LSN", "CDC_DROPPED_COLUMNS", "CDC_RENAMES", "CDC_DROPS", "CDC_DROP_MODE", "CDC_TYPES", "CDC_CONFIRM", "CDC_DRY_RUN", "CDC_PREVIEW_ID", "CDC_REQUEST_ID"],
-      "formats": {"CDC_TABLE": "table", "CDC_EXPECTED_STATE": "state", "CDC_EXPECTED_BLOCKED_LSN": "lsn_or_none", "CDC_DROPPED_COLUMNS": "dropped_columns", "CDC_RENAMES": "renames", "CDC_DROPS": "drops", "CDC_DROP_MODE": "drop_mode", "CDC_TYPES": "types", "CDC_CONFIRM": "text"},
+      "keys": ["CDC_ACTION", "CDC_TABLE", "CDC_EXPECTED_STATE", "CDC_EXPECTED_BLOCKED_LSN", "CDC_DROPPED_COLUMNS", "CDC_DELETES", "CDC_RENAMES", "CDC_DROPS", "CDC_DROP_MODE", "CDC_TYPES", "CDC_CONFIRM", "CDC_DRY_RUN", "CDC_PREVIEW_ID", "CDC_REQUEST_ID"],
+      "formats": {"CDC_TABLE": "table", "CDC_EXPECTED_STATE": "state", "CDC_EXPECTED_BLOCKED_LSN": "lsn_or_none", "CDC_DROPPED_COLUMNS": "dropped_columns", "CDC_DELETES": "deletes", "CDC_RENAMES": "renames", "CDC_DROPS": "drops", "CDC_DROP_MODE": "drop_mode", "CDC_TYPES": "types", "CDC_CONFIRM": "text"},
       "previews": "<mirror>._cdc.previews",
       "postgres": false,
       "statuses": ["would", "done", "already", "refused", "busy", "failed"],
@@ -83,6 +84,9 @@
         "set-dropped-columns": {"required": ["CDC_TABLE", "CDC_DROPPED_COLUMNS"], "optional": ["CDC_CONFIRM"], "confirm": "real_run_only",
           "literal": "SET DROPPED COLUMNS {table} {dropped_columns}", "triggers": null,
           "decision_fields": ["generation", "format_version", "generation_id", "dropped_columns"]},
+        "set-deletes": {"required": ["CDC_TABLE", "CDC_DELETES"], "optional": ["CDC_CONFIRM"], "confirm": "real_run_only",
+          "literal": "SET DELETES {table} {deletes}", "triggers": null,
+          "decision_fields": ["generation", "format_version", "generation_id", "deletes"]},
         "map-columns": {"required": ["CDC_TABLE"], "optional": ["CDC_RENAMES", "CDC_DROPS", "CDC_DROP_MODE", "CDC_CONFIRM"], "confirm": "real_run_only",
           "literal": "MAP COLUMNS {table} {digest}", "triggers": null,
           "decision_fields": ["state", "generation", "epoch", "blocked", "format_version", "source_epoch", "generation_id", "unit_start_lsn", "unit_end_lsn", "unit_commit_count", "unit_digest", "config_revision", "column_digest", "dropped_columns"]},

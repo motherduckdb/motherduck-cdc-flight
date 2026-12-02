@@ -90,6 +90,7 @@ FLIGHT_CONFIG = {
         "CDC_EXPECTED_STATE",
         "CDC_EXPECTED_BLOCKED_LSN",
         "CDC_DROPPED_COLUMNS",
+        "CDC_DELETES",
         "CDC_RENAMES",
         "CDC_DROPS",
         "CDC_DROP_MODE",

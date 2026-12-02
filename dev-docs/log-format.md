@@ -145,8 +145,9 @@ Column exclusion on a format-3 store (`exclusion.py`):
   and a failed check at a unit's first frame) replaces it.
 
 Every command that opens the change log reads both formats:
-- **Version checks** accept a store at format 2 or 3 with `min_reader` up to 3 (`format3.READABLE`,
-  `format3.READER`). A stored binding and unit configuration are read back as format 3's
+- **Version checks** accept a store at format 2 or 3 with `min_reader` up to 5 (`format3.READABLE`,
+  `format3.READER`): 4 once an exclusion has activated, 5 once a table keeps deleted rows
+  ([apply.md](apply.md#soft-deletes)). A stored binding and unit configuration are read back as format 3's
   when their cell mapping revision is 2, and the registered identity must name the same
   format as `protocol_v2`.
 - **Frames** are read from day tables by column name (`UNION ALL BY NAME`), so a day begun

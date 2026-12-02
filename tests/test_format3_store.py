@@ -38,6 +38,7 @@ from cdc_flight.releases import (
     IDENTITY_DEFAULT,
     LOG_READERS,
     RELEASE_STAMPED,
+    SOFT_DELETES,
     STAMP,
     record_deployed,
 )
@@ -325,8 +326,8 @@ def test_every_log_reader_records_the_format3_level():
     }
     assert (
         set(STAMP) == set(LOG_READERS)
-        and set(STAMP.values()) == {IDENTITY_DEFAULT}
-        and IDENTITY_DEFAULT > EXCLUSION > FORMAT3
+        and set(STAMP.values()) == {SOFT_DELETES}
+        and SOFT_DELETES > IDENTITY_DEFAULT > EXCLUSION > FORMAT3
     )
     written = []
     for command in LOG_READERS + ("preflight",):

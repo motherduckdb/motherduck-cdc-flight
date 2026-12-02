@@ -31,8 +31,8 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from psycopg2 import sql
 
+from cdc_flight import deletes_mode, generations, sql_fold, sql_path
 from cdc_flight import generation_commands as commands
-from cdc_flight import generations, sql_fold, sql_path
 from cdc_flight import publication_commands as pub
 from cdc_flight.apply import (
     BY_NAME,
@@ -65,7 +65,7 @@ from cdc_flight.mirror import (
 )
 from cdc_flight.pg_connect import catalog_key, check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
-from cdc_flight.releases import identity_default_from
+from cdc_flight.releases import deletes_ready, identity_default_from
 from cdc_flight.retention import (
     HistoryDropped,
     PinMissing,
@@ -128,6 +128,9 @@ GENERATION_COLUMNS = {
     # whose partial update found no staging row (deleted before its chunk was read), each
     # cleared by its later DELETE; JSON [[key cells], ...]; NULL or [] when none.
     "deferred_keys": "VARCHAR",
+    # Soft deletes: "soft" when staging has the flag columns (deletes_mode; NULL: hard),
+    # fixed at the start from the table's setting and checked again at publication.
+    "deletes": "VARCHAR",
 }
 
 
@@ -366,6 +369,24 @@ class Backfill(SqlWrite, Apply):
             epoch=gen["epoch"],
             types=gen.get("type_mapping") or TEXT_TYPES,
             exclusion=ExclusionState.from_json(gen.get("excluded_columns"), gen["generation_id"]),
+            soft=gen.get("deletes") == "soft",  # catch-up leaves tombstones in staging
+        )
+
+    def soft_wanted(self, relation_id, schema, name):
+        """Whether the table's new mirror keeps deleted rows (apply.soft_deletes' rule for a
+        new table): its setting, else the source's, at releases.SOFT_DELETES; below it,
+        what the current mirror has. A resync starts with no tombstones either way."""
+        rows = [dict(zip("cgn", r)) for r in self.execute(RELEASES_SQL).fetchall()]
+        if deletes_ready(rows):
+            state = self.state(relation_id)
+            setting = state["deletes"] if state else None
+            return deletes_mode.effective(setting, self.config.deletes) == "soft"
+        return bool(
+            self.con.execute(
+                "SELECT count(*) FROM duckdb_columns() WHERE database_name=? AND schema_name=? "
+                "AND table_name=? AND column_name=?",
+                [self.config.mirror_database, schema, name, deletes_mode.DELETED],
+            ).fetchone()[0]
         )
 
     def _catch_up_current(self, gen, schema, defer_on):
@@ -442,6 +463,9 @@ class Backfill(SqlWrite, Apply):
         current = dict(
             target=f"{self.mirror}.{quoted(schema)}.{quoted(staging)}", keys=keys, schema=schema
         )
+        soft = self.soft_wanted(relation_id, schema, name)
+        if soft:
+            deletes_mode.raise_reader(self.execute)
         self.pin_generation(table, relation_id, generation, epoch, low, deadline)
         if fault:
             fault("after_pin")
@@ -459,6 +483,7 @@ class Backfill(SqlWrite, Apply):
                 writer,
                 types,
                 ExclusionState(excluded).to_json(generation) if excluded else None,
+                soft=soft,
             )
         except (duckdb.ConstraintException, duckdb.TransactionException) as exc:
             if isinstance(exc, duckdb.TransactionException) and not is_conflict(exc):
@@ -540,6 +565,8 @@ class Backfill(SqlWrite, Apply):
         writer="self",
         types=TEXT_TYPES,
         excluded=None,
+        *,
+        soft=False,
     ):
         with self.transaction():
             commands.inserted(
@@ -555,9 +582,9 @@ class Backfill(SqlWrite, Apply):
                 "generation_insert",
                 "INSERT INTO {m}generations (generation_id,relation_id,mode,epoch,pin_lsn,state,"
                 "created_at,staging,key_columns,columns,chunks,rows,scan_done,catchup_lsn,token,"
-                "guard,updated_at,key_version,finality_mode,type_mapping,excluded_columns) "
+                "guard,updated_at,key_version,finality_mode,type_mapping,excluded_columns,deletes) "
                 "VALUES (?,?,'snapshot',?,?,'snapshotting',current_timestamp,?,?,?,0,0,false,?,0,"
-                "uuid()::VARCHAR,current_timestamp,?,?,?,?)",
+                "uuid()::VARCHAR,current_timestamp,?,?,?,?,?)",
                 [
                     generation,
                     relation_id,
@@ -571,9 +598,12 @@ class Backfill(SqlWrite, Apply):
                     writer,
                     types,
                     excluded,
+                    "soft" if soft else None,
                 ],
             )
             create_mirror_table(self.con, self.mirror, current, columns)
+            if soft:
+                deletes_mode.ddl(self.execute, current["target"], "add")
 
     def start_exclusion(self, relation_id, table, epoch, columns, keys):
         """A new generation's excluded names: the registry's list (refused while an
@@ -1098,6 +1128,14 @@ class Backfill(SqlWrite, Apply):
             ).fetchone()[0]
         ):
             raise GenerationFailed(refusal)
+        staged = gen.get("deletes") == "soft"
+        soft = staged if append else self.soft_wanted(relation_id, schema, name)
+        if soft and not staged:
+            deletes_mode.raise_reader(self.execute)
+        if staged and not soft:  # catch-up's tombstones go first (deletes_mode.purge)
+            with self.transaction():
+                self.lease(gen["generation_id"], token).guard()
+                deletes_mode.purge(self.execute, self.staging_current(gen, schema)["target"])
         try:
             staging = self.staging_current(gen, schema)["target"]
             with self.transaction():
@@ -1127,6 +1165,8 @@ class Backfill(SqlWrite, Apply):
                     append_backfill.keep_aside(self, schema, name, previous["generation"])
                 elif previous is not None:
                     self.con.execute(f"DROP TABLE IF EXISTS {target}")
+                if soft != staged:  # the setting changed while the generation ran
+                    deletes_mode.ddl(self.execute, staging, "add" if soft else "drop")
                 if fault:
                     fault("before_rename")
                 try:

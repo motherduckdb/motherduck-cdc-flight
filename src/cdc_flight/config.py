@@ -186,11 +186,16 @@ class ApplyConfig:
     # What a dropped column becomes: "retire" or "remove"; "" is the baked default
     # (drop_mode.py). Never read from the environment: an owner setting.
     dropped_columns: str = ""
+    # What a source delete does to the mirror row: "hard" or "soft"; "" is the baked
+    # default (deletes_mode.py). Never read from the environment: an owner setting.
+    deletes: str = ""
 
     def __post_init__(self):
         identifier(self.source_id)
         if self.dropped_columns not in ("", "retire", "remove"):
             raise ValueError("dropped_columns must be retire or remove")
+        if self.deletes not in ("", "hard", "soft"):
+            raise ValueError("deletes must be hard or soft")
         identifier(self.database)
         if not self.mirror_database:
             object.__setattr__(self, "mirror_database", f"{self.source_id}_mirror")

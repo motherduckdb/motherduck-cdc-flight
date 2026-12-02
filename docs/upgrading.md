@@ -58,6 +58,12 @@ on: ingest stops and the slot keeps WAL until a current release is deployed agai
 exclusion that has taken effect keeps applying even if a Flight later runs an earlier
 release.
 
+### Soft delete is one-way too
+
+The first time a table keeps deleted rows, the source's change log starts requiring a release with soft
+delete (its `min_reader` becomes 5). An earlier release would mishandle those rows, removing them or reviving a row without clearing its mark, so it refuses the source from then on: ingest stops and the slot keeps WAL until a
+current release is deployed again. Turning soft delete off again doesn't lift it.
+
 ### Upgrading to 0.3.0's optional REPLICA IDENTITY FULL
 
 Once every Flight of a source runs 0.3.0, tables with TOAST-capable columns no longer need

@@ -165,6 +165,17 @@ def test_format2_apply_backfill_and_compaction_fields(stores, tmp_path, ops_db):
     )
     third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
     assert (third["dropped_columns"], third["dropped_columns_source"]) == ("remove", "source")
+    # Delete handling (deletes_mode): resolved as the dropped-columns setting is.
+    assert (third["deletes"], third["deletes_source"]) == ("hard", "source")  # dc2's report
+    h.store.con.execute(f"UPDATE {m}.apply_state SET deletes='soft' WHERE relation_id=?", [rel])
+    ops_apply.report_table(ops_db, h.config, "dl1", "public.third", format_version=2)
+    third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+    assert (third["deletes"], third["deletes_source"]) == ("hard", "source")  # kept: no default
+    ops_apply.report_table(
+        ops_db, h.config, "dl2", "public.third", format_version=2, deletes_default="hard"
+    )
+    third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
+    assert (third["deletes"], third["deletes_source"]) == ("soft", "table")
     # A schema hold's diff: shown while the table is needs_action, NULL otherwise.
     diff = {"schema_version": "v2", "missing": [["b", "VARCHAR"]], "added": [["c", "VARCHAR"]]}
     for state, code, expected in (

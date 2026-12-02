@@ -53,7 +53,8 @@ one active generation per table.
      gives catch-up a partial image for a key staging lacks. Such a key implies a later DELETE in [L, H). The
      Python fold defers it (`Apply._merge`'s `defer`, catch-up only): the image isn't written, its key joins
      the generation's `deferred_keys`, and a later DELETE of the key, or a key change away from it, removes it.
-     While the set isn't empty, every page takes the Python fold (`fallback:deferred`), since only it clears
+     A deferred key is one the staging table lacks as a live row (`deletes_mode.LIVE`): a soft-delete table's
+     tombstone doesn't count. While the set isn't empty, every page takes the Python fold (`fallback:deferred`), since only it clears
      the set. At H, a non-empty set fails the generation with the missing-baseline reason: fail closed. The SQL
      fold is unchanged: its baseline clause refuses such a page, which the Python redo then takes. Apply's
      live path keeps the `missing_baseline` hold.

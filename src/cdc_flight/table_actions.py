@@ -28,7 +28,7 @@ import re
 # table_actions.Refused is action_types.Refused (one class, one identity).
 from cdc_flight.action_types import ActionResult, Refused, lsn_or_none, parse_lsn  # noqa: F401
 from cdc_flight.apply import POISON, ApplyError, LeaseBusy
-from cdc_flight.config import lsn_text
+from cdc_flight.config import lsn_text, table_name
 from cdc_flight.mirror import TEXT_TYPES, descriptor_columns, kept_dtype
 
 GAP = "rows touched by commit {} in {} may diverge until a resync"
@@ -993,6 +993,149 @@ def set_dropped_columns(
     return ActionResult("done", table, what, [], shown)
 
 
+# set-deletes -------------------------------------------------------------------------------
+
+# CDC_DELETES: the table's own delete handling, or "default" (the source's, deletes_mode.py).
+DELETES_VALUES = ("hard", "soft", "default")
+DELETES_ONE_WAY = (
+    "this is one-way for the source: once a table keeps deleted rows, older releases "
+    "without soft delete can no longer run this source"
+)
+DELETES_SHOWN = {"soft": "kept and marked", "hard": "removed"}
+
+
+def deletes_confirmation(table, value):
+    return f"SET DELETES {table} {value}"
+
+
+def flags_present(apply, table):
+    """Whether the table's mirror has soft deletes' flag columns (deletes_mode)."""
+    from cdc_flight import deletes_mode
+
+    schema, name = table_name(table)
+    return bool(
+        apply.con.execute(
+            "SELECT count(*) FROM duckdb_columns() WHERE database_name=? AND schema_name=? "
+            "AND table_name=? AND column_name=?",
+            [apply.config.mirror_database, schema, name, deletes_mode.DELETED],
+        ).fetchone()[0]
+    )
+
+
+def set_deletes(
+    apply,
+    table,
+    *,
+    run_id,
+    actor,
+    deletes,
+    dry_run=False,
+    confirm=None,
+    consume=None,
+    fault=None,
+    **_,
+):
+    """Set what a source delete does to this table's mirror row from now on: hard (the row
+    is removed), soft (kept, marked _cdc_deleted), or the source's default. Hard to soft
+    takes effect at the next apply run (which adds the flag columns); soft to hard removes
+    the rows marked deleted and the flag columns now. Refused for an append table, and
+    below releases.SOFT_DELETES. A dry run returns the change and the confirmation; the real
+    run needs exactly it."""
+    from cdc_flight import deletes_mode
+    from cdc_flight.releases import deletes_ready
+
+    relation_id, observed, refused = _start(apply, table)
+    if refused:
+        return refused
+    current = apply.state(relation_id)
+    if current["capture_mode"] == "append":
+        detail = f"{table} is insert-only; its deletes are held or skipped, so delete handling doesn't apply"
+        return ActionResult("refused", table, detail, [], _shown(observed))
+    stored = current.get("deletes")
+    wanted = None if deletes == "default" else deletes
+    after = deletes_mode.effective(wanted, apply.config.deletes)
+    text = deletes_confirmation(table, deletes)
+    present = current["columns"] is not None and flags_present(apply, table)
+    observed.update(
+        deletes=stored or "default",
+        source_deletes=deletes_mode.effective(None, apply.config.deletes),
+        effective_deletes=after,
+        confirm=text,
+    )
+    shown = _shown(observed)
+    if stored == wanted:
+        detail = f"{table}'s delete handling is already {deletes}"
+        return ActionResult("already", table, detail, [], shown)
+    rows = apply.execute(
+        "SELECT command AS c,keyless_guard AS g,not_deployed_by AS n FROM {s}releases"
+    ).fetchall()
+    if not deletes_ready([{"c": c, "g": g, "n": n} for c, g, n in rows]):
+        detail = (
+            f"{table}: delete handling can change once every Flight of this source runs a "
+            "release with soft delete; deploy this release to all of them first"
+        )
+        return ActionResult("refused", table, detail, [], shown)
+    drop = after == "hard" and present
+    if after == "soft" and not present:
+        what = (
+            f"{table}: deleted rows are kept from the next apply run on, marked "
+            "_cdc_deleted with their delete time in _cdc_deleted_at; rows deleted before "
+            f"then are already gone; {DELETES_ONE_WAY}"
+        )
+    elif drop:
+        what = (
+            f"{table}: deleted rows are removed from the next apply run on, and the rows "
+            "already marked deleted are removed now"
+        )
+    else:
+        follows = "this table's setting" if wanted else "this source's default"
+        what = (
+            f"{table}: delete handling stays as it is (deleted rows "
+            f"{DELETES_SHOWN[after]}); from now on it follows {follows}"
+        )
+    if dry_run:
+        return ActionResult("would", table, what, [f"type exactly: {text}"], shown)
+    if confirm != text:
+        return ActionResult("refused", table, f"type exactly: {text}", [], shown)
+    try:
+        token = apply.acquire(relation_id, run_id, token=observed["token"])
+    except LeaseBusy:
+        return ActionResult("busy", table, "an apply run holds this table; retry", [], shown)
+    try:
+        with apply.transaction():
+            apply.guard(relation_id, token)
+            if consume is not None:
+                consume(observed)
+            count = apply.execute(
+                "UPDATE {m}apply_state SET deletes=? WHERE relation_id=? AND token=? "
+                "AND deletes IS NOT DISTINCT FROM ?",
+                [wanted, relation_id, token, stored],
+            ).fetchone()[0]
+            if count != 1:
+                raise _Moved
+            if drop:
+                deletes_mode.purge(apply.execute, current["target"])
+            apply.execute(
+                "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
+                "VALUES (?,?,?,?,?,current_timestamp)",
+                [run_id, relation_id, "set-deletes", observed["applied"], f"{text} by {actor}"],
+            )
+            if fault:
+                fault("before_action_commit")
+        if drop:  # the columns, in a transaction of their own (deletes_mode.purge)
+            with apply.transaction():
+                apply.guard(relation_id, token)
+                deletes_mode.ddl(apply.execute, current["target"], "drop")
+    except _Moved:
+        detail = "the table's setting changed since it was read; run a new dry run"
+        return ActionResult("refused", table, detail, [], shown)
+    except Refused as exc:
+        return ActionResult("refused", table, str(exc), [], shown)
+    finally:
+        apply.release(relation_id, token)
+    return ActionResult("done", table, what, [], shown)
+
+
 # map-columns ------------------------------------------------------------------------------
 
 MAP_WARNING = (
@@ -1217,5 +1360,6 @@ ACTIONS = {
     "start-from-log": start_from_log,
     "accept-types": accept_types,
     "set-dropped-columns": set_dropped_columns,
+    "set-deletes": set_deletes,
     "map-columns": map_columns,
 }

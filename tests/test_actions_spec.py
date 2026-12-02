@@ -63,6 +63,7 @@ def literal(flight, action):
         to_lsn=lsn_text(parse_lsn("0/5a")),
         digest="0123456789ab",
         dropped_columns="retire",
+        deletes="soft",
     )
 
 

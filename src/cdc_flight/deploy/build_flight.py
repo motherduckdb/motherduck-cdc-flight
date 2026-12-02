@@ -293,18 +293,27 @@ ANONYMOUS_STUB = (", anonymously.\n#", "\n")
 
 
 def stub(
-    command, sha, version, owner=None, pg_ca=None, token=None, dropped_columns=None, logs_days=None
+    command,
+    sha,
+    version,
+    owner=None,
+    pg_ca=None,
+    token=None,
+    dropped_columns=None,
+    logs_days=None,
+    deletes=None,
 ):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
     `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
     the Flights secret the install's token comes from (requirements() with token), so the stub hides the token; None, an
     anonymous install, has nothing to hide. `dropped_columns`: the source's default for a
     column dropped at the source (drop_mode.py), baked into apply and table-action only
-    when it isn't the default, so a default stub is unchanged. `logs_days`: the run logs'
+    when it isn't the default, so a default stub is unchanged; `deletes` (deletes_mode.py)
+    likewise. `logs_days`: the run logs'
     retention (run_logs.py), an int from 1 to 30, baked into every command; None (logs
     off) leaves the stub unchanged."""
     owner = _settings(command, owner, pg_ca)
-    from cdc_flight import drop_mode, run_logs
+    from cdc_flight import deletes_mode, drop_mode, run_logs
 
     if logs_days is not None:
         run_logs.check(logs_days)
@@ -313,6 +322,10 @@ def stub(
         drop_mode.check(dropped_columns)
         if command not in drop_mode.COMMANDS:
             raise ValueError(f"--dropped-columns: {command} doesn't apply dropped columns")
+    if deletes is not None:
+        deletes_mode.check(deletes)
+        if command not in deletes_mode.COMMANDS:
+            raise ValueError(f"--deletes: {command} doesn't apply deletes")
     owner_line, argv = "", ""
     if owner is not None:
         values = owner_literal(owner)
@@ -325,6 +338,9 @@ def stub(
     if dropped_columns not in (None, drop_mode.DEFAULT):
         pg_ca_line += f"DROPPED_COLUMNS = {dropped_columns!r}\n"
         bake += "from cdc_flight import drop_mode\n\ndrop_mode.bake(DROPPED_COLUMNS)\n"
+    if deletes not in (None, deletes_mode.DEFAULT):
+        pg_ca_line += f"DELETES = {deletes!r}\n"
+        bake += "from cdc_flight import deletes_mode\n\ndeletes_mode.bake(DELETES)\n"
     if logs_days is not None:
         pg_ca_line += f"LOGS_DAYS = {logs_days!r}\n"
         bake += "from cdc_flight import run_logs\n\nrun_logs.bake(LOGS_DAYS)\n"
@@ -365,6 +381,7 @@ def write(
     token=None,
     dropped_columns=None,
     logs_days=None,
+    deletes=None,
 ):
     """Write the stub to output and its side files next to it. `sha` and `version` must
     come from pinned()."""
@@ -377,6 +394,7 @@ def write(
         token=token,
         dropped_columns=dropped_columns,
         logs_days=logs_days,
+        deletes=deletes,
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(code)
@@ -419,6 +437,9 @@ def main(argv=None):
     # apply and table-action only: the source's default for a column dropped at the
     # source (retire | remove; drop_mode.py). Omitted: retire.
     parser.add_argument("--dropped-columns", choices=["retire", "remove"])
+    # apply, backfill and table-action only: what a source delete does to the mirror row
+    # (hard | soft; deletes_mode.py). Omitted: hard.
+    parser.add_argument("--deletes", choices=["hard", "soft"])
     # Every command: write each run's structured log lines to cdc_ops.run_logs, kept this
     # many days (1-30; run_logs.py). Omitted: logs off.
     parser.add_argument("--logs-days", type=int)
@@ -435,6 +456,7 @@ def main(argv=None):
             "token_secret",
             "dropped_columns",
             "logs_days",
+            "deletes",
         )
         and v is not None
     }
@@ -455,6 +477,7 @@ def main(argv=None):
             token,
             dropped_columns=args.dropped_columns,
             logs_days=args.logs_days,
+            deletes=args.deletes,
         )
     except (TypeError, ValueError) as exc:
         raise SystemExit(f"build_flight.py: {exc}") from None

@@ -61,8 +61,8 @@ class SqlImages:
     def __bool__(self):
         return self.batch.events > 0
 
-    def source(self):
-        return sql_fold.source_sql(self.batch.layout, self.relation_id, self.batch.frames)
+    def source(self, soft=False):
+        return sql_fold.source_sql(self.batch.layout, self.relation_id, self.batch.frames, soft)
 
 
 def excluded_positions(descriptors, desc):
@@ -178,17 +178,20 @@ class SqlWrite:
                 dry_run=dry_run,
             )
         target = current["target"]
+        soft = current.get("soft", False)
         with self.transaction():
             guard()
             self._columns_ddl(current, columns)
+            self._deletes_ddl(current, columns)
             if images:
                 self._sql_merge(
-                    sql_fold.merge_sql(target, current["keys"], columns, images.source())
+                    sql_fold.merge_sql(target, current["keys"], columns, images.source(soft), soft)
                 )
             if dry_run:
                 raise _DryRun()
             if fault:
                 fault("after_merge")
             commit_state()
+        current["soft_ddl"] = None  # committed
         if fault:
             fault("after_commit")

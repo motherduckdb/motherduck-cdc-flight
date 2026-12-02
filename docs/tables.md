@@ -234,6 +234,29 @@ an excluded column's cells with no value, and the mirror has no such column.
   columns" action confirms the list and resyncs the table; no new generation starts
   until then.
 
+## Soft deletes
+
+By default a row deleted at the source is removed from the replica. With soft deletes it stays, marked deleted:
+`_cdc_deleted` is true and `_cdc_deleted_at` holds the delete's commit time (on other rows, false and NULL).
+
+- **Turning it on:** the deploy file's `[apply] deletes = "soft"` sets it for every table of the source; the
+  "Change delete handling" action sets it for one table (`hard`, `soft`, or the source's default). It takes
+  effect once every Flight of the source runs a release with soft delete, at the next apply run. Rows deleted
+  before then are already gone.
+- **Reading only current rows:** filter with `WHERE NOT _cdc_deleted`, or create a view, for example
+  `CREATE VIEW orders_current AS SELECT * FROM orders WHERE NOT _cdc_deleted`.
+- **A row inserted again** at the source is current again, with both columns cleared.
+- **A deleted row's values** are its last known ones. A row deleted while a resync was copying the table may
+  keep only the values its delete carried: under the default replica identity, only its key, with the other
+  columns NULL.
+- **A resync removes rows marked deleted.** It rebuilds the replica from the source, which no longer has
+  them, so after a resync the table holds only rows the source has. Deletes after the resync are marked
+  again.
+- **Turning it off** (`hard`) removes the rows marked deleted and both columns right away.
+- **One-way for the source:** once a table keeps deleted rows, older releases without soft delete can no
+  longer run this source ([upgrading.md](upgrading.md)).
+- Insert-only (append) tables don't have it: their deletes are held or skipped.
+
 ## Held states
 
 A held table keeps its checkpoint, and later runs do not touch it. Raw capture

@@ -146,7 +146,12 @@ APPLY_V2 = extended(
         "dropped_columns VARCHAR,dropped_columns_source VARCHAR,dropped_columns_active BOOLEAN,"
         # Column exclusion: the names the current generation excludes (never mirror
         # columns), JSON ["name", ...]; NULL when none (or a mirror an older build wrote).
-        "excluded_columns VARCHAR",
+        "excluded_columns VARCHAR,"
+        # What a source delete does to the table's mirror row: hard (removed) or soft (kept,
+        # marked _cdc_deleted), resolved from the table's own setting else the source's
+        # default, and where it comes from ('table' or 'source'). NULL until apply reports
+        # them (an older writer: hard).
+        "deletes VARCHAR,deletes_source VARCHAR",
         # Per table: the time at the row's applied_lsn (NULL when unknown or the run's row).
         "apply_runs": "format_version INTEGER,units_applied BIGINT,"
         "applied_through_commit_ts TIMESTAMPTZ",

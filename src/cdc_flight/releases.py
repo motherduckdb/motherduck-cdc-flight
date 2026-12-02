@@ -2,6 +2,7 @@
 
 import logging
 
+from cdc_flight.deletes_mode import SOFT_DELETES  # tests read it here too
 from cdc_flight.exclusion import EXCLUSION  # noqa: F401 (tests read it here)
 from cdc_flight.mirror import COLUMN_RETIRE, FORMAT3, NATIVE_TYPES  # noqa: F401 (tests read them here)
 
@@ -35,7 +36,9 @@ LOG_READERS = RELEASE_STAMPED + ("ingest", "compact", "epoch", "delete-source")
 # table may use the default identity once every Flight that reads the log runs it (the
 # preflight, ingest and add-table checks, and backfill catch-up's deferral, wait for it).
 IDENTITY_DEFAULT = 7
-STAMP = {command: IDENTITY_DEFAULT for command in LOG_READERS}
+# Soft deletes (deletes_mode.SOFT_DELETES, 8): a table's soft setting takes effect only once
+# every log reader handles a soft table (apply.soft_deletes).
+STAMP = {command: SOFT_DELETES for command in LOG_READERS}
 
 
 # The log readers a deploy file's `[destructive] enabled = false` leaves undeployed
@@ -67,12 +70,23 @@ def identity_default_ready(rows):
     """Whether TOAST-capable tables may use the default replica identity: every command
     that opens the log records IDENTITY_DEFAULT or later, or is declared not deployed
     (rows: {"c": command, "g": level, "n": not_deployed_by}, as exclusion_ready's)."""
+    return log_readers_at(rows, IDENTITY_DEFAULT)
+
+
+def deletes_ready(rows):
+    """Whether a soft delete setting takes effect: every log reader records SOFT_DELETES
+    or later, or is declared not deployed (rows as identity_default_ready's)."""
+    return log_readers_at(rows, SOFT_DELETES)
+
+
+def log_readers_at(rows, level):
+    """Every LOG_READERS command records `level` or later, or is declared not deployed."""
     by_command = {r["c"]: r for r in rows or ()}
     for command in LOG_READERS:
         row = by_command.get(command)
         if row is None or (row["g"] is None and row["n"] is None):
             return False
-        if row["g"] is not None and row["g"] < IDENTITY_DEFAULT:
+        if row["g"] is not None and row["g"] < level:
             return False
     return True
 

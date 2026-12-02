@@ -296,6 +296,7 @@ APPLY_STATE: Mapping[str, tuple[str, int]] = {
     "membership:_relabel": ("out_of_scope", 1),
     "table_actions:accept_types": ("out_of_scope", 1),
     "table_actions:set_dropped_columns": ("out_of_scope", 1),
+    "table_actions:set_deletes": ("out_of_scope", 1),
     "type_identity:accept": ("out_of_scope", 1),
 }
 # Statements that assign apply_state.generation_id (INSERT or SET), by site: publish's

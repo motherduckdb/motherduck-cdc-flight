@@ -922,6 +922,58 @@ def test_the_dropped_columns_default_is_baked_into_apply_and_table_action_only(t
         df.load_source(source_file(tmp_path, name="bad.toml", **bad))
 
 
+SOFT = {'# [apply]\n# dropped_columns = "retire"': '[apply]\ndeletes = "soft"'}
+
+
+def test_the_deletes_default_is_baked_into_apply_and_table_action_only(tmp_path):
+    """[apply] deletes: absent or "hard" leaves every stub as before; "soft" bakes it into
+    the apply, backfill and table-action stubs (backfill resolves a new generation's
+    setting), never a config key; anything else is refused."""
+    plain = df.load_source(source_file(tmp_path))
+    assert plain.deletes == "hard"
+    soft = df.load_source(source_file(tmp_path, name="soft.toml", **SOFT))
+    assert soft.deletes == "soft"
+    ids = {c: str(uuid.UUID(int=i + 1)) for i, c in enumerate(df.ORDER)}
+    for command in df.ORDER:
+        before = df.desired(plain, command, ids, VERSION)
+        after = df.desired(soft, command, ids, VERSION)
+        baked = command in ("apply", "backfill", "table-action")
+        assert ("DELETES = 'soft'" in after.source_code) is baked, command
+        assert (before.source_code == after.source_code) is not baked, command
+        assert df.baked_deletes(after.source_code) == ("soft" if baked else "hard")
+        assert before.config == after.config  # never a Flight config key
+    bad = {'# [apply]\n# dropped_columns = "retire"': '[apply]\ndeletes = "purge"'}
+    with pytest.raises(df.SourceError, match="apply.deletes must be one of"):
+        df.load_source(source_file(tmp_path, name="bad.toml", **bad))
+
+
+def test_a_changed_deletes_default_is_named_in_the_plan_and_its_digest(tmp_path, capsys):
+    """The deployed apply stub bakes one default and the file now says the other: the
+    plan's apply line names the consequence (approved texts), and the digest covers it.
+    A first deploy (nothing deployed) or an unchanged default names nothing."""
+    md = FakeMD()
+    soft = source_file(tmp_path, name="soft.toml", **SOFT)
+    code, out = run(md, soft, capsys=capsys)
+    assert code == 0 and df.DELETES_TO_SOFT not in out  # creates: no deployed default
+    assert run(md, soft, "--apply", capsys=capsys)[0] == 0
+    code, out = run(md, soft, capsys=capsys)
+    assert code == 0 and df.DELETES_TO_HARD not in out
+    hard = source_file(tmp_path)
+    code, out = run(md, hard, capsys=capsys)
+    lines = [line for line in out.splitlines() if df.DELETES_TO_HARD in line]
+    assert code == 0 and len(lines) == 1 and lines[0].split()[0] == "apply", out
+    step = next(s for s in df.plan(md, df.load_source(hard), VERSION) if s.command == "apply")
+    assert step.warning == df.DELETES_TO_HARD
+    assert step.key()[-1] == df.DELETES_TO_HARD  # in the digest
+    assert run(md, hard, "--apply", capsys=capsys)[0] == 0
+    assert df.DELETES_TO_HARD not in run(md, hard, capsys=capsys)[1]  # now deployed hard
+    code, out = run(md, soft, capsys=capsys)  # hard -> soft: one-way
+    lines = [line for line in out.splitlines() if df.DELETES_TO_SOFT in line]
+    assert code == 0 and len(lines) == 1 and lines[0].split()[0] == "apply", out
+    step = next(s for s in df.plan(md, df.load_source(soft), VERSION) if s.command == "apply")
+    assert step.key()[-1] == df.DELETES_TO_SOFT
+
+
 # --- the release levels (recorded after a clean read-back) --------------------------------
 
 

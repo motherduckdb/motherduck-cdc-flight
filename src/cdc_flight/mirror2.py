@@ -117,7 +117,7 @@ def to_v1(event, names, positions=None, excluded=()):
     return dict(event, full_old=kind == OLD_FULL, payload={"old": old, "new": new})
 
 
-def fold(state, events, keys, mirror_names, descriptors, *, float_keys):
+def fold(state, events, keys, mirror_names, descriptors, *, float_keys, soft=False):
     """mirror.fold over format 2's logical table events (no COMMIT or control rows; a
     TRUNCATE already expanded per relation, which fold blocks as before).
 
@@ -137,4 +137,4 @@ def fold(state, events, keys, mirror_names, descriptors, *, float_keys):
                 layout = layouts[key] = (names, {name: i for i, name in enumerate(names)})
             yield to_v1(event, *layout)
 
-    return mirror.fold(state, presented(), keys, mirror_names, float_keys=float_keys)
+    return mirror.fold(state, presented(), keys, mirror_names, float_keys=float_keys, soft=soft)

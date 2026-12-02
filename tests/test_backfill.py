@@ -692,8 +692,8 @@ def test_ambiguous_backfill_start_keeps_its_pin(stores, populated, monkeypatch):
     relation_id, _ = backfill.registered(pairs)
     real = backfill._start
 
-    def lost(*args):
-        real(*args)
+    def lost(*args, **kw):
+        real(*args, **kw)
         raise ConnectionError("commit response lost")
 
     with monkeypatch.context() as patch:
