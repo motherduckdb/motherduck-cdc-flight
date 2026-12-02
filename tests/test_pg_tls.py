@@ -77,6 +77,25 @@ def test_a_tampered_bundle_fails_before_anything_connects(monkeypatch):
         pg_ca.ca_file()
 
 
+def test_the_supabase_root_matches_its_pin_and_is_one_self_signed_root(tmp_path):
+    pem = pg_ca._checked("supabase")
+    assert hashlib.sha256(pem.encode()).hexdigest() == pg_ca.SUPABASE_2021_SHA256
+    blocks = re.findall(
+        r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----\n", pem, flags=re.S
+    )
+    assert blocks == [pem]
+    der = ssl.PEM_cert_to_DER_cert(pem)
+    assert hashlib.sha256(der).hexdigest().startswith("807025ad50d4ed21")  # the fingerprint
+    path = tmp_path / "supabase.pem"
+    path.write_text(pem)
+    cert = ssl._ssl._test_decode_cert(str(path))
+    subject = {k: v for rdn in cert["subject"] for k, v in rdn}
+    assert subject["commonName"] == "Supabase Root 2021 CA"
+    assert cert["subject"] == cert["issuer"]  # self-signed
+    assert cert["serialNumber"] == "6CBC4CA1DEB63F692D0A2024C67289C2D13D54F6"
+    assert cert["notAfter"] == "Apr 26 10:56:53 2031 GMT"
+
+
 GLOBAL = "rds-global"
 
 
