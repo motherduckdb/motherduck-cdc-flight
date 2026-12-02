@@ -467,6 +467,10 @@ human approved, ask again: don't leave a new slot unread.
    - A `no_key` table fails the first registration. Its message carries the statement to
      run; take it back to the human (step 5), and leave the table out of `CDC_TABLES` and
      the publication until it's fixed, or add it later (step 9).
+   - "<table>: set REPLICA IDENTITY FULL for TOAST-capable columns" on a table left at the
+     default identity: preflight accepts that only once every Flight of the source is
+     deployed at this release. Run it as the deployed "Preflight" Flight after step 7, not
+     from a local checkout.
    - Every check (tables, publication, heartbeat, capacity, permissions) runs before
      anything is written, so a refusal leaves nothing to clean up.
    - **If the first preflight fails during provisioning** (rare: a DDL error from a race,
