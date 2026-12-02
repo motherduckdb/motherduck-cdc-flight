@@ -130,11 +130,13 @@ MAIN_REF = "origin/main"
 CLEAN = ("src", "scripts", "pyproject.toml")
 
 
-RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+")
+# A release: X.Y.Z, or a release candidate X.Y.ZrcN, in PEP 440's canonical form (what the
+# tag vX.Y.Z[rcN], pyproject's version and the installed metadata all say).
+RELEASE = re.compile(r"[0-9]+\.[0-9]+\.[0-9]+(?:rc[0-9]+)?")
 
 
 def released(package):
-    """True for a PyPI release (X.Y.Z), False for a commit SHA."""
+    """True for a PyPI release (X.Y.Z or X.Y.ZrcN), False for a commit SHA."""
     return bool(RELEASE.fullmatch(package or ""))
 
 

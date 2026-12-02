@@ -893,7 +893,9 @@ def test_a_release_package_takes_no_token_secret(tmp_path):
         df.load_source(path)
 
 
-@pytest.mark.parametrize("package", ["0.1", "v0.1.0", "0.1.0rc1", "main"])
+@pytest.mark.parametrize(
+    "package", ["0.1", "v0.1.0", "0.1.0-rc1", "0.1.0RC1", "0.1.0a1", "0.1.0.dev1", "main"]
+)
 def test_a_package_is_a_commit_or_a_release(tmp_path, package):
     with pytest.raises(df.SourceError, match="or a PyPI release X.Y.Z"):
         df.load_source(source_file(tmp_path, **{SHA: package}))
@@ -1467,3 +1469,17 @@ def test_delete_source_needs_room_for_its_wait_and_cleanup(tmp_path, runtime, ok
 def test_other_flights_keep_the_60_second_floor(tmp_path):
     text = EXAMPLE.read_text() + "\n[flights.epoch]\nmax_runtime_sec = 60\n"
     assert df.load_source(source_file(tmp_path, text=text)).flights["epoch"].max_runtime_sec == 60
+
+
+def test_a_release_candidate_is_a_release(tmp_path, capsys, monkeypatch):
+    """0.3.0rc1 (PEP 440's canonical form): pinned from PyPI like a final release, never
+    taken for a commit."""
+    monkeypatch.setattr(df.build_flight, "on_pypi", lambda version: None)
+    md, path = FakeMD(), source_file(tmp_path, **{SHA: "0.3.0rc1"})
+    assert df.load_source(path).package == "0.3.0rc1"
+    assert build_flight.released("0.3.0rc1") and build_flight.released("0.3.0")
+    code, out = run(md, path, "--apply", capsys=capsys)
+    assert code == 0, out
+    v = md.current("cdc-shop-ingest")
+    assert v["requirements_txt"] == "motherduck-pg-cdc-flight==0.3.0rc1\n"
+    assert "EXPECTED_SHA = None\n" in v["source_code"]
