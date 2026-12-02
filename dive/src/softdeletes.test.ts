@@ -14,7 +14,7 @@ test('the approved copy, exactly', () => {
   assert.equal(DELETES_HINT.join(''), 'Deleted rows stay in the replica with _cdc_deleted set; filter with WHERE NOT _cdc_deleted.');
   // the code spans are the odd parts
   assert.deepEqual(DELETES_HINT.filter((_, i) => i % 2), ['_cdc_deleted', 'WHERE NOT _cdc_deleted']);
-  assert.deepEqual(DELETES_CHOICES.map(([v]) => v), ['soft', 'hard', 'default']);
+  assert.deepEqual(DELETES_CHOICES, [['soft', 'Keep deleted rows'], ['hard', 'Remove deleted rows'], ['default', 'Use the source default']]);
 });
 
 test('the config: CDC_DELETES on every table-action run; the choice, then the dry run’s confirmation', () => {

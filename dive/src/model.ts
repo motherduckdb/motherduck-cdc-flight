@@ -299,7 +299,7 @@ export const DELETES_LABEL = 'Deletes';
 export const DELETES_SHOWN: Record<string, string> = { soft: 'kept and marked', hard: 'removed' };
 export const DELETES_HINT = ['Deleted rows stay in the replica with ', '_cdc_deleted', ' set; filter with ', 'WHERE NOT _cdc_deleted', '.'];
 /** The "Change delete handling" choices: CDC_DELETES value and button label. */
-export const DELETES_CHOICES: [string, string][] = [['soft', 'Keep and mark'], ['hard', 'Remove'], ['default', 'Use the source default']];
+export const DELETES_CHOICES: [string, string][] = [['soft', 'Keep deleted rows'], ['hard', 'Remove deleted rows'], ['default', 'Use the source default']];
 /** The row's value: each name quoted, as 'email', 'phone'. */
 export const quotedNames = (names: string[]) => names.map((n) => `'${n}'`).join(', ');
 
