@@ -70,6 +70,15 @@ experimental release without official support. How to work in the repository is 
 - a soft-delete mode (**done**, item 12);
 - upgrade commands that need no repository checkout (**done**, item 7).
 
+**Planned for 0.4.0** (roadmap only: each needs a design first):
+
+- schema changes without holds: renames settled automatically, compatible type changes applied in place,
+  and an opt-in policy for incompatible ones (item 6);
+- column hashing: a keyed hash of a column's values instead of excluding it (item 15);
+- row filters on the publication (item 16);
+- slot loss and failover: resyncing every queued table at once after a slot recovery, and PostgreSQL 17
+  failover slots (item 17).
+
 A pre-production soak on realistic traffic follows 0.3.0. The items below keep their detail.
 
 1. **Provider qualification**, in this order: Amazon Aurora PostgreSQL (**done** 2026-12-01: 17.11 from the writer;
@@ -97,10 +106,15 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    holds the table, and a DELETE holds it unless `ignore_deletes` is set. Candidates under `REPLICA
    IDENTITY FULL`: a multiset delete/update matching one row equal to the old image, or recording each
    change as history. It changes append apply, not the frozen protocol files.
-6. **Dropped and renamed columns, follow-up.** Done: an unambiguous drop is retired or removed without a
+6. **Schema changes without holds** (0.4.0). Done: an unambiguous drop is retired or removed without a
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
-   Next: settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
-   would also catch a same-name drop and re-add.
+   Next:
+   - settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
+     would also catch a same-name drop and re-add;
+   - widen a `DECIMAL` or VARCHAR-compatible mirror column in place when the source type grows, instead of
+     holding the table for a resync;
+   - an opt-in, per-source policy for an incompatible type change: add a new mirror column for the new type
+     instead of holding.
 7. **Upgrade experience.** **Done:** the deploy tools ship as `cdc-flight-deploy flights|dive|notifier`,
    so an upgrade is one `uvx --from motherduck-pg-cdc-flight==X.Y.Z` command per step, without a
    repository checkout; an installed command deploys its own release only, and a commit pin still uses a
@@ -137,6 +151,22 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    will refuse such tables before a backfill. A table still qualifies when the role is exempt (it owns the table
    without `FORCE ROW LEVEL SECURITY`, or has `BYPASSRLS`) or has its own policy that reads every row; a table
    already published is reported, not refused.
+
+15. **Column hashing** (0.4.0). Beside excluding a column, a "hash" mode that stores a keyed HMAC of each
+   value, so the column can still be joined and compared without its clear value. It needs its own key design
+   (where the key lives, rotation) and is likely a change-log format change, so it needs a version and cutover
+   plan.
+16. **Row filters** (0.4.0). A table with a row filter in the publication (PostgreSQL 15+) is refused today
+   (`publication_filter`, [docs/limits.md](docs/limits.md)), because a filter changes what pgoutput sends: an
+   UPDATE that moves a row into or out of the filter arrives as an INSERT or a DELETE. Supporting them needs a
+   design.
+17. **Slot loss and failover** (0.4.0).
+   - Small: after a slot recovery, one action that resyncs every queued table, instead of one table per
+     "Resync next queued table" action.
+   - Medium: PostgreSQL 17 failover slots. Create the slot with `failover = true`; preflight checks
+     `sync_replication_slots` and `synchronized_standby_slots`; ingest accepts a promoted server whose slot
+     is already there. Qualify it with a real failover, self-managed or on an RDS Multi-AZ DB cluster.
+   - Optional: the `pg_failover_slots` extension for PostgreSQL 13 to 16.
 
 ## Constraints
 
