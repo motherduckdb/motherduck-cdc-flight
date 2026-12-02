@@ -253,10 +253,11 @@ def test_below_the_level_a_soft_table_stays_soft(source):
 
 @pytest.mark.postgres
 @pytest.mark.parametrize("fold", ["sql", "python"])
-def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold):  # noqa: F811
+def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold, monkeypatch):  # noqa: F811
     """The first copy and a resync build staging with the flag columns; a resync drops
     the old mirror's tombstones (the approved Q6 = A), while deletes during its catch-up
-    are marked in the new mirror. Live rows always equal the source."""
+    are marked in the new mirror. Live rows always equal the source. The source's default
+    is soft as a deployed Flight has it: baked into the stub, not in the config."""
     from dataclasses import replace
 
     from test_backfill import drive
@@ -268,7 +269,9 @@ def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold)
     source, _, ingest, log, fixture = populated
     stamp_soft(log)
     pairs = f"{source.schema}.pairs"
-    config = replace(fixture.config, tables=(pairs,), deletes="soft")
+    monkeypatch.setattr(deletes_mode, "_baked", "soft")  # the stub's deletes_mode.bake
+    config = replace(fixture.config, tables=(pairs,))
+    assert config.deletes == ""
     backfill = Backfill(stores[0].con, config, fold=fold)
     con, m = stores[0].con, backfill.mirror
 
@@ -306,3 +309,27 @@ def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold)
         assert marked and all(r[2] > 3 for r in marked)
     finally:
         backfill.close()
+
+
+def test_backfill_resolves_the_baked_default(source, monkeypatch):
+    """A backfill Flight's config has no deletes key: a new generation's staging follows the
+    source's default its stub bakes (deletes_mode.COMMANDS has backfill), else the table's."""
+    from cdc_flight.backfill import Backfill
+
+    assert "backfill" in deletes_mode.COMMANDS
+    s = source()
+    s.commit(I("1", "x", "y"))
+    s.apply()
+    from dataclasses import fields
+
+    from cdc_flight.config import ApplyConfig, BackfillConfig
+
+    shared = {f.name: getattr(s.side.config, f.name) for f in fields(ApplyConfig)}
+    backfill = Backfill(s.side.con, BackfillConfig(**shared))
+    assert backfill.config.deletes == ""
+    assert backfill.soft_wanted(OID, "public", "items") is False
+    monkeypatch.setattr(deletes_mode, "_baked", "soft")
+    assert backfill.soft_wanted(OID, "public", "items") is True
+    m = s.side.apply.mirror
+    s.side.con.execute(f"UPDATE {m}._cdc.apply_state SET deletes='hard' WHERE relation_id=?", [OID])
+    assert backfill.soft_wanted(OID, "public", "items") is False  # the table's own setting

@@ -3,15 +3,17 @@
 (`_cdc_deleted`, with the delete's commit time in `_cdc_deleted_at`).
 
 The source's default is an owner setting: the deploy file's `[apply] deletes`, baked into
-the apply and table-action stubs (build_flight.py, as drop_mode's), never a Flight config key
-a runner could override. A table's own setting (apply_state.deletes, the table-action
+the apply, backfill and table-action stubs (build_flight.py, as drop_mode's: backfill too,
+since a new generation's staging follows the setting), never a Flight config key a runner
+could override. A table's own setting (apply_state.deletes, the table-action
 `set-deletes`) overrides it. Soft mode takes effect only at SOFT_DELETES.
 """
 
 MODES = ("hard", "soft")
 DEFAULT = "hard"
-# The commands whose stub may bake a default (build_flight.stub, deploy_flights).
-COMMANDS = ("apply", "table-action")
+# The commands whose stub may bake a default (build_flight.stub, deploy_flights): every one
+# that resolves a table's setting (backfill: Backfill.soft_wanted).
+COMMANDS = ("apply", "backfill", "table-action")
 
 # A soft table's flag columns: physical, after the mirror columns, never in the stored
 # column list (apply_state.columns), like _cdc_commit_lsn. DuckDB can't ADD a column with a
@@ -25,7 +27,7 @@ FLAG_COLUMNS = (
 )
 # The one live-row predicate (mirror alias `m`): the soft MERGE's partial-upsert refusal,
 # Python's baseline precheck and backfill catch-up's deferral all use it.
-LIVE = f"NOT m.{DELETED}"
+LIVE = f"NOT coalesce(m.{DELETED},false)"  # NULL never occurs (every write sets it)
 # The release level from which every command that opens the change log handles soft
 # tables (releases.LOG_READERS; deletes_ready): a soft setting takes effect only then.
 SOFT_DELETES = 8

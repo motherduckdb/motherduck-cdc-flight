@@ -112,7 +112,7 @@ def main():
     parser.add_argument(
         "--deletes",
         choices=["hard", "soft"],
-        help="apply, table-action run by hand: the source's default for a source delete "
+        help="apply, backfill, table-action run by hand: the source's default for a source delete "
         "(a Flight's stub bakes the deploy file's instead)",
     )
     args = parser.parse_args()

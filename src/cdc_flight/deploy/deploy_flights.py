@@ -152,7 +152,7 @@ class Source:
     # the default, or remove; drop_mode.py), baked into the apply and table-action stubs.
     dropped_columns: str = "retire"
     # [apply] deletes: what a source delete does to the mirror row (hard, the default, or
-    # soft; deletes_mode.py), baked into the apply and table-action stubs.
+    # soft; deletes_mode.py), baked into the apply, backfill and table-action stubs.
     deletes: str = "hard"
     # [alerts]: (rule, threshold, enabled, muted_until) rows for cdc_ops.alert_settings; rule
     # '*' carries a source-wide muted_until. Not a Flight setting: no plan or stub changes.

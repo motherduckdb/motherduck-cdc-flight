@@ -437,8 +437,8 @@ def main(argv=None):
     # apply and table-action only: the source's default for a column dropped at the
     # source (retire | remove; drop_mode.py). Omitted: retire.
     parser.add_argument("--dropped-columns", choices=["retire", "remove"])
-    # apply and table-action only: what a source delete does to the mirror row (hard |
-    # soft; deletes_mode.py). Omitted: hard.
+    # apply, backfill and table-action only: what a source delete does to the mirror row
+    # (hard | soft; deletes_mode.py). Omitted: hard.
     parser.add_argument("--deletes", choices=["hard", "soft"])
     # Every command: write each run's structured log lines to cdc_ops.run_logs, kept this
     # many days (1-30; run_logs.py). Omitted: logs off.
