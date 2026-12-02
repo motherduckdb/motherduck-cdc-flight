@@ -3,9 +3,15 @@
 # A new source's change log is format 3 from its first unit (dev-docs/log-format.md,
 # format 3): bootstrap consults no gate (there's no store, so no levels yet), and an older
 # Flight refuses the new store.
+import importlib.metadata
+
+import duckdb
+
+from cdc_flight.attach import LocalStore, attach_motherduck
+from cdc_flight.config import quoted
 from cdc_flight.format3 import Binding, UnitConfig
 from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.releases import identity_default_from
+from cdc_flight.releases import deployed_levels, identity_default_from
 from cdc_flight.runtime import _catalog, _configured, open_log
 
 
@@ -38,14 +44,6 @@ OBJECT_STAGES = frozenset({"objects_missing", "after_objects_created", "after_ob
 def deployed(con, config, ops_database):
     """releases.deployed_levels for a new source, from cdc_ops.flights (`ops_database`;
     None, a local store or no such table: nothing deployed, so the gate stays closed)."""
-    import importlib.metadata
-
-    import duckdb
-
-    from cdc_flight.attach import LocalStore, attach_motherduck
-    from cdc_flight.config import quoted
-    from cdc_flight.releases import deployed_levels
-
     if not ops_database:
         return {}, [], False
     try:
