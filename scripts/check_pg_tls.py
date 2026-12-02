@@ -25,7 +25,7 @@ from psycopg2.extensions import make_dsn, parse_dsn  # noqa: E402
 
 from cdc_flight import pg_ca  # noqa: E402
 from cdc_flight.config import IngestConfig  # noqa: E402
-from cdc_flight.preflight import connect  # noqa: E402
+from cdc_flight.preflight import connect, ipv4_refusal  # noqa: E402
 
 
 def main():
@@ -61,6 +61,10 @@ def main():
         print(f"FAIL host name: did not connect ({type(exc).__name__})")
         ok = False
 
+    why = ipv4_refusal(host)
+    if why:
+        print(f"FAIL host=IP: {why}")
+        raise SystemExit(1)
     address = socket.getaddrinfo(host, None, socket.AF_INET)[0][4][0]
     by_ip = replace(config, dsn=make_dsn(dsn, host=address))
     try:

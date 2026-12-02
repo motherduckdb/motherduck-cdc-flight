@@ -134,6 +134,7 @@ for step 4's links.
    direct endpoint, from MotherDuck's Flight egress addresses for the org's region. These
    are two fixed IPs per region, listed in MotherDuck's docs:
    [Connecting to external systems](https://motherduck.com/docs/concepts/flights/#connecting-to-external-systems).
+   Flights connect over IPv4 only: an endpoint with only an IPv6 address can't be reached.
    Also admit the agent's own machine for step 5's read-only checks, or skip those and
    let preflight be the first network test. Either way, preflight (step 8) is the first
    connection from MotherDuck itself.
