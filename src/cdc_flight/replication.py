@@ -99,12 +99,26 @@ class ReplicationStream:
             f"START_REPLICATION SLOT {slot} LOGICAL {lsn_text(start_lsn)} "
             f"(proto_version '1', publication_names '{publication}')".encode()
         )
-        result = self.conn.get_result()
+        result = self._result()
         if result is None or result.status != pq.ExecStatus.COPY_BOTH:
             raise ReplicationError("START_REPLICATION was refused")
         self.streaming = True
         self.acked = start_lsn
         self._send_status()
+
+    def _result(self):
+        """The next result, waited for with select: psycopg's blocking get_result holds the
+        GIL while it waits, which would stall an SSH tunnel's forward (see connect)."""
+        try:
+            while self.conn.flush() == 1:
+                select.select([], [self.fileno()], [])
+            while True:
+                self.conn.consume_input()
+                if not self.conn.is_busy():
+                    return self.conn.get_result()
+                select.select([self.fileno()], [], [])
+        except psycopg.Error:
+            raise ReplicationError("the replication connection failed") from None
 
     def acknowledge(self, lsn):
         """Report `lsn` as flushed. Never moves backwards."""

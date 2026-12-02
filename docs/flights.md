@@ -482,6 +482,30 @@ bytes don't match their pin fails before it connects.
   `pg_ca.CAS` entry. The alternative, the system trust store (`sslrootcert=system`), would
   trust any public CA for a name.
 
+## SSH tunnel
+
+A source whose database has no public endpoint connects through an SSH bastion host
+([setup.md](setup.md#bastion-host-private-databases) has the bastion's configuration). The deploy
+file's `[ssh]` section:
+
+- `host`, `port` (default 22) and `user`: the bastion and the tunnel's user.
+- `host_key`: the bastion's public host key, pinned, as one known_hosts-style line
+  (`ssh-ed25519`, `ecdsa-sha2-nistp256/384/521` or `ssh-rsa`, then the base64). Only that key
+  type is negotiated, and a different key is refused before the Flight authenticates.
+- `secret`: the Flights secret holding `SSH_PRIVATE_KEY`, the base64 of an unencrypted OpenSSH
+  private key file on one line. It's attached to the PostgreSQL Flights only.
+
+The settings are baked into the PostgreSQL Flights' sources, like `pg_ca`. A run's config can't
+change them; changing them takes a redeploy. Those Flights install
+`motherduck-pg-cdc-flight[ssh]`, which adds pinned paramiko and cryptography. The DSN keeps the
+database's own host name, which the bastion resolves, and TLS runs end to end: with `pg_ca`,
+`verify-full` checks the database's name. An RDS database behind a tunnel must set `pg_ca`.
+
+The errors name the step that failed: the bastion unreachable on its port, a host key that
+doesn't match `host_key` (both fingerprints shown), the key rejected, forwarding to the database
+refused, a key that's passphrase-protected or unreadable, the tunnel closing during a run, a DSN
+with more than one host, an RDS host without a CA option, and an install without the ssh extra.
+
 ## Config
 
 Every key is declared on the Flight with a `""` default, which means "use the

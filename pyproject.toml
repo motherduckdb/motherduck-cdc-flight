@@ -23,7 +23,7 @@ classifiers = [
 dependencies = ["duckdb==1.5.6", "psycopg2-binary==2.9.11", "psycopg[binary]==3.3.7", "pyarrow==23.0.1"]
 
 # `[ssh]`: an SSH tunnel to a bastion host (cdc_flight/ssh_tunnel.py), installed only by the Flights of
-# a source with one. Pinned exactly, its whole closure (uv pip compile; tests/test_ssh_extra.py).
+# a source with one. Pinned exactly, its whole closure (uv pip compile; tests/test_ssh_deploy.py).
 [project.optional-dependencies]
 ssh = [
     "bcrypt==5.1.0",

@@ -577,3 +577,58 @@ def test_postgres_through_the_tunnel(monkeypatch, pg_dsn):
     finally:
         con.close()
     assert ssh_tunnel._tunnel is not None and ssh_tunnel._tunnel.port is not None
+
+
+def test_a_failed_first_open_is_reported_again_not_as_a_missing_key(monkeypatch):
+    """The key leaves the environment at the first attempt: a later connection in the same
+    run gets that attempt's error again (E1 here), with no second knock on the bastion."""
+    s = setup()
+    closed = socket.create_server(("127.0.0.1", 0))
+    port = closed.getsockname()[1]
+    closed.close()
+    s.bake(monkeypatch, port=port)
+    with pytest.raises(ssh_tunnel.TunnelError) as first:
+        ssh_tunnel.local_port("127.0.0.1", s.echo.port)
+    attempts = []
+    monkeypatch.setattr(ssh_tunnel.Tunnel, "open", lambda self: attempts.append(1))
+    with pytest.raises(ssh_tunnel.TunnelError) as second:
+        ssh_tunnel.local_port("127.0.0.1", s.echo.port)
+    assert str(second.value) == str(first.value) == ssh_tunnel.E1.format(port=port)
+    assert attempts == []
+
+
+def test_a_channel_on_a_dead_transport_is_a_drop_not_a_refusal(monkeypatch):
+    s = setup()
+    s.bake(monkeypatch)
+    ssh_tunnel.local_port("127.0.0.1", s.echo.port)
+    tunnel = ssh_tunnel._tunnel
+    tunnel.transport.close()
+    before = ssh_tunnel.refusals()
+    assert tunnel.channel() is None
+    assert ssh_tunnel.refusals() == before and tunnel.dead
+    with pytest.raises(ssh_tunnel.TunnelError) as exc:
+        tunnel.probe()
+    assert str(exc.value) == ssh_tunnel.E7
+
+
+def test_the_base_package_imports_without_the_extra():
+    """A source without a tunnel installs no paramiko: every module still imports."""
+    import subprocess
+    import sys
+
+    probe = (
+        "import builtins, importlib, pkgutil\n"
+        "real = builtins.__import__\n"
+        "def block(name, *a, **k):\n"
+        "    if name.split('.')[0] in ('paramiko', 'cryptography', 'nacl', 'bcrypt'):\n"
+        "        raise ImportError(name)\n"
+        "    return real(name, *a, **k)\n"
+        "builtins.__import__ = block\n"
+        "import cdc_flight\n"
+        "for m in pkgutil.iter_modules(cdc_flight.__path__):\n"
+        "    if not m.ispkg:\n"
+        "        importlib.import_module('cdc_flight.' + m.name)\n"
+        "print('ok')\n"
+    )
+    out = subprocess.run([sys.executable, "-c", probe], capture_output=True, text=True)
+    assert out.stdout.strip() == "ok", out.stderr[-2000:]

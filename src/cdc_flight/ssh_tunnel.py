@@ -106,6 +106,7 @@ class TunnelConfigError(TunnelError):
 
 _baked = None
 _tunnel = None
+_failed = None  # the first open's TunnelError: re-raised, never retried in the same run
 _lock = threading.Lock()
 
 
@@ -281,13 +282,19 @@ class Tunnel:
         paramiko = _paramiko()
         s = self.settings
         kind, pinned = parse_host_key(s["host_key"])
-        reached = False
+        reached, sock = False, None
         try:
-            socket.getaddrinfo(s["host"], s["port"], socket.AF_INET, socket.SOCK_STREAM)
-            sock = socket.create_connection((s["host"], s["port"]), timeout=TIMEOUT)
+            # IPv4 only (Flights have no IPv6 egress), resolved once.
+            family, kind_, proto, _, address = socket.getaddrinfo(
+                s["host"], s["port"], socket.AF_INET, socket.SOCK_STREAM
+            )[0]
+            sock = socket.socket(family, kind_, proto)
+            sock.settimeout(TIMEOUT)
+            sock.connect(address)
             reached = True
         except OSError:
-            pass
+            if sock is not None:
+                sock.close()
         if not reached:
             raise TunnelError(E1.format(port=s["port"]))
         _keepalive(sock)
@@ -344,12 +351,18 @@ class Tunnel:
                 "direct-tcpip", self.target, ("127.0.0.1", self.port or 0), timeout=TIMEOUT
             )
         except Exception:  # noqa: BLE001 - ChannelException, SSHException, EOF: refused
-            self.refusals += 1
+            if self.transport.is_active():
+                with self._clients_lock:
+                    self.refusals += 1
+            else:
+                self.died()  # a dropped tunnel (E7), not a refused forward (E4)
             return None
 
     def probe(self):
         """Open and close one channel: E4 when the bastion won't forward to the database."""
         chan = self.channel()
+        if chan is None and self.dead:
+            raise TunnelError(E7)
         if chan is None:
             raise TunnelError(E4.format(user=self.settings["user"]))
         chan.close()
@@ -456,14 +469,22 @@ class Tunnel:
 
 
 def _open(target):
-    global _tunnel
+    global _tunnel, _failed
     if _baked is None:
         raise TunnelConfigError("no SSH tunnel is baked into this Flight")
     with _lock:
+        if _failed is not None:
+            # The key left the environment at the first attempt: report that attempt's
+            # failure again rather than a missing key, and don't knock on the bastion twice.
+            raise _failed
         if _tunnel is None:
-            key = load_key(_baked["secret"])
-            tunnel = Tunnel(_baked, key, target)
-            tunnel.open()
+            try:
+                key = load_key(_baked["secret"])
+                tunnel = Tunnel(_baked, key, target)
+                tunnel.open()
+            except TunnelError as exc:
+                _failed = exc
+                raise
             import atexit
 
             atexit.register(tunnel.close)
@@ -500,7 +521,7 @@ def forward_refused(before):
 
 
 def _reset():  # tests only
-    global _baked, _tunnel
+    global _baked, _tunnel, _failed
     if _tunnel is not None:
         _tunnel.close()
-    _baked = _tunnel = None
+    _baked = _tunnel = _failed = None

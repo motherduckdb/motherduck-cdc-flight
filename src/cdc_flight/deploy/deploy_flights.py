@@ -104,6 +104,9 @@ DEFAULTS = {
 INSTANCES = ("F4", "F16", "F32")
 CRON = re.compile(r"(\S+\s+){4}\S+")
 # Values that look like a credential: the file holds names only.
+# A private key pasted into the file: PEM text, or the base64 the secret holds (of
+# "-----BEGIN" and of an OpenSSH key's "openssh-key-v1" header).
+PRIVATE_KEY_MARKS = ("PRIVATE KEY", "LS0tLS1CRUdJTi", "b3BlbnNzaC1rZXktdjE")
 SECRET_LIKE = re.compile(r"password\s*=|postgres(ql)?://|://[^/\s]*@", re.I)
 # Case-sensitive shapes: a JWT (three dotted base64url parts), an AWS access key id, and any
 # run of 64+ token characters (PostgreSQL identifiers stop at 63).
@@ -268,7 +271,7 @@ def load_source(path):
         if isinstance(value, dict):
             for k, v in value.items():
                 walk(v, f"{where}.{k}" if where else k)
-        elif isinstance(value, str) and "PRIVATE KEY" in value:
+        elif isinstance(value, str) and any(mark in value for mark in PRIVATE_KEY_MARKS):
             raise SourceError(f"{where} looks like a private key: the file holds names only")
         elif where == "ssh.host_key":
             pass  # a public key (base64), checked by ssh_tunnel.check_settings below

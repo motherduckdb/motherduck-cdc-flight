@@ -2,6 +2,7 @@
 requirements and in pyproject, and the deploy file's [ssh] section (plan, secrets, digest)."""
 
 import ast
+import base64
 import os
 import re
 import shutil
@@ -157,6 +158,12 @@ def test_the_section_loads_with_port_22_by_default(tmp_path):
             "unknown key",
         ),
         ((LINE, "-----BEGIN OPENSSH PRIVATE KEY-----"), "looks like a private key"),
+        # The secret's own form: the base64 of the key file, pasted into the deploy file.
+        (
+            (LINE, base64.b64encode(b"-----BEGIN OPENSSH PRIVATE KEY-----\nb3Bl").decode()),
+            "looks like a private key",
+        ),
+        ((LINE, "b3BlbnNzaC1rZXktdjEAAAAABG5vbmU"), "looks like a private key"),
     ],
 )
 def test_a_bad_section_is_refused_before_any_network_call(tmp_path, edit, message):

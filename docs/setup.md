@@ -616,6 +616,92 @@ Report each to the human:
   row count matches the source within the lag.
 - **The Dive** shows the source, its tables and the action buttons, for the owner.
 
+## Bastion host (private databases)
+
+If your database has no public endpoint, the PostgreSQL Flights can reach it through an SSH bastion
+host that you run. The Flight opens an SSH tunnel to the bastion and connects to the database
+through it. TLS still runs end to end between the Flight and the database: with `pg_ca` (or
+`pg_ca_file`), `verify-full` checks the database's own name, not the bastion's.
+
+**The bastion is a security boundary.** Every MotherDuck customer's Flights in a region share
+the same egress addresses, so allowing only those addresses narrows who can reach the bastion
+but doesn't identify you. The key and the forwarding restrictions below are what protect it.
+
+1. **A dedicated user with no shell:**
+   `sudo useradd --create-home --shell /usr/sbin/nologin cdc_tunnel`.
+2. **The key.** Generate it on your own machine. It has no passphrase, because the Flight
+   can't type one:
+   ```sh
+   ssh-keygen -t ed25519 -N '' -C cdc-tunnel -f cdc_tunnel
+   ```
+   Put the public half on the bastion, in `/home/cdc_tunnel/.ssh/authorized_keys`, restricted to
+   forwarding to your database only:
+   ```
+   restrict,port-forwarding,permitopen="<db-host>:5432" ssh-ed25519 AAAA... cdc-tunnel
+   ```
+   Store the private half in a Flights secret (the MotherDuck UI). Name the secret `cdc_ssh`,
+   with the key `SSH_PRIVATE_KEY` and this value, the base64 of the key file on one line:
+   `base64 -w0 cdc_tunnel` (macOS: `base64 -i cdc_tunnel`). Then delete the local copy.
+3. **sshd.** Add this to `/etc/ssh/sshd_config` (OpenSSH 7.4 or newer), then reload sshd:
+   ```
+   PasswordAuthentication no
+   KbdInteractiveAuthentication no
+   AuthenticationMethods publickey
+
+   Match User cdc_tunnel
+       AllowTcpForwarding local
+       PermitOpen <db-host>:5432
+       PermitListen none
+       X11Forwarding no
+       AllowAgentForwarding no
+       PermitTTY no
+       GatewayPorts no
+       PermitTunnel no
+       ForceCommand /bin/false
+   ```
+   If you use `AllowUsers` or `AllowGroups`, add `cdc_tunnel` to it.
+4. **The network.**
+   - The bastion's security group admits port 22 (or the port you choose) from MotherDuck's
+     Flight egress addresses for your region ([Connecting to external systems](https://motherduck.com/docs/concepts/flights/#connecting-to-external-systems)).
+   - The database's security group admits 5432 from the bastion's security group only.
+5. **The host key.** Read the bastion's host key fingerprint from a channel an attacker can't
+   touch. For EC2 that's the instance's console output (the "BEGIN SSH HOST KEY FINGERPRINTS"
+   block), or `ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub` run on the bastion through
+   SSM or the console. Then copy the public key line (`/etc/ssh/ssh_host_ed25519_key.pub`,
+   without its comment) into the deploy file. Don't trust `ssh-keyscan` alone: it reads the
+   key over the network. Use it only if its fingerprint matches the one you read.
+6. **The deploy file:**
+   ```toml
+   pg_ca = "rds-global"   # an RDS database behind a tunnel must use a CA option
+   [ssh]
+   host = "bastion.example.com"
+   port = 22
+   user = "cdc_tunnel"
+   host_key = "ssh-ed25519 AAAAC3Nz..."
+   secret = "cdc_ssh"
+   ```
+   The DSN in the PostgreSQL secret keeps the database's own host name, which the bastion
+   resolves, so a private VPC name works. The plan shows
+   `ssh: cdc_tunnel@bastion.example.com:22, host key SHA256:...`. Compare that fingerprint with
+   the one from step 5 before you approve.
+
+**Without a CA option** (a database whose provider has none yet), the connection stays at
+`sslmode=require`. Add `channel_binding=require` to the DSN if the server uses SCRAM
+authentication. A machine in the middle that terminates TLS, such as a compromised bastion,
+then can't complete authentication.
+
+**Rotating the key:** add the new public key to `authorized_keys`, replace the secret's value,
+check a run, then remove the old key.
+
+**If the bastion's host key changes,** for example after a rebuild, the Flights refuse to connect
+and show both fingerprints. Confirm the new one with the bastion's administrator, update
+`host_key`, and redeploy.
+
+**Also:** enable TCP keepalives on the bastion (the kernel defaults are fine; `sshd` turns them
+on with `TCPKeepAlive yes`, the default). The Flight detects a silent bastion within about 45
+seconds. A silent network between the bastion and the database is only noticed by the
+bastion's own TCP stack ([limits.md](limits.md)).
+
 ## What the human should know
 
 - **Aurora PostgreSQL 17:** a failover or a reboot within the cluster keeps the

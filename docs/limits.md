@@ -145,3 +145,12 @@ just like a still-active lease.
   table, two for a lagging group). A round's MERGEs are not interrupted, so size
   `max_batch_events` so that a round fits well within the Flight's hard limit.
 - **`key_changes` is never pruned.** That is fine at the expected rate of key changes.
+
+## SSH tunnels
+
+- **One bastion and one database per source**, with no jump chains. The bastion is a single
+  point of failure: when it's down, runs fail and capture lags (the slot keeps the WAL) until
+  it's back. A drop during a run fails that run, and the next run reconnects.
+- **A silent link between the bastion and the database** (no reset, no FIN) is noticed only by
+  the bastion's TCP stack. The Flight's keepalives cover its own link to the bastion. Until the
+  bastion gives up, a run can wait up to its runtime limit.

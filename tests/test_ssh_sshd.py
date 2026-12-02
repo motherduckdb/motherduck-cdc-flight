@@ -173,8 +173,9 @@ def test_a_port_permitopen_doesnt_name_is_e4(monkeypatch):
 
 
 def test_a_silent_bastion_fails_the_connection_within_a_bound(monkeypatch):
-    """docker pause: no FIN, no RST. TCP keepalives and TCP_USER_TIMEOUT on the bastion socket
-    end the transport, and the forward closes the client: libpq fails, never hangs."""
+    """docker pause: sshd stops answering while its kernel still ACKs TCP, so TCP keepalives
+    see nothing. The SSH keepalive that needs a reply ends the transport, and the forward
+    closes the client: libpq fails, never hangs."""
     bake(monkeypatch)
     con = pg_connect.connect(Config(dsn()))
     failed = {}
@@ -198,3 +199,54 @@ def test_a_silent_bastion_fails_the_connection_within_a_bound(monkeypatch):
         compose("unpause", "ssh-bastion")
     assert "after" in failed, "the connection hung behind a silent bastion"
     assert failed["after"] < ssh_tunnel.PING_EVERY + ssh_tunnel.PING_TIMEOUT + 15
+
+
+def test_a_logical_stream_starts_reads_and_closes_through_the_tunnel(monkeypatch):
+    """START_REPLICATION, the XLogData of an insert committed after it on a second tunnelled
+    connection, and close(): every libpq wait of the stream, through the in-process forward,
+    within a bound (a blocking call holding the GIL would stall the forward)."""
+    bake(monkeypatch)
+    options = pg_connect.connection_options(Config(dsn()))
+    setup = pg_connect.connect(Config(dsn()))
+    slot, publication = "cdc_ssh_stream", "cdc_ssh_pub"
+    try:
+        pg_connect.query(setup, "DROP TABLE IF EXISTS ssh_stream")
+        pg_connect.query(setup, "CREATE TABLE ssh_stream (id int PRIMARY KEY)")
+        pg_connect.query(setup, f"DROP PUBLICATION IF EXISTS {publication}")
+        pg_connect.query(setup, f"CREATE PUBLICATION {publication} FOR TABLE ssh_stream")
+        pg_connect.query(
+            setup,
+            "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots "
+            "WHERE slot_name = %s",
+            [slot],
+        )
+        pg_connect.query(setup, "SELECT pg_create_logical_replication_slot(%s, 'pgoutput')", [slot])
+        stream = ReplicationStream(options)
+        started = time.monotonic()
+        try:
+            stream.start(slot, 0, publication)
+            # Ingest's pattern: a change committed on another tunnelled connection while
+            # the stream is open arrives through the same forward.
+            pg_connect.query(setup, "INSERT INTO ssh_stream VALUES (1)")
+            messages = []
+            while time.monotonic() - started < 30 and not any(
+                m.payload[:1] == b"I" for m in messages
+            ):
+                message = stream.read(timeout=1.0)
+                if message is not None:
+                    messages.append(message)
+            assert any(m.payload[:1] == b"I" for m in messages), [m.payload[:1] for m in messages]
+        finally:
+            stream.close()
+        assert not stream.streaming
+        assert time.monotonic() - started < 30
+    finally:
+        pg_connect.query(
+            setup,
+            "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots "
+            "WHERE slot_name = %s",
+            [slot],
+        )
+        pg_connect.query(setup, f"DROP PUBLICATION IF EXISTS {publication}")
+        pg_connect.query(setup, "DROP TABLE IF EXISTS ssh_stream")
+        setup.close()
