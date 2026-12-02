@@ -5,6 +5,7 @@
 # Flight refuses the new store.
 from cdc_flight.format3 import Binding, UnitConfig
 from cdc_flight.ingest_common import SourceMismatch
+from cdc_flight.releases import identity_default_from
 from cdc_flight.runtime import _catalog, _configured, open_log
 
 
@@ -65,6 +66,7 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None):
             slot=log.registered_slot(),
             fault=fault,
             registry=log.registry(),
+            identity_default=identity_default_from(log.execute),
         )
     else:
         binding, major = source_binding(config)

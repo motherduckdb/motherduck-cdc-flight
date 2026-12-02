@@ -212,9 +212,12 @@ class TableInvalid(PreflightError):
         self.reason = reason
 
 
-def validate_table(con, name, found, *, managed=False):
+def validate_table(con, name, found, *, managed=False, identity_default=False):
     """Preflight's per-table checks (also add-table's). `found` is resolve()'s row.
-    `managed`: a registered, captured table (classify), whose no_key advice differs."""
+    `managed`: a registered, captured table (classify), whose no_key advice differs.
+    `identity_default`: every Flight of the source runs releases.IDENTITY_DEFAULT, so a
+    TOAST-capable table may keep the default replica identity (apply fills unchanged
+    values from the mirror row); below it, FULL is required as before."""
     schema, table = table_name(name)
     if not found:
         raise PreflightError(
@@ -239,7 +242,7 @@ def validate_table(con, name, found, *, managed=False):
         "AND NOT attisdropped AND attgenerated='' AND attstorage!='p'",
         [oid],
     )[0][0]
-    if toast and identity != "f":
+    if toast and identity != "f" and not identity_default:
         raise TableInvalid(
             "identity_not_full",
             f"{name}: set REPLICA IDENTITY FULL for TOAST-capable columns; "
@@ -261,7 +264,7 @@ def validate_table(con, name, found, *, managed=False):
                     "leaf_invalid",
                     f"{leaf_name}: a primary key or replica identity index is required",
                 )
-            if leaf_toast and leaf_identity != "f":
+            if leaf_toast and leaf_identity != "f" and not identity_default:
                 raise TableInvalid(
                     "leaf_invalid",
                     f"{leaf_name}: set REPLICA IDENTITY FULL on every TOAST-capable leaf "
@@ -484,7 +487,7 @@ def validate_append(con, name, found):
     return dict(oid=oid, schema=schema, name=table, keys=(), append=True)
 
 
-def classify(con, config, registry):
+def classify(con, config, registry, identity_default=False):
     """Configured tables against the registry, by OID (the registry is the truth).
 
     Each registered table not removed or unmanaged:
@@ -517,7 +520,11 @@ def classify(con, config, registry):
             continue
         if found and found[0] == oid:
             try:
-                tables.append(validate_table(con, name, found, managed=True))
+                tables.append(
+                    validate_table(
+                        con, name, found, managed=True, identity_default=identity_default
+                    )
+                )
                 present.append(oid)
             except TableInvalid as exc:
                 # One table failing a check holds alone; the source keeps running.
@@ -574,7 +581,16 @@ def classify(con, config, registry):
     return tables, held, present, stale, undeclared, names
 
 
-def check(config, *, create_objects=False, slot=None, fault=None, registry=None, rehearse=False):
+def check(
+    config,
+    *,
+    create_objects=False,
+    slot=None,
+    fault=None,
+    registry=None,
+    rehearse=False,
+    identity_default=False,
+):
     """Validate the source. `slot` is the registered epoch's slot when it differs
     from the configured base name (after a slot-loss epoch transition). `fault` is
     called with a stage name after each group of checks (progress lines).
@@ -700,10 +716,15 @@ def check(config, *, create_objects=False, slot=None, fault=None, registry=None,
             # CDC_TABLES (optional afterwards; the registry is the table set) names them.
             if not config.tables:
                 raise PreflightError("CDC_TABLES is required to register")
+            # A first registration's Flights are all this release (a new source has no
+            # older ones), so the default replica identity is accepted.
             for name in config.tables:
-                tables.append(validate_table(con, name, resolve(con, *table_name(name))))
+                found = resolve(con, *table_name(name))
+                tables.append(validate_table(con, name, found, identity_default=True))
         else:
-            tables, held, present, stale, undeclared, held_names = classify(con, config, registry)
+            tables, held, present, stale, undeclared, held_names = classify(
+                con, config, registry, identity_default
+            )
         fault("after_tables")
         # The publication's tables, for the DDL plan: CDC_TABLES at the first
         # registration, else every registered table that still exists (CDC_TABLES may

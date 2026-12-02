@@ -97,6 +97,10 @@ just like a still-active lease.
 - **Neither table command alters the publication.** The DBA adds or removes tables
   there; a table missing from it is refused (by the "Enable" action) or held (`unpublished`).
 - **Deletes are hard deletes** in the mirror; there is no soft-delete mode.
+- **Primary-key updates under the default replica identity:** an update that changes a row's primary key while
+  leaving one of its large (TOASTed) values unchanged holds the table (`key_change_ambiguous`), and a resync
+  running at that moment fails and has to be started again. Tables whose primary keys change should use
+  `REPLICA IDENTITY FULL`.
 - **Keyless tables are insert-only** (append mode): an UPDATE holds the table, and a DELETE
   holds it unless `ignore_deletes` is set.
 

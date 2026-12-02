@@ -130,7 +130,7 @@ coerced.
 | Long-running transactions | An open transaction holds back the slot's restart position, so WAL is retained | The Dive shows the gap; end the transaction |
 | Failover or a major upgrade | The slot doesn't survive on the new server (on Aurora PostgreSQL 17 it survives a failover or reboot within the cluster, not a major upgrade or a move to another cluster) | Use the "Recover slot" action, then the "Resync next queued table" action ([runbooks.md](runbooks.md)) |
 | Connection poolers | PgBouncer and similar poolers don't speak the replication protocol | Connect to the server directly |
-| TOAST | Unchanged large values are omitted from updates | Preflight requires `REPLICA IDENTITY FULL` on tables with TOAST-able columns |
+| TOAST | Unchanged large values are omitted from updates | Filled from the replica's row. A primary-key update that leaves a large value unchanged holds the table under the default identity; `REPLICA IDENTITY FULL` avoids that |
 | Large transactions | One transaction larger than the cap (1 GiB by default) | The source stops at that transaction ([limits.md](limits.md)) |
 
 [limits.md](limits.md) lists what isn't supported, and [performance.md](performance.md) what a source

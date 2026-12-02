@@ -65,6 +65,7 @@ from cdc_flight.mirror import (
 )
 from cdc_flight.pg_connect import catalog_key, check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
+from cdc_flight.releases import identity_default_from
 from cdc_flight.retention import (
     HistoryDropped,
     PinMissing,
@@ -123,6 +124,10 @@ GENERATION_COLUMNS = {
     # JSON; NULL: none), fixed at its start from the registry's list (its snapshot leaves
     # those columns out), widened by catch-up, and copied to apply_state at publication.
     "excluded_columns": "VARCHAR",
+    # Catch-up under the default replica identity (past releases.IDENTITY_DEFAULT): keys
+    # whose partial update found no staging row (deleted before its chunk was read), each
+    # cleared by its later DELETE; JSON [[key cells], ...]; NULL or [] when none.
+    "deferred_keys": "VARCHAR",
 }
 
 
@@ -130,6 +135,15 @@ class WaitingForIngest(ApplyError):
     """A new generation can't start yet: ingest still excludes a column the table's list no
     longer excludes (Backfill.start_exclusion). run_table returns waiting_for_ingest with no
     generation, and the chain re-triggers the start."""
+
+
+def deferred_change(current, before):
+    """A catch-up batch's deferred-key change for the generation row (progress_catchup's
+    deferred_keys), when the set changed."""
+    after = current.get("defer")
+    if after is None or after == before:
+        return {}
+    return {"deferred_keys": json.dumps(sorted(list(k) for k in after))}
 
 
 def generation_excluded(gen):
@@ -353,6 +367,15 @@ class Backfill(SqlWrite, Apply):
             types=gen.get("type_mapping") or TEXT_TYPES,
             exclusion=ExclusionState.from_json(gen.get("excluded_columns"), gen["generation_id"]),
         )
+
+    def _catch_up_current(self, gen, schema, defer_on):
+        """staging_current plus catch-up's deferred keys (Apply._merge's `defer`), only past
+        releases.IDENTITY_DEFAULT (`defer_on`)."""
+        current = self.staging_current(gen, schema)
+        current["defer"] = (
+            set(map(tuple, json.loads(gen.get("deferred_keys") or "[]"))) if defer_on else None
+        )
+        return current
 
     def start(self, table, *, fault=None, deadline=None):
         """Register a generation at the durable ingest boundary L: its retention pin
@@ -829,13 +852,17 @@ class Backfill(SqlWrite, Apply):
         guard, the MERGE into staging and the catchup_lsn compare-and-set."""
         schema, _ = table_name(table)
         high = gen["marker_lsn"]
+        defer_on = identity_default_from(self.execute)  # once per run: the level
         while gen["catchup_lsn"] < high:
             if deadline is not None and time.monotonic() >= deadline:
                 return False
-            current = self.staging_current(gen, schema)
+            current = self._catch_up_current(gen, schema, defer_on)
             low = gen["catchup_lsn"]
             read = None
-            if self.fold == "sql":
+            if self.fold == "sql" and current["defer"]:
+                # A key waits for its DELETE, which only the Python fold clears.
+                self._fallback("deferred")
+            elif self.fold == "sql":
                 batch, read = self._catch_up_plan(gen, current, low, high)
                 if batch is not None:
                     committed = self._catch_up_sql(gen, token, current, batch, fault)
@@ -843,12 +870,18 @@ class Backfill(SqlWrite, Apply):
                     if committed:
                         continue
                     # The MERGE rolled back: redo the same page once on the Python fold.
-                    current, read = self.staging_current(gen, schema), None
+                    current, read = self._catch_up_current(gen, schema, defer_on), None
                     low = gen["catchup_lsn"]
             lease = self.lease(gen["generation_id"], token)
             chosen, boundary, columns, images = self._catch_up_batch(
                 gen, current, low, high, read=read
             )
+            before = set(current["defer"]) if current["defer"] is not None else None
+            if before is not None:
+                # A deferred key's DELETE (or a key change's, of the old key) settles it.
+                for key, image in images.items():
+                    if image.op == "delete" or image.complete:
+                        current["defer"].discard(key)
             try:
                 self._write(
                     current,
@@ -860,6 +893,7 @@ class Backfill(SqlWrite, Apply):
                         catchup_lsn=boundary,
                         columns=column_json(columns),
                         **exclusion_change(columns, gen),
+                        **deferred_change(current, before),
                     ),
                     fault=fault,
                 )
@@ -870,6 +904,11 @@ class Backfill(SqlWrite, Apply):
                     f"{type(exc).__name__} in catch-up commits {chosen[0]}..{chosen[-1]}"
                 ) from exc
             gen = self.generation(gen["generation_id"])
+        if json.loads(gen.get("deferred_keys") or "[]"):
+            # A partial update of a key staging never had, and no DELETE of it before H.
+            raise GenerationFailed(
+                "needs_action: update of a row absent from the mirror lacks a full image"
+            )
         return True
 
     def _fallback(self, reason, read=None):

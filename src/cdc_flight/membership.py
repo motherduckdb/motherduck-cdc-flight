@@ -288,7 +288,11 @@ def add_table(
                 consume=consume,
             )
         try:
-            info = validate_table(pg, table, found)
+            from cdc_flight.releases import identity_default_from
+
+            info = validate_table(
+                pg, table, found, identity_default=identity_default_from(log.execute)
+            )
         except PreflightError as exc:
             return MembershipResult("refused", table, str(exc))
         relation_id = info["oid"]
