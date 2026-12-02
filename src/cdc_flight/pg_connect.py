@@ -7,6 +7,10 @@ from psycopg2.extras import LogicalReplicationConnection
 from cdc_flight import pg_ca, ssh_tunnel
 from cdc_flight.text_settings import connection_settings
 
+# Every source connection's default: a read that row-level security would filter fails
+# (row_security.py; only its guarded_read opts in, per transaction).
+GUARD_OPTION = "-c row_security=off"
+
 KEEPALIVE = "-c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3"
 
 
@@ -26,6 +30,8 @@ def connection_options(config):
     options = parse_dsn(config.dsn)
     options.setdefault("connect_timeout", "10")
     options["options"] = connection_settings(config, options.get("options", ""))
+    # Last, so a DSN can't turn it back on.
+    options["options"] = f"{options['options']} {GUARD_OPTION}"
     if pg_ca.baked():
         options["sslmode"] = "verify-full"
         options["sslrootcert"] = pg_ca.ca_file()

@@ -13,7 +13,8 @@ from dataclasses import replace
 import psycopg2
 import psycopg2.errors
 
-from cdc_flight.backfill import GenerationFailed
+from cdc_flight import row_security
+from cdc_flight.backfill import GenerationFailed, rls_failures
 from cdc_flight.ingest_common import SourceMismatch
 from cdc_flight.pg_connect import connect
 from cdc_flight.positions import STANDBY, current_lsn, current_sql
@@ -32,6 +33,11 @@ CONFLICT_DETAIL = (
 )
 
 
+# Which server a session reached: its address, port and start time (a restarted or
+# another instance at the same address differs).
+SERVER = "SELECT host(inet_server_addr()),inet_server_port(),pg_postmaster_start_time()"
+
+
 class ReplayBehind(Exception):
     """The standby's replay position is below the generation's L (a lagging standby):
     the run ends `waiting_for_replay`, nothing changed."""
@@ -48,14 +54,16 @@ def recovery_conflict(exc, con):
 # Keyed scan ----------------------------------------------------------------
 
 
-def read_chunk(backfill, statement, params, gen):
+def read_chunk(backfill, statement, params, gen, *, relation):
     """The chunk between two replay readings in its transaction. Before: still a standby,
     replay at or past L (else `waiting_for_replay`) and not below the persisted bound.
     After: replay R, read after the chunk's snapshot, so R bounds what the snapshot saw.
-    Returns (rows, text bytes, byte-capped, R)."""
+    The read runs under row_security.guarded_read (its checks run on this standby; a
+    mismatch is GenerationFailed, never a conflict retry). Returns (rows, text bytes,
+    byte-capped, R)."""
     con, bound = backfill.snapshot_pg, gen["replay_bound"] or 0
     try:
-        with con:
+        with rls_failures(relation, con), con:
             backfill._chunk_settings(con)
             with con.cursor() as cur:
                 cur.execute(f"SELECT pg_is_in_recovery(),{current_lsn(STANDBY)}-'0/0'::pg_lsn")
@@ -73,7 +81,8 @@ def read_chunk(backfill, statement, params, gen):
                 )
             if before < gen["pin_lsn"]:
                 raise ReplayBehind(before)
-            rows, size, capped = backfill._fetch_chunk(con, statement, params)
+            with row_security.guarded_read(con, con, *relation):
+                rows, size, capped = backfill._fetch_chunk(con, statement, params)
             with con.cursor() as cur:
                 cur.execute(current_sql(STANDBY))
                 after = int(cur.fetchone()[0])
@@ -327,7 +336,24 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
             size = ab.query(imp, "SELECT pg_table_size(%s)", [gen["relation_id"]])[0][0]
             if time.monotonic() + size / ab.COPY_RATE > deadline:
                 raise GenerationFailed("the copy can't finish in this run: use start-from-log")
-        gen = ab._copy_rows(backfill, imp, cur, table, gen, token, deadline, fault)
+        # Row-level security (row_security.py): the checks run on backfill.pg (the same
+        # server, autocommit: current catalogs), not on the import's older snapshot. The
+        # post-check runs before finish_scan, so a change mid-copy never sets scan_done
+        # (and copy_started makes the interrupted copy fatal).
+        relation = (gen["relation_id"], *ab.table_name(table))
+        # The checks run on backfill.pg, a connection of its own: with a DSN that reaches
+        # more than one standby it must be the server the copy reads, or they'd describe
+        # another server's replay.
+        if ab.query(imp, SERVER)[0] != ab.query(backfill.pg, SERVER)[0]:
+            raise GenerationFailed(
+                "the backfill's connections reached different standbys (the DSN resolves to "
+                "more than one server); use an endpoint that reaches one standby"
+            )
+        with (
+            rls_failures(relation, backfill.pg),
+            row_security.guarded_read(imp, backfill.pg, *relation),
+        ):
+            gen = ab._copy_rows(backfill, imp, cur, table, gen, token, deadline, fault)
         with backfill.held(generation_id, token) as lease:
             lease.finish_scan(
                 gen, scan_done=True, snapshot_lsn=snapshot_lsn, wal_before_marker=bound

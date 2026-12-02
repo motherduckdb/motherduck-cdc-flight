@@ -65,7 +65,7 @@ experimental release without official support. How to work in the repository is 
 - a CA-file option: a customer's own CA certificate baked into the Flights, so any database can use
   `verify-full` (item 1);
 - SSH tunnels through a bastion host, for databases without a public endpoint (item 13);
-- refusing tables with row-level security that would make a backfill read fewer rows than exist (item 14);
+- refusing tables with row-level security that would make a backfill read fewer rows than exist (**done**, item 14);
 - delete-source removing its own Flights (item 8);
 - a soft-delete mode (**done**, item 12);
 - upgrade commands that need no repository checkout (**done**, item 7).
@@ -132,9 +132,9 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    Flights like the CA, and `verify-full` through the tunnel wherever a CA option covers the database (an RDS
    database behind a tunnel must use the RDS CA).
    Flights can reach port 22 outbound. Transport only: no log format or fold-rule change.
-14. **Row-level security.** A table whose policies would hide rows from the replication role reads as
-   fewer rows (or as empty) without an error. Source connections will turn that into an error, and preflight
-   will refuse such tables before a backfill. A table still qualifies when the role is exempt (it owns the table
+14. **Row-level security** (**done**). A table whose policies would hide rows from the replication role reads
+   as fewer rows (or as empty) without an error. Source connections turn that into an error, and preflight
+   refuses such tables before a backfill (docs/setup.md, Row-level security). A table still qualifies when the role is exempt (it owns the table
    without `FORCE ROW LEVEL SECURITY`, or has `BYPASSRLS`) or has its own policy that reads every row; a table
    already published is reported, not refused.
 
