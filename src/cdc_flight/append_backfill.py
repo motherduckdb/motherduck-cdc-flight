@@ -23,6 +23,7 @@ import pyarrow.parquet as pq
 from psycopg2 import errors, sql
 
 from cdc_flight import generation_commands as commands
+from cdc_flight import row_security
 from cdc_flight.append_apply import (
     _keep_mirror,
     backfill_running,
@@ -46,6 +47,7 @@ from cdc_flight.backfill import (
     WaitingForIngest,
     exclusion_change,
     generation_excluded,
+    rls_failures,
     standby_backfill,
 )
 from cdc_flight.config import quoted, table_name
@@ -125,6 +127,9 @@ def refusal(backfill, table, relation_id):
     ).fetchone()
     if held and held[0]:
         return f"source table {held[0]} ({held[1]}); backfill refused"
+    why = backfill.row_security_refusal(relation_id, table, named=False)
+    if why:
+        return why  # the caller names the table
     if backfill_running(backfill, relation_id):
         return "already has an active backfill"
     decision = start_decision(backfill, relation_id)[0]
@@ -297,7 +302,16 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
             size = query(imp, "SELECT pg_table_size(%s)", [gen["relation_id"]])[0][0]
             if time.monotonic() + size / COPY_RATE > deadline:
                 raise GenerationFailed("the copy can't finish in this run: use start-from-log")
-        gen = _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault)
+        # Row-level security (row_security.py): the checks run on backfill.pg (the same
+        # server, autocommit: current catalogs), not on the import's older snapshot. The
+        # post-check runs before finish_scan, so a change mid-copy never sets scan_done
+        # (and copy_started makes the interrupted copy fatal).
+        relation = (gen["relation_id"], *table_name(table))
+        with (
+            rls_failures(relation, backfill.pg),
+            row_security.guarded_read(imp, backfill.pg, *relation),
+        ):
+            gen = _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault)
         wal = query(backfill.pg, current_sql(PRIMARY))[0][0]
         with backfill.held(generation_id, token) as lease:
             lease.finish_scan(

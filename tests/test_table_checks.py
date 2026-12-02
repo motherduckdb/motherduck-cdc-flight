@@ -170,6 +170,8 @@ def test_every_per_table_check_raises_a_held_reason(monkeypatch, found, keys, le
 
     monkeypatch.setattr(preflight, "query", fake_query)
     monkeypatch.setattr(preflight, "catalog_key", lambda con, oid: keys)
+    # row_security is staged on a real server (test_row_security.py).
+    monkeypatch.setattr(preflight, "check_row_security", lambda *a, **k: {})
     with pytest.raises(TableInvalid) as raised:
         preflight.validate_table(None, "s.t", found)
     assert raised.value.reason == reason

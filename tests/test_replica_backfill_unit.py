@@ -1,7 +1,9 @@
 """Replica capture without PostgreSQL: the generation's finality mode, the standby
 chunk's replay readings, rule U's H, the bounded conflict retry, statuses and routing."""
 
+import contextlib
 from types import SimpleNamespace
+from unittest import mock
 
 import duckdb
 import psycopg2
@@ -94,7 +96,10 @@ def chunk(before, after, *, bound=None, pin=100, standby=True):
     backfill._chunk_settings = lambda con: None
     backfill._fetch_chunk = lambda con, statement, params: ([("r",)], 1, False)
     gen = dict(replay_bound=bound, pin_lsn=pin)
-    return sb.read_chunk(backfill, "SELECT", [], gen)
+    # The scripted connection answers only the replay readings: the RLS guard is
+    # tested on PostgreSQL (test_row_security.py).
+    with mock.patch.object(sb.row_security, "guarded_read", lambda *a: contextlib.nullcontext()):
+        return sb.read_chunk(backfill, "SELECT", [], gen, relation=(1, "s", "t"))
 
 
 def test_a_standby_chunk_returns_the_replay_read_after_its_snapshot():

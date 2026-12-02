@@ -1,13 +1,15 @@
 """Validate explicitly selected PostgreSQL objects before provisioning CDC."""
 
+import logging
 import socket
 from dataclasses import dataclass, field, replace
 
 import psycopg2
+import psycopg2.errors
 from psycopg2 import sql
 from psycopg2.extensions import parse_dsn
 
-from cdc_flight import pg_ca
+from cdc_flight import pg_ca, row_security
 from cdc_flight.config import table_name
 from cdc_flight.pg_connect import (  # noqa: F401
     STATEMENT_TIMEOUT,
@@ -19,6 +21,8 @@ from cdc_flight.pg_connect import (  # noqa: F401
     is_aurora,
     query,
 )
+
+logger = logging.getLogger(__name__)
 
 # The failover warning, by source mode (docs/how-it-works.md, docs/read-replica.md).
 FAILOVER_PRIMARY = (
@@ -230,6 +234,7 @@ def validate_table(con, name, found, *, managed=False, identity_default=False):
     oid, kind, identity, can_select = found
     if not can_select:
         raise no_select(con, name)
+    rls = check_row_security(con, name, oid, managed=managed)
     key = catalog_key(con, oid)
     if not key or identity == "n":
         advice = keyless_advice(con, name, found, managed=managed) if not key else ""
@@ -270,7 +275,7 @@ def validate_table(con, name, found, *, managed=False, identity_default=False):
                     f"{leaf_name}: set REPLICA IDENTITY FULL on every TOAST-capable leaf "
                     f"partition; {OWNER}ALTER TABLE {leaf_name} REPLICA IDENTITY FULL;",
                 )
-    return dict(oid=oid, schema=schema, name=table, keys=key)
+    return dict(oid=oid, schema=schema, name=table, keys=key, **rls)
 
 
 def qualifying_unique_indexes(con, oid):
@@ -462,7 +467,21 @@ def keyless_advice(con, name, found, *, managed=False):
     )
 
 
-def validate_append(con, name, found):
+def check_row_security(con, name, oid, *, managed=False):
+    """Row-level security (row_security.py): refuse (`row_security`) a table the role
+    can't read in full. A captured table (`managed`) isn't held: its changes still apply
+    (the WAL isn't filtered) and a resync is refused, so it's reported instead, as a
+    warning: {"row_security": text}, which check() moves to its warnings."""
+    current = row_security.state(con, oid)
+    why = row_security.refusal(name, current)
+    if why is None:
+        return {}
+    if managed:
+        return {"row_security": row_security.report(name, current)}
+    raise TableInvalid("row_security", why)
+
+
+def validate_append(con, name, found, *, managed=False):
     """add-table's checks for append (insert-only) capture of a keyless table: ordinary
     (a keyless partitioned table is refused: FULL on the root reaches no leaf), readable,
     and REPLICA IDENTITY FULL (published without it, its UPDATE and DELETE fail on the
@@ -478,13 +497,41 @@ def validate_append(con, name, found):
         raise TableInvalid("invalid_kind", f"{name}: not an ordinary table (relkind {kind})")
     if not can_select:
         raise no_select(con, name)
+    rls = check_row_security(con, name, oid, managed=managed)
     if identity != "f":
         raise TableInvalid(
             "append_identity",
             f"{name}: append mode needs REPLICA IDENTITY FULL; {OWNER}{full_statement(name)}",
         )
     schema, table = table_name(name)
-    return dict(oid=oid, schema=schema, name=table, keys=(), append=True)
+    return dict(oid=oid, schema=schema, name=table, keys=(), append=True, **rls)
+
+
+def observed_empty(con, table):
+    """Whether the table is empty, read as the backfill reads it (row_security.py): a
+    table that can't be read in full now, or whose row-level security changes during the
+    read, is never "empty" (False: it then needs a full backfill)."""
+    statement = sql.SQL("SELECT NOT EXISTS (SELECT 1 FROM {})").format(
+        sql.Identifier(table["schema"], table["name"])
+    )
+    # READ COMMITTED whatever the session default: guarded_read's checks run here.
+    query(con, "BEGIN ISOLATION LEVEL READ COMMITTED")
+    try:
+        with row_security.guarded_read(con, con, table["oid"], table["schema"], table["name"]):
+            empty = query(con, statement)[0][0]
+    except row_security.Refused:
+        empty = False
+    except psycopg2.errors.InsufficientPrivilege as exc:
+        # row_security=off refused a filtered read (or SELECT is gone): never "empty".
+        logger.info(
+            "%s: emptiness not observed (%s); treated as not empty",
+            table["name"],
+            type(exc).__name__,
+        )
+        empty = False
+    finally:
+        query(con, "ROLLBACK")
+    return empty
 
 
 def classify(con, config, registry, identity_default=False):
@@ -513,7 +560,7 @@ def classify(con, config, registry, identity_default=False):
             # Keyless append capture: its own checks, and never key-tracked (a key
             # that appears later doesn't change the mode).
             try:
-                tables.append(validate_append(con, name, found))
+                tables.append(validate_append(con, name, found, managed=True))
                 present.append(oid)
             except TableInvalid as exc:
                 held[oid] = (exc.reason, str(exc))
@@ -733,6 +780,12 @@ def check(
         ddl = ddl_plan(config, registry and [f"{t['schema']}.{t['name']}" for t in tables])
         missing = []
         heartbeat = query(con, "SELECT to_regclass(%s)::oid", [config.heartbeat])[0][0]
+        if heartbeat:
+            why = row_security.heartbeat_refusal(
+                config.heartbeat, row_security.state(con, heartbeat)
+            )
+            if why:
+                raise PreflightError(why)
         pub = query(
             con,
             "SELECT puballtables,pubinsert,pubupdate,pubdelete,pubtruncate,pubviaroot "
@@ -962,12 +1015,7 @@ def check(
         # delete in the log from the registered start, so a log-only generation is
         # exact for it. Registration keeps only the first observation.
         for table in tables:
-            table["empty"] = query(
-                con,
-                sql.SQL("SELECT NOT EXISTS (SELECT 1 FROM {})").format(
-                    sql.Identifier(table["schema"], table["name"])
-                ),
-            )[0][0]
+            table["empty"] = observed_empty(con, table)
         database_oid = query(con, "SELECT oid FROM pg_database WHERE datname=current_database()")[
             0
         ][0]
@@ -980,7 +1028,7 @@ def check(
                 empty=None,
             )
         )
-        warnings = []
+        warnings = [t.pop("row_security") for t in tables if "row_security" in t]
         if query(con, "SHOW max_slot_wal_keep_size")[0][0] == "-1":
             warnings.append(
                 "max_slot_wal_keep_size is unlimited; size source WAL retention explicitly"
