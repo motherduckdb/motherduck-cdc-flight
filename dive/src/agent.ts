@@ -75,6 +75,7 @@ export const PLACEHOLDERS = (db: string): Record<string, string> => ({
   to_lsn: 'the CDC_TO_LSN you send, as X/Y in uppercase hex with no leading zeros (0/5a is written 0/5A)',
   digest: "returned by the dry run: send the dry run's whole confirm text, never build it",
   dropped_columns: 'the CDC_DROPPED_COLUMNS value sent (retire, remove or default); the dry run returns the whole confirm text',
+  deletes: 'the CDC_DELETES value sent (hard, soft or default); the dry run returns the whole confirm text',
 });
 
 /** The {placeholders} a template uses. */
