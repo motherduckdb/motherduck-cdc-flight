@@ -342,11 +342,14 @@ class Connections:
 
         from cdc_flight import replication
 
-        sinks = {}
+        sinks, alive = {}, []
 
         def sink(cur):
+            # Keyed by id(): every connection is kept alive until the scenario ends, so a
+            # closed one's id is never reused by the next (which would merge two sequences).
             key = id(cur.connection)
             if key not in sinks:
+                alive.append(cur.connection)
                 sinks[key] = self.new()
             return sinks[key]
 
