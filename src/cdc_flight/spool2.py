@@ -329,7 +329,15 @@ class Spool:
     def feed(self, wire):
         if len(wire) > self.config.max_event_bytes:
             raise ValueError("pgoutput message exceeds max_event_bytes")
-        msg = decode(wire)
+        return self.feed_decoded(decode(wire), wire)
+
+    def feed_decoded(self, msg, wire):
+        """One source message, already decoded (`msg`), with the bytes its format line
+        digests, stores the length of and redacts (`wire`: the pgoutput message, frozen in
+        formats 2 and 3). `feed` decodes and calls this; an adapter's stream calls it
+        directly (dev-docs/sources.md). The units and digests are the same either way."""
+        if len(wire) > self.config.max_event_bytes:
+            raise ValueError("pgoutput message exceeds max_event_bytes")
         kind = msg["kind"]
         if kind == "relation":
             self._descriptor(msg["relation"])
