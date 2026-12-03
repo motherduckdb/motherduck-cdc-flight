@@ -1,0 +1,170 @@
+# Source adapters (draft)
+
+**Status: a draft for 0.4.0.** The code doesn't have this structure yet. 0.4.0 restructures it into a
+source-neutral core and per-source adapters, in small PRs that change no behaviour for PostgreSQL
+([STATUS.md](../STATUS.md), item 19). This document is the contract those PRs implement, and the one a new
+source (MySQL, planned for 0.5.0) is written against. Names and signatures may still change before the
+interfaces land; the rules below don't.
+
+## What's core and what's an adapter
+
+**The core** owns every MotherDuck write, every frozen rule, and the run loops:
+- the change log (units, frames, digests, retention and compaction) and the spool that builds units;
+- the fold rules and apply (both folds), backfill generations and publication;
+- the actions, cdc_ops, alerting, the Dive and deploy;
+- ingest's and backfill's run loops (the budget, the heartbeat cadence, checkpoints, chaining);
+- the epoch transition, and the judge of catalog checks and holds.
+
+**An adapter** owns everything that talks to the source database, and what the source's types and values
+mean:
+- connections and TLS;
+- the change stream and its positions;
+- snapshot chunk reads and the backfill marker;
+- catalog facts and preflight's checks;
+- creating and dropping its capture objects;
+- retention status;
+- the type mapping, the casts and the value encoding (the binding).
+
+An adapter returns data. It never writes MotherDuck, and never reads the store or the mirror.
+
+## The interface
+
+```python
+class SourceAdapter(Protocol):
+    kind: str                    # "postgres", "mysql"; recorded in the store
+    log_format: LogFormat        # the format line, binding class, cell mapping, READER level
+    types: TypeMapping
+    settings_keys: frozenset     # the Flight config keys it reads
+
+    def connect(self, config, *, purpose) -> SourceSession
+    def identity(self, session) -> tuple            # (system_id, database_id, extra)
+    def ensure_capture(self, session, config, *, create: bool) -> CaptureState
+    def drop_capture(self, session, config) -> DropResult
+    def open_stream(self, config, start: Position, binding) -> ChangeStream
+    def retention(self, session, config, confirmed: Position) -> RetentionStatus
+    def current_position(self, session) -> Position
+    def write_marker(self, session, config, token: str) -> None
+    def chunk_reader(self, session, table, columns, keys, types) -> ChunkReader
+    def describe(self, session, tables) -> dict     # table -> TableFacts (stable relation id, key, columns)
+    def catalog_facts(self, session, relation_ids) -> dict
+    def preflight(self, session, config, registry, gates) -> PreflightReport
+
+class ChangeStream(Protocol):
+    def messages(self, *, budget) -> Iterator[LogicalMessage]
+    def confirm(self, position: Position) -> None
+    def close(self) -> None
+```
+
+**LogicalMessage** is one of:
+- Begin(txid, commit_ts_us);
+- Relation(relation_id, descriptor);
+- Change(op, relation_id, old, new, old_tuple_kind);
+- Truncate(relation_ids, options);
+- Commit(position, end_position, ts);
+- Keepalive(position).
+
+Cells arrive already encoded by the binding: (kind, text) pairs that the spool frames as they are.
+
+**TypeMapping:**
+- `duck_type(type_id, typmod, revision, key)`;
+- `source_type_text(type_id, typmod)`;
+- `cast_sql(expr, dtype, revision)`;
+- `kept(old, new)`: the widenings the mirror keeps;
+- key canonicalization (for example, a float key's `-0` is `0`);
+- its type-mapping revisions.
+
+## Conventions every adapter maps into
+
+These are frozen in the change-log formats and the confirm literals. An adapter converts to them; it never
+changes them.
+
+- **Positions** are an orderable uint64 (the frames' `*_lsn` columns), strictly increasing within an epoch,
+  plus an opaque resume token the core stores beside the checkpoint.
+  - PostgreSQL: the LSN, with no token.
+  - MySQL: `(binlog file index << 32) | offset`, valid for one server identity, with the GTID set as the
+    token.
+  - A reconnect resumes at the same uint64.
+- **Position text:** the core renders every source's position as `X/Y` (the high and low 32 bits in hex), in
+  confirm literals and inputs. An adapter never shows its own position form there.
+- **Relation ids** are a stable uint32 per table, kept across renames and restarts. PostgreSQL: the table's
+  OID. Another source assigns and persists its own; it's never a per-session id.
+- **Source identity** maps into the store's `source` row (`system_id`, `database_oid`, and so on), whose
+  column names stay.
+- **Commit timestamps** are microseconds since 2000-01-01 UTC.
+- **The replica-identity vocabulary:**
+  - the descriptor's identity letter: `f` full, `d` default, `i` index, `n` nothing;
+  - the old-tuple kinds: key-only and full old image;
+  - UNCHANGED cells.
+  A source maps its row images onto these. For MySQL, a FULL row image is `f` with full old images.
+- **Cells** are the binding's text, NULL, UNCHANGED (a value the source didn't send) or EXCLUDED, never a
+  guess. A delete's old image carries at least the key.
+
+## Contracts (each one a conformance test)
+
+- A commit's changes come between its Begin and Commit, in commit order; positions never go backwards within
+  an epoch.
+- A Relation message comes before a relation's first change and before every schema change. Its descriptor
+  is deterministic: the same table gives the same JSON.
+- `confirm` never confirms past the core's durable checkpoint.
+- A chunk read is consistent within the chunk, and `current_position` is at or before any chunk read after
+  it.
+- `write_marker` produces a change the stream delivers after every change committed before it.
+- A position the source no longer has raises `HistoryDropped` (which leads to a new epoch). A different
+  server raises `SourceMismatch`.
+
+## Errors
+
+An adapter raises only the core's error types, or lets an I/O error propagate unchanged:
+- `SourceMismatch`;
+- `HistoryDropped`;
+- `PreflightError`, with an approved refusal text;
+- `Blocked`, with a hold code registered in `hold_codes`. A new code and its text are approved like any
+  owner-facing string.
+
+## What an adapter may not touch
+
+- An adapter package (`cdc_flight/sources/<kind>/`) may import only the core's adapter module (its types,
+  errors and hold codes) and its own package.
+  - In particular, never `duckdb`, nor the core's log, apply or ops modules.
+  - An import-graph test enforces this.
+- It reads only its own registered config keys (the authority registry checks environment reads).
+- It never changes frames, digests, the fold rules, a frozen region, a golden or a pin.
+
+## Formats
+
+- **PostgreSQL** keeps change-log formats 2 and 3 exactly ([log-format.md](log-format.md)).
+- **A new source** gets its own format line, recorded with the store's source kind:
+  - its binding (output settings) and cell mapping (text forms);
+  - a golden like `tests/fixtures/format3-protocol.json`;
+  - a frozen region with its pin.
+  Its first store also sets a `min_reader` that every build without source kinds refuses.
+- **The fold rules are shared** ([apply.md](apply.md)). A rule for one source only would be a protocol change.
+
+## The refactor's rules
+
+Every PR of the 0.4.0 refactor changes no behaviour for PostgreSQL. It must keep these green and unchanged:
+- the format goldens, the differential fold tests and the frozen pins;
+- the authority registry (only its `module` fields may move, mechanically) and the budgets;
+- the specs and `test_roundtrips`;
+- **the SQL-text recorder** (`tests/test_sql_text.py`, fixture `tests/fixtures/sql-text.json`):
+  - the exact text of the SQL fold's statements;
+  - every DuckDB statement of a store's initialize, ingest appends and apply runs on both folds (hard and
+    soft deletes);
+  - every statement the PostgreSQL side sends through `query` during preflight.
+  Each scenario is pinned as its ordered sequence of statements, so the round trips are pinned too (the
+  SQL fold's "same round trips" rule, and the budgets). A PR meant to change no behaviour reproduces it byte
+  for byte and statement for statement. A PR that changes SQL on purpose updates the
+  fixture (`CDC_SQL_TEXT_UPDATE=1`), and the reviewer reads the diff.
+
+**Existing test assertions and fixtures never change in a refactor PR.** New tests and new test functions
+may be added.
+
+## Adding a source (the checklist)
+
+1. **The format line:** the binding, cell mapping, golden and frozen region, reviewed as a protocol change.
+2. **The type mapping and casts,** with a round-trip test for every mapped type.
+3. **The stream:** positions, relation ids, identity, and `HistoryDropped` on a purged position.
+4. **The chunk reader and the marker.**
+5. **Preflight and catalog facts,** with approved refusal texts.
+6. **The conformance suite** passing in its own CI job (a service container for the source).
+7. **Docs:** `docs/sources/<kind>/` setup and limits; STATUS.md.
