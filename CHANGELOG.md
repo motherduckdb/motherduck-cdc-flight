@@ -31,6 +31,10 @@ one-way for a source.
   backfill refuses to start on one ([docs/setup.md](docs/setup.md#3-the-dba-script-part-1-the-role-stop)).
 - **delete-source turns off its source's Flights' schedules**, so they stop running and refusing. It deletes
   none: "Removing leftover Flights" says how ([docs/operations.md](docs/operations.md#removing-leftover-flights)).
+- **Your own CA certificate** (`pg_ca_file = "<path>"` in the deploy file): any provider's database gets
+  `verify-full` against the CA certificates you supply. The PostgreSQL Flights carry them pinned, the deploy plan
+  shows their fingerprint and earliest expiry, and a database behind an SSH tunnel can use them
+  ([docs/flights.md](docs/flights.md#a-ca-file---pg-ca-file)).
 - **A pinned Supabase CA** (`pg_ca = "supabase"`) for `verify-full` to Supabase
   ([docs/flights.md](docs/flights.md#postgresql-tls-verify-full)). Supabase isn't qualified yet; its direct host
   needs the IPv4 add-on ([docs/setup.md](docs/setup.md)).
