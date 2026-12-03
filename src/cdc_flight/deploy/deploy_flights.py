@@ -171,6 +171,10 @@ class Source:
     # [ssh]: an SSH tunnel through a bastion (ssh_tunnel.SETTINGS), baked into the PostgreSQL
     # commands' stubs with the `[ssh]` extra in their requirements; None = direct.
     ssh: dict | None = None
+    # pg_ca_file: a CA file's normalized PEM (pg_ca.check_file), read from the path the file
+    # names, baked into the PostgreSQL commands in place of pg_ca; None = none. The deploy
+    # file holds the path only.
+    pg_ca_file: str | None = None
 
     @property
     def baked_logs_days(self):
@@ -203,6 +207,7 @@ SCHEMA = {
         "source",
         "package",
         "pg_ca",
+        "pg_ca_file",
         "postgres",
         "secrets",
         "preflight",
@@ -339,6 +344,9 @@ def load_source(path):
 
             if pg_ca not in cas.CAS:
                 raise SourceError(f"pg_ca: unknown CA {pg_ca!r}; known: {sorted(cas.CAS)}")
+        pg_ca_file = ca_file(raw.get("pg_ca_file"), path)
+        if pg_ca is not None and pg_ca_file is not None:
+            raise SourceError("pg_ca and pg_ca_file are exclusive: name one CA")
         pg = raw.get("postgres", {})
         pg_secret = identifier(text(pg.get("secret"), "postgres.secret"))
         pg_key = text(pg.get("key"), "postgres.key", "DSN")
@@ -467,9 +475,32 @@ def load_source(path):
         flights=settings,
         alerts=alert_settings(raw.get("alerts", {})),
         ssh=ssh,
+        pg_ca_file=pg_ca_file,
         logs_enabled=flag(raw.get("logs", {}).get("enabled"), "logs.enabled", True),
         logs_days=logs_days(raw.get("logs", {}).get("days")),
     )
+
+
+def ca_file(value, source_path):
+    """The CA file a deploy file names (`pg_ca_file`, a path relative to the deploy file):
+    its normalized PEM (pg_ca.check_file), or None. Read here, never kept in the parsed
+    TOML, so the credential walk sees only the path."""
+    if value is None:
+        return None
+    if not isinstance(value, str) or not value:
+        raise SourceError("pg_ca_file must be a path")
+    from cdc_flight import pg_ca as cas
+
+    file = Path(source_path).parent / value
+    try:
+        text = file.read_text()
+    except OSError as exc:
+        raise SourceError(f"pg_ca_file: {exc.strerror}") from None
+    try:
+        pem, _, _ = cas.check_file(text)
+    except cas.CAError as exc:
+        raise SourceError(f"pg_ca_file: {exc}") from None
+    return pem
 
 
 def _muted_until(value, where):
@@ -671,6 +702,7 @@ def desired(src, command, ids, version):
     """What the Flight should be, given the ids of the Flights it depends on."""
     s = src.flights[command]
     pg_ca = src.pg_ca if command in build_flight.PG_COMMANDS else None
+    pg_ca_file = src.pg_ca_file if command in build_flight.PG_COMMANDS else None
     ssh = src.ssh if command in build_flight.PG_COMMANDS else None
     token = src.package_secret or None
     code = build_flight.stub(
@@ -684,6 +716,7 @@ def desired(src, command, ids, version):
         deletes=src.deletes if command in deletes_mode.COMMANDS else None,
         logs_days=src.baked_logs_days,
         ssh=ssh,
+        pg_ca_file=pg_ca_file,
     )
     secrets = [token] if token else []
     if command in build_flight.PG_COMMANDS:
@@ -1517,6 +1550,14 @@ def main(argv=None, md=None, version=None):
         print(
             f"  ssh: {s['user']}@{s['host']}:{s['port']}, host key {ssh_tunnel.fingerprint(blob)}"
         )
+    if src.pg_ca_file is not None:
+        from cdc_flight import pg_ca as cas
+
+        pem, sha = cas.normalize_pem(src.pg_ca_file)
+        _, _, warnings = cas.check_file(pem)
+        print(f"  pg_ca_file: {cas.summary(pem, sha)}")
+        for warning in warnings:
+            print(f"  pg_ca_file: warning: {warning}")
     for step in steps:
         print("  " + step.line())
     refused = [s for s in steps if s.action == "REFUSE"]

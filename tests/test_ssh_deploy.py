@@ -45,6 +45,20 @@ def test_a_postgres_stub_bakes_the_tunnel_before_the_ca(command):
     assert source.index("ssh_tunnel.bake(SSH)") < source.index("from cdc_flight.cli import main")
 
 
+@pytest.mark.parametrize("command", build_flight.PG_COMMANDS)
+def test_a_postgres_stub_bakes_the_tunnel_before_a_ca_file(command):
+    """The same order with a CA file (--pg-ca-file) in place of a named CA."""
+    from cdc_flight import pg_ca
+
+    if command in build_flight.ACTION_COMMANDS:
+        pytest.skip("action commands need owner settings; covered through deploy below")
+    source = build_flight.stub(command, SHA, "0.0.1", pg_ca_file=pg_ca.RDS_US_EAST_1_PEM, ssh=SSH)
+    assert source.index("ssh_tunnel.bake(SSH)") < source.index(
+        "pg_ca.bake_pem(PG_CA_PEM, PG_CA_SHA256)"
+    )
+    assert source.index("pg_ca.bake_pem(") < source.index("from cdc_flight.cli import main")
+
+
 def test_a_stub_without_a_tunnel_is_unchanged():
     assert build_flight.stub("ingest", SHA, "0.0.1") == build_flight.stub(
         "ingest", SHA, "0.0.1", ssh=None

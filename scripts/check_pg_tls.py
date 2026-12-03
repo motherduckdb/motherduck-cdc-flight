@@ -1,6 +1,6 @@
 """Live check of the baked verify-full TLS against a real PostgreSQL (read only).
 
-usage: python scripts/check_pg_tls.py <ENV_VAR_NAME> [CA name, default rds-global]
+usage: python scripts/check_pg_tls.py <ENV_VAR_NAME> [CA name or CA file path, default rds-global]
 
 Reads the DSN from the named environment variable (never from the command line) and
 never prints it. Two connections, through cdc_flight's own connection_options with
@@ -35,7 +35,21 @@ def main():
     dsn = os.environ.get(variable, "")
     if not dsn:
         raise SystemExit(f"{variable} is not set")
-    pg_ca.bake(ca)
+    if ca in pg_ca.CAS:
+        pg_ca.bake(ca)
+    else:  # a CA file, checked as --pg-ca-file checks it
+        try:
+            pem, sha, warnings = pg_ca.check_file(Path(ca).read_text())
+        except OSError as exc:
+            raise SystemExit(
+                f"{ca}: not a known CA name ({', '.join(sorted(pg_ca.CAS))}) "
+                f"or a readable CA file ({exc.strerror})"
+            ) from None
+        except pg_ca.CAError as exc:
+            raise SystemExit(f"{ca}: {exc}") from None
+        for warning in warnings:
+            print(f"warning: {warning}")
+        pg_ca.bake_pem(pem, sha)
     config = IngestConfig("tlscheck", "unused", "unused", ("public.unused",), dsn=dsn)
     try:
         host = parse_dsn(dsn).get("host", "")
