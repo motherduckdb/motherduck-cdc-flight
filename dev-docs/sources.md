@@ -66,7 +66,11 @@ class ChangeStream(Protocol):
 - Commit(position, end_position, ts);
 - Keepalive(position).
 
-Cells arrive already encoded by the binding: (kind, text) pairs that the spool frames as they are.
+Cells arrive already encoded by the binding: (kind, text) pairs that the spool frames as they are. Each
+message also carries **the bytes its format line digests**. For PostgreSQL that's the pgoutput message: formats
+2 and 3 hash it into the transaction digest, store its length, read the old-tuple marker from it, and redact
+excluded columns in it. A new format line defines its own digest payload. The spool's entry point is
+`Spool.feed_decoded(message, payload)` (since R2); `Spool.feed(wire)` decodes pgoutput and calls it.
 
 **TypeMapping:**
 - `duck_type(type_id, typmod, revision, key)`;
