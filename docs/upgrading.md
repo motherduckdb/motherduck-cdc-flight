@@ -77,7 +77,7 @@ current release is deployed again. Turning soft delete off again doesn't lift it
 
 ### Upgrading to 0.3.0's optional REPLICA IDENTITY FULL
 
-Once every Flight of a source runs 0.3.0, tables with TOAST-capable columns no longer need
+Once every Flight of a source runs 0.3.0 (or a 0.3.0 release candidate), tables with TOAST-capable columns no longer need
 `REPLICA IDENTITY FULL`. A table held `identity_not_full` clears at the next ingest run and then
 needs one resync (the "Resync" action), as with any cleared table check. Tables already using
 FULL are unchanged. You may switch one to the default identity (`ALTER TABLE <t> REPLICA IDENTITY

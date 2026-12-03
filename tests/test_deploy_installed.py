@@ -149,7 +149,7 @@ def plans(tmp_path):
     return files, tn.write(tmp_path)
 
 
-def test_the_installed_release_builds_what_the_checkout_builds(installed, tmp_path):
+def test_the_installed_release_builds_what_the_checkout_builds(installed, tmp_path, monkeypatch):
     """Charts, the notifier (its embedded modules and duckdb pin) and the Dive are the
     checkout's bytes; so is the plan digest of every source shape and of the notifier,
     against the same MotherDuck."""
@@ -199,6 +199,8 @@ def test_the_installed_release_builds_what_the_checkout_builds(installed, tmp_pa
     import test_deploy_notifier as tn
     from test_deploy_notifier import md as fake_notifier_md
 
+    # Like the probe: no PyPI request (the version may not be published yet, as for a release PR).
+    monkeypatch.setattr(t.df.build_flight, "on_pypi", lambda version: None)
     for name, path in files.items():
         out = io.StringIO()
         with contextlib.redirect_stdout(out):

@@ -139,7 +139,9 @@ A release publishes the package to PyPI from a tag, through `.github/workflows/r
 It uses PyPI's trusted publishing (OIDC), so no token is stored anywhere.
 
 1. **Bump and note.** In a PR: set `pyproject.toml`'s `version` (X.Y.Z) and add its section to
-   [CHANGELOG.md](CHANGELOG.md). Merge it.
+   [CHANGELOG.md](CHANGELOG.md). Merge it. A release candidate is `X.Y.ZrcN`, spelled exactly
+   so (PEP 440's canonical form, as in `0.3.0rc1`, never `0.3.0-rc1` or `0.3.0RC1`): the
+   workflow compares the tag with this string, and the deploy tools accept only that form.
 2. **Tag the merge commit** on `main` and push the tag:
    `git tag -a vX.Y.Z -m "vX.Y.Z" <merge commit>` then `git push origin vX.Y.Z`.
 3. **The workflow builds** the wheel and sdist with uv, runs `twine check --strict`, and refuses a
