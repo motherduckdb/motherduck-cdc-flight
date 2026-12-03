@@ -3,6 +3,50 @@
 Each release of `motherduck-pg-cdc-flight` on PyPI, newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## 0.3.0rc1
+
+A release candidate for 0.3.0. Read [docs/upgrading.md](docs/upgrading.md) before upgrading: soft delete is
+one-way for a source.
+
+- **Upgrade without a checkout**: the deploy tools ship as one command, `cdc-flight-deploy flights|dive|notifier`,
+  with the scripts' flags and plans. An upgrade is
+  `uvx --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy …` per step, with no git, checkout or Node
+  (the operations Dive's bundle ships in the package). An installed command deploys its own release only; a
+  commit pin still needs a checkout and `scripts/` ([docs/upgrading.md](docs/upgrading.md)).
+- **SSH tunnels**: a database without a public endpoint can be reached through an SSH bastion host
+  (the deploy file's `[ssh]`). The bastion's host key is pinned, the private key lives in a Flights secret, and
+  the tunnel's settings are baked into the PostgreSQL Flights like the CA. TLS stays end to end: with `pg_ca` or
+  `pg_ca_file`, `verify-full` checks the database's own name ([docs/setup.md](docs/setup.md#bastion-host-private-databases),
+  [docs/flights.md](docs/flights.md#ssh-tunnel), [docs/limits.md](docs/limits.md#ssh-tunnels)).
+- **Soft deletes**: a table, or a source's default, can keep deleted rows in the mirror, marked
+  `_cdc_deleted`, instead of removing them. Set it with the deploy file's `[apply] deletes` or the "Change delete
+  handling" action. It's one-way for the source: once a table keeps deleted rows, an earlier release refuses the
+  source ([docs/tables.md](docs/tables.md#soft-deletes)).
+- **`REPLICA IDENTITY FULL` is optional** for tables with TOAST-capable columns, once every Flight of a source
+  runs this release: unchanged large values are filled from the mirror. A table held for it clears and needs one
+  resync ([docs/upgrading.md](docs/upgrading.md#upgrading-to-030s-optional-replica-identity-full)).
+- **Row-level security can't make a mirror partial**: source connections read with `row_security = off`, so a
+  read that a policy would filter fails instead of returning part of a table. Preflight and add-table refuse a
+  table whose policies apply to the CDC role, unless the role is exempt or has its own read-all policy, and a
+  backfill refuses to start on one ([docs/setup.md](docs/setup.md#3-the-dba-script-part-1-the-role-stop)).
+- **delete-source turns off its source's Flights' schedules**, so they stop running and refusing. It deletes
+  none: "Removing leftover Flights" says how ([docs/operations.md](docs/operations.md#removing-leftover-flights)).
+- **Your own CA certificate** (`pg_ca_file = "<path>"` in the deploy file): any provider's database gets
+  `verify-full` against the CA certificates you supply. The PostgreSQL Flights carry them pinned, the deploy plan
+  shows their fingerprint and earliest expiry, and a database behind an SSH tunnel can use them
+  ([docs/flights.md](docs/flights.md#a-ca-file---pg-ca-file)).
+- **A pinned Supabase CA** (`pg_ca = "supabase"`) for `verify-full` to Supabase
+  ([docs/flights.md](docs/flights.md#postgresql-tls-verify-full)). Supabase isn't qualified yet; its direct host
+  needs the IPv4 add-on ([docs/setup.md](docs/setup.md)).
+- **Preflight tells an IPv6-only database host from one that doesn't resolve**: Flights connect over IPv4 only,
+  and each case gets its own message.
+- **Release candidates** (`X.Y.ZrcN`) can be pinned like a release: `package = "0.3.0rc1"` installs that
+  version from PyPI.
+- **The operations Dive** adds the "Change delete handling" action, shows which schedules delete-source turned
+  off, and has an "Agent guide" panel on the Overview; its docs links point to the deployed release.
+- **The notifier's next deploy shows a change** to its source: the ops schema it carries adds the soft-delete
+  columns (add-only), and a code comment moved. Alerting behaves the same.
+
 ## 0.2.0
 
 Read [docs/upgrading.md](docs/upgrading.md) before upgrading: the format-3 change log and column
