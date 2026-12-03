@@ -1,0 +1,163 @@
+"""The source-adapter interface (dev-docs/sources.md): what the core asks of a source.
+
+R1 of the 0.4.0 refactor: the types only. Nothing in the core calls an adapter yet; R2–R5 route
+the spool, the type mapping, ingest's loop, backfill and the catalog reads through it, each with
+no behaviour change for PostgreSQL. The error types are re-exported from where they are defined
+today; R6 moves their definitions here.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from typing import Any, Protocol, runtime_checkable
+
+# The errors an adapter may raise (dev-docs/sources.md, "Errors"); an I/O error propagates as is.
+from cdc_flight.ingest_common import SourceMismatch  # noqa: F401 (re-exported)
+from cdc_flight.mirror import Blocked  # noqa: F401 (re-exported)
+from cdc_flight.pg_connect import PreflightError  # noqa: F401 (re-exported)
+from cdc_flight.retention_common import HistoryDropped  # noqa: F401 (re-exported)
+
+ERRORS = (SourceMismatch, HistoryDropped, PreflightError, Blocked)
+
+
+@dataclass(frozen=True, order=True)
+class Position:
+    """A position in a source's change stream: an orderable uint64 (the frames' `*_lsn`
+    columns), strictly increasing within an epoch, plus an opaque resume token the core stores
+    beside the checkpoint (PostgreSQL: none). Ordered by `lsn` only."""
+
+    lsn: int
+    token: str | None = field(default=None, compare=False)
+
+    def __post_init__(self):
+        if type(self.lsn) is not int or not 0 <= self.lsn < 1 << 64:
+            raise ValueError("a position is a uint64")
+
+    def text(self):
+        """The core's position text for every kind: X/Y (dev-docs/sources.md)."""
+        return f"{self.lsn >> 32:X}/{self.lsn & 0xFFFFFFFF:X}"
+
+
+# The logical messages a ChangeStream yields. Cells are (kind, text) pairs already encoded by the
+# source's binding: the spool frames them as they are.
+
+
+@dataclass(frozen=True)
+class Begin:
+    txid: int
+    commit_ts_us: int  # microseconds since 2000-01-01 UTC
+
+
+@dataclass(frozen=True)
+class Relation:
+    relation_id: int  # stable per table (dev-docs/sources.md)
+    descriptor: str  # deterministic JSON
+
+
+@dataclass(frozen=True)
+class Change:
+    op: str  # insert | update | delete
+    relation_id: int
+    old: Any
+    new: Any
+    old_tuple_kind: int
+
+
+@dataclass(frozen=True)
+class Truncate:
+    relation_ids: tuple
+    options: int
+
+
+@dataclass(frozen=True)
+class Commit:
+    position: Position
+    end_position: Position
+    commit_ts_us: int
+
+
+@dataclass(frozen=True)
+class Keepalive:
+    position: Position
+
+
+LogicalMessage = Begin | Relation | Change | Truncate | Commit | Keepalive
+
+
+@dataclass(frozen=True)
+class LogFormat:
+    """A source kind's change-log format line: the format versions it writes and reads, its
+    binding class, and the highest min_reader its builds satisfy."""
+
+    kind: str
+    versions: tuple
+    binding: type
+    reader: int
+
+
+@runtime_checkable
+class TypeMapping(Protocol):
+    """A source's types in the mirror (dev-docs/sources.md, "The interface")."""
+
+    revisions: tuple
+
+    def duck_type(self, type_id: int, typmod: int, revision: int, key: bool = False) -> str: ...
+
+    def source_type_text(self, type_id: int, typmod: int) -> str: ...
+
+    def cast_sql(self, expression: str, dtype: str, revision: int) -> str: ...
+
+    def kept(self, old, new) -> bool: ...
+
+    def float_keys(self, columns, keys) -> set: ...
+
+    def canonical_key(self, name: str, value, float_names) -> Any: ...
+
+
+@runtime_checkable
+class ChangeStream(Protocol):
+    def messages(self, *, budget) -> Iterator[LogicalMessage]: ...
+
+    def confirm(self, position: Position) -> None: ...
+
+    def close(self) -> None: ...
+
+
+@runtime_checkable
+class ChunkReader(Protocol):
+    def read(self, after, limit: int) -> list: ...
+
+
+@runtime_checkable
+class SourceAdapter(Protocol):
+    """What the core asks of a source. An adapter returns data: it never writes MotherDuck
+    and never reads the store or the mirror."""
+
+    kind: str
+    log_format: LogFormat
+    types: TypeMapping
+
+    def connect(self, config, *, purpose: str): ...
+
+    def identity(self, config) -> tuple: ...  # (system_id, database_id, extra)
+
+    def current_position(self, session, config) -> Position: ...
+
+    def preflight(self, config, **options): ...
+
+    def ensure_capture(self, session, config, *, create: bool): ...
+
+    def drop_capture(self, session, config): ...
+
+    def open_stream(self, config, start: Position, binding) -> ChangeStream: ...
+
+    def retention(self, session, config, confirmed: Position): ...
+
+    def write_marker(self, session, config, token: str) -> None: ...
+
+    def chunk_reader(self, session, table, columns, keys, types) -> ChunkReader: ...
+
+    def describe(self, session, tables) -> dict: ...
+
+    def catalog_facts(self, session, relation_ids) -> dict: ...

@@ -29,25 +29,28 @@ An adapter returns data. It never writes MotherDuck, and never reads the store o
 
 ## The interface
 
+The types are in `cdc_flight/core/adapter.py`, and the PostgreSQL adapter is in
+`cdc_flight/sources/postgres/adapter.py` (since R1: it wraps today's functions, and nothing calls it yet).
+
 ```python
 class SourceAdapter(Protocol):
     kind: str                    # "postgres", "mysql"; recorded in the store
     log_format: LogFormat        # the format line, binding class, cell mapping, READER level
     types: TypeMapping
-    settings_keys: frozenset     # the Flight config keys it reads
+    settings_keys: frozenset     # the Flight config keys it reads (from R7)
 
     def connect(self, config, *, purpose) -> SourceSession
-    def identity(self, session) -> tuple            # (system_id, database_id, extra)
+    def identity(self, config) -> tuple             # (system_id, database_id, extra)
+    def preflight(self, config, **options)
     def ensure_capture(self, session, config, *, create: bool) -> CaptureState
     def drop_capture(self, session, config) -> DropResult
     def open_stream(self, config, start: Position, binding) -> ChangeStream
     def retention(self, session, config, confirmed: Position) -> RetentionStatus
-    def current_position(self, session) -> Position
+    def current_position(self, session, config) -> Position
     def write_marker(self, session, config, token: str) -> None
     def chunk_reader(self, session, table, columns, keys, types) -> ChunkReader
     def describe(self, session, tables) -> dict     # table -> TableFacts (stable relation id, key, columns)
     def catalog_facts(self, session, relation_ids) -> dict
-    def preflight(self, session, config, registry, gates) -> PreflightReport
 
 class ChangeStream(Protocol):
     def messages(self, *, budget) -> Iterator[LogicalMessage]
