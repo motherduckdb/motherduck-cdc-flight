@@ -838,9 +838,8 @@ export const tableHistory = (f: Filters) => `
   QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY written_at DESC) <= ${HISTORY_ROWS}
   ORDER BY written_at DESC`;
 
-/** A table's gaps (the drawer): quarantined batches and expirations, 30 days, with whether
- * each is still open (an expiration closes once the table is rebuilt). */
-/** The drawer's "Gaps and quarantines": quarantines and expirations in the last 30 days.
+/** The drawer's "Gaps and quarantines": quarantines and expirations in the last 30 days, with whether
+ * each is still open (an expiration closes once the table is rebuilt).
  * A quarantine is read from two places and listed once per unit:
  * - the table's own record (apply_status.quarantines), which a rebuild clears; and
  * - the "Quarantine" action's real run in the audit (its observed unit), which is kept. It reads open until a
@@ -879,7 +878,7 @@ export const tableGaps = (f: Filters) => `
       SELECT source_id, table_name, 'expiration', expired_at_s,
              'Retention expired (' || coalesce(reason, 'unknown') || ')', open, NULL, 1
       FROM (${expirations(f)}) WHERE outcome = 'expired'))
-  WHERE k = 1 AND at_s > epoch(current_timestamp) - 30 * 86400
+  WHERE (kind <> 'quarantine' OR k = 1) AND at_s > epoch(current_timestamp) - 30 * 86400
   ORDER BY at_s DESC`;
 
 /** The Source page's pipeline strip: failures in 24 h per Flight, apply's last run and
