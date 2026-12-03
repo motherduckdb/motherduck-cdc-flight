@@ -2,8 +2,8 @@
 safety net; dev-docs/sources.md, "The refactor's rules").
 
 Each scenario records the text of every statement the code sends, normalized only for values that differ
-per run (temporary paths and random hex ids), as a sorted set: any statement that appears, disappears or
-changes by one byte fails. The pinned fixture is
+per run (temporary paths and random hex ids), as the ordered sequence of statements: a statement that
+appears, disappears, changes by one byte, runs a different number of times or moves fails. The pinned fixture is
 tests/fixtures/sql-text.json. A refactor that is meant to change no behaviour must reproduce it exactly;
 a change that is meant to alter SQL updates the fixture in the same PR, where the reviewer sees the diff.
 
@@ -43,23 +43,34 @@ def normalize(text):
 
 
 def recorded(name, statements):
-    """Compare (or, in update mode, write) one scenario's statements."""
-    got = sorted({normalize(s) for s in statements})
+    """Compare (or, in update mode, write) one scenario: its distinct texts, and the ordered
+    sequence of statements as indices into them. The order and the count are pinned too: an
+    extra round trip, a statement run twice, or one moved across a transaction boundary fails."""
+    sequence = [normalize(s) for s in statements]
+    texts = sorted(set(sequence))
+    index = {t: i for i, t in enumerate(texts)}
+    got = {"texts": texts, "sequence": [index[t] for t in sequence]}
     data = json.loads(FIXTURE.read_text()) if FIXTURE.exists() else {}
     if UPDATE:
         data[name] = got
         FIXTURE.parent.mkdir(parents=True, exist_ok=True)
-        FIXTURE.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+        FIXTURE.write_text(json.dumps(data, indent=0, sort_keys=True) + "\n")
         return
     assert name in data, f"no pinned SQL for {name}: run with CDC_SQL_TEXT_UPDATE=1"
     want = data[name]
-    if got != want:
-        extra = sorted(set(got) - set(want))[:3]
-        missing = sorted(set(want) - set(got))[:3]
-        raise AssertionError(
-            f"{name}: the generated SQL changed ({len(got)} statements, pinned {len(want)}).\n"
-            f"new: {extra}\ngone: {missing}"
-        )
+    pinned = [want["texts"][i] for i in want["sequence"]]
+    if sequence == pinned:
+        return
+    at = next(
+        (i for i, (a, b) in enumerate(zip(sequence, pinned)) if a != b),
+        min(len(sequence), len(pinned)),
+    )
+    raise AssertionError(
+        f"{name}: the generated SQL changed: {len(sequence)} statements, pinned {len(pinned)}; "
+        f"the first difference at #{at}:\n"
+        f"now:    {sequence[at][:300] if at < len(sequence) else '(none)'}\n"
+        f"pinned: {pinned[at][:300] if at < len(pinned) else '(none)'}"
+    )
 
 
 class Recorder:
