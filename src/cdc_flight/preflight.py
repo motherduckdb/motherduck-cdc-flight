@@ -354,6 +354,19 @@ def add_tables(publication, pairs):
     return f"ALTER PUBLICATION {sql_name(publication)} ADD TABLE {qualified_names(pairs)};"
 
 
+def registered_slot_missing(slot):
+    """A registered source's slot is gone (the approved text). Preflight never re-creates it:
+    a new slot starts at the current position, so the changes since the old slot's confirmed
+    position would be skipped without a new epoch or a resync."""
+    return (
+        f"the replication slot {slot} is missing, and this source is already registered: the "
+        "changes since the slot's last confirmed position can't be read. Use the \"Recover "
+        "slot\" action (the epoch Flight's recover-slot), then resync every table. Preflight "
+        "never re-creates a registered source's slot: a new slot would start at the current "
+        "position and skip those changes without a trace."
+    )
+
+
 def provisioning_plan(con, config, ddl, missing):
     """Who creates the missing objects, and the exact SQL. On RDS only the tables' owner
     can create a publication for them, so the owner creates the heartbeat (granting this
@@ -868,6 +881,12 @@ def check(
             missing.append("publication")
         if not slot:
             missing.append("replication slot")
+            if registry is not None:
+                # Registered (a store exists): only the epoch Flight's recover-slot may make
+                # a new slot, as a new epoch. Refused with or without create_objects, before
+                # anything is created.
+                fault("objects_missing")
+                raise PreflightError(registered_slot_missing(config.slot))
         if external and (not heartbeat or not pub):
             # The DBA makes these on the primary; a standby can't create anything.
             fault("objects_missing")
