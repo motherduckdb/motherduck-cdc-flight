@@ -15,8 +15,8 @@ one-way for a source.
   commit pin still needs a checkout and `scripts/` ([docs/upgrading.md](docs/upgrading.md)).
 - **SSH tunnels**: a database without a public endpoint can be reached through an SSH bastion host
   (the deploy file's `[ssh]`). The bastion's host key is pinned, the private key lives in a Flights secret, and
-  the tunnel's settings are baked into the PostgreSQL Flights like the CA. TLS stays end to end: with `pg_ca`,
-  `verify-full` checks the database's own name ([docs/setup.md](docs/setup.md#bastion-host-private-databases),
+  the tunnel's settings are baked into the PostgreSQL Flights like the CA. TLS stays end to end: with `pg_ca` or
+  `pg_ca_file`, `verify-full` checks the database's own name ([docs/setup.md](docs/setup.md#bastion-host-private-databases),
   [docs/flights.md](docs/flights.md#ssh-tunnel), [docs/limits.md](docs/limits.md#ssh-tunnels)).
 - **Soft deletes**: a table, or a source's default, can keep deleted rows in the mirror, marked
   `_cdc_deleted`, instead of removing them. Set it with the deploy file's `[apply] deletes` or the "Change delete
@@ -44,7 +44,8 @@ one-way for a source.
   version from PyPI.
 - **The operations Dive** adds the "Change delete handling" action, shows which schedules delete-source turned
   off, and has an "Agent guide" panel on the Overview; its docs links point to the deployed release.
-- **The notifier's next deploy shows a change** to its source (a moved code comment). Its behavior is the same.
+- **The notifier's next deploy shows a change** to its source: the ops schema it carries adds the soft-delete
+  columns (add-only), and a code comment moved. Alerting behaves the same.
 
 ## 0.2.0
 
