@@ -42,16 +42,27 @@ class PostgresAdapter:
         return connect(config)
 
     def identity(self, config):
-        """(system_id, timeline_id) from the replication protocol."""
+        """(system_id, database_id, extra), as the core's identity check compares the source
+        row: the system id (IDENTIFY_SYSTEM), the database's OID, and the timeline."""
         from cdc_flight.epoch import identify
+        from cdc_flight.pg_connect import connect, query
 
-        return identify(config)
+        system_id, timeline = identify(config)
+        con = connect(config)
+        try:
+            (database_oid,) = query(
+                con, "SELECT oid FROM pg_database WHERE datname=current_database()"
+            )[0]
+        finally:
+            con.close()
+        return system_id, int(database_oid), timeline
 
     def current_position(self, session, config):
         from cdc_flight.pg_connect import query
         from cdc_flight.positions import current_sql, role_of
 
-        return Position(query(session, current_sql(role_of(config.heartbeat_writer)))[0][0])
+        # A pg_lsn difference is numeric: psycopg2 returns a Decimal, as today's callers int().
+        return Position(int(query(session, current_sql(role_of(config.heartbeat_writer)))[0][0]))
 
     def preflight(self, config, **options):
         from cdc_flight.preflight import check

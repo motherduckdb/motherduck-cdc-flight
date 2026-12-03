@@ -37,10 +37,10 @@ class SourceAdapter(Protocol):
     kind: str                    # "postgres", "mysql"; recorded in the store
     log_format: LogFormat        # the format line, binding class, cell mapping, READER level
     types: TypeMapping
-    settings_keys: frozenset     # the Flight config keys it reads
+    settings_keys: frozenset     # the Flight config keys it reads (from R7)
 
     def connect(self, config, *, purpose) -> SourceSession
-    def identity(self, config) -> tuple             # the source's identity (PostgreSQL: system id, timeline)
+    def identity(self, config) -> tuple             # (system_id, database_id, extra)
     def preflight(self, config, **options)
     def ensure_capture(self, session, config, *, create: bool) -> CaptureState
     def drop_capture(self, session, config) -> DropResult

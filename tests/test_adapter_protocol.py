@@ -2,6 +2,9 @@
 adapter wrapping today's functions (dev-docs/sources.md). Nothing calls the adapter yet; these
 tests hold it to the existing behaviour, so routing a caller through it later changes nothing."""
 
+import os
+from decimal import Decimal
+
 import pytest
 
 from cdc_flight import format3, mirror, replication
@@ -95,7 +98,7 @@ def test_current_position_sends_todays_sql():
             sent.append(statement)
 
         def fetchall(self):
-            return [(1234,)]
+            return [(Decimal(1234),)]  # psycopg2 returns a pg_lsn difference as numeric
 
     class Session:
         def cursor(self):
@@ -127,3 +130,29 @@ def test_the_seams_of_later_prs_are_not_wired_yet(method, args):
     kwargs = {"create": False} if method == "ensure_capture" else {}
     with pytest.raises(NotImplementedError, match=r"in R[45]"):
         getattr(PostgresAdapter(), method)(*args, **kwargs)
+
+
+@pytest.mark.postgres
+def test_on_a_real_source_identity_and_position_match_todays_reads():
+    """Against PostgreSQL: identity is the triple the core's identity check compares (system
+    id, database OID, timeline), and the current position is an int Position."""
+    from cdc_flight.config import IngestConfig
+    from cdc_flight.epoch import identify
+    from cdc_flight.pg_connect import connect, query
+
+    dsn = os.getenv("CDC_TEST_PG_DSN")
+    if not dsn:
+        pytest.skip("set CDC_TEST_PG_DSN for real PostgreSQL probes")
+    config = IngestConfig("adapter", "s", "p", ("public.t",), heartbeat="public.hb", database="d",
+                          dsn=dsn, allow_local=True)  # fmt: skip
+    pg = PostgresAdapter()
+    system_id, database_id, timeline = pg.identity(config)
+    assert (system_id, timeline) == identify(config)
+    con = connect(config)
+    try:
+        want = query(con, "SELECT oid FROM pg_database WHERE datname=current_database()")[0][0]
+        assert database_id == int(want)
+        position = pg.current_position(con, config)
+        assert type(position.lsn) is int and position.lsn > 0
+    finally:
+        con.close()
