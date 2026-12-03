@@ -77,7 +77,9 @@ experimental release without official support. How to work in the repository is 
 - column hashing: a keyed hash of a column's values instead of excluding it (item 15);
 - row filters on the publication (item 16);
 - slot loss and failover: resyncing every queued table at once after a slot recovery, and PostgreSQL 17
-  failover slots (item 17).
+  failover slots (item 17);
+- easier first-time setup: fewer steps where a person has to act, and a guided path through the rest
+  (item 18).
 
 A pre-production soak on realistic traffic follows 0.3.0. The items below keep their detail.
 
@@ -168,6 +170,23 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      `sync_replication_slots` and `synchronized_standby_slots`; ingest accepts a promoted server whose slot
      is already there. Qualify it with a real failover, self-managed or on an RDS Multi-AZ DB cluster.
    - Optional: the `pg_failover_slots` extension for PostgreSQL 13 to 16.
+18. **Easier first-time setup** (0.4.0). Upgrades are a single command since 0.3.0 (`cdc-flight-deploy`), but a
+   first setup ([docs/setup.md](docs/setup.md)) still stops about a dozen times for a person: server settings
+   and a reboot, the DBA script in two parts, the MotherDuck secrets, the `.env` line, the deploy file and its
+   approvals, preflight and ingest, each backfill, and the Dive. Comparable tools ask for a form in a web
+   UI plus a page of database steps. The design should settle:
+   - **What can be generated or removed:** the DBA script (both parts) and the deploy file from a few
+     answers (provider, database, schemas or tables, role name); merging the two DBA parts where the table
+     choice can come first; links that open the secret form prefilled with everything but the password;
+     reading the source checks of step 5 through the Flights instead of the person's own machine; one
+     approval for the deploy, preflight and first backfills.
+   - **What must stay with a person:** anything that needs the database's admin credentials (the DBA
+     script, server settings, reboots) and the passwords themselves, which no agent or Flight ever sees;
+     and the approvals that create or start things.
+   - **The surface:** a setup wizard in the Dive, a hosted agent, or a guided command-line tool, compared on
+     who can run it, where credentials are typed, and how it resumes after a STOP.
+   - **What it needs from MotherDuck:** creating or prefilling Flights secrets from a link or an API, a
+     way for the Dive (or a wizard) to start a deploy, and Flight egress addresses a setup tool can show.
 
 ## Constraints
 
