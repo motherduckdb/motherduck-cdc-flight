@@ -1852,6 +1852,69 @@ dive_preview = importlib.util.module_from_spec(_preview_spec)
 _preview_spec.loader.exec_module(dive_preview)
 
 
+def test_a_recover_queues_live_tables_before_apply_marks_them(tmp_path):
+    """Right after a "Recover slot" or "Skip to LSN", every table needs a rebuild, but apply hasn't
+    marked it yet: its row still reads live on the old epoch (operator drill, 2026-12-03). The
+    epoch the action began comes from its audit row at once, so a live table on an older epoch
+    reads Queued (an insert-only one needs its own Resync). A dry run, a refusal, a rebuilt
+    table and another source are unaffected."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute("USE cdc_ops")
+        for src in ("rec", "calm"):
+            # ingest hasn't reported the new epoch yet: still 1
+            con.execute(
+                "INSERT INTO ingest_status BY NAME SELECT ? AS source_id, current_timestamp AS written_at,"
+                " epoch_us(current_timestamp) AS status_as_of, 'drained' AS status, 1 AS epoch,"
+                " 100 AS checkpoint_lsn",
+                [src],
+            )
+        rows = [
+            ("rec", 1, "keyed", "live", 1, None),  # not yet marked: queued
+            ("rec", 2, "events", "live", 1, "append"),  # insert-only: its own Resync
+            ("rec", 3, "done", "live", 2, None),  # already rebuilt on epoch 2
+            ("rec", 4, "marked", "needs_resync", 1, None),  # apply marked it: queued too
+            ("calm", 5, "keyed", "live", 1, None),  # another source: no recover
+        ]
+        for src, rel, t, state, epoch, mode in rows:
+            con.execute(
+                "INSERT INTO apply_status BY NAME SELECT ? AS source_id, ? AS relation_id,"
+                " 'public' AS schema_name, ? AS table_name, ? AS state, ? AS epoch, 100 AS applied_lsn,"
+                " ? AS capture_mode, current_timestamp AS applied_through_commit_ts,"
+                " ? AS applied_through_epoch, 100 AS applied_through_lsn",
+                [src, rel, t, state, epoch, mode, epoch],
+            )
+
+    def audit_row(src, dry_run, status, epoch):
+        with duckdb.connect() as con:
+            con.execute(f"ATTACH '{path}' AS cdc_ops")
+            con.execute(
+                "INSERT INTO cdc_ops.main.audit BY NAME SELECT ? AS source_id, 'r' AS run_id,"
+                " current_timestamp AS written_at, 'recover-slot' AS action,"
+                " '{\"expected_epoch\": 1}' AS inputs, ? AS dry_run,"
+                " json_object('status', ?, 'epoch', ?)::VARCHAR AS result",
+                [src, dry_run, status, epoch],
+            )
+
+    def kinds():
+        _, out = read(path, "tableStatus")
+        return {(r["source_id"], r["table_name"]): r["kind"] for r in out}
+
+    # a dry run and a refusal begin nothing
+    audit_row("rec", True, "would", 2)
+    audit_row("rec", False, "refused", 2)
+    assert kinds()[("rec", "public.keyed")] != "queued"
+    audit_row("rec", False, "done", 2)
+    got = kinds()
+    assert got[("rec", "public.keyed")] == "queued"
+    assert got[("rec", "public.events")] == "needs_resync"
+    assert got[("rec", "public.done")] != "queued"
+    assert got[("rec", "public.marked")] == "queued"
+    assert got[("calm", "public.keyed")] != "queued"
+
+
 def test_each_table_status_rule(tmp_path):
     """The redesign's table statuses (queries.ts tableStatus), one per rule, on the preview's
     hand-written sources: paused near expiry, stale, rebuilding (with who started it), not

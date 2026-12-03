@@ -142,7 +142,7 @@ what moves a table between them, are in [tables.md](tables.md#table-states).
 | Needs action | apply stopped on a failed batch (`needs_action`) | Sync failed: {apply_status.detail} · Blocked since {ts} ({age}) |
 | Rebuilding | `needs_resync`, or an add or resync, with a generation snapshotting or catching up | Backfill · {done} of ~{total} chunks · Started {ts} by {who} ({action}) |
 | Needs action | `needs_resync` and its newest generation failed | Rebuild failed: {error} · Newest backfill run {ts} |
-| Queued | `needs_resync` during a recovery (its epoch is behind ingest's); never an insert-only table | Queued for rebuild |
+| Queued | During a recovery: `needs_resync`, or still `live` before apply marks it, on an epoch behind the source's (the larger of ingest's and the one the last done "Recover slot" or "Skip to LSN" began, from its audit row); never an insert-only table, which needs its own Resync | Queued for rebuild |
 | Needs action | `needs_resync`, a keyed table's catalog-check detail | Source table changed: {reason} · or "Resync waits for the next ingest run" |
 | Needs action | `needs_resync` otherwise | Needs resync: {detail} |
 | Paused | paused (Needs action within 24 h of its pin's estimated expiry) | Paused · retention expires in {left} · Paused by {who} {ts} · est. expiry {ts} |

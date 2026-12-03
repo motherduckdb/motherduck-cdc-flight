@@ -449,6 +449,13 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
                 THEN ${epochS('durable_through_commit_ts')} END AS durable_at_s,
            (SELECT ${j('wal_status')} FROM (SELECT ${items('slots')} AS i) WHERE ${j('is_current')}::BOOLEAN) AS wal_status
     FROM ${T('ingest_status')} WHERE true${bySource(f)}
+  ), transition AS (
+    -- the epoch the last done "Recover slot" or "Skip to LSN" began: known from its audit row at once,
+    -- before ingest reports it or apply marks the tables (operator drill, 2026-12-03)
+    SELECT source_id, max(coalesce((result ->> 'epoch')::INTEGER, (inputs ->> 'expected_epoch')::INTEGER + 1)) AS transition_epoch
+    FROM ${T('audit')}
+    WHERE action IN ('recover-slot', 'skip-to-lsn') AND NOT dry_run AND (result ->> 'status') = 'done'${bySource(f)}
+    GROUP BY source_id
   ), flights AS (
     SELECT source_id,
            bool_or(flight IN ('ingest', 'apply') AND health IN ('failed', 'stale', 'deleted')) AS stopped,
@@ -533,6 +540,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     UNION SELECT source_id, table_name FROM awaiting
   ), joined AS (
     SELECT e.source_id, e.table_name, a.relation_id, a.state, a.detail AS apply_detail, a.epoch, i.source_epoch,
+           greatest(i.source_epoch, tr.transition_epoch) AS known_epoch,
            a.applied_lsn, a.generation_id, a.held_since, a.blocked_commit_lsn, a.blocked_unit_start_lsn, a.blocked_unit_end_lsn,
            a.pin_lsn, a.pin_updated_at, coalesce(a.quarantines, 0) AS quarantines, a.updated_at_s,
            -- a registry hold: ingest's holds list, else apply's registry code
@@ -556,6 +564,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            fl.stale_after_s, coalesce(ap.changes, 0) AS changes_7d
     FROM every e
     LEFT JOIN apply a USING (source_id, table_name) LEFT JOIN holds h USING (source_id, table_name)
+    LEFT JOIN transition tr ON tr.source_id = e.source_id
     LEFT JOIN gen g USING (source_id, table_name)
     LEFT JOIN gen_run gr ON gr.source_id = g.source_id AND gr.generation_id = g.generation_id
     LEFT JOIN pin p ON p.source_id = e.source_id AND p.relation_id = a.relation_id
@@ -587,10 +596,15 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            WHEN state = 'needs_resync' AND rebuilding THEN 'rebuilding'
            WHEN state = 'needs_resync' AND gen_state = 'failed' THEN 'rebuild_failed'
            -- resync-all skips insert-only tables (re-snapshots are per table): never queued
-           WHEN state = 'needs_resync' AND epoch < source_epoch AND capture_mode IS DISTINCT FROM 'append' THEN 'queued'
+           WHEN state = 'needs_resync' AND epoch < known_epoch AND capture_mode IS DISTINCT FROM 'append' THEN 'queued'
            WHEN state = 'needs_resync' AND reason IN (${codesOf('catalog_changed')}) THEN 'catalog_changed'
            WHEN state = 'needs_resync' THEN 'needs_resync'
            WHEN rebuilding THEN 'rebuilding'
+           -- live on an older epoch than the source began (a recover or skip): every table needs a rebuild,
+           -- though apply hasn't marked it yet. Queued, as resync-all takes it; an insert-only table needs
+           -- its own Resync
+           WHEN state = 'live' AND epoch < known_epoch
+             THEN CASE WHEN capture_mode IS DISTINCT FROM 'append' THEN 'queued' ELSE 'needs_resync' END
            -- no mirror yet: a not_started row (hold_code), or an older writer's
            -- awaiting_generation run row; a running first backfill reads rebuilding above
            WHEN coalesce(state, 'not_started') = 'not_started' AND gen_state = 'failed' THEN 'rebuild_failed'
