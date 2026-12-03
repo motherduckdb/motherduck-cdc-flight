@@ -315,8 +315,11 @@ columns `tls_mode`, `tls_ca` and `tls_in_use` ([operations.md](operations.md#tab
 
 The drawer's **Gaps and quarantines** lists the table's quarantined batches and its
 expirations over 30 days.
-- **A quarantined batch** is listed while it belongs to the table's current generation (the
-  writer reports only those): a resync, which starts a new generation, removes it.
+- **A quarantined batch** is listed from two places: the table's own record of its current generation
+  (`apply_status.quarantines`, which a rebuild clears), and the "Quarantine" action's real run in the
+  `audit` (its unit, kept). A batch the action quarantined is open until a backfill generation created
+  after it publishes, then closed, so the resync that rebuilds the table doesn't hide it. A batch with no
+  audit row (quarantined from the CLI) is listed without open or closed, while its generation is current.
 - **An expiration** is open while the table still serves the expired generation or isn't
   `live`; a resync closes it.
 
