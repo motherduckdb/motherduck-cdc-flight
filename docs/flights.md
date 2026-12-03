@@ -456,7 +456,7 @@ roots) and `supabase` (Supabase's root). For RDS and Aurora, use `rds-global`.
 - **Without `--pg-ca`,** a Flight connects as before: the DSN's `sslmode` (default
   `require`) and its own `sslrootcert`, if any.
 - **A live check** of a host's certificate, from a laptop with this checkout:
-  `uv run python scripts/check_pg_tls.py <ENV_VAR_NAME> [CA name, default rds-global]` reads
+  `uv run python scripts/check_pg_tls.py <ENV_VAR_NAME> [CA name or CA file path, default rds-global]` reads
   the DSN from that variable, connects with the baked CA (must pass, printing the TLS version), then with the host's
   IP address in place of its name (must fail the name check). It never prints the DSN.
 
@@ -487,10 +487,41 @@ table-membership, epoch, delete-source), under the usual update and rollback rul
 bytes don't match their pin fails before it connects. Supabase's root expires 2031-04-26; a replacement root
 ships the same way, in a new package release.
 
-- **Other providers:** the RDS bundles and Supabase's root ship today. Another provider
-  (Aurora uses the same RDS CAs; Cloud SQL, Azure, or a self-managed server) needs its own
-  pinned `pg_ca.CAS` entry. The alternative, the system trust store (`sslrootcert=system`), would
-  trust any public CA for a name.
+- **Other providers:** the RDS bundles and Supabase's root ship by name. Any other provider
+  (Cloud SQL, Azure, a private CA, a self-managed server) uses its own CA file (below). The
+  alternative, the system trust store (`sslrootcert=system`), would trust any public CA for a
+  name, so it isn't offered.
+
+### A CA file (`--pg-ca-file`)
+
+`--pg-ca-file <path>` (a deploy file's `pg_ca_file = "<path>"`, relative to the deploy file)
+bakes your provider's CA certificates into the PostgreSQL Flights in place of a named CA. It
+can't be combined with `--pg-ca` or `pg_ca`. Everything above applies: `verify-full`, the same
+keywords, fail closed.
+
+- **What the file may hold:** PEM `CERTIFICATE` blocks only, 1 to 16, at most 64 KB. Every one
+  must be a CA certificate, and one must be a self-signed root: the root that signs the
+  server's chain, with intermediates beside it if you like. A file of intermediates alone is
+  refused, because PostgreSQL's client can't anchor a chain on one. A private key or any other
+  PEM block refuses the file, as does a certificate that has expired or isn't valid yet. A
+  certificate expiring within 90 days builds with a warning. Messages name a certificate by
+  its position in the file, never its contents.
+- **It's public material,** never a key. The deploy file names only its path.
+- **Normalized and pinned.** Each certificate is re-encoded, so line endings don't matter, and
+  exact duplicates are dropped. The stub carries the result as `PG_CA_PEM` and its sha256 as
+  `PG_CA_SHA256`, and the Flight checks one against the other before it connects. Both sit in
+  the same stub, so that check catches corruption, not tampering: the trust anchor is the
+  reviewed deploy plan. The plan shows
+  `pg_ca_file: file:<12 hex>, <n> certificates, earliest expiry <date>, sha256 <64 hex>`
+  and its digest covers the stub. Compare that sha256 with the stub's `PG_CA_SHA256`, not
+  with a sha256 of your own file (normalizing can change the bytes). A CA file changed
+  between the plan and `--apply` changes the digest, so the apply is refused.
+- **What runs report:** the run log line and run rows say `ca=file:<12 hex>`, never a path
+  or a certificate's name.
+- **Rotation:** a new root means a rebuild and redeploy of every PostgreSQL Flight. Add the
+  new root next to the old one and deploy; once the server has switched, remove the old one
+  and deploy again. A root that isn't valid yet is refused, so it can't be staged ahead of
+  its start date.
 
 ## SSH tunnel
 
@@ -509,7 +540,8 @@ The settings are baked into the PostgreSQL Flights' sources, like `pg_ca`. A run
 change them; changing them takes a redeploy. Those Flights install
 `motherduck-pg-cdc-flight[ssh]`, which adds pinned paramiko and cryptography. The DSN keeps the
 database's own host name, which the bastion resolves, and TLS runs end to end: with `pg_ca`,
-`verify-full` checks the database's name. An RDS or Supabase database behind a tunnel must set `pg_ca`.
+`verify-full` checks the database's name. An RDS or Supabase database behind a tunnel must set `pg_ca`
+(or `pg_ca_file`).
 
 The errors name the step that failed: the bastion unreachable on its port, a host key that
 doesn't match `host_key` (both fingerprints shown), the key rejected, forwarding to the database

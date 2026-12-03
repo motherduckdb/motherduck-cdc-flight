@@ -89,8 +89,8 @@ E6 = (
 E7 = "the SSH tunnel closed during the run; the next run reconnects"
 E8 = "with an SSH tunnel the DSN needs one host name (no hostaddr, no host list)"
 E9 = (
-    "this database's provider has a CA option: with an SSH tunnel, set pg_ca in the deploy file "
-    "so the connection verifies the server (verify-full)"
+    "this database's provider has a CA option: with an SSH tunnel, set pg_ca or pg_ca_file in the "
+    "deploy file so the connection verifies the server (verify-full)"
 )
 E10 = "this Flight's install lacks the ssh extra: redeploy the source's Flights"
 
