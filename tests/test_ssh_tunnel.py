@@ -699,3 +699,40 @@ def test_a_classical_key_exchange_is_reported_and_warned(monkeypatch, capsys):
 
 def test_without_a_tunnel_there_is_no_kex_warning():
     assert ssh_tunnel.kex_warning() is None
+
+
+@pytest.mark.parametrize("kind", ["ecdsa384", "rsa3072"])
+def test_the_stricter_key_types_authenticate(monkeypatch, kind):
+    """setup.md's alternatives to Ed25519 work end to end, not just load."""
+    key = (
+        paramiko.ECDSAKey.generate(bits=384)
+        if kind == "ecdsa384"
+        else paramiko.RSAKey.generate(3072)
+    )
+    s = setup(authorized=key)
+    s.client_pem = pem_of(key)
+    s.bake(monkeypatch)
+    assert roundtrip(ssh_tunnel.local_port("127.0.0.1", s.echo.port)) == b"select 1"
+
+
+def test_a_failing_kex_report_never_breaks_the_connection(monkeypatch):
+    """The report runs on paramiko's thread: if it fails, the tunnel still opens, and the
+    name stays unknown (which preflight warns about)."""
+    s = setup()
+    s.bake(monkeypatch)
+    real = ssh_tunnel._transport_class
+
+    def failing(paramiko_module):
+        class Failing(real(paramiko_module)):
+            @property
+            def _kex_info(self):  # what the report reads after paramiko picks the engine
+                if self.kex_engine is not None:
+                    raise RuntimeError("boom")
+                return paramiko_module.Transport._kex_info
+
+        return Failing
+
+    monkeypatch.setattr(ssh_tunnel, "_transport_class", failing)
+    assert roundtrip(ssh_tunnel.local_port("127.0.0.1", s.echo.port)) == b"select 1"
+    assert ssh_tunnel._tunnel.kex == "unknown"
+    assert "(unknown) isn't post-quantum" in ssh_tunnel.kex_warning()

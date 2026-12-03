@@ -270,11 +270,16 @@ def _transport_class(paramiko):
 
         def _parse_kex_init(self, m):
             super()._parse_kex_init(m)
-            engine = type(self.kex_engine)
-            for name in self.get_security_options().kex:
-                if self._kex_info.get(name) is engine:
-                    self.agreed_kex = name
-                    break
+            # This runs on paramiko's thread: a failure here would abort the connection, so
+            # the report never raises (it stays "unknown", which preflight warns about).
+            try:
+                engine = type(self.kex_engine)
+                for name in self.get_security_options().kex:
+                    if self._kex_info.get(name) is engine:
+                        self.agreed_kex = name
+                        break
+            except Exception:  # noqa: BLE001 - reporting only
+                pass
 
     return Transport
 
