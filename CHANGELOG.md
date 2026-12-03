@@ -22,8 +22,8 @@ Read [docs/upgrading.md](docs/upgrading.md) before upgrading: soft delete is one
 - **Preflight never re-creates a registered source's missing slot.** Re-creating it would silently skip every
   change since the old slot's confirmed position. Preflight now refuses, with or without `CDC_CREATE_OBJECTS`, and
   names the "Recover slot" action.
-- **The Dive keeps a quarantine in "Gaps and quarantines"** after the resync that closes it, marked closed, instead
-  of dropping it.
+- **The Dive keeps a quarantine (those made with the Quarantine action) in "Gaps and quarantines"** after the
+  resync that closes it, marked closed, instead of dropping it.
 - **Tables read Queued in the Dive right after "Recover slot" or "Skip to LSN",** instead of looking healthy until
   the next apply run.
 
