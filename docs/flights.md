@@ -521,7 +521,8 @@ keywords, fail closed.
 - **Rotation:** a new root means a rebuild and redeploy of every PostgreSQL Flight. Add the
   new root next to the old one and deploy; once the server has switched, remove the old one
   and deploy again. A root that isn't valid yet is refused, so it can't be staged ahead of
-  its start date.
+  its start date. Once a certificate in the file has expired, every deploy plan for the
+  source is refused until the file is updated.
 
 ## SSH tunnel
 

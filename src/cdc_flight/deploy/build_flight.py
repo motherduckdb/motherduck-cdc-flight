@@ -13,6 +13,7 @@ import ast
 import dataclasses
 import json
 import re
+import ssl
 import subprocess
 import sys
 import tomllib
@@ -65,8 +66,11 @@ def literals(text):
             if name == "PG_CA_PEM":  # a CA file: summarized, never printed
                 from cdc_flight import pg_ca
 
-                pem = node.value.value
-                lines.append(f"{name} = <{pg_ca.summary(*pg_ca.normalize_pem(pem))}>")
+                try:
+                    shown = pg_ca.summary(*pg_ca.normalize_pem(node.value.value))
+                except (pg_ca.CAError, ssl.SSLError, ValueError, TypeError) as exc:
+                    shown = f"not a valid CA file: {exc}"
+                lines.append(f"{name} = <{shown}>")
             elif name:
                 lines.append(f"{name} = {node.value.value!r}")
     return lines

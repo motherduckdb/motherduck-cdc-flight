@@ -301,7 +301,7 @@ def tls_server(tmp_path, chain):
     listener.listen(4)
 
     def serve():
-        for _ in range(4):  # libpq may retry (gssenc, then ssl)
+        for _ in range(6):  # three connects; libpq may retry each once
             try:
                 conn, _ = listener.accept()
             except OSError:
@@ -334,22 +334,37 @@ def libpq_verdict(port, ca_path):
             connect_timeout=5,
         ).close()
     except psycopg2.OperationalError as exc:
-        # Verified, the stub server then closes: "EOF detected", not a certificate error.
-        return "certificate" if "certificate verify failed" in str(exc) else "verified"
-    return "verified"
+        text = str(exc)
+        if "certificate verify failed" in text:
+            return "certificate"
+        # Verified, the stub server then closes after reading the startup message. Any
+        # other error (refused, timed out, a dead server thread) is returned as it is.
+        if "EOF detected" in text or "server closed the connection unexpectedly" in text:
+            return "verified"
+        return text
+    return "connected"  # the stub server never completes a session
 
 
 def test_libpq_verifies_through_a_baked_root_and_not_an_intermediate(tmp_path, chain):
     listener = tls_server(tmp_path, chain)
     port = listener.getsockname()[1]
     try:
-        out, sha, _ = pg_ca.check_file(pem(chain[0][0]))
-        pg_ca.bake_pem(out, sha)
-        assert libpq_verdict(port, pg_ca.ca_file()) == "verified"
         # What the build refuses, libpq refuses too: an intermediate alone anchors nothing.
         (tmp_path / "inter.pem").write_text(pem(chain[1][0]))
         assert libpq_verdict(port, str(tmp_path / "inter.pem")) == "certificate"
         (tmp_path / "other.pem").write_text(pem(cert("Another Root")[0]))
         assert libpq_verdict(port, str(tmp_path / "other.pem")) == "certificate"
+        # Last, so the server is shown alive after the refusals.
+        out, sha, _ = pg_ca.check_file(pem(chain[0][0]))
+        pg_ca.bake_pem(out, sha)
+        assert libpq_verdict(port, pg_ca.ca_file()) == "verified"
     finally:
         listener.close()
+
+
+def test_a_tampered_stub_literal_is_listed_not_raised():
+    """N2: literals() of a stub whose PG_CA_PEM was edited lists it as invalid."""
+    stub = build_flight.stub("ingest", SHA, "0.0.1", pg_ca_file=pg_ca.SUPABASE_2021_PEM)
+    broken = stub.replace("-----END CERTIFICATE-----", "-----END CERT-----", 1)
+    shown = [x for x in build_flight.literals(broken) if x.startswith("PG_CA_PEM")]
+    assert shown == ["PG_CA_PEM = <not a valid CA file: the CA file holds no certificate>"]

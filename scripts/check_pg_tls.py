@@ -41,7 +41,10 @@ def main():
         try:
             pem, sha, warnings = pg_ca.check_file(Path(ca).read_text())
         except OSError as exc:
-            raise SystemExit(f"{ca}: {exc.strerror}") from None
+            raise SystemExit(
+                f"{ca}: not a known CA name ({', '.join(sorted(pg_ca.CAS))}) "
+                f"or a readable CA file ({exc.strerror})"
+            ) from None
         except pg_ca.CAError as exc:
             raise SystemExit(f"{ca}: {exc}") from None
         for warning in warnings:
