@@ -38,8 +38,9 @@ one-way for a source.
   and each case gets its own message.
 - **Release candidates** (`X.Y.ZrcN`) can be pinned like a release: `package = "0.3.0rc1"` installs that
   version from PyPI.
-- **The notifier's next deploy shows a change** to its source (a comment moved with the Flight Explainer
-  charts). Its behavior is the same.
+- **The operations Dive** adds the "Change delete handling" action, shows which schedules delete-source turned
+  off, and has an "Agent guide" panel on the Overview; its docs links point to the deployed release.
+- **The notifier's next deploy shows a change** to its source (a moved code comment). Its behavior is the same.
 
 ## 0.2.0
 
