@@ -232,3 +232,318 @@ def test_the_postgres_sides_text_is_pinned(stores, monkeypatch):
                 sql.SQL("DROP PUBLICATION IF EXISTS {}").format(sql.Identifier(config.publication)),
             )
     recorded(f"postgres_{major}", [t.replace(schema, "<schema>") for t in statements])
+
+
+# R0b: per-connection recording (backfill, append, ingest, epoch) ---------------------------
+#
+# Ingest and backfill use several connections and threads, so statements from two connections
+# interleave differently from run to run. These scenarios pin one ordered sequence per
+# connection (or cursor), compared as a multiset of sequences: each connection's order and
+# counts are pinned, and so is the set of connections.
+
+# Values a live source makes differ per run, masked only where they occur (never a code constant):
+# digests (the binding's, over the source's identity), the frames' day table (named after the day
+# the frames were written), START_REPLICATION's position, and a page's unit bounds.
+_LIVE = [
+    (re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])"), "<sha256>"),
+    (re.compile(r"frames_v2_[0-9]{8}"), "frames_v2_<day>"),
+    # The stream's start position (a code constant such as '0/0' stays literal).
+    (re.compile(r"(LOGICAL )[0-9A-F]{1,8}/[0-9A-F]{1,8}\b"), r"\1<lsn>"),
+    # Only the page's unit bounds: code constants (PG_EPOCH_US, the ordinal multiplier) stay literal.
+    (re.compile(r"(unit_start_lsn\s*(?:>=|<=|<|>|=)\s*)[0-9]+"), r"\1<lsn>"),
+]
+
+
+def live(text):
+    text = normalize(text)
+    for pattern, token in _LIVE:
+        text = pattern.sub(token, text)
+    return text
+
+
+def recorded_per_connection(name, sequences):
+    sequences = [[live(s) for s in seq] for seq in sequences if seq]
+    texts = sorted({s for seq in sequences for s in seq})
+    index = {t: i for i, t in enumerate(texts)}
+    got = {
+        "texts": texts,
+        "connections": sorted([index[s] for s in seq] for seq in sequences),
+    }
+    data = json.loads(FIXTURE.read_text()) if FIXTURE.exists() else {}
+    if UPDATE:
+        data[name] = got
+        FIXTURE.write_text(json.dumps(data, indent=0, sort_keys=True) + "\n")
+        return
+    assert name in data, f"no pinned SQL for {name}: run with CDC_SQL_TEXT_UPDATE=1"
+    want = data[name]
+    pinned = sorted([want["texts"][i] for i in seq] for seq in want["connections"])
+    now = sorted([[texts[i] for i in seq] for seq in got["connections"]])
+    if now == pinned:
+        return
+    extra = [s for s in now if s not in pinned]
+    gone = [s for s in pinned if s not in now]
+    raise AssertionError(
+        f"{name}: the generated SQL changed: {len(now)} connections (pinned {len(pinned)}); "
+        f"{len(extra)} sequences new or changed, {len(gone)} gone.\n"
+        f"first new: {extra[0][:5] if extra else None}\nfirst gone: {gone[0][:5] if gone else None}"
+    )
+
+
+class Connections:
+    """Per-connection statement lists for DuckDB (a recording proxy per connection and per
+    cursor) and PostgreSQL (a recording cursor per psycopg2 connection; the replication
+    stream's libpq connection)."""
+
+    def __init__(self):
+        self.lists = []
+
+    def new(self):
+        self.lists.append([])
+        return self.lists[-1]
+
+    def reset(self):
+        for each in self.lists:
+            each.clear()
+
+    def duck(self, con):
+        connections = self
+
+        class Proxy:
+            def __init__(self, con):
+                self._con, self._sink = con, connections.new()
+
+            def execute(self, statement, *args, **kwargs):
+                self._sink.append(str(statement))
+                return self._con.execute(statement, *args, **kwargs)
+
+            def executemany(self, statement, *args, **kwargs):
+                self._sink.append(str(statement))
+                return self._con.executemany(statement, *args, **kwargs)
+
+            def cursor(self):
+                return Proxy(self._con.cursor())
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return self._con.__exit__(*exc)
+
+            def __getattr__(self, name):
+                return getattr(self._con, name)
+
+        return Proxy(con)
+
+    def postgres(self, monkeypatch):
+        import psycopg2
+        from psycopg2 import sql
+        from psycopg2.extensions import cursor as base_cursor
+        from psycopg2.extras import LogicalReplicationConnection, ReplicationCursor
+
+        from cdc_flight import replication
+
+        sinks, alive = {}, []
+
+        def sink(cur):
+            # Keyed by id(): every connection is kept alive until the scenario ends, so a
+            # closed one's id is never reused by the next (which would merge two sequences).
+            key = id(cur.connection)
+            if key not in sinks:
+                alive.append(cur.connection)
+                sinks[key] = self.new()
+            return sinks[key]
+
+        def text(cur, statement):
+            return statement.as_string(cur) if isinstance(statement, sql.Composable) else statement
+
+        class Recording(base_cursor):
+            def execute(self, statement, params=None):
+                sink(self).append(text(self, statement))
+                return super().execute(statement, params)
+
+        class RecordingReplication(ReplicationCursor):
+            def execute(self, statement, params=None):
+                sink(self).append(text(self, statement))
+                return super().execute(statement, params)
+
+            def start_replication(self, *args, **kwargs):
+                sink(self).append("START_REPLICATION " + repr(sorted(kwargs)))
+                return super().start_replication(*args, **kwargs)
+
+        real = psycopg2.connect
+
+        def connect(*args, **kwargs):
+            repl = kwargs.get("connection_factory") is LogicalReplicationConnection
+            kwargs.setdefault("cursor_factory", RecordingReplication if repl else Recording)
+            return real(*args, **kwargs)
+
+        monkeypatch.setattr(psycopg2, "connect", connect)
+        real_stream = replication.connect
+        connections = self
+
+        class Stream:
+            def __init__(self, conn):
+                self._conn, self._sink = conn, connections.new()
+
+            def exec_(self, command, *args, **kwargs):
+                self._sink.append(bytes(command).decode())
+                return self._conn.exec_(command, *args, **kwargs)
+
+            def send_query(self, command, *args, **kwargs):
+                self._sink.append(bytes(command).decode())
+                return self._conn.send_query(command, *args, **kwargs)
+
+            def __getattr__(self, name):
+                return getattr(self._conn, name)
+
+        monkeypatch.setattr(replication, "connect", lambda *a, **k: Stream(real_stream(*a, **k)))
+
+
+@pytest.mark.parametrize("fold", ["sql", "python"])
+def test_an_append_tables_text_is_pinned(stores, fold):
+    """An append (insert-only) table on a local store: inserts with duplicates and a NULL, a
+    truncate in place, ignore_deletes, then apply: append_apply's statements and casts."""
+    import pgstream
+    import test_keyless_append as ka
+    from test_apply2 import OTHER
+
+    if stores[0].remote:
+        pytest.skip("local store only (the recorder's proxy wraps the store's connection)")
+    connections = Connections()
+    store = stores[0]
+    real = store.con
+    store.con = connections.duck(real)
+    try:
+        env = ka.append_env(stores, fold=fold, ignore_deletes=True, max_commits=1)
+        env.commit(ka.ins("1", "a"), ka.ins("1", "a"), ka.ins("2", None))
+        assert ka.apply(env).status == "caught_up"
+        env.commit(pgstream.delete(OTHER, ("1", "a")))
+        env.commit(ka.ins("3", "c"), pgstream.truncate([OTHER]), ka.ins("4", "d"))
+        env.feed([], close=True)
+        assert ka.apply(env).status == "caught_up"
+    finally:
+        store.con = real
+    recorded_per_connection(f"append_{fold}", connections.lists)
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("deletes", ["hard", "soft"])
+def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
+    """A keyed source on a local store, recorded per connection after its bootstrap (pinned by
+    the postgres scenario): an ingest run; a backfill (start, chunks, a delete during catch-up,
+    publish), hard and soft; an apply run; a recover-slot dry run after the slot is lost. Both
+    sides: every DuckDB statement and every PostgreSQL statement, the replication stream's
+    commands included."""
+    from dataclasses import replace
+
+    import conftest
+    from psycopg2 import sql
+    from test_backfill import drive
+    from test_sql_fold_e2e import stamp_soft
+
+    from cdc_flight import bootstrap, deletes_mode
+    from cdc_flight.apply_run import ApplyRun
+    from cdc_flight.backfill import Backfill
+    from cdc_flight.config import BackfillConfig, IngestConfig
+    from cdc_flight.epoch import preview_epoch
+    from cdc_flight.ingest import run_once
+    from cdc_flight.preflight import query
+    from cdc_flight.source import Source
+
+    dsn = os.getenv("CDC_TEST_PG_DSN")
+    if not dsn:
+        pytest.skip("set CDC_TEST_PG_DSN for real PostgreSQL probes")
+    store = stores[0]
+    if store.remote:
+        pytest.skip("local store only (the recorder's proxy wraps the store's connection)")
+    connections = Connections()
+    with Source(dsn) as source:
+        schema = source.schema
+        major = int(source.execute("SHOW server_version_num")[0][0]) // 10000
+        source.execute("CREATE TABLE pairs (a int, b text, v int, PRIMARY KEY (a, b))")
+        source.execute("ALTER TABLE pairs REPLICA IDENTITY FULL")
+        source.execute("INSERT INTO pairs SELECT i % 5, 'k' || i, i FROM generate_series(1, 120) i")
+        pairs = f"{schema}.pairs"
+        ingest = IngestConfig(
+            "sqltext",
+            "pr_" + schema,
+            "pr_" + schema,
+            (pairs,),
+            heartbeat=schema + ".pulse",
+            database=store.database.strip('"'),
+            dsn=dsn,
+            allow_local=True,
+            runtime_seconds=60,
+        )
+        config = BackfillConfig(
+            "sqltext",
+            (pairs,),
+            database=store.database.strip('"'),
+            mirror_database=store.mirror_database.strip('"'),
+            heartbeat=ingest.heartbeat,
+            chunk_rows=40,
+            marker_wait_seconds=0,
+            allow_local=True,
+            dsn=dsn,
+        )
+        con = connections.duck(store.con)
+        backfill = None
+        try:
+            connections.postgres(monkeypatch)
+            monkeypatch.setattr(bootstrap, "deployed", lambda c, cfg, ops: ({}, [], False))
+            log, _ = bootstrap.bootstrap_log(con, ingest, create_objects=True)
+            ingest = log.config
+            if deletes == "soft":
+                stamp_soft(log)
+                monkeypatch.setattr(deletes_mode, "_baked", "soft")
+            backfill = Backfill(con, config)
+            backfill.initialize()
+            connections.reset()  # the bootstrap is the postgres scenario's
+
+            source.execute("UPDATE pairs SET v = v + 1000 WHERE a = 0")
+            assert run_once(ingest, log).status == "drained"
+            deleted = []
+
+            def between(result):
+                if not deleted:
+                    source.execute("DELETE FROM pairs WHERE v = 120")
+                    deleted.append(result.status)
+
+            assert drive(backfill, pairs, ingest, log, between=between).status == "published"
+            apply = ApplyRun(con, replace(config, tables=(pairs,)))
+            source.execute("DELETE FROM pairs WHERE a = 1 AND v < 20")
+            assert run_once(ingest, log).status == "drained"
+            assert apply.apply_table(pairs, "run").status == "caught_up"
+            conftest.wait_slot_released(source.con, ingest.slot)
+            query(source.con, "SELECT pg_drop_replication_slot(%s)", [ingest.slot])
+            preview_epoch(ingest, log, "slot_lost")
+            # The source tables' OIDs (inlined by the SQL fold) differ per run: named instead.
+            named = dict(
+                source.execute(
+                    "SELECT c.oid::text,c.relname FROM pg_class c JOIN pg_namespace n ON "
+                    "n.oid=c.relnamespace WHERE n.nspname=%s",
+                    [schema],
+                )
+            )
+        finally:
+            monkeypatch.undo()
+            if backfill is not None:
+                backfill.close()
+            conftest.wait_slot_released(source.con, ingest.slot)
+            query(
+                source.con,
+                "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots "
+                "WHERE slot_name LIKE %s AND NOT active",
+                [ingest.slot + "%"],
+            )
+            query(
+                source.con,
+                sql.SQL("DROP PUBLICATION IF EXISTS {}").format(sql.Identifier(ingest.publication)),
+            )
+    pattern = re.compile(r"(?<![0-9])(" + "|".join(map(re.escape, named)) + r")(?![0-9])")
+
+    def oids(text):
+        return pattern.sub(lambda m: f"<oid:{named[m.group(1)]}>", text)
+
+    sequences = [[oids(t.replace(schema, "<schema>")) for t in seq] for seq in connections.lists]
+    recorded_per_connection(f"ingest_backfill_epoch_{deletes}_{major}", sequences)
