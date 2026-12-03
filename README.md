@@ -1,5 +1,9 @@
 # MotherDuck CDC Flight
 
+**Moving in the next release:** from 0.3.1 on, this package is published on PyPI as `motherduck-cdc-flight`, and
+the repository becomes github.com/motherduckdb/motherduck-cdc-flight (the old address redirects). The `cdc_flight`
+module and the commands keep their names. 0.3.0 is the last release named motherduck-pg-cdc-flight.
+
 Change data capture from PostgreSQL into MotherDuck, run as
 [MotherDuck Flights](https://motherduck.com/docs/concepts/flights/). An "ingest" Flight reads the
 source's logical replication stream into a durable change log in MotherDuck; and an "apply" Flight
