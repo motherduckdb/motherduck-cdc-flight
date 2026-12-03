@@ -1289,3 +1289,17 @@ def test_acquire_write_conflict_returns_busy(config, log, stores):
     finally:
         other.execute("ROLLBACK")
     assert log.execute("SELECT holder FROM {s}source").fetchone() == (None,)
+
+
+@pytest.mark.postgres
+def test_preflight_carries_the_tunnels_key_exchange_warning(stores, pg_phase1, monkeypatch):
+    """A tunnel whose key exchange isn't post-quantum adds its warning to preflight's
+    (ssh_tunnel.kex_warning); without one, preflight's warnings are as before."""
+    from cdc_flight import ssh_tunnel
+
+    _, config = pg_phase1
+    plain = check(config, create_objects=True).warnings
+    assert not any("key exchange" in w for w in plain)
+    text = ssh_tunnel.KEX_WARNING.format(kex="curve25519-sha256@libssh.org")
+    monkeypatch.setattr(ssh_tunnel, "kex_warning", lambda: text)
+    assert check(config, create_objects=True).warnings == [*plain, text]

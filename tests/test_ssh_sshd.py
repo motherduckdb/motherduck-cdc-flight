@@ -97,6 +97,9 @@ def test_verify_full_through_the_tunnel_reaches_the_unpublished_server(monkeypat
     # The server's own view: its client is the bastion, and its address is its own (the
     # standby same-server check compares this), never the Flight's loopback forward.
     assert client == network_ip("ssh-bastion")
+    # OpenSSH 9.9 offers ML-KEM, which paramiko prefers: the tunnel is post-quantum.
+    assert ssh_tunnel._tunnel.kex == "mlkem768x25519-sha256"
+    assert ssh_tunnel.kex_warning() is None
     assert server == network_ip("ssh-pg") and server != "127.0.0.1"
 
 

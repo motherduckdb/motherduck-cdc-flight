@@ -119,8 +119,9 @@ class Handler(paramiko.ServerInterface):
 class Server:
     """An SSH server with these host keys, one authorized key and a permitopen list."""
 
-    def __init__(self, host_keys, authorized, permit):
+    def __init__(self, host_keys, authorized, permit, kex=None):
         self.host_keys, self.authorized, self.permit = host_keys, authorized, set(permit)
+        self.kex = kex  # the key exchanges this server offers (None: paramiko's defaults)
         self.auth_attempts = 0
         self.transports = []
         self.sock = socket.create_server(("127.0.0.1", 0))
@@ -140,6 +141,8 @@ class Server:
         self.transports.append(transport)
         for key in self.host_keys:
             transport.add_server_key(key)
+        if self.kex:
+            transport.get_security_options().kex = self.kex
         handler = Handler(self)
         try:
             transport.start_server(server=handler)
@@ -203,13 +206,13 @@ class Setup:
         monkeypatch.setenv(ssh_tunnel.key_variable(SECRET), b64(self.client_pem))
 
 
-def setup(host_keys=None, permit=None, authorized=None):
+def setup(host_keys=None, permit=None, authorized=None, kex=None):
     client_pem = ed25519_pem()
     host_keys = host_keys or [paramiko_key(ed25519_pem())]
     echo = Echo()
     authorized = authorized or paramiko_key(client_pem)
     permit = permit if permit is not None else [("127.0.0.1", echo.port)]
-    return Setup(Server(host_keys, authorized, permit), echo, client_pem)
+    return Setup(Server(host_keys, authorized, permit, kex), echo, client_pem)
 
 
 def roundtrip(port, payload=b"select 1"):
@@ -268,12 +271,15 @@ def test_bake_repeats_only_identically():
 # --- the key -------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("kind", ["ed25519", "rsa", "ecdsa"])
+@pytest.mark.parametrize("kind", ["ed25519", "rsa", "rsa3072", "ecdsa", "ecdsa384"])
 def test_a_key_is_read_once_and_removed_from_the_environment(kind):
+    """Ed25519 (the default), and the types setup.md offers for stricter policies."""
     pem = {
         "ed25519": ed25519_pem,
         "rsa": lambda: pem_of(paramiko.RSAKey.generate(2048)),
+        "rsa3072": lambda: pem_of(paramiko.RSAKey.generate(3072)),
         "ecdsa": lambda: pem_of(paramiko.ECDSAKey.generate()),
+        "ecdsa384": lambda: pem_of(paramiko.ECDSAKey.generate(bits=384)),
     }[kind]()
     environ = {ssh_tunnel.key_variable(SECRET): b64(pem)}
     key = ssh_tunnel.load_key(SECRET, environ)
@@ -332,7 +338,8 @@ def test_the_forward_carries_bytes_both_ways(monkeypatch, capsys):
     assert os.environ.get(ssh_tunnel.key_variable(SECRET)) is None
     _, blob = ssh_tunnel.parse_host_key(s.settings()["host_key"])
     assert capsys.readouterr().err == (
-        f"postgres via=ssh bastion_port={s.server.port} host_key={ssh_tunnel.fingerprint(blob)}\n"
+        f"postgres via=ssh bastion_port={s.server.port} host_key={ssh_tunnel.fingerprint(blob)} "
+        "kex=mlkem768x25519-sha256\n"
     )
 
 
@@ -665,3 +672,67 @@ def test_preflight_probes_the_tunnel_instead_of_resolving_the_host(monkeypatch):
         preflight.check(config)
     assert str(exc.value) == ssh_tunnel.E1.format(port=22)
     assert probed == [("db.internal.example", 5432)]
+
+
+def test_a_post_quantum_key_exchange_raises_no_warning(monkeypatch):
+    """paramiko offers mlkem768x25519-sha256 first: a server that has it agrees on it."""
+    s = setup()
+    s.bake(monkeypatch)
+    ssh_tunnel.local_port("127.0.0.1", s.echo.port)
+    assert ssh_tunnel._tunnel.kex == "mlkem768x25519-sha256"
+    assert ssh_tunnel.kex_warning() is None
+
+
+def test_a_classical_key_exchange_is_reported_and_warned(monkeypatch, capsys):
+    """A bastion without ML-KEM (OpenSSH before 9.9) still works; the log line names its key
+    exchange and preflight's warnings say it isn't post-quantum."""
+    s = setup(kex=("curve25519-sha256@libssh.org",))
+    s.bake(monkeypatch)
+    assert roundtrip(ssh_tunnel.local_port("127.0.0.1", s.echo.port)) == b"select 1"
+    assert ssh_tunnel._tunnel.kex == "curve25519-sha256@libssh.org"
+    assert "kex=curve25519-sha256@libssh.org\n" in capsys.readouterr().err
+    assert ssh_tunnel.kex_warning() == (
+        "the SSH tunnel's key exchange (curve25519-sha256@libssh.org) isn't post-quantum: an "
+        "OpenSSH 9.9 or later bastion uses mlkem768x25519-sha256 (docs/setup.md, Bastion host)"
+    )
+
+
+def test_without_a_tunnel_there_is_no_kex_warning():
+    assert ssh_tunnel.kex_warning() is None
+
+
+@pytest.mark.parametrize("kind", ["ecdsa384", "rsa3072"])
+def test_the_stricter_key_types_authenticate(monkeypatch, kind):
+    """setup.md's alternatives to Ed25519 work end to end, not just load."""
+    key = (
+        paramiko.ECDSAKey.generate(bits=384)
+        if kind == "ecdsa384"
+        else paramiko.RSAKey.generate(3072)
+    )
+    s = setup(authorized=key)
+    s.client_pem = pem_of(key)
+    s.bake(monkeypatch)
+    assert roundtrip(ssh_tunnel.local_port("127.0.0.1", s.echo.port)) == b"select 1"
+
+
+def test_a_failing_kex_report_never_breaks_the_connection(monkeypatch):
+    """The report runs on paramiko's thread: if it fails, the tunnel still opens, and the
+    name stays unknown (which preflight warns about)."""
+    s = setup()
+    s.bake(monkeypatch)
+    real = ssh_tunnel._transport_class
+
+    def failing(paramiko_module):
+        class Failing(real(paramiko_module)):
+            @property
+            def _kex_info(self):  # what the report reads after paramiko picks the engine
+                if self.kex_engine is not None:
+                    raise RuntimeError("boom")
+                return paramiko_module.Transport._kex_info
+
+        return Failing
+
+    monkeypatch.setattr(ssh_tunnel, "_transport_class", failing)
+    assert roundtrip(ssh_tunnel.local_port("127.0.0.1", s.echo.port)) == b"select 1"
+    assert ssh_tunnel._tunnel.kex == "unknown"
+    assert "(unknown) isn't post-quantum" in ssh_tunnel.kex_warning()
