@@ -17,8 +17,11 @@ provenance, expiry and rotation.
 import atexit
 import hashlib
 import os
+import re
+import ssl
 import sys
 import tempfile
+import time
 
 # Amazon RDS us-east-1 bundle, verbatim (3 roots: RSA2048 G1 to 2061, RSA4096 G1 and
 # ECC384 G1 to 2121). Provenance, fetched once and checked against the pin:
@@ -154,6 +157,7 @@ CAS = {
 }
 
 _baked = None
+_baked_pem = None  # a file CA's PEM (bake_pem); a named CA's comes from CAS
 _ca_path = None
 # What this process's PostgreSQL connections asked for and got (reported in cdc_ops'
 # run rows; never a path or a DSN fragment).
@@ -192,6 +196,128 @@ def bake(name):
     _baked = name
 
 
+# A customer's CA file (--pg-ca-file, a deploy file's pg_ca_file): certificates only.
+FILE_MAX_CERTIFICATES = 16
+FILE_MAX_BYTES = 65536
+FILE_WARN_DAYS = 90
+_BLOCK = re.compile(r"-----BEGIN ([A-Z0-9 ]+)-----(.*?)-----END \1-----", re.S)
+
+
+def file_label(sha256):
+    return f"file:{sha256[:12]}"
+
+
+def normalize_pem(text):
+    """(pem, sha256) of a CA file: its CERTIFICATE blocks, each re-encoded from its DER
+    (so CRLF and LF files give the same text and pin), exact duplicates dropped, in
+    file order. Text outside the blocks is ignored. Any other PEM block (a private key,
+    a request) refuses the file; no message echoes the file's contents."""
+    blocks, seen = [], set()
+    for kind, _ in _BLOCK.findall(text):
+        if kind != "CERTIFICATE":
+            raise CAError(f"the CA file may hold only certificates; it has a {kind} block")
+    for match in _BLOCK.finditer(text):
+        try:
+            der = ssl.PEM_cert_to_DER_cert(match.group(0))
+        except ValueError:
+            raise CAError(f"certificate {len(blocks) + 1} in the CA file isn't valid PEM") from None
+        if der not in seen:
+            seen.add(der)
+            blocks.append(ssl.DER_cert_to_PEM_cert(der))
+    if not blocks:
+        raise CAError("the CA file holds no certificate")
+    pem = "".join(blocks)
+    return pem, hashlib.sha256(pem.encode()).hexdigest()
+
+
+def check_file(text, now=None):
+    """A CA file's normalized (pem, sha256), and its warnings, or CAError. Every
+    certificate must be a CA certificate, valid now, and one of them a self-signed root
+    (libpq anchors a chain only on a root); intermediates next to it are fine. Messages
+    name a certificate by its position, never its subject."""
+    pem, sha = normalize_pem(text)
+    blocks = _BLOCK.findall(pem)
+    if len(blocks) > FILE_MAX_CERTIFICATES:
+        raise CAError(
+            f"the CA file holds {len(blocks)} certificates; at most {FILE_MAX_CERTIFICATES}"
+        )
+    if len(pem.encode()) > FILE_MAX_BYTES:
+        raise CAError(f"the CA file is {len(pem.encode())} bytes; at most {FILE_MAX_BYTES}")
+    now = time.time() if now is None else now
+    warnings, roots = [], 0
+    for i, block in enumerate(_BLOCK.finditer(pem), start=1):
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        try:
+            context.load_verify_locations(cadata=block.group(0))
+        except ssl.SSLError:
+            raise CAError(f"certificate {i} in the CA file can't be read") from None
+        certs = context.get_ca_certs()  # lists CA:TRUE certificates only
+        if len(certs) != 1:
+            raise CAError(f"certificate {i} in the CA file is not a CA certificate")
+        cert = certs[0]
+        not_before = ssl.cert_time_to_seconds(cert["notBefore"])
+        not_after = ssl.cert_time_to_seconds(cert["notAfter"])
+        if not_after <= now:
+            raise CAError(f"certificate {i} in the CA file expired on {_day(not_after)}")
+        if not_before > now:
+            raise CAError(f"certificate {i} in the CA file is not valid until {_day(not_before)}")
+        days = int((not_after - now) // 86400)
+        if days < FILE_WARN_DAYS:
+            warnings.append(
+                f"certificate {i} in the CA file expires on {_day(not_after)}, in {days} days"
+            )
+        roots += cert["subject"] == cert["issuer"]
+    if not roots:
+        raise CAError(
+            "the CA file has no self-signed root certificate; add the root that signs the "
+            "server's certificate chain"
+        )
+    return pem, sha, warnings
+
+
+def summary(pem, sha):
+    """The plan's one-line description of a CA file (never the PEM)."""
+    after = min(ssl.cert_time_to_seconds(c["notAfter"]) for c in _contexts_ca_certs(pem))
+    count = len(_BLOCK.findall(pem))
+    return (
+        f"{file_label(sha)}, {count} certificate{'s' if count != 1 else ''}, "
+        f"earliest expiry {_day(after)}, sha256 {sha}"
+    )
+
+
+def _contexts_ca_certs(pem):
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    context.load_verify_locations(cadata=pem)
+    return context.get_ca_certs()
+
+
+def _day(seconds):
+    return time.strftime("%Y-%m-%d", time.gmtime(seconds))
+
+
+def bake_pem(pem, sha256):
+    """Called once by a stub built with --pg-ca-file, before anything connects: the
+    stub's PEM must be normalized and match its sha256 (an integrity check against a
+    corrupted stub; the reviewed plan's digest is the trust anchor). Repeating the same
+    call is a no-op; a different CA raises."""
+    global _baked, _baked_pem
+    if normalize_pem(pem) != (pem, sha256):
+        raise CAError("the baked CA file does not match its pinned sha256")
+    label = file_label(sha256)
+    if _baked is not None and (_baked, _baked_pem) != (label, pem):
+        raise CAError(f"PostgreSQL CA already baked as {_baked!r}")
+    _baked, _baked_pem = label, pem
+
+
+def _baked_bytes():
+    """The baked CA's PEM, re-checked: a file CA's against its pin, a named one's in CAS."""
+    if _baked_pem is not None:
+        if file_label(hashlib.sha256(_baked_pem.encode()).hexdigest()) != _baked:
+            raise CAError("the baked CA file does not match its pinned sha256")
+        return _baked_pem
+    return _checked(_baked)
+
+
 def baked():
     return _baked
 
@@ -204,7 +330,7 @@ def ca_file():
     if _baked is None:
         raise CAError("no PostgreSQL CA is baked into this Flight")
     if _ca_path is None:
-        pem = _checked(_baked)
+        pem = _baked_bytes()
         fd, path = tempfile.mkstemp(prefix="cdc_pg_ca_", suffix=".pem")
         try:
             os.fchmod(fd, 0o600)
@@ -261,8 +387,8 @@ def fields():
 
 
 def _reset():  # tests only
-    global _baked, _ca_path, _requested, _in_use, _logged
+    global _baked, _baked_pem, _ca_path, _requested, _in_use, _logged
     if _ca_path is not None:
         _remove(_ca_path)
-    _baked = _ca_path = _requested = _in_use = None
+    _baked = _baked_pem = _ca_path = _requested = _in_use = None
     _logged = False

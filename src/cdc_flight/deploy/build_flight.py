@@ -13,6 +13,7 @@ import ast
 import dataclasses
 import json
 import re
+import ssl
 import subprocess
 import sys
 import tomllib
@@ -62,7 +63,15 @@ def literals(text):
     for node in ast.parse(text).body:
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
             name = getattr(node.targets[0], "id", "")
-            if name:
+            if name == "PG_CA_PEM":  # a CA file: summarized, never printed
+                from cdc_flight import pg_ca
+
+                try:
+                    shown = pg_ca.summary(*pg_ca.normalize_pem(node.value.value))
+                except (pg_ca.CAError, ssl.SSLError, ValueError, TypeError) as exc:
+                    shown = f"not a valid CA file: {exc}"
+                lines.append(f"{name} = <{shown}>")
+            elif name:
                 lines.append(f"{name} = {node.value.value!r}")
     return lines
 
@@ -114,8 +123,13 @@ def _ssh_settings(command, ssh, token):
     return ssh
 
 
-def _settings(command, owner, pg_ca):
-    """The checked OWNER and PG_CA settings of a stub."""
+def _settings(command, owner, pg_ca, pg_ca_file=None):
+    """The checked OWNER and PG_CA settings of a stub. `pg_ca_file`: a CA file's text
+    (pg_ca.check_file), exclusive with `pg_ca`."""
+    if pg_ca is not None and pg_ca_file is not None:
+        raise ValueError("--pg-ca and --pg-ca-file are exclusive: name one CA")
+    if pg_ca_file is not None and command not in PG_COMMANDS:
+        raise ValueError(f"--pg-ca-file: {command} doesn't connect to PostgreSQL")
     if pg_ca is not None:
         from cdc_flight import pg_ca as cas
 
@@ -337,6 +351,7 @@ def stub(
     logs_days=None,
     deletes=None,
     ssh=None,
+    pg_ca_file=None,
 ):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
     `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
@@ -347,8 +362,10 @@ def stub(
     likewise. `logs_days`: the run logs'
     retention (run_logs.py), an int from 1 to 30, baked into every command; None (logs
     off) leaves the stub unchanged. `ssh`: the SSH tunnel's settings (ssh_tunnel.SETTINGS),
-    baked into a PostgreSQL command; None leaves the stub unchanged."""
-    owner = _settings(command, owner, pg_ca)
+    baked into a PostgreSQL command; None leaves the stub unchanged. `pg_ca_file`: a CA
+    file's text, checked (pg_ca.check_file), normalized and baked with its sha256 in place
+    of a named CA."""
+    owner = _settings(command, owner, pg_ca, pg_ca_file)
     ssh = _ssh_settings(command, ssh, token)
     from cdc_flight import deletes_mode, drop_mode, run_logs
 
@@ -375,6 +392,15 @@ def stub(
     if pg_ca is not None:
         pg_ca_line += f"PG_CA = {pg_ca!r}\n"
         bake += "from cdc_flight import pg_ca\n\npg_ca.bake(PG_CA)\n"
+    if pg_ca_file is not None:
+        from cdc_flight import pg_ca as cas
+
+        try:
+            pem, sha, _ = cas.check_file(pg_ca_file)
+        except cas.CAError as exc:
+            raise ValueError(f"--pg-ca-file: {exc}") from None
+        pg_ca_line += f"PG_CA_PEM = {pem!r}\nPG_CA_SHA256 = {sha!r}\n"
+        bake += "from cdc_flight import pg_ca\n\npg_ca.bake_pem(PG_CA_PEM, PG_CA_SHA256)\n"
     if dropped_columns not in (None, drop_mode.DEFAULT):
         pg_ca_line += f"DROPPED_COLUMNS = {dropped_columns!r}\n"
         bake += "from cdc_flight import drop_mode\n\ndrop_mode.bake(DROPPED_COLUMNS)\n"
@@ -423,6 +449,7 @@ def write(
     logs_days=None,
     deletes=None,
     ssh=None,
+    pg_ca_file=None,
 ):
     """Write the stub to output and its side files next to it. `sha` and `version` must
     come from pinned()."""
@@ -437,6 +464,7 @@ def write(
         logs_days=logs_days,
         deletes=deletes,
         ssh=ssh,
+        pg_ca_file=pg_ca_file,
     )
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(code)
@@ -478,6 +506,9 @@ def main(argv=None):
     parser.add_argument("--dsn-env")
     # PostgreSQL commands only: bake verify-full TLS against this CA (pg_ca.CAS).
     parser.add_argument("--pg-ca")
+    # PostgreSQL commands only, instead of --pg-ca: bake this PEM file of CA certificates
+    # (a self-signed root, intermediates allowed; pg_ca.check_file).
+    parser.add_argument("--pg-ca-file", type=Path, metavar="PATH")
     # apply and table-action only: the source's default for a column dropped at the
     # source (retire | remove; drop_mode.py). Omitted: retire.
     parser.add_argument("--dropped-columns", choices=["retire", "remove"])
@@ -506,6 +537,7 @@ def main(argv=None):
             "command",
             "output",
             "pg_ca",
+            "pg_ca_file",
             "package",
             "token_secret",
             "dropped_columns",
@@ -530,6 +562,17 @@ def main(argv=None):
         version = pinned(args.package)
         if released(args.package):
             on_pypi(args.package)
+        pg_ca_file = None
+        if args.pg_ca_file is not None:
+            from cdc_flight import pg_ca as cas
+
+            pg_ca_file = args.pg_ca_file.read_text()
+            try:
+                _, _, warnings = cas.check_file(pg_ca_file)
+            except cas.CAError as exc:
+                raise ValueError(f"--pg-ca-file: {exc}") from None
+            for warning in warnings:
+                print(f"build_flight.py: warning: {warning}", file=sys.stderr)
         token = args.token_secret
         if token is not None and not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", token):
             raise ValueError(f"--token-secret: {token!r} isn't a secret name")
@@ -545,7 +588,10 @@ def main(argv=None):
             logs_days=args.logs_days,
             deletes=args.deletes,
             ssh=ssh,
+            pg_ca_file=pg_ca_file,
         )
+    except OSError as exc:
+        raise SystemExit(f"build_flight.py: --pg-ca-file: {exc.strerror}") from None
     except (TypeError, ValueError) as exc:
         raise SystemExit(f"build_flight.py: {exc}") from None
     how = f"token from {token}" if token else "anonymous install"

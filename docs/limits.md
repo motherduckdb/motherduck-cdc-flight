@@ -152,8 +152,8 @@ just like a still-active lease.
 - **One bastion and one database per source**, with no jump chains. The bastion is a single
   point of failure: when it's down, runs fail and capture lags (the slot keeps the WAL) until
   it's back. A drop during a run fails that run, and the next run reconnects.
-- **An RDS database in AWS China** (`*.amazonaws.com.cn`) can't be reached through a tunnel
-  until a CA option covers it.
+- **An RDS database in AWS China** (`*.amazonaws.com.cn`) behind a tunnel needs its region's CA
+  bundle as `pg_ca_file`: `rds-global` doesn't include the China regions.
 - **A silent link between the bastion and the database** (no reset, no FIN) is noticed only by
   the bastion's TCP stack. The Flight's keepalives cover its own link to the bastion. Until the
   bastion gives up, a run can wait up to its runtime limit.

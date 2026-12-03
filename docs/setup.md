@@ -431,7 +431,8 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    [deploy_flights.example.toml](deploy_flights.example.toml):
    - `org`: the org name step 1 confirmed; `source`; `package`: a PyPI release `X.Y.Z`
      (installed from PyPI), or the full SHA of a commit merged to `main` (installed from
-     GitHub); `pg_ca = "rds-global"` (any RDS region);
+     GitHub); `pg_ca = "rds-global"` (any RDS region), or `pg_ca_file = "<path>"` for another
+     provider's CA file ([flights.md](flights.md#a-ca-file---pg-ca-file));
    - `[postgres]`: `secret = "cdc_pg"`, `key = "DSN"` (the role's secret from step 4),
      `membership_secret` only for the optional read-only role (7.5), and
      `publication`, `heartbeat` or `slot` only if step 6 kept other names;
@@ -639,8 +640,8 @@ Report each to the human:
 
 If your database has no public endpoint, the PostgreSQL Flights can reach it through an SSH bastion
 host that you run. The Flight opens an SSH tunnel to the bastion and connects to the database
-through it. TLS still runs end to end between the Flight and the database: with `pg_ca`,
-`verify-full` checks the database's own name, not the bastion's.
+through it. TLS still runs end to end between the Flight and the database: with `pg_ca` or
+`pg_ca_file`, `verify-full` checks the database's own name, not the bastion's.
 
 **The bastion is a security boundary.** Every MotherDuck customer's Flights in a region share
 the same egress addresses, so allowing only those addresses narrows who can reach the bastion
@@ -691,7 +692,7 @@ but doesn't identify you. The key and the forwarding restrictions below are what
    key over the network. Use it only if its fingerprint matches the one you read.
 6. **The deploy file:**
    ```toml
-   pg_ca = "rds-global"   # an RDS or Supabase database behind a tunnel must use its CA
+   pg_ca = "rds-global"   # an RDS or Supabase database behind a tunnel must use its CA (or pg_ca_file)
    [ssh]
    host = "bastion.example.com"
    port = 22
