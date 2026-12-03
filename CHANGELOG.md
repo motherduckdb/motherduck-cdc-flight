@@ -17,6 +17,29 @@ The package's new name. Nothing else changes.
 - **A self-managed environment** that installed the old package with pip (not `uvx`, not the Flights) should remove
   it first: `pip uninstall motherduck-pg-cdc-flight`. Both packages contain `cdc_flight`, and with both installed the
   import is ambiguous.
+## 0.3.0
+
+Read [docs/upgrading.md](docs/upgrading.md) before upgrading: soft delete is one-way for a source.
+
+- **The package is moving:** 0.3.0 is the last release published as `motherduck-pg-cdc-flight`. From 0.3.1 on it's
+  `motherduck-cdc-flight` on PyPI and github.com/motherduckdb/motherduck-cdc-flight on GitHub; `cdc_flight` and the
+  commands keep their names. Upgrading to 0.3.1 uses the new name:
+  `uvx --from motherduck-cdc-flight==0.3.1 cdc-flight-deploy …`.
+- Everything in 0.3.0rc1 (below), and since then:
+- **SSH tunnels report their key exchange** in the run log (`kex=…`), and preflight warns when it isn't post-quantum;
+  a bastion running OpenSSH 9.9 or later uses `mlkem768x25519-sha256`
+  ([docs/setup.md](docs/setup.md#bastion-host-private-databases)).
+- **Choosing the RDS CA, and TLS key exchange:** docs/flights.md recommends RDS's stronger CAs (`rds-ca-rsa4096-g1`
+  or `rds-ca-ecc384-g1`; `rds-global` already includes their roots), and explains that the Flights offer the
+  post-quantum group `X25519MLKEM768` first, which the server may choose
+  ([docs/flights.md](docs/flights.md#postgresql-tls-verify-full)).
+- **Preflight never re-creates a registered source's missing slot.** Re-creating it would silently skip every
+  change since the old slot's confirmed position. Preflight now refuses, with or without `CDC_CREATE_OBJECTS`, and
+  names the "Recover slot" action.
+- **The Dive keeps a quarantine (those made with the Quarantine action) in "Gaps and quarantines"** after the
+  resync that closes it, marked closed, instead of dropping it.
+- **Tables read Queued in the Dive right after "Recover slot" or "Skip to LSN",** instead of looking healthy until
+  the next apply run.
 
 ## 0.3.0rc1
 
