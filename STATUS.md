@@ -181,8 +181,8 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      reading the source checks of step 5 through the Flights instead of the person's own machine; one
      approval for the deploy, preflight and first backfills.
    - **What must stay with a person:** anything that needs the database's admin credentials (the DBA
-     script, server settings, reboots) and the passwords themselves, which no agent or Flight ever sees;
-     and the approvals that create or start things.
+     script, server settings, reboots); typing the passwords, which only the person enters (into the
+     database and the secret form, never into an agent); and the approvals that create or start things.
    - **The surface:** a setup wizard in the Dive, a hosted agent, or a guided command-line tool, compared on
      who can run it, where credentials are typed, and how it resumes after a STOP.
    - **What it needs from MotherDuck:** creating or prefilling Flights secrets from a link or an API, a
