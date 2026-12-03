@@ -293,8 +293,8 @@ wheels = [
 ]
 
 [[package]]
-name = "motherduck-pg-cdc-flight"
-version = "0.3.0"
+name = "motherduck-cdc-flight"
+version = "0.3.1"
 source = { editable = "." }
 dependencies = [
     { name = "duckdb" },
@@ -317,7 +317,7 @@ ssh = [
 [package.dev-dependencies]
 dev = [
     { name = "basedpyright" },
-    { name = "motherduck-pg-cdc-flight", extra = ["ssh"] },
+    { name = "motherduck-cdc-flight", extra = ["ssh"] },
     { name = "pytest" },
     { name = "pytest-xdist" },
     { name = "python-dotenv" },
@@ -343,7 +343,7 @@ provides-extras = ["ssh"]
 [package.metadata.requires-dev]
 dev = [
     { name = "basedpyright", specifier = "==1.40.2" },
-    { name = "motherduck-pg-cdc-flight", extras = ["ssh"] },
+    { name = "motherduck-cdc-flight", extras = ["ssh"] },
     { name = "pytest", specifier = ">=9.2,<10" },
     { name = "pytest-xdist", specifier = ">=3.6,<4" },
     { name = "python-dotenv", specifier = "==1.2.2" },

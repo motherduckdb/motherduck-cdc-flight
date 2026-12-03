@@ -8,6 +8,7 @@ import importlib.metadata
 
 import duckdb
 
+from cdc_flight import distribution
 from cdc_flight.attach import LocalStore, attach_motherduck
 from cdc_flight.config import quoted
 from cdc_flight.format3 import Binding, UnitConfig
@@ -57,7 +58,7 @@ def deployed(con, config, ops_database):
         ).fetchall()
     except (LocalStore, duckdb.Error):
         return {}, [], False
-    return deployed_levels(rows, importlib.metadata.version("motherduck-pg-cdc-flight"))
+    return deployed_levels(rows, importlib.metadata.version(distribution.NAME))
 
 
 def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database=None):

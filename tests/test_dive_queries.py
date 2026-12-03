@@ -783,7 +783,7 @@ def test_the_one_outside_read_is_pypis_latest_release(tmp_path):
     PyPI's public JSON for the package, nothing else. Run here on a saved answer of the same
     shape (no network in tests): it returns the latest release only."""
     (outside,) = SNAPSHOT["outside"].values()
-    assert outside["url"] == "https://pypi.org/pypi/motherduck-pg-cdc-flight/json"
+    assert outside["url"] == "https://pypi.org/pypi/motherduck-cdc-flight/json"
     with duckdb.connect() as con:
         tree = json.loads(
             con.execute("SELECT json_serialize_sql(?)", [outside["sql"]]).fetchone()[0]
@@ -798,7 +798,7 @@ def test_the_one_outside_read_is_pypis_latest_release(tmp_path):
             json.dumps(
                 {
                     "info": {
-                        "name": "motherduck-pg-cdc-flight",
+                        "name": "motherduck-cdc-flight",
                         "version": "0.2.0",
                         "yanked": False,
                     },

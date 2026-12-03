@@ -21,7 +21,7 @@ SPEC.loader.exec_module(build_flight)
 
 SHA = "0123456789abcdef0123456789abcdef01234567"
 VERSION = "0.1.0"
-URL = "https://github.com/motherduckdb/motherduck-pg-cdc-flight"
+URL = "https://github.com/motherduckdb/motherduck-cdc-flight"
 BACKFILL_FLIGHT, COMPACT_FLIGHT = str(uuid.UUID(int=1)), str(uuid.UUID(int=2))
 # An action Flight's owner settings, as build_flight.py's flags.
 OWNER_FLAGS = ["--source", "probe", "--backfill-flight", BACKFILL_FLIGHT]
@@ -56,17 +56,17 @@ def stub_for(tmp_path, command, flags=None, pg_ca=None):
 
 
 def package_site(tmp_path):
-    """tmp_path/site: a motherduck-pg-cdc-flight dist-info installed from git at SHA, and
+    """tmp_path/site: a motherduck-cdc-flight dist-info installed from git at SHA, and
     a cdc_flight symlink to src/cdc_flight (the dist's files resolve to the repo's)."""
     site = tmp_path / "site"
     if site.exists():
         return site
     site.mkdir()
     (site / "cdc_flight").symlink_to(ROOT / "src" / "cdc_flight", target_is_directory=True)
-    info = site / f"motherduck_pg_cdc_flight-{VERSION}.dist-info"
+    info = site / f"motherduck_cdc_flight-{VERSION}.dist-info"
     info.mkdir()
     (info / "METADATA").write_text(
-        f"Metadata-Version: 2.1\nName: motherduck-pg-cdc-flight\nVersion: {VERSION}\n"
+        f"Metadata-Version: 2.1\nName: motherduck-cdc-flight\nVersion: {VERSION}\n"
     )
     direct = {"url": URL, "vcs_info": {"vcs": "git", "commit_id": SHA}}
     (info / "direct_url.json").write_text(json.dumps(direct))

@@ -159,8 +159,8 @@ sent every time, marked "(flapping)". No resolve is sent for an alert whose open
 3. Plan, then apply the plan you approved:
 
    ```bash
-   uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy notifier notifier.toml
-   uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy notifier notifier.toml --apply --expect <digest>
+   uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy notifier notifier.toml
+   uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy notifier notifier.toml --apply --expect <digest>
    ```
 
    The notifier runs the code of the release that deploys it. From a checkout,

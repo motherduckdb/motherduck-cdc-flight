@@ -17,7 +17,7 @@ other viewer sees it read-only. The Dive never writes: the action Flights do.
   with only `ops` attached and checks every table reference.
 - **One read outside the share: PyPI's latest release.** To flag a newer release (see
   [Package version](#package-version)), one query reads the package's public JSON from PyPI,
-  `https://pypi.org/pypi/motherduck-pg-cdc-flight/json`, with `read_json`. It runs on the
+  `https://pypi.org/pypi/motherduck-cdc-flight/json`, with `read_json`. It runs on the
   viewer's Duckling, because the Dive's sandbox blocks browser requests outside MotherDuck. It
   sends PyPI nothing but that request, runs once each time the Overview or a Source page opens
   (not on the minute's refresh), and when it fails the Dive shows no flag and nothing else
@@ -107,7 +107,7 @@ release or a commit; [deploy_flights.py](flights.md#deploy-a-sources-flights) wr
 - **Source page,** on the line under the source name: "Package 0.1.0", with "· commit" and its short SHA
   for a commit. When PyPI's latest release is newer: "· 0.2.0 is available · How to upgrade".
   "0.2.0 is available" links to that release's page on PyPI
-  (`https://pypi.org/project/motherduck-pg-cdc-flight/0.2.0/`), and "How to upgrade" to
+  (`https://pypi.org/project/motherduck-cdc-flight/0.2.0/`), and "How to upgrade" to
   [upgrading.md](upgrading.md), each in a new tab.
 - **Overview,** on the source card's Last sync line, only when a newer release exists:
   "· 0.2.0 is available", with the same link.
@@ -499,7 +499,7 @@ Run this as the owner of `cdc_ops` and its Flights, only with approval:
    `CREATE SHARE cdc_ops FROM cdc_ops (ACCESS ORGANIZATION, VISIBILITY DISCOVERABLE, UPDATE AUTOMATIC)`;
    for the owner only, `(ACCESS RESTRICTED, UPDATE AUTOMATIC)`. It returns the share URL.
 2. Dry run: `cdc-flight-deploy dive --share md:_share/cdc_ops/<id>`, run as
-   `uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy dive …` (or after
+   `uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy dive …` (or after
    `pip install`). The release ships the bundled Dive. It prints the plan and connects to nothing.
    From a checkout, bundle first (`cd dive && npm ci && npm run bundle`, Node.js 22, or a `node:22`
    container, [setup.md](setup.md#tools)) and run `uv run python scripts/deploy_dive.py` instead.

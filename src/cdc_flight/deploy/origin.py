@@ -15,7 +15,9 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-PACKAGE = "motherduck-pg-cdc-flight"
+from cdc_flight import distribution
+
+PACKAGE = distribution.NAME
 HERE = Path(__file__).resolve().parent  # cdc_flight/deploy
 
 
@@ -79,7 +81,7 @@ def release(package, file="src.toml"):
         raise OriginError(
             f"refused: this is cdc-flight-deploy {version}, but {file} pins package = "
             f'"{package}". Set package = "{version}", or run release {package}\'s command: '
-            f"uvx --from {PACKAGE}=={package} cdc-flight-deploy flights {file}"
+            f"uvx --from {distribution.name_of(package)}=={package} cdc-flight-deploy flights {file}"
         )
     return version
 

@@ -1,5 +1,5 @@
 """Build a Flight's source: a short stub, plus a one-line requirements_txt that installs
-the motherduck-pg-cdc-flight package from GitHub at one merged commit (see stub() and
+the package (cdc_flight.distribution.NAME) from GitHub at one merged commit (see stub() and
 docs/flights.md, "Package install"). Every Flight is a package Flight. The install is
 anonymous; --token-secret installs with a read-only GitHub token instead (a private copy
 of the repository).
@@ -21,6 +21,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+from cdc_flight import distribution
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.deploy import origin
 
@@ -149,8 +150,8 @@ def _settings(command, owner, pg_ca, pg_ca_file=None):
 # at one commit, anonymously, or with a read-only token from a Flights secret (default
 # name TOKEN_SECRET, key TOKEN_KEY, upper case so uv expands it in the URL) for a private
 # copy of the repository. The source is a stub.
-PACKAGE = "motherduck-pg-cdc-flight"
-REPOSITORY = ("https", "github.com", "/motherduckdb/motherduck-pg-cdc-flight")
+PACKAGE = distribution.NAME
+REPOSITORY = distribution.REPOSITORY
 TOKEN_SECRET = "cdc_flight_pkg"
 TOKEN_KEY = "CDC_FLIGHT_GITHUB_TOKEN"
 # The variables the token is injected as: the bare key and the secret-prefixed alias.
@@ -274,7 +275,7 @@ def release_version(package, file="src.toml"):
     return pinned(package)
 
 
-STUB = """# cdc_flight Flight stub. The code is the motherduck-pg-cdc-flight package, which this
+STUB = """# cdc_flight Flight stub. The code is the DIST_NAME_TEXT package, which this
 # Flight's requirements_txt installs INSTALL_FROMINSTALL_HOW Built by scripts/build_flight.py --package.
 import importlib.metadata, json, os, sys, urllib.parse
 from pathlib import Path
@@ -289,7 +290,7 @@ def installed():
     expected GitHub repository at EXPECTED_SHA (its PEP 610 direct_url.json), or, with no
     EXPECTED_SHA (a PyPI release), from a package index (no direct_url.json).\"\"\"
     try:
-        dist = importlib.metadata.distribution("motherduck-pg-cdc-flight")
+        dist = importlib.metadata.distribution(DIST_NAME_VALUE)
         info = json.loads(dist.read_text("direct_url.json") or "{}")
     except (importlib.metadata.PackageNotFoundError, ValueError):
         dist, info = None, {}
@@ -427,6 +428,8 @@ def stub(
         PG_CA_LINE=pg_ca_line,
         TOKEN_NAMES=repr((TOKEN_KEY, f"{token}_{TOKEN_KEY}") if token else TOKEN_NAMES),
         REPOSITORY=repr(REPOSITORY),
+        DIST_NAME_VALUE=repr(PACKAGE),
+        DIST_NAME_TEXT=PACKAGE,
         ARGV=argv,
         BAKE=bake,
     )
