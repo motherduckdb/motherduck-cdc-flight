@@ -150,7 +150,13 @@ Every PR of the 0.4.0 refactor changes no behaviour for PostgreSQL. It must keep
   - the exact text of the SQL fold's statements;
   - every DuckDB statement of a store's initialize, ingest appends and apply runs on both folds (hard and
     soft deletes);
-  - every statement the PostgreSQL side sends through `query` during preflight.
+  - every statement the PostgreSQL side executes during preflight, recorded at the connection, per
+    major version;
+  - an append table's start, inserts, a truncate and apply;
+  - on a live source (per major, hard and soft deletes): an ingest run, a keyed backfill (start, chunks,
+    a delete during catch-up, publish), an apply run and a recover-slot dry run. Both sides are recorded:
+    every DuckDB statement, and every PostgreSQL statement including the replication stream's commands.
+    These are pinned per connection, because ingest and backfill use several connections and threads.
   Each scenario is pinned as its ordered sequence of statements, so the round trips are pinned too (the
   SQL fold's "same round trips" rule, and the budgets). A PR meant to change no behaviour reproduces it byte
   for byte and statement for statement. A PR that changes SQL on purpose updates the
