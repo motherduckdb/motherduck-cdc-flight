@@ -487,6 +487,36 @@ table-membership, epoch, delete-source), under the usual update and rollback rul
 bytes don't match their pin fails before it connects. Supabase's root expires 2031-04-26; a replacement root
 ships the same way, in a new package release.
 
+**Choosing the RDS CA.** RDS gives new instances `rds-ca-rsa2048-g1` by default. Prefer
+`rds-ca-rsa4096-g1` or `rds-ca-ecc384-g1` (RSA 4096 or ECC P-384 keys, SHA-384 signatures): the
+`rds-global` bundle already holds those roots, so the Flights need no change. Set it in the
+instance's settings (`--ca-certificate-identifier`); whether that restarts the instance depends
+on the engine version (its `SupportsCertificateRotationWithoutRestart` flag). Choose
+`rds-ca-ecc384-g1` only if the instance's `ssl_ciphers` isn't limited to RSA suites and every
+client of the database accepts an ECDSA certificate. Neither CA is available in every region (AWS lists the exceptions). A stronger CA
+strengthens how the server proves who it is; it doesn't change how the session key is agreed
+(below).
+
+**Key exchange (post-quantum).** The server chooses how the TLS session key is agreed, from the
+groups the client offers. The Flights' client (libpq with OpenSSL 3.5) offers the hybrid
+post-quantum group `X25519MLKEM768` first, and also the classic ones. What gets used depends on the
+server:
+- **RDS for PostgreSQL 18:** the `ssl_groups` parameter is modifiable (dynamic, no reboot), and its
+  allowed values include `X25519MLKEM768`. Put it first in a custom parameter group, for example
+  `X25519MLKEM768:X25519:prime256v1`, so other clients keep a classic fallback. ML-KEM needs
+  TLS 1.3, which is the default maximum on RDS for PostgreSQL 16 and later; to require it, set
+  `ssl_min_protocol_version = TLSv1.3`.
+- **RDS for PostgreSQL 13 to 17:** the setting is `ssl_ecdh_curve`, `prime256v1` by default, and
+  AWS documents no post-quantum option. Sessions use ECDH P-256.
+- **Self-managed PostgreSQL 18** built with OpenSSL 3.5 or later: set `ssl_groups`, for example
+  `X25519MLKEM768:X25519:prime256v1`, and reload.
+- **Older self-managed versions** take one curve in `ssl_ecdh_curve`, which can't name a
+  post-quantum group.
+
+This matters for traffic recorded now and decrypted later, should large quantum computers arrive.
+The certificate chain and its signatures aren't post-quantum either way; they need to hold only at
+connection time.
+
 - **Other providers:** the RDS bundles and Supabase's root ship by name. Any other provider
   (Cloud SQL, Azure, a private CA, a self-managed server) uses its own CA file (below). The
   alternative, the system trust store (`sslrootcert=system`), would trust any public CA for a
