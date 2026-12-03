@@ -1103,6 +1103,8 @@ def check(
             )
         )
         warnings += standby_warnings
+        if ssh_tunnel.kex_warning():
+            warnings.append(ssh_tunnel.kex_warning())
         return SourceInfo(
             (system_id, database_oid),
             int(initial),
