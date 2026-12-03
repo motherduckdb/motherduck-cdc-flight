@@ -4,14 +4,14 @@
 /** The one address outside MotherDuck the Dive reads: PyPI's public JSON for the package.
  * The browser can't fetch it (the Dive sandbox allows MotherDuck's origins only), so a
  * MotherDuck query reads it (queries.ts latestRelease). */
-export const PYPI_JSON = 'https://pypi.org/pypi/motherduck-pg-cdc-flight/json';
+export const PYPI_JSON = 'https://pypi.org/pypi/motherduck-cdc-flight/json';
 
 /** A release's page on PyPI: "X.Y.Z is available" links here (user, 2026-11-30). */
 export const releaseUrl = (version: string): string =>
-  `https://pypi.org/project/motherduck-pg-cdc-flight/${encodeURIComponent(version)}/`;
+  `https://pypi.org/project/motherduck-cdc-flight/${encodeURIComponent(version)}/`;
 
 /** How to upgrade a source (approved link text: "How to upgrade"). */
-export const UPGRADE_URL = 'https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/main/docs/upgrading.md';
+export const UPGRADE_URL = 'https://github.com/motherduckdb/motherduck-cdc-flight/blob/main/docs/upgrading.md';
 
 /** cdc_ops.flights, one row per source (queries.ts sourcePackages). */
 export type PackageRow = { source_id: string; package: string | null; package_version: string | null };

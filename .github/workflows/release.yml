@@ -1,6 +1,6 @@
 name: Release
 
-# Publishes motherduck-pg-cdc-flight to PyPI from a version tag (vX.Y.Z), through PyPI's
+# Publishes motherduck-cdc-flight to PyPI from a version tag (vX.Y.Z), through PyPI's
 # trusted publishing (OIDC): no stored token. The `pypi` environment's required reviewer
 # approves each publish. A manual run publishes to TestPyPI instead (environment `testpypi`).
 # The release process and the one-time PyPI setup are in DEVELOPING.md ("Releasing").
@@ -72,7 +72,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: pypi
-      url: https://pypi.org/project/motherduck-pg-cdc-flight/
+      url: https://pypi.org/project/motherduck-cdc-flight/
     permissions:
       id-token: write # trusted publishing; this job only
     steps:
@@ -90,7 +90,7 @@ jobs:
     runs-on: ubuntu-24.04
     environment:
       name: testpypi
-      url: https://test.pypi.org/project/motherduck-pg-cdc-flight/
+      url: https://test.pypi.org/project/motherduck-cdc-flight/
     permissions:
       id-token: write # trusted publishing; this job only
     steps:

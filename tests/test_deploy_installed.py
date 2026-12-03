@@ -98,6 +98,7 @@ def test_installed_mode_deploys_only_its_own_release(installed, tmp_path):
     assert found["0.0.9"] == (
         f'refused: this is cdc-flight-deploy {VERSION}, but shop.toml pins package = "0.0.9". '
         f'Set package = "{VERSION}", or run release 0.0.9\'s command: '
+        # 0.0.9 predates the rename: its command is under the former name.
         "uvx --from motherduck-pg-cdc-flight==0.0.9 cdc-flight-deploy flights shop.toml"
     )
     assert found[t.SHA] == (
@@ -120,7 +121,7 @@ def test_a_direct_url_install_is_refused(installed, tmp_path):
         "    print(json.dumps(str(exc)))\n",
         tmp_path,
     )
-    assert found.startswith("refused: this motherduck-pg-cdc-flight is installed from a URL")
+    assert found.startswith("refused: this motherduck-cdc-flight is installed from a URL")
 
 
 # Source shapes from test_deploy_flights, each pinned to this release.
@@ -251,3 +252,23 @@ def test_installed_mode_takes_a_release_candidate_as_a_release(monkeypatch):
     monkeypatch.setattr(origin, "installed_version", lambda: "0.3.0")
     with pytest.raises(origin.OriginError, match="uvx --from motherduck-pg-cdc-flight==0.3.0rc1"):
         origin.release("0.3.0rc1", "shop.toml")
+
+
+def test_a_refusal_names_the_distribution_the_pinned_release_has(monkeypatch):
+    """PyPI has no renames: a pin up to 0.3.0 is told to run that release's command under the
+    former name, a later one under the current name."""
+    from cdc_flight import distribution
+
+    assert (
+        distribution.name_of("0.3.0")
+        == distribution.name_of("0.3.0rc1")
+        == "motherduck-pg-cdc-flight"
+    )
+    assert distribution.name_of("0.2.0") == "motherduck-pg-cdc-flight"
+    assert distribution.name_of("0.3.1") == distribution.name_of("0.4.0rc1") == distribution.NAME
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.3.1")
+    with pytest.raises(origin.OriginError, match=r"uvx --from motherduck-pg-cdc-flight==0\.3\.0 "):
+        origin.release("0.3.0", "shop.toml")
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.3.0")
+    with pytest.raises(origin.OriginError, match=r"uvx --from motherduck-cdc-flight==0\.3\.1 "):
+        origin.release("0.3.1", "shop.toml")

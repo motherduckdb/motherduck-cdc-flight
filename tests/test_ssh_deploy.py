@@ -84,11 +84,11 @@ def test_the_key_variable_is_never_a_config_key():
 
 
 def test_the_requirements_name_the_extra():
-    assert build_flight.requirements("0.3.0", ssh=True) == "motherduck-pg-cdc-flight[ssh]==0.3.0\n"
+    assert build_flight.requirements("0.3.0", ssh=True) == "motherduck-cdc-flight[ssh]==0.3.0\n"
     assert build_flight.requirements(SHA, ssh=True).startswith(
-        "motherduck-pg-cdc-flight[ssh] @ git+https://github.com/"
+        "motherduck-cdc-flight[ssh] @ git+https://github.com/"
     )
-    assert build_flight.requirements("0.3.0") == "motherduck-pg-cdc-flight==0.3.0\n"
+    assert build_flight.requirements("0.3.0") == "motherduck-cdc-flight==0.3.0\n"
 
 
 def test_the_baked_stub_runs_the_tunnel_bake(tmp_path, monkeypatch):

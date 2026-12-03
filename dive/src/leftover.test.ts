@@ -124,5 +124,5 @@ test('the row: in a guide with a "Delete source" Flight, and alone on the Overvi
 
 test('docs links point at main outside a release bundle', () => {
   assert.equal(DOCS_REF, 'main');
-  assert.equal(REFERENCE_URL, 'https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/main/docs/actions-api.md');
+  assert.equal(REFERENCE_URL, 'https://github.com/motherduckdb/motherduck-cdc-flight/blob/main/docs/actions-api.md');
 });

@@ -449,8 +449,8 @@
   },
   "outside": {
     "latestRelease": {
-      "url": "https://pypi.org/pypi/motherduck-pg-cdc-flight/json",
-      "sql": "SELECT info.version AS latest FROM read_json('https://pypi.org/pypi/motherduck-pg-cdc-flight/json', columns = {'info': 'STRUCT(version VARCHAR)'})"
+      "url": "https://pypi.org/pypi/motherduck-cdc-flight/json",
+      "sql": "SELECT info.version AS latest FROM read_json('https://pypi.org/pypi/motherduck-cdc-flight/json', columns = {'info': 'STRUCT(version VARCHAR)'})"
     }
   },
   "log_queries": {

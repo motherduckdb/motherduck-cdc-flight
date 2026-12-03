@@ -245,12 +245,12 @@ test('"0.2.0 is available" links to that release on PyPI, in a new tab, beside "
     sourcePackages: { data: [{ source_id: 'shop', package: '0.1.0', package_version: '0.1.0' }] },
     latestRelease: { data: [{ latest: '0.2.0' }] },
   } satisfies Partial<Record<Name, StubAnswer>>;
-  const link = '<a href="https://pypi.org/project/motherduck-pg-cdc-flight/0.2.0/" target="_blank" rel="noopener noreferrer"';
+  const link = '<a href="https://pypi.org/project/motherduck-cdc-flight/0.2.0/" target="_blank" rel="noopener noreferrer"';
   const page = html('source', answers);
   assert.match(page, /Package 0\.1\.0/);
   assert.ok(page.includes(link), page);
   assert.match(page, />0\.2\.0 is available<\/a>/);
-  assert.match(page, /<a href="https:\/\/github\.com\/motherduckdb\/motherduck-pg-cdc-flight\/blob\/main\/docs\/upgrading\.md" target="_blank" rel="noopener noreferrer"[^>]*>How to upgrade<\/a>/);
+  assert.match(page, /<a href="https:\/\/github\.com\/motherduckdb\/motherduck-cdc-flight\/blob\/main\/docs\/upgrading\.md" target="_blank" rel="noopener noreferrer"[^>]*>How to upgrade<\/a>/);
   const overview = html('overview', answers);
   assert.ok(overview.includes(link), 'the Overview card links the same release');
   assert.match(overview, />0\.2\.0 is available<\/a>/);

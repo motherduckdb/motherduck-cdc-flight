@@ -2,16 +2,16 @@
 
 ## Upgrading to a new release
 
-Each source's Flights are pinned to one release of `motherduck-pg-cdc-flight` (the `package` in its
+Each source's Flights are pinned to one release of `motherduck-cdc-flight` (the `package` in its
 source file). To move a source to a new release:
 
 1. **Read what changed:** the release's section in [CHANGELOG.md](../CHANGELOG.md), and the sections
    below for any step a release needs before or after it.
 2. **Use the release's deploy command.** Each release ships its own `cdc-flight-deploy`, which deploys
    that release only. No checkout is needed: run it with
-   `uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy …`
+   `uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy …`
    (the token, `motherduck_token`, comes from `.env`), or install it (`pip install -U
-   motherduck-pg-cdc-flight==X.Y.Z`) and run `cdc-flight-deploy …`. Below, `cdc-flight-deploy` is either
+   motherduck-cdc-flight==X.Y.Z`) and run `cdc-flight-deploy …`. Below, `cdc-flight-deploy` is either
    form.
 3. **Pin the release** in the source file: `package = "X.Y.Z"`.
 4. **Plan, then apply** ([flights.md](flights.md#deploy-a-sources-flights)):
@@ -23,13 +23,15 @@ source file). To move a source to a new release:
    `cdc-flight-deploy dive --share md:_share/cdc_ops/<id> --expect-user <owner> --apply`
    ([dive.md](dive.md)). The notifier, if the release changed it: `cdc-flight-deploy notifier`
    ([alerting.md](alerting.md#deploy-the-notifier)).
-6. **Check the next scheduled run:** its log shows `+ motherduck-pg-cdc-flight==X.Y.Z` and
+6. **Check the next scheduled run:** its log shows `+ motherduck-cdc-flight==X.Y.Z` and
    `version_check ok version=X.Y.Z`, and the Dive shows the source healthy.
 
 **Rolling back** is the same steps with the earlier release, within the limits below: stores only gain
 tables and columns, so earlier code keeps working except where a section says otherwise. A release
 before 0.3.0 has no `cdc-flight-deploy`: deploy it from a checkout of its tag
-(`git switch --detach vX.Y.Z`) with `scripts/deploy_flights.py`, which takes the same flags.
+(`git switch --detach vX.Y.Z`) with `scripts/deploy_flights.py`, which takes the same flags. Releases
+up to 0.3.0 are named `motherduck-pg-cdc-flight`: roll back to one with
+`uvx --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy …`.
 
 **A commit pin** (`package = "<SHA>"`) always needs a checkout of that commit and the `scripts/`
 form; `cdc-flight-deploy` refuses it.
@@ -37,6 +39,17 @@ form; `cdc-flight-deploy` refuses it.
 ## Notes for specific releases
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
+
+### Upgrading to 0.3.1: the package's new name
+
+From 0.3.1 on, the package is `motherduck-cdc-flight` (until 0.3.0, `motherduck-pg-cdc-flight`). Upgrade as usual,
+with the new name: `uvx --from motherduck-cdc-flight==0.3.1 cdc-flight-deploy flights <source>.toml`, then the
+Dive and the notifier. Every Flight's plan shows `update: source_code, requirements_txt`, because each Flight now
+installs the new name; nothing else changes. The source file's `package = "0.3.1"` is the only edit.
+- **Self-managed environments:** if you installed the old package with pip, run
+  `pip uninstall motherduck-pg-cdc-flight` first. Both contain `cdc_flight`.
+- **The Dive's release flag** follows the Dive you deploy: one from 0.3.1 reads the new project on PyPI, so redeploy
+  it with the Flights.
 
 ### Upgrading to the format-3 change log (0.2.0)
 

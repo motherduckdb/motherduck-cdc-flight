@@ -115,7 +115,7 @@ test('the package row: where the version and the latest release are, then the ap
   assert.equal(row.kind, 'advice');
   assert.equal(row.value, PACKAGE_ADVICE('ops_db'));
   assert.match(row.value, /ops_db\.main\.flights/);
-  assert.match(row.value, /https:\/\/pypi\.org\/pypi\/motherduck-pg-cdc-flight\/json/);
+  assert.match(row.value, /https:\/\/pypi\.org\/pypi\/motherduck-cdc-flight\/json/);
   assert.ok(row.value.endsWith('. When a newer release is available, see docs/upgrading.md for upgrade instructions'));
 });
 
