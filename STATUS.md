@@ -70,8 +70,13 @@ experimental release without official support. How to work in the repository is 
 - a soft-delete mode (**done**, item 12);
 - upgrade commands that need no repository checkout (**done**, item 7).
 
-**Planned for 0.4.0** (roadmap only: each needs a design first):
+**Planned for 0.4.0:** pluggable sources (item 19). The code is restructured into a source-neutral core and
+per-source adapters, with no behaviour change for PostgreSQL. No new features: the change-log formats, fold rules
+and Flights' behaviour stay exactly as in 0.3.0.
 
+**Planned for 0.5.0** (roadmap only: each needs a design first):
+
+- MySQL as a source, on the 0.4.0 adapters (item 19);
 - schema changes without holds: renames settled automatically, compatible type changes applied in place,
   and an opt-in policy for incompatible ones (item 6);
 - column hashing: a keyed hash of a column's values instead of excluding it (item 15);
@@ -108,7 +113,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    holds the table, and a DELETE holds it unless `ignore_deletes` is set. Candidates under `REPLICA
    IDENTITY FULL`: a multiset delete/update matching one row equal to the old image, or recording each
    change as history. It changes append apply, not the frozen protocol files.
-6. **Schema changes without holds** (0.4.0). Done: an unambiguous drop is retired or removed without a
+6. **Schema changes without holds** (0.5.0). Done: an unambiguous drop is retired or removed without a
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
    Next:
    - settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
@@ -155,22 +160,22 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    without `FORCE ROW LEVEL SECURITY`, or has `BYPASSRLS`) or has its own policy that reads every row; a table
    already published is reported, not refused.
 
-15. **Column hashing** (0.4.0). Beside excluding a column, a "hash" mode that stores a keyed HMAC of each
+15. **Column hashing** (0.5.0). Beside excluding a column, a "hash" mode that stores a keyed HMAC of each
    value, so the column can still be joined and compared without its clear value. It needs its own key design
    (where the key lives, rotation) and is likely a change-log format change, so it needs a version and cutover
    plan.
-16. **Row filters** (0.4.0). A table with a row filter (or a column list) in the publication (PostgreSQL 15+)
+16. **Row filters** (0.5.0). A table with a row filter (or a column list) in the publication (PostgreSQL 15+)
    is refused today (`publication_filter`, [docs/limits.md](docs/limits.md)). A row filter changes what
    pgoutput sends: an UPDATE that moves a row into or out of the filter arrives as an INSERT or a DELETE.
    Supporting row filters needs a design.
-17. **Slot loss and failover** (0.4.0).
+17. **Slot loss and failover** (0.5.0).
    - Small: after a slot recovery, one action that resyncs every queued table, instead of one table per
      "Resync next queued table" action.
    - Medium: PostgreSQL 17 failover slots. Create the slot with `failover = true`; preflight checks
      `sync_replication_slots` and `synchronized_standby_slots`; ingest accepts a promoted server whose slot
      is already there. Qualify it with a real failover, self-managed or on an RDS Multi-AZ DB cluster.
    - Optional: the `pg_failover_slots` extension for PostgreSQL 13 to 16.
-18. **Easier first-time setup** (0.4.0). Upgrades are a single command since 0.3.0 (`cdc-flight-deploy`), but a
+18. **Easier first-time setup** (0.5.0). Upgrades are a single command since 0.3.0 (`cdc-flight-deploy`), but a
    first setup ([docs/setup.md](docs/setup.md)) still stops nine times for a person: server settings and a
    reboot, the DBA script's role part (and the `.env` line), the MotherDuck secrets, choosing the tables, the
    DBA script's second part, approving the Flights' plan, preflight and ingest, the backfills, and the
@@ -189,6 +194,22 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      who can run it, where credentials are typed, and how it resumes after a STOP.
    - **What it needs from MotherDuck:** creating or prefilling Flights secrets from a link or an API, a
      way for the Dive (or a wizard) to start a deploy, and Flight egress addresses a setup tool can show.
+
+19. **Pluggable sources** (0.4.0), then **MySQL as a source** (0.5.0).
+   - **0.4.0:** the code splits into a core and source adapters, with no behaviour change for PostgreSQL.
+     The core is the change log, apply and the fold rules, backfill generations, the actions, the Dive,
+     deploy, alerting and compaction. Each adapter covers capture, snapshot reads, preflight and catalog
+     checks, and the type mapping and value encoding.
+   - **How 0.4.0 lands:** a sequence of small PRs. The interfaces come first, then one mechanical file move.
+     Then the source kind is recorded in each store, with a reference adapter and a conformance suite that
+     every adapter must pass.
+   - **Safety:** PostgreSQL's change-log formats 2 and 3, their goldens and the fold rules don't change,
+     and each PR keeps the existing tests' assertions and the SQL apply generates byte-identical.
+   - **0.5.0:** a MySQL adapter on that seam:
+     - its own change-log format line and binding;
+     - binlog capture with `binlog_row_image=FULL` and GTIDs first;
+     - MySQL 8.0 and 8.4.
+     A MySQL store sets a `min_reader` that every build without source kinds refuses.
 
 ## Constraints
 
