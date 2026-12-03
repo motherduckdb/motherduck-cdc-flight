@@ -148,7 +148,7 @@ It uses PyPI's trusted publishing (OIDC), so no token is stored anywhere.
    tag that isn't `v` + the version or isn't on a commit merged into `main`.
 4. **Approve the publish.** The `pypi` job waits on the `pypi` environment's required reviewer.
    It publishes with attestations.
-5. **Check** <https://pypi.org/project/motherduck-pg-cdc-flight/> shows X.Y.Z.
+5. **Check** <https://pypi.org/project/motherduck-cdc-flight/> shows X.Y.Z.
 
 A version is published once: PyPI never accepts the same version again, even after a delete,
 so a bad release is fixed by the next version. To try the pipeline first, run the workflow by
@@ -156,8 +156,8 @@ hand with `testpypi` checked: it publishes the chosen ref's build to TestPyPI, w
 version must also be new.
 
 **One-time setup (the PyPI owner, the MotherDuck account):**
-- On PyPI, add a *pending publisher* for `motherduck-pg-cdc-flight`: owner `motherduckdb`,
-  repository `motherduck-pg-cdc-flight`, workflow `release.yml`, environment `pypi`. Do the same
+- On PyPI, add a *pending publisher* for `motherduck-cdc-flight`: owner `motherduckdb`,
+  repository `motherduck-cdc-flight`, workflow `release.yml`, environment `pypi`. Do the same
   on TestPyPI with environment `testpypi`.
 - In the repository's settings, create the environments `pypi` and `testpypi`, each with
   required reviewers (the people who approve a publish) and, for `pypi`, deployment tags `v*`

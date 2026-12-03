@@ -4,7 +4,7 @@
 #   d=$(mktemp -d) && git archive HEAD | tar -x -C "$d" && docker run --rm -v "$d":/repo:ro \
 #     zricethezav/gitleaks:v8.21.2 dir /repo --config /repo/.gitleaks.toml --redact; rm -rf "$d"
 # It finds nothing, and still finds a secret planted elsewhere.
-title = "motherduck-pg-cdc-flight"
+title = "motherduck-cdc-flight"
 
 [extend]
 useDefault = true

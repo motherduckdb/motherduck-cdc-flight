@@ -1,7 +1,22 @@
 # Changelog
 
-Each release of `motherduck-pg-cdc-flight` on PyPI, newest first. A release's version is
+Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
+
+## 0.3.1
+
+The package's new name. Nothing else changes.
+
+- **The package is now `motherduck-cdc-flight`** on PyPI, and the repository is
+  github.com/motherduckdb/motherduck-cdc-flight (the old address redirects). The `cdc_flight` module and the commands
+  (`cdc-flight`, `cdc-flight-deploy`, …) keep their names. Releases up to 0.3.0 stay on PyPI as
+  `motherduck-pg-cdc-flight`.
+- **Upgrading:** `uvx --from motherduck-cdc-flight==0.3.1 cdc-flight-deploy flights <source>.toml`, then `dive` and
+  `notifier` as usual. Every Flight's plan shows `update: source_code, requirements_txt`: they install the new name
+  from then on ([docs/upgrading.md](docs/upgrading.md#upgrading-to-031-the-packages-new-name)).
+- **A self-managed environment** that installed the old package with pip (not `uvx`, not the Flights) should remove
+  it first: `pip uninstall motherduck-pg-cdc-flight`. Both packages contain `cdc_flight`, and with both installed the
+  import is ambiguous.
 
 ## 0.3.0rc1
 

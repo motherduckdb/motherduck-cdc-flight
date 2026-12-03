@@ -98,7 +98,7 @@ def test_installed_mode_deploys_only_its_own_release(installed, tmp_path):
     assert found["0.0.9"] == (
         f'refused: this is cdc-flight-deploy {VERSION}, but shop.toml pins package = "0.0.9". '
         f'Set package = "{VERSION}", or run release 0.0.9\'s command: '
-        "uvx --from motherduck-pg-cdc-flight==0.0.9 cdc-flight-deploy flights shop.toml"
+        "uvx --from motherduck-cdc-flight==0.0.9 cdc-flight-deploy flights shop.toml"
     )
     assert found[t.SHA] == (
         f"refused: shop.toml pins a commit ({t.SHA[:12]}); a commit pin needs a checkout of it: "
@@ -120,7 +120,7 @@ def test_a_direct_url_install_is_refused(installed, tmp_path):
         "    print(json.dumps(str(exc)))\n",
         tmp_path,
     )
-    assert found.startswith("refused: this motherduck-pg-cdc-flight is installed from a URL")
+    assert found.startswith("refused: this motherduck-cdc-flight is installed from a URL")
 
 
 # Source shapes from test_deploy_flights, each pinned to this release.
@@ -249,5 +249,5 @@ def test_installed_mode_takes_a_release_candidate_as_a_release(monkeypatch):
     ):
         origin.release("0.3.0", "shop.toml")
     monkeypatch.setattr(origin, "installed_version", lambda: "0.3.0")
-    with pytest.raises(origin.OriginError, match="uvx --from motherduck-pg-cdc-flight==0.3.0rc1"):
+    with pytest.raises(origin.OriginError, match="uvx --from motherduck-cdc-flight==0.3.0rc1"):
         origin.release("0.3.0rc1", "shop.toml")

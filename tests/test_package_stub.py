@@ -25,7 +25,7 @@ SPEC.loader.exec_module(build_flight)
 SHA = "0123456789abcdef0123456789abcdef01234567"
 VERSION = "0.1.0"
 TOKEN = "dummy-not-a-token-1234"
-URL = "https://github.com/motherduckdb/motherduck-pg-cdc-flight"
+URL = "https://github.com/motherduckdb/motherduck-cdc-flight"
 BACKFILL_FLIGHT = str(uuid.UUID(int=1))
 # Stands in for the package: main() reports what the command would run with.
 CLI = """import json, os, sys
@@ -53,10 +53,10 @@ def _install(site, version=VERSION, direct_url=None):
     (package / "__init__.py").write_text("")
     (package / "cli.py").write_text(CLI)
     (package / "pg_ca.py").write_text(PG_CA)
-    info = site / f"motherduck_pg_cdc_flight-{version}.dist-info"
+    info = site / f"motherduck_cdc_flight-{version}.dist-info"
     info.mkdir()
     (info / "METADATA").write_text(
-        f"Metadata-Version: 2.1\nName: motherduck-pg-cdc-flight\nVersion: {version}\n"
+        f"Metadata-Version: 2.1\nName: motherduck-cdc-flight\nVersion: {version}\n"
     )
     if direct_url is None:
         direct_url = _direct()
@@ -94,7 +94,7 @@ def _main(result):
 
 def test_the_requirements_line_pins_one_commit_anonymously():
     assert build_flight.requirements(SHA) == (
-        f"motherduck-pg-cdc-flight @ git+https://github.com/motherduckdb/motherduck-pg-cdc-flight@{SHA}\n"
+        f"motherduck-cdc-flight @ git+https://github.com/motherduckdb/motherduck-cdc-flight@{SHA}\n"
     )
 
 
@@ -102,8 +102,8 @@ def test_the_requirements_line_pins_one_commit_anonymously():
 def test_the_requirements_line_with_a_token_names_only_the_variable(secret):
     """Any secret name gives the same line: the bare key is always injected."""
     assert build_flight.requirements(SHA, token=secret) == (
-        "motherduck-pg-cdc-flight @ git+https://x-access-token:${CDC_FLIGHT_GITHUB_TOKEN}"
-        f"@github.com/motherduckdb/motherduck-pg-cdc-flight@{SHA}\n"
+        "motherduck-cdc-flight @ git+https://x-access-token:${CDC_FLIGHT_GITHUB_TOKEN}"
+        f"@github.com/motherduckdb/motherduck-cdc-flight@{SHA}\n"
     )
 
 
@@ -285,7 +285,7 @@ def repo(tmp_path):
     _git(repo, "config", "user.email", "test@example.invalid")
     _git(repo, "config", "user.name", "test")
     (repo / "pyproject.toml").write_text(
-        f'[project]\nname = "motherduck-pg-cdc-flight"\nversion = "{VERSION}"\n'
+        f'[project]\nname = "motherduck-cdc-flight"\nversion = "{VERSION}"\n'
     )
     (repo / "src/a.py").write_text("")
     _git(repo, "add", ".")
@@ -378,7 +378,7 @@ def test_an_owner_setting_that_spells_a_placeholder_is_kept_as_written(tmp_path,
 
 
 def test_a_release_installs_its_version_from_pypi_anonymously():
-    assert build_flight.requirements(VERSION) == f"motherduck-pg-cdc-flight=={VERSION}\n"
+    assert build_flight.requirements(VERSION) == f"motherduck-cdc-flight=={VERSION}\n"
     with pytest.raises(ValueError, match="anonymously"):
         build_flight.requirements(VERSION, token="cdc_flight_pkg")
     with pytest.raises(ValueError, match="anonymously"):
@@ -462,7 +462,7 @@ def test_a_release_pin_is_its_tag_checked_out_and_merged(repo):
 
 def _pypi(status=200, files=1, yanked=False, body=None):
     def fetch(url):
-        assert url == f"https://pypi.org/pypi/motherduck-pg-cdc-flight/{VERSION}/json"
+        assert url == f"https://pypi.org/pypi/motherduck-cdc-flight/{VERSION}/json"
         data = dict(info=dict(version=VERSION, yanked=yanked), urls=[{}] * files)
         return status, body if body is not None else json.dumps(data).encode()
 

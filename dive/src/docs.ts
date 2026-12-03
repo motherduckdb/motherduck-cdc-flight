@@ -7,4 +7,4 @@ declare const __CDC_DOCS_REF__: string | undefined;
 export const DOCS_REF: string = typeof __CDC_DOCS_REF__ === 'string' && __CDC_DOCS_REF__ ? __CDC_DOCS_REF__ : 'main';
 
 /** A docs page (and anchor) at DOCS_REF, for example docsUrl('actions-api.md'). */
-export const docsUrl = (page: string): string => `https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/${DOCS_REF}/docs/${page}`;
+export const docsUrl = (page: string): string => `https://github.com/motherduckdb/motherduck-cdc-flight/blob/${DOCS_REF}/docs/${page}`;

@@ -455,7 +455,7 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
 3. **The plan.** For a release, with that release's command (the token comes from `.env`):
 
    ```sh
-   uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy flights <source file>
+   uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy flights <source file>
    ```
 
    For a commit pin, from a clean checkout of that commit:
@@ -603,7 +603,7 @@ A table is applied once its backfill publishes; apply needs no separate step.
 
    Always give `UPDATE AUTOMATIC`: some clients default to `MANUAL`. The statement returns
    the share's URL (`md:_share/cdc_ops/<id>`); `LIST SHARES` shows it again later.
-2. Preview: `uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy dive --share
+2. Preview: `uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy dive --share
    md:_share/cdc_ops/<id> --expect-user <owner>` (a dry run, connecting to nothing; the release ships the
    bundled Dive). Then the same with `--apply`. From a checkout instead: bundle it first
    (`cd dive && npm ci && npm run bundle`, Node.js 22, or the container under [Tools](#tools)), then

@@ -15,7 +15,9 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-PACKAGE = "motherduck-pg-cdc-flight"
+from cdc_flight import distribution
+
+PACKAGE = distribution.NAME
 HERE = Path(__file__).resolve().parent  # cdc_flight/deploy
 
 

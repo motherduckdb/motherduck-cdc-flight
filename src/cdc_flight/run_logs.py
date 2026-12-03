@@ -37,7 +37,7 @@ import sys
 import threading
 from datetime import datetime, timezone
 
-from cdc_flight import logredact
+from cdc_flight import distribution, logredact
 from cdc_flight.ops_schema import RUN_LOGS
 
 logger = logging.getLogger(__name__)
@@ -348,7 +348,7 @@ def _package_version():
     try:
         import importlib.metadata
 
-        return importlib.metadata.version("motherduck-pg-cdc-flight")
+        return importlib.metadata.version(distribution.NAME)
     except Exception:
         return None
 

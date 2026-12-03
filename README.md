@@ -1,5 +1,7 @@
 # MotherDuck CDC Flight
 
+Formerly `motherduck-pg-cdc-flight` (releases up to 0.3.0).
+
 Change data capture from PostgreSQL into MotherDuck, run as
 [MotherDuck Flights](https://motherduck.com/docs/concepts/flights/). An "ingest" Flight reads the
 source's logical replication stream into a durable change log in MotherDuck; and an "apply" Flight

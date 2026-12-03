@@ -8,9 +8,9 @@ MotherDuck account, and they cost compute.
 ## Build
 
 Every Flight is a **package Flight**. Its `requirements_txt` installs the
-`motherduck-pg-cdc-flight` package, and its source is a short stub. `--package` names what
+`motherduck-cdc-flight` package, and its source is a short stub. `--package` names what
 it installs:
-- **a PyPI release, `X.Y.Z`:** `motherduck-pg-cdc-flight==X.Y.Z` from PyPI. Build from a
+- **a PyPI release, `X.Y.Z`:** `motherduck-cdc-flight==X.Y.Z` from PyPI. Build from a
   clean checkout of its tag `vX.Y.Z`, which must be on `main`;
 - **a commit, `<SHA>`:** from GitHub at that commit. Build from a clean checkout of a
   commit merged into `main`.
@@ -52,13 +52,13 @@ stub carries as an `OWNER` literal instead of config. See
 **requirements_txt**, one line, the same for every command:
 
 ```
-motherduck-pg-cdc-flight==X.Y.Z
+motherduck-cdc-flight==X.Y.Z
 ```
 
 for a release, or for a commit:
 
 ```
-motherduck-pg-cdc-flight @ git+https://github.com/motherduckdb/motherduck-pg-cdc-flight@<SHA>
+motherduck-cdc-flight @ git+https://github.com/motherduckdb/motherduck-cdc-flight@<SHA>
 ```
 
 - A release pins the version only, not a hash: pip's hash checking would need a hash for
@@ -75,7 +75,7 @@ motherduck-pg-cdc-flight @ git+https://github.com/motherduckdb/motherduck-pg-cdc
 **The stub, at start, before any work:**
 1. It checks the install: the package version is the stub's `EXPECTED_VERSION`, and
    - for a commit, its PEP 610 `direct_url.json` says a git install from
-     `https://github.com/motherduckdb/motherduck-pg-cdc-flight` (compared without userinfo)
+     `https://github.com/motherduckdb/motherduck-cdc-flight` (compared without userinfo)
      at `EXPECTED_SHA`;
    - for a release (`EXPECTED_SHA = None`), there is no `direct_url.json`: it came from a
      package index, not from a URL, a file or a directory.
@@ -135,7 +135,7 @@ install time. Set `[secrets] package` in the source file
 variable:
 
 ```
-motherduck-pg-cdc-flight @ git+https://x-access-token:${CDC_FLIGHT_GITHUB_TOKEN}@github.com/motherduckdb/motherduck-pg-cdc-flight@<SHA>
+motherduck-cdc-flight @ git+https://x-access-token:${CDC_FLIGHT_GITHUB_TOKEN}@github.com/motherduckdb/motherduck-cdc-flight@<SHA>
 ```
 
 - The Flight runtime installs requirements with uv. uv expands `${CDC_FLIGHT_GITHUB_TOKEN}`
@@ -320,8 +320,8 @@ file, through MotherDuck's SQL functions (`MD_CREATE_FLIGHT`, `MD_UPDATE_FLIGHT`
 the owner's token (`motherduck_token`). Run the release the file pins; it refuses any other:
 
 ```sh
-uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy flights ~/cdc/shop.toml   # the plan and its digest
-uvx --env-file .env --from motherduck-pg-cdc-flight==X.Y.Z cdc-flight-deploy flights ~/cdc/shop.toml --apply --expect <digest>
+uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy flights ~/cdc/shop.toml   # the plan and its digest
+uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy flights ~/cdc/shop.toml --apply --expect <digest>
 ```
 
 A commit pin needs a checkout of that commit and `scripts/deploy_flights.py`, which takes the
@@ -569,7 +569,7 @@ file's `[ssh]` section:
 
 The settings are baked into the PostgreSQL Flights' sources, like `pg_ca`. A run's config can't
 change them; changing them takes a redeploy. Those Flights install
-`motherduck-pg-cdc-flight[ssh]`, which adds pinned paramiko and cryptography. The DSN keeps the
+`motherduck-cdc-flight[ssh]`, which adds pinned paramiko and cryptography. The DSN keeps the
 database's own host name, which the bastion resolves, and TLS runs end to end: with `pg_ca`,
 `verify-full` checks the database's name. An RDS or Supabase database behind a tunnel must set `pg_ca`
 (or `pg_ca_file`).

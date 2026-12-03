@@ -41,7 +41,7 @@ experimental release without official support. How to work in the repository is 
 - **Alerting** ([docs/alerting.md](docs/alerting.md)): the `cdc_ops` `alerts` view (page, notify, daily
   digest) and a notifier Flight that sends to Slack, a webhook, PagerDuty or email, or records alerts only
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
-- **Releases**: published to PyPI (`motherduck-pg-cdc-flight`) from a `v*` tag by trusted publishing
+- **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
   and run logs ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
@@ -119,7 +119,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    - an opt-in, per-source policy for an incompatible type change: add a new mirror column for the new type
      instead of holding.
 7. **Upgrade experience.** **Done:** the deploy tools ship as `cdc-flight-deploy flights|dive|notifier`,
-   so an upgrade is one `uvx --from motherduck-pg-cdc-flight==X.Y.Z` command per step, without a
+   so an upgrade is one `uvx --from motherduck-cdc-flight==X.Y.Z` command per step, without a
    repository checkout; an installed command deploys its own release only, and a commit pin still uses a
    checkout's `scripts/` ([docs/upgrading.md](docs/upgrading.md)). **Done in 0.2.0:** the Dive shows each
    source's package version and flags a newer release on PyPI ([docs/dive.md](docs/dive.md#package-version)).

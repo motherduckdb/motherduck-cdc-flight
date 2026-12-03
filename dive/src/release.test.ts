@@ -23,7 +23,7 @@ test('the approved Source page text', () => {
   assert.equal(packageText(sourcePackage(row('0.1.0', SHA), '0.2.0')!), 'Package 0.1.0 · commit 4d8002f · 0.2.0 is available');
   // PyPI unreadable: the version alone, no flag and no "unknown"
   assert.equal(packageText(sourcePackage(row('0.1.0'), null)!), 'Package 0.1.0');
-  assert.equal(UPGRADE_URL, 'https://github.com/motherduckdb/motherduck-pg-cdc-flight/blob/main/docs/upgrading.md');
+  assert.equal(UPGRADE_URL, 'https://github.com/motherduckdb/motherduck-cdc-flight/blob/main/docs/upgrading.md');
 });
 
 test('a commit already carrying the newer version is not flagged', () => {
@@ -39,8 +39,8 @@ test('no flights row or no version: nothing shown', () => {
 
 test("the flag's text and its link: that release's page on PyPI", () => {
   assert.equal(availableLabel('0.2.0'), '0.2.0 is available');
-  assert.equal(releaseUrl('0.2.0'), 'https://pypi.org/project/motherduck-pg-cdc-flight/0.2.0/');
-  assert.equal(releaseUrl('0.10.1'), 'https://pypi.org/project/motherduck-pg-cdc-flight/0.10.1/');
+  assert.equal(releaseUrl('0.2.0'), 'https://pypi.org/project/motherduck-cdc-flight/0.2.0/');
+  assert.equal(releaseUrl('0.10.1'), 'https://pypi.org/project/motherduck-cdc-flight/0.10.1/');
   // the text before the flag is unchanged
   assert.equal(packageHead(sourcePackage(row('0.1.0', SHA), '0.2.0')!), 'Package 0.1.0 · commit 4d8002f');
 });
@@ -49,7 +49,7 @@ test("PyPI's answer: a release or nothing", () => {
   assert.equal(latestOf([{ latest: '0.2.0' }]), '0.2.0');
   assert.equal(latestOf([{ latest: ' 0.2.0 ' }]), '0.2.0');
   for (const rows of [[], [{ latest: null }], [{ latest: '0.2.0rc1' }], [{}]]) assert.equal(latestOf(rows), null);
-  assert.equal(PYPI_JSON, 'https://pypi.org/pypi/motherduck-pg-cdc-flight/json');
+  assert.equal(PYPI_JSON, 'https://pypi.org/pypi/motherduck-cdc-flight/json');
 });
 
 const run = (...events: Parameters<typeof pypiStep>[1][]): PypiLatch => events.reduce(pypiStep, { state: 'waiting' } as PypiLatch);

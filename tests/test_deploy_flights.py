@@ -870,7 +870,7 @@ def test_a_release_package_installs_from_pypi(tmp_path, capsys, monkeypatch):
     assert code == 0, out
     for command in ALL:
         v = md.current(f"cdc-shop-{command}")
-        assert v["requirements_txt"] == "motherduck-pg-cdc-flight==0.1.0\n"
+        assert v["requirements_txt"] == "motherduck-cdc-flight==0.1.0\n"
         assert "EXPECTED_SHA = None\n" in v["source_code"]
         assert "cdc_flight_pkg" not in v["flight_secret_names"]
     assert set(checked) == {"0.1.0"}  # every plan checked PyPI
@@ -1481,5 +1481,5 @@ def test_a_release_candidate_is_a_release(tmp_path, capsys, monkeypatch):
     code, out = run(md, path, "--apply", capsys=capsys)
     assert code == 0, out
     v = md.current("cdc-shop-ingest")
-    assert v["requirements_txt"] == "motherduck-pg-cdc-flight==0.3.0rc1\n"
+    assert v["requirements_txt"] == "motherduck-cdc-flight==0.3.0rc1\n"
     assert "EXPECTED_SHA = None\n" in v["source_code"]

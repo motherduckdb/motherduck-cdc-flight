@@ -1,4 +1,4 @@
-"""Check an installed motherduck-pg-cdc-flight against this checkout, from a clean venv:
+"""Check an installed motherduck-cdc-flight against this checkout, from a clean venv:
 
     uv venv /tmp/pkg && uv pip install --python /tmp/pkg/bin/python .
     /tmp/pkg/bin/python -I scripts/check_package.py .
