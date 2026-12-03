@@ -1447,6 +1447,79 @@ def test_a_deleting_or_deleted_source_needs_action(scenario):
 
 
 @LOCAL
+def test_a_quarantine_stays_in_gaps_after_the_resync_that_closes_it(scenario):
+    """The "Quarantine" action's real run is kept in the audit, so its gap stays listed after a
+    rebuild clears apply_status.quarantines: open until a backfill generation created after it
+    publishes, then closed. The same unit in both places is listed once; dry runs and refusals
+    add nothing; a record with no audit row keeps open unknown (operator drill, 2026-12-03)."""
+    s, h, con = scenario, scenario.h, scenario.con
+    start, end, commit = (
+        (0x8B << 32) | 0xA40005F8,
+        (0x8B << 32) | 0xA8000F58,
+        (0x8B << 32) | 0xA8000A80,
+    )
+    observed = dict(unit_start_lsn=start, unit_end_lsn=end, blocked_commit_lsn=commit, epoch=1)
+    inputs = {"table": "public.q", "expected_epoch": 1}
+    audit(con, h, str(uuid.uuid4()), "quarantine", inputs, True, status="would", observed=observed)
+    audit(
+        con, h, str(uuid.uuid4()), "quarantine", inputs, False, status="refused", observed=observed
+    )
+    # the table's own record of the same unit, and another unit with no audit row (a CLI quarantine)
+    other = (0x8B << 32) | 0x10
+    quarantines = json.dumps(
+        [
+            {"v": 1, "epoch": 1, "commit_lsn": commit, "unit_start_lsn": start, "unit_end_lsn": end,
+             "created_at": "2026-12-03 19:39:13+00"},
+            {"v": 1, "epoch": 1, "commit_lsn": other, "unit_start_lsn": other, "unit_end_lsn": other + 8,
+             "created_at": "2026-12-03 19:00:00+00"},
+        ]
+    )  # fmt: skip
+    con.execute(
+        "INSERT INTO cdc_ops.main.apply_status BY NAME SELECT ? AS source_id, 99 AS relation_id, "
+        "'public' AS schema_name, 'q' AS table_name, 'live' AS state, ? AS quarantines",
+        [SOURCE, quarantines],
+    )
+
+    def gaps():
+        return [
+            r
+            for r in s.ops.read()["tableGaps"]
+            if r["kind"] == "quarantine" and r["table_name"] == "public.q"
+        ]
+
+    unit = "Batch 8B/A40005F8..8B/A8000F58 quarantined"
+    # a dry run and a refusal alone add nothing: the table's own record, open unknown
+    assert {r["what"]: r["open"] for r in gaps()}[unit] is None
+    audit(con, h, str(uuid.uuid4()), "quarantine", inputs, False, status="done", observed=observed)
+    listed = gaps()
+    assert sorted(r["what"] for r in listed) == sorted([unit, "Batch 8B/10..8B/18 quarantined"])
+    by_what = {r["what"]: r for r in listed}
+    assert by_what[unit]["open"] is True  # the audit's row wins: no rebuild yet
+    assert by_what["Batch 8B/10..8B/18 quarantined"]["open"] is None  # no audit row: as before
+    # an older generation published before the quarantine doesn't close it
+    con.execute(
+        "INSERT INTO cdc_ops.main.backfill_status (source_id,generation_id,table_name,state,created_at) "
+        "VALUES (?,'g-old','public.q','published',current_timestamp - INTERVAL 1 DAY)",
+        [SOURCE],
+    )
+    assert {r["what"]: r["open"] for r in gaps()}[unit] is True
+    # the resync: a generation created after the quarantine, still building, then published
+    con.execute(
+        "INSERT INTO cdc_ops.main.backfill_status (source_id,generation_id,table_name,state,created_at) "
+        "VALUES (?,'g-new','public.q','catching_up',current_timestamp + INTERVAL 1 SECOND)",
+        [SOURCE],
+    )
+    assert {r["what"]: r["open"] for r in gaps()}[unit] is True
+    con.execute(
+        "UPDATE cdc_ops.main.backfill_status SET state = 'published' WHERE generation_id = 'g-new'"
+    )
+    # the rebuild clears the table's own record; the gap stays, closed
+    con.execute("UPDATE cdc_ops.main.apply_status SET quarantines = '[]' WHERE table_name = 'q'")
+    (closed,) = gaps()
+    assert (closed["what"], closed["open"]) == (unit, False)
+
+
+@LOCAL
 def test_the_panel_reads_a_deletes_drop_list_and_dba_statements(scenario):
     """delete-source puts what it drops itself and the statements left for a DBA at the top
     of its result, not in `observed`: a source set up before the pipeline tracked what it

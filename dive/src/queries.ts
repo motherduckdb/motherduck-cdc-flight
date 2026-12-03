@@ -852,24 +852,47 @@ export const tableHistory = (f: Filters) => `
   QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY written_at DESC) <= ${HISTORY_ROWS}
   ORDER BY written_at DESC`;
 
-/** A table's gaps (the drawer): quarantined batches and expirations, 30 days, with whether
- * each is still open (an expiration closes once the table is rebuilt). */
+/** The drawer's "Gaps and quarantines": quarantines and expirations in the last 30 days, with whether
+ * each is still open (an expiration closes once the table is rebuilt).
+ * A quarantine is read from two places and listed once per unit:
+ * - the table's own record (apply_status.quarantines), which a rebuild clears; and
+ * - the "Quarantine" action's real run in the audit (its observed unit), which is kept. It reads open until a
+ *   backfill generation created after it publishes (a resync rebuilt the table without the gap), then closed.
+ * A record with no audit row (a quarantine from the CLI) keeps open unknown, as before. */
 export const tableGaps = (f: Filters) => `
   SELECT source_id, table_name, kind, at_s, what, open FROM (
-    SELECT g.source_id, g.table_name, 'quarantine' AS kind, ${epochS('g.created_at')} AS at_s,
-           'Batch ' || CASE WHEN g.unit_start IS NOT NULL THEN ${lsn('g.unit_start')} || '..' || ${lsn('g.unit_end')}
-                            ELSE ${lsn('g.commit_lsn')} END || ' quarantined' AS what,
-           NULL::BOOLEAN AS open
-    FROM (SELECT source_id, schema_name || '.' || table_name AS table_name, epoch AS table_epoch,
-                 ${j('epoch')}::INTEGER AS epoch, ${j('commit_lsn')}::UBIGINT AS commit_lsn,
-                 ${j('created_at')}::TIMESTAMPTZ AS created_at,
-                 ${j('unit_start_lsn')}::UBIGINT AS unit_start, ${j('unit_end_lsn')}::UBIGINT AS unit_end
-          FROM (SELECT *, ${items('quarantines')} AS i FROM ${T('apply_status')} WHERE true${bySource(f)})) g
-    UNION ALL
-    SELECT source_id, table_name, 'expiration', expired_at_s,
-           'Retention expired (' || coalesce(reason, 'unknown') || ')', open
-    FROM (${expirations(f)}) WHERE outcome = 'expired')
-  WHERE at_s > epoch(current_timestamp) - 30 * 86400
+    SELECT *, row_number() OVER (PARTITION BY source_id, table_name, kind, coalesce(unit_key, at_s::VARCHAR) ORDER BY pri) AS k
+    FROM (
+      SELECT g.source_id, g.table_name, 'quarantine' AS kind, ${epochS('g.created_at')} AS at_s,
+             'Batch ' || CASE WHEN g.unit_start IS NOT NULL THEN ${lsn('g.unit_start')} || '..' || ${lsn('g.unit_end')}
+                              ELSE ${lsn('g.commit_lsn')} END || ' quarantined' AS what,
+             NULL::BOOLEAN AS open,
+             coalesce(g.unit_start::VARCHAR, 'c' || g.commit_lsn::VARCHAR) AS unit_key, 2 AS pri
+      FROM (SELECT source_id, schema_name || '.' || table_name AS table_name, epoch AS table_epoch,
+                   ${j('epoch')}::INTEGER AS epoch, ${j('commit_lsn')}::UBIGINT AS commit_lsn,
+                   ${j('created_at')}::TIMESTAMPTZ AS created_at,
+                   ${j('unit_start_lsn')}::UBIGINT AS unit_start, ${j('unit_end_lsn')}::UBIGINT AS unit_end
+            FROM (SELECT *, ${items('quarantines')} AS i FROM ${T('apply_status')} WHERE true${bySource(f)})) g
+      UNION ALL
+      SELECT a.source_id, a.table_name, 'quarantine', ${epochS('a.written_at')},
+             'Batch ' || CASE WHEN a.unit_start IS NOT NULL THEN ${lsn('a.unit_start')} || '..' || ${lsn('a.unit_end')}
+                              ELSE ${lsn('a.commit_lsn')} END || ' quarantined',
+             NOT EXISTS (SELECT 1 FROM ${T('backfill_status')} b
+                         WHERE b.source_id = a.source_id AND b.table_name = a.table_name
+                           AND b.state = 'published' AND b.created_at > a.written_at),
+             coalesce(a.unit_start::VARCHAR, 'c' || a.commit_lsn::VARCHAR), 1
+      FROM (SELECT source_id, written_at, (result ->> 'table') AS table_name,
+                   (result -> 'observed' ->> 'unit_start_lsn')::UBIGINT AS unit_start,
+                   (result -> 'observed' ->> 'unit_end_lsn')::UBIGINT AS unit_end,
+                   (result -> 'observed' ->> 'blocked_commit_lsn')::UBIGINT AS commit_lsn
+            FROM ${T('audit')}
+            WHERE action = 'quarantine' AND NOT dry_run AND (result ->> 'status') = 'done'${bySource(f)}) a
+      WHERE coalesce(a.unit_start, a.commit_lsn) IS NOT NULL  -- a row without its unit names no gap
+      UNION ALL
+      SELECT source_id, table_name, 'expiration', expired_at_s,
+             'Retention expired (' || coalesce(reason, 'unknown') || ')', open, NULL, 1
+      FROM (${expirations(f)}) WHERE outcome = 'expired'))
+  WHERE (kind <> 'quarantine' OR k = 1) AND at_s > epoch(current_timestamp) - 30 * 86400
   ORDER BY at_s DESC`;
 
 /** The Source page's pipeline strip: failures in 24 h per Flight, apply's last run and
