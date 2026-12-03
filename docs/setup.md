@@ -654,6 +654,9 @@ but doesn't identify you. The key and the forwarding restrictions below are what
    ```sh
    ssh-keygen -t ed25519 -N '' -C cdc-tunnel -f cdc_tunnel
    ```
+   Ed25519 is the default. If your policy requires another type, ECDSA P-384
+   (`ssh-keygen -t ecdsa -b 384 -N ''`) or RSA 3072 or larger (`ssh-keygen -t rsa -b 3072 -N ''`)
+   also work. Post-quantum signature keys aren't supported yet.
    Put the public half on the bastion, in `/home/cdc_tunnel/.ssh/authorized_keys`, restricted to
    forwarding to your database only:
    ```
@@ -680,6 +683,11 @@ but doesn't identify you. The key and the forwarding restrictions below are what
        ForceCommand /bin/false
    ```
    If you use `AllowUsers` or `AllowGroups`, add `cdc_tunnel` to it.
+   - **OpenSSH 9.9 or later** (10.x preferred) makes the tunnel's key exchange post-quantum
+     (`mlkem768x25519-sha256`). That protects the internet path between the Flight and the bastion
+     against traffic recorded now and decrypted later. Older versions work, and preflight warns.
+     TLS to the database inside the tunnel uses what the database offers. A distribution's stock
+     OpenSSH may be older; `ssh -V` on the bastion shows its version.
 4. **The network.**
    - The bastion's security group admits port 22 (or the port you choose) from MotherDuck's
      Flight egress addresses for your region ([Connecting to external systems](https://motherduck.com/docs/concepts/flights/#connecting-to-external-systems)).

@@ -93,6 +93,17 @@ E9 = (
     "deploy file so the connection verifies the server (verify-full)"
 )
 E10 = "this Flight's install lacks the ssh extra: redeploy the source's Flights"
+# Post-quantum hybrid key exchanges: the internet path to the bastion resists traffic recorded now
+# and decrypted later. paramiko offers mlkem768x25519-sha256 first; OpenSSH 9.9 and later agree.
+POST_QUANTUM_KEX = (
+    "mlkem768x25519-sha256",
+    "sntrup761x25519-sha512",
+    "sntrup761x25519-sha512@openssh.com",
+)
+KEX_WARNING = (
+    "the SSH tunnel's key exchange ({kex}) isn't post-quantum: an OpenSSH 9.9 or later bastion "
+    "uses mlkem768x25519-sha256 (docs/setup.md, Bastion host)"
+)
 
 
 class TunnelError(psycopg2.OperationalError):
@@ -248,6 +259,31 @@ def load_key(secret, environ=os.environ):
     return key
 
 
+def _transport_class(paramiko):
+    """paramiko's Transport, recording the key exchange it agrees on. paramiko keeps the agreed
+    engine only until the new keys are in use, then drops it (and both KEXINITs), so the name is
+    read right after it picks the engine: the first name we offered whose engine that is
+    (curve25519's two names share one). paramiko is pinned exactly; tests cover this."""
+
+    class Transport(paramiko.Transport):
+        agreed_kex = "unknown"
+
+        def _parse_kex_init(self, m):
+            super()._parse_kex_init(m)
+            # This runs on paramiko's thread: a failure here would abort the connection, so
+            # the report never raises (it stays "unknown", which preflight warns about).
+            try:
+                engine = type(self.kex_engine)
+                for name in self.get_security_options().kex:
+                    if self._kex_info.get(name) is engine:
+                        self.agreed_kex = name
+                        break
+            except Exception:  # noqa: BLE001 - reporting only
+                pass
+
+    return Transport
+
+
 def _keepalive(sock):
     """TCP keepalives on the bastion socket: a silent bastion fails the run in about a minute,
     not at the Flight's runtime limit (paramiko's own keepalive expects no reply)."""
@@ -274,6 +310,7 @@ class Tunnel:
         self.port = None
         self.refusals = 0
         self.dead = False
+        self.kex = None  # the agreed key exchange's name, once open
         self._closing = threading.Event()
         self._clients = set()
         self._clients_lock = threading.Lock()
@@ -298,7 +335,7 @@ class Tunnel:
         if not reached:
             raise TunnelError(E1.format(port=s["port"]))
         _keepalive(sock)
-        transport = paramiko.Transport(sock)
+        transport = _transport_class(paramiko)(sock)
         self.transport = transport
         transport.get_security_options().key_types = HOST_KEY_TYPES[kind]
         failure = None
@@ -315,6 +352,7 @@ class Tunnel:
         if failure:
             self.close()
             raise TunnelError(E1.format(port=s["port"]))
+        self.kex = transport.agreed_kex
         remote = transport.get_remote_server_key()
         name = "ssh-rsa" if remote.get_name().startswith("rsa-sha2-") else remote.get_name()
         if (name, remote.asbytes()) != (kind, pinned):
@@ -338,7 +376,8 @@ class Tunnel:
         for target in (self._accept, self._monitor):
             threading.Thread(target=target, daemon=True).start()
         print(
-            f"postgres via=ssh bastion_port={s['port']} host_key={fingerprint(pinned)}",
+            f"postgres via=ssh bastion_port={s['port']} host_key={fingerprint(pinned)} "
+            f"kex={self.kex}",
             file=sys.stderr,
             flush=True,
         )
@@ -505,6 +544,13 @@ def local_port(host, port):
 def probe(host, port):
     """preflight: open the tunnel (E1, E2, E3, E5, E6, E10), then one channel (E4)."""
     _open((host, port)).probe()
+
+
+def kex_warning():
+    """preflight's warning when the open tunnel's key exchange isn't post-quantum, else None."""
+    if _tunnel is None or _tunnel.kex in POST_QUANTUM_KEX:
+        return None
+    return KEX_WARNING.format(kex=_tunnel.kex)
 
 
 def refusals():
