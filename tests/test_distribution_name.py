@@ -22,6 +22,7 @@ def test_src_spells_the_name_only_in_distribution_py():
         and (distribution.NAME in p.read_text() or OLD in p.read_text())
     ]
     assert spelled == []
+    assert distribution.FORMER_NAME == OLD
 
 
 def test_the_deploy_tools_take_the_name_from_it():
@@ -56,7 +57,14 @@ def test_the_old_name_is_left_only_in_history():
     tracked = subprocess.run(
         ["git", "-C", str(ROOT), "ls-files"], capture_output=True, text=True, check=True
     ).stdout.split()
-    allowed = {"CHANGELOG.md", "docs/upgrading.md", "README.md", "tests/test_distribution_name.py"}
+    allowed = {
+        "CHANGELOG.md",
+        "docs/upgrading.md",
+        "README.md",
+        "src/cdc_flight/distribution.py",  # FORMER_NAME: releases up to 0.3.0
+        "tests/test_distribution_name.py",
+        "tests/test_deploy_installed.py",  # refusals naming a former-name release
+    }
     found = [
         f
         for f in tracked
