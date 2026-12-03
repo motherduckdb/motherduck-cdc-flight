@@ -26,7 +26,7 @@ from cdc_flight.backfill import Backfill
 from cdc_flight.config import ApplyConfig, IngestConfig, configured_tables
 from cdc_flight.ingest_log import IngestLog
 from cdc_flight.membership import add_table, remove_table
-from cdc_flight.preflight import PreflightError, check, query
+from cdc_flight.preflight import PreflightError, check, query, registered_slot_missing
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
 
@@ -315,8 +315,11 @@ def test_a_registered_source_with_cdc_tables_unset_reports_and_provisions_from_t
     stores,
     schema_source,  # noqa: F811
 ):
-    """The missing-objects error and --create-objects use the registry's
-    captured tables, so a lost slot or dropped publication is reported as such."""
+    """The missing-objects error and --create-objects use the registry's captured tables,
+    so a dropped publication is reported and recreated as such. A missing slot is refused
+    with or without --create-objects: preflight never re-creates a registered source's slot
+    (a new one would start at the current position and skip every change since the old
+    slot's confirmed position); only the epoch Flight's recover-slot makes one."""
     source, ingest, log, backfill, apply = schema_source
     s = source.schema
     free = unset(ingest)
@@ -328,21 +331,35 @@ def test_a_registered_source_with_cdc_tables_unset_reports_and_provisions_from_t
     published = publication_tables(source, ingest.publication)
     assert f"{s}.t_type2" in published
     conftest.wait_slot_released(source.con, ingest.slot)
-    query(source.con, "SELECT pg_drop_replication_slot(%s)", [ingest.slot])
-    with pytest.raises(PreflightError) as lost:
-        check(free, registry=log.registry())
-    # Only the slot is missing: preflight creates it; no DBA statement is needed.
-    assert "missing replication slot" in str(lost.value)
-    assert "CDC_CREATE_OBJECTS=1" in str(lost.value) and "PUBLICATION" not in str(lost.value)
 
     query(source.con, sql.SQL("DROP PUBLICATION {}").format(sql.Identifier(ingest.publication)))
     with pytest.raises(PreflightError) as dropped:
         check(free, registry=log.registry())
     message = str(dropped.value)
-    assert "missing publication, replication slot" in message
+    assert "missing publication;" in message
     for table in published:
         schema, name = table.split(".")
         assert f'"{schema}"."{name}"' in message
-
     check(free, create_objects=True, registry=log.registry())
     assert publication_tables(source, ingest.publication) == published
+
+    query(source.con, "SELECT pg_drop_replication_slot(%s)", [ingest.slot])
+    for create in (False, True):
+        with pytest.raises(PreflightError) as lost:
+            check(free, create_objects=create, registry=log.registry())
+        assert str(lost.value) == registered_slot_missing(ingest.slot)
+        assert "CDC_CREATE_OBJECTS" not in str(lost.value)
+        slots = query(
+            source.con, "SELECT 1 FROM pg_replication_slots WHERE slot_name=%s", [ingest.slot]
+        )
+        assert slots == [], create  # never re-created
+
+
+def test_the_registered_slot_missing_refusal_is_the_approved_text():
+    assert registered_slot_missing("md_cdc_shop") == (
+        "the replication slot md_cdc_shop is missing, and this source is already registered: "
+        "the changes since the slot's last confirmed position can't be read. Use the "
+        '"Recover slot" action (the epoch Flight\'s recover-slot), then resync every table. '
+        "Preflight never re-creates a registered source's slot: a new slot would start at the "
+        "current position and skip those changes without a trace."
+    )
