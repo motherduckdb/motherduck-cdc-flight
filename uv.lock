@@ -294,7 +294,7 @@ wheels = [
 
 [[package]]
 name = "motherduck-pg-cdc-flight"
-version = "0.3.0rc1"
+version = "0.3.0"
 source = { editable = "." }
 dependencies = [
     { name = "duckdb" },
