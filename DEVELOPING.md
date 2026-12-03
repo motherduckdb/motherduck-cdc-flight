@@ -27,6 +27,13 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
 - `tests/`: the suite; `tests/reference/` holds frozen reference copies used as oracles.
 - `docs/`: customer documentation. `dev-docs/`: developer contracts and guidance.
 
+## Source adapters (0.4.0, draft)
+
+0.4.0 restructures the code into a source-neutral core and per-source adapters, with no behaviour change for
+PostgreSQL. The contract, and the rules every refactor PR follows, are in
+[dev-docs/sources.md](dev-docs/sources.md). The SQL-text recorder (`tests/test_sql_text.py`) pins the exact SQL
+the code generates: a PR meant to change no behaviour reproduces it byte for byte.
+
 ## Frozen protocols
 
 The format-2 encoding, received-wire digests, chunk boundaries and unit rules
