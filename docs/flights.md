@@ -492,8 +492,8 @@ ships the same way, in a new package release.
 `rds-global` bundle already holds those roots, so the Flights need no change. Set it in the
 instance's settings (`--ca-certificate-identifier`); whether that restarts the instance depends
 on the engine version (its `SupportsCertificateRotationWithoutRestart` flag). Choose
-`rds-ca-ecc384-g1` only if no other client of the database restricts `ssl_ciphers` to RSA
-suites. Neither CA is available in every region (AWS lists the exceptions). A stronger CA
+`rds-ca-ecc384-g1` only if the instance's `ssl_ciphers` isn't limited to RSA suites and every
+client of the database accepts an ECDSA certificate. Neither CA is available in every region (AWS lists the exceptions). A stronger CA
 strengthens how the server proves who it is; it doesn't change how the session key is agreed
 (below).
 
@@ -507,8 +507,7 @@ server:
   TLS 1.3, which is the default maximum on RDS for PostgreSQL 16 and later; to require it, set
   `ssl_min_protocol_version = TLSv1.3`.
 - **RDS for PostgreSQL 13 to 17:** the setting is `ssl_ecdh_curve`, `prime256v1` by default, and
-  AWS documents no post-quantum option. Sessions use ECDH P-256 (a 16.15 instance we checked
-  refused `X25519MLKEM768`).
+  AWS documents no post-quantum option. Sessions use ECDH P-256.
 - **Self-managed PostgreSQL 18** built with OpenSSL 3.5 or later: set `ssl_groups`, for example
   `X25519MLKEM768:X25519:prime256v1`, and reload.
 - **Older self-managed versions** take one curve in `ssl_ecdh_curve`, which can't name a
