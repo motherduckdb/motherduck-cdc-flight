@@ -1936,7 +1936,7 @@ def test_a_recover_queues_live_tables_before_apply_marks_them(tmp_path):
         con.execute(f"ATTACH '{path}' AS cdc_ops")
         deploy_dive.create_schema(con)
         con.execute("USE cdc_ops")
-        for src in ("rec", "calm"):
+        for src in ("rec", "calm", "reused"):
             # ingest hasn't reported the new epoch yet: still 1
             con.execute(
                 "INSERT INTO ingest_status BY NAME SELECT ? AS source_id, current_timestamp AS written_at,"
@@ -1950,6 +1950,14 @@ def test_a_recover_queues_live_tables_before_apply_marks_them(tmp_path):
             ("rec", 3, "done", "live", 2, None),  # already rebuilt on epoch 2
             ("rec", 4, "marked", "needs_resync", 1, None),  # apply marked it: queued too
             ("calm", 5, "keyed", "live", 1, None),  # another source: no recover
+            (
+                "reused",
+                6,
+                "keyed",
+                "live",
+                1,
+                None,
+            ),  # its id's old source recovered, then was deleted
         ]
         for src, rel, t, state, epoch, mode in rows:
             con.execute(
@@ -1960,15 +1968,15 @@ def test_a_recover_queues_live_tables_before_apply_marks_them(tmp_path):
                 [src, rel, t, state, epoch, mode, epoch],
             )
 
-    def audit_row(src, dry_run, status, epoch):
+    def audit_row(src, dry_run, status, epoch, action="recover-slot", days_ago=0):
         with duckdb.connect() as con:
             con.execute(f"ATTACH '{path}' AS cdc_ops")
             con.execute(
                 "INSERT INTO cdc_ops.main.audit BY NAME SELECT ? AS source_id, 'r' AS run_id,"
-                " current_timestamp AS written_at, 'recover-slot' AS action,"
+                " current_timestamp - to_days(?::INTEGER) AS written_at, ? AS action,"
                 " '{\"expected_epoch\": 1}' AS inputs, ? AS dry_run,"
                 " json_object('status', ?, 'epoch', ?)::VARCHAR AS result",
-                [src, dry_run, status, epoch],
+                [src, days_ago, action, dry_run, status, epoch],
             )
 
     def kinds():
@@ -1980,12 +1988,16 @@ def test_a_recover_queues_live_tables_before_apply_marks_them(tmp_path):
     audit_row("rec", False, "refused", 2)
     assert kinds()[("rec", "public.keyed")] != "queued"
     audit_row("rec", False, "done", 2)
+    # a reused source id: the old source recovered to epoch 3, then was deleted; the new one is at epoch 1
+    audit_row("reused", False, "done", 3, days_ago=10)
+    audit_row("reused", False, "done", None, action="delete-source", days_ago=9)
     got = kinds()
     assert got[("rec", "public.keyed")] == "queued"
     assert got[("rec", "public.events")] == "needs_resync"
     assert got[("rec", "public.done")] != "queued"
     assert got[("rec", "public.marked")] == "queued"
     assert got[("calm", "public.keyed")] != "queued"
+    assert got[("reused", "public.keyed")] != "queued"
 
 
 def test_each_table_status_rule(tmp_path):

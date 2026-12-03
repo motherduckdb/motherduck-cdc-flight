@@ -453,8 +453,13 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     -- the epoch the last done "Recover slot" or "Skip to LSN" began: known from its audit row at once,
     -- before ingest reports it or apply marks the tables (operator drill, 2026-12-03)
     SELECT source_id, max(coalesce((result ->> 'epoch')::INTEGER, (inputs ->> 'expected_epoch')::INTEGER + 1)) AS transition_epoch
-    FROM ${T('audit')}
+    FROM ${T('audit')} t
     WHERE action IN ('recover-slot', 'skip-to-lsn') AND NOT dry_run AND (result ->> 'status') = 'done'${bySource(f)}
+      -- only since the source's newest deletion: a source id reused after delete-source starts over at
+      -- epoch 1, and the audit (kept) still holds the old source's transitions
+      AND written_at > coalesce((SELECT max(d.written_at) FROM ${T('audit')} d
+                                 WHERE d.source_id = t.source_id AND d.action = 'delete-source' AND NOT d.dry_run
+                                   AND (d.result ->> 'status') IN ('done', 'already')), '-infinity'::TIMESTAMPTZ)
     GROUP BY source_id
   ), flights AS (
     SELECT source_id,
