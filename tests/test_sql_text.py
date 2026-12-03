@@ -241,14 +241,16 @@ def test_the_postgres_sides_text_is_pinned(stores, monkeypatch):
 # connection (or cursor), compared as a multiset of sequences: each connection's order and
 # counts are pinned, and so is the set of connections.
 
-# Values a live source makes differ per run: digests (the binding's, over the source's identity),
-# X/Y and decimal LSNs inlined in statements, and the frames' day table (named after the day the
-# frames were written).
+# Values a live source makes differ per run, masked only where they occur (never a code constant):
+# digests (the binding's, over the source's identity), the frames' day table (named after the day
+# the frames were written), START_REPLICATION's position, and a page's unit bounds.
 _LIVE = [
     (re.compile(r"(?<![0-9a-f])[0-9a-f]{64}(?![0-9a-f])"), "<sha256>"),
-    (re.compile(r"\b[0-9A-F]{1,8}/[0-9A-F]{1,8}\b"), "<lsn>"),
-    (re.compile(r"(?<![0-9])[0-9]{8,}(?![0-9])"), "<n>"),
     (re.compile(r"frames_v2_[0-9]{8}"), "frames_v2_<day>"),
+    # The stream's start position (a code constant such as '0/0' stays literal).
+    (re.compile(r"(LOGICAL )[0-9A-F]{1,8}/[0-9A-F]{1,8}\b"), r"\1<lsn>"),
+    # Only the page's unit bounds: code constants (PG_EPOCH_US, the ordinal multiplier) stay literal.
+    (re.compile(r"(unit_start_lsn\s*(?:>=|<=|<|>|=)\s*)[0-9]+"), r"\1<lsn>"),
 ]
 
 
