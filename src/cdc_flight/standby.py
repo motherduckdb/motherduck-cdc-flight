@@ -10,6 +10,7 @@ import psycopg2.errors
 
 from cdc_flight.pg_connect import STATEMENT_TIMEOUT, PreflightError, is_aurora, query
 from cdc_flight.preflight import sql_name, sql_table
+from cdc_flight.sources.postgres import capture
 
 # Hostname parts of RDS/Aurora endpoints that aren't one instance's (reader, cluster,
 # custom cluster, RDS Proxy): only these are refused.
@@ -139,11 +140,7 @@ def create_standby_slot(con, config):
         raise RuntimeError("create_standby_slot needs an autocommit connection")
     query(con, f"SET statement_timeout='{int(config.slot_wait_seconds * 1000)}ms'")
     try:
-        query(
-            con,
-            "SELECT * FROM pg_create_logical_replication_slot(%s,'pgoutput')",
-            [config.slot],
-        )
+        capture.create_slot(con, config.slot)
     except psycopg2.errors.QueryCanceled as exc:
         raise WaitingForPrimary(waiting_message(config)) from exc
     except psycopg2.errors.DuplicateObject as exc:

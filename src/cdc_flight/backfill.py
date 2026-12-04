@@ -72,6 +72,7 @@ from cdc_flight.retention import (
     generation_owner,
     is_conflict,
 )
+from cdc_flight.sources.postgres import marker
 from cdc_flight.sql_path import PageFacts, SqlBatch, SqlImages, SqlWrite, decide, versions_of
 
 logger = logging.getLogger(__name__)
@@ -897,13 +898,11 @@ class Backfill(SqlWrite, Apply):
         return new["values"][i] if new["kinds"][i] == TEXT else None
 
     def write_marker(self, gen):
-        query(
-            self.pg,
-            sql.SQL(
-                "INSERT INTO {} (id,marker) VALUES (%s,%s) "
-                "ON CONFLICT(id) DO UPDATE SET marker=excluded.marker"
-            ).format(sql.Identifier(*table_name(self.config.heartbeat))),
-            [f"backfill:{gen['relation_id']}", gen["generation_id"]],
+        """The generation's marker (backfill and append backfill alike), through the
+        source's marker capability: a change the stream delivers after every earlier
+        commit."""
+        marker.write_marker(
+            self.pg, self.config.heartbeat, f"backfill:{gen['relation_id']}", gen["generation_id"]
         )
 
     def catch_up(self, table, gen, token, *, deadline, fault=None):

@@ -54,8 +54,8 @@ def test_no_position_function_is_spelled_outside_the_helper():
 def test_the_eight_sites_call_the_helper():
     calls = {
         "ingest.py": 3,  # observed_slots (each role), external mode's B
-        # current_position: ingest's catalog_keys read (R5a), and the adapter's own callers.
-        "sources/postgres/adapter.py": 1,
+        # current_position: ingest's catalog_keys read (R5a), via the catalog capability.
+        "sources/postgres/catalog.py": 1,
         "backfill.py": 1,  # B on a primary
         # A standby chunk's replay before and after; the append import session's B.
         "standby_backfill.py": 3,
