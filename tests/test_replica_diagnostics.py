@@ -13,7 +13,7 @@ from test_ops_v2 import POSITION, columns, v2_harness
 
 from cdc_flight import ops_ingest
 from cdc_flight.config import IngestConfig
-from cdc_flight.ingest import STANDBY_READ, standby_diagnostics
+from cdc_flight.sources.postgres.slots import STANDBY_READ, standby_diagnostics
 
 SRC = pathlib.Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
 T = datetime(2026, 11, 16, 18, 0, tzinfo=timezone.utc)
@@ -60,18 +60,19 @@ def test_the_read_folds_into_b_with_no_cast_that_can_raise():
 
 
 def test_no_decision_reads_the_diagnostics():
-    """Advisory: outside the ingest function that builds them and the ops writer,
+    """Advisory: outside the function that builds them (sources/postgres/slots.py, moved from
+    ingest in R5d) and the ops writer,
     no module names a diagnostic field. The alerts view reads them as the Dive's card does:
     to notify, never to decide anything a run does (docs/alerting.md)."""
     fields = re.compile(
         r"\b(replay_lag_bytes|upstream_contact_ts|heartbeat_ts|receiver_status|heartbeat_marker)\b"
     )
-    users = {p.name for p in SRC.glob("*.py") if fields.search(p.read_text())}
-    assert users == {"ingest.py", "alert_view.py"}, users
-    ingest = (SRC / "ingest.py").read_text()
-    body = ingest[ingest.index("def standby_diagnostics") :]
+    users = {str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if fields.search(p.read_text())}
+    assert users == {"sources/postgres/slots.py", "alert_view.py"}, users
+    builder = (SRC / "sources/postgres/slots.py").read_text()
+    body = builder[builder.index("def standby_diagnostics") :]
     body = body[: body.index("\ndef ", 10)]
-    assert len(fields.findall(ingest)) == len(fields.findall(body))
+    assert len(fields.findall(builder)) == len(fields.findall(body))
 
 
 def test_the_interval_key_is_validated_and_defaults_to_60():
