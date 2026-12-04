@@ -3,11 +3,11 @@ failure holds the table exactly as the Python fold does (sql_fold.plan_sql runs 
 _read_batch, under _apply_table's exception mapping)."""
 
 import ast
-from pathlib import Path
 
 import duckdb
 import pgstream
 import pytest
+from srcscan import src_files
 from test_apply2 import OID, OTHER, OTHER_TABLE, START, TABLE, Env, ins
 
 from cdc_flight import apply2, sql_fold
@@ -187,8 +187,7 @@ def test_the_precheck_clause_raises_a_constraint_error_carrying_the_marker():
 
 def test_production_constructions_fold_on_sql():
     """No production call passes fold=; consumer_for and a plain ApplyRun default to SQL."""
-    root = Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
-    for path in root.glob("*.py"):
+    for path in src_files():
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "ApplyRun":
                 assert not any(k.arg == "fold" for k in node.keywords), path.name

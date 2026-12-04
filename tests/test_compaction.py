@@ -12,6 +12,7 @@ import conftest
 import duckdb
 import pytest
 from audit_points import audited
+from srcscan import rel, src_files
 from test_phase2 import ITEMS, SIMPLE, TABLES, Harness, relation_message
 from test_retention import drop, ingest, status
 
@@ -378,7 +379,7 @@ def ledger_writes(text):
 
 
 def test_only_append_and_the_drop_write_the_ledger():
-    writers = {p.name for p in SRC.glob("*.py") if ledger_writes(p.read_text())}
+    writers = {rel(p) for p in src_files() if ledger_writes(p.read_text())}
     assert writers == {"ingest_log2.py", "retention2.py"}
     # The check sees a write split over two literals (the mutant it must catch).
     mutant = 'con.execute(\n    "UPDATE "\n    "{s}units_v2 SET frame_count=0"\n)'

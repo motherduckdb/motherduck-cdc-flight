@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from srcscan import dotted, rel, src_files
 
 ROOT = Path(__file__).resolve().parents[1]
 TOOLS = ("build_flight", "build_notifier", "deploy_dive", "deploy_flights", "deploy_notifier")
@@ -38,6 +39,6 @@ def test_a_shim_is_only_a_shim():
 
 
 def test_nothing_in_a_flight_imports_the_deploy_tools():
-    runtime = list((ROOT / "src" / "cdc_flight").glob("*.py"))
-    users = [p.name for p in runtime if "cdc_flight.deploy" in p.read_text()]
+    runtime = [p for p in src_files() if dotted(p).split(".")[0] != "deploy"]
+    users = [rel(p) for p in runtime if "cdc_flight.deploy" in p.read_text()]
     assert users == []

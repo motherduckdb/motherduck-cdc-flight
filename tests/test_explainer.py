@@ -21,6 +21,7 @@ import conftest
 import duckdb
 import pytest
 from psycopg2.extensions import parse_dsn
+from srcscan import src_files
 from test_backfill import populated  # noqa: F401 (fixture)
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 from test_phase2 import ITEMS, OTHER, TABLES, Harness, relation_message
@@ -124,7 +125,7 @@ def test_build_writes_the_chart_next_to_the_stub(tmp_path):
 def test_every_mapped_stage_is_called_in_the_product():
     """A renamed product stage fails here, not only in the drift scenarios that
     happen to reach it."""
-    source = "".join(p.read_text() for p in (ROOT / "src/cdc_flight").glob("*.py"))
+    source = "".join(p.read_text() for p in src_files())
     adapters = [
         explain.preflight_stages(Run()),
         explain.ingest_stages(Run(), None),

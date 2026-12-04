@@ -20,6 +20,7 @@ from dataclasses import asdict, replace
 
 import pgstream
 import pytest
+from srcscan import dotted, src_files
 from test_format3_protocol import binding as binding3
 from test_sql_fold_e2e import (
     FIXED,
@@ -354,11 +355,9 @@ SHARED_RUNNER = ("action_flight", ("table-action", "quarantine"))
 
 def _record_release_calls():
     import ast
-    from pathlib import Path
 
-    root = Path(__file__).resolve().parents[1] / "src/cdc_flight"
     found = {}
-    for path in sorted(root.glob("*.py")):
+    for path in src_files():
         for node in ast.walk(ast.parse(path.read_text())):
             if (
                 isinstance(node, ast.Call)
@@ -367,7 +366,7 @@ def _record_release_calls():
             ):
                 arg = node.args[1]
                 key = arg.value if isinstance(arg, ast.Constant) else f"<{ast.unparse(arg)}>"
-                found.setdefault(key, set()).add(path.stem)
+                found.setdefault(key, set()).add(dotted(path))
     return found
 
 
