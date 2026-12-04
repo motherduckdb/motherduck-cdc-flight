@@ -47,7 +47,7 @@ class SourceAdapter(Protocol):
     def open_stream(self, config, *, fence) -> ChangeStream
     def retention(self, session, config, capture: str, confirmed: Position) -> RetentionStatus
     def current_position(self, session, config) -> Position
-    def write_marker(self, session, config, token: str) -> None
+    def write_marker(self, session, config, key: str, token) -> None  # since R5
     def chunk_reader(self, session, table, columns, keys, types) -> ChunkReader
     def describe(self, session, tables) -> dict     # table -> TableFacts (stable relation id, key, columns)
     def catalog_facts(self, session, relation_ids, *, keys_only=False) -> dict  # since R5
@@ -177,6 +177,7 @@ are:
 - `sources/postgres/stream.py`: open, check, start, read and acknowledge the change stream;
 - `retention.py`: the capture's health against the checkpoint;
 - `catalog.py`: catalog facts and the current position;
+- `marker.py`: the change marker backfill waits for;
 - and the type mapping, `types.py`.
 
 The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol, for

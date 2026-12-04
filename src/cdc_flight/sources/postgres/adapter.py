@@ -65,8 +65,10 @@ class PostgresAdapter:
 
         return check(session, config, capture, confirmed)
 
-    def write_marker(self, session, config, token):
-        raise NotImplementedError("routed through the adapter in R5")
+    def write_marker(self, session, config, key, token):
+        from cdc_flight.sources.postgres.marker import write_marker
+
+        write_marker(session, config.heartbeat, key, token)
 
     def chunk_reader(self, session, table, columns, keys, types):
         raise NotImplementedError("routed through the adapter in R5")
