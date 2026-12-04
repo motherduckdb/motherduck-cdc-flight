@@ -23,7 +23,7 @@ from test_table_hold import add_to_publication, held_row, ingest_once  # noqa: E
 
 from cdc_flight import action_base as af
 from cdc_flight import membership_flight as mf
-from cdc_flight import table_actions as ta
+from cdc_flight.core.backfill import table_actions as ta
 from cdc_flight.membership import add_table, remove_table
 from cdc_flight.preflight import (
     TableInvalid,

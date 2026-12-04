@@ -7,8 +7,8 @@ from contextlib import contextmanager
 
 import duckdb
 
-from cdc_flight import lifecycle_commands as lc
 from cdc_flight.config import LeaseBusy, quoted  # noqa: F401 (re-exported)
+from cdc_flight.core.backfill import lifecycle_commands as lc
 from cdc_flight.core.log.retention_common import is_conflict, refuse_lifecycle
 
 # Every table the ingest log owns, in creation order. Each statement is idempotent.

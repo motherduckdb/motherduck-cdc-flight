@@ -28,9 +28,9 @@ idempotent: a retry after a lost response reports `already` (or finishes the res
 import json
 from dataclasses import dataclass, field, replace
 
-from cdc_flight import lifecycle_commands as lc
 from cdc_flight.action_types import Refused
 from cdc_flight.config import quoted, table_name
+from cdc_flight.core.backfill import lifecycle_commands as lc
 from cdc_flight.core.log.ingest_common import append_refusal
 from cdc_flight.core.log.ingest_log import LeaseBusy
 from cdc_flight.core.log.ingest_log import leased as _leased

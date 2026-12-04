@@ -198,10 +198,10 @@ def _table_action(args):
     import getpass
     from dataclasses import asdict
 
-    from cdc_flight import table_actions
     from cdc_flight.action_flight import Inputs, unit_arguments
     from cdc_flight.config import ApplyConfig
     from cdc_flight.core.apply.apply import Apply
+    from cdc_flight.core.backfill import table_actions
 
     inputs = {}
     try:

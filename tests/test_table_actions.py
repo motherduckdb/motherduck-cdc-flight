@@ -18,13 +18,14 @@ from test_expiry import on, stall
 from test_phase2 import ITEMS, OTHER, TABLES, UNCHANGED, Harness, numeric, relation_message
 from test_retention import ingest
 
-from cdc_flight import explain, table_actions
+from cdc_flight import explain
 from cdc_flight.cli import apply_failed
+from cdc_flight.core.backfill import table_actions
+from cdc_flight.core.backfill.table_actions import confirmation, parse_lsn, unit_confirmation
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.log.retention import table_owner
 from cdc_flight.epoch import lsn_text
 from cdc_flight.flightlog import Run
-from cdc_flight.table_actions import confirmation, parse_lsn, unit_confirmation
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
 OTHER_T = "public.other"
@@ -635,7 +636,7 @@ def test_the_schema_hold_list_is_exactly_reconciles_messages():
 
     from cdc_flight.core.apply import mirror
     from cdc_flight.core.apply.apply_run import POISON
-    from cdc_flight.table_actions import SCHEMA_HOLD
+    from cdc_flight.core.backfill.table_actions import SCHEMA_HOLD
 
     def rendered(node):
         if isinstance(node, ast.Constant):

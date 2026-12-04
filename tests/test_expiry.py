@@ -320,9 +320,9 @@ def test_an_invariant_violation_failing_one_generation_spares_the_rest_of_the_ru
     recorded; every other pin is still judged, the day drops are attempted and the prune and
     forget run; then the run fails loudly (status invariant). The kept pin holds every day
     at or above it, so the drop attempts are observed by a spy (the day stays pinned)."""
-    from cdc_flight import generations
+    from cdc_flight.core.backfill import generations
+    from cdc_flight.core.backfill.generation_spec import InvariantViolation
     from cdc_flight.core.log.retention2 import Retention2
-    from cdc_flight.generation_spec import InvariantViolation
 
     h = Harness(stores, tmp_path)
     days_log(h, ["20260101", "20260102"])
@@ -371,9 +371,9 @@ def test_a_table_pin_expiry_invariant_spares_the_rest_of_the_run(stores, tmp_pat
     InvariantViolation (the pin_state update misses: seeded at that statement, after the
     real DELETE) keeps its pin (the DELETE rolled back), is recorded as invariant, and the
     run still drops days, prunes and forgets, then reports status invariant."""
-    from cdc_flight import lifecycle_commands as lc
+    from cdc_flight.core.backfill import lifecycle_commands as lc
+    from cdc_flight.core.backfill.generation_spec import InvariantViolation
     from cdc_flight.core.log.retention2 import Retention2
-    from cdc_flight.generation_spec import InvariantViolation
 
     h = Harness(stores, tmp_path)
     rel = lagging(h)

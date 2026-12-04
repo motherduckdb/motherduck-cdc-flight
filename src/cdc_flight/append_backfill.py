@@ -22,7 +22,6 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from psycopg2 import errors, sql
 
-from cdc_flight import generation_commands as commands
 from cdc_flight import row_security
 from cdc_flight.backfill import (
     BackfillResult,
@@ -58,9 +57,10 @@ from cdc_flight.core.apply.mirror import (
     Blocked,
     ExclusionState,
 )
+from cdc_flight.core.backfill import generation_commands as commands
+from cdc_flight.core.backfill.generations import ACTIVE
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
-from cdc_flight.generations import ACTIVE
 from cdc_flight.pg_connect import check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
 

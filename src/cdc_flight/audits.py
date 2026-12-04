@@ -26,8 +26,8 @@ from typing import Literal
 import duckdb
 
 from cdc_flight.config import quoted
+from cdc_flight.core.backfill.generations import ACTIVE
 from cdc_flight.core.log.format3 import READER
-from cdc_flight.generations import ACTIVE
 
 Verdict = Literal["pass", "fail", "inconclusive"]
 

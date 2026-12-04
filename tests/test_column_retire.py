@@ -258,7 +258,7 @@ _ACTIONS = itertools.count()
 def owner_action(side, step):
     """("map", {renames, drops, drop_mode}): its dry run, then the real run with the dry
     run's literal; ("retry",): the blocked unit as observed. Returns the statuses."""
-    from cdc_flight import table_actions
+    from cdc_flight.core.backfill import table_actions
 
     common = dict(run_id=f"act-{next(_ACTIONS)}-{step[0]}", actor="owner")
     if step[0] == "retry":
@@ -673,7 +673,7 @@ def test_a_column_the_mirror_cant_drop_holds_drop_failed(tmp_path):
 
 
 def test_set_dropped_columns_previews_confirms_and_writes(tmp_path):
-    from cdc_flight import table_actions
+    from cdc_flight.core.backfill import table_actions
 
     (tmp_path / "s").mkdir()
     side = Side(tmp_path / "s", "s", "python", AB, max_commits=1, apply_options={})

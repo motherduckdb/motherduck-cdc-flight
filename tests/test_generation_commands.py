@@ -14,12 +14,12 @@ import duckdb
 import pytest
 from srcscan import dotted, src_files
 
-from cdc_flight import generation_commands as commands
-from cdc_flight import generation_spec as spec
-from cdc_flight import generations
 from cdc_flight.backfill import GENERATION_COLUMNS, Backfill
 from cdc_flight.core.apply.apply import Apply, FenceLost, LeaseBusy
-from cdc_flight.generation_spec import IllegalTransition, InvariantViolation
+from cdc_flight.core.backfill import generation_commands as commands
+from cdc_flight.core.backfill import generation_spec as spec
+from cdc_flight.core.backfill import generations
+from cdc_flight.core.backfill.generation_spec import IllegalTransition, InvariantViolation
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
 GEN = "g1"
@@ -212,11 +212,11 @@ def judge_expired_lease():
 
 SUPPRESSION = re.compile(r"#\s*(type:\s*ignore|pyright\s*:)")
 STRICT = (
-    "generation_spec.py",
-    "generation_commands.py",
-    "publication_commands.py",
-    "lifecycle_spec.py",
-    "lifecycle_commands.py",
+    "core/backfill/generation_spec.py",
+    "core/backfill/generation_commands.py",
+    "core/backfill/publication_commands.py",
+    "core/backfill/lifecycle_spec.py",
+    "core/backfill/lifecycle_commands.py",
 )
 
 

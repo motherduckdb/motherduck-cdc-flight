@@ -20,12 +20,14 @@ from os import environ
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+# Paths under src/cdc_flight (core/backfill since R6 of the 0.4.0 refactor; the old flat paths
+# are one-line alias shims, which a scan or a canary copy must never stand in for).
 STRICT = (
-    "generation_spec.py",
-    "generation_commands.py",
-    "publication_commands.py",
-    "lifecycle_spec.py",
-    "lifecycle_commands.py",
+    "core/backfill/generation_spec.py",
+    "core/backfill/generation_commands.py",
+    "core/backfill/publication_commands.py",
+    "core/backfill/lifecycle_spec.py",
+    "core/backfill/lifecycle_commands.py",
 )
 SUPPRESSION = re.compile(r"#\s*(type:\s*ignore|pyright\s*:)")
 # The settings the check relies on: pyproject's [tool.basedpyright] must keep them, and the
@@ -46,7 +48,7 @@ def loosened():
     """The required settings pyproject no longer has, and strict files it no longer checks."""
     actual = config()
     found = {k: actual.get(k) for k, v in REQUIRED.items() if actual.get(k) != v}
-    checked = {Path(p).name for p in actual.get("include", [])}
+    checked = {str(Path(p).relative_to("src/cdc_flight")) for p in actual.get("include", [])}
     if not set(STRICT) <= checked:
         found["include"] = sorted(set(STRICT) - checked)
     return found
@@ -106,7 +108,11 @@ def canary():
                 text = (ROOT / "src" / "cdc_flight" / name).read_text()
                 if name == STRICT[0]:
                     text = top + text + bottom
-                (package / name).write_text(text)
+                target = package / name
+                for parent in reversed(target.relative_to(package).parents[:-1]):
+                    (package / parent).mkdir(exist_ok=True)
+                    (package / parent / "__init__.py").touch()
+                target.write_text(text)
             settings = dict(config(), include=[str(package / name) for name in STRICT])
             (base / "pyrightconfig.json").write_text(json.dumps(settings))
             print(f"--- canary: {label} (must fail)")

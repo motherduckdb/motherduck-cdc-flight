@@ -325,7 +325,7 @@ def test_resnapshot_keeps_the_old_mirror_and_counts_once(schema_source):  # noqa
     after C. The DELETE counts once, on the new generation, never on the live row;
     the replaced mirror is kept aside, and a second re-snapshot is refused until it
     is dropped (Q3b)."""
-    from cdc_flight import table_actions as ta
+    from cdc_flight.core.backfill import table_actions as ta
 
     source, ingest, log, snap, apply, table = _setup(schema_source, ignore_deletes=True)
     name = table.split(".")[1]
@@ -488,7 +488,7 @@ def test_publication_renames_commit_together(schema_source):  # noqa: F811
     """Q3: publication renames the live mirror aside and staging in, with apply_state, in
     one transaction. A fault after both renames leaves neither; the retry publishes.
     MotherDuck: run its node id with `[motherduck]` (md_policy's diagnostic run)."""
-    from cdc_flight import table_actions as ta
+    from cdc_flight.core.backfill import table_actions as ta
 
     source, ingest, log, snap, apply, table = _setup(schema_source, name="t_pub")
     schema, name = table.split(".")
@@ -587,7 +587,7 @@ def test_a_unit_spanning_c_across_a_resumed_catch_up(schema_source):  # noqa: F8
 def test_the_kept_aside_bound_covers_a_retired_mirror(schema_source):  # noqa: F811
     """A recreated table (a new OID) publishes over the retired
     relation's mirror, keeping it aside, so an older kept table refuses it too."""
-    from cdc_flight import table_actions as ta
+    from cdc_flight.core.backfill import table_actions as ta
     from cdc_flight.membership import remove_table
 
     source, ingest, log, snap, apply, table = _setup(schema_source, name="t_ret")

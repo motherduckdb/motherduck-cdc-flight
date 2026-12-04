@@ -659,8 +659,8 @@ def test_the_poisoned_unit_env_holds_on_a_real_cast_and_quarantine_skips_it(stor
     """Local twin of the remote node's setup: the fixture's real poison, its unit and
     blocked commit; the core quarantine leaves the log unwritten and the checkpoint at
     the unit's start; the next apply passes the unit's end without any of its rows."""
-    from cdc_flight import table_actions
     from cdc_flight.action_flight import unit_literal
+    from cdc_flight.core.backfill import table_actions
 
     env, unit, blocked = poisoned_unit_env(stores)
     start, end, digest, members = unit

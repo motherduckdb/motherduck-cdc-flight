@@ -47,10 +47,10 @@ from cdc_flight.core.apply.sql_path import (
     excluded_positions,
     versions_of,
 )
+from cdc_flight.core.backfill.generation_spec import InvariantViolation
 from cdc_flight.core.log.ingest_common import SourceMismatch, append_refusal
 from cdc_flight.core.log.retention import HistoryDropped, PinMissing, is_conflict, refuse_lifecycle
 from cdc_flight.core.log.spool2 import logical_events
-from cdc_flight.generation_spec import InvariantViolation
 
 
 class UnitBatch:

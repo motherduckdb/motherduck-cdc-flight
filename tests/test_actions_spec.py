@@ -19,10 +19,10 @@ from cdc_flight import delete_source_flight as dsf
 from cdc_flight import epoch_flight as ef
 from cdc_flight import membership_flight as mf
 from cdc_flight import quarantine_flight as qf
-from cdc_flight import table_actions
 from cdc_flight.action_types import parse_lsn
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.config import lsn_text
+from cdc_flight.core.backfill import table_actions
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = json.loads((ROOT / "flights/actions.json").read_text())

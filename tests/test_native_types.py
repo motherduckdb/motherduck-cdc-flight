@@ -358,7 +358,7 @@ def test_the_confirm_type_trial_keeps_a_stored_text_type_on_a_native_mirror():
     change is offered, not refused as a mirror type change."""
     from types import SimpleNamespace
 
-    from cdc_flight import table_actions
+    from cdc_flight.core.backfill import table_actions
 
     version, key_hash = "v2", "k"
     descriptor = SimpleNamespace(

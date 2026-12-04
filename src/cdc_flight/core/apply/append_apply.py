@@ -13,7 +13,6 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from cdc_flight import publication_commands as pub
 from cdc_flight.config import LeaseBusy, quoted, table_name
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply.apply import (
@@ -31,6 +30,8 @@ from cdc_flight.core.apply.mirror import (
     reconcile,
     with_exclusion,
 )
+from cdc_flight.core.backfill import publication_commands as pub
+from cdc_flight.core.backfill.generation_commands import inserted
 from cdc_flight.core.log.retention import (
     HistoryDropped,
     PinMissing,
@@ -38,7 +39,6 @@ from cdc_flight.core.log.retention import (
     generation_owner,
     table_owner,
 )
-from cdc_flight.generation_commands import inserted
 
 
 class AppendRows:

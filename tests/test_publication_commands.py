@@ -17,13 +17,13 @@ from test_backfill import drive, populated  # noqa: F401 (fixture)
 from test_generation_commands import GEN, REL, Store, sources
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
-from cdc_flight import generation_spec as spec
-from cdc_flight import generation_spec_text as text
-from cdc_flight import publication_commands as pub
 from cdc_flight.core.apply import apply as apply_module
 from cdc_flight.core.apply.apply import ApplyError, FenceLost
 from cdc_flight.core.apply.apply_run import ApplyRun
-from cdc_flight.generation_spec import IllegalTransition, InvariantViolation
+from cdc_flight.core.backfill import generation_spec as spec
+from cdc_flight.core.backfill import generation_spec_text as text
+from cdc_flight.core.backfill import publication_commands as pub
+from cdc_flight.core.backfill.generation_spec import IllegalTransition, InvariantViolation
 from cdc_flight.ingest import run_once
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -505,7 +505,7 @@ def test_a_retired_row_moved_without_its_lease_is_an_invariant_violation(retired
 
 @pytest.mark.postgres
 def test_start_from_log_rolls_back_both_rows(stores, populated, monkeypatch):  # noqa: F811
-    from cdc_flight import generation_commands
+    from cdc_flight.core.backfill import generation_commands
 
     source, _, _, _, backfill = populated
     table = f"{source.schema}.pairs"
@@ -548,7 +548,7 @@ def append_env(stores):
 def test_start_append_replace_rolls_back_and_releases_its_lease(stores, monkeypatch):
     from test_keyless_append import OTHER, OTHER_TABLE
 
-    from cdc_flight import table_actions as ta
+    from cdc_flight.core.backfill import table_actions as ta
 
     env = append_env(stores)
     m = f"{env.apply.mirror}._cdc"

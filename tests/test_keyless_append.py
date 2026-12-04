@@ -20,8 +20,8 @@ import pytest
 from test_apply2 import COLUMNS, OID, OTHER, OTHER_TABLE, TABLE, Env
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import table_actions as ta
 from cdc_flight.core.apply.apply import ApplyError
+from cdc_flight.core.backfill import table_actions as ta
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
 WIDE = ((1, "id", 25, -1), (0, "v", 25, -1), (0, "w", 25, -1))

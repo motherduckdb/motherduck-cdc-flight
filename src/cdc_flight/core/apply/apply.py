@@ -760,7 +760,7 @@ class Apply:
             ).fetchone():
                 raise ApplyError(f"{table} already has a generation; resync replaces it")
             # The spec: create_log_only, NULL -> published, both counts checked.
-            from cdc_flight.generation_commands import inserted
+            from cdc_flight.core.backfill.generation_commands import inserted
 
             inserted(
                 self,

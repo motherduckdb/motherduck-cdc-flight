@@ -24,9 +24,9 @@ from flight_stub import SHA, VERSION, build_flight
 from srcscan import rel, src_files
 
 from cdc_flight import cli, epoch_flight, explain, flightlog, ops, run_logs
+from cdc_flight.core.backfill.generation_spec import InvariantViolation
 from cdc_flight.core.log import expiry
 from cdc_flight.core.log.ingest_log import SourceMismatch
-from cdc_flight.generation_spec import InvariantViolation
 from cdc_flight.logredact import REDACTED, Redactor
 
 ROOT = Path(__file__).resolve().parents[1]

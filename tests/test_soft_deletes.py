@@ -15,8 +15,8 @@ import pytest
 from test_backfill import populated  # noqa: F401 (a fixture)
 from test_sql_fold_e2e import DEL, OID, TABLE, I, Side, stamp_soft, text_layout
 
-from cdc_flight import table_actions
 from cdc_flight.core.apply import deletes_mode
+from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.log.format3 import READER
 from cdc_flight.releases import LOG_READERS, SOFT_DELETES
 

@@ -14,7 +14,7 @@ import pytest
 from test_apply2 import OID, TABLE, ins
 from test_apply2 import Env as _Env
 
-from cdc_flight import table_actions as ta
+from cdc_flight.core.backfill import table_actions as ta
 
 INT_ITEMS = ((1, "id", 25, -1), (0, "v", 23, -1))  # v: integer (type OID 23)
 

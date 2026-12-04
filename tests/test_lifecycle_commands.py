@@ -17,12 +17,12 @@ from test_ingest_log2 import log2  # noqa: F401 (fixture)
 from test_publication_commands import statements
 from test_retention2 import retained  # noqa: F401 (fixture)
 
-from cdc_flight import lifecycle_commands as lc
-from cdc_flight import lifecycle_spec as spec
-from cdc_flight import lifecycle_spec_text as text
+from cdc_flight.core.backfill import lifecycle_commands as lc
+from cdc_flight.core.backfill import lifecycle_spec as spec
+from cdc_flight.core.backfill import lifecycle_spec_text as text
+from cdc_flight.core.backfill.lifecycle_spec import IllegalTransition, InvariantViolation
 from cdc_flight.core.log import expiry, ingest_log2
 from cdc_flight.core.log.ingest_common import FenceLost
-from cdc_flight.lifecycle_spec import IllegalTransition, InvariantViolation
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -465,7 +465,7 @@ def test_a_transfer_invariant_holds_that_table_alone(stores, tmp_path, monkeypat
     assert [r[:3] for r in h.rows("other")] == [(1, True, "x")]
     # operations.md: repair, then retry. The repair here is the fault going away; retry
     # clears the hold and the next run's transfer succeeds.
-    from cdc_flight import table_actions as ta
+    from cdc_flight.core.backfill import table_actions as ta
 
     monkeypatch.undo()
     retried = ta.retry(

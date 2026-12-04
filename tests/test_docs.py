@@ -263,7 +263,7 @@ def test_table_states_follow_the_code():
 
 
 def test_source_lifecycle_follows_the_code():
-    from cdc_flight.lifecycle_spec import LIFECYCLES
+    from cdc_flight.core.backfill.lifecycle_spec import LIFECYCLES
 
     lines = section(ROOT / "docs/operations.md", "Source lifecycle")
     rows = set(table_cells(lines, 0))

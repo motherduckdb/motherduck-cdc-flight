@@ -524,8 +524,9 @@ def apply_main(args):
     transaction touches only the mirror database; retention pins are written to
     cdc_internal in separate transactions, so the change log stays attached
     read-write."""
-    from cdc_flight import ops_apply, table_set
+    from cdc_flight import ops_apply
     from cdc_flight.core.apply.apply_run import ApplyRun
+    from cdc_flight.core.backfill import table_set
     from cdc_flight.releases import record_release
 
     config = ApplyConfig.from_env()
@@ -630,9 +631,9 @@ def compact_main():
     fixed) and 3 when a drop would raise the floor past the ingest checkpoint; busy
     and capped runs exit 0, since the next run continues."""
     from cdc_flight import ops_compact
+    from cdc_flight.core.backfill.generation_spec import InvariantViolation
     from cdc_flight.core.log.compact import CompactConfig, run_compaction
     from cdc_flight.core.log.retention import FloorAboveCheckpoint
-    from cdc_flight.generation_spec import InvariantViolation
 
     try:
         config = CompactConfig.from_env()

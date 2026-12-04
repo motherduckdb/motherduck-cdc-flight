@@ -61,7 +61,8 @@ def test_not_started_excludes_exactly_the_active_generation_states():
     """ops_apply._not_started hard-codes generations.ACTIVE (the apply command doesn't import
     generations): a new active state must be added there too, or a table mid-backfill
     would read as not_started."""
-    from cdc_flight import generations, ops_apply
+    from cdc_flight import ops_apply
+    from cdc_flight.core.backfill import generations
 
     sql = ops_apply._not_started(type("C", (), {"mirror_database": "m", "tables": ()})(), "")
     states = "(" + ",".join(f"'{s}'" for s in generations.ACTIVE) + ")"
