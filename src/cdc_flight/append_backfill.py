@@ -60,12 +60,6 @@ from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
 from cdc_flight.core.runtime.config import quoted, table_name
 from cdc_flight.sources.postgres import faults, reads, snapshot
-from cdc_flight.sources.postgres.snapshot import (  # noqa: F401 (their callers' names)
-    CAPABILITY,
-    connect_refusal,
-    lsn_int,
-    source_refusal,
-)
 
 MODE = "append_snapshot"
 # The slot wait (Q5; below every lease TTL, which is at least 900 s) and the copy rate
@@ -200,7 +194,7 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
         repl = None
         if fault:
             fault("after_import")
-        why = source_refusal(
+        why = snapshot.source_refusal(
             imp, config, gen["relation_id"], gen["columns"], generation_excluded(gen)
         )
         if why:
@@ -462,7 +456,7 @@ def verify_source(backfill, table, gen):
         # The source type itself, not only the mirror's (type_kept).
         if other is None or other.dtype != column.dtype or not mapping().kept(column, other):
             raise GenerationFailed(f"source schema changed during backfill: column {column.name!r}")
-    why = source_refusal(backfill.pg, backfill.config, gen["relation_id"])
+    why = snapshot.source_refusal(backfill.pg, backfill.config, gen["relation_id"])
     if why:
         raise GenerationFailed(f"during backfill, the source table {why}")
 

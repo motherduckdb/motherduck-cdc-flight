@@ -608,7 +608,7 @@ def test_a_primary_copy_marks_copy_started_before_it_connects_and_keeps_the_refu
     monkeypatch.setattr(snapshot, "connect", refused)
     with pytest.raises(GenerationFailed) as raised:
         ab.copy(_shell(log, gen), "public.t", gen, "token")
-    assert str(raised.value) == ab.CAPABILITY
+    assert str(raised.value) == snapshot.CAPABILITY
     assert log == ["progress_scan ['copy_started']", "connect"]
 
 
