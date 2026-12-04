@@ -588,7 +588,10 @@ def random_script(rng):
     return layout, script
 
 
-@pytest.mark.parametrize("seed", range(SEEDS))
+SOFT_BATCHING_WITNESS = 1
+
+
+@pytest.mark.parametrize("seed", sorted(set(range(SEEDS)) | {SOFT_BATCHING_WITNESS}))
 def test_random_soft_streams_match(tmp_path, seed):
     """Soft deletes: both folds leave the same mirror (tombstones included), and, with no
     hold, the same mirror whatever the batching (one batch against many)."""
@@ -607,18 +610,13 @@ def test_random_soft_streams_match(tmp_path, seed):
     live = all(row[2] == "live" for row in oracle["state"] + one["state"])
     if live:
         assert one["items"] == oracle["items"], seed
-    SOFT_SEEDS.append((seed, live, any(row[-2] for row in oracle["items"] or ())))
-
-
-SOFT_SEEDS = []
-
-
-def test_soft_streams_compared_batchings_with_tombstones():
-    """Coverage of the soft seeds above (run after them, in file order): some compared
-    one batch against many, with a tombstone."""
-    if len(SOFT_SEEDS) < SEEDS:
-        pytest.skip("run with the soft seeds")
-    assert any(live and tomb for _, live, tomb in SOFT_SEEDS), SOFT_SEEDS
+    if seed == SOFT_BATCHING_WITNESS:
+        # This seed must compare the batching outcomes while still live, with a tombstone.
+        # Keep the coverage assertion on its own item so it also runs under xdist.
+        assert live, "the soft batching witness must stay live"
+        assert any(row[-2] for row in oracle["items"] or ()), (
+            "the soft batching witness must contain a tombstone"
+        )
 
 
 @pytest.mark.parametrize("seed", range(SEEDS))
