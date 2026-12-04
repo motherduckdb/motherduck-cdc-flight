@@ -26,6 +26,7 @@ from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.ingest import run_once
+from cdc_flight.sources.postgres import chunks
 
 pytestmark = pytest.mark.replica
 
@@ -169,7 +170,7 @@ def test_a_recovery_conflict_between_fetches_is_retried_on_a_new_session(
     try:
         assert ingest_once(pair, cfg, log).status == "drained"
         assert backfill.run_table(table, max_chunks=1).status == "snapshotting"
-        fetch, fired = Backfill._fetch_chunk, {"done": False}
+        fetch, fired = chunks.KeyedChunks.fetch, {"done": False}
 
         def idle_then_conflict(self, con, statement, params):
             rows = fetch(self, con, statement, params)
@@ -190,7 +191,7 @@ def test_a_recovery_conflict_between_fetches_is_retried_on_a_new_session(
                 locker.close()
             return rows
 
-        monkeypatch.setattr(Backfill, "_fetch_chunk", idle_then_conflict)
+        monkeypatch.setattr(chunks.KeyedChunks, "fetch", idle_then_conflict)
         before = backfill.generation(
             backfill.active(backfill.registered(table)[0])["generation_id"]
         )

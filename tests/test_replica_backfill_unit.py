@@ -13,7 +13,9 @@ from cdc_flight import action_flight, append_backfill, membership
 from cdc_flight import standby_backfill as sb
 from cdc_flight.backfill import Backfill, GenerationFailed
 from cdc_flight.core.apply.apply import ApplyError
+from cdc_flight.core.errors import NotStandby, ReadRefused, ReplayRegressed, SourceChanged
 from cdc_flight.core.runtime import chain
+from cdc_flight.sources.postgres import chunks
 from cdc_flight.standby_backfill import (
     CONFLICT_FLOOR_ROWS,
     CONFLICT_RETRIES,
@@ -92,15 +94,30 @@ class Script:
 
 
 def chunk(before, after, *, bound=None, pin=100, standby=True):
-    backfill = bare(chunk_timeout_seconds=30)
+    """A standby chunk read through backfill's reader (chunks.KeyedChunks) and its error
+    mapping, as scan_chunk reads it: (rows, text bytes, byte-capped, replay after)."""
+    backfill = bare(chunk_timeout_seconds=30, max_chunk_bytes=64 << 20)
     backfill._snapshot_pg = Script(before, after, standby)
-    backfill._chunk_settings = lambda con: None
-    backfill._fetch_chunk = lambda con, statement, params: ([("r",)], 1, False)
-    gen = dict(replay_bound=bound, pin_lsn=pin)
+    gen = dict(
+        replay_bound=bound,
+        pin_lsn=pin,
+        finality_mode="external",
+        relation_id=1,
+        columns=[],
+        key_columns=[],
+    )
+    reader = backfill.chunk_reader(gen, "s", "t", {})
+    keyed = chunks.KeyedChunks
     # The scripted connection answers only the replay readings: the RLS guard is
     # tested on PostgreSQL (test_row_security.py).
-    with mock.patch.object(sb.row_security, "guarded_read", lambda *a: contextlib.nullcontext()):
-        return sb.read_chunk(backfill, "SELECT", [], gen, relation=(1, "s", "t"))
+    with (
+        mock.patch.object(sb.row_security, "guarded_read", lambda *a: contextlib.nullcontext()),
+        mock.patch.object(keyed, "statement", lambda self, after: ("SELECT", [])),
+        mock.patch.object(keyed, "settings", lambda self, con: None),
+        mock.patch.object(keyed, "fetch", lambda self, con, s, p: ([("r",)], 1, False)),
+    ):
+        got = Backfill.read_chunk(reader, None, 0)
+    return got.rows, got.size, got.capped, got.replay.lsn
 
 
 def test_a_standby_chunk_returns_the_replay_read_after_its_snapshot():
@@ -473,3 +490,77 @@ class LateSuccess(Blocked):
 def test_a_creation_that_succeeds_after_a_step_fired_is_treated_as_the_bound():
     with pytest.raises(sb.WaitingForPrimary):
         sb._create_export_slot(SimpleNamespace(), LateSuccess(), "cdc_snap_x", 0.2)
+
+
+# The chunk reader's errors (sources/postgres/chunks.py) ---------------------------------------
+
+
+class Raising:
+    def __init__(self, exc):
+        self.exc = exc
+
+    def read(self, after, limit):
+        raise self.exc
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        NotStandby("no longer a standby"),
+        ReplayRegressed("went backwards"),
+        ReadRefused("row-level security"),
+        SourceChanged("source table changed during backfill: UndefinedColumn"),
+    ],
+)
+def test_only_the_readers_own_failures_fail_the_generation_with_their_text(exc):
+    with pytest.raises(GenerationFailed) as raised:
+        Backfill.read_chunk(Raising(exc), None, 1)
+    assert str(raised.value) == str(exc) and raised.value.__cause__ is exc
+
+
+@pytest.mark.parametrize(
+    "exc", [ReplayBehind(90), Conflict("40001"), Conflict(None), Conflict("42501")]
+)
+def test_a_lagging_standby_and_driver_errors_reach_run_table_as_raised(exc):
+    """ReplayBehind is a retry; a recovery conflict, a lost session or a lost grant is the
+    driver's error, unmapped, so after_error's classification sees it."""
+    with pytest.raises(type(exc)) as raised:
+        Backfill.read_chunk(Raising(exc), None, 1)
+    assert raised.value is exc
+
+
+def test_a_recovery_conflict_inside_the_reader_reaches_the_conflict_retry(monkeypatch):
+    """40001 raised by the chunk's cursor inside the reader's transaction: backfill's
+    read_chunk lets it through, and after_error retries it on new sessions."""
+    monkeypatch.setattr("cdc_flight.standby_backfill.time.sleep", lambda s: None)
+    backfill = bare(chunk_timeout_seconds=30, max_chunk_bytes=64 << 20, chunk_rows=400)
+    backfill._snapshot_pg = Script(150, 160)
+    backfill._conflicts, backfill._chunk_rows = 0, 400
+    closed = []
+    backfill.close = lambda: closed.append(True)
+    gen = dict(
+        replay_bound=140,
+        pin_lsn=100,
+        finality_mode="external",
+        relation_id=1,
+        columns=[],
+        key_columns=[],
+    )
+    conflict = Conflict("40001")
+
+    def fetch(self, con, statement, params):
+        raise conflict
+
+    keyed = chunks.KeyedChunks
+    with (
+        mock.patch.object(sb.row_security, "guarded_read", lambda *a: contextlib.nullcontext()),
+        mock.patch.object(keyed, "statement", lambda self, after: ("SELECT", [])),
+        mock.patch.object(keyed, "settings", lambda self, con: None),
+        mock.patch.object(keyed, "fetch", fetch),
+    ):
+        with pytest.raises(Conflict) as raised:
+            Backfill.read_chunk(backfill.chunk_reader(gen, "s", "t", {}), None, 400)
+    assert raised.value is conflict
+    con = backfill._snapshot_pg
+    assert sb.after_error(backfill, raised.value, con, "s.t", "g") is None  # retried
+    assert backfill._conflicts == 1 and backfill._chunk_rows == 200 and closed == [True]

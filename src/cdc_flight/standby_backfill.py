@@ -14,11 +14,12 @@ import psycopg2
 import psycopg2.errors
 
 from cdc_flight.backfill import GenerationFailed, rls_failures
+from cdc_flight.core.errors import ReplayBehind
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import HistoryDropped, PinMissing
 from cdc_flight.sources.postgres import row_security
 from cdc_flight.sources.postgres.connect import connect
-from cdc_flight.sources.postgres.positions import STANDBY, current_lsn, current_sql
+from cdc_flight.sources.postgres.positions import STANDBY, current_lsn
 
 logger = logging.getLogger(__name__)
 
@@ -38,11 +39,6 @@ CONFLICT_DETAIL = (
 SERVER = "SELECT host(inet_server_addr()),inet_server_port(),pg_postmaster_start_time()"
 
 
-class ReplayBehind(Exception):
-    """The standby's replay position is below the generation's L (a lagging standby):
-    the run ends `waiting_for_replay`, nothing changed."""
-
-
 def recovery_conflict(exc, con):
     """A recovery conflict by SQLSTATE (40001: canceling the statement, or terminating
     an idle-in-transaction session), or the session found closed (a FATAL delivered
@@ -51,49 +47,7 @@ def recovery_conflict(exc, con):
     return getattr(exc, "pgcode", None) == "40001" or (con is not None and con.closed != 0)
 
 
-# Keyed scan ----------------------------------------------------------------
-
-
-def read_chunk(backfill, statement, params, gen, *, relation):
-    """The chunk between two replay readings in its transaction. Before: still a standby,
-    replay at or past L (else `waiting_for_replay`) and not below the persisted bound.
-    After: replay R, read after the chunk's snapshot, so R bounds what the snapshot saw.
-    The read runs under row_security.guarded_read (its checks run on this standby; a
-    mismatch is GenerationFailed, never a conflict retry). Returns (rows, text bytes,
-    byte-capped, R)."""
-    con, bound = backfill.snapshot_pg, gen["replay_bound"] or 0
-    try:
-        with rls_failures(relation, con), con:
-            backfill._chunk_settings(con)
-            with con.cursor() as cur:
-                cur.execute(f"SELECT pg_is_in_recovery(),{current_lsn(STANDBY)}-'0/0'::pg_lsn")
-                standby, before = cur.fetchone()
-            if not standby:
-                raise GenerationFailed(
-                    "the source is no longer a standby (promoted?): promotion and failover "
-                    "aren't supported; resync"
-                )
-            before = int(before)
-            if before < bound:
-                raise GenerationFailed(
-                    f"the standby's replay position went backwards ({before} < {bound}): "
-                    "another or a rewound instance; resync"
-                )
-            if before < gen["pin_lsn"]:
-                raise ReplayBehind(before)
-            with row_security.guarded_read(con, con, *relation):
-                rows, size, capped = backfill._fetch_chunk(con, statement, params)
-            with con.cursor() as cur:
-                cur.execute(current_sql(STANDBY))
-                after = int(cur.fetchone()[0])
-    except (psycopg2.errors.UndefinedColumn, psycopg2.errors.UndefinedTable) as exc:
-        raise GenerationFailed(f"source table changed during backfill: {type(exc).__name__}")
-    if after < before:
-        raise GenerationFailed(
-            f"the standby's replay position went backwards ({after} < {before}): another "
-            "or a rewound instance; resync"
-        )
-    return rows, size, capped, after
+# Keyed scan (its chunk reads: sources/postgres/chunks.py) ----------------------------
 
 
 def finish_scan(backfill, gen, generation_id, token):

@@ -24,6 +24,7 @@ import re
 from pathlib import Path
 
 import pytest
+from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
 FIXTURE = Path(__file__).parent / "fixtures/sql-text.json"
 UPDATE = os.getenv("CDC_SQL_TEXT_UPDATE") == "1"
@@ -555,3 +556,171 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
 
     sequences = [[oids(t.replace(schema, "<schema>")) for t in seq] for seq in connections.lists]
     recorded_per_connection(f"ingest_backfill_epoch_{deletes}_{major}", sequences)
+
+
+# The keyed snapshot chunk read --------------------------------------------------------------
+# Every PostgreSQL statement of one resumed backfill run that reads one chunk, per path: exempt
+# (no row security), the policy path (lock, state checks, row_security on, the post-check), a
+# byte-capped chunk, and a column dropped under the generation (UndefinedColumn). The read's
+# SQL is the same on every major CI runs, so each path has one pinned sequence for all of them.
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("path", ["exempt", "policy", "capped", "changed"])
+def test_a_keyed_chunk_reads_text_is_pinned(stores, schema_source, monkeypatch, path):  # noqa: F811
+    import dataclasses
+
+    from psycopg2 import sql
+    from test_row_security_backfill import Role
+
+    from cdc_flight.backfill import Backfill
+    from cdc_flight.sources.postgres import row_security
+
+    source, ingest, log, backfill, apply = schema_source
+    if stores[0].remote:
+        pytest.skip("local store only, as the other live scenarios")
+    table, schema = f"{source.schema}.t_default", source.schema
+    role = Role(source, ingest)
+    try:
+        config = backfill.config
+        if path == "capped":  # two rows pass 1 KiB of text: the chunk stops there
+            source.execute("UPDATE t_default SET a = repeat('x', 600)")
+            config = dataclasses.replace(config, max_chunk_bytes=1024)
+        reader = Backfill(backfill.con, config)
+        if path == "policy":
+            role.rls("t_default")
+            reader = role.backfill(backfill)
+        assert reader.run_table(table, max_chunks=0).status == "snapshotting"
+        reader.close()  # the next run's sessions are new, so the recorder sees all of them
+        connections = Connections()
+        connections.postgres(monkeypatch)
+        if path == "changed":
+            # Dropped inside the read's transaction, after the run's source check and before
+            # the SELECT (guarded_read's state check comes between): UndefinedColumn.
+            state = row_security.state
+
+            def dropped_first(check, oid):
+                source.execute(sql.SQL("ALTER TABLE t_default DROP COLUMN n"))
+                monkeypatch.setattr(row_security, "state", state)
+                return state(check, oid)
+
+            monkeypatch.setattr(row_security, "state", dropped_first)
+        try:
+            # Capped: a second chunk resumes after the first's key (the ROW(...) > ROW(...) form).
+            result = reader.run_table(table, max_chunks=2 if path == "capped" else 1)
+        finally:
+            monkeypatch.undo()
+            reader.close()
+        expected = {
+            "changed": ("failed", "source table changed during backfill: UndefinedColumn", 0),
+            "capped": ("snapshotting", "", 4),  # two byte-capped chunks of two rows each
+        }.get(path, ("snapshotting", "", min(8, config.chunk_rows)))
+        assert (result.status, result.detail, result.rows) == expected, result
+    finally:
+        role.drop()
+    names = {role.name: "<role>", role.group: "<group>", schema: "<schema>"}
+
+    def masked(text):
+        for name, token in names.items():
+            text = text.replace(name, token)
+        return text
+
+    recorded_per_connection(
+        f"chunk_read_{path}", [[masked(t) for t in seq] for seq in connections.lists]
+    )
+
+
+# The standby chunk (replica capture): its replay readings around the read, and each early exit
+# (promoted, replay below the persisted bound, replay behind the pin, replay going backwards
+# across the read). A scripted connection answers the readings and records every statement;
+# guarded_read is a marker here (its SQL is the policy path's, pinned above), so the sequence
+# shows that no LOCK, state check or chunk cursor follows an early exit.
+
+
+class _Standby:
+    def __init__(self, sink, standby, before, after):
+        self.sink, self.answers, self.closed = sink, [(standby, before), (after,)], 0
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.sink.append("COMMIT" if exc[0] is None else "ROLLBACK")
+        return False
+
+    def cursor(self, name=None):
+        connection = self
+
+        class Cursor:
+            rows = [("r1",)]
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, statement, params=None):
+                kind = "named " if name else ""
+                connection.sink.append(
+                    kind + (statement if isinstance(statement, str) else repr(statement))
+                )
+
+            def fetchone(self):
+                return connection.answers.pop(0)
+
+            def fetchmany(self, size):
+                rows, Cursor.rows = Cursor.rows, []
+                return rows
+
+        return Cursor()
+
+
+@pytest.mark.parametrize(
+    "path,standby,before,after,bound,pin",
+    [
+        ("ok", True, 150, 160, 140, 100),
+        ("promoted", False, 150, 160, 140, 100),
+        ("regressed", True, 130, 160, 140, 100),
+        ("behind", True, 90, 95, None, 100),
+        # Below both the persisted bound and the pin: the bound's failure comes first.
+        ("regressed_and_behind", True, 90, 95, 95, 100),
+        ("backwards", True, 150, 149, 140, 100),
+    ],
+)
+def test_a_standby_chunks_text_is_pinned(monkeypatch, path, standby, before, after, bound, pin):
+    import contextlib
+    from types import SimpleNamespace
+
+    from cdc_flight.backfill import Backfill
+    from cdc_flight.sources.postgres import chunks, row_security
+
+    sink = []
+
+    @contextlib.contextmanager
+    def guarded(con, check, oid, schema, name):
+        sink.append("<guarded_read>")
+        yield
+        sink.append("</guarded_read>")
+
+    monkeypatch.setattr(row_security, "guarded_read", guarded)
+    backfill = Backfill.__new__(Backfill)
+    backfill.config = SimpleNamespace(chunk_timeout_seconds=600, max_chunk_bytes=64 << 20)
+    backfill._snapshot_pg = _Standby(sink, standby, before, after)
+    gen = dict(
+        replay_bound=bound,
+        pin_lsn=pin,
+        finality_mode="external",
+        relation_id=1,
+        columns=[],
+        key_columns=[],
+    )
+    # The chunk's statement is a placeholder: its text is the keyed scenarios' (above).
+    monkeypatch.setattr(chunks.KeyedChunks, "statement", lambda self, after: ("SELECT <chunk>", []))
+    try:
+        got = Backfill.read_chunk(backfill.chunk_reader(gen, "s", "t", {}), None, 0)
+        rows, size, capped, replay = got.rows, got.size, got.capped, got.replay.lsn
+        outcome = f"returned rows={rows} size={size} capped={capped} replay={replay}"
+    except Exception as exc:  # the exit's kind and text are pinned with the statements
+        outcome = f"{type(exc).__name__}: {exc}"
+    recorded(f"standby_chunk_{path}", [*sink, outcome])

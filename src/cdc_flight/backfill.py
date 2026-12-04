@@ -27,10 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import duckdb
-import psycopg2
 import pyarrow as pa
 import pyarrow.parquet as pq
-from psycopg2 import sql
 
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply import deletes_mode, sql_fold, sql_path
@@ -68,6 +66,7 @@ from cdc_flight.core.backfill import publication_commands as pub
 from cdc_flight.core.backfill.generation_spec import STATES
 from cdc_flight.core.backfill.generation_spec import check as check_command
 from cdc_flight.core.backfill.generations import ACTIVE, stale_generation
+from cdc_flight.core.errors import ReadFailed, ReadRefused
 from cdc_flight.core.log.format2 import TEXT
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import (
@@ -79,7 +78,7 @@ from cdc_flight.core.log.retention import (
 )
 from cdc_flight.core.ops.releases import deletes_ready, identity_default_from
 from cdc_flight.core.runtime.config import quoted, table_name
-from cdc_flight.sources.postgres import marker, row_security
+from cdc_flight.sources.postgres import chunks, marker, row_security
 from cdc_flight.sources.postgres.connect import catalog_key, check_formats, connect, query
 from cdc_flight.sources.postgres.positions import PRIMARY, current_sql
 
@@ -173,19 +172,15 @@ def exclusion_change(columns, gen):
 
 @contextmanager
 def rls_failures(relation, check):
-    """A read that row-level security stopped (row_security.py) fails the generation:
+    """A read that row-level security stopped (chunks.refused) fails the generation:
     guarded_read's refusal, or row_security=off's error on a read RLS would filter.
     `check`: a connection usable after the read's transaction failed (the reading one,
     once its `with con` has rolled back, or an autocommit one)."""
     try:
-        yield
-    except row_security.Refused as exc:
+        with chunks.refused(relation, check):
+            yield
+    except ReadRefused as exc:
         raise GenerationFailed(str(exc)) from exc
-    except psycopg2.errors.InsufficientPrivilege as exc:
-        oid, schema, name = relation
-        if not row_security.filtered(exc, check, oid):
-            raise
-        raise GenerationFailed(row_security.stopped(f"{schema}.{name}")) from exc
 
 
 def standby_backfill():
@@ -727,36 +722,12 @@ class Backfill(SqlWrite, Apply):
         schema, name = table_name(table)
         columns, keys = gen["columns"], gen["key_columns"]
         types = self.verify_source(table, gen)
-        # Alias the text casts: ORDER BY must resolve to the typed table columns,
-        # not to same-named text output columns, or chunks follow text order while
-        # the resume predicate compares typed values and skips rows.
-        select = sql.SQL(",").join(
-            sql.SQL("{}::text AS {}").format(sql.Identifier(c.name), sql.Identifier(f"c{i}"))
-            for i, c in enumerate(columns)
-        )
-        order = sql.SQL(",").join(sql.Identifier(k) for k in keys)
-        where, params = sql.SQL(""), []
-        if gen["chunk_key"] is not None:
-            where = sql.SQL("WHERE ROW({}) > ROW({})").format(
-                order,
-                sql.SQL(",").join(sql.SQL("%s::" + types[k]) for k in keys),
-            )
-            params = json.loads(gen["chunk_key"])
-        statement = sql.SQL("SELECT {} FROM {} {} ORDER BY {} LIMIT %s").format(
-            select, sql.Identifier(schema, name), where, order
-        )
-        replay, limit = None, self.config.chunk_rows
-        if self.external(gen):
-            limit = self._chunk_rows
-            rows, size, capped, replay = standby_backfill().read_chunk(
-                self, statement, [*params, limit], gen, relation=(gen["relation_id"], schema, name)
-            )
-        else:
-            rows, size, capped = self.read_chunk(
-                statement,
-                [*params, self.config.chunk_rows],
-                relation=(gen["relation_id"], schema, name),
-            )
+        reader = self.chunk_reader(gen, schema, name, types)
+        after = None if gen["chunk_key"] is None else json.loads(gen["chunk_key"])
+        limit = self._chunk_rows if self.external(gen) else self.config.chunk_rows
+        chunk = self.read_chunk(reader, after, limit)
+        rows, capped = chunk.rows, chunk.capped
+        replay = None if chunk.replay is None else chunk.replay.lsn
         positions = [next(i for i, c in enumerate(columns) if c.name == k) for k in keys]
         last = [rows[-1][i] for i in positions] if rows else json.loads(gen["chunk_key"] or "null")
         current = self.staging_current(gen, schema)
@@ -805,47 +776,33 @@ class Backfill(SqlWrite, Apply):
                 fault("after_chunk_commit")
         return len(rows)
 
-    def read_chunk(self, statement, params, *, relation):
-        """Stream one chunk with a server-side cursor, stopping at max_chunk_bytes
-        of text. Returns (rows, text bytes, byte-capped). `relation` (oid, schema, name):
-        the read runs under row_security.guarded_read, whose post-check is inside this
-        transaction, before the chunk reaches staging."""
-        con = self.snapshot_pg
+    def chunk_reader(self, gen, schema, name, types):
+        """The table's keyed chunk reader (sources/postgres/chunks.py) on the snapshot
+        session; a generation in external mode reads between the standby's replay readings,
+        bounded by its persisted replay bound and its pin."""
+        bounds = {}
+        if self.external(gen):
+            bounds = dict(standby=True, replay_floor=gen["replay_bound"] or 0, pin=gen["pin_lsn"])
+        return chunks.KeyedChunks(
+            self.snapshot_pg,
+            (gen["relation_id"], schema, name),
+            gen["columns"],
+            gen["key_columns"],
+            types,
+            timeout_seconds=self.config.chunk_timeout_seconds,
+            max_bytes=self.config.max_chunk_bytes,
+            **bounds,
+        )
+
+    @staticmethod
+    def read_chunk(reader, after, limit):
+        """One chunk. Only the reader's own failures (core.errors.ReadFailed) fail the
+        generation, with their exact text; ReplayBehind and any driver error (a recovery
+        conflict, a lost connection or grant) reach run_table as raised."""
         try:
-            with rls_failures(relation, con), con:
-                self._chunk_settings(con)
-                with row_security.guarded_read(con, con, *relation):
-                    rows, size, capped = self._fetch_chunk(con, statement, params)
-        except (psycopg2.errors.UndefinedColumn, psycopg2.errors.UndefinedTable) as exc:
-            raise GenerationFailed(f"source table changed during backfill: {type(exc).__name__}")
-        return rows, size, capped
-
-    def _chunk_settings(self, con):
-        with con.cursor() as cur:
-            # First in the transaction, whatever the session default: row_security's
-            # checks run on this connection and must see each statement's catalogs.
-            cur.execute("SET TRANSACTION ISOLATION LEVEL READ COMMITTED, READ ONLY")
-            cur.execute(
-                sql.SQL("SET LOCAL statement_timeout={}").format(
-                    sql.Literal(f"{int(self.config.chunk_timeout_seconds)}s")
-                )
-            )
-
-    def _fetch_chunk(self, con, statement, params):
-        rows, size, capped = [], 0, False
-        with con.cursor(name=f"cdc_chunk_{uuid.uuid4().hex}") as cur:
-            cur.execute(statement, params)
-            while not capped:
-                batch = cur.fetchmany(1000)
-                if not batch:
-                    break
-                for row in batch:
-                    rows.append(row)
-                    size += sum(len(value.encode()) for value in row if value is not None)
-                    if size >= self.config.max_chunk_bytes:
-                        capped = True
-                        break
-        return rows, size, capped
+            return reader.read(after, limit)
+        except ReadFailed as exc:
+            raise GenerationFailed(str(exc)) from exc
 
     @staticmethod
     def external(gen):

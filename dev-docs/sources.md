@@ -48,7 +48,7 @@ class SourceAdapter(Protocol):
     def retention(self, session, config, capture: str, confirmed: Position) -> RetentionStatus
     def current_position(self, session, config) -> Position
     def write_marker(self, session, config, key: str, token) -> None  # since R5
-    def chunk_reader(self, session, table, columns, keys, types) -> ChunkReader
+    def chunk_reader(self, session, table, columns, keys, types, **options) -> ChunkReader  # since B1
     def describe(self, session, tables) -> dict     # table -> TableFacts (stable relation id, key, columns)
     def catalog_facts(self, session, relation_ids, *, keys_only=False) -> dict  # since R5
 
@@ -62,7 +62,24 @@ class ChangeStream(Protocol):                       # since R4
 class StreamItem:                                    # frozen dataclass
     message: LogicalMessage
     payload: bytes
+
+class ChunkReader(Protocol):                        # since B1 (backfill seam)
+    def read(self, after, limit: int) -> Chunk
+
+class Chunk:                                         # frozen dataclass
+    rows: list               # each cell the column's text, or None
+    size: int                # text bytes counted against max_chunk_bytes
+    capped: bool             # the byte cap stopped it: short, not the table's end
+    replay: Position | None  # a standby's replay position read after the chunk; None from a primary
 ```
+
+**The chunk reader** (since B1): backfill's keyed snapshot reads, in key order. `read` returns at most
+`limit` rows after the key values `after` (None: from the start), each chunk in its own transaction on the
+session it was given. The reader owns that transaction (its settings come first); the caller owns the
+session's lifetime. `table` is (relation id, schema, name); `options` carry the statement timeout, the byte
+cap and, on a standby, the generation's persisted replay bound and pin, which the reader checks before the read.
+Backfill builds the reader (`chunks.KeyedChunks`) directly, as commands import the capability modules they use;
+the adapter's `chunk_reader` delegates to the same class and has no caller until the source kind dispatch.
 
 **The stream** (since R4): ingest's loop drives it. `open_stream` connects without starting; `fence(lsn)`
 runs before every status value the stream sends. `check` runs the session checks before streaming: the core's
@@ -159,7 +176,12 @@ An adapter raises only the core's error types, or lets an I/O error propagate un
 - `HistoryDropped`;
 - `PreflightError`, with an approved refusal text;
 - `Blocked`, with a hold code registered in `hold_codes`. A new code and its text are approved like any
-  owner-facing string.
+  owner-facing string;
+- from a chunk reader, `ReadFailed`'s types, each with the text the generation fails with: `ReadRefused`
+  (row-level security stopped the read), `SourceChanged` (a column or the table is gone; not a
+  `SourceMismatch`), `NotStandby` and `ReplayRegressed`. Backfill fails the generation with exactly that text.
+  `ReplayBehind` (a lagging standby) is a retry. A recovery conflict, a lost connection or a lost grant
+  propagates as the driver raised it, so backfill's conflict retry still classifies it.
 
 ## What an adapter may not touch
 
@@ -187,6 +209,8 @@ are:
 - `slots.py`: slot and standby observation for the operations Dive, and a standby run's B read;
 - `session.py`: a run's regular connection, the source's preflight, the source label's guard, and the
   run's role;
+- `chunks.py`: backfill's keyed chunk reads (the protocol's `chunk_reader`), with the row-level security
+  guard and, on a standby, the replay readings around each chunk;
 - `capture.py`: create and drop the slot. Every new slot is created here: preflight's bootstrap, the
   standby path and the new-epoch path. Each caller keeps its own timeout and error handling, and
   `tests/test_capture_paths.py` pins which paths may call it and under what conditions;

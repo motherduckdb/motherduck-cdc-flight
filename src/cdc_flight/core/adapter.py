@@ -137,9 +137,29 @@ class ChangeStream(Protocol):
     def close(self) -> None: ...
 
 
+@dataclass(frozen=True)
+class Chunk:
+    """One keyed snapshot chunk: its rows (each cell the column's text, or None), `size` (the
+    text bytes counted against max_chunk_bytes), `capped` (the byte cap stopped it: short, but
+    not the table's end) and, from a standby, `replay` (the replay position read after the
+    chunk's snapshot, so it bounds what the snapshot saw; None from a primary)."""
+
+    rows: list
+    size: int
+    capped: bool
+    replay: Position | None = None
+
+
 @runtime_checkable
 class ChunkReader(Protocol):
-    def read(self, after, limit: int) -> list: ...
+    """One table's keyed snapshot reads, in key order. `read` returns the rows after the key
+    values `after` (None: from the start), at most `limit` of them, each read in its own
+    transaction on the session it was given (the caller owns the session's lifetime). It
+    raises core.errors' ReadFailed types (ReadRefused, SourceChanged, NotStandby,
+    ReplayRegressed) with the text the generation fails with, and ReplayBehind for a lagging
+    standby (a retry); any other error propagates as the driver raised it."""
+
+    def read(self, after, limit: int) -> Chunk: ...
 
 
 @runtime_checkable
@@ -169,7 +189,7 @@ class SourceAdapter(Protocol):
 
     def write_marker(self, session, config, key: str, token) -> None: ...
 
-    def chunk_reader(self, session, table, columns, keys, types) -> ChunkReader: ...
+    def chunk_reader(self, session, table, columns, keys, types, **options) -> ChunkReader: ...
 
     def describe(self, session, tables) -> dict: ...
 

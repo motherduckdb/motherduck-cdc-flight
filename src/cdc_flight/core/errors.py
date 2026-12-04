@@ -30,3 +30,32 @@ class Blocked(Exception):
         # code: the hold's apply_status.hold_code (hold_codes.HOLD_CODES; checked by tests).
         super().__init__(reason)
         self.state, self.reason, self.commit_lsn, self.code = state, reason, commit_lsn, code
+
+
+class ReadFailed(RuntimeError):
+    """A snapshot read the source can't complete: the generation fails with this exact text
+    (backfill maps it to GenerationFailed). Raised by a chunk reader for these cases only;
+    anything else (a recovery conflict, a lost connection or grant) propagates as the driver
+    raised it."""
+
+
+class ReadRefused(ReadFailed):
+    """Row-level security stopped the read: a refusal, or a read it would filter."""
+
+
+class SourceChanged(ReadFailed):
+    """The source table changed under the read (a column or the table is gone). Not a
+    SourceMismatch: the server and its history are the same."""
+
+
+class NotStandby(ReadFailed):
+    """A standby source is no longer a standby (promoted)."""
+
+
+class ReplayRegressed(ReadFailed):
+    """A standby's replay position went backwards: another or a rewound instance."""
+
+
+class ReplayBehind(Exception):
+    """The standby's replay position is below the generation's L (a lagging standby):
+    the run ends `waiting_for_replay`, nothing changed. A retry, never a failure."""
