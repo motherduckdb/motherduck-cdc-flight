@@ -78,6 +78,8 @@ class Chunk:                                         # frozen dataclass
 session it was given. The reader owns that transaction (its settings come first); the caller owns the
 session's lifetime. `table` is (relation id, schema, name); `options` carry the statement timeout, the byte
 cap and, on a standby, the generation's persisted replay bound and pin, which the reader checks before the read.
+Backfill builds the reader (`chunks.KeyedChunks`) directly, as commands import the capability modules they use;
+the adapter's `chunk_reader` delegates to the same class and has no caller until the source kind dispatch.
 
 **The stream** (since R4): ingest's loop drives it. `open_stream` connects without starting; `fence(lsn)`
 runs before every status value the stream sends. `check` runs the session checks before streaming: the core's
