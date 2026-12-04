@@ -89,6 +89,11 @@ class Harness:
         self.jump = {}  # append number -> seconds the clock jumps while it is held
         self.sleep = {}  # append number -> real seconds it is held instead
         self.crash_feed_when_busy = False
+        # Crash the main thread's first spool poll while the worker is busy: the loop polls
+        # on every iteration (idle reads included), so unlike a feed one always lands in a
+        # held append's window. crashed counts the crashes that actually happened.
+        self.crash_poll_when_busy = False
+        self.crashed = 0
         self.first_append_barrier = None  # opt-in (started, release) Events
         self.quiet_until = 0.0
         self.renews_at_jump = None
@@ -190,6 +195,14 @@ class Harness:
             for name in ("poll", "close"):
 
                 def emitting(spool, *args, _method=getattr(cls, name), **kwargs):
+                    if (
+                        _method.__name__ == "poll"
+                        and harness.crash_poll_when_busy
+                        and harness.busy
+                        and threading.get_ident() == harness.main
+                    ):
+                        harness.crash_poll_when_busy = False
+                        harness.crash()
                     harness.depth += 1
                     try:
                         items = _method(spool, *args, **kwargs)
@@ -206,10 +219,7 @@ class Harness:
         def recorded_feed(spool, msg, payload):
             if harness.crash_feed_when_busy and harness.busy:
                 harness.crash_feed_when_busy = False
-                harness.fed += 1  # releases a held append
-                if harness.after_fail:
-                    harness.after_fail()
-                raise RuntimeError("main thread failed with an append in flight")
+                harness.crash()
             harness.payloads.append(bytes(payload))
             harness.depth += 1
             try:
@@ -222,6 +232,14 @@ class Harness:
 
         monkeypatch.setattr(cls, "__init__", record_init)
         monkeypatch.setattr(cls, "feed_decoded", recorded_feed)
+
+    def crash(self):
+        """The main thread fails while the worker holds an append."""
+        self.crashed += 1
+        self.fed += 1  # releases a held append
+        if self.after_fail:
+            self.after_fail()
+        raise RuntimeError("main thread failed with an append in flight")
 
     def _wrap_replication(self, monkeypatch):
         harness = self
@@ -615,15 +633,22 @@ def test_a_main_thread_failure_bounds_the_wait_for_the_append(
     source, config, log, h = prepared(stores, pg_phase1, monkeypatch, fmt)
     small_transactions(source, 50)
     h.sleep = {1: 1.0}
-    h.crash_feed_when_busy = True
+    # The crash lands on the main thread's first poll in the held append's window: the
+    # loop polls every iteration, so it always lands (a feed could miss the window).
+    h.crash_poll_when_busy = True
 
     def past_the_deadline():
         h.clock.offset += config.runtime_seconds + 120
 
     h.after_fail = past_the_deadline
+    raised = None
     with caplog.at_level(logging.ERROR, logger="cdc_flight.ingest"):
-        with pytest.raises(RuntimeError, match="main thread failed"):
+        try:
             run_once(config, log)
+        except RuntimeError as exc:
+            raised = exc
+    assert h.crashed == 1, "no main-thread poll landed while the append was held"
+    assert raised is not None and "main thread failed" in str(raised), raised
     assert h.interrupts >= 1, "the bounded wait did not interrupt the append"
     assert "destination write interrupted at the deadline" in caplog.text
     assert log.execute("SELECT holder FROM {s}source").fetchone() == (None,)
