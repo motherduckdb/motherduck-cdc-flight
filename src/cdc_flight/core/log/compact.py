@@ -126,7 +126,7 @@ def run_compaction(
         raise ValueError("compaction requires a format-2 store")
     retention.initialize()
     # The release level this Flight reads (releases.LOG_READERS: format 3); best effort.
-    from cdc_flight.releases import record_release
+    from cdc_flight.core.ops.releases import record_release
 
     record_release(retention.execute, "compact", os.environ)
     check_lifecycle(retention)  # a deleting or deleted source is never compacted

@@ -753,7 +753,7 @@
     },
     {
       "kind": "env",
-      "module": "releases",
+      "module": "core.ops.releases",
       "function": "record_release",
       "token": "MOTHERDUCK_FLIGHT_ID",
       "slot": "flight_id",

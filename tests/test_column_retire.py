@@ -19,7 +19,7 @@ from test_sql_fold_e2e import OID, OTHER_TABLE, TABLE, Side, U, text_layout
 
 from cdc_flight.core.apply.apply import RETIRE_COMMANDS, retire_active, retired_from, retired_json
 from cdc_flight.core.apply.mirror import Blocked, Column, MirrorColumns, RetiredColumn, reconcile
-from cdc_flight.releases import COLUMN_RETIRE, RELEASE_STAMPED
+from cdc_flight.core.ops.releases import COLUMN_RETIRE, RELEASE_STAMPED
 
 # reconcile ------------------------------------------------------------------------------
 

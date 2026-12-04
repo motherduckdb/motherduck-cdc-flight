@@ -79,9 +79,9 @@ from cdc_flight.core.log.retention import (
     generation_owner,
     is_conflict,
 )
+from cdc_flight.core.ops.releases import deletes_ready, identity_default_from
 from cdc_flight.pg_connect import catalog_key, check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
-from cdc_flight.releases import deletes_ready, identity_default_from
 from cdc_flight.sources.postgres import marker
 
 logger = logging.getLogger(__name__)

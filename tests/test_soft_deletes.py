@@ -18,7 +18,7 @@ from test_sql_fold_e2e import DEL, OID, TABLE, I, Side, stamp_soft, text_layout
 from cdc_flight.core.apply import deletes_mode
 from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.log.format3 import READER
-from cdc_flight.releases import LOG_READERS, SOFT_DELETES
+from cdc_flight.core.ops.releases import LOG_READERS, SOFT_DELETES
 
 LAYOUT = text_layout("f")
 
@@ -210,7 +210,7 @@ def test_the_action_refuses_an_append_table(source):
 
 
 def test_every_log_reader_counts_for_the_gate():
-    from cdc_flight.releases import deletes_ready
+    from cdc_flight.core.ops.releases import deletes_ready
 
     rows = [{"c": c, "g": SOFT_DELETES, "n": None} for c in LOG_READERS]
     assert deletes_ready(rows)

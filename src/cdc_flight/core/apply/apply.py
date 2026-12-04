@@ -47,7 +47,7 @@ from cdc_flight.core.log.retention import (
     refuse_lifecycle,
     table_owner,
 )
-from cdc_flight.releases import deletes_ready
+from cdc_flight.core.ops.releases import deletes_ready
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
 logger = logging.getLogger("cdc_flight.apply")

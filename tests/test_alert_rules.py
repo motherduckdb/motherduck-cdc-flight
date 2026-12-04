@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from cdc_flight import alert_rules
-from cdc_flight.hold_codes import HOLD_CODES
+from cdc_flight.core.ops.hold_codes import HOLD_CODES
 
 ROOT = Path(__file__).resolve().parents[1]
 QUERIES = (ROOT / "dive/src/queries.ts").read_text()

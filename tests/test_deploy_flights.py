@@ -825,8 +825,8 @@ def test_record_releases_writes_the_levels_in_the_sources_change_log(monkeypatch
     nothing behind."""
     import duckdb
 
-    from cdc_flight import releases
     from cdc_flight.core.log.retention_common import TABLES
+    from cdc_flight.core.ops import releases
 
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS cdc_internal")
@@ -1193,7 +1193,8 @@ def test_install_alerts_view_on_a_local_cdc_ops(tmp_path):
     connection's current database is unchanged."""
     import duckdb
 
-    from cdc_flight import alert_view, ops
+    from cdc_flight import alert_view
+    from cdc_flight.core.ops import ops
 
     con = duckdb.connect()
     con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
@@ -1422,7 +1423,7 @@ def test_register_clears_the_tombstone_and_writers_resume_only_then(tmp_path):
     until then every Ops writer skips the source."""
     import duckdb
 
-    from cdc_flight.ops import Ops
+    from cdc_flight.core.ops.ops import Ops
 
     con = duckdb.connect()
     con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")

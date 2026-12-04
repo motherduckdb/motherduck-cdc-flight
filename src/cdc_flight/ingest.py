@@ -237,7 +237,7 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
     # Preflight only validates the slot; the run uses the one read under the lease.
     if info is None:
         slot = log.registered_slot()
-        from cdc_flight.releases import identity_default_from
+        from cdc_flight.core.ops.releases import identity_default_from
 
         info = session.check(
             config,

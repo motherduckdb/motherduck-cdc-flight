@@ -26,7 +26,7 @@ import time
 import duckdb
 
 from cdc_flight.config import quoted
-from cdc_flight.ops_cleanup import WATCHDOG, _attach, _tables, _timed
+from cdc_flight.core.ops.ops_cleanup import WATCHDOG, _attach, _tables, _timed
 
 logger = logging.getLogger(__name__)
 

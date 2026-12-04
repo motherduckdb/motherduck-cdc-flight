@@ -1,24 +1,8 @@
-"""Explicit operations schema initialization, using the writers' shared DDL.
+"""Alias: `cdc_flight.ops_init` is `cdc_flight.core.ops.ops_init` (moved in R6 of the 0.4.0 refactor).
+Importing either name gives the same module object, so patches and attributes are shared."""
 
-Normal reports create every missing ops table within their best-effort guard.
-This explicit helper also heals missing columns in all tables and requires the
-ops database to be attached; it writes no status rows.
-"""
+import sys
 
-from cdc_flight.ops import DATABASE, Ops
-from cdc_flight.ops_schema import TABLES_V2 as TABLES_V2
+from cdc_flight.core.ops import ops_init as _m
 
-
-class OpsUnavailable(RuntimeError):
-    """cdc_ops could not be attached (a local store, or the database is missing)."""
-
-
-def initialize_v2(con, store, source_id, database=DATABASE):
-    """Create or extend every cdc_ops table (columns are only ever added); no status rows.
-    Raises OpsUnavailable unless cdc_ops is attached. Idempotent."""
-    ops = Ops(con, store, source_id, database)
-    attached = ops._attach()
-    if attached != "attached":
-        raise OpsUnavailable(f"cdc_ops not attached ({attached})")
-    ops._schema(TABLES_V2)
-    return sorted(TABLES_V2)
+sys.modules[__name__] = _m

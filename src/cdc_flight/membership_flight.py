@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass, fields
 
 import duckdb
 
-from cdc_flight import explain, membership, ops, pg_ca
+from cdc_flight import explain, membership, pg_ca
 from cdc_flight.action_base import (
     EXIT,
     InputError,
@@ -59,8 +59,9 @@ from cdc_flight.config import table_name as split_table
 from cdc_flight.core.apply.apply import Apply
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted
+from cdc_flight.core.ops import ops
+from cdc_flight.core.ops.releases import APPEND_SNAPSHOT, record_release, release_level
 from cdc_flight.flightlog import Run
-from cdc_flight.releases import APPEND_SNAPSHOT, record_release, release_level
 from cdc_flight.runtime import open_log
 
 logger = logging.getLogger(__name__)

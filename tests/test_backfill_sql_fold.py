@@ -419,7 +419,7 @@ def test_float_keys_catch_up_by_canonical_value(fresh, spec, rows, changes, expe
 
 def at_identity_default(env):
     """Every log reader recorded at IDENTITY_DEFAULT: catch-up defers, as past the gate."""
-    from cdc_flight.releases import IDENTITY_DEFAULT, LOG_READERS
+    from cdc_flight.core.ops.releases import IDENTITY_DEFAULT, LOG_READERS
 
     for command in LOG_READERS:
         env.log.execute(

@@ -24,8 +24,8 @@ from wire_spool import WireSpool as Spool
 from cdc_flight.core.apply.mirror import FORMAT3
 from cdc_flight.core.log import format3 as f3
 from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.ops.releases import LOG_READERS
 from cdc_flight.ingest_backend import Backend2
-from cdc_flight.releases import LOG_READERS
 
 LAYOUT = FIXED[sorted(FIXED)[0]][0]
 
@@ -169,7 +169,7 @@ def test_no_cut_until_every_log_reader_runs_level_5(tmp_path):
         assert not run_cut(side)  # one log reader never ran
         stamp(side.log, level=FORMAT3 - 1)
         assert not run_cut(side)  # every reader recorded, one level below
-        from cdc_flight.releases import declare_absent
+        from cdc_flight.core.ops.releases import declare_absent
 
         stamp(side.log, skip=("epoch", "delete-source"))
         side.log.execute("DELETE FROM {s}releases WHERE command IN ('epoch','delete-source')")
@@ -213,7 +213,7 @@ def test_the_cut_itself_refuses_a_durable_open_unit(tmp_path):
 
 
 def test_declaring_a_command_absent_never_overwrites_its_stamp(tmp_path):
-    from cdc_flight.releases import declare_absent
+    from cdc_flight.core.ops.releases import declare_absent
 
     side = Side(tmp_path, "absent", "sql", LAYOUT, max_commits=1, apply_options={}, protocol=2)
     try:

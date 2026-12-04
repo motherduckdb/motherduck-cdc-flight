@@ -19,8 +19,8 @@ from test_exclusion_ingest import stamp
 from test_exclusion_md import mirror_columns, publish
 
 from cdc_flight.core.apply.exclusion import EXCLUSION
+from cdc_flight.core.ops.releases import IDENTITY_DEFAULT, STAMP
 from cdc_flight.ingest import run_once
-from cdc_flight.releases import IDENTITY_DEFAULT, STAMP
 
 DEFAULT_REL = pgstream.relation(OID, "public", "items", "d", COLUMNS)
 
@@ -175,8 +175,8 @@ def test_an_out_of_line_key_is_logged_in_the_old_tuple():
 def test_a_new_sources_levels_come_from_its_deployed_flights():
     """The deploy ran before the store existed (it recorded nothing): what it would have
     recorded, from cdc_ops.flights rows."""
+    from cdc_flight.core.ops.releases import DESTRUCTIVE_READERS, LOG_READERS, deployed_levels
     from cdc_flight.deploy.deploy_flights import DESTRUCTIVE
-    from cdc_flight.releases import DESTRUCTIVE_READERS, LOG_READERS, deployed_levels
 
     assert DESTRUCTIVE_READERS == DESTRUCTIVE
     every = [(c, f"id-{c}", "0.3.0") for c in LOG_READERS]
@@ -205,8 +205,8 @@ def test_a_new_source_registers_and_ingests_a_default_identity_table(
 
     from cdc_flight import bootstrap
     from cdc_flight.config import IngestConfig
+    from cdc_flight.core.ops.releases import DESTRUCTIVE_READERS, LOG_READERS
     from cdc_flight.preflight import PreflightError, query
-    from cdc_flight.releases import DESTRUCTIVE_READERS, LOG_READERS
     from cdc_flight.source import Source
 
     dsn = os.getenv("CDC_TEST_PG_DSN")

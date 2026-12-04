@@ -472,7 +472,7 @@ def test_finish_passes_who_started_the_run_to_the_audit_copy():
 
 @LOCAL
 def test_write_audit_stores_started_by_and_widens_an_older_audit_table(stores, tmp_path):
-    from cdc_flight.ops import write_audit
+    from cdc_flight.core.ops.ops import write_audit
 
     h = Harness(stores, tmp_path)
     con = stores[0].con

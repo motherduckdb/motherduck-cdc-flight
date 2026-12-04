@@ -46,7 +46,7 @@ class Backend2:
         durable open unit is pending (a format-2 prefix completes in format 2) and every
         command that opens the log runs FORMAT3 (releases.format3_ready). Returns the
         recovery the run streams from: format 3's after a cut, else the one given."""
-        from cdc_flight.releases import format3_ready, format3_waiting
+        from cdc_flight.core.ops.releases import format3_ready, format3_waiting
 
         if self.log.config.format_version == 3 or recovery.open_anchor is not None:
             return recovery

@@ -22,12 +22,13 @@ from test_expiry import lagging, on, vars_of
 from test_phase2 import Harness
 from test_table_actions import caught_up_items, lsn_of, poisoned, quarantine
 
-from cdc_flight import ops as flight_ops
-from cdc_flight import ops_apply, ops_compact, ops_ingest
+from cdc_flight import ops_ingest
 from cdc_flight.backfill import Backfill
 from cdc_flight.config import BackfillConfig
 from cdc_flight.core.log.compact import run_compaction
-from cdc_flight.ops import write_audit
+from cdc_flight.core.ops import ops as flight_ops
+from cdc_flight.core.ops import ops_apply, ops_compact
+from cdc_flight.core.ops.ops import write_audit
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = json.loads((ROOT / "dive" / "queries.snapshot.json").read_text())
@@ -2378,7 +2379,7 @@ def test_the_dives_hold_texts_are_the_writers():
 
 def test_every_hold_code_has_a_dive_state():
     """The Dive maps each apply_status.hold_code to a state (queries.ts HOLD_CODE_KIND)."""
-    from cdc_flight.hold_codes import HOLD_CODES
+    from cdc_flight.core.ops.hold_codes import HOLD_CODES
 
     assert set(SNAPSHOT["hold_code_kind"]) == set(HOLD_CODES)
 

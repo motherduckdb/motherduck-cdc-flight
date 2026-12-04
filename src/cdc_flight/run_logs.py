@@ -374,7 +374,7 @@ def flush(
     if capture is None:
         return None
     try:
-        from cdc_flight.ops import Ops, prune_window
+        from cdc_flight.core.ops.ops import Ops, prune_window
 
         rows = capture.take(result)
         if not rows:

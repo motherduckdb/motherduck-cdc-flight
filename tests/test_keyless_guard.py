@@ -24,13 +24,13 @@ from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.apply.apply2 import Apply2
 from cdc_flight.core.backfill import table_actions as ta
 from cdc_flight.core.log.ingest_common import append_refusal
-from cdc_flight.membership import add_table, remove_table
-from cdc_flight.releases import (
+from cdc_flight.core.ops.releases import (
     KEYLESS_GUARD,
     RELEASE_STAMPED,
     STAMP,
     record_release,
 )
+from cdc_flight.membership import add_table, remove_table
 from cdc_flight.store import Store, ident
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
@@ -340,7 +340,7 @@ def test_a_deploy_records_the_release_level_and_an_older_run_lowers_it(stores):
     declaration cleared; an unstamped command is ignored. A run of an older build that
     stamps after the deploy (it started before it) records its lower level: the gate
     closes until that command's next run (it fails closed)."""
-    from cdc_flight.releases import LOG_READERS, declare_not_deployed, record_deployed
+    from cdc_flight.core.ops.releases import LOG_READERS, declare_not_deployed, record_deployed
 
     env = Env(stores)
     execute = env.apply.execute

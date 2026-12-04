@@ -29,9 +29,9 @@ import sys
 import uuid
 from pathlib import Path
 
-from cdc_flight import ops, ops_init
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.config import quoted
+from cdc_flight.core.ops import ops, ops_init
 from cdc_flight.deploy import origin
 
 # The bundled Dive source and its description: the checkout's npm build (dive/.build) and

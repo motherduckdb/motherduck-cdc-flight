@@ -20,9 +20,7 @@ from cdc_flight import append_backfill as ab
 from cdc_flight.backfill import Backfill
 from cdc_flight.config import BackfillConfig
 from cdc_flight.core.apply.append_apply import kept_aside
-from cdc_flight.membership import add_table
-from cdc_flight.preflight import query
-from cdc_flight.releases import (
+from cdc_flight.core.ops.releases import (
     APPEND_SNAPSHOT,
     COLUMN_RETIRE,
     EXCLUSION,
@@ -33,6 +31,8 @@ from cdc_flight.releases import (
     SOFT_DELETES,
     STAMP,
 )
+from cdc_flight.membership import add_table
+from cdc_flight.preflight import query
 
 PG = pytest.mark.postgres
 
@@ -457,7 +457,7 @@ def test_an_append_add_triggers_the_snapshot_only_from_a_stamped_release(
     from test_action_flight import Trigger
     from test_membership_flight import dry, go
 
-    from cdc_flight.releases import record_release
+    from cdc_flight.core.ops.releases import record_release
 
     source, ingest, log, _, _ = schema_source
     name = "t_trig"

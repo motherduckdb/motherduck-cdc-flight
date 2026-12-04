@@ -45,17 +45,11 @@ import sys
 import tomllib
 from pathlib import Path
 
-from cdc_flight import (
-    alert_rules,
-    delete_source_flight,
-    flight_schedules,
-    ops_cleanup,
-    run_logs,
-    ssh_tunnel,
-)
+from cdc_flight import alert_rules, delete_source_flight, flight_schedules, run_logs, ssh_tunnel
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.config import DEFAULT_DATABASE, identifier
 from cdc_flight.core.apply import deletes_mode, drop_mode
+from cdc_flight.core.ops import ops_cleanup
 from cdc_flight.deploy import build_flight, origin
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS
 
@@ -779,9 +773,9 @@ class MD:
         'skipped:no_database' when MotherDuck confirms the database doesn't exist (a
         deploy never creates it: docs/setup.md, step 7). `user`: md_user_info()'s username,
         as audit.token_user records it."""
-        from cdc_flight import ops
         from cdc_flight.config import quoted
         from cdc_flight.core.apply.attach import attach_motherduck
+        from cdc_flight.core.ops import ops
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -928,14 +922,16 @@ class MD:
         (releases.record_deployed), in one transaction: 'written', or 'skipped:no_store'
         when the source has no change log yet (its first preflight creates it, and its
         Flights' runs record their levels)."""
-        from cdc_flight import releases
         from cdc_flight.config import quoted
         from cdc_flight.core.apply.attach import attach_motherduck
+        from cdc_flight.core.ops import releases
 
         # The level recorded is this code's: the cdc_flight these deploy tools belong to (the
         # checkout pinned() checked, or the installed release), never some other copy.
-        here = Path(releases.__file__).resolve().parent
-        if here != origin.HERE.parent:
+        # releases lives in a subpackage since the 0.4.0 refactor (core/ops): it must be inside
+        # this package, at any depth.
+        here = Path(releases.__file__).resolve()
+        if origin.HERE.parent not in here.parents:
             raise RuntimeError(f"cdc_flight is imported from {here}, not {origin.HERE.parent}")
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
@@ -1606,7 +1602,7 @@ def main(argv=None, md=None, version=None):
     summary["releases"] = "skipped:read_back_failed"
     if ok:
         try:
-            from cdc_flight.releases import LOG_READERS
+            from cdc_flight.core.ops.releases import LOG_READERS
 
             # An opted-out log reader is declared not deployed only when it has no Flight:
             # one left from an earlier deploy may still run (an older build would refuse a

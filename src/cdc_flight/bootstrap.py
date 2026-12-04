@@ -13,7 +13,7 @@ from cdc_flight.config import quoted
 from cdc_flight.core.apply.attach import LocalStore, attach_motherduck
 from cdc_flight.core.log.format3 import Binding, UnitConfig
 from cdc_flight.core.log.ingest_common import SourceMismatch
-from cdc_flight.releases import deployed_levels, identity_default_from
+from cdc_flight.core.ops.releases import deployed_levels, identity_default_from
 from cdc_flight.runtime import _catalog, _configured, open_log
 
 
@@ -144,7 +144,7 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database
         elif info.timeline is not None and not info.created.get("slot"):
             info.warnings.append(adopted_slot_warning(configured))
     if not catalog:
-        from cdc_flight.releases import declare_absent, record_deployed
+        from cdc_flight.core.ops.releases import declare_absent, record_deployed
 
         for command, flight_id in flights.items():
             record_deployed(log.execute, command, flight_id)

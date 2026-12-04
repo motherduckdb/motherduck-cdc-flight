@@ -34,6 +34,7 @@ from cdc_flight.core.backfill import lifecycle_commands as lc
 from cdc_flight.core.log.ingest_common import append_refusal
 from cdc_flight.core.log.ingest_log import LeaseBusy
 from cdc_flight.core.log.ingest_log import leased as _leased
+from cdc_flight.core.ops.releases import release_status
 from cdc_flight.preflight import (
     PreflightError,
     catalog_key,
@@ -45,7 +46,6 @@ from cdc_flight.preflight import (
     validate_append,
     validate_table,
 )
-from cdc_flight.releases import release_status
 
 
 @dataclass(frozen=True)
@@ -288,7 +288,7 @@ def add_table(
                 consume=consume,
             )
         try:
-            from cdc_flight.releases import identity_default_from
+            from cdc_flight.core.ops.releases import identity_default_from
 
             info = validate_table(
                 pg, table, found, identity_default=identity_default_from(log.execute)

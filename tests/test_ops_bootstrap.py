@@ -7,7 +7,7 @@ import pytest
 from test_compaction import Statements
 from test_dive_queries import every
 
-from cdc_flight.ops import Ops
+from cdc_flight.core.ops.ops import Ops
 from cdc_flight.ops_ingest import report_preflight
 
 EXPECTED = {

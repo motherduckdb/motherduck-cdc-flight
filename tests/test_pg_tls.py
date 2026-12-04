@@ -21,10 +21,11 @@ import psycopg2
 import pytest
 from test_format2_protocol import binding
 
-from cdc_flight import ops_apply, ops_ingest, pg_ca, preflight
+from cdc_flight import ops_ingest, pg_ca, preflight
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.config import IngestConfig
 from cdc_flight.core.log.format2 import UnitConfig
+from cdc_flight.core.ops import ops_apply
 from cdc_flight.replication import ReplicationStream
 from cdc_flight.runtime import open_log
 
@@ -423,7 +424,7 @@ def test_the_tls_columns_are_in_run_rows_only():
         for name, columns in tables.items():
             has = "tls_mode" in columns
             assert has == (name in ("ingest_runs", "backfill_runs")), name
-    from cdc_flight import ops
+    from cdc_flight.core.ops import ops
 
     assert "tls_mode VARCHAR,tls_ca VARCHAR,tls_in_use BOOLEAN" in ops.AUDIT["audit"]
 
@@ -472,8 +473,8 @@ def test_a_later_pre_tls_run_reads_as_unknown_not_stale(tmp_path):
 
 
 def test_backfill_and_audit_rows_record_tls(tmp_path):
-    from cdc_flight import ops
     from cdc_flight.config import BackfillConfig
+    from cdc_flight.core.ops import ops
 
     store = Store(tmp_path)
     store.con.execute("ATTACH ':memory:' AS mirror")

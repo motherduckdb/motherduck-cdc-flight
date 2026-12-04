@@ -24,6 +24,7 @@ from test_table_hold import add_to_publication, held_row, ingest_once  # noqa: E
 from cdc_flight import action_base as af
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.backfill import table_actions as ta
+from cdc_flight.core.ops.releases import RELEASE_STAMPED, declare_not_deployed
 from cdc_flight.membership import add_table, remove_table
 from cdc_flight.preflight import (
     TableInvalid,
@@ -34,7 +35,6 @@ from cdc_flight.preflight import (
     validate_append,
     validate_table,
 )
-from cdc_flight.releases import RELEASE_STAMPED, declare_not_deployed
 
 PG = pytest.mark.postgres
 
@@ -83,7 +83,7 @@ def test_release_status_and_the_not_deployed_declaration(stores):
     are refused; a later Flight run replaces a declaration."""
     from test_apply2 import Env
 
-    from cdc_flight.releases import ReleaseError, record_release, release_status
+    from cdc_flight.core.ops.releases import ReleaseError, record_release, release_status
 
     log = Env(stores).log
     assert set(release_status(log.execute).values()) == {"missing"}

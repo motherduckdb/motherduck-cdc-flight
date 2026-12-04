@@ -73,7 +73,7 @@ def exclusion_ready(rows):
     """Whether a configured exclusion may activate: every command that opens the log
     records EXCLUSION or later, or is declared not deployed (rows as releases.
     format3_ready's). Consulted only to activate a set: an active one always applies."""
-    from cdc_flight.releases import LOG_READERS
+    from cdc_flight.core.ops.releases import LOG_READERS
 
     by_command = {r["c"]: r for r in rows or ()}
     for command in LOG_READERS:

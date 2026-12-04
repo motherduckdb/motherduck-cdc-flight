@@ -138,7 +138,7 @@ def _releases(args):
     import getpass
 
     from cdc_flight.config import IngestConfig
-    from cdc_flight.releases import ReleaseError, declare_not_deployed, release_status
+    from cdc_flight.core.ops.releases import ReleaseError, declare_not_deployed, release_status
     from cdc_flight.runtime import open_log
 
     config = IngestConfig.from_env()

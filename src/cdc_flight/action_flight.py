@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, fields
 import duckdb
 
 from cdc_flight import action_base as base
-from cdc_flight import explain, ops, ops_apply
+from cdc_flight import explain
 from cdc_flight.action_base import (  # noqa: F401 (re-exported)
     EXIT,
     FRAMEWORK,
@@ -72,8 +72,9 @@ from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.backfill.table_actions import ActionResult, Refused, lsn_text, parse_lsn
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted, check_lifecycle
+from cdc_flight.core.ops import ops, ops_apply
+from cdc_flight.core.ops.releases import record_release
 from cdc_flight.flightlog import Run
-from cdc_flight.releases import record_release
 
 logger = logging.getLogger(__name__)
 
@@ -523,7 +524,7 @@ def _append_resync_refusal(apply, table, relation_id, observed):
     Records ignore_deletes in `observed` for the preview."""
     from cdc_flight.config import table_name
     from cdc_flight.core.apply.append_apply import kept_refusal
-    from cdc_flight.releases import APPEND_SNAPSHOT, release_level
+    from cdc_flight.core.ops.releases import APPEND_SNAPSHOT, release_level
 
     (ignore,) = apply.execute(
         "SELECT coalesce(ignore_deletes,false) FROM {s}tables WHERE relation_id=?", [relation_id]
@@ -589,7 +590,7 @@ def snapshot_check(apply, inputs):
         detail = "a backfill is already running for this table"
         return None, None, ActionResult("refused", table, detail, [], shown)
     if mode == "append":
-        from cdc_flight.releases import APPEND_SNAPSHOT, release_level
+        from cdc_flight.core.ops.releases import APPEND_SNAPSHOT, release_level
 
         level = release_level(apply.execute, "backfill")
         if level is None or level < APPEND_SNAPSHOT:

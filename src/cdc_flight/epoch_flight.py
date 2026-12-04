@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, fields
 import duckdb
 
 from cdc_flight import epoch as epoch_module
-from cdc_flight import explain, ops, pg_ca
+from cdc_flight import explain, pg_ca
 from cdc_flight.action_base import (
     EXIT,
     InputError,
@@ -62,6 +62,7 @@ from cdc_flight.config import table_name as split_table
 from cdc_flight.core.actions.action_types import Refused, parse_lsn
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted
+from cdc_flight.core.ops import ops
 from cdc_flight.epoch import EpochError, begin_epoch, preview_epoch
 from cdc_flight.flightlog import Run
 from cdc_flight.runtime import open_log
@@ -502,7 +503,7 @@ def main(owner, environ=None):
             if not ensure_previews(log):
                 return None, "the source is not initialized; run preflight first"
             # The release level this Flight reads (releases.LOG_READERS: format 3).
-            from cdc_flight.releases import record_release
+            from cdc_flight.core.ops.releases import record_release
 
             record_release(log.execute, "epoch", os.environ)
             return log, None

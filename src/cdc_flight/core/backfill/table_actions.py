@@ -1043,7 +1043,7 @@ def set_deletes(
     below releases.SOFT_DELETES. A dry run returns the change and the confirmation; the real
     run needs exactly it."""
     from cdc_flight.core.apply import deletes_mode
-    from cdc_flight.releases import deletes_ready
+    from cdc_flight.core.ops.releases import deletes_ready
 
     relation_id, observed, refused = _start(apply, table)
     if refused:

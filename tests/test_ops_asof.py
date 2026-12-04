@@ -14,11 +14,12 @@ import pgstream
 import pytest
 from test_sql_fold_e2e import HEARTBEAT, OID, OTHER_TABLE, TABLE, Side, text_layout
 
-from cdc_flight import ops, ops_apply, ops_ingest
+from cdc_flight import ops_ingest
 from cdc_flight.core.apply import apply, sql_fold
 from cdc_flight.core.log.format2 import Chunk, UnitComplete
+from cdc_flight.core.ops import ops, ops_apply
+from cdc_flight.core.ops.ops import Ops
 from cdc_flight.ingest_backend import Backend2, last_commit_ts
-from cdc_flight.ops import Ops
 
 U = pgstream.UNCHANGED
 # 2026-11-10 00:00:00 UTC as PostgreSQL's commit timestamp (microseconds since 2000-01-01).

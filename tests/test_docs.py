@@ -251,7 +251,7 @@ def state_name(state):
 
 def test_table_states_follow_the_code():
     from cdc_flight.action_flight import STATES
-    from cdc_flight.hold_codes import HOLD_CODES
+    from cdc_flight.core.ops.hold_codes import HOLD_CODES
 
     lines = section(ROOT / "docs/tables.md", "Table states")
     rows = set(table_cells(lines, 0))
