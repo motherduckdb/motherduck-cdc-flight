@@ -6,10 +6,10 @@ from types import SimpleNamespace
 import pytest
 from test_ingest_log2 import build, log2  # noqa: F401
 from test_phase1 import pg_phase1  # noqa: F401
+from wire_spool import WireSpool as Spool
 
 from cdc_flight.format2 import Chunk
 from cdc_flight.ingest_log import SourceMismatch
-from cdc_flight.spool2 import Spool
 
 
 def row(log):

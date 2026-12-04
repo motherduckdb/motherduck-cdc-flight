@@ -5,11 +5,11 @@ from dataclasses import replace
 import pytest
 from test_format2_protocol import binding, config
 from test_spool2 import REL, transaction
+from wire_spool import WireSpool as Spool
 
 from cdc_flight.format2 import Chunk, UnitConfig
 from cdc_flight.ingest_log import SourceMismatch
 from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
-from cdc_flight.spool2 import Spool
 
 
 @pytest.fixture

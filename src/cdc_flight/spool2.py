@@ -40,7 +40,6 @@ from cdc_flight.format2 import (
     validate_image,
     validate_projection,
 )
-from cdc_flight.pgoutput import decode
 
 OP_TAG = {"insert": ord("I"), "update": ord("U"), "delete": ord("D"), "truncate": ord("T")}
 TERMINAL_HEADER = struct.Struct("!BH32sIQqIQQ")  # COMMIT_HEADER without its digest field
@@ -326,16 +325,11 @@ class Spool:
         self.transaction_bytes += charge
         return out
 
-    def feed(self, wire):
-        if len(wire) > self.config.max_event_bytes:
-            raise ValueError("pgoutput message exceeds max_event_bytes")
-        return self.feed_decoded(decode(wire), wire)
-
     def feed_decoded(self, msg, wire):
         """One source message, already decoded (`msg`), with the bytes its format line
         digests, stores the length of and redacts (`wire`: the pgoutput message, frozen in
-        formats 2 and 3). `feed` decodes and calls this; an adapter's stream calls it
-        directly (dev-docs/sources.md). The units and digests are the same either way."""
+        formats 2 and 3). The caller has decoded `wire` into `msg`: the source's stream
+        (dev-docs/sources.md), or a test helper that decodes and calls this. The units and digests are the same either way."""
         if len(wire) > self.config.max_event_bytes:
             raise ValueError("pgoutput message exceeds max_event_bytes")
         kind = msg["kind"]
@@ -396,7 +390,8 @@ class Spool:
             else:
                 old, new = image(msg["old"]), image(msg["new"])
             old_key, new_key = project(old, indices), project(new, indices)
-            # decode() has validated this marker; keep K versus O without a second parser.
+            # The caller decoded this wire (the source's stream, or a test helper), which validated this
+            # marker; keep K versus O without a second parser.
             marker = wire[5]
             if marker not in (ord("K"), ord("O"), ord("N")) or (
                 (msg["old"] is None) != (marker == ord("N"))

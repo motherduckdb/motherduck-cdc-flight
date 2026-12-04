@@ -19,13 +19,13 @@ once every command that opens the change log runs release level FORMAT3.
 import pgstream
 import pytest
 from test_sql_fold_e2e import FIXED, OID, TABLE, Side
+from wire_spool import WireSpool as Spool
 
 from cdc_flight import format3 as f3
 from cdc_flight.ingest_backend import Backend2
 from cdc_flight.ingest_common import SourceMismatch
 from cdc_flight.mirror import FORMAT3
 from cdc_flight.releases import LOG_READERS
-from cdc_flight.spool2 import Spool
 
 LAYOUT = FIXED[sorted(FIXED)[0]][0]
 

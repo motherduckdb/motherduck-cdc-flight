@@ -29,6 +29,7 @@ from test_sql_fold_e2e import (
     random_script,
     run_pair,
 )
+from wire_spool import WireSpool as Spool
 
 from cdc_flight import format3 as f3
 from cdc_flight.exclusion import EXCLUSION
@@ -42,7 +43,6 @@ from cdc_flight.releases import (
     STAMP,
     record_deployed,
 )
-from cdc_flight.spool2 import Spool
 from cdc_flight.unit_store import encoded
 
 SCENARIOS = sorted(FIXED)[:6]

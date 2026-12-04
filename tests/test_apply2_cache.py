@@ -263,8 +263,9 @@ def test_a_new_epoch_at_the_same_start_and_high_never_shares_the_page(stores):
     epoch and digest keep a same-run read of epoch 2 from serving epoch 1's events."""
     from dataclasses import replace
 
+    from wire_spool import WireSpool as Spool
+
     from cdc_flight.ingest_log2 import IngestLog2
-    from cdc_flight.spool2 import Spool
 
     env = Env(stores, max_commits=1)
     for table in TABLES:

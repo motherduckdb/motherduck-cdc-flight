@@ -779,7 +779,7 @@ def test_a_pin_at_an_epochs_last_end_is_judged_by_the_next_epochs_day(stores, tm
     last END is below every epoch-2 position (epoch first), so day 2 is its first
     unread-data day and it lag-expires once day 3 began long ago; an LSN-only comparison
     would treat day 2 as read."""
-    from cdc_flight.spool2 import Spool as Spool2
+    from wire_spool import WireSpool as Spool2
 
     h = Harness(stores, tmp_path)
     days_log(h, ["20260101"])  # everyone at epoch 1's last END E1

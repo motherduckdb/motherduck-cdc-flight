@@ -148,7 +148,7 @@ def test_unit_configuration_rejects_coercible_values_and_unknown_mapping():
 
 
 def test_mapping_golden_covers_every_tuple_marker_and_absent_key():
-    from cdc_flight.spool2 import Spool
+    from wire_spool import WireSpool as Spool
 
     golden = json.loads((Path(__file__).parent / "fixtures/format2-protocol.json").read_text())
     # Changing these projections requires bumping CELL_MAPPING_REVISION.
