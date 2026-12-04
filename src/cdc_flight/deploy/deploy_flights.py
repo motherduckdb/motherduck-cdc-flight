@@ -45,7 +45,7 @@ import sys
 import tomllib
 from pathlib import Path
 
-from cdc_flight import alert_rules, delete_source_flight, run_logs, ssh_tunnel
+from cdc_flight import alert_rules, delete_source_flight, run_logs
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.ops import ops_cleanup
 from cdc_flight.core.runtime import flight_schedules
@@ -53,6 +53,7 @@ from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import DEFAULT_DATABASE, identifier
 from cdc_flight.deploy import build_flight, origin
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS
+from cdc_flight.sources.postgres import ssh_tunnel
 
 # Creation order: a Flight's dependencies come first (ingest bakes apply's id into its
 # config; the action Flights bake backfill's and compact's into their OWNER).
@@ -334,7 +335,7 @@ def load_source(path):
             )
         pg_ca = raw.get("pg_ca")
         if pg_ca is not None:
-            from cdc_flight import pg_ca as cas
+            from cdc_flight.sources.postgres import ca as cas
 
             if pg_ca not in cas.CAS:
                 raise SourceError(f"pg_ca: unknown CA {pg_ca!r}; known: {sorted(cas.CAS)}")
@@ -483,7 +484,7 @@ def ca_file(value, source_path):
         return None
     if not isinstance(value, str) or not value:
         raise SourceError("pg_ca_file must be a path")
-    from cdc_flight import pg_ca as cas
+    from cdc_flight.sources.postgres import ca as cas
 
     file = Path(source_path).parent / value
     try:
@@ -1547,7 +1548,7 @@ def main(argv=None, md=None, version=None):
             f"  ssh: {s['user']}@{s['host']}:{s['port']}, host key {ssh_tunnel.fingerprint(blob)}"
         )
     if src.pg_ca_file is not None:
-        from cdc_flight import pg_ca as cas
+        from cdc_flight.sources.postgres import ca as cas
 
         pem, sha = cas.normalize_pem(src.pg_ca_file)
         _, _, warnings = cas.check_file(pem)

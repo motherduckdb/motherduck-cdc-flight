@@ -10,7 +10,7 @@ import pytest
 import test_exclusion_spool as ex3
 import test_spool2 as s2
 
-from cdc_flight.pgoutput import decode
+from cdc_flight.sources.postgres.pgoutput import decode
 
 COLS3 = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "b", 25, -1))
 

@@ -5,7 +5,7 @@ and its facts are what ingest's per-run checks compare."""
 import psycopg2
 import pytest
 
-from cdc_flight.preflight import catalog_facts, catalog_key
+from cdc_flight.sources.postgres.preflight import catalog_facts, catalog_key
 
 pytestmark = pytest.mark.postgres
 

@@ -5,7 +5,8 @@ module in R5d of the 0.4.0 refactor so ingest imports no PostgreSQL module but c
 the function it was, called the same way.
 """
 
-from cdc_flight import pg_connect, positions, preflight, source_label
+from cdc_flight.sources.postgres import connect as pg_connect
+from cdc_flight.sources.postgres import positions, preflight, source_label
 
 
 def connect(config):

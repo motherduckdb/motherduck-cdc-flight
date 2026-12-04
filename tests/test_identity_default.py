@@ -127,7 +127,7 @@ def test_an_out_of_line_key_is_logged_in_the_old_tuple():
 
     import psycopg2
 
-    from cdc_flight import pgoutput
+    from cdc_flight.sources.postgres import pgoutput
 
     dsn = os.getenv("CDC_TEST_PG_DSN")
     if not dsn:
@@ -206,8 +206,8 @@ def test_a_new_source_registers_and_ingests_a_default_identity_table(
     from cdc_flight import bootstrap
     from cdc_flight.core.ops.releases import DESTRUCTIVE_READERS, LOG_READERS
     from cdc_flight.core.runtime.config import IngestConfig
-    from cdc_flight.preflight import PreflightError, query
     from cdc_flight.source import Source
+    from cdc_flight.sources.postgres.preflight import PreflightError, query
 
     dsn = os.getenv("CDC_TEST_PG_DSN")
     if not dsn:

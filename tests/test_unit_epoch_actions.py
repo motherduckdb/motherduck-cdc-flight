@@ -7,8 +7,8 @@ import pytest
 from test_ingest_log2 import build, log2  # noqa: F401 (fixture)
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
-from cdc_flight import epoch
 from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.sources.postgres import epoch
 
 
 def fake_pg(monkeypatch, actual):
@@ -99,7 +99,7 @@ def test_real_pg_advance_records_requested_and_actual_then_retries_without_advan
     from test_ingest_batching import small_transactions
     from test_ingest_pipeline import prepared
 
-    from cdc_flight.preflight import query
+    from cdc_flight.sources.postgres.preflight import query
 
     source, config, log, _ = prepared(stores, pg_phase1, monkeypatch, "v2")
     small_transactions(source, 5)

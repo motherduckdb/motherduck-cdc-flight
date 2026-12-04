@@ -21,13 +21,15 @@ import psycopg2
 import pytest
 from test_format2_protocol import binding
 
-from cdc_flight import ops_ingest, pg_ca, preflight
+from cdc_flight import ops_ingest
 from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.core.ops import ops_apply
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.runtime.runtime import open_log
-from cdc_flight.replication import ReplicationStream
+from cdc_flight.sources.postgres import ca as pg_ca
+from cdc_flight.sources.postgres import preflight
+from cdc_flight.sources.postgres.replication import ReplicationStream
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -117,7 +119,7 @@ def test_the_global_bundle_matches_its_pin_and_holds_every_regions_roots():
 
 
 def test_a_tampered_global_bundle_fails_closed(monkeypatch):
-    from cdc_flight import rds_global_ca
+    from cdc_flight.sources.postgres import rds_global_ca
 
     monkeypatch.setattr(rds_global_ca, "PEM", rds_global_ca.PEM.replace("MII", "MIJ", 1))
     with pytest.raises(pg_ca.CAError, match="pinned sha256"):
@@ -128,10 +130,10 @@ def test_a_tampered_global_bundle_fails_closed(monkeypatch):
 def test_the_global_ca_module_missing_from_the_install_fails_closed(monkeypatch):
     """A broken install without rds_global_ca: baking the name raises CAError before
     anything connects, not an ImportError."""
-    import cdc_flight
+    from cdc_flight.sources import postgres
 
-    monkeypatch.setitem(sys.modules, "cdc_flight.rds_global_ca", None)
-    monkeypatch.delattr(cdc_flight, "rds_global_ca", raising=False)
+    monkeypatch.setitem(sys.modules, "cdc_flight.sources.postgres.rds_global_ca", None)
+    monkeypatch.delattr(postgres, "rds_global_ca", raising=False)
     with pytest.raises(pg_ca.CAError, match="missing from this install"):
         pg_ca.bake(GLOBAL)
     assert pg_ca.baked() is None
@@ -268,7 +270,7 @@ def test_the_replication_stream_gets_the_forced_options(monkeypatch):
         seen.append(conninfo.decode())
         raise Stop
 
-    from cdc_flight import replication
+    from cdc_flight.sources.postgres import replication
 
     class PGconn:  # psycopg's PGconn is immutable: replace the module replication uses
         connect_start = staticmethod(capture)
@@ -303,8 +305,8 @@ def test_regular_and_replication_connects_get_the_forced_options(monkeypatch):
 
 def test_every_shipped_postgresql_connection_goes_through_connection_options():
     """Static guard: in every module a PostgreSQL command can import, the only connection
-    calls are pg_connect.connect's two psycopg2.connect calls (fed by
-    connection_options) and replication.py's PGconn.connect (fed by its caller's
+    calls are sources.postgres.connect's two psycopg2.connect calls (fed by
+    connection_options) and sources.postgres.replication's PGconn.connect (fed by its caller's
     connection_options; bootstrap and the PostgreSQL adapter's stream, which ingest opens,
     observe the stream session)."""
     from authority_scan import _path, reach
@@ -318,10 +320,10 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
         )
         if found:
             calls[name] = len(found)
-    # pg_connect: preflight's connection layer, split out so backfill can import
+    # connect (pg_connect before 0.4.0): preflight's connection layer, split out so backfill can import
     # it without preflight (keyless phase 2); preflight re-exports it.
-    assert calls == {"pg_connect": 2, "replication": 1}, calls
-    assert "connection_factory" in (ROOT / "src/cdc_flight/pg_connect.py").read_text()
+    assert calls == {"sources.postgres.connect": 2, "sources.postgres.replication": 1}, calls
+    assert "connection_factory" in (ROOT / "src/cdc_flight/sources/postgres/connect.py").read_text()
     users = [
         n
         for n in sorted(modules)

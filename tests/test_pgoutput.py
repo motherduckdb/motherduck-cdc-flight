@@ -2,7 +2,7 @@ import struct
 
 import pytest
 
-from cdc_flight.pgoutput import Cell, Decoder, Event, Relation, decode, normalize
+from cdc_flight.sources.postgres.pgoutput import Cell, Decoder, Event, Relation, decode, normalize
 
 
 def wire_row(*cells):

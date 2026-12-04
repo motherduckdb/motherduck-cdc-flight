@@ -27,7 +27,7 @@ def main():
     from cdc_flight.core.runtime.chain import blank_to_unset
     from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
     from cdc_flight.core.runtime.runtime import open_log
-    from cdc_flight.preflight import connect
+    from cdc_flight.sources.postgres.preflight import connect
 
     parser = argparse.ArgumentParser(prog="cdc-flight-tables")
     parser.add_argument(
@@ -161,10 +161,10 @@ def _types(args):
     """`types`: the pre-deploy type identity report (read-only, every mirror table).
     `accept-types --table T [--dry-run] [--confirm TEXT]`: accept one table's source
     retype (type_identity.accept). The source's catalog is read with the DSN secret."""
-    from cdc_flight import type_identity
     from cdc_flight.core.apply.apply import Apply
     from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
-    from cdc_flight.preflight import connect
+    from cdc_flight.sources.postgres import type_identity
+    from cdc_flight.sources.postgres.preflight import connect
 
     config, apply_config = IngestConfig.from_env(), ApplyConfig.from_env()
     con = duckdb.connect(f"md:{apply_config.mirror_database}?attach_mode=single")

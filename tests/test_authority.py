@@ -273,7 +273,9 @@ def test_pg_secret_commands_are_the_ones_built_with_a_ca():
 
 
 def test_pg_commands_are_the_commands_whose_imports_reach_pg_ca():
-    assert set(build_flight.PG_COMMANDS) == {c for c in COMMANDS if "pg_ca" in REACH[c]}
+    assert set(build_flight.PG_COMMANDS) == {
+        c for c in COMMANDS if "sources.postgres.ca" in REACH[c]
+    }
 
 
 def test_trigger_targets_match_config_owner_settings_and_the_runtime_id():
@@ -381,7 +383,7 @@ NOT_REACHED = {
     "label_cli": "the cdc-flight-label CLI, run outside a Flight",
     "tables_cli": "the cdc-flight-tables CLI, run outside a Flight",
     "core.ops.ops_init": "explicit ops schema initialization, run by an operator",
-    "type_identity": "the pre-deploy type identity report, run by an operator",
+    "sources.postgres.type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
     "store": "the executable protocol model, for tests",
     "sources.postgres.adapter": "the composite SourceAdapter, for conformance tests: commands import "

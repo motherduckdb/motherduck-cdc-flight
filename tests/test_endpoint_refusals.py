@@ -5,8 +5,8 @@ import socket
 
 import pytest
 
-from cdc_flight import preflight
 from cdc_flight.core.runtime.config import IngestConfig
+from cdc_flight.sources.postgres import preflight
 
 HOST = "db.secret-ref.example.com"
 

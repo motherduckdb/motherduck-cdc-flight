@@ -332,8 +332,8 @@ TREE_INTERNAL = [
 TREE_SKIP = {
     "uv.lock",
     "dive/package-lock.json",
-    "src/cdc_flight/rds_global_ca.py",
-    "src/cdc_flight/pg_ca.py",
+    "src/cdc_flight/sources/postgres/rds_global_ca.py",
+    "src/cdc_flight/sources/postgres/ca.py",
     "tests/test_docs.py",
     ".gitignore",
 }

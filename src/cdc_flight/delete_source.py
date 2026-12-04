@@ -36,8 +36,8 @@ from cdc_flight.core.backfill.lifecycle_spec import lifecycle as lifecycle_of
 from cdc_flight.core.backfill.lifecycle_spec import lifecycle_sql
 from cdc_flight.core.log.ingest_log import leased
 from cdc_flight.core.runtime.config import table_name
-from cdc_flight.positions import current_lsn, role_of
-from cdc_flight.preflight import connect, query
+from cdc_flight.sources.postgres.positions import current_lsn, role_of
+from cdc_flight.sources.postgres.preflight import connect, query
 
 TOMBSTONE = "deleted:{}"
 

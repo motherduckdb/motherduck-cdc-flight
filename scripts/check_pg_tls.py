@@ -23,9 +23,9 @@ import os  # noqa: E402
 import psycopg2  # noqa: E402
 from psycopg2.extensions import make_dsn, parse_dsn  # noqa: E402
 
-from cdc_flight import pg_ca  # noqa: E402
 from cdc_flight.core.runtime.config import IngestConfig  # noqa: E402
-from cdc_flight.preflight import connect, ipv4_refusal  # noqa: E402
+from cdc_flight.sources.postgres import ca as pg_ca  # noqa: E402
+from cdc_flight.sources.postgres.preflight import connect, ipv4_refusal  # noqa: E402
 
 
 def main():

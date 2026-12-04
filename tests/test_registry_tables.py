@@ -27,7 +27,12 @@ from cdc_flight.core.backfill import table_set
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig, configured_tables
 from cdc_flight.membership import add_table, remove_table
-from cdc_flight.preflight import PreflightError, check, query, registered_slot_missing
+from cdc_flight.sources.postgres.preflight import (
+    PreflightError,
+    check,
+    query,
+    registered_slot_missing,
+)
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
 

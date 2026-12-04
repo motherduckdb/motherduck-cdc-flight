@@ -34,8 +34,9 @@ from cdc_flight.core.log.format2 import Binding, UnitConfig
 from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
 from cdc_flight.ingest import run_once
-from cdc_flight.pgoutput import Cell, Event, Relation, normalize
-from cdc_flight.preflight import (
+from cdc_flight.source import Source
+from cdc_flight.sources.postgres.pgoutput import Cell, Event, Relation, normalize
+from cdc_flight.sources.postgres.preflight import (
     FAILOVER_AURORA,
     FAILOVER_EXTERNAL,
     FAILOVER_PRIMARY,
@@ -43,7 +44,6 @@ from cdc_flight.preflight import (
     check,
     query,
 )
-from cdc_flight.source import Source
 
 UNCHANGED = object()
 TEXT, INT4, BOOL = 25, 23, 16

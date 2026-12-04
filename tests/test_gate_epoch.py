@@ -29,9 +29,9 @@ from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.retention import table_owner
 from cdc_flight.core.runtime.config import BackfillConfig
-from cdc_flight.epoch import begin_epoch
 from cdc_flight.ingest import run_once
-from cdc_flight.preflight import PreflightError, query
+from cdc_flight.sources.postgres.epoch import begin_epoch
+from cdc_flight.sources.postgres.preflight import PreflightError, query
 
 
 def change_every_table(workload, x):

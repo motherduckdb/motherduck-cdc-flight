@@ -25,7 +25,7 @@ from dataclasses import asdict, dataclass, fields
 
 import duckdb
 
-from cdc_flight import explain, pg_ca
+from cdc_flight import explain
 from cdc_flight.action_base import (
     EXIT,
     InputError,
@@ -54,6 +54,7 @@ from cdc_flight.core.runtime.config import table_name as split_table
 from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.delete_source import delete_source, preview_delete, source_row
 from cdc_flight.flightlog import Run
+from cdc_flight.sources.postgres import ca as pg_ca
 
 KEYS = FLIGHT_CONFIG["delete-source"]
 WAIT = 120

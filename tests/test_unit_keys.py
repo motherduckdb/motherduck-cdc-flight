@@ -211,8 +211,8 @@ def test_new_identity_k_updates_and_deletes_keep_capturing_with_an_old_projectio
 
     from cdc_flight.core.log.format2 import OLD_KEY, UnitConfig
     from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
-    from cdc_flight.pgoutput import decode
-    from cdc_flight.preflight import catalog_key, query
+    from cdc_flight.sources.postgres.pgoutput import decode
+    from cdc_flight.sources.postgres.preflight import catalog_key, query
 
     source, _ = pg_phase1
     source.execute("CREATE TABLE others (id int PRIMARY KEY)")

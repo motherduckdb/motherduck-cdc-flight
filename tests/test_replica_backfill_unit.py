@@ -400,7 +400,7 @@ def test_waiting_for_primary_continues_the_chain_and_is_bounded():
 
 def test_epoch_refuses_a_changed_timeline_on_a_standby_and_reads_nothing_on_a_primary():
     from cdc_flight.core.log.ingest_common import SourceMismatch
-    from cdc_flight.epoch import same_timeline
+    from cdc_flight.sources.postgres.epoch import same_timeline
 
     class Log:
         def __init__(self, timeline):

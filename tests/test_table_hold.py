@@ -22,7 +22,7 @@ from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import TableHeld, table_owner
 from cdc_flight.ingest import run_once
 from cdc_flight.membership import add_table, remove_table
-from cdc_flight.preflight import PreflightError, query
+from cdc_flight.sources.postgres.preflight import PreflightError, query
 
 
 def slot_position(source, ingest):
@@ -506,7 +506,7 @@ def test_a_failed_publish_over_a_retired_mirror_frees_its_lease_at_once(stores, 
 
 @pytest.mark.postgres
 def test_a_stale_classification_does_not_re_hold_a_relabelled_table(stores, schema_source):  # noqa: F811
-    from cdc_flight.preflight import check
+    from cdc_flight.sources.postgres.preflight import check
 
     source, ingest, log, backfill, apply = schema_source
     schema = source.schema

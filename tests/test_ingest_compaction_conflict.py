@@ -27,7 +27,7 @@ from cdc_flight.core.log import format2 as f2
 from cdc_flight.core.log.ingest_log import GuardedIngestConflict
 from cdc_flight.core.log.retention2 import Retention2
 from cdc_flight.ingest import run_once
-from cdc_flight.preflight import query
+from cdc_flight.sources.postgres.preflight import query
 
 OLD_DAY = "20000101"
 WAIT = 30  # seconds: a stuck interleaving fails loudly instead of hanging

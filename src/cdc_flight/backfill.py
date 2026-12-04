@@ -32,7 +32,6 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from psycopg2 import sql
 
-from cdc_flight import row_security
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply import deletes_mode, sql_fold, sql_path
 from cdc_flight.core.apply.apply import (
@@ -80,9 +79,9 @@ from cdc_flight.core.log.retention import (
 )
 from cdc_flight.core.ops.releases import deletes_ready, identity_default_from
 from cdc_flight.core.runtime.config import quoted, table_name
-from cdc_flight.pg_connect import catalog_key, check_formats, connect, query
-from cdc_flight.positions import PRIMARY, current_sql
-from cdc_flight.sources.postgres import marker
+from cdc_flight.sources.postgres import marker, row_security
+from cdc_flight.sources.postgres.connect import catalog_key, check_formats, connect, query
+from cdc_flight.sources.postgres.positions import PRIMARY, current_sql
 
 logger = logging.getLogger(__name__)
 

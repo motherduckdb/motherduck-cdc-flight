@@ -9,7 +9,7 @@ import uuid
 import psycopg2
 from psycopg2 import sql
 
-from cdc_flight.pgoutput import Decoder
+from cdc_flight.sources.postgres.pgoutput import Decoder
 
 
 class Source:

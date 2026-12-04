@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass, fields
 
 import duckdb
 
-from cdc_flight import explain, membership, pg_ca
+from cdc_flight import explain, membership
 from cdc_flight.action_base import (
     EXIT,
     InputError,
@@ -69,6 +69,7 @@ from cdc_flight.core.runtime.config import (
 from cdc_flight.core.runtime.config import table_name as split_table
 from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.flightlog import Run
+from cdc_flight.sources.postgres import ca as pg_ca
 
 logger = logging.getLogger(__name__)
 
@@ -463,7 +464,7 @@ def main(owner, environ=None):
 
     def pg():
         nonlocal pg_con
-        from cdc_flight.preflight import connect
+        from cdc_flight.sources.postgres.preflight import connect
 
         dsn = environ.get(owner.dsn_env, "")
         if not dsn:

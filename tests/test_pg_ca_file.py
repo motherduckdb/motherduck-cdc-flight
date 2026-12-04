@@ -12,8 +12,8 @@ from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.x509.oid import NameOID
 
-from cdc_flight import pg_ca
 from cdc_flight.deploy import build_flight
+from cdc_flight.sources.postgres import ca as pg_ca
 
 SHA = "0" * 40
 NOW = datetime.datetime.now(datetime.timezone.utc)

@@ -10,7 +10,7 @@ from cdc_flight.core.log.format2 import Chunk as Chunk2
 from cdc_flight.core.log.ingest_log import SourceMismatch
 from cdc_flight.core.log.spool2 import Spool as Spool2
 from cdc_flight.core.log.unit_progress import Progress
-from cdc_flight.preflight import query
+from cdc_flight.sources.postgres.preflight import query
 
 logger = logging.getLogger(__name__)
 

@@ -27,10 +27,10 @@ from cdc_flight.core.log.compact import CompactConfig, run_compaction
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
-from cdc_flight.epoch import begin_epoch
 from cdc_flight.flightlog import Run
 from cdc_flight.ingest import run_once
-from cdc_flight.preflight import query
+from cdc_flight.sources.postgres.epoch import begin_epoch
+from cdc_flight.sources.postgres.preflight import query
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
 PG = pytest.mark.postgres

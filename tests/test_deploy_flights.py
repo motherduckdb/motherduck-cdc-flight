@@ -20,7 +20,7 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SHA = "89abcdef0123456789abcdef0123456789abcdef"
 ALL = list(df.ORDER)
 # The example names rds-global.
-from cdc_flight import pg_ca as _cas  # noqa: E402
+from cdc_flight.sources.postgres import ca as _cas  # noqa: E402
 
 CA = "rds-global" if "rds-global" in _cas.CAS else "rds-us-east-1"
 CORE_AND_ACTIONS = [c for c in df.ORDER if c not in df.DESTRUCTIVE]

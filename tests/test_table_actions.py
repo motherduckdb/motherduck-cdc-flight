@@ -24,8 +24,8 @@ from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.backfill.table_actions import confirmation, parse_lsn, unit_confirmation
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.log.retention import table_owner
-from cdc_flight.epoch import lsn_text
 from cdc_flight.flightlog import Run
+from cdc_flight.sources.postgres.epoch import lsn_text
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
 OTHER_T = "public.other"

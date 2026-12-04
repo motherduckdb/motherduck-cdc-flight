@@ -16,8 +16,8 @@ import psycopg2
 import psycopg2.errors
 
 from cdc_flight.core.errors import SlotUnusable
-from cdc_flight.pg_connect import query
-from cdc_flight.positions import PRIMARY, current_lsn
+from cdc_flight.sources.postgres.connect import query
+from cdc_flight.sources.postgres.positions import PRIMARY, current_lsn
 
 logger = logging.getLogger(__name__)
 

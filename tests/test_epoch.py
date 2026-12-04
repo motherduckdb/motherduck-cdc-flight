@@ -333,7 +333,8 @@ def test_transition_whose_lease_lapsed_writes_nothing(stores, tmp_path):
 def test_new_epoch_command_parses_and_ignores_the_configured_epoch(capsys):
     from types import SimpleNamespace
 
-    from cdc_flight import cli, epoch
+    from cdc_flight import cli
+    from cdc_flight.sources.postgres import epoch
 
     calls = []
 

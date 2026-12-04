@@ -13,7 +13,7 @@ from cdc_flight import bootstrap as provisioning
 from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.core.log.ingest_log import SourceMismatch
 from cdc_flight.core.runtime import runtime
-from cdc_flight.preflight import SourceInfo, connection_options
+from cdc_flight.sources.postgres.preflight import SourceInfo, connection_options
 
 
 @pytest.fixture
@@ -121,7 +121,7 @@ def test_bootstrap_legacy_refusal_precedes_postgresql_io(database, monkeypatch):
 
 
 def test_bootstrap_records_the_preflight_slot_position_and_ownership(database, monkeypatch):
-    from cdc_flight import preflight
+    from cdc_flight.sources.postgres import preflight
 
     con, cfg = database
     calls = []
@@ -168,7 +168,7 @@ def test_connection_options_pin_the_closed_text_contract_after_dsn_options():
 
 
 def test_binding_is_observed_on_the_real_replication_session(pg_dsn, pg_version):
-    from cdc_flight.text_settings import DEFAULT_SETTINGS
+    from cdc_flight.sources.postgres.text_settings import DEFAULT_SETTINGS
 
     cfg = config(dsn=pg_dsn, allow_local=True)
     observed, major = provisioning.source_binding(cfg)
@@ -181,7 +181,7 @@ def test_binding_is_observed_on_the_real_replication_session(pg_dsn, pg_version)
     "stage", ["after_initialize", "after_objects_created", "before_register", "after_register"]
 )
 def test_partial_bootstrap_never_silently_adopts_or_loses_ownership(database, monkeypatch, stage):
-    from cdc_flight import preflight
+    from cdc_flight.sources.postgres import preflight
 
     con, cfg = database
     calls = []
@@ -226,7 +226,7 @@ def test_concurrent_bootstrap_loser_never_provisions_or_claims_objects(tmp_path,
     import threading
     from concurrent.futures import ThreadPoolExecutor
 
-    from cdc_flight import preflight
+    from cdc_flight.sources.postgres import preflight
 
     path = tmp_path / "bootstrap_race.duckdb"
     barrier = threading.Barrier(2)
@@ -272,8 +272,9 @@ def test_retained_slot_bootstrap_records_actual_anchor_and_starts_explicitly(
     pg_phase1,  # noqa: F811
     monkeypatch,
 ):
-    from cdc_flight import ingest, preflight, replication
-    from cdc_flight.replication import ReplicationStream
+    from cdc_flight import ingest
+    from cdc_flight.sources.postgres import preflight, replication
+    from cdc_flight.sources.postgres.replication import ReplicationStream
 
     source, cfg = pg_phase1
     original = preflight.check(cfg, create_objects=True).initial_lsn
@@ -341,7 +342,7 @@ def test_read_only_open_refuses_incomplete_bootstrap_and_wrong_owner_before_muta
 def test_missing_objects_probe_does_not_poison_the_following_explicit_bootstrap(
     database, monkeypatch
 ):
-    from cdc_flight import preflight
+    from cdc_flight.sources.postgres import preflight
 
     con, cfg = database
     monkeypatch.setattr(provisioning, "source_binding", lambda cfg: (binding3(), 16))

@@ -297,7 +297,7 @@ APPLY_STATE: Mapping[str, tuple[str, int]] = {
     "core.backfill.table_actions:accept_types": ("out_of_scope", 1),
     "core.backfill.table_actions:set_dropped_columns": ("out_of_scope", 1),
     "core.backfill.table_actions:set_deletes": ("out_of_scope", 1),
-    "type_identity:accept": ("out_of_scope", 1),
+    "sources.postgres.type_identity:accept": ("out_of_scope", 1),
 }
 # Statements that assign apply_state.generation_id (INSERT or SET), by site: publish's
 # premise (claim exclusivity) holds only while this set is exactly these.
@@ -316,7 +316,10 @@ MIRROR_DDL: Mapping[str, tuple[str, int]] = {
     "core.apply.append_apply:kept_refusal": ("out_of_scope", 1),  # an error message
     "delete_source:_drop": ("out_of_scope", 1),  # delete-source (S4 part 2)
     "delete_source:observe": ("out_of_scope", 1),
-    "preflight:membership_plan": ("out_of_scope", 1),  # ALTER PUBLICATION ... DROP TABLE text
+    "sources.postgres.preflight:membership_plan": (
+        "out_of_scope",
+        1,
+    ),  # ALTER PUBLICATION ... DROP TABLE text
     "core.log.retention2:Retention2.drop_partition": ("out_of_scope", 1),
     "store:Store.compact": ("out_of_scope", 1),  # Phase 0
 }

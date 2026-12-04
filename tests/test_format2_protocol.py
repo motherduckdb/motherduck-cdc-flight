@@ -14,7 +14,7 @@ import pgstream  # noqa: E402
 
 from cdc_flight.core.log import format2 as f2  # noqa: E402
 from cdc_flight.core.runtime.config import IngestConfig  # noqa: E402
-from cdc_flight.pgoutput import Cell  # noqa: E402
+from cdc_flight.sources.postgres.pgoutput import Cell  # noqa: E402
 
 SETTINGS = tuple(
     zip(

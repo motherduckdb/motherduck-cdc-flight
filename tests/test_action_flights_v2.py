@@ -841,7 +841,7 @@ class RealAddCore:
         from test_ingest_pipeline import prepared
 
         from cdc_flight.ingest import run_once
-        from cdc_flight.preflight import connect
+        from cdc_flight.sources.postgres.preflight import connect
 
         # Units close only at a run's heartbeat marker (or its end), so every batch
         # appended before it ends inside the open unit. With 10-commit units, PostgreSQL
@@ -1014,7 +1014,7 @@ def test_membership_decision_fields_are_pinned():
 # epoch is anchored where PostgreSQL actually advanced). --------------------------------
 
 from cdc_flight import epoch_flight as ef  # noqa: E402
-from cdc_flight.epoch import EpochError, EpochResult  # noqa: E402
+from cdc_flight.sources.postgres.epoch import EpochError, EpochResult  # noqa: E402
 
 EPOCH_OWNER = ef.Owner("src", slot="s", publication="p", heartbeat="public.pulse")
 TARGET = END + 0x1000
@@ -1164,7 +1164,7 @@ class RealEpochCore:
         from test_ingest_pipeline import prepared
 
         from cdc_flight.ingest import run_once
-        from cdc_flight.preflight import query
+        from cdc_flight.sources.postgres.preflight import query
 
         # Units close only at a run's heartbeat marker (or its end), so every batch
         # appended before it ends inside the open unit. With 10-commit units, PostgreSQL

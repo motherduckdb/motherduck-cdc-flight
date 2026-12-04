@@ -325,7 +325,7 @@ def test_waiting_for_primary_writes_its_status_never_its_message(
 ):
     """cli.py's waiting_for_primary prints str(exc); the run logs keep the status only."""
     from cdc_flight import bootstrap, ops_ingest
-    from cdc_flight.standby import WaitingForPrimary
+    from cdc_flight.sources.postgres.standby import WaitingForPrimary
 
     for key, value in dict(
         CDC_SOURCE_ID="s", CDC_TABLES='["public.t"]', CDC_HEARTBEAT_WRITER="external"
@@ -696,7 +696,7 @@ class FailingLogs(Kept):
 
 def test_a_failing_logs_write_leaves_the_cli_runs_exit_and_status(logs_on, ops_con, monkeypatch):
     from cdc_flight import bootstrap, ops_ingest
-    from cdc_flight.standby import WaitingForPrimary
+    from cdc_flight.sources.postgres.standby import WaitingForPrimary
 
     for key, value in dict(
         CDC_SOURCE_ID="s", CDC_TABLES='["public.t"]', CDC_HEARTBEAT_WRITER="external"

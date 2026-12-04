@@ -29,8 +29,8 @@ from cdc_flight.core.ops import ops_apply, ops_compact
 from cdc_flight.core.ops.ops import write_audit
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.ingest import run_once
-from cdc_flight.preflight import check, query
 from cdc_flight.sources.postgres import slots as slot_obs
+from cdc_flight.sources.postgres.preflight import check, query
 
 
 @pytest.fixture

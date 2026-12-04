@@ -32,7 +32,7 @@ from cdc_flight.core.ops.releases import (
 )
 from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.membership import add_table
-from cdc_flight.preflight import query
+from cdc_flight.sources.postgres.preflight import query
 
 PG = pytest.mark.postgres
 

@@ -22,8 +22,8 @@ from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.retention import table_owner
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.ingest import run_once
-from cdc_flight.preflight import query
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.preflight import query
 
 CASES = ("t_default", "t_type", "t_rename", "t_drop", "t_drop_alone", "t_readd", "t_trunc")
 

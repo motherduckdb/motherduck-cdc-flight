@@ -345,7 +345,7 @@ def test_the_types_report_keeps_a_stored_text_type_on_a_native_mirror():
     """`cdc-flight-tables types` on a revision-2 mirror whose uuid column an older build
     stored as text (oid 25): the source's uuid retype is a held retype under the same
     mirror type (VARCHAR), not a mirror type change it would skip."""
-    from cdc_flight.type_identity import MirrorTypes, _compare
+    from cdc_flight.sources.postgres.type_identity import MirrorTypes, _compare
 
     stored = MirrorTypes([Column("u", "VARCHAR", 25, -1)], types=NATIVE, keys=("id",))
     assert _compare(stored, {"u": (2950, -1)}) == [("u", [25, -1], [2950, -1], "holds")]

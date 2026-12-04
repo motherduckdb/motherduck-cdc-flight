@@ -10,8 +10,8 @@ import psycopg2.extras
 import pytest
 from test_replica_capture import Snapshots, dba_setup, pair, query, replayed  # noqa: F401
 
-from cdc_flight.positions import STANDBY
 from cdc_flight.sources.postgres import capture
+from cdc_flight.sources.postgres.positions import STANDBY
 
 pytestmark = pytest.mark.replica
 

@@ -35,7 +35,7 @@ from cdc_flight.core.log.ingest_log import LeaseBusy
 from cdc_flight.core.log.ingest_log import leased as _leased
 from cdc_flight.core.ops.releases import release_status
 from cdc_flight.core.runtime.config import quoted, table_name
-from cdc_flight.preflight import (
+from cdc_flight.sources.postgres.preflight import (
     PreflightError,
     catalog_key,
     full_statement,

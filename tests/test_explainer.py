@@ -32,7 +32,7 @@ from cdc_flight.core.runtime.chain import ApplyChain, BackfillChain, after_backf
 from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.flightlog import Run, Stages
 from cdc_flight.ingest import run_once
-from cdc_flight.preflight import PreflightError, connect, query
+from cdc_flight.sources.postgres.preflight import PreflightError, connect, query
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = (

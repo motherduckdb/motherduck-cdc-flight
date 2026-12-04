@@ -31,8 +31,7 @@ from dataclasses import asdict, dataclass, fields
 
 import duckdb
 
-from cdc_flight import epoch as epoch_module
-from cdc_flight import explain, pg_ca
+from cdc_flight import explain
 from cdc_flight.action_base import (
     EXIT,
     InputError,
@@ -64,8 +63,10 @@ from cdc_flight.core.runtime.config import (
 )
 from cdc_flight.core.runtime.config import table_name as split_table
 from cdc_flight.core.runtime.runtime import open_log
-from cdc_flight.epoch import EpochError, begin_epoch, preview_epoch
 from cdc_flight.flightlog import Run
+from cdc_flight.sources.postgres import ca as pg_ca
+from cdc_flight.sources.postgres import epoch as epoch_module
+from cdc_flight.sources.postgres.epoch import EpochError, begin_epoch, preview_epoch
 
 logger = logging.getLogger(__name__)
 

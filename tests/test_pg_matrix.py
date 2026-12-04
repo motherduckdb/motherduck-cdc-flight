@@ -7,8 +7,8 @@ import pytest
 from psycopg2 import sql
 
 from cdc_flight.core.runtime.config import IngestConfig
-from cdc_flight.preflight import PreflightError, check, query
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.preflight import PreflightError, check, query
 
 pytestmark = pytest.mark.postgres
 

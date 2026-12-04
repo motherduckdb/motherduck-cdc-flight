@@ -147,11 +147,13 @@ def main():
         return backfill_main(args)
     # Each command imports its own modules, before any I/O (tests/authority_scan.py
     # follows these imports for each command's authority).
-    from cdc_flight import epoch, ops_ingest, pg_ca
+    from cdc_flight import ops_ingest
     from cdc_flight.bootstrap import bootstrap_log
     from cdc_flight.core.runtime.runtime import open_log
     from cdc_flight.ingest import observe_after_failure, run_once
-    from cdc_flight.standby import WaitingForPrimary
+    from cdc_flight.sources.postgres import ca as pg_ca
+    from cdc_flight.sources.postgres import epoch
+    from cdc_flight.sources.postgres.standby import WaitingForPrimary
 
     config = IngestConfig.from_env()
     try:
@@ -701,11 +703,11 @@ def backfill_main(args):
     flag also come from CDC_BACKFILL_TABLE and CDC_BACKFILL_ABANDON=1. Inside a Flight
     the run re-triggers itself (resume only) until the generation is published,
     failed or idle; see chain.after_backfill."""
-    from cdc_flight import pg_ca
     from cdc_flight.backfill import Backfill
     from cdc_flight.core.ops import ops_apply
     from cdc_flight.core.ops.releases import record_release
-    from cdc_flight.pg_connect import query
+    from cdc_flight.sources.postgres import ca as pg_ca
+    from cdc_flight.sources.postgres.connect import query
 
     config = BackfillConfig.from_env()
     table = args.table or os.getenv("CDC_BACKFILL_TABLE", "")
