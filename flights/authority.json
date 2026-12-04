@@ -888,8 +888,8 @@
     },
     {
       "kind": "pg_write",
-      "module": "append_backfill",
-      "function": "_create_slot",
+      "module": "sources.postgres.snapshot",
+      "function": "export_primary",
       "token": "replication_slot",
       "effect": "executes",
       "commands": [
@@ -899,8 +899,8 @@
     },
     {
       "kind": "pg_write",
-      "module": "standby_backfill",
-      "function": "_create_export_slot",
+      "module": "sources.postgres.snapshot",
+      "function": "export_standby",
       "token": "replication_slot",
       "effect": "executes",
       "commands": [

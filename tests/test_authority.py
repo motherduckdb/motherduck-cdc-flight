@@ -362,8 +362,12 @@ def test_canary_a_module_reached_only_through_a_function_level_import_is_scanned
     assert "standby_backfill" in set(_imports(tree))
     assert "standby_backfill" in REACH["backfill"]
     assert "standby_backfill" in flight_modules()
-    found = scan_all(["standby_backfill"])
-    assert ("pg_write", "standby_backfill", "_create_export_slot", "replication_slot") in found
+    # Its export slot is created through it (sources.postgres.snapshot, since the backfill
+    # seam's B3): reached only through that function-level import, and scanned.
+    assert "sources.postgres.snapshot" in REACH["backfill"]
+    found = scan_all(["sources.postgres.snapshot"])
+    site = ("pg_write", "sources.postgres.snapshot", "export_standby", "replication_slot")
+    assert site in found
     fake = "import os\ndef f():\n    from cdc_flight import hidden_mod\n"
     assert list(_imports(ast.parse(fake))) == ["hidden_mod"]
 

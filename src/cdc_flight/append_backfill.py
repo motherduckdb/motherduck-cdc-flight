@@ -11,16 +11,14 @@ append rules; publication keeps a replaced mirror aside. A run that ends during 
 copy fails the generation (its snapshot is gone), hence the size limit."""
 
 import tempfile
-import threading
 import time
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
 import duckdb
-import psycopg2
 import pyarrow as pa
 import pyarrow.parquet as pq
-from psycopg2 import errors, sql
 
 from cdc_flight.backfill import (
     BackfillResult,
@@ -57,12 +55,17 @@ from cdc_flight.core.apply.mirror import (
 )
 from cdc_flight.core.backfill import generation_commands as commands
 from cdc_flight.core.backfill.generations import ACTIVE
+from cdc_flight.core.errors import ReadFailed
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
 from cdc_flight.core.runtime.config import quoted, table_name
-from cdc_flight.sources.postgres import row_security
-from cdc_flight.sources.postgres.connect import check_formats, connect, query
-from cdc_flight.sources.postgres.positions import PRIMARY, current_sql
+from cdc_flight.sources.postgres import faults, reads, snapshot
+from cdc_flight.sources.postgres.snapshot import (  # noqa: F401 (their callers' names)
+    CAPABILITY,
+    connect_refusal,
+    lsn_int,
+    source_refusal,
+)
 
 MODE = "append_snapshot"
 # The slot wait (Q5; below every lease TTL, which is at least 900 s) and the copy rate
@@ -70,52 +73,16 @@ MODE = "append_snapshot"
 SLOT_WAIT_SECONDS = 300
 COPY_RATE = 4 * 1024 * 1024
 SLOT_PREFIX = "cdc_snap_"
-CAPABILITY = "the backfill's role lacks replication capability (needed for the snapshot's slot)"
 
 
-def connect_refusal(exc):
-    """A replication connection's failure, by its message (connect errors carry no
-    SQLSTATE): a missing capability, a full server, or anything else."""
-    text = str(exc).strip()
-    lower = text.lower()
-    if "permission" in lower or "replication role" in lower or "superuser" in lower:
-        return CAPABILITY
-    if "max_wal_senders" in lower or "too many" in lower or "slots are in use" in lower:
-        return "no free replication slot or walsender for the snapshot; retry later"
-    return "replication connection failed: " + (text.splitlines() or ["unknown"])[0]
-
-
-def lsn_int(text):
-    high, low = text.split("/")
-    return (int(high, 16) << 32) + int(low, 16)
-
-
-def source_refusal(pg, config, relation_id, columns=None, excluded=()):
-    """Why the source table can't be snapshotted, or None: kind, identity, publication,
-    and (inside the snapshot) the generation's columns (`excluded`: its excluded names,
-    never generation columns)."""
-    found = query(pg, "SELECT relkind,relreplident FROM pg_class WHERE oid=%s", [relation_id])
-    if not found or tuple(found[0]) != ("r", "f"):
-        return "needs a non-partitioned table with REPLICA IDENTITY FULL"
-    if not query(
-        pg,
-        "SELECT 1 FROM pg_publication_rel r JOIN pg_publication p ON p.oid=r.prpubid "
-        "WHERE p.pubname=%s AND r.prrelid=%s",
-        [config.publication, relation_id],
-    ):
-        return f"is not in the publication {config.publication}"
-    if columns is not None and [
-        tuple(r)
-        for r in query(
-            pg,
-            "SELECT attname,atttypid,atttypmod FROM pg_attribute WHERE attrelid=%s AND attnum>0 "
-            "AND NOT attisdropped AND attgenerated='' ORDER BY attnum",
-            [relation_id],
-        )
-        if r[0] not in excluded
-    ] != [(c.name, c.type_oid, c.typmod) for c in columns]:
-        return "changed its columns"
-    return None
+@contextmanager
+def failing():
+    """The source's snapshot refusals (core.errors.ReadFailed: SnapshotRefused, with the
+    text it always had) fail the generation; anything else propagates as raised."""
+    try:
+        yield
+    except ReadFailed as exc:
+        raise GenerationFailed(str(exc)) from exc
 
 
 def refusal(backfill, table, relation_id):
@@ -139,32 +106,8 @@ def refusal(backfill, table, relation_id):
     kept = kept_refusal(backfill, *table_name(table))
     if kept and (decision != "start" or _mirror_exists(backfill, *table_name(table))):
         return kept
-    why = source_refusal(pg, config, relation_id)
-    if why:
-        return why
-    size = query(pg, "SELECT pg_table_size(%s)", [relation_id])[0][0]
-    if size > config.append_snapshot_max_bytes:
-        return (
-            f"is {size} bytes, over the append snapshot limit {config.append_snapshot_max_bytes}"
-            " (CDC_APPEND_SNAPSHOT_MAX_BYTES): use start-from-log, or raise the limit"
-        )
-    if int(query(pg, "SHOW server_version_num")[0][0]) < 170000:
-        threshold = query(pg, "SHOW old_snapshot_threshold")[0][0]
-        if threshold not in ("-1", "-1min"):
-            return f"needs old_snapshot_threshold=-1 (it is {threshold}), or use start-from-log"
-    # Capability is probed, never read from pg_roles (managed providers).
-    # The probe briefly takes a walsender of its own.
-    try:
-        connect(config, replication=True, keepalive=True).close()
-    except psycopg2.Error as exc:
-        return connect_refusal(exc)
-    free = query(
-        pg,
-        "SELECT least(current_setting('max_replication_slots')::int-(SELECT count(*) FROM "
-        "pg_replication_slots),current_setting('max_wal_senders')::int-(SELECT count(*) "
-        "FROM pg_stat_replication))",
-    )[0][0]
-    return None if free > 0 else "no free replication slot or walsender; retry later"
+    # The source's checks (sources/postgres/snapshot.py), in the order they always had.
+    return snapshot.refusal(pg, config, relation_id)
 
 
 def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
@@ -228,36 +171,6 @@ def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
     return backfill.generation(generation), 1
 
 
-def _create_slot(repl, slot, wait):
-    """CREATE_REPLICATION_SLOT under an idempotent cancel timer: (C, snapshot)."""
-    done = threading.Event()
-    timer = threading.Timer(max(wait, 0.1), lambda: done.is_set() or repl.cancel())
-    timer.daemon = True
-    timer.start()
-    try:
-        with repl.cursor() as cur:
-            cur.execute(
-                f"CREATE_REPLICATION_SLOT {slot} TEMPORARY LOGICAL pgoutput EXPORT_SNAPSHOT"
-            )
-            _, point, snapshot, _ = cur.fetchone()
-    except errors.QueryCanceled as exc:
-        raise GenerationFailed(
-            f"a long-running source transaction delayed the snapshot past {int(wait)} s "
-            "(see pg_stat_activity and pg_prepared_xacts); retry later"
-        ) from exc
-    except errors.InsufficientPrivilege as exc:
-        raise GenerationFailed(CAPABILITY) from exc
-    except (errors.ConfigurationLimitExceeded, errors.ObjectNotInPrerequisiteState) as exc:
-        raise GenerationFailed(
-            f"the server refused the snapshot's slot ({type(exc).__name__}): no free "
-            "replication slot or walsender, or a setting it needs; retry later"
-        ) from exc
-    finally:
-        done.set()
-        timer.cancel()
-    return lsn_int(point), snapshot
-
-
 def copy(backfill, table, gen, token, *, deadline=None, fault=None):
     """Slot, import, close the slot's connection, copy in batches, then C and
     `catching_up` in one commit. A failure anywhere fails the generation."""
@@ -272,22 +185,17 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
         raise GenerationFailed("no time left in this run for the snapshot copy")
     repl = imp = None
     try:
-        try:
-            repl = connect(config, replication=True, keepalive=True)
-        except psycopg2.Error as exc:
-            raise GenerationFailed(connect_refusal(exc)) from exc
-        snapshot_lsn, snapshot = _create_slot(repl, SLOT_PREFIX + generation_id[:12], wait)
+        with failing():
+            repl = snapshot.replication(config)
+            export = snapshot.export_primary(repl, SLOT_PREFIX + generation_id[:12], wait)
+        snapshot_lsn = export.lsn
         if fault:
             fault("after_slot")
         if snapshot_lsn < gen["pin_lsn"]:
             raise GenerationFailed("the snapshot's consistent point is below the pin")
-        imp = connect(config, keepalive=True)  # autocommit: no transaction open yet
-        check_formats(lambda n: query(imp, "SHOW " + n)[0][0])
+        imp = snapshot.connect_import(config)  # autocommit: no transaction open yet
         # An explicit REPEATABLE READ BEGIN, no transaction open before it.
-        imp.set_session(isolation_level="REPEATABLE READ", readonly=True, autocommit=False)
-        cur = imp.cursor()
-        cur.execute("SET TRANSACTION SNAPSHOT %s", [snapshot])
-        cur.execute("SET LOCAL idle_in_transaction_session_timeout=0")
+        cur = snapshot.import_snapshot(imp, export.name)
         repl.close()  # at once: the slot and its catalog_xmin go
         repl = None
         if fault:
@@ -298,7 +206,7 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
         if why:
             raise GenerationFailed(f"before the snapshot, the source table {why}")
         if deadline is not None:
-            size = query(imp, "SELECT pg_table_size(%s)", [gen["relation_id"]])[0][0]
+            size = snapshot.table_size(imp, gen["relation_id"])
             if time.monotonic() + size / COPY_RATE > deadline:
                 raise GenerationFailed("the copy can't finish in this run: use start-from-log")
         # Row-level security (row_security.py): the checks run on backfill.pg (the same
@@ -308,24 +216,24 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
         relation = (gen["relation_id"], *table_name(table))
         with (
             rls_failures(relation, backfill.pg),
-            row_security.guarded_read(imp, backfill.pg, *relation),
+            snapshot.guarded(imp, backfill.pg, relation),
         ):
             gen = _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault)
-        wal = query(backfill.pg, current_sql(PRIMARY))[0][0]
+        wal = reads.primary_position(backfill.pg).lsn
         with backfill.held(generation_id, token) as lease:
             lease.finish_scan(
                 gen,
                 scan_done=True,
                 snapshot_lsn=snapshot_lsn,
                 marker=generation_id,
-                wal_before_marker=int(wal),
+                wal_before_marker=wal,
             )
         imp.commit()  # releases the snapshot's xmin
         if fault:
             fault("after_scan_done")
-    except (errors.QueryCanceled, errors.SnapshotTooOld, errors.UndefinedTable) as exc:
+    except faults.STOPPED as exc:
         raise GenerationFailed(f"snapshot copy stopped: {type(exc).__name__}") from exc
-    except psycopg2.Error as exc:  # a lost source connection mid-copy
+    except faults.DRIVER_ERROR as exc:  # a lost source connection mid-copy
         raise GenerationFailed(f"snapshot copy failed: {type(exc).__name__}") from exc
     except DATA_ERRORS as exc:  # a value staging can't take
         raise GenerationFailed(f"{type(exc).__name__} in the snapshot copy") from exc
@@ -344,14 +252,10 @@ def _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault):
     commit lsn and time, their row number as the ordinal. Each batch's FETCHes run
     under min(chunk timeout, time left)."""
     config, columns = backfill.config, gen["columns"]
-    select = sql.SQL(",").join(sql.SQL("{}::text").format(sql.Identifier(c.name)) for c in columns)
     staging = backfill.staging_current(gen, table_name(table)[0])["target"]
     names = ",".join(quoted(c.name) for c in columns)
     casts = ",".join(mapping().cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns))
-    with imp.cursor(name=f"cdc_snap_{uuid.uuid4().hex}") as rows_cur:
-        rows_cur.execute(
-            sql.SQL("SELECT {} FROM ONLY {}").format(select, sql.Identifier(*table_name(table)))
-        )
+    with snapshot.open_rows(imp, columns, *table_name(table)) as rows_cur:
         done = False
         while not done:
             seconds = config.chunk_timeout_seconds
@@ -359,7 +263,7 @@ def _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault):
                 seconds = min(seconds, deadline - time.monotonic())
             if seconds <= 0:
                 raise GenerationFailed("the copy didn't finish in one run: use start-from-log")
-            cur.execute(f"SET LOCAL statement_timeout={int(seconds * 1000)}")
+            snapshot.batch_timeout(cur, seconds)
             batch, size = [], 0
             while len(batch) < config.chunk_rows and size < config.max_chunk_bytes:
                 fetched = rows_cur.fetchmany(min(1000, config.chunk_rows - len(batch)))
