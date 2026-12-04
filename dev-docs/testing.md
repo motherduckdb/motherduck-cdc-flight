@@ -14,12 +14,22 @@ uv run pytest -q                 # local; missing PG/MD explicitly skip
 python3 scripts/md_suite.py artifacts/md-suite.log
 ```
 
-The tracked runner uses `.venv/bin/python`, four xdist workers, one-case scheduler
-chunks and `--md-suite` to
-require that all 31 remote cases are collected and pass. It enables MotherDuck,
-excludes opt-in benchmarks, loads token authentication from environment/ignored
-`.env`, and refuses browser authentication. A missing token or PG DSN fails before
-tests run. A missing/renamed allowlisted node or skipped mandatory case cannot be green.
+The tracked runner uses `.venv/bin/python` and runs two phases at the same time, each a
+pytest process with one-case scheduler chunks, under one supervisor and one deadline:
+
+- **Remote:** the 31 allowlisted node ids on four xdist workers, with `--md-suite` to
+  require that all 31 are collected and pass. It enables MotherDuck, loads token
+  authentication from the environment or the ignored `.env`, and refuses browser
+  authentication.
+- **Local:** every other test on six xdist workers, with MotherDuck disabled. The runner
+  removes the token variables and `CDC_TEST_MD` from its environment, the session refuses
+  to start if any is present, `.env` is never read, and any `md:` connection fails. The
+  allowlisted cases are deselected here, so the two phases partition the collection.
+
+A failure in either phase stops the other, as `-x` would, and the summary names the phase
+that stopped the run; a phase stopped that way is reported incomplete, never as a pass.
+Both exclude opt-in benchmarks. A missing token or PG DSN fails before tests run. A
+missing/renamed allowlisted node or skipped mandatory case cannot be green.
 Normal collection generates only selected remote variants; the two mixed secondary
 parameter tables preserve just the selected remote fault/catalog variant. A future
 explicit non-budget remote marker/parameter is deselected, not silently skipped.
@@ -33,7 +43,7 @@ The ten-minute timer starts when the run is admitted, after any external queue:
 | Elapsed | Action |
 | --- | --- |
 | 0–9 min | All selected tests, fixture setup and ordinary teardown run |
-| 9 min | Soft-stop the pytest process group; report budget exceeded |
+| 9 min | Soft-stop both phases' pytest process groups; report budget exceeded |
 | 9m50s | Force-stop remaining workers, including stuck teardown |
 | 10 min | Outer OS watchdog exits with failure; it also bounds supervisor accounting |
 
@@ -45,9 +55,11 @@ its performance target. No remote service can guarantee cleanup after a forced k
 A machine that runs several suites at once can put a queue in front of the runner. Queue
 wait is reported separately and is outside the cap. A queue execs the same tracked
 supervisor; it cannot extend the deadline. A direct invocation of the tracked runner is
-already admitted and has no queue. Each run is four workers, so concurrent runs share
-MotherDuck and local infrastructure. Timing under contention must be measured, not
-inferred by multiplying quiet-run timings.
+already admitted and has no queue. Each run is up to ten workers (four remote and six
+local, at the same time), so a queue admits one run at a time. Runs on one machine
+still share MotherDuck and local infrastructure with anything else running there.
+Timing under contention must be measured, not inferred by multiplying quiet-run
+timings.
 
 ## Coverage that remains, and coverage deliberately reduced
 
@@ -82,7 +94,13 @@ not satisfy the complete bounded suite's `--md-suite` contract.
 ## Results, resources and failures
 
 The runner writes progress/summary to the requested log and failed node ids to
-`<log>.results` as they happen. A directory named `<log>.resources-<run-id>` holds
+`<log>.results` as they happen. Each phase's pytest output goes to `<log>.remote` and
+`<log>.local` while it runs, and is appended to the log, each under a header, when both
+finish; the log's header names both files. After a forced exit by the outer watchdog,
+they aren't appended: read them where they are. Then come one status line per phase and the exit line, which carries each
+phase's exit code and `stopped_by` (the phase that failed first, `deadline`, or
+`none`). Timing events carry `suite_phase`, since both phases' workers are named gw0,
+gw1 and so on. A directory named `<log>.resources-<run-id>` holds
 one JSONL journal per worker. It records MD database names before CREATE (an ambiguous
 response may have created them), successful drops, and PG source namespaces before
 allocation. Configured PG slots/publications carry those unique namespaces, including
