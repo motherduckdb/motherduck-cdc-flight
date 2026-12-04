@@ -930,11 +930,13 @@ class MD:
 
         # The level recorded is this code's: the cdc_flight these deploy tools belong to (the
         # checkout pinned() checked, or the installed release), never some other copy.
-        # releases lives in a subpackage since the 0.4.0 refactor (core/ops): it must be inside
-        # this package, at any depth.
+        # releases lives in a subpackage since the 0.4.0 refactor (core/ops): the module
+        # imported (never an alias shim's file) must resolve inside this package, at any depth;
+        # a path comparison, so a sibling like cdc_flight_old/ is outside.
+        root = origin.HERE.parent.resolve()
         here = Path(releases.__file__).resolve()
-        if origin.HERE.parent not in here.parents:
-            raise RuntimeError(f"cdc_flight is imported from {here}, not {origin.HERE.parent}")
+        if not here.is_relative_to(root):
+            raise RuntimeError(f"cdc_flight is imported from {here}, not {root}")
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):

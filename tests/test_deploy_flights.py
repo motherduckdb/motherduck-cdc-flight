@@ -858,6 +858,30 @@ def test_record_releases_writes_the_levels_in_the_sources_change_log(monkeypatch
     assert con.execute('SELECT count(*) FROM cdc_internal."shop".releases').fetchone() == (0,)
 
 
+def test_record_releases_records_only_this_packages_level(monkeypatch, tmp_path):
+    """The releases module record_releases imports must resolve inside this cdc_flight, at any
+    depth (core/ops since 0.4.0); a copy anywhere else, a sibling whose path only starts with
+    the package root's text included, is refused before anything is read or written."""
+    import duckdb
+
+    from cdc_flight.core.ops import releases
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_internal")
+    md = df.MD(con)
+    assert md.record_releases("shop", []) == "skipped:no_store"  # this package's own module
+    root = df.origin.HERE.parent.resolve()
+    shadows = (
+        tmp_path / "cdc_flight/core/ops/releases.py",
+        root.with_name(root.name + "_old") / "core/ops/releases.py",
+    )
+    for shadow in shadows:
+        monkeypatch.setattr(releases, "__file__", str(shadow))
+        with pytest.raises(RuntimeError, match="cdc_flight is imported from") as raised:
+            md.record_releases("shop", [])
+        assert str(shadow) in str(raised.value) and str(root) in str(raised.value)
+
+
 # --- a PyPI release as `package` --------------------------------------------------------
 
 

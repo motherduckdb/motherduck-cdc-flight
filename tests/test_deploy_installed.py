@@ -3,6 +3,7 @@ unpacked as an index install would leave it (no direct_url.json), deploys only i
 and builds exactly what the checkout builds (charts, notifier, Dive, plan digest)."""
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -19,6 +20,14 @@ sys.path.insert(0, str(ROOT / "tests"))
 import test_deploy_flights as t  # noqa: E402
 
 VERSION = origin.version()
+# CDC_INSTALLED_VENV: a venv with the wheel installed (uv venv; uv pip install <wheel>), so
+# the dependencies come from the wheel's metadata. The installed-copy probes then run with its
+# interpreter against its site-packages, not the unpacked wheel in this venv.
+VENV = os.environ.get("CDC_INSTALLED_VENV")
+
+
+def python():
+    return str(Path(VENV) / "bin/python") if VENV else sys.executable
 
 
 def test_this_checkout_is_checkout_mode(tmp_path):
@@ -40,6 +49,12 @@ def test_this_checkout_is_checkout_mode(tmp_path):
 @pytest.fixture(scope="module")
 def installed(tmp_path_factory):
     """The wheel unpacked into a directory first on sys.path: what an index install leaves."""
+    if VENV:
+        site = subprocess.run(
+            [python(), "-I", "-c", "import sysconfig; print(sysconfig.get_path('purelib'))"],
+            capture_output=True, text=True, check=True,
+        )  # fmt: skip
+        return Path(site.stdout.strip())
     if not shutil.which("uv"):
         pytest.skip("uv is not on PATH")
     out = tmp_path_factory.mktemp("wheel")
@@ -60,7 +75,7 @@ def probe(target, body, tmp_path):
         f"sys.path.insert(1, {str(ROOT / 'tests')!r})\n" + body
     )
     run = subprocess.run(
-        [sys.executable, "-I", str(script)], capture_output=True, text=True, cwd="/", timeout=120
+        [python(), "-I", str(script)], capture_output=True, text=True, cwd="/", timeout=120
     )
     assert run.returncode == 0, run.stderr[-3000:]
     return json.loads(run.stdout.strip().splitlines()[-1])
@@ -272,3 +287,239 @@ def test_a_refusal_names_the_distribution_the_pinned_release_has(monkeypatch):
     monkeypatch.setattr(origin, "installed_version", lambda: "0.3.0")
     with pytest.raises(origin.OriginError, match=r"uvx --from motherduck-cdc-flight==0\.3\.1 "):
         origin.release("0.3.1", "shop.toml")
+
+
+# --- the installed release runs: every module imports, every alias is its target, each
+# --- Flight stub reaches CLI dispatch, the built notifier runs (no MotherDuck, no deploy)
+
+SSH = {
+    "host": "bastion.example.com",
+    "port": 22,
+    "user": "tunnel",
+    "secret": "cdc_ssh",
+    "host_key": "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILK+PwXOJvhFSMkQ0wJu4YBXl0rNgi3mWQGzfFDe5t6x",
+}
+
+
+def test_every_installed_module_imports_from_the_installed_copy(installed, tmp_path):
+    """pkgutil.walk_packages over the installed cdc_flight imports every module, each from the
+    installed copy: a subpackage missing from the wheel (no __init__, no package data) fails."""
+    found = probe(
+        installed,
+        "import importlib, pkgutil, cdc_flight\n"
+        "names, failed = [], {}\n"
+        "def onerror(name):\n"
+        "    failed[name] = 'walk'\n"
+        "for m in pkgutil.walk_packages(cdc_flight.__path__, 'cdc_flight.', onerror=onerror):\n"
+        "    try:\n"
+        "        importlib.import_module(m.name)\n"
+        "        names.append(m.name)\n"
+        "    except BaseException as exc:\n"
+        "        failed[m.name] = repr(exc)[:300]\n"
+        "files = {n: sys.modules[n].__file__ for n in names}\n"
+        "print(json.dumps(dict(names=names, failed=failed, files=files)))\n",
+        tmp_path,
+    )
+    assert found["failed"] == {}
+    src = ROOT / "src"
+    expected = {
+        ".".join(p.relative_to(src).with_suffix("").parts).removesuffix(".__init__")
+        for p in (src / "cdc_flight").rglob("*.py")
+        if "__pycache__" not in p.parts
+    } - {"cdc_flight"}
+    assert set(found["names"]) == expected
+    site = str(Path(installed).resolve())
+    assert [
+        n for n, f in found["files"].items() if not str(Path(f).resolve()).startswith(site)
+    ] == []
+
+
+def test_every_installed_alias_is_its_target_module(installed, tmp_path):
+    """Each alias shim left at an old flat path (R6 of the 0.4.0 refactor) imports, in the
+    installed copy, as the very module it names: the deployed stubs, frozen references and
+    any caller of an old name share one module object."""
+    shims = {}
+    from srcscan import SRC, src_files
+
+    for path in (p for p in src_files(shims=True) if p.parent == SRC):  # aliases are flat
+        text = path.read_text()
+        match = re.search(r"^from cdc_flight\.([\w.]+) import (\w+) as _m$", text, re.M)
+        if match and "sys.modules[__name__] = _m" in text:
+            shims[f"cdc_flight.{path.stem}"] = f"cdc_flight.{match[1]}.{match[2]}"
+    assert shims  # the layout has aliases to check
+    found = probe(
+        installed,
+        "import importlib\n"
+        f"shims = {shims!r}\n"
+        "out = {}\n"
+        "for old, new in shims.items():\n"
+        "    a, b = importlib.import_module(old), importlib.import_module(new)\n"
+        "    out[old] = [a is b, sys.modules[old] is sys.modules[new], b.__file__]\n"
+        "print(json.dumps(out))\n",
+        tmp_path,
+    )
+    site = str(Path(installed).resolve())
+    for old, (same, registered, file) in found.items():
+        assert same and registered, old
+        assert str(Path(file).resolve()).startswith(site), old
+
+
+BUILD = """
+import uuid
+from cdc_flight.deploy import build_flight, origin
+from cdc_flight.core.apply import deletes_mode, drop_mode
+version = origin.installed_version()
+owners = {
+    "table-action": {"source_id": "probe", "backfill_flight": str(uuid.UUID(int=1)),
+                     "compact_flight": str(uuid.UUID(int=2))},
+    "table-membership": {"source_id": "probe", "backfill_flight": str(uuid.UUID(int=1))},
+}
+out = {}
+for command in sorted(build_flight.ENTRY):
+    owner = None
+    if command in build_flight.ACTION_COMMANDS:
+        owner = owners.get(command, {"source_id": "probe"})
+    pg = command in build_flight.PG_COMMANDS
+    baked = dict(
+        pg_ca="rds-us-east-1" if pg else None,
+        ssh=SSH if pg else None,
+        logs_days=7,
+        dropped_columns=next(m for m in drop_mode.MODES if m != drop_mode.DEFAULT)
+        if command in drop_mode.COMMANDS else None,
+        deletes=next(m for m in deletes_mode.MODES if m != deletes_mode.DEFAULT)
+        if command in deletes_mode.COMMANDS else None,
+    )
+    source = build_flight.stub(command, version, version, owner, **baked)
+    out[command] = dict(source=source, baked={**baked, "ssh": pg})
+print(json.dumps(out))
+"""
+
+# Runs a stub as the Flight does (a script, __main__), stopping at the CLI's argument parse:
+# everything before it (version check, bakes, the stub's imports) is the deployed path.
+DISPATCH = """
+import argparse, json, runpy, sys
+site, stub = sys.argv[1], sys.argv[2]
+sys.path.insert(0, site)
+
+
+class Dispatch(BaseException):
+    pass
+
+
+def stop(self, args=None, namespace=None):
+    raise Dispatch()
+
+
+argparse.ArgumentParser.parse_args = stop
+sys.argv = ["main.py"]
+try:
+    runpy.run_path(stub, run_name="__main__")
+    reached = False
+except Dispatch:
+    reached = True
+m = sys.modules
+from cdc_flight.core.apply import deletes_mode, drop_mode
+
+names = ("cdc_flight.cli", "cdc_flight.pg_ca", "cdc_flight.ssh_tunnel", "cdc_flight.drop_mode",
+         "cdc_flight.deletes_mode", "cdc_flight.run_logs")
+pg_ca, ssh, logs = m.get("cdc_flight.pg_ca"), m.get("cdc_flight.ssh_tunnel"), m.get("cdc_flight.run_logs")
+print(json.dumps(dict(
+    reached=reached,
+    argv=sys.argv,
+    files={n: m[n].__file__ for n in names if n in m},
+    baked=dict(
+        pg_ca=pg_ca and pg_ca.baked(),
+        ssh=bool(ssh and ssh.baked()),
+        logs_days=logs and logs._capture and logs._capture.days,
+        dropped_columns=drop_mode._baked,
+        deletes=deletes_mode._baked,
+    ),
+)))
+"""
+
+
+def test_each_installed_flight_stub_runs_to_cli_dispatch(installed, tmp_path):
+    """Each command's stub, built by the installed release with every bake a deploy can add
+    (PG CA, SSH tunnel, logs, dropped-columns and deletes defaults), runs as a script against
+    the installed copy: its version check passes, each bake lands in the installed module the
+    stub names (an alias shim's target), and it reaches the CLI's dispatch."""
+    from cdc_flight.deploy import build_flight
+
+    built = probe(installed, f"SSH = {SSH!r}\n" + BUILD, tmp_path)
+    assert set(built) == set(build_flight.ENTRY)
+    driver = tmp_path / "dispatch.py"
+    driver.write_text(DISPATCH)
+    site = str(Path(installed).resolve())
+    for command, b in built.items():
+        stub = tmp_path / f"{command}.py"
+        stub.write_text(b["source"])
+        run = subprocess.run(
+            [python(), "-I", str(driver), str(installed), str(stub)],
+            capture_output=True, text=True, cwd="/", timeout=120,
+        )  # fmt: skip
+        assert run.returncode == 0, (command, run.stderr[-3000:])
+        lines = run.stdout.strip().splitlines()
+        assert lines[0].startswith("pg-cdc-flight-stub version_check ok "), (command, lines[0])
+        got = json.loads(lines[-1])
+        assert got["reached"], command
+        assert got["argv"][:2] == ["main.py", command]
+        assert got["baked"] == b["baked"], command
+        assert "cdc_flight.cli" in got["files"]
+        for name, file in got["files"].items():
+            assert str(Path(file).resolve()).startswith(site), (command, name)
+
+
+NOTIFIER = """
+import io, os, runpy, urllib.request
+from cdc_flight.deploy import build_notifier
+built = os.path.join(TMP, "notifier_flight.py")
+with open(built, "w") as f:
+    f.write(build_notifier.source())
+for name in [n for n in sys.modules if n == "cdc_flight" or n.startswith("cdc_flight.")]:
+    del sys.modules[name]  # the built file stands alone: nothing of the package
+sys.path[:] = [p for p in sys.path if p not in (SITE, TESTS)]
+import duckdb
+real, opened, posted = duckdb.connect, [], []
+
+
+def connect(target, *args, **kwargs):  # MotherDuck faked: a local cdc_ops
+    opened.append(target)
+    con = real()
+    con.execute(f"ATTACH '{os.path.join(TMP, 'cdc_ops.duckdb')}' AS cdc_ops")
+    con.execute("USE cdc_ops")
+    return con
+
+
+def urlopen(request, *args, **kwargs):  # the network faked
+    posted.append(getattr(request, "full_url", request))
+    return io.BytesIO(b"ok")
+
+
+duckdb.connect, urllib.request.urlopen = connect, urlopen
+os.environ.update({"CDC_ALERT_ROUTES": "slack", "cdc_alerts_SLACK_WEBHOOK_URL": "https://hooks.invalid/x"})
+try:
+    runpy.run_path(built, run_name="__main__")
+    code = "returned"
+except SystemExit as exc:
+    code = exc.code
+mods = {m: getattr(sys.modules[m], "__file__", None) for m in sys.modules if m.startswith("cdc_flight")}
+print(json.dumps(dict(code=code, opened=opened, posted=posted, modules=mods)))
+"""
+
+
+def test_the_installed_notifier_build_runs_to_its_end(installed, tmp_path):
+    """The notifier built by the installed release runs as the Flight runs it (__main__), with
+    MotherDuck and the network faked: it connects once, posts only to the configured hook,
+    exits 0, and runs on the four embedded modules alone (no file of the package)."""
+    found = probe(
+        installed,
+        f"SITE, TESTS, TMP = {str(installed)!r}, {str(ROOT / 'tests')!r}, {str(tmp_path)!r}\n"
+        + NOTIFIER,
+        tmp_path,
+    )
+    assert found["code"] == 0
+    assert found["opened"] == ["md:cdc_ops?attach_mode=single"]
+    assert set(found["posted"]) <= {"https://hooks.invalid/x"}
+    assert found["modules"] == {
+        m: None for m in ["cdc_flight"] + [f"cdc_flight.{n}" for n in build_notifier.MODULES]
+    }
