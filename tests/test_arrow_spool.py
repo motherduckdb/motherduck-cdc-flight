@@ -11,6 +11,7 @@ from pathlib import Path
 
 import pyarrow.parquet as pq
 import pytest
+from srcscan import rel, src_files
 from test_format2_protocol import SETTINGS
 from wire_spool import WireSpool as Spool
 
@@ -166,9 +167,9 @@ def registrations(con):
 
 def test_nothing_in_src_reads_a_chunk_path_as_a_file():
     """chunk.path is a label: no source file reads it, writes Parquet or spools to disk."""
-    for file in SRC.glob("*.py"):
+    for file in src_files():
         text = file.read_text()
-        assert not re.search(r"\b(chunk|item|c)\.path\b", text), file.name
+        assert not re.search(r"\b(chunk|item|c)\.path\b", text), rel(file)
     spool, ingest = (SRC / "spool2.py").read_text(), (SRC / "ingest.py").read_text()
     assert not re.search(r"pyarrow\.parquet|write_table|\.parquet\b", spool)
     assert "TemporaryDirectory" not in ingest

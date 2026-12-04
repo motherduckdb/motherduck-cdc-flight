@@ -10,6 +10,7 @@ import ast
 import re
 
 from authority_scan import ROOT, _path, flight_modules
+from srcscan import rel, src_files
 
 SRC = ROOT / "src/cdc_flight"
 # Phase 0's probe store and synthetic source: no Flight ships them (checked below), so
@@ -35,12 +36,12 @@ def statements(tree):
 
 def offenders(modules=None):
     found = []
-    paths = sorted(SRC.glob("*.py")) if modules is None else [_path(m) for m in modules]
+    paths = src_files(SRC) if modules is None else [_path(m) for m in modules]
     for path in paths:
         tree = ast.parse(path.read_text())
         for line, text in statements(tree):
             for match in POSITIONAL.finditer(text):
-                found.append(f"{path.name}:{line}: {match.group(0)}")
+                found.append(f"{rel(path, SRC)}:{line}: {match.group(0)}")
     return found
 
 

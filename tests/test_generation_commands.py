@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 import duckdb
 import pytest
+from srcscan import dotted, src_files
 
 from cdc_flight import generation_commands as commands
 from cdc_flight import generation_spec as spec
@@ -264,7 +265,7 @@ def write_sites(sources):
 
 
 def sources():
-    return {p.stem: p.read_text() for p in sorted(SRC.glob("*.py"))}
+    return {dotted(p): p.read_text() for p in src_files()}
 
 
 def judge_inventory(found):

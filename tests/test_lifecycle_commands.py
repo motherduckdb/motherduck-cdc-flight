@@ -12,6 +12,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from srcscan import dotted, src_files
 from test_ingest_log2 import log2  # noqa: F401 (fixture)
 from test_publication_commands import statements
 from test_retention2 import retained  # noqa: F401 (fixture)
@@ -44,7 +45,7 @@ EDGES = {
 
 
 def sources():
-    return {p.stem: p.read_text() for p in sorted(SRC.glob("*.py"))}
+    return {dotted(p): p.read_text() for p in src_files()}
 
 
 def writes(table):

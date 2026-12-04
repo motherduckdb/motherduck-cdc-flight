@@ -21,6 +21,7 @@ from pathlib import Path
 import duckdb
 import pytest
 from flight_stub import SHA, VERSION, build_flight
+from srcscan import rel, src_files
 
 from cdc_flight import cli, epoch_flight, expiry, explain, flightlog, ops, run_logs
 from cdc_flight.generation_spec import InvariantViolation
@@ -443,14 +444,14 @@ def _logging_call(node):
 def test_every_logging_template_in_the_package_is_a_literal():
     """The warning record keeps the template as is: it must be code, never data."""
     bad = []
-    for path in sorted((ROOT / "src/cdc_flight").glob("*.py")):
+    for path in src_files():
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Call) and _logging_call(node):
                 args = node.args[1:] if node.func.attr == "log" else node.args
                 if not args or not (
                     isinstance(args[0], ast.Constant) and isinstance(args[0].value, str)
                 ):
-                    bad.append(f"{path.name}:{node.lineno}")
+                    bad.append(f"{rel(path)}:{node.lineno}")
     assert bad == []
 
 

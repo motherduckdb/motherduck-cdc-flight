@@ -7,6 +7,7 @@ import re
 from pathlib import Path
 
 import pytest
+from srcscan import rel, src_files
 from test_compaction import config, days_log
 from test_epoch import transition
 from test_expiry import vars_of
@@ -130,10 +131,10 @@ def test_the_module_issues_no_write_statements():
 
 
 def test_no_flight_imports_the_audits():
-    for path in Path(audits.__file__).parent.glob("*.py"):
+    for path in src_files():
         imports = re.compile(r"cdc_flight\.audits|from cdc_flight import [^\n]*\baudits\b")
-        if path.name != "audits.py":
-            assert not imports.search(path.read_text()), path.name
+        if rel(path) != "audits.py":
+            assert not imports.search(path.read_text()), rel(path)
 
 
 # Each corruption fails its audit (single snapshot) ---------------------------------

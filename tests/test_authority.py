@@ -23,6 +23,7 @@ from authority_scan import (
     scan,
     scan_all,
 )
+from srcscan import dotted, rel, src_files
 
 AUTHORITY = json.loads((ROOT / "flights/authority.json").read_text())
 BUDGETS = json.loads((ROOT / "flights/budgets.json").read_text())
@@ -319,10 +320,10 @@ def test_inventories_are_versioned_and_never_read_by_flight_code():
     """Data for the tests only: no Flight module or build step reads them."""
     assert AUTHORITY["version"] == 1 and BUDGETS["version"] == 1
     readers = [
-        path.name
+        rel(path)
         for path in [
             ROOT / "src/cdc_flight/deploy/build_flight.py",
-            *(ROOT / "src/cdc_flight").glob("*.py"),
+            *src_files(),
         ]
         if re.search(r"authority\.json|budgets\.json", path.read_text())
     ]
@@ -381,14 +382,9 @@ NOT_REACHED = {
 
 
 def test_every_module_is_reached_by_a_command_or_listed_with_a_reason():
-    # Top-level modules by name; a subpackage's modules dotted (core.adapter), a package as
-    # its own name (its __init__); deploy/ is the deploy tools, never a Flight's.
-    src = ROOT / "src/cdc_flight"
-    modules = {p.stem for p in src.glob("*.py")} | {
-        ".".join(p.relative_to(src).with_suffix("").parts).removesuffix(".__init__")
-        for p in src.glob("*/**/*.py")
-        if p.relative_to(src).parts[0] in ("core", "sources")
-    }
+    # Every module under src, dotted (core.adapter), a package as its own name (its
+    # __init__); deploy/ is the deploy tools, never a Flight's.
+    modules = {dotted(p) for p in src_files() if dotted(p).split(".")[0] != "deploy"}
     reached = set(flight_modules())
     assert reached <= modules
     assert not set(NOT_REACHED) & reached, "stale NOT_REACHED entry: now reached"
