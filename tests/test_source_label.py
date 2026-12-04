@@ -11,6 +11,7 @@
 
 import ast
 import pathlib
+import re
 from types import SimpleNamespace
 
 import duckdb
@@ -343,19 +344,35 @@ def test_cli_refuses_without_echoing(monkeypatch, capsys):
 
 
 def test_no_flight_reads_a_label_from_config():
-    """Only ingest's status writer and the owner CLI import source_label, and no
-    module reads a label from the environment: a RUN override can't set it."""
+    """Only ingest's status writer (through the session capability's label_guard) and the
+    owner CLI read a label; no module reads one from the environment. Every module under src
+    is scanned, subpackages included, so a RUN override can't set it."""
     importers = set()
-    for path in SRC.glob("*.py"):
+    for path in SRC.rglob("*.py"):
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             names = []
             if isinstance(node, ast.ImportFrom) and node.module:
                 names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
             if any(n.endswith("source_label") for n in names):
-                importers.add(path.stem)
+                importers.add(".".join(path.relative_to(SRC).with_suffix("").parts))
         assert "CDC_LABEL" not in path.read_text() and "SOURCE_LABEL" not in path.read_text()
-    assert importers == {"ingest", "ops_ingest", "label_cli"}
+    assert importers == {"sources.postgres.session", "ops_ingest", "label_cli"}
+    # The session reaches the label only through the guard, as ingest did before R5d.
+    session = (SRC / "sources/postgres/session.py").read_text()
+    assert set(re.findall(r"source_label\.(\w+)", session)) == {"Guard"}
+    # And only ingest calls that guard, as session.label_guard.
+    callers = set()
+    for path in SRC.rglob("*.py"):
+        if path == SRC / "sources/postgres/session.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Attribute) and node.attr == "label_guard":
+                callers.add((".".join(path.relative_to(SRC).with_suffix("").parts),
+                             ast.unparse(node.value)))  # fmt: skip
+            elif isinstance(node, ast.Name) and node.id == "label_guard":
+                callers.add((".".join(path.relative_to(SRC).with_suffix("").parts), "<bare>"))
+    assert callers == {("ingest", "session")}, callers
 
 
 @pytest.mark.parametrize(
