@@ -39,6 +39,9 @@ def canonical_key(name, value, float_names):
     return _types().canonical_key(name, value, float_names)
 
 
+_CANONICAL_KEY = canonical_key  # the fold binds the mapping's own function unless replaced
+
+
 def _types(kind=None):
     """The source kind's type mapping (core.adapter.mapping; PostgreSQL until stores record a
     kind, R7). Imported here, not at the top: core.adapter imports this module."""
@@ -549,7 +552,9 @@ def fold(state, events, keys, mirror_names, *, float_keys, soft=False):  # noqa:
     it (its key always);
     a key change's old key is such a delete image carrying the pre-change values.
     """
-    canonical = canonical_key  # read once per call (the fold is the hot path)
+    # Once per call (the fold is the hot path): the mapping's function directly, unless
+    # mirror.canonical_key was replaced (a test turning the rule off).
+    canonical = canonical_key if canonical_key is not _CANONICAL_KEY else _types().canonical_key
     for event in events:
         op = event["op"]
         payload = event["payload"]
