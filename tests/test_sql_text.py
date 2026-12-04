@@ -734,6 +734,15 @@ def test_a_standby_chunks_text_is_pinned(monkeypatch, path, standby, before, aft
 # after the pin ("changed its columns" inside the snapshot).
 
 
+def _snapshot_era(source, path):
+    """The start's refusal checks read old_snapshot_threshold only before PostgreSQL 17 (it
+    was removed in 17): a run that reaches that check has one pinned sequence below 17 and
+    one ("_pg17") from 17 on. The size limit and the publication refusals stop before it."""
+    if path in ("limit", "publication"):
+        return ""
+    return "_pg17" if int(source.execute("SHOW server_version_num")[0][0]) >= 170000 else ""
+
+
 @pytest.mark.postgres
 @pytest.mark.parametrize("path", ["copy", "changed", "limit", "publication"])
 def test_an_append_snapshots_text_is_pinned(stores, schema_source, monkeypatch, path):  # noqa: F811
@@ -778,7 +787,7 @@ def test_an_append_snapshots_text_is_pinned(stores, schema_source, monkeypatch, 
         assert result.detail == "before the snapshot, the source table changed its columns", result
     schema = source.schema
     recorded_per_connection(
-        f"append_snapshot_{path}",
+        f"append_snapshot_{path}{_snapshot_era(source, path)}",
         [[t.replace(schema, "<schema>") for t in seq] for seq in connections.lists],
     )
 
@@ -867,7 +876,10 @@ def test_an_append_snapshots_order_across_connections_is_pinned(stores, schema_s
         monkeypatch.undo()
         snap.close()
     assert result.status == "waiting_for_marker", result
-    recorded("append_snapshot_order", [e.replace(source.schema, "<schema>") for e in events])
+    recorded(
+        f"append_snapshot_order{_snapshot_era(source, 'copy')}",
+        [e.replace(source.schema, "<schema>") for e in events],
+    )
 
 
 # The standby's append copy (replica capture), on scripted connections: one global sequence of its
