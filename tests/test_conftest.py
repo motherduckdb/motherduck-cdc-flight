@@ -537,3 +537,70 @@ def test_after_the_pytester_md_flag_case_this_worker_still_reaches_motherduck(
     if not md:
         assert before == conftest.LOCAL_RUN_TOKEN
         return
+
+
+# md-suite's local phase: MotherDuck disabled -----------------------------------------
+
+
+def local_phase_session(extra_env):
+    """Start a real local-phase session on one cheap node. Session start (where the
+    refusal lives) runs before collection, so a refused run costs only the import."""
+    root = TESTS_DIR.parent
+    env = {
+        **{
+            k: v
+            for k, v in os.environ.items()
+            if not k.startswith(("CDC_TEST_MD", "PYTEST_", "MD_SUITE_"))
+            and k.lower() != "motherduck_token"
+        },
+        **extra_env,
+    }
+    return subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "--md-suite-phase=local",
+            "--collect-only",
+            "tests/test_md_policy.py::test_an_allowlist_entry_requires_its_justification",
+        ],
+        cwd=root,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+def test_the_local_phase_starts_with_motherduck_disabled():
+    run = local_phase_session({})
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
+@pytest.mark.parametrize(
+    "planted",
+    [
+        {"MOTHERDUCK_TOKEN": "a-planted-token"},
+        {"motherduck_token": "a-planted-token"},
+        {"CDC_TEST_MD": "1"},
+    ],
+)
+def test_the_local_phase_refuses_a_planted_token_or_md_flag(planted):
+    run = local_phase_session(planted)
+    output = run.stdout + run.stderr
+    assert run.returncode == pytest.ExitCode.USAGE_ERROR, output
+    assert "local phase runs with MotherDuck disabled" in output
+
+
+def test_the_local_phase_never_reads_a_token_from_dotenv(monkeypatch):
+    """A token present only in .env: md_token() refuses before loading the file, so
+    nothing in the local phase can pick it up."""
+    loads = []
+    monkeypatch.setattr(conftest, "load_dotenv", lambda *a, **k: loads.append(a))
+    monkeypatch.setattr(conftest, "local_phase", lambda: True)
+    with pytest.raises(pytest.fail.Exception, match="never loads a MotherDuck token"):
+        conftest.md_token()
+    assert loads == []
