@@ -45,7 +45,7 @@ class SourceAdapter(Protocol):
     def ensure_capture(self, session, config, *, create: bool) -> CaptureState
     def drop_capture(self, session, config) -> DropResult
     def open_stream(self, config, *, fence) -> ChangeStream
-    def retention(self, session, config, confirmed: Position) -> RetentionStatus
+    def retention(self, session, config, capture: str, confirmed: Position) -> RetentionStatus
     def current_position(self, session, config) -> Position
     def write_marker(self, session, config, token: str) -> None
     def chunk_reader(self, session, table, columns, keys, types) -> ChunkReader
@@ -71,6 +71,13 @@ pgoutput renders with). `start` streams from `position` on the capture object (P
 `read` returns None when nothing arrived within `timeout`, and raises on a message over `max_event_bytes`.
 `acknowledge` sends feedback, never past the core's durable checkpoint. The core closes the stream on every
 exit, including a failed check.
+
+**Retention** (since R4): under the lease, before the stream starts, ingest checks the capture object it will
+stream from against the durable checkpoint `confirmed`. The adapter returns the capture's positions and status,
+or raises `SourceMismatch` when its history is gone, it was invalidated, or it's ahead of the checkpoint
+(resync required), and `LeaseBusy` when another reader holds it (the run reports busy). PostgreSQL: the slot
+(`sources/postgres/retention.py`), reading a standby's recovery-conflict columns when the heartbeat writer is
+external.
 
 **LogicalMessage** is one of:
 - Begin(txid, commit_ts_us);
