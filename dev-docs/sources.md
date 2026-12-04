@@ -179,6 +179,8 @@ are:
 - `catalog.py`: catalog facts and the current position;
 - `marker.py`: the change marker: backfill's generation marker and ingest's heartbeat (the same upsert);
 - `slots.py`: slot and standby observation for the operations Dive, and a standby run's B read;
+- `session.py`: a run's regular connection, the source's preflight, the source label's guard, and the
+  run's role;
 - `capture.py`: create and drop the slot. Every new slot is created here: preflight's bootstrap, the
   standby path and the new-epoch path. Each caller keeps its own timeout and error handling, and
   `tests/test_capture_paths.py` pins which paths may call it and under what conditions;
