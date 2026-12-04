@@ -349,7 +349,7 @@ def _run_once_marked(config, log, *, info, fault, observe):
 def mark_unusable(observe):
     """The current slot can't decode (PostgreSQL's race at its creation): the operations status
     shows it as a lost slot, whose step is "Recover slot" plus a resync of every table."""
-    for slot in observe.get("slots") or ():
+    for slot in (observe or {}).get("slots") or ():
         if slot.get("is_current"):
             slot["unusable"] = True
 

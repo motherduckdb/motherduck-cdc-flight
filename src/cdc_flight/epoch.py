@@ -158,12 +158,13 @@ def _bounded(con, seconds, statement, args, message):
 
 
 def _decode_race(con, config, slot):
-    """True when a read-only decode of `slot` fails with PostgreSQL's decoding race. Any other
-    outcome (it decodes, or fails another way, a timeout included) is False: not proven unusable."""
+    """A read-only decode of `slot`: True when it fails with PostgreSQL's decoding race, False
+    when it decodes, or the other error's type name when it couldn't be checked (a timeout on a
+    large backlog, the slot briefly in use)."""
     try:
         capture.trial_decode(con, slot, config.publication, role_of(config.heartbeat_writer))
     except psycopg2.Error as exc:
-        return capture.race(exc)
+        return True if capture.race(exc) else type(exc).__name__
     return False
 
 
@@ -198,10 +199,13 @@ def observe(con, config, slot, checkpoint, new_epoch, reason, to_lsn, database, 
         ):
             # A slot that still holds the log is recovered only when it can't decode
             # (PostgreSQL's race at its creation; ingest shows it as unusable).
-            if not _decode_race(con, config, slot):
+            checked = _decode_race(con, config, slot)
+            if checked is False:
                 raise EpochError(
                     "the slot still holds the log from the checkpoint; nothing to recover"
                 )
+            if checked is not True:
+                raise EpochError(f"the slot couldn't be checked ({checked}); retry the action")
             observed.update(slot_unusable=True)
         name = slot_name_for(config.slot, new_epoch)
         new = slot_info(con, name)

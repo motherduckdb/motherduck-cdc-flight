@@ -82,6 +82,23 @@ def test_another_peek_error_drops_the_slot_and_propagates(monkeypatch):
     assert kinds(fake) == ["create", "peek", "drop"]
 
 
+def test_a_failed_drop_keeps_the_original_error_and_creates_nothing_more(monkeypatch, caplog):
+    fake = Fake([race_error()])
+    real = fake.query
+
+    def query(con, statement, params=None):
+        if "pg_drop_replication_slot" in statement:
+            fake.seen.append(statement)
+            raise psycopg2.errors.ObjectInUse("replication slot is active")
+        return real(con, statement, params)
+
+    monkeypatch.setattr(capture, "query", query)
+    with pytest.raises(psycopg2.errors.InternalError_):
+        capture.create_slot(None, "s1", publication="pub")
+    assert kinds(fake) == ["create", "peek", "drop"]
+    assert "couldn't be dropped (ObjectInUse)" in caplog.text
+
+
 def test_the_trial_decode_reads_the_standby_safe_position(monkeypatch):
     statements = []
 
@@ -138,15 +155,16 @@ def test_recover_slot_accepts_a_present_slot_only_when_it_hits_the_race(monkeypa
         publication, heartbeat_writer = "pub", "self"
 
     monkeypatch.setattr(capture, "trial_decode", lambda *a: (_ for _ in ()).throw(race_error()))
-    assert epoch._decode_race(None, Config, "s1")
+    assert epoch._decode_race(None, Config, "s1") is True
     monkeypatch.setattr(capture, "trial_decode", lambda *a: None)
-    assert not epoch._decode_race(None, Config, "s1")
+    assert epoch._decode_race(None, Config, "s1") is False
     monkeypatch.setattr(
         capture,
         "trial_decode",
         lambda *a: (_ for _ in ()).throw(psycopg2.errors.QueryCanceled("timeout")),
     )
-    assert not epoch._decode_race(None, Config, "s1")  # not proven unusable
+    # Couldn't be checked: neither recovered nor "nothing to recover"; the action says retry.
+    assert epoch._decode_race(None, Config, "s1") == "QueryCanceled"
 
 
 # PostgreSQL ------------------------------------------------------------------------------------
@@ -202,7 +220,7 @@ def _stream(dsn, slot):
 
 
 @pytest.mark.postgres
-def test_no_slot_create_slot_returns_hits_the_race_under_concurrent_ddl(raced_database):
+def test_no_slot_create_slot_returns_hits_the_race_under_concurrent_ddl(raced_database, caplog):
     """The gate: another session creates and alters tables while slots are created. Every slot
     create_slot returns streams cleanly, after its raced tables get changes first."""
     seconds = float(os.getenv("CDC_TEST_WEDGE_SECONDS", "15"))
@@ -256,8 +274,11 @@ def test_no_slot_create_slot_returns_hits_the_race_under_concurrent_ddl(raced_da
         stop.set()
         worker.join(timeout=10)
         setup.close()
+    recreates = caplog.text.count("was unusable at creation")
+    # Shown with -rP/-s: a pass with recreates > 0 shows M1 engaged in this run.
+    print(f"gate: {slots} slots, {recreates} recreated after the race, {recreated} unusable")
     assert slots > 3 and made, (slots, len(made))
-    assert failures == [], failures
+    assert failures == [], (failures, recreates)
 
 
 @pytest.mark.postgres

@@ -57,6 +57,8 @@ Dive's screens and their action panel.
   (the current slot's `wal_status` is `lost` or `missing`).
 - **Source page → the red banner:** "Sync failing: <error>" (ingest's error, for example
   `SlotLost`).
+- **Alerts:** `slot_lost` with "The replication slot can't decode (a PostgreSQL race at its
+  creation)". The slot looks healthy, but every run fails to decode it ([limits.md](limits.md)).
 
 **Diagnosis:**
 1. **Source page → Pipeline → Ingest:** the last run, and when the last failure was.
@@ -70,6 +72,10 @@ Dive's screens and their action panel.
    missing; the Overview's Recover slot button leads there). Type `RECOVER <source> EPOCH
    <n+1>`, preview, then run. The preview shows the new slot name and that every table becomes
    `needs_resync`.
+   - **A slot that can't decode** still holds the log, so the action first decodes it once,
+     read-only, to prove it can't. That briefly uses the slot: an ingest run starting at that
+     moment ends `busy` once. If the check itself can't finish (for example a timeout on a large
+     backlog), the action says so; retry it.
    - **If Slots then lists a leftover old slot,** click **Finish recovery** on its row. It
      repeats the same transition and drops the old slot; it never starts another recovery.
      (Without a recorded transition it repeats the "Recover slot" action that began the current

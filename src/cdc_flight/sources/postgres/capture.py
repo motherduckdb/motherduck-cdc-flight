@@ -72,8 +72,7 @@ def create_slot(con, name, *, publication, role=PRIMARY):
             trial_decode(con, name, publication, role)
             return
         except psycopg2.Error as exc:
-            _drop_after_failure(con, name)
-            if not race(exc):
+            if not _drop_after_failure(con, name) or not race(exc):
                 raise
             if attempt == ATTEMPTS:
                 raise SlotUnusable(UNUSABLE) from None
@@ -83,11 +82,19 @@ def create_slot(con, name, *, publication, role=PRIMARY):
 
 
 def _drop_after_failure(con, name):
-    """Drop the slot a failed trial decode left; a slot already gone is fine."""
+    """Drop the slot a failed trial decode left: True once it's gone (already gone is fine). A
+    drop that fails otherwise (ObjectInUse, a cancel) is logged and returns False, so the caller
+    re-raises the original error rather than creating the slot again."""
     try:
         drop_slot(con, name)
     except psycopg2.errors.UndefinedObject:
         pass
+    except psycopg2.Error as exc:
+        logger.warning(
+            "slot %s failed its trial decode and couldn't be dropped (%s)", name, type(exc).__name__
+        )
+        return False
+    return True
 
 
 def drop_slot(con, name):
