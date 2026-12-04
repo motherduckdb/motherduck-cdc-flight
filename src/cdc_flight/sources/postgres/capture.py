@@ -11,6 +11,7 @@ they're never decoded.
 """
 
 import logging
+import re
 
 import psycopg2
 import psycopg2.errors
@@ -24,8 +25,11 @@ logger = logging.getLogger(__name__)
 ATTEMPTS = 3
 # Bounds the trial decode on a busy source; the range is a few milliseconds of WAL.
 PEEK_CHANGES = 10000
-# PostgreSQL's elog text (relcache.c), which is never translated; its SQLSTATE is XX000.
-RACE_TEXT = "pg_attribute catalog is missing"
+# PostgreSQL's elog text (relcache.c), which is never translated; its SQLSTATE is XX000. The
+# wording changed in 14: 13 says "catalog is missing 3 attribute(s) for relid 16999", 14 to 18
+# say "pg_attribute catalog is missing 3 attribute(s) for relation OID 16999".
+RACE_SQLSTATE = "XX000"
+RACE_TEXT = re.compile(r"catalog is missing \d+ attribute\(s\) for rel(?:id|ation OID) \d+")
 
 UNUSABLE = (
     "PostgreSQL created a replication slot that can't decode (a known PostgreSQL race with "
@@ -34,12 +38,17 @@ UNUSABLE = (
 )
 
 
-def race(exc):
+def race_message(sqlstate, primary):
     """True for PostgreSQL's decoding race: SQLSTATE XX000 with its (untranslated) elog text."""
+    return sqlstate == RACE_SQLSTATE and RACE_TEXT.search(primary or "") is not None
+
+
+def race(exc):
+    """True when a psycopg2 error is PostgreSQL's decoding race."""
     if not isinstance(exc, psycopg2.errors.InternalError_):
         return False
     diag = getattr(exc, "diag", None)
-    return RACE_TEXT in ((diag and diag.message_primary) or str(exc))
+    return race_message(RACE_SQLSTATE, (diag and diag.message_primary) or str(exc))
 
 
 def _identifier(name):
