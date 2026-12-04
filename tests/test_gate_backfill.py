@@ -12,6 +12,7 @@ from collections import Counter
 
 import conftest
 import pytest
+from test_backfill import drive as drive_backfill
 from test_phase2 import (  # noqa: F401 (pg_phase2 is a fixture)
     KEY_SQL,
     POOLS,
@@ -127,6 +128,7 @@ def crash(stage):
 
 
 @pytest.mark.postgres
+@pytest.mark.nightly
 def test_phase2_gate_backfill_every_table_under_seeded_workload(stores, pg_phase2, request):  # noqa: F811
     source, ingest_config, apply_config = pg_phase2
     s, _ = stores
@@ -274,6 +276,42 @@ def test_phase2_gate_backfill_every_table_under_seeded_workload(stores, pg_phase
     assert [r.status for r in results] == ["caught_up"] * 3, results
     for table in apply_config.tables:
         assert_mirror_equals_source(apply, source, table)
+
+
+@pytest.mark.postgres
+def test_multi_chunk_backfill_catches_changes_behind_the_scan(stores, pg_phase2, request):  # noqa: F811
+    source, ingest, apply_config = pg_phase2
+    table = apply_config.tables[0]
+    source.execute("INSERT INTO items (id,value) SELECT i, 'initial' FROM generate_series(1, 9) i")
+    log, _ = bootstrap_log(stores[0].con, ingest, create_objects=True)
+    ingest = log.config
+    config = BackfillConfig(
+        apply_config.source_id,
+        apply_config.tables,
+        database=apply_config.database,
+        mirror_database=apply_config.mirror_database,
+        heartbeat=ingest.heartbeat,
+        chunk_rows=2,
+        marker_wait_seconds=0,
+        allow_local=True,
+        dsn=ingest.dsn,
+    )
+    backfill = Backfill(stores[0].con, config)
+    backfill.initialize()
+    request.addfinalizer(backfill.close)
+
+    first = backfill.run_table(table, max_chunks=1)
+    assert first.status == "snapshotting" and first.chunks == 1
+    source.execute("UPDATE items SET value='updated' WHERE id=1")
+    source.execute("DELETE FROM items WHERE id=2")
+    source.execute("INSERT INTO items (id,value) VALUES (0,'inserted behind the scan')")
+
+    result = drive_backfill(backfill, table, ingest, log)
+    assert result.status == "published" and result.chunks >= 3
+    apply = ApplyRun(stores[0].con, apply_config)
+    assert run_once(ingest, log).status == "drained"
+    assert apply.apply_table(table, "compact-gate").status == "caught_up"
+    assert_mirror_equals_source(apply, source, table)
 
 
 @pytest.mark.postgres

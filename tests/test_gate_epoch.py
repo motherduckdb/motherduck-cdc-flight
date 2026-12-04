@@ -86,6 +86,7 @@ def backfill_all(drive, tables, between, *, touch=True):
 
 
 @pytest.mark.postgres
+@pytest.mark.nightly
 def test_phase2_gate_resync_after_slot_loss_under_seeded_workload(stores, pg_phase2, request):  # noqa: F811
     source, ingest_config, apply_config = pg_phase2
     s, _ = stores

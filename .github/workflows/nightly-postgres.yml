@@ -1,0 +1,46 @@
+name: PostgreSQL nightly tier
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  nightly:
+    name: Nightly tier (PG${{ matrix.major }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - major: 13
+            port: 55413
+            service: postgres13
+          - major: 16
+            port: 55432
+            service: postgres
+          - major: 18
+            port: 55418
+            service: postgres18
+    env:
+      CDC_TEST_PG_MAJOR: ${{ matrix.major }}
+      CDC_TEST_PG_DSN: host=127.0.0.1 port=${{ matrix.port }} dbname=cdc_phase0 user=postgres password=phase0-local-only
+      PG_SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --dev --locked
+      - run: docker compose --profile matrix up -d --wait "$PG_SERVICE"
+      - name: Run and verify the nightly tier
+        run: |
+          uv run pytest -q -rs --strict-markers --ignore=tests/test_ssh_sshd.py -m nightly \
+            -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/nightly.xml"
+          python3 scripts/ci_nightly.py verify "$RUNNER_TEMP/nightly.xml"
+      - if: failure()
+        run: docker compose --profile matrix logs "$PG_SERVICE"

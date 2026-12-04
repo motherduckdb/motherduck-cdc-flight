@@ -514,6 +514,7 @@ def private_dsn(pg_dsn):
 
 
 @pytest.mark.postgres
+@pytest.mark.nightly
 def test_tiny_local_reps_through_the_f2_arm(tmp_path, private_dsn):
     pg_dsn = private_dsn
     before = extensions(pg_dsn)
@@ -871,6 +872,7 @@ def test_sigterm_to_run_stops_the_rep_cleanly_and_starts_no_other(tmp_path, priv
 
 
 @pytest.mark.postgres
+@pytest.mark.nightly
 def test_the_deadline_stops_the_rep_cleanly_and_starts_no_other(tmp_path, private_dsn):
     started = time.monotonic()
     proc, out, hold, trees = held_run(tmp_path, private_dsn, PERF_DEADLINE_S=str(HOLD_DEADLINE_S))
@@ -880,6 +882,7 @@ def test_the_deadline_stops_the_rep_cleanly_and_starts_no_other(tmp_path, privat
 
 
 @pytest.mark.postgres
+@pytest.mark.nightly
 def test_a_rep_stuck_in_cleanup_is_killed_after_the_grace(tmp_path, private_dsn):
     import signal
 
@@ -931,6 +934,7 @@ def backstop(tmp_path, hang, **env):
     return marker.exists(), proc.returncode, time.monotonic() - started
 
 
+@pytest.mark.nightly
 def test_a_rep_whose_parent_is_gone_stops_at_its_own_deadline(tmp_path):
     # A cleanup that never ends: the kernel's SIGALRM ends it a grace after the soft stop.
     stopped, returncode, elapsed = backstop(tmp_path, "time.sleep(30)")
@@ -938,6 +942,7 @@ def test_a_rep_whose_parent_is_gone_stops_at_its_own_deadline(tmp_path):
 
 
 @pytest.mark.postgres
+@pytest.mark.nightly
 def test_the_backstop_ends_a_rep_blocked_inside_a_postgres_call(tmp_path, pg_dsn):
     # Python handlers cannot run during a blocking libpq call; the hard stop must not
     # need one.
@@ -969,6 +974,7 @@ def test_the_hold_is_refused_outside_the_local_store(tmp_path):
 
 
 @pytest.mark.postgres
+@pytest.mark.nightly
 def test_a_rep_outliving_a_killed_run_stops_itself_after_the_deadline(tmp_path, private_dsn):
     import signal
 
