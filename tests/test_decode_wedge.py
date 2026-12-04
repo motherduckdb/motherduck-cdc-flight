@@ -298,7 +298,6 @@ def test_recover_slot_takes_a_slot_that_cant_decode_and_nothing_restarts_from_th
     from cdc_flight.ingest import run_once
 
     source, _, config, log, backfill = populated
-    pairs = f"{source.schema}.pairs"
     new_slot = config.slot + "_e2"
     try:
         assert run_once(config, log).status == "drained"
@@ -332,7 +331,10 @@ def test_recover_slot_takes_a_slot_that_cant_decode_and_nothing_restarts_from_th
         assert (result.status, result.epoch, result.slot) == ("begun", 2, new_slot)
 
         apply = ApplyRun(stores[0].con, backfill.config)
-        with pytest.raises(ApplyError, match="the source epoch changed"):
-            apply.start_from_log(pairs, accept_incomplete=True)
+        # Whichever check refuses first (the key version the new epoch records, or the epoch
+        # itself), no table can start from the log: each one needs a backfill.
+        for name in ("big", "pairs"):
+            with pytest.raises(ApplyError, match="use (a )?backfill"):
+                apply.start_from_log(f"{source.schema}.{name}", accept_incomplete=True)
     finally:
         drop_slot(source, new_slot)

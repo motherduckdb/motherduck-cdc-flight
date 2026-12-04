@@ -205,9 +205,12 @@ class ReplicationStream:
                 return None
             if size < 0:
                 self.streaming = False
-                try:  # the final result, waited for without holding the GIL (see _result)
+                # The final result, waited for without holding the GIL (see _result). Only
+                # to classify PostgreSQL's decoding race: any failure reading it keeps the
+                # plain end-of-stream error.
+                try:
                     ended = self._result()
-                except ReplicationError:
+                except Exception:
                     ended = None
                 if _race(ended):
                     raise SlotRace(SLOT_UNUSABLE)
