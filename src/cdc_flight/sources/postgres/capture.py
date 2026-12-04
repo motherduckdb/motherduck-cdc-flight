@@ -1,17 +1,93 @@
 """The PostgreSQL capture object: the logical replication slot (dev-docs/sources.md, capability
-modules). Every new slot is created here, and the epoch path drops slots here, so a change to how a
-slot is made (for example a trial decode before first use) has one place to go. Moved from preflight,
-epoch and standby in R5c of the 0.4.0 refactor; the statements are unchanged, and each caller keeps
-its own timeout and error handling around the call.
+modules). Every new capture slot is created here, and the epoch path drops slots here.
+
+A new slot is tried before it's returned. PostgreSQL (every version tested, 16 to 18) can build a slot
+whose first decode fails for good with "pg_attribute catalog is missing N attribute(s) for relation OID
+X", when another session creates a table and then alters it, in two transactions, while the slot is
+built. So create_slot decodes the new slot once, read-only, up to the WAL position read right after it
+was created (where the race's changes are), and recreates it under the same name when that decode hits
+the race, up to ATTEMPTS times. The append copies' temporary export-snapshot slots aren't made here:
+they're never decoded.
 """
 
+import logging
+
+import psycopg2
+import psycopg2.errors
+
+from cdc_flight.core.errors import SlotUnusable
 from cdc_flight.pg_connect import query
+from cdc_flight.positions import PRIMARY, current_lsn
+
+logger = logging.getLogger(__name__)
+
+ATTEMPTS = 3
+# Bounds the trial decode on a busy source; the range is a few milliseconds of WAL.
+PEEK_CHANGES = 10000
+# PostgreSQL's elog text (relcache.c), which is never translated; its SQLSTATE is XX000.
+RACE_TEXT = "pg_attribute catalog is missing"
+
+UNUSABLE = (
+    "PostgreSQL created a replication slot that can't decode (a known PostgreSQL race with "
+    "concurrent DDL; this is rare), three times in a row; retry when fewer tables are being "
+    "created or altered"
+)
 
 
-def create_slot(con, name):
-    """Create logical slot `name` with pgoutput on `con`, inside whatever statement_timeout
-    the caller set. psycopg2 errors propagate (QueryCanceled, DuplicateObject, ...)."""
-    query(con, "SELECT * FROM pg_create_logical_replication_slot(%s,'pgoutput')", [name])
+def race(exc):
+    """True for PostgreSQL's decoding race: SQLSTATE XX000 with its (untranslated) elog text."""
+    if not isinstance(exc, psycopg2.errors.InternalError_):
+        return False
+    diag = getattr(exc, "diag", None)
+    return RACE_TEXT in ((diag and diag.message_primary) or str(exc))
+
+
+def _identifier(name):
+    """A publication name as pgoutput's publication_names list parses it."""
+    plain = name.isascii() and name.isidentifier() and name == name.lower()
+    return name if plain else '"' + name.replace('"', '""') + '"'
+
+
+def trial_decode(con, name, publication, role=PRIMARY):
+    """Decode slot `name` read-only (the slot doesn't advance) up to the source's current position:
+    the insert position on a primary, the replay position on a standby. Raises as decoding does."""
+    upto = query(con, f"SELECT {current_lsn(role)}")[0][0]
+    query(
+        con,
+        "SELECT count(*) FROM pg_logical_slot_peek_binary_changes(%s,%s::pg_lsn,%s,"
+        "'proto_version','1','publication_names',%s)",
+        [name, upto, PEEK_CHANGES, _identifier(publication)],
+    )
+
+
+def create_slot(con, name, *, publication, role=PRIMARY):
+    """Create logical slot `name` with pgoutput on `con` (autocommit), inside whatever
+    statement_timeout the caller set, and return only once a trial decode of it succeeds. A slot
+    that hits the decoding race is dropped and created again under the same name, up to ATTEMPTS
+    times, then SlotUnusable. Any other error (QueryCanceled, DuplicateObject, ...) propagates as
+    before; when it comes from the trial decode, the new slot is dropped first."""
+    for attempt in range(1, ATTEMPTS + 1):
+        query(con, "SELECT * FROM pg_create_logical_replication_slot(%s,'pgoutput')", [name])
+        try:
+            trial_decode(con, name, publication, role)
+            return
+        except psycopg2.Error as exc:
+            _drop_after_failure(con, name)
+            if not race(exc):
+                raise
+            if attempt == ATTEMPTS:
+                raise SlotUnusable(UNUSABLE) from None
+            logger.warning(
+                "slot %s was unusable at creation (PostgreSQL decoding race); recreated", name
+            )
+
+
+def _drop_after_failure(con, name):
+    """Drop the slot a failed trial decode left; a slot already gone is fine."""
+    try:
+        drop_slot(con, name)
+    except psycopg2.errors.UndefinedObject:
+        pass
 
 
 def drop_slot(con, name):

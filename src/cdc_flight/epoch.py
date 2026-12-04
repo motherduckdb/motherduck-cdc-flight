@@ -22,6 +22,7 @@ from dataclasses import dataclass
 import psycopg2.errors
 
 from cdc_flight.config import identifier, lsn_text
+from cdc_flight.core.errors import SlotUnusable
 from cdc_flight.ingest_log import REASONS, LeaseBusy, SourceMismatch, leased
 from cdc_flight.positions import PRIMARY, flush_sql, role_of
 from cdc_flight.preflight import STATEMENT_TIMEOUT, connect, query
@@ -156,6 +157,16 @@ def _bounded(con, seconds, statement, args, message):
         query(con, f"SET statement_timeout='{STATEMENT_TIMEOUT}'")
 
 
+def _decode_race(con, config, slot):
+    """True when a read-only decode of `slot` fails with PostgreSQL's decoding race. Any other
+    outcome (it decodes, or fails another way, a timeout included) is False: not proven unusable."""
+    try:
+        capture.trial_decode(con, slot, config.publication, role_of(config.heartbeat_writer))
+    except psycopg2.Error as exc:
+        return capture.race(exc)
+    return False
+
+
 def observe(con, config, slot, checkpoint, new_epoch, reason, to_lsn, database, *, unit_position):
     """Read only: what a transition would do, as the decision fields its preview hashes,
     or EpochError (refused) / LeaseBusy (a reader is attached). Nothing is changed."""
@@ -185,7 +196,13 @@ def observe(con, config, slot, checkpoint, new_epoch, reason, to_lsn, database, 
             and current["confirmed"] is not None
             and current["confirmed"] <= checkpoint
         ):
-            raise EpochError("the slot still holds the log from the checkpoint; nothing to recover")
+            # A slot that still holds the log is recovered only when it can't decode
+            # (PostgreSQL's race at its creation; ingest shows it as unusable).
+            if not _decode_race(con, config, slot):
+                raise EpochError(
+                    "the slot still holds the log from the checkpoint; nothing to recover"
+                )
+            observed.update(slot_unusable=True)
         name = slot_name_for(config.slot, new_epoch)
         new = slot_info(con, name)
         if new is not None:
@@ -228,15 +245,20 @@ def _recreate(con, config, observed, new_epoch, database, fault, created):
         if fault:
             fault("before_create_slot")
         standby = config.heartbeat_writer == "external"
-        _bounded(
-            con,
-            min(CREATE_SECONDS, config.slot_wait_seconds) if standby else CREATE_SECONDS,
-            lambda c: capture.create_slot(c, name),
-            None,
-            STANDBY_WAITING
-            if standby
-            else "creating the new slot waits for running source transactions; retry",
-        )
+        role = role_of(config.heartbeat_writer)
+        try:
+            _bounded(
+                con,
+                min(CREATE_SECONDS, config.slot_wait_seconds) if standby else CREATE_SECONDS,
+                lambda c: capture.create_slot(c, name, publication=config.publication, role=role),
+                None,
+                STANDBY_WAITING
+                if standby
+                else "creating the new slot waits for running source transactions; retry",
+            )
+        except SlotUnusable as exc:
+            # Nothing was created: the unusable slot was dropped. Retrying the action is safe.
+            raise EpochError(f"{exc}; retry the action") from None
         created.append(name)
     new = slot_info(con, name)
     # A slot left by a killed attempt: nothing sends feedback to it before the

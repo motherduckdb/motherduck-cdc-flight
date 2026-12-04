@@ -8,7 +8,9 @@ commands that never run a preflight (table-membership) don't load it.
 import psycopg2
 import psycopg2.errors
 
+from cdc_flight.core.errors import SlotUnusable
 from cdc_flight.pg_connect import STATEMENT_TIMEOUT, PreflightError, is_aurora, query
+from cdc_flight.positions import STANDBY
 from cdc_flight.preflight import sql_name, sql_table
 from cdc_flight.sources.postgres import capture
 
@@ -140,7 +142,9 @@ def create_standby_slot(con, config):
         raise RuntimeError("create_standby_slot needs an autocommit connection")
     query(con, f"SET statement_timeout='{int(config.slot_wait_seconds * 1000)}ms'")
     try:
-        capture.create_slot(con, config.slot)
+        capture.create_slot(con, config.slot, publication=config.publication, role=STANDBY)
+    except SlotUnusable as exc:
+        raise PreflightError(str(exc)) from None
     except psycopg2.errors.QueryCanceled as exc:
         raise WaitingForPrimary(waiting_message(config)) from exc
     except psycopg2.errors.DuplicateObject as exc:

@@ -196,6 +196,16 @@ def test_slot_lost(db, bad):
     assert a["action"] == 'use the "Recover slot" action'
 
 
+def test_a_slot_that_cant_decode_pages_for_recover_slot_and_a_resync(db):
+    """PostgreSQL's decoding race at slot creation (sources/postgres/capture.py): ingest marks the
+    current slot unusable; the slot looks healthy to the catalog."""
+    ingest(db, ok=NOW, epoch=2, slots=[slot(wal_status="reserved", unusable=True)])
+    a = db.one("slot_lost")
+    assert a["severity"] == "page" and a["alert_key"] == "slot|s|2"
+    assert a["message"] == "The replication slot can't decode (a PostgreSQL race at its creation)"
+    assert a["action"] == 'use the "Recover slot" action, then resync every table'
+
+
 def test_long_transaction_is_digest(db):
     ingest(db, ok=NOW, slots=[slot(retained_bytes=1, safe_wal_size=99, oldest_xact_age_s=7200.0)])
     a = db.one("long_transaction")
