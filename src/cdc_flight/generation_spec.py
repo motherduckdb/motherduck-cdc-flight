@@ -311,8 +311,8 @@ INVENTORY: Mapping[str, Site] = {
     "generation_commands:Held.end": Site(("fail_expiry",), "spec", 1),
     "publication_commands:REPLACE": Site(("replace",), "spec", 1),
     "publication_commands:REPLACE_UNSTAMPED": Site(("replace",), "spec", 1),
-    "apply:Apply._start_from_log": Site(("create_log_only",), "spec", 1),
-    "append_apply:start_append": Site(("create_log_only_append",), "spec", 1),
+    "core.apply.apply:Apply._start_from_log": Site(("create_log_only",), "spec", 1),
+    "core.apply.append_apply:start_append": Site(("create_log_only_append",), "spec", 1),
 }
 
 

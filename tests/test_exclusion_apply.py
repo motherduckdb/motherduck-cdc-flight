@@ -18,9 +18,9 @@ import pgstream
 import pytest
 from test_sql_fold_e2e import HEARTBEAT, OID, OTHER, OTHER_TABLE, TABLE, Side, text_layout
 
-from cdc_flight import exclusion as ex
-from cdc_flight.apply import ApplyError
-from cdc_flight.mirror import (
+from cdc_flight.core.apply import exclusion as ex
+from cdc_flight.core.apply.apply import ApplyError
+from cdc_flight.core.apply.mirror import (
     Column,
     ExclusionState,
     MirrorColumns,

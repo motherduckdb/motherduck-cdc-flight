@@ -27,9 +27,9 @@ import re
 # Re-exported: the action Flights import these from the dependency-free module, and
 # table_actions.Refused is action_types.Refused (one class, one identity).
 from cdc_flight.action_types import ActionResult, Refused, lsn_or_none, parse_lsn  # noqa: F401
-from cdc_flight.apply import POISON, ApplyError, LeaseBusy
 from cdc_flight.config import lsn_text, table_name
-from cdc_flight.mirror import TEXT_TYPES, descriptor_columns, kept_dtype
+from cdc_flight.core.apply.apply import POISON, ApplyError, LeaseBusy
+from cdc_flight.core.apply.mirror import TEXT_TYPES, descriptor_columns, kept_dtype
 
 GAP = "rows touched by commit {} in {} may diverge until a resync"
 POISON_DETAIL = re.compile("^" + POISON.format(r"\w+", r"(\d+)") + "$")
@@ -890,7 +890,7 @@ def accept_types(
 
 def _retire_active(apply):
     """Whether dropped-column handling is active for this source (apply.retire_active)."""
-    from cdc_flight.apply import retire_active
+    from cdc_flight.core.apply.apply import retire_active
 
     rows = apply.execute(
         "SELECT command AS c,keyless_guard AS g,not_deployed_by AS n FROM {s}releases"
@@ -923,7 +923,7 @@ def set_dropped_columns(
     retire (kept, values frozen), remove (dropped from the mirror), or the source's
     default. Columns already retired stay. Any state; the table's state is unchanged.
     A dry run returns the change and the confirmation; the real run needs exactly it."""
-    from cdc_flight import drop_mode
+    from cdc_flight.core.apply import drop_mode
 
     relation_id, observed, refused = _start(apply, table)
     if refused:
@@ -1010,7 +1010,7 @@ def deletes_confirmation(table, value):
 
 def flags_present(apply, table):
     """Whether the table's mirror has soft deletes' flag columns (deletes_mode)."""
-    from cdc_flight import deletes_mode
+    from cdc_flight.core.apply import deletes_mode
 
     schema, name = table_name(table)
     return bool(
@@ -1041,7 +1041,7 @@ def set_deletes(
     the rows marked deleted and the flag columns now. Refused for an append table, and
     below releases.SOFT_DELETES. A dry run returns the change and the confirmation; the real
     run needs exactly it."""
-    from cdc_flight import deletes_mode
+    from cdc_flight.core.apply import deletes_mode
     from cdc_flight.releases import deletes_ready
 
     relation_id, observed, refused = _start(apply, table)
@@ -1191,7 +1191,7 @@ def map_columns(
     unit's schema version; the next Retry applies it (apply does the column DDL in its own
     transaction). The dry run folds the blocked unit with the mapping exactly as Retry
     will, so a mapping that doesn't fit is refused here. The table stays needs_action."""
-    from cdc_flight.mirror import ColumnMap
+    from cdc_flight.core.apply.mirror import ColumnMap
 
     relation_id, observed, refused = _start(apply, table)
     if refused:

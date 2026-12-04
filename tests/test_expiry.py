@@ -147,7 +147,7 @@ def test_an_apply_run_after_observation_makes_the_holder_busy(stores, tmp_path):
             ran.append(h.run("third").status)
         return real(relation_id, run_id, token=token)
 
-    from cdc_flight import apply as apply_module
+    from cdc_flight.core.apply import apply as apply_module
 
     original = apply_module.Apply.acquire
     apply_module.Apply.acquire = lambda self, r, i, *, token=None: (

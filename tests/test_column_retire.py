@@ -17,8 +17,8 @@ import pgstream
 import pytest
 from test_sql_fold_e2e import OID, OTHER_TABLE, TABLE, Side, U, text_layout
 
-from cdc_flight.apply import RETIRE_COMMANDS, retire_active, retired_from, retired_json
-from cdc_flight.mirror import Blocked, Column, MirrorColumns, RetiredColumn, reconcile
+from cdc_flight.core.apply.apply import RETIRE_COMMANDS, retire_active, retired_from, retired_json
+from cdc_flight.core.apply.mirror import Blocked, Column, MirrorColumns, RetiredColumn, reconcile
 from cdc_flight.releases import COLUMN_RETIRE, RELEASE_STAMPED
 
 # reconcile ------------------------------------------------------------------------------
@@ -719,7 +719,7 @@ def test_the_source_default_is_baked_once():
     import importlib.util
     from pathlib import Path
 
-    from cdc_flight import drop_mode
+    from cdc_flight.core.apply import drop_mode
 
     try:
         assert drop_mode.source_default() == "retire"
@@ -1029,7 +1029,7 @@ def test_an_actions_refresh_reports_the_stubs_dropped_columns_default(
     from types import SimpleNamespace
 
     from cdc_flight import action_flight as af
-    from cdc_flight import drop_mode
+    from cdc_flight.core.apply import drop_mode
 
     calls = []
     monkeypatch.setattr(af.ops_apply, "report_table", lambda *a, **kw: calls.append(kw))

@@ -15,7 +15,8 @@ import pytest
 from test_backfill import populated  # noqa: F401 (a fixture)
 from test_sql_fold_e2e import DEL, OID, TABLE, I, Side, stamp_soft, text_layout
 
-from cdc_flight import deletes_mode, table_actions
+from cdc_flight import table_actions
+from cdc_flight.core.apply import deletes_mode
 from cdc_flight.core.log.format3 import READER
 from cdc_flight.releases import LOG_READERS, SOFT_DELETES
 
@@ -262,8 +263,8 @@ def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold,
 
     from test_backfill import drive
 
-    from cdc_flight.apply_run import ApplyRun
     from cdc_flight.backfill import Backfill
+    from cdc_flight.core.apply.apply_run import ApplyRun
     from cdc_flight.ingest import run_once
 
     source, _, ingest, log, fixture = populated

@@ -22,7 +22,7 @@ from test_sql_fold_e2e import (
     text_layout,
 )
 
-from cdc_flight import apply_run
+from cdc_flight.core.apply import apply_run
 
 LAYOUT = text_layout("f")
 

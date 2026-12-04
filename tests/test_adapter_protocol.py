@@ -7,8 +7,9 @@ from decimal import Decimal
 
 import pytest
 
-from cdc_flight import mirror, replication
+from cdc_flight import replication
 from cdc_flight.core import adapter as core
+from cdc_flight.core.apply import mirror
 from cdc_flight.core.log import format3
 from cdc_flight.positions import current_sql, role_of
 from cdc_flight.sources.postgres.adapter import PostgresAdapter

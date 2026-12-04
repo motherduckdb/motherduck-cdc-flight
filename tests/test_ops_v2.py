@@ -12,9 +12,9 @@ from test_ops import ingest_config, observed, ops_db, row  # noqa: F401 (fixture
 from test_phase2 import Harness
 
 from cdc_flight import ops_apply, ops_compact, ops_ingest
-from cdc_flight.apply import TableResult
 from cdc_flight.backfill import Backfill
 from cdc_flight.config import BackfillConfig
+from cdc_flight.core.apply.apply import TableResult
 from cdc_flight.ops import Ops
 
 POSITION = dict(

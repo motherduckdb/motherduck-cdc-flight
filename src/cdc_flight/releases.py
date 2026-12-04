@@ -2,9 +2,9 @@
 
 import logging
 
-from cdc_flight.deletes_mode import SOFT_DELETES  # tests read it here too
-from cdc_flight.exclusion import EXCLUSION  # noqa: F401 (tests read it here)
-from cdc_flight.mirror import COLUMN_RETIRE, FORMAT3, NATIVE_TYPES  # noqa: F401 (tests read them here)
+from cdc_flight.core.apply.deletes_mode import SOFT_DELETES  # tests read it here too
+from cdc_flight.core.apply.exclusion import EXCLUSION  # noqa: F401 (tests read it here)
+from cdc_flight.core.apply.mirror import COLUMN_RETIRE, FORMAT3, NATIVE_TYPES  # noqa: F401 (tests read them here)
 
 logger = logging.getLogger(__name__)
 

@@ -292,8 +292,8 @@ def test_recover_slot_takes_a_slot_that_cant_decode_and_nothing_restarts_from_th
     start from the log (a log-only start's evidence is the old slot's), so every table resyncs."""
     from test_epoch_pg import drop_slot
 
-    from cdc_flight.apply import ApplyError
-    from cdc_flight.apply_run import ApplyRun
+    from cdc_flight.core.apply.apply import ApplyError
+    from cdc_flight.core.apply.apply_run import ApplyRun
     from cdc_flight.epoch import begin_epoch
     from cdc_flight.ingest import run_once
 

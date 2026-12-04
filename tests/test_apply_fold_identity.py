@@ -4,7 +4,7 @@ identity memo must key on the version, and never outlive the call)."""
 
 import json
 
-from cdc_flight.apply import Apply
+from cdc_flight.core.apply.apply import Apply
 
 COLUMNS = [[1, "id", 25, -1], [0, "v", 25, -1]]
 DESCRIPTORS = {

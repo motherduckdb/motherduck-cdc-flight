@@ -53,10 +53,10 @@ from cdc_flight.action_base import (
     whois,
 )
 from cdc_flight.action_base import refusal as refusal_line
-from cdc_flight.apply import Apply
 from cdc_flight.chain import FLIGHT_CONFIG, run_flight
 from cdc_flight.config import ApplyConfig, IngestConfig, heartbeat_writer, identifier, quoted
 from cdc_flight.config import table_name as split_table
+from cdc_flight.core.apply.apply import Apply
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.flightlog import Run
@@ -139,7 +139,7 @@ def _ignore_deletes(text):
 
 def _names(key, name):
     def parse(text):
-        from cdc_flight.exclusion import parse_names
+        from cdc_flight.core.apply.exclusion import parse_names
 
         try:
             return name, parse_names(text)

@@ -8,7 +8,7 @@ import pytest
 from test_ingest_key_statements import counted, tables
 from test_ingest_log2 import build, log2  # noqa: F401
 
-from cdc_flight import catalog_checks
+from cdc_flight.core.apply import catalog_checks
 
 
 def facts(**changes):

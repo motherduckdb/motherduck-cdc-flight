@@ -281,17 +281,17 @@ APPLY_STATE: Mapping[str, tuple[str, int]] = {
     # The publication edges (spec).
     "backfill:Backfill.publish": ("spec", 4),  # apply_insert x2, apply_cas x2
     "publication_commands:retired_delete": ("spec", 1),
-    "apply:Apply._start_from_log": ("spec", 1),
-    "append_apply:start_append": ("spec", 2),  # apply_insert, apply_cas
+    "core.apply.apply:Apply._start_from_log": ("spec", 1),
+    "core.apply.append_apply:start_append": ("spec", 2),  # apply_insert, apply_cas
     # Not generation publication: a candidate for a later change.
-    "apply:Apply.acquire": ("out_of_scope", 1),  # the table lease
-    "apply:Apply.guard": ("out_of_scope", 1),
-    "apply:Apply.release": ("out_of_scope", 1),
-    "apply:Apply._set_state": ("out_of_scope", 1),  # holds, the checkpoint
+    "core.apply.apply:Apply.acquire": ("out_of_scope", 1),  # the table lease
+    "core.apply.apply:Apply.guard": ("out_of_scope", 1),
+    "core.apply.apply:Apply.release": ("out_of_scope", 1),
+    "core.apply.apply:Apply._set_state": ("out_of_scope", 1),  # holds, the checkpoint
     # retired columns and the exclusion state, with the checkpoint
-    "apply:Apply._set_retired": ("out_of_scope", 2),
-    "apply:Apply.set_state": ("out_of_scope", 1),
-    "append_apply:write_append": ("out_of_scope", 1),
+    "core.apply.apply:Apply._set_retired": ("out_of_scope", 2),
+    "core.apply.apply:Apply.set_state": ("out_of_scope", 1),
+    "core.apply.append_apply:write_append": ("out_of_scope", 1),
     "membership:_fence_apply": ("out_of_scope", 1),
     "membership:_relabel": ("out_of_scope", 1),
     "table_actions:accept_types": ("out_of_scope", 1),
@@ -303,17 +303,17 @@ APPLY_STATE: Mapping[str, tuple[str, int]] = {
 # premise (claim exclusivity) holds only while this set is exactly these.
 GENERATION_ID_WRITERS: Mapping[str, int] = {
     "backfill:Backfill.publish": 4,
-    "apply:Apply._start_from_log": 1,
-    "append_apply:start_append": 2,
+    "core.apply.apply:Apply._start_from_log": 1,
+    "core.apply.append_apply:start_append": 2,
 }
 # Every DROP TABLE / ... RENAME TO string in src (mirror or not): a new one must be listed.
 MIRROR_DDL: Mapping[str, tuple[str, int]] = {
     "backfill:Backfill.publish": ("spec", 3),  # DROP the retired / the previous, RENAME staging
-    "append_apply:_keep_mirror": ("spec", 1),  # keep_aside / start_append: renamed aside
+    "core.apply.append_apply:_keep_mirror": ("spec", 1),  # keep_aside / start_append: renamed aside
     "backfill:Backfill.end": ("out_of_scope", 1),  # the staging table
     "generations:fail_generation": ("out_of_scope", 1),  # the staging table
     "membership:_relabel": ("out_of_scope", 1),  # a relabel's rename
-    "append_apply:kept_refusal": ("out_of_scope", 1),  # an error message
+    "core.apply.append_apply:kept_refusal": ("out_of_scope", 1),  # an error message
     "delete_source:_drop": ("out_of_scope", 1),  # delete-source (S4 part 2)
     "delete_source:observe": ("out_of_scope", 1),
     "preflight:membership_plan": ("out_of_scope", 1),  # ALTER PUBLICATION ... DROP TABLE text

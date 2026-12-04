@@ -71,7 +71,7 @@ class Backend2:
         and the live catalog check. A configured list activates only once every log reader
         runs EXCLUSION (exclusion.exclusion_ready) and only at a unit start; once active it
         always applies, whatever the levels. A durable open unit replays its recorded sets."""
-        from cdc_flight import exclusion as ex
+        from cdc_flight.core.apply import exclusion as ex
 
         log = self.log
         self.exclusions, self.recorded, self.verify = {}, {}, None

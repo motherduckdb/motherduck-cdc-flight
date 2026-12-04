@@ -17,12 +17,12 @@ from test_backfill import drive, populated  # noqa: F401 (fixture)
 from test_generation_commands import GEN, REL, Store, sources
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
-from cdc_flight import apply as apply_module
 from cdc_flight import generation_spec as spec
 from cdc_flight import generation_spec_text as text
 from cdc_flight import publication_commands as pub
-from cdc_flight.apply import ApplyError, FenceLost
-from cdc_flight.apply_run import ApplyRun
+from cdc_flight.core.apply import apply as apply_module
+from cdc_flight.core.apply.apply import ApplyError, FenceLost
+from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.generation_spec import IllegalTransition, InvariantViolation
 from cdc_flight.ingest import run_once
 
@@ -591,7 +591,7 @@ def test_start_append_refuses_a_claim_made_after_its_early_check(stores, monkeyp
     start_append's early check and its transaction is refused under the lease."""
     from test_keyless_append import OTHER, OTHER_TABLE
 
-    from cdc_flight import append_apply
+    from cdc_flight.core.apply import append_apply
 
     env = append_env(stores)
     m = f"{env.apply.mirror}._cdc"
@@ -635,7 +635,7 @@ def test_start_append_sees_a_claims_table_created_after_its_early_check(stores, 
     claims the table: the in-transaction catalog probe finds it and the re-check refuses."""
     from test_keyless_append import OTHER, OTHER_TABLE
 
-    from cdc_flight import append_apply
+    from cdc_flight.core.apply import append_apply
 
     env = append_env(stores)
     m = f"{env.apply.mirror}._cdc"

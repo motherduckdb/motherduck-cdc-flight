@@ -3,7 +3,7 @@ review, against a table [1 id, 2 a, 3 ssn] with ssn (attnum 3) excluded."""
 
 import pytest
 
-from cdc_flight.exclusion import UNVERIFIED, Baseline, Exclusion, verify
+from cdc_flight.core.apply.exclusion import UNVERIFIED, Baseline, Exclusion, verify
 
 TEXT = 25
 START = Exclusion(

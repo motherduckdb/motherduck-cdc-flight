@@ -17,9 +17,9 @@ from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, ingest_once
 
 from cdc_flight import append_backfill as ab
-from cdc_flight.append_apply import kept_aside
 from cdc_flight.backfill import Backfill
 from cdc_flight.config import BackfillConfig
+from cdc_flight.core.apply.append_apply import kept_aside
 from cdc_flight.membership import add_table
 from cdc_flight.preflight import query
 from cdc_flight.releases import (
@@ -375,8 +375,8 @@ def test_update_after_c_fails_the_generation(schema_source):  # noqa: F811
 
 @PG
 def test_start_from_log_refuses_while_a_snapshot_runs(schema_source):  # noqa: F811
-    from cdc_flight.append_apply import start_append
-    from cdc_flight.apply import ApplyError
+    from cdc_flight.core.apply.append_apply import start_append
+    from cdc_flight.core.apply.apply import ApplyError
 
     source, ingest, log, snap, apply, table = _setup(schema_source)
     seen = {}

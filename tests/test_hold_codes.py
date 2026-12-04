@@ -7,7 +7,7 @@ from pathlib import Path
 
 from srcscan import src_files
 
-from cdc_flight import catalog_checks, mirror
+from cdc_flight.core.apply import catalog_checks, mirror
 from cdc_flight.core.log.ingest_common import MEMBERSHIP_HOLDS, VALIDATION_HOLDS
 from cdc_flight.hold_codes import HOLD_CODES
 
@@ -117,7 +117,7 @@ from test_ops import ops_db, row  # noqa: E402,F401 (fixture)
 from test_phase2 import Harness  # noqa: E402
 
 from cdc_flight import ops_apply  # noqa: E402
-from cdc_flight.mirror import Blocked  # noqa: E402
+from cdc_flight.core.apply.mirror import Blocked  # noqa: E402
 
 
 def status(con, h):

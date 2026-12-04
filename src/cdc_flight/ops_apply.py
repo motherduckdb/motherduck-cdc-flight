@@ -1,8 +1,8 @@
 """Apply's and backfill's operations status (see ops.py): snapshots of the mirror,
 read inside the write, newest read wins per row."""
 
-from cdc_flight import deletes_mode, drop_mode
 from cdc_flight.config import quoted
+from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.log.ingest_common import managed
 from cdc_flight.ops import Ops, commit_time_sql, prune_window
 from cdc_flight.ops_schema import APPLY as APPLY
@@ -160,7 +160,7 @@ def _dropped(ops, config, log, default):
     """The _DROPPED select. The setting resolves only where the source's default is known:
     apply's own report (its stub bakes it); another writer reports NULL, and the stored
     value stays (snapshot `keep`). The activation is read from the change log."""
-    from cdc_flight.mirror import COLUMN_RETIRE
+    from cdc_flight.core.apply.mirror import COLUMN_RETIRE
     from cdc_flight.releases import RELEASE_STAMPED  # = apply.RETIRE_COMMANDS (tested)
 
     commands = ",".join(f"'{c}'" for c in RELEASE_STAMPED)

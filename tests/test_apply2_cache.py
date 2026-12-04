@@ -14,8 +14,8 @@ import pytest
 from test_apply2 import COLUMNS, HEARTBEAT, OID, OTHER, OTHER_TABLE, START, TABLE, ins
 from test_apply2 import Env as _Env
 
-from cdc_flight import apply_run
-from cdc_flight.apply2 import Apply2
+from cdc_flight.core.apply import apply_run
+from cdc_flight.core.apply.apply2 import Apply2
 from cdc_flight.core.log.unit_store import UnitReader
 
 TABLES = (TABLE, OTHER_TABLE)

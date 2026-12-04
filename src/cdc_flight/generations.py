@@ -6,8 +6,8 @@ the same fence without importing the backfill (its PostgreSQL scan).
 """
 
 from cdc_flight import generation_commands as commands
-from cdc_flight.apply import LeaseBusy
 from cdc_flight.config import quoted
+from cdc_flight.core.apply.apply import LeaseBusy
 from cdc_flight.generation_spec import ACTIVE, ENDED  # noqa: F401  (re-exported)
 
 

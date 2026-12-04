@@ -17,9 +17,9 @@ import json
 import pytest
 from test_backfill2_pg import populated2  # noqa: F401 (fixture)
 
-from cdc_flight import exclusion as ex
+from cdc_flight.core.apply import exclusion as ex
+from cdc_flight.core.apply.mirror import FORMAT3
 from cdc_flight.ingest import run_once
-from cdc_flight.mirror import FORMAT3
 from cdc_flight.releases import LOG_READERS
 
 SECRET = "SECRET-91c4"
@@ -232,7 +232,7 @@ def test_a_resync_under_a_list_never_reads_the_column(stores, populated2):  # no
     catch-up and apply see EXCLUDED cells, and no value reaches the log or the mirror."""
     from dataclasses import replace
 
-    from cdc_flight.apply2 import Apply2
+    from cdc_flight.core.apply.apply2 import Apply2
 
     source, other, ingest, log, backfill, retention = populated2
     big = f"{source.schema}.big"

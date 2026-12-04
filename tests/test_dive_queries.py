@@ -2104,7 +2104,7 @@ TYPE_DIFF = (
 def test_append_and_catalog_hold_states(tmp_path):
     """An insert-only table's states and facts, and the catalog-check and type holds,
     each decided from the writers' own stored texts."""
-    from cdc_flight import catalog_checks
+    from cdc_flight.core.apply import catalog_checks
 
     path = tmp_path / "cdc_ops.duckdb"
     update = (
@@ -2354,7 +2354,7 @@ def test_a_held_tables_resync_reads_rebuilding(tmp_path):
 
 def test_the_dives_hold_texts_are_the_writers():
     """The stored detail texts the Dive matches (queries.ts) are the writers' own."""
-    from cdc_flight import catalog_checks
+    from cdc_flight.core.apply import catalog_checks
 
     sql = SNAPSHOT["queries"]["tableStatus"]["all"]
     for text in [*catalog_checks.REASONS.values(), *catalog_checks.APPEND_REASONS.values()]:
@@ -2362,9 +2362,12 @@ def test_the_dives_hold_texts_are_the_writers():
     src = Path(__file__).parents[1] / "src" / "cdc_flight"
     assert (
         'f"append_{op}: an {op.upper()} on an insert-only table'
-        in (src / "append_apply.py").read_text()
+        in (src / "core/apply/append_apply.py").read_text()
     )
-    assert 'f"column {column.name!r} changed type in PostgreSQL' in (src / "mirror.py").read_text()
+    assert (
+        'f"column {column.name!r} changed type in PostgreSQL'
+        in (src / "core/apply/mirror.py").read_text()
+    )
     # The waiting start's texts (WAITING_FOR_INGEST), and an earlier release's refusal
     # (WAITS_FOR_INGEST: still matched in stored runs).
     backfill_src = (src / "backfill.py").read_text()
@@ -2419,7 +2422,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
     """An older writer's ops db lacks hold_code and the append columns (OPTIONAL_COLUMNS):
     the probe finds which exist, and the status reads absent ones as NULL, falling back to
     the stored texts, never a binder error that blanks every screen."""
-    from cdc_flight import catalog_checks
+    from cdc_flight.core.apply import catalog_checks
 
     optional = SNAPSHOT["queries"]["opsColumns"]["all"]
     full, old = tmp_path / "full.duckdb", tmp_path / "old.duckdb"
@@ -2467,7 +2470,8 @@ def test_the_enable_previews_exclusion_sentence_is_found_whole():
     import inspect
     import re
 
-    from cdc_flight import exclusion, membership
+    from cdc_flight import membership
+    from cdc_flight.core.apply import exclusion
 
     tail = ", then start its backfill"
     # the boundary the pattern relies on, as add_table writes its dry-run detail

@@ -6,8 +6,8 @@ are independently tested for malformed cuts, epochs, queues and retention.
 
 import json
 
-from cdc_flight.core.log.ingest_common import VALIDATION_HOLDS, SourceMismatch
-from cdc_flight.core.log.unit_store import encoded
+from cdc_flight.ingest_common import VALIDATION_HOLDS, SourceMismatch
+from cdc_flight.unit_store import encoded
 
 
 def record_keys(self, observed, boundary, checked_lsn):

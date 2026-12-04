@@ -470,7 +470,7 @@ def test_apply_lines_for_a_table_cdc_tables_leaves_out(stores, tmp_path, capsys)
     from dataclasses import replace
 
     from cdc_flight import table_set
-    from cdc_flight.apply_run import ApplyRun
+    from cdc_flight.core.apply.apply_run import ApplyRun
 
     h = Harness(stores, tmp_path)
     w = h.wire

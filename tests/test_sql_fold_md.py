@@ -13,8 +13,8 @@ import pytest
 from test_apply2 import OID, OTHER, OTHER_TABLE, TABLE, Env, ins
 from test_phase1 import DOWNLOAD_SINKS, explained
 
-from cdc_flight import sql_fold
-from cdc_flight.sql_path import SqlBatch, SqlImages
+from cdc_flight.core.apply import sql_fold
+from cdc_flight.core.apply.sql_path import SqlBatch, SqlImages
 
 U = pgstream.UNCHANGED
 # The client may receive and reshape a one-row or count result, nothing else.
@@ -85,7 +85,7 @@ def precheck(env):
     with the Python fold's detail (no poison bisect). Runs last: it leaves `items` held."""
     import duckdb
 
-    from cdc_flight.mirror import Column
+    from cdc_flight.core.apply.mirror import Column
 
     con, mirror = env.store.con, env.apply.mirror
     con.execute(

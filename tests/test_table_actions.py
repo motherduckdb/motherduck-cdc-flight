@@ -633,8 +633,8 @@ def test_the_schema_hold_list_is_exactly_reconciles_messages():
     import ast
     import inspect
 
-    from cdc_flight import mirror
-    from cdc_flight.apply_run import POISON
+    from cdc_flight.core.apply import mirror
+    from cdc_flight.core.apply.apply_run import POISON
     from cdc_flight.table_actions import SCHEMA_HOLD
 
     def rendered(node):

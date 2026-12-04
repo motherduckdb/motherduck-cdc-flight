@@ -17,8 +17,8 @@ real run once the source reads `deleted` (delete_source_flight.py).
 import logging
 import threading
 
-from cdc_flight.attach import LocalStore, attach_motherduck
 from cdc_flight.config import quoted
+from cdc_flight.core.apply.attach import LocalStore, attach_motherduck
 from cdc_flight.ops_schema import DELETED_SOURCES, PER_SOURCE
 
 logger = logging.getLogger(__name__)

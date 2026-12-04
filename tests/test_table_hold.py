@@ -16,8 +16,8 @@ from test_phase2 import assert_mirror_equals_source
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
 from cdc_flight import explain
-from cdc_flight.apply import ApplyError, TableResult
 from cdc_flight.cli import apply_failed
+from cdc_flight.core.apply.apply import ApplyError, TableResult
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import TableHeld, table_owner
 from cdc_flight.ingest import run_once
@@ -144,8 +144,8 @@ def test_remove_table_is_refused_while_a_generation_is_active_and_force_logs_wal
 def test_there_is_one_lease_busy_class():
     """ingest_log and apply re-export one class, so no caller can catch the wrong one
     (found under load: membership caught ingest_log's around apply.acquire)."""
-    from cdc_flight import apply as apply_module
     from cdc_flight import config
+    from cdc_flight.core.apply import apply as apply_module
     from cdc_flight.core.log import ingest_log
 
     assert apply_module.LeaseBusy is ingest_log.LeaseBusy is config.LeaseBusy

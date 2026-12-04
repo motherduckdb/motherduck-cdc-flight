@@ -18,7 +18,7 @@ from test_backfill2_pg import populated2  # noqa: F401 (fixture)
 from test_exclusion_ingest import stamp
 from test_exclusion_md import mirror_columns, publish
 
-from cdc_flight.exclusion import EXCLUSION
+from cdc_flight.core.apply.exclusion import EXCLUSION
 from cdc_flight.ingest import run_once
 from cdc_flight.releases import IDENTITY_DEFAULT, STAMP
 
@@ -77,7 +77,7 @@ def test_a_default_identity_table_with_out_of_line_values_applies(stores, popula
 
     from test_phase2 import assert_mirror_equals_source
 
-    from cdc_flight.apply2 import Apply2
+    from cdc_flight.core.apply.apply2 import Apply2
 
     source, other, ingest, log, backfill, retention = populated2
     big = f"{source.schema}.big"

@@ -117,11 +117,11 @@ def main():
     )
     args = parser.parse_args()
     if args.deletes:
-        from cdc_flight import deletes_mode
+        from cdc_flight.core.apply import deletes_mode
 
         deletes_mode.bake(args.deletes)  # refused if the stub baked another
     if args.dropped_columns:
-        from cdc_flight import drop_mode
+        from cdc_flight.core.apply import drop_mode
 
         drop_mode.bake(args.dropped_columns)  # refused if the stub baked another
     if args.command == "table-action":
@@ -525,7 +525,7 @@ def apply_main(args):
     cdc_internal in separate transactions, so the change log stays attached
     read-write."""
     from cdc_flight import ops_apply, table_set
-    from cdc_flight.apply_run import ApplyRun
+    from cdc_flight.core.apply.apply_run import ApplyRun
     from cdc_flight.releases import record_release
 
     config = ApplyConfig.from_env()

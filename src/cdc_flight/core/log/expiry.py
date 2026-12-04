@@ -24,9 +24,9 @@ from dataclasses import dataclass, field
 import duckdb
 
 from cdc_flight import generations
-from cdc_flight.apply import Apply, FenceLost, LeaseBusy
-from cdc_flight.attach import LocalStore, attach_motherduck
 from cdc_flight.config import ApplyConfig
+from cdc_flight.core.apply.apply import Apply, FenceLost, LeaseBusy
+from cdc_flight.core.apply.attach import LocalStore, attach_motherduck
 from cdc_flight.core.log.retention import is_conflict
 from cdc_flight.generation_spec import InvariantViolation
 from cdc_flight.generations import ACTIVE, stale_generation

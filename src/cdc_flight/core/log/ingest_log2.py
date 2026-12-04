@@ -12,9 +12,9 @@ import duckdb
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from cdc_flight import catalog_checks
 from cdc_flight import lifecycle_commands as lc
 from cdc_flight.config import IngestConfig, quoted
+from cdc_flight.core.apply import catalog_checks
 from cdc_flight.core.log import format3 as f3
 from cdc_flight.core.log.format2 import (
     ABSENT,
@@ -1704,7 +1704,12 @@ class IngestLog2(LogBase):
         with its registry state, in this append's transaction; the first non-empty
         exclusion also raises min_reader to EXCLUSION_READER (an older build, which would
         capture the column in clear, then refuses the store)."""
-        from cdc_flight.exclusion import CHANGES_INSERT, EXCLUSION_READER, UNVERIFIED, changes_row
+        from cdc_flight.core.apply.exclusion import (
+            CHANGES_INSERT,
+            EXCLUSION_READER,
+            UNVERIFIED,
+            changes_row,
+        )
 
         if self._spool is not None:
             for oid, unit, ordinal, names, reason, registry in self._spool.drain_exclusion_events():

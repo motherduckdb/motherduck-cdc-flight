@@ -32,11 +32,11 @@ from test_sql_fold_e2e import (
 )
 from wire_spool import WireSpool as Spool
 
+from cdc_flight.core.apply.exclusion import EXCLUSION
+from cdc_flight.core.apply.mirror import FORMAT3
 from cdc_flight.core.log import format3 as f3
 from cdc_flight.core.log.ingest_log2 import _validate_chunk_rows
 from cdc_flight.core.log.unit_store import encoded
-from cdc_flight.exclusion import EXCLUSION
-from cdc_flight.mirror import FORMAT3
 from cdc_flight.releases import (
     IDENTITY_DEFAULT,
     LOG_READERS,

@@ -9,8 +9,8 @@ import importlib.metadata
 import duckdb
 
 from cdc_flight import distribution
-from cdc_flight.attach import LocalStore, attach_motherduck
 from cdc_flight.config import quoted
+from cdc_flight.core.apply.attach import LocalStore, attach_motherduck
 from cdc_flight.core.log.format3 import Binding, UnitConfig
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.releases import deployed_levels, identity_default_from

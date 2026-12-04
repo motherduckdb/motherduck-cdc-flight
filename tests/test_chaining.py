@@ -563,7 +563,7 @@ def test_stubs_build_compile_and_declare_the_config(tmp_path, command):
 def test_chained_backfill_then_ingest_to_apply(stores, populated):  # noqa: F811
     from test_phase2 import assert_mirror_equals_source
 
-    from cdc_flight.apply_run import ApplyRun
+    from cdc_flight.core.apply.apply_run import ApplyRun
     from cdc_flight.ingest import run_once
 
     source, _, ingest, log, backfill = populated

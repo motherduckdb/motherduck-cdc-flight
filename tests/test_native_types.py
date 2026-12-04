@@ -17,9 +17,9 @@ import pytest
 from test_column_retire import I, drive, same
 from test_sql_fold_e2e import OID, TABLE
 
-from cdc_flight import apply as apply_module
-from cdc_flight.apply import types_for
-from cdc_flight.mirror import (
+from cdc_flight.core.apply import apply as apply_module
+from cdc_flight.core.apply.apply import types_for
+from cdc_flight.core.apply.mirror import (
     NATIVE,
     NATIVE_TYPES,
     TEXT_TYPES,

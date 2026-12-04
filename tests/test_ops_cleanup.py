@@ -24,7 +24,7 @@ from cdc_flight import (
     ops_schema,
     run_logs,
 )
-from cdc_flight.apply import TableResult
+from cdc_flight.core.apply.apply import TableResult
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.ops import Ops, write_audit
 

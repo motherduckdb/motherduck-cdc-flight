@@ -15,9 +15,9 @@ from test_format2_protocol import binding
 from test_format2_protocol import config as f2_config
 from wire_spool import WireSpool as Spool
 
-from cdc_flight.apply2 import Apply2, consumer_for
-from cdc_flight.apply_run import ApplyRun
 from cdc_flight.config import ApplyConfig, quoted
+from cdc_flight.core.apply.apply2 import Apply2, consumer_for
+from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
 from cdc_flight.core.log.ingest_log import SourceMismatch

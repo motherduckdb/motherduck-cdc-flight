@@ -16,9 +16,9 @@ that release would hold after the deploy. Before deploying:
 import hashlib
 import json
 
-from cdc_flight.apply import ApplyError, LeaseBusy, table_name
 from cdc_flight.core.adapter import mapping
-from cdc_flight.mirror import TEXT_TYPES, Column, kept_dtype
+from cdc_flight.core.apply.apply import ApplyError, LeaseBusy, table_name
+from cdc_flight.core.apply.mirror import TEXT_TYPES, Column, kept_dtype
 from cdc_flight.preflight import query
 
 

@@ -15,8 +15,16 @@ from pathlib import Path
 import pytest
 from reference import mirror_ref, payload_v1_ref
 
-from cdc_flight import mirror, mirror2
-from cdc_flight.mirror2 import NULL, OLD_FULL, OLD_KEY, OLD_NONE, TEXT, UNCHANGED, Malformed
+from cdc_flight.core.apply import mirror, mirror2
+from cdc_flight.core.apply.mirror2 import (
+    NULL,
+    OLD_FULL,
+    OLD_KEY,
+    OLD_NONE,
+    TEXT,
+    UNCHANGED,
+    Malformed,
+)
 
 REFERENCE = Path(__file__).parent / "reference"
 PINNED = {

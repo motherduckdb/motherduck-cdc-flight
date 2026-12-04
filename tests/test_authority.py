@@ -367,7 +367,7 @@ def test_canary_a_module_reached_only_through_a_function_level_import_is_scanned
 # Modules no Flight command imports, each with its reason. A stale entry (a module that
 # is now reached, or one that no longer exists) fails.
 NOT_REACHED = {
-    "apply2": "format-2 aliases kept for one release; no command imports them",
+    "core.apply.apply2": "format-2 aliases kept for one release; no command imports them",
     "backfill2": "format-2 aliases kept for one release; no command imports them",
     "audits": "invariant audits, run by tests and operators, never by a Flight",
     "generation_spec_text": "prose for tests and docs; no command imports it (design property)",

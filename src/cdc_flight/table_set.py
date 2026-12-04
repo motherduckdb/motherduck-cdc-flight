@@ -6,7 +6,7 @@ registered table; set, exactly its tables, and a registered table it leaves out 
 reported `not_configured`.
 """
 
-from cdc_flight.apply import TableResult
+from cdc_flight.core.apply.apply import TableResult
 from cdc_flight.core.log.ingest_common import managed
 
 OMITTED = (

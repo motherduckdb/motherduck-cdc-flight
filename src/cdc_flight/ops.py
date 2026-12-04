@@ -29,8 +29,8 @@ import time
 
 import duckdb
 
-from cdc_flight.attach import LocalStore, attach_motherduck
 from cdc_flight.config import quoted
+from cdc_flight.core.apply.attach import LocalStore, attach_motherduck
 from cdc_flight.ops_schema import AUDIT as AUDIT
 from cdc_flight.ops_schema import TABLES_V2
 from cdc_flight.ops_schema import extended as extended

@@ -11,8 +11,8 @@ from audit_points import audited
 from test_phase2 import ITEMS, TABLES, Harness, Wire, relation_message
 from wire_spool import WireSpool as Spool
 
-from cdc_flight.apply import ApplyError
 from cdc_flight.config import ApplyConfig, IngestConfig
+from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.log.ingest_log import FenceLost, IngestLog, SourceMismatch
 from cdc_flight.core.log.retention import HistoryDropped, generation_owner
 

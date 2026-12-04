@@ -298,7 +298,7 @@ def add_table(
         relation_id = info["oid"]
         exclusion = None
         if exclude:
-            from cdc_flight import exclusion as ex
+            from cdc_flight.core.apply import exclusion as ex
 
             live, relnatts = exclusion_catalog(pg, relation_id)
             why = ex.refusal(table, exclude, live, info["keys"], log.config.heartbeat)
@@ -382,7 +382,7 @@ def add_table(
             )
             also = "; retire the dropped table that has this name" if retire else ""
             if exclusion is not None:
-                from cdc_flight.exclusion import enable_text, levels
+                from cdc_flight.core.apply.exclusion import enable_text, levels
 
                 # Below the release level with nothing active, ingest still captures them.
                 active, ready = levels(log.execute)
@@ -394,7 +394,7 @@ def add_table(
             if check is not None:
                 check(observed)
             if exclusion is not None:
-                from cdc_flight.exclusion import ensure_objects
+                from cdc_flight.core.apply.exclusion import ensure_objects
 
                 with log.transaction():
                     ensure_objects(log.execute)  # add-only DDL, before the guarded write
@@ -696,7 +696,7 @@ def exclude_columns(
     the confirmation the real run needs. Removing a name, or confirming the list after an
     unverified widening (which this clears), needs a resync: the result says so, and the
     Flight starts it (status excluded_resync)."""
-    from cdc_flight import exclusion as ex
+    from cdc_flight.core.apply import exclusion as ex
 
     after = frozenset(names)
 

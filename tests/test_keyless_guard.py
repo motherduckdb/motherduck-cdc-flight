@@ -19,10 +19,10 @@ from test_apply2 import OID, OTHER, OTHER_TABLE, TABLE, Env
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, held_row, ingest_once
 
-from cdc_flight import sql_fold
 from cdc_flight import table_actions as ta
-from cdc_flight.apply import ApplyError
-from cdc_flight.apply2 import Apply2
+from cdc_flight.core.apply import sql_fold
+from cdc_flight.core.apply.apply import ApplyError
+from cdc_flight.core.apply.apply2 import Apply2
 from cdc_flight.core.log.ingest_common import append_refusal
 from cdc_flight.membership import add_table, remove_table
 from cdc_flight.releases import (
@@ -360,7 +360,7 @@ def test_a_deploy_records_the_release_level_and_an_older_run_lowers_it(stores):
         "UPDATE {s}releases SET keyless_guard=1,recorded_at=current_timestamp "
         "WHERE command='backfill'"
     )
-    from cdc_flight.apply import retire_active
+    from cdc_flight.core.apply.apply import retire_active
 
     levels = execute(
         "SELECT command AS c,keyless_guard AS g,not_deployed_by AS n FROM {s}releases"

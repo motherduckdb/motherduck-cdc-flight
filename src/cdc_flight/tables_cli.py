@@ -22,10 +22,10 @@ def main():
     import os
     from dataclasses import asdict
 
-    from cdc_flight.apply import Apply
     from cdc_flight.chain import blank_to_unset
     from cdc_flight.cli import required
     from cdc_flight.config import ApplyConfig, IngestConfig
+    from cdc_flight.core.apply.apply import Apply
     from cdc_flight.preflight import connect
     from cdc_flight.runtime import open_log
 
@@ -162,8 +162,8 @@ def _types(args):
     `accept-types --table T [--dry-run] [--confirm TEXT]`: accept one table's source
     retype (type_identity.accept). The source's catalog is read with the DSN secret."""
     from cdc_flight import type_identity
-    from cdc_flight.apply import Apply
     from cdc_flight.config import ApplyConfig, IngestConfig
+    from cdc_flight.core.apply.apply import Apply
     from cdc_flight.preflight import connect
 
     config, apply_config = IngestConfig.from_env(), ApplyConfig.from_env()
@@ -200,8 +200,8 @@ def _table_action(args):
 
     from cdc_flight import table_actions
     from cdc_flight.action_flight import Inputs, unit_arguments
-    from cdc_flight.apply import Apply
     from cdc_flight.config import ApplyConfig
+    from cdc_flight.core.apply.apply import Apply
 
     inputs = {}
     try:

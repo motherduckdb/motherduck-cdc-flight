@@ -3,8 +3,8 @@
 never starts a generation (table-membership) doesn't load it."""
 
 from cdc_flight.action_types import ActionResult, Refused
-from cdc_flight.append_apply import start_decision
-from cdc_flight.apply import ApplyError
+from cdc_flight.core.apply.append_apply import start_decision
+from cdc_flight.core.apply.apply import ApplyError
 
 
 def start_from_log_action(apply, table, *, run_id, actor, dry_run=False, consume=None, fault=None):

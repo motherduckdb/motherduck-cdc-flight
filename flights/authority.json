@@ -464,7 +464,7 @@
     },
     {
       "kind": "env",
-      "module": "attach",
+      "module": "core.apply.attach",
       "function": "attach_motherduck",
       "token": "MOTHERDUCK_TOKEN",
       "slot": "motherduck_token",
@@ -484,7 +484,7 @@
     },
     {
       "kind": "env",
-      "module": "attach",
+      "module": "core.apply.attach",
       "function": "attach_motherduck",
       "token": "motherduck_token",
       "slot": "motherduck_token",
@@ -775,7 +775,7 @@
     },
     {
       "kind": "md_create",
-      "module": "apply",
+      "module": "core.apply.apply",
       "function": "Apply.mirror_statements",
       "token": "SCHEMA",
       "effect": "executes",
@@ -792,7 +792,7 @@
     },
     {
       "kind": "md_create",
-      "module": "apply",
+      "module": "core.apply.apply",
       "function": "create_mirror_table",
       "token": "SCHEMA",
       "effect": "executes",

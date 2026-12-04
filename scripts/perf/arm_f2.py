@@ -7,9 +7,9 @@ sys.path (ab.load_arm checks where `cdc_flight` came from). Never imported on it
 from collections import Counter
 
 from cdc_flight import bootstrap
-from cdc_flight.apply import Apply
-from cdc_flight.apply_run import ApplyRun
 from cdc_flight.config import ApplyConfig, IngestConfig
+from cdc_flight.core.apply.apply import Apply
+from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.ingest_log2 import IngestLog2
 from cdc_flight.core.log.spool2 import Spool
 from cdc_flight.core.log.unit_store import UnitReader
@@ -55,7 +55,7 @@ def expects_fold_stats():
 
 def sql_merge_owner():
     try:
-        from cdc_flight.sql_path import SqlWrite
+        from cdc_flight.core.apply.sql_path import SqlWrite
     except ImportError:
         return ApplyRun
     return SqlWrite
