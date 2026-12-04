@@ -361,8 +361,10 @@ the replay position, delete-source's split). CI's `replica` job runs them on the
 `.github/workflows/ci.yml` runs on pull requests and on pushes to `main`.
 
 - A lint job runs `ruff check` and `ruff format --check`.
-- A test job per version (13, 16, 18) starts that server from `compose.yaml` and
-  runs `pytest -q -rs -k 'not benchmark'` with `CDC_TEST_PG_MAJOR` set.
+- Four test jobs per version (13, 16, 18) start that server from `compose.yaml` and
+  run whole-file shards with `CDC_TEST_PG_MAJOR` set. PRs run five DuckDB-only
+  modules on PG16. Pushes to `main` run them on all three majors. See
+  [CI sharding and online checks](testing.md#ci-github-actions).
 
 The workflow uses no secrets. MotherDuck variants and benchmarks skip, as they do
 locally without `CDC_TEST_MD` and `CDC_BENCHMARK`. The servers start from

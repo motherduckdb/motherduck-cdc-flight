@@ -120,10 +120,10 @@ def test_the_extra_is_pinned_exactly():
 
 @pytest.mark.parametrize("platform", ["x86_64-manylinux_2_28", "aarch64-manylinux_2_28"])
 def test_the_extra_is_its_whole_closure(tmp_path, platform):
-    """uv pip compile of the extra's paramiko pin resolves to exactly the extra (online;
-    CI sets CDC_REQUIRE_ONLINE so it can't be skipped there)."""
-    if not shutil.which("uv"):
-        pytest.skip("uv is not on PATH")
+    """The SSH job resolves the extra's paramiko pin on both platforms."""
+    if os.environ.get("CDC_REQUIRE_ONLINE") != "1":
+        pytest.skip("online dependency closure requires CDC_REQUIRE_ONLINE=1 (SSH job)")
+    assert shutil.which("uv"), "online dependency closure requires uv on PATH"
     (paramiko_pin,) = [r for r in extra() if r.startswith("paramiko==")]
     req = tmp_path / "req.in"
     req.write_text(paramiko_pin + "\n")
@@ -132,8 +132,6 @@ def test_the_extra_is_its_whole_closure(tmp_path, platform):
          "--no-header", "--no-annotate", str(req)],
         capture_output=True, text=True, timeout=120,
     )  # fmt: skip
-    if run.returncode and not os.environ.get("CDC_REQUIRE_ONLINE"):
-        pytest.skip("uv pip compile needs the network")
     assert run.returncode == 0, run.stderr
     assert sorted(run.stdout.split()) == sorted(extra())
 
