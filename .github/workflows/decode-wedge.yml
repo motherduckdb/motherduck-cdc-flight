@@ -46,7 +46,7 @@ jobs:
           SECONDS_INPUT: ${{ inputs.seconds }}
         run: |
           # A number of seconds that fits the job's timeout, never anything else.
-          if ! printf '%s' "$SECONDS_INPUT" | grep -Eq '^[0-9]+$' || [ "$SECONDS_INPUT" -gt 1500 ]; then
+          if ! printf '%s' "$SECONDS_INPUT" | grep -Eq '^[0-9]{1,4}$' || [ "$SECONDS_INPUT" -gt 1500 ]; then
             echo "seconds must be a whole number from 0 to 1500" >&2
             exit 1
           fi
