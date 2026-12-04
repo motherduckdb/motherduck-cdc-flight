@@ -59,3 +59,15 @@ class ReplayRegressed(ReadFailed):
 class ReplayBehind(Exception):
     """The standby's replay position is below the generation's L (a lagging standby):
     the run ends `waiting_for_replay`, nothing changed. A retry, never a failure."""
+
+
+class SnapshotRefused(ReadFailed):
+    """The source refused an append snapshot's export or import (its replication
+    connection, the exported slot): the generation fails with this text."""
+
+
+class ExportWaiting(Exception):
+    """A standby's exported-snapshot slot waited past its bound for the primary's
+    running-xacts record: nothing was written; the run ends `waiting_for_primary` (a retry).
+    Not a PreflightError: sources.postgres.standby.WaitingForPrimary is preflight's
+    refusal, which the CLI reports; this one is backfill's retry."""

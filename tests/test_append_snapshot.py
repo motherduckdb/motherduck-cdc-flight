@@ -393,7 +393,8 @@ def test_start_from_log_refuses_while_a_snapshot_runs(schema_source):  # noqa: F
 
 CHILD = """
 import sys, time
-from cdc_flight.append_backfill import SLOT_PREFIX, _create_slot
+from cdc_flight.append_backfill import SLOT_PREFIX
+from cdc_flight.sources.postgres.snapshot import export_primary
 from cdc_flight.config import BackfillConfig
 from cdc_flight.pg_connect import connect, query
 config = BackfillConfig("kill", (), database="d", dsn=sys.argv[1], allow_local=True)
@@ -401,7 +402,7 @@ repl = connect(config, replication=True, keepalive=True)
 with repl.cursor() as cur:
     cur.execute("SHOW tcp_keepalives_idle")
     walsender = cur.fetchone()[0]
-lsn, snapshot = _create_slot(repl, SLOT_PREFIX + "killtest", 30)
+snapshot = export_primary(repl, SLOT_PREFIX + "killtest", 30).name
 imp = connect(config, keepalive=True)
 imported = query(imp, "SHOW tcp_keepalives_idle")[0][0]
 imp.set_session(isolation_level="REPEATABLE READ", readonly=True, autocommit=False)

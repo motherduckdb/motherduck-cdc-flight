@@ -13,9 +13,15 @@ from cdc_flight import action_flight, append_backfill, membership
 from cdc_flight import standby_backfill as sb
 from cdc_flight.backfill import Backfill, GenerationFailed
 from cdc_flight.core.apply.apply import ApplyError
-from cdc_flight.core.errors import NotStandby, ReadRefused, ReplayRegressed, SourceChanged
+from cdc_flight.core.errors import (
+    ExportWaiting,
+    NotStandby,
+    ReadRefused,
+    ReplayRegressed,
+    SourceChanged,
+)
 from cdc_flight.core.runtime import chain
-from cdc_flight.sources.postgres import chunks
+from cdc_flight.sources.postgres import chunks, snapshot
 from cdc_flight.standby_backfill import (
     CONFLICT_FLOOR_ROWS,
     CONFLICT_RETRIES,
@@ -111,7 +117,7 @@ def chunk(before, after, *, bound=None, pin=100, standby=True):
     # The scripted connection answers only the replay readings: the RLS guard is
     # tested on PostgreSQL (test_row_security.py).
     with (
-        mock.patch.object(sb.row_security, "guarded_read", lambda *a: contextlib.nullcontext()),
+        mock.patch.object(chunks.row_security, "guarded_read", lambda *a: contextlib.nullcontext()),
         mock.patch.object(keyed, "statement", lambda self, after: ("SELECT", [])),
         mock.patch.object(keyed, "settings", lambda self, con: None),
         mock.patch.object(keyed, "fetch", lambda self, con, s, p: ([("r",)], 1, False)),
@@ -368,20 +374,20 @@ class Blocked:
 
 def test_a_blocked_export_slot_is_bounded_by_the_cancel_request():
     repl = Blocked()
-    with pytest.raises(sb.WaitingForPrimary):
-        sb._create_export_slot(SimpleNamespace(), repl, "cdc_snap_x", 0.2)
+    with pytest.raises(ExportWaiting):
+        snapshot.export_standby(SimpleNamespace(), repl, "cdc_snap_x", 0.2)
     assert repl.cancelled.is_set()
 
 
 def test_a_slot_wait_timeout_writes_nothing_and_waits_for_the_primary(monkeypatch):
     """The slot and import come before copy_started, so a timeout leaves the
     generation snapshotting and retryable; the run ends waiting_for_primary."""
-    monkeypatch.setattr(sb, "connect", lambda *a, **k: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(snapshot, "connect", lambda *a, **k: SimpleNamespace(close=lambda: None))
 
     def timed_out(*a):
-        raise sb.WaitingForPrimary()
+        raise ExportWaiting()
 
-    monkeypatch.setattr(sb, "_create_export_slot", timed_out)
+    monkeypatch.setattr(snapshot, "export_standby", timed_out)
     backfill = bare(slot_wait_seconds=2, lease_seconds=900)
     backfill.held = lambda *a: pytest.fail("nothing is written on a timeout")
     from cdc_flight.backfill import BackfillResult
@@ -466,8 +472,8 @@ def test_a_conflict_before_copy_started_is_retryable_not_a_failure(monkeypatch):
 
     replication = SimpleNamespace(close=lambda: None)
     sessions = iter([replication, ImportConflict()])
-    monkeypatch.setattr(sb, "connect", lambda *a, **k: next(sessions))
-    monkeypatch.setattr(sb, "_create_export_slot", lambda *a: (100, "snap"))
+    monkeypatch.setattr(snapshot, "connect", lambda *a, **k: next(sessions))
+    monkeypatch.setattr(snapshot, "export_standby", lambda *a: snapshot.Export(100, "snap"))
     backfill = bare(slot_wait_seconds=2, lease_seconds=900)
     backfill.held = lambda *a: pytest.fail("nothing is written before copy_started")
     backfill.result = lambda table, generation_id, status: BackfillResult(
@@ -488,8 +494,8 @@ class LateSuccess(Blocked):
 
 
 def test_a_creation_that_succeeds_after_a_step_fired_is_treated_as_the_bound():
-    with pytest.raises(sb.WaitingForPrimary):
-        sb._create_export_slot(SimpleNamespace(), LateSuccess(), "cdc_snap_x", 0.2)
+    with pytest.raises(ExportWaiting):
+        snapshot.export_standby(SimpleNamespace(), LateSuccess(), "cdc_snap_x", 0.2)
 
 
 # The chunk reader's errors (sources/postgres/chunks.py) ---------------------------------------
@@ -553,7 +559,7 @@ def test_a_recovery_conflict_inside_the_reader_reaches_the_conflict_retry(monkey
 
     keyed = chunks.KeyedChunks
     with (
-        mock.patch.object(sb.row_security, "guarded_read", lambda *a: contextlib.nullcontext()),
+        mock.patch.object(chunks.row_security, "guarded_read", lambda *a: contextlib.nullcontext()),
         mock.patch.object(keyed, "statement", lambda self, after: ("SELECT", [])),
         mock.patch.object(keyed, "settings", lambda self, con: None),
         mock.patch.object(keyed, "fetch", fetch),
@@ -564,3 +570,156 @@ def test_a_recovery_conflict_inside_the_reader_reaches_the_conflict_retry(monkey
     con = backfill._snapshot_pg
     assert sb.after_error(backfill, raised.value, con, "s.t", "g") is None  # retried
     assert backfill._conflicts == 1 and backfill._chunk_rows == 200 and closed == [True]
+
+
+# The append snapshot copy behind its capabilities (sources/postgres/snapshot.py) ----------------
+
+
+def _shell(log, gen, **config):
+    """A Backfill whose generation steps go to `log` (copy_started, finish_scan)."""
+    backfill = bare(lease_seconds=900, slot_wait_seconds=2, **config)
+
+    class Lease:
+        def progress_scan(self, gen, **fields):
+            log.append(f"progress_scan {sorted(fields)}")
+
+        def finish_scan(self, gen, **fields):
+            log.append("finish_scan")
+
+    @contextlib.contextmanager
+    def held(generation_id, token):
+        yield Lease()
+
+    backfill.held, backfill.generation = held, (lambda generation_id: gen)
+    return backfill
+
+
+def test_a_primary_copy_marks_copy_started_before_it_connects_and_keeps_the_refusal_text(
+    monkeypatch,
+):
+    from cdc_flight import append_backfill as ab
+
+    log, gen = [], dict(generation_id="g" * 32, pin_lsn=1)
+
+    def refused(*a, **k):
+        log.append("connect")
+        raise psycopg2.OperationalError("FATAL:  must be superuser or replication role")
+
+    monkeypatch.setattr(snapshot, "connect", refused)
+    with pytest.raises(GenerationFailed) as raised:
+        ab.copy(_shell(log, gen), "public.t", gen, "token")
+    assert str(raised.value) == ab.CAPABILITY
+    assert log == ["progress_scan ['copy_started']", "connect"]
+
+
+def test_the_copys_close_loop_swallows_close_errors(monkeypatch):
+    """A failure after the export still fails the generation with its own text when the
+    exporter's close raises too."""
+    from cdc_flight import append_backfill as ab
+
+    def failing_close():
+        raise RuntimeError("close failed")
+
+    gen = dict(generation_id="g" * 32, pin_lsn=500)
+    monkeypatch.setattr(snapshot, "connect", lambda *a, **k: SimpleNamespace(close=failing_close))
+    monkeypatch.setattr(snapshot, "export_primary", lambda *a: snapshot.Export(256, "snap"))
+    with pytest.raises(GenerationFailed, match="the snapshot's consistent point is below the pin"):
+        ab.copy(_shell([], gen), "public.t", gen, "token")
+
+
+class _Import:
+    """An import session: formats ok, then the standby's replay reading `replay`."""
+
+    closed = 0
+
+    def __init__(self, replay):
+        self.replay = replay
+
+    def set_session(self, **kwargs):
+        pass
+
+    def close(self):
+        pass
+
+    def cursor(self):
+        session = self
+
+        class Cursor:
+            description, answer = None, []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, statement, params=None):
+                answers = {"SHOW DateStyle": "ISO", "SHOW bytea_output": "hex"}
+                if statement.startswith("SHOW"):
+                    self.description, self.answer = [("x",)], [(answers.get(statement, "1"),)]
+                elif statement.startswith("SELECT pg_is_in_recovery()"):
+                    self.answer = [session.replay]
+
+            def fetchall(self):
+                return self.answer
+
+            def fetchone(self):
+                return self.answer.pop(0)
+
+        return Cursor()
+
+
+@pytest.mark.parametrize(
+    "replay,text",
+    [
+        ((False, 300), "the source is no longer a standby; resync"),
+        ((True, 50), "the standby's replay position 50 is below C"),
+    ],
+)
+def test_the_standby_imports_checks_keep_their_text_and_write_nothing(monkeypatch, replay, text):
+    """The capability returns the replay facts; standby_backfill judges them, before
+    copy_started (nothing is written)."""
+    sessions = iter([SimpleNamespace(close=lambda: None), _Import(replay)])
+    monkeypatch.setattr(snapshot, "connect", lambda *a, **k: next(sessions))
+    monkeypatch.setattr(snapshot, "export_standby", lambda *a: snapshot.Export(256, "snap"))
+    log, gen = [], dict(generation_id="g" * 32, pin_lsn=1)
+    with pytest.raises(GenerationFailed) as raised:
+        sb.append_copy(_shell(log, gen), "public.t", gen, "token")
+    assert str(raised.value) == text and log == []
+
+
+def test_backfills_export_wait_is_not_preflights_refusal():
+    """Two different waits: preflight's WaitingForPrimary is a PreflightError the CLI
+    reports; backfill's ExportWaiting is a retry, and neither is the other."""
+    from cdc_flight.core.errors import PreflightError
+    from cdc_flight.sources.postgres.standby import WaitingForPrimary
+
+    assert not issubclass(ExportWaiting, PreflightError)
+    assert issubclass(WaitingForPrimary, PreflightError)
+    assert not issubclass(ExportWaiting, WaitingForPrimary)
+    assert not hasattr(sb, "WaitingForPrimary")
+
+
+@pytest.mark.parametrize(
+    "error,text",
+    [
+        (psycopg2.errors.QueryCanceled, "snapshot copy stopped: QueryCanceled"),
+        (psycopg2.errors.SnapshotTooOld, "snapshot copy stopped: SnapshotTooOld"),
+        (psycopg2.errors.UndefinedTable, "snapshot copy stopped: UndefinedTable"),
+        (psycopg2.OperationalError, "snapshot copy failed: OperationalError"),
+    ],
+)
+def test_a_primary_copy_tells_a_stopped_copy_from_a_failed_one(monkeypatch, error, text):
+    """faults.STOPPED is caught before faults.DRIVER_ERROR, which contains it."""
+    from cdc_flight import append_backfill as ab
+
+    def raising(*a):
+        raise error()
+
+    gen = dict(generation_id="g" * 32, pin_lsn=1)
+    monkeypatch.setattr(snapshot, "connect", lambda *a, **k: SimpleNamespace(close=lambda: None))
+    monkeypatch.setattr(snapshot, "export_primary", lambda *a: snapshot.Export(256, "snap"))
+    monkeypatch.setattr(snapshot, "import_snapshot", raising)
+    with pytest.raises(GenerationFailed) as raised:
+        ab.copy(_shell([], gen), "public.t", gen, "token")
+    assert str(raised.value) == text

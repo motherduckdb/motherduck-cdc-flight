@@ -180,7 +180,8 @@ An adapter raises only the core's error types, or lets an I/O error propagate un
 - from a chunk reader, `ReadFailed`'s types, each with the text the generation fails with: `ReadRefused`
   (row-level security stopped the read), `SourceChanged` (a column or the table is gone; not a
   `SourceMismatch`), `NotStandby` and `ReplayRegressed`. Backfill fails the generation with exactly that text.
-  `ReplayBehind` (a lagging standby) is a retry. A recovery conflict, a lost connection or a lost grant
+  `ReplayBehind` (a lagging standby) is a retry. From the snapshot copy, `SnapshotRefused` (a `ReadFailed`) and
+  `ExportWaiting` (a standby's export waited past its bound: a retry, and not preflight's `WaitingForPrimary`). A recovery conflict, a lost connection or a lost grant
   propagates as the driver raised it, so backfill's conflict retry still classifies it.
 
 ## What an adapter may not touch
@@ -214,6 +215,16 @@ are:
 - `reads.py`: backfill's source reads (since B2): its checked sessions, a table's relation, published
   columns, key and row-security refusal, and a primary's current position. It is kept apart from `session.py`
   and `catalog.py`, which import preflight, so a backfill reaches no preflight write;
+- `snapshot.py`: the append snapshot copy's source side (since B3). This covers:
+  - the start's source checks;
+  - the exported slot, on a primary under a cancel timer, on a standby under the cancel, then
+    `pg_cancel_backend`, then `pg_terminate_backend`;
+  - the import (one REPEATABLE READ, read-only transaction, the snapshot set first);
+  - the rows cursor and each batch's timeout.
+
+  There is no resume: an interrupted copy fails its generation;
+- `faults.py`: the driver errors the core's except chains name (`STOPPED`, `DRIVER_ERROR`), and the
+  recovery-conflict and dropped-database predicates;
 - `capture.py`: create and drop the slot. Every new slot is created here: preflight's bootstrap, the
   standby path and the new-epoch path. Each caller keeps its own timeout and error handling, and
   `tests/test_capture_paths.py` pins which paths may call it and under what conditions;

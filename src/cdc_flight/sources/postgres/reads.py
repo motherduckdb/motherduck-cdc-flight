@@ -64,3 +64,15 @@ def row_security_refusal(session, table, relation_id, *, named=True):
 def primary_position(session):
     """A primary's current position (backfill's B, before its marker)."""
     return Position(int(query(session, current_sql(PRIMARY))[0][0]))
+
+
+def identify(config):
+    """IDENTIFY_SYSTEM's (system id, timeline), on a replication connection of its own."""
+    repl = connect(config, replication=True)
+    try:
+        with repl.cursor() as cur:
+            cur.execute("IDENTIFY_SYSTEM")
+            system_id, timeline = cur.fetchone()[:2]
+    finally:
+        repl.close()
+    return system_id, timeline

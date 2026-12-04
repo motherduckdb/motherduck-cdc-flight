@@ -6,20 +6,15 @@ first argument; no module imports this one at module level.
 """
 
 import logging
-import threading
 import time
 from dataclasses import replace
 
-import psycopg2
-import psycopg2.errors
-
 from cdc_flight.backfill import GenerationFailed, rls_failures
-from cdc_flight.core.errors import ReplayBehind
+from cdc_flight.core.errors import ExportWaiting, ReadFailed, ReplayBehind
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import HistoryDropped, PinMissing
-from cdc_flight.sources.postgres import row_security
-from cdc_flight.sources.postgres.connect import connect
-from cdc_flight.sources.postgres.positions import STANDBY, current_lsn
+from cdc_flight.sources.postgres import faults, reads, snapshot
+from cdc_flight.sources.postgres.faults import recovery_conflict  # noqa: F401 (its callers' name)
 
 logger = logging.getLogger(__name__)
 
@@ -32,19 +27,6 @@ CONFLICT_DETAIL = (
     "recovery conflicts or lost connections on the standby ended the snapshot read {n} times "
     "in this run; it resumes at its last chunk (see max_standby_streaming_delay)"
 )
-
-
-# Which server a session reached: its address, port and start time (a restarted or
-# another instance at the same address differs).
-SERVER = "SELECT host(inet_server_addr()),inet_server_port(),pg_postmaster_start_time()"
-
-
-def recovery_conflict(exc, con):
-    """A recovery conflict by SQLSTATE (40001: canceling the statement, or terminating
-    an idle-in-transaction session), or the session found closed (a FATAL delivered
-    while idle arrives as a bare closed connection).
-    Never by message text."""
-    return getattr(exc, "pgcode", None) == "40001" or (con is not None and con.closed != 0)
 
 
 # Keyed scan (its chunk reads: sources/postgres/chunks.py) ----------------------------
@@ -86,13 +68,7 @@ def check_identity(backfill):
     registered = backfill.execute(
         "SELECT system_id,(to_json(src)->>'timeline_id')::BIGINT FROM {s}source src WHERE id=1"
     ).fetchone()
-    repl = connect(backfill.config, replication=True)
-    try:
-        with repl.cursor() as cur:
-            cur.execute("IDENTIFY_SYSTEM")
-            system_id, timeline = cur.fetchone()[:2]
-    finally:
-        repl.close()
+    system_id, timeline = reads.identify(backfill.config)
     if registered is None or (str(system_id), int(timeline)) != (
         str(registered[0]),
         registered[1],
@@ -109,7 +85,7 @@ def retry_conflict(backfill, exc, con):
     cursor at the persisted resume key), the chunk limit halves, and the caller retries
     until CONFLICT_RETRIES. 57P04 (database dropped) fails the generation. False for any
     other error."""
-    if getattr(exc, "pgcode", None) == "57P04":  # never retryable
+    if faults.database_dropped(exc):  # 57P04, never retryable
         raise GenerationFailed(
             "the source database was dropped (a recovery conflict that can't be retried)"
         ) from exc
@@ -135,7 +111,7 @@ def after_error(backfill, exc, con, table, generation_id):
     retry, or the error re-raised (a GenerationFailed reaches run_table's handler)."""
     if isinstance(exc, ReplayBehind):
         return backfill.result(table, generation_id, "waiting_for_replay")
-    if isinstance(exc, psycopg2.Error) and retry_conflict(backfill, exc, con):
+    if isinstance(exc, faults.DRIVER_ERROR) and retry_conflict(backfill, exc, con):
         if backfill._conflicts > CONFLICT_RETRIES:
             result = backfill.result(
                 table, generation_id, backfill.generation(generation_id)["state"]
@@ -146,11 +122,6 @@ def after_error(backfill, exc, con, table, generation_id):
 
 
 # Append snapshot -----------------------------------------
-
-# How long each escalation step after the cancel waits for the creation to return
-# (spike item 6: the CancelRequest alone returned it at once on 16, 17 and 18).
-ESCALATION_GRACE_SECONDS = 5
-
 
 WAITING_DETAIL = (
     "the snapshot's slot was not created on the standby within {seconds:g} s: it waits for the "
@@ -164,67 +135,6 @@ IMPORT_RETRY_DETAIL = (
     "a recovery conflict or a lost connection on the standby ended the snapshot's import "
     "before any row was copied; the next run takes a new snapshot"
 )
-
-
-class WaitingForPrimary(Exception):
-    """The exported-snapshot slot's creation waited past its bound for the primary's
-    running-xacts record: nothing was written; the run ends `waiting_for_primary`."""
-
-
-def _create_export_slot(config, repl, slot, wait):
-    """CREATE_REPLICATION_SLOT … TEMPORARY … EXPORT_SNAPSHOT on the standby, bounded (review
-    M1, never a socket close): the CancelRequest at `wait`, then pg_cancel_backend and
-    pg_terminate_backend on the walsender's pid, each a grace later. Returns (C, snapshot)
-    or raises WaitingForPrimary; a cancelled creation leaves no slot (spike item 6)."""
-    from cdc_flight import append_backfill as ab
-
-    pid, done, fired = repl.get_backend_pid(), threading.Event(), []
-
-    def signal(function):
-        con = None
-        try:
-            con = connect(config)
-            ab.query(con, f"SELECT {function}(%s)", [pid])
-        except psycopg2.Error:
-            pass  # best effort: the next step (or the lease) still bounds it
-        finally:
-            if con is not None:
-                con.close()
-
-    steps = (
-        (wait, repl.cancel),
-        (wait + ESCALATION_GRACE_SECONDS, lambda: signal("pg_cancel_backend")),
-        (wait + 2 * ESCALATION_GRACE_SECONDS, lambda: signal("pg_terminate_backend")),
-    )
-
-    def run(step):
-        if not done.is_set():
-            fired.append(step)
-            step()
-
-    timers = [threading.Timer(max(at, 0.1), run, [step]) for at, step in steps]
-    for timer in timers:
-        timer.daemon = True
-        timer.start()
-    try:
-        with repl.cursor() as cur:
-            cur.execute(
-                f"CREATE_REPLICATION_SLOT {slot} TEMPORARY LOGICAL pgoutput (SNAPSHOT 'export')"
-            )
-            _, point, snapshot, _ = cur.fetchone()
-        if fired:  # a step fired as it succeeded; the exporter may be dying
-            raise WaitingForPrimary()
-    except psycopg2.OperationalError as exc:  # QueryCanceled, or terminated (closed)
-        if not fired:
-            raise  # not our bound: a real failure
-        raise WaitingForPrimary() from exc
-    except psycopg2.errors.InsufficientPrivilege as exc:
-        raise GenerationFailed(ab.CAPABILITY) from exc
-    finally:
-        done.set()
-        for timer in timers:
-            timer.cancel()
-    return ab.lsn_int(point), snapshot
 
 
 def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
@@ -245,29 +155,27 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
     copying = False  # copy_started is durable: from here a lost snapshot fails
     try:
         try:
-            repl = connect(config, replication=True, keepalive=True)
-        except psycopg2.Error as exc:
-            raise GenerationFailed(ab.connect_refusal(exc)) from exc
+            repl = snapshot.replication(config)
+        except ReadFailed as exc:
+            raise GenerationFailed(str(exc)) from exc
         try:
-            snapshot_lsn, snapshot = _create_export_slot(
+            export = snapshot.export_standby(
                 config, repl, ab.SLOT_PREFIX + generation_id[:12], wait
             )
-        except WaitingForPrimary:
+        except ReadFailed as exc:
+            raise GenerationFailed(str(exc)) from exc
+        except ExportWaiting:
             result = backfill.result(table, generation_id, "waiting_for_primary")
             return replace(result, detail=WAITING_DETAIL.format(seconds=wait))
+        snapshot_lsn = export.lsn
         if fault:
             fault("after_slot")
         if snapshot_lsn < gen["pin_lsn"]:
             raise GenerationFailed("the snapshot's consistent point is below the pin")
-        imp = connect(config, keepalive=True)
-        ab.check_formats(lambda n: ab.query(imp, "SHOW " + n)[0][0])
+        imp = snapshot.connect_import(config)
         # REPEATABLE READ (SERIALIZABLE is refused on a standby), no transaction before it.
-        imp.set_session(isolation_level="REPEATABLE READ", readonly=True, autocommit=False)
-        cur = imp.cursor()
-        cur.execute("SET TRANSACTION SNAPSHOT %s", [snapshot])
-        cur.execute("SET LOCAL idle_in_transaction_session_timeout=0")
-        cur.execute(f"SELECT pg_is_in_recovery(),{current_lsn(STANDBY)}-'0/0'::pg_lsn")
-        standby, bound = cur.fetchone()
+        cur = snapshot.import_snapshot(imp, export.name)
+        standby, bound = snapshot.replay(cur)
         if not standby:
             raise GenerationFailed("the source is no longer a standby; resync")
         bound = int(bound)
@@ -287,7 +195,7 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
         if why:
             raise GenerationFailed(f"before the snapshot, the source table {why}")
         if deadline is not None:
-            size = ab.query(imp, "SELECT pg_table_size(%s)", [gen["relation_id"]])[0][0]
+            size = snapshot.table_size(imp, gen["relation_id"])
             if time.monotonic() + size / ab.COPY_RATE > deadline:
                 raise GenerationFailed("the copy can't finish in this run: use start-from-log")
         # Row-level security (row_security.py): the checks run on backfill.pg (the same
@@ -298,14 +206,14 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
         # The checks run on backfill.pg, a connection of its own: with a DSN that reaches
         # more than one standby it must be the server the copy reads, or they'd describe
         # another server's replay.
-        if ab.query(imp, SERVER)[0] != ab.query(backfill.pg, SERVER)[0]:
+        if snapshot.server(imp) != snapshot.server(backfill.pg):
             raise GenerationFailed(
                 "the backfill's connections reached different standbys (the DSN resolves to "
                 "more than one server); use an endpoint that reaches one standby"
             )
         with (
             rls_failures(relation, backfill.pg),
-            row_security.guarded_read(imp, backfill.pg, *relation),
+            snapshot.guarded(imp, backfill.pg, relation),
         ):
             gen = ab._copy_rows(backfill, imp, cur, table, gen, token, deadline, fault)
         with backfill.held(generation_id, token) as lease:
@@ -315,8 +223,8 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
         imp.commit()
         if fault:
             fault("after_scan_done")
-    except psycopg2.Error as exc:
-        if getattr(exc, "pgcode", None) == "57P04":
+    except faults.DRIVER_ERROR as exc:
+        if faults.database_dropped(exc):
             raise GenerationFailed("the source database was dropped") from exc
         session = imp if imp is not None else repl
         if not copying and recovery_conflict(exc, session):
