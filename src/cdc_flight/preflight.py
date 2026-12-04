@@ -21,6 +21,7 @@ from cdc_flight.pg_connect import (  # noqa: F401
     is_aurora,
     query,
 )
+from cdc_flight.sources.postgres import capture
 
 logger = logging.getLogger(__name__)
 
@@ -1079,11 +1080,7 @@ def check(
             standby.create_standby_slot(con, config)
             created["slot"] = True
         elif not slot:
-            query(
-                con,
-                "SELECT * FROM pg_create_logical_replication_slot(%s,'pgoutput')",
-                [config.slot],
-            )
+            capture.create_slot(con, config.slot)
             created["slot"] = True
         if missing:
             fault("after_objects_created")

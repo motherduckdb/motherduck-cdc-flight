@@ -178,6 +178,9 @@ are:
 - `retention.py`: the capture's health against the checkpoint;
 - `catalog.py`: catalog facts and the current position;
 - `marker.py`: the change marker backfill waits for;
+- `capture.py`: create and drop the slot. Every new slot is created here: preflight's bootstrap, the
+  standby path and the new-epoch path. Each caller keeps its own timeout and error handling, and
+  `tests/test_capture_paths.py` pins which paths may call it and under what conditions;
 - and the type mapping, `types.py`.
 
 The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol, for
