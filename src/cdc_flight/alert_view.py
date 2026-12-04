@@ -277,13 +277,19 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
       AND v.rb > c.threshold * 1073741824
     UNION ALL
     SELECT 'slot_lost', s.source_id, NULL, 'slot|' || s.source_id || '|' || coalesce(g.epoch::VARCHAR, ''),
-           CASE WHEN (s.i ->> 'invalidated_by_conflict') IS NOT NULL
+           CASE WHEN (s.i ->> 'unusable') = 'true'
+                THEN 'The replication slot can''t decode (a PostgreSQL race at its creation)'
+                WHEN (s.i ->> 'invalidated_by_conflict') IS NOT NULL
                 THEN 'The slot was invalidated by a recovery conflict (' || ((s.i ->> 'invalidated_by_conflict')) || ')'
                 ELSE 'The slot is ' || ((s.i ->> 'wal_status')) || ': replication has stopped' END,
-           'use the "Recover slot" action', s.slots_as_of / 1e6, NULL, NULL, s.slots_as_of / 1e6,
+           CASE WHEN (s.i ->> 'unusable') = 'true'
+                THEN 'use the "Recover slot" action, then resync every table'
+                ELSE 'use the "Recover slot" action' END,
+           s.slots_as_of / 1e6, NULL, NULL, s.slots_as_of / 1e6,
            g.run_id, json_object('slot', (s.i ->> 'name'), 'wal_status', (s.i ->> 'wal_status'))
     FROM cur_slot s JOIN ing g USING (source_id)
     WHERE (s.i ->> 'wal_status') IN ('lost', 'missing') OR (s.i ->> 'invalidated_by_conflict') IS NOT NULL
+      OR (s.i ->> 'unusable') = 'true'
     UNION ALL
     SELECT c.rule, b.source_id, arg_max(b.table_name, b.lag_s), 'behind|' || b.source_id,
            arg_max(b.table_name, b.lag_s) || ' is ' || {dur("max(b.lag_s)")} || ' behind the source'

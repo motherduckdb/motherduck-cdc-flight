@@ -16,7 +16,8 @@
         "ddl": [
           "CREATE",
           "create_publication",
-          "create_slot"
+          "create_slot",
+          "drop_slot"
         ]
       },
       "motherduck": {
@@ -1009,13 +1010,13 @@
       "token": "drop_slot",
       "effect": "executes",
       "commands": [
-        "epoch"
+        "epoch",
+        "preflight"
       ],
-      "note": "from epoch._drop_quietly only (the new-epoch path's cleanup)",
+      "note": "from epoch._drop_quietly (the new-epoch path's cleanup), and from create_slot itself: a new slot that fails its trial decode (PostgreSQL's decoding race) is dropped and created again, on every create path",
       "not_executed": {
         "delete-source": "drops its slots through delete_source._drop, never the new-epoch path",
         "ingest": "never runs the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
-        "preflight": "never runs the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
         "table-membership": "never runs the new-epoch path"
       }
     },

@@ -13,6 +13,7 @@ from time import perf_counter, thread_time  # timing lines only (tests fake `tim
 import duckdb
 
 from cdc_flight.core.adapter import Position
+from cdc_flight.core.errors import SlotUnusable
 from cdc_flight.ingest_backend import Backend2
 from cdc_flight.ingest_log import FenceLost, GuardedIngestConflict, LeaseBusy, SourceMismatch
 from cdc_flight.positions import (
@@ -160,6 +161,34 @@ def observe_after_failure(config, slot, observe):
         logger.warning("slot observation after a failure failed (%s)", type(exc).__name__)
 
 
+def _unusable(exc):
+    """`exc`, or an error it was raised from or during (a reader thread's, re-raised), is
+    SlotUnusable."""
+    seen = 0
+    while exc is not None and seen < 8:
+        if isinstance(exc, SlotUnusable):
+            return True
+        exc, seen = exc.__cause__ or exc.__context__, seen + 1
+    return False
+
+
+def _run_once_marked(config, log, *, info, fault, observe):
+    try:
+        return _run_once(config, log, info=info, fault=fault, observe=observe)
+    except BaseException as exc:
+        if _unusable(exc):
+            mark_unusable(observe)
+        raise
+
+
+def mark_unusable(observe):
+    """The current slot can't decode (PostgreSQL's race at its creation): the operations status
+    shows it as a lost slot, whose step is "Recover slot" plus a resync of every table."""
+    for slot in (observe or {}).get("slots") or ():
+        if slot.get("is_current"):
+            slot["unusable"] = True
+
+
 def run_once(config, log, *, info=None, fault=None, observe=None):
     """The single loop, with only rolled-back v2 guard conflicts made retryable.
 
@@ -171,7 +200,7 @@ def run_once(config, log, *, info=None, fault=None, observe=None):
         raise SourceMismatch("unsupported source protocol; recreate and re-backfill")
     log.release_attempts = None  # This invocation must not inherit a previous cleanup count.
     try:
-        return _run_once(config, log, info=info, fault=fault, observe=observe)
+        return _run_once_marked(config, log, info=info, fault=fault, observe=observe)
     except GuardedIngestConflict as exc:
         if not is_conflict(exc) or log.token is not None:
             raise
