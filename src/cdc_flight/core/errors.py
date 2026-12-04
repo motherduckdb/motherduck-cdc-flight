@@ -9,6 +9,12 @@ class SourceMismatch(RuntimeError):
     pass
 
 
+class SlotUnusable(SourceMismatch):
+    """A logical slot can't decode: PostgreSQL's catalog-snapshot race at slot creation (a table
+    created and then altered in two transactions while the slot was built). Raised by slot creation
+    after its trial decodes failed, and by the stream when an existing slot fails to decode."""
+
+
 class HistoryDropped(RuntimeError):
     """The requested history is at or below the retention floor."""
 

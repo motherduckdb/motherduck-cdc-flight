@@ -72,11 +72,13 @@ def durable_through(observed):
 
 
 def slot_bad(slots):
-    """The current slot is lost, missing or invalidated by a recovery conflict."""
+    """The current slot is lost, missing, invalidated by a recovery conflict, or can't decode
+    (PostgreSQL's race at its creation)."""
     current = next((s for s in slots if s.get("is_current")), None)
     return bool(current) and (
         current.get("wal_status") in ("lost", "missing")
         or bool(current.get("invalidated_by_conflict"))
+        or bool(current.get("unusable"))
     )
 
 
