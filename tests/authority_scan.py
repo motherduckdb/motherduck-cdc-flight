@@ -44,8 +44,15 @@ ENV_CALLS = ("getenv", "environ.get", "environ.pop", "environ.setdefault")
 CONFIG_READERS = ("flag", "integer", "flight_id")
 
 
+def _path(name):
+    """A cdc_flight module's file: `apply` is apply.py; a dotted name (`core.adapter`) is in
+    its subpackage; a package (`core`) is its __init__.py."""
+    base = ROOT / "src/cdc_flight" / name.replace(".", "/")
+    return base / "__init__.py" if base.is_dir() else base.with_suffix(".py")
+
+
 def _source(name):
-    return (ROOT / "src/cdc_flight" / f"{name}.py").read_text()
+    return _path(name).read_text()
 
 
 def _imports(node):
@@ -57,15 +64,31 @@ def _imports(node):
             )
         if isinstance(child, ast.ImportFrom):
             names = [child.module or ""]
-            if child.module == "cdc_flight":
-                names = [f"cdc_flight.{alias.name}" for alias in child.names]
+            # `from cdc_flight[.package] import submodule`: the submodule too
+            if child.module == "cdc_flight" or (
+                (child.module or "").startswith("cdc_flight.")
+                and _path(child.module.split(".", 1)[1]).name == "__init__.py"
+            ):
+                names = [f"{child.module}.{alias.name}" for alias in child.names]
+                if child.module != "cdc_flight":
+                    names.append(child.module)
         elif isinstance(child, ast.Import):
             names = [alias.name for alias in child.names]
         else:
             continue
         for name in names:
-            if name == "cdc_flight" or name.startswith("cdc_flight."):
-                yield name.split(".")[1] if "." in name else "__init__"
+            if name == "cdc_flight":
+                yield "__init__"
+            elif name.startswith("cdc_flight."):
+                parts = name.split(".")[1:]
+                if _path(parts[0]).name != "__init__.py":
+                    yield parts[0]  # a top-level module (or a name scanned from a test's text)
+                    continue
+                # A subpackage: each package on the way runs its __init__; a name that isn't a
+                # module (an attribute imported from a package) stops at its package.
+                for i in range(1, len(parts) + 1):
+                    if _path(".".join(parts[:i])).exists():
+                        yield ".".join(parts[:i])
 
 
 def _cli_roots(command, cli=None):

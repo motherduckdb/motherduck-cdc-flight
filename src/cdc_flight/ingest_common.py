@@ -221,9 +221,7 @@ class GuardedIngestConflict(duckdb.TransactionException):
     """A format-2 guard/append conflict, propagated after transaction rollback."""
 
 
-class SourceMismatch(RuntimeError):
-    pass
-
+from cdc_flight.core.errors import SourceMismatch  # noqa: E402,F401 (re-exported)
 
 NOT_SET_UP = "this source isn't set up yet: run the preflight Flight, which creates its store"
 

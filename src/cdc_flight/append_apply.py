@@ -16,11 +16,11 @@ import pyarrow.parquet as pq
 from cdc_flight import publication_commands as pub
 from cdc_flight.apply import PG_EPOCH_US, RELEASES_SQL, ApplyError, _DryRun, pin_holds, types_for
 from cdc_flight.config import LeaseBusy, quoted, table_name
+from cdc_flight.core.adapter import mapping
 from cdc_flight.generation_commands import inserted
 from cdc_flight.mirror import (
     Blocked,
     ExclusionState,
-    cast_sql,
     exclusion_step,
     reconcile,
     with_exclusion,
@@ -198,7 +198,9 @@ def write_append(
                 apply.con.execute(f"DELETE FROM {target}")
             if path:
                 names = ",".join(quoted(c.name) for c in columns)
-                casts = ",".join(cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns))
+                casts = ",".join(
+                    mapping().cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns)
+                )
                 apply.con.execute(
                     f"INSERT INTO {target} ({names},_cdc_commit_lsn,_cdc_event_ordinal,"
                     f"_cdc_updated_at) SELECT {casts},_s_lsn,_s_ord,_s_ts "

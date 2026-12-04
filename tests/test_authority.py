@@ -368,11 +368,19 @@ NOT_REACHED = {
     "type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
     "store": "the executable protocol model, for tests",
+    "sources.postgres.adapter": "the PostgreSQL adapter, called by no command until the 0.4.0 refactor's R4 and R5",
 }
 
 
 def test_every_module_is_reached_by_a_command_or_listed_with_a_reason():
-    modules = {p.stem for p in (ROOT / "src/cdc_flight").glob("*.py")}
+    # Top-level modules by name; a subpackage's modules dotted (core.adapter), a package as
+    # its own name (its __init__); deploy/ is the deploy tools, never a Flight's.
+    src = ROOT / "src/cdc_flight"
+    modules = {p.stem for p in src.glob("*.py")} | {
+        ".".join(p.relative_to(src).with_suffix("").parts).removesuffix(".__init__")
+        for p in src.glob("*/**/*.py")
+        if p.relative_to(src).parts[0] in ("core", "sources")
+    }
     reached = set(flight_modules())
     assert reached <= modules
     assert not set(NOT_REACHED) & reached, "stale NOT_REACHED entry: now reached"
