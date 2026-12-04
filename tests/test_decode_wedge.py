@@ -21,6 +21,15 @@ from cdc_flight.sources.postgres import capture, epoch, replication
 from cdc_flight.sources.postgres.positions import STANDBY
 
 RACE = "pg_attribute catalog is missing 3 attribute(s) for relation OID 16999"
+# The race's message in each supported PostgreSQL major's wording (it changed in 14).
+RACE_BY_VERSION = {
+    13: "catalog is missing 3 attribute(s) for relid 22562",
+    14: "pg_attribute catalog is missing 3 attribute(s) for relation OID 17352",
+    15: "pg_attribute catalog is missing 3 attribute(s) for relation OID 17288",
+    16: "pg_attribute catalog is missing 3 attribute(s) for relation OID 16999",
+    17: "pg_attribute catalog is missing 3 attribute(s) for relation OID 16438",
+    18: "pg_attribute catalog is missing 3 attribute(s) for relation OID 116713",
+}
 
 
 def race_error():
@@ -116,6 +125,20 @@ def test_the_race_is_recognised_by_sqlstate_and_its_elog_text():
     assert capture.race(race_error())
     assert not capture.race(psycopg2.errors.InternalError_("another internal error"))
     assert not capture.race(psycopg2.errors.UndefinedObject(RACE))  # another SQLSTATE
+
+
+@pytest.mark.parametrize("version", sorted(RACE_BY_VERSION))
+def test_each_versions_race_message_is_recognised(version):
+    message = RACE_BY_VERSION[version]
+    assert capture.race(psycopg2.errors.InternalError_(message))
+    assert replication._race(Result(b"XX000", message.encode()))
+    assert not replication._race(Result(b"57P01", message.encode()))
+
+
+def test_a_similar_catalog_message_is_not_the_race():
+    for message in ("catalog is missing attributes", "pg_attribute catalog is missing"):
+        assert not capture.race(psycopg2.errors.InternalError_(message))
+        assert not replication._race(Result(b"XX000", message.encode()))
 
 
 class Result:

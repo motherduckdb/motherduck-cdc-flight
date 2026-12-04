@@ -24,7 +24,7 @@ A read replica (standby) can be the source on PostgreSQL 16 and later; see
 [read-replica.md](read-replica.md) for the versions and providers qualified.
 
 PostgreSQL can create a logical replication slot that fails its first decode, when another session
-creates and alters tables at that moment (an unfixed PostgreSQL race, seen in every version tested, 16
+creates and alters tables at that moment (an unfixed PostgreSQL race, seen in every version tested, 13
 to 18). The Flights test each new slot and recreate it; a slot that still can't decode holds the source
 for the "Recover slot" action.
 

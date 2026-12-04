@@ -1,16 +1,17 @@
 """The PostgreSQL capture object: the logical replication slot (dev-docs/sources.md, capability
 modules). Every new capture slot is created here, and the epoch path drops slots here.
 
-A new slot is tried before it's returned. PostgreSQL (every version tested, 16 to 18) can build a slot
+A new slot is tried before it's returned. PostgreSQL (every version tested, 13 to 18) can build a slot
 whose first decode fails for good with "pg_attribute catalog is missing N attribute(s) for relation OID
-X", when another session creates a table and then alters it, in two transactions, while the slot is
-built. So create_slot decodes the new slot once, read-only, up to the WAL position read right after it
-was created (where the race's changes are), and recreates it under the same name when that decode hits
-the race, up to ATTEMPTS times. The append copies' temporary export-snapshot slots aren't made here:
-they're never decoded.
+X" (13: "catalog is missing N attribute(s) for relid X"), when another session creates a table and
+then alters it, in two transactions, while the slot is built. So create_slot decodes the new slot
+once, read-only, up to the WAL position read right after it was created (where the race's changes
+are), and recreates it under the same name when that decode hits the race, up to ATTEMPTS times. The
+append copies' temporary export-snapshot slots aren't made here: they're never decoded.
 """
 
 import logging
+import re
 
 import psycopg2
 import psycopg2.errors
@@ -24,8 +25,11 @@ logger = logging.getLogger(__name__)
 ATTEMPTS = 3
 # Bounds the trial decode on a busy source; the range is a few milliseconds of WAL.
 PEEK_CHANGES = 10000
-# PostgreSQL's elog text (relcache.c), which is never translated; its SQLSTATE is XX000.
-RACE_TEXT = "pg_attribute catalog is missing"
+# PostgreSQL's elog text (relcache.c), which is never translated; its SQLSTATE is XX000. The
+# wording changed in 14: 13 says "catalog is missing 3 attribute(s) for relid 16999", 14 to 18
+# say "pg_attribute catalog is missing 3 attribute(s) for relation OID 16999".
+RACE_SQLSTATE = "XX000"
+RACE_TEXT = re.compile(r"catalog is missing \d+ attribute\(s\) for rel(?:id|ation OID) \d+")
 
 UNUSABLE = (
     "PostgreSQL created a replication slot that can't decode (a known PostgreSQL race with "
@@ -34,12 +38,17 @@ UNUSABLE = (
 )
 
 
-def race(exc):
+def race_message(sqlstate, primary):
     """True for PostgreSQL's decoding race: SQLSTATE XX000 with its (untranslated) elog text."""
+    return sqlstate == RACE_SQLSTATE and RACE_TEXT.search(primary or "") is not None
+
+
+def race(exc):
+    """True when a psycopg2 error is PostgreSQL's decoding race."""
     if not isinstance(exc, psycopg2.errors.InternalError_):
         return False
     diag = getattr(exc, "diag", None)
-    return RACE_TEXT in ((diag and diag.message_primary) or str(exc))
+    return race_message(RACE_SQLSTATE, (diag and diag.message_primary) or str(exc))
 
 
 def _identifier(name):
