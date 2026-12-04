@@ -14,8 +14,7 @@ GUARD_OPTION = "-c row_security=off"
 KEEPALIVE = "-c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3"
 
 
-class PreflightError(RuntimeError):
-    pass
+from cdc_flight.core.errors import PreflightError  # noqa: E402,F401 (re-exported)
 
 
 def query(con, statement, params=None):

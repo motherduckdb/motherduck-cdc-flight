@@ -51,6 +51,7 @@ from cdc_flight.backfill import (
     standby_backfill,
 )
 from cdc_flight.config import quoted, table_name
+from cdc_flight.core.adapter import mapping
 from cdc_flight.generations import ACTIVE
 from cdc_flight.ingest_common import SourceMismatch
 from cdc_flight.mirror import (
@@ -58,8 +59,6 @@ from cdc_flight.mirror import (
     TEXT_TYPES,
     Blocked,
     ExclusionState,
-    cast_sql,
-    type_kept,
 )
 from cdc_flight.pg_connect import check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
@@ -348,7 +347,7 @@ def _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault):
     select = sql.SQL(",").join(sql.SQL("{}::text").format(sql.Identifier(c.name)) for c in columns)
     staging = backfill.staging_current(gen, table_name(table)[0])["target"]
     names = ",".join(quoted(c.name) for c in columns)
-    casts = ",".join(cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns))
+    casts = ",".join(mapping().cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns))
     with imp.cursor(name=f"cdc_snap_{uuid.uuid4().hex}") as rows_cur:
         rows_cur.execute(
             sql.SQL("SELECT {} FROM ONLY {}").format(select, sql.Identifier(*table_name(table)))
@@ -557,7 +556,7 @@ def verify_source(backfill, table, gen):
     for column in gen["columns"]:
         other = current.get(column.name)
         # The source type itself, not only the mirror's (type_kept).
-        if other is None or other.dtype != column.dtype or not type_kept(column, other):
+        if other is None or other.dtype != column.dtype or not mapping().kept(column, other):
             raise GenerationFailed(f"source schema changed during backfill: column {column.name!r}")
     why = source_refusal(backfill.pg, backfill.config, gen["relation_id"])
     if why:

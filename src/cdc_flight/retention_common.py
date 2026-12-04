@@ -22,8 +22,7 @@ class PinMissing(RuntimeError):
     """A reader's expected pin is absent or above its read boundary."""
 
 
-class HistoryDropped(RuntimeError):
-    """The requested history is at or below the retention floor."""
+from cdc_flight.core.errors import HistoryDropped  # noqa: E402,F401 (re-exported)
 
 
 class TableHeld(RuntimeError):

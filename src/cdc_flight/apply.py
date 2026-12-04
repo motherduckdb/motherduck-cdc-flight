@@ -19,6 +19,7 @@ import pyarrow.parquet as pq
 
 from cdc_flight import deletes_mode, drop_mode
 from cdc_flight.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
+from cdc_flight.core.adapter import mapping
 from cdc_flight.ingest_common import append_refusal, store_mismatch
 from cdc_flight.mirror import (
     COLUMN_RETIRE,
@@ -32,9 +33,7 @@ from cdc_flight.mirror import (
     ExclusionState,
     MirrorColumns,
     RetiredColumn,
-    cast_sql,
     exclusion_step,
-    float_keys,
     fold,
     reconcile,
     with_exclusion,
@@ -1405,7 +1404,7 @@ class Apply:
                     usable,
                     current["keys"],
                     names,
-                    float_keys=float_keys(columns, current["keys"]),
+                    float_keys=mapping().float_keys(columns, current["keys"]),
                     soft=current.get("soft", False),
                 )
                 return usable, columns, images, blocked
@@ -1647,14 +1646,16 @@ class Apply:
         position = {c.name: i for i, c in enumerate(columns)}
         source = (
             "(SELECT "
-            + ",".join(f"{cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(columns))
+            + ",".join(
+                f"{mapping().cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(columns)
+            )
             + ",_s_op,_s_known,_s_complete,_s_lsn,_s_ts FROM read_parquet(?))"
         )
         on = " AND ".join(f"m.{quoted(k)}=s.c{position[k]}" for k in keys)
         live = f" AND {deletes_mode.LIVE}" if soft else ""
         if precheck and defer is not None:
             raw_on = " AND ".join(
-                f"m.{quoted(k)}={cast_sql(f'r.c{position[k]}', columns[position[k]].dtype)}"
+                f"m.{quoted(k)}={mapping().cast_sql(f'r.c{position[k]}', columns[position[k]].dtype)}"
                 for k in keys
             )
             # The staged key cells are the fold's canonical text, as the images' keys.

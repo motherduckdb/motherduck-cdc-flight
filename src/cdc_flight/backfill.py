@@ -49,6 +49,7 @@ from cdc_flight.apply import (
     types_for,
 )
 from cdc_flight.config import quoted, table_name
+from cdc_flight.core.adapter import mapping
 from cdc_flight.format2 import TEXT
 from cdc_flight.generation_spec import STATES
 from cdc_flight.generation_spec import check as check_command
@@ -60,9 +61,6 @@ from cdc_flight.mirror import (
     Blocked,
     Column,
     ExclusionState,
-    cast_sql,
-    duck_type,
-    type_kept,
 )
 from cdc_flight.pg_connect import catalog_key, check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
@@ -297,7 +295,8 @@ class Backfill(SqlWrite, Apply):
             [relation_id],
         )
         columns = [
-            Column(n, duck_type(oid, mod, types, n in keys), oid, mod) for n, oid, mod, _ in rows
+            Column(n, mapping().duck_type(oid, mod, types, n in keys), oid, mod)
+            for n, oid, mod, _ in rows
         ]
         return columns, {n: fmt for n, _, _, fmt in rows}
 
@@ -325,7 +324,7 @@ class Backfill(SqlWrite, Apply):
         current = {c.name: c for c in columns}
         for column in gen["columns"]:
             other = current.get(column.name)
-            if other is None or other.dtype != column.dtype or not type_kept(column, other):
+            if other is None or other.dtype != column.dtype or not mapping().kept(column, other):
                 raise GenerationFailed(
                     f"source schema changed during backfill: column {column.name!r}"
                 )
@@ -766,7 +765,9 @@ class Backfill(SqlWrite, Apply):
             with self.held(gen["generation_id"], token) as lease:
                 if rows:
                     names = ",".join(quoted(c.name) for c in columns)
-                    casts = ",".join(cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns))
+                    casts = ",".join(
+                        mapping().cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns)
+                    )
                     self.con.execute(
                         f"INSERT INTO {current['target']} ({names},_cdc_commit_lsn,"
                         f"_cdc_updated_at) SELECT {casts},?,current_timestamp "

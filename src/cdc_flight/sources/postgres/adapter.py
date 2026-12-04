@@ -3,32 +3,9 @@ are, and changes no behaviour. Nothing calls it yet. The methods without a stand
 today raise NotImplementedError naming the refactor PR that routes them through the adapter.
 """
 
-from cdc_flight import format3, mirror
+from cdc_flight import format3
 from cdc_flight.core.adapter import LogFormat, Position
-
-
-class PostgresTypes:
-    """PostgreSQL's type mapping: mirror's OID tables and casts, unchanged."""
-
-    revisions = mirror.TYPE_MAPPINGS
-
-    def duck_type(self, type_id, typmod, revision, key=False):
-        return mirror.duck_type(type_id, typmod, types=revision, key=key)
-
-    def source_type_text(self, type_id, typmod):
-        return mirror.source_type_text(type_id, typmod)
-
-    def cast_sql(self, expression, dtype, revision):
-        return mirror.cast_sql(expression, dtype)  # one cast for both revisions today
-
-    def kept(self, old, new):
-        return mirror.type_kept(old, new)
-
-    def float_keys(self, columns, keys):
-        return mirror.float_keys(columns, keys)
-
-    def canonical_key(self, name, value, float_names):
-        return mirror.canonical_key(name, value, float_names)
+from cdc_flight.sources.postgres.types import PostgresTypes
 
 
 class PostgresAdapter:

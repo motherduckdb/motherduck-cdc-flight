@@ -2,8 +2,8 @@
 
 R1 of the 0.4.0 refactor: the types only. Nothing in the core calls an adapter yet; R2–R5 route
 the spool, the type mapping, ingest's loop, backfill and the catalog reads through it, each with
-no behaviour change for PostgreSQL. The error types are re-exported from where they are defined
-today; R6 moves their definitions here.
+no behaviour change for PostgreSQL. The error types are defined in core.errors (since R3). This
+module imports no source's code: mapping() loads only a kind's pure type mapping.
 """
 
 from __future__ import annotations
@@ -13,10 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
 # The errors an adapter may raise (dev-docs/sources.md, "Errors"); an I/O error propagates as is.
-from cdc_flight.ingest_common import SourceMismatch  # noqa: F401 (re-exported)
-from cdc_flight.mirror import Blocked  # noqa: F401 (re-exported)
-from cdc_flight.pg_connect import PreflightError  # noqa: F401 (re-exported)
-from cdc_flight.retention_common import HistoryDropped  # noqa: F401 (re-exported)
+from cdc_flight.core.errors import Blocked, HistoryDropped, PreflightError, SourceMismatch
 
 ERRORS = (SourceMismatch, HistoryDropped, PreflightError, Blocked)
 
@@ -106,7 +103,7 @@ class TypeMapping(Protocol):
 
     def source_type_text(self, type_id: int, typmod: int) -> str: ...
 
-    def cast_sql(self, expression: str, dtype: str, revision: int) -> str: ...
+    def cast_sql(self, expression: str, dtype: str, revision: int | None = None) -> str: ...
 
     def kept(self, old, new) -> bool: ...
 
@@ -161,3 +158,20 @@ class SourceAdapter(Protocol):
     def describe(self, session, tables) -> dict: ...
 
     def catalog_facts(self, session, relation_ids) -> dict: ...
+
+
+_MAPPINGS = {}
+
+
+def mapping(kind=None):
+    """A source kind's TypeMapping. `None` is PostgreSQL: every store is until R7 records a
+    kind (protocol_v2.source_kind, NULL meaning postgres). One instance per kind."""
+    kind = kind or "postgres"
+    found = _MAPPINGS.get(kind)
+    if found is None:
+        if kind != "postgres":
+            raise ValueError(f"unknown source kind {kind!r}")
+        from cdc_flight.sources.postgres.types import PostgresTypes
+
+        found = _MAPPINGS[kind] = PostgresTypes()
+    return found

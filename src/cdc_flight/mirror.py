@@ -8,189 +8,46 @@ inside the database transaction instead of corrupting a row.
 import json
 from dataclasses import dataclass, field
 
-RESERVED_PREFIX = "_cdc_"
-
-# Built-in type OIDs. Anything else (enums, domains, arrays, ranges, extension
-# types) is kept as its exact text form.
-_INTEGER = {20, 21, 23, 26}  # int8, int2, int4, oid
-_FLOAT = {700, 701}
-_TEXT_EXACT = {25, 1043, 1042, 18, 19, 2950, 1186, 869, 650, 829, 774, 790, 1266}
-
-
-# PostgreSQL's names for the common source types (format_type), by OID; arrays by their
-# element's OID. Only for the text an owner reads (a type hold); never a decision.
-_PG_NAMES = {
-    16: "boolean", 17: "bytea", 18: '"char"', 20: "bigint", 21: "smallint", 23: "integer",
-    25: "text", 26: "oid", 114: "json", 142: "xml", 650: "cidr", 700: "real",
-    701: "double precision", 774: "macaddr8", 790: "money", 829: "macaddr", 869: "inet",
-    1042: "character", 1043: "character varying", 1082: "date",
-    1083: "time without time zone", 1114: "timestamp without time zone",
-    1184: "timestamp with time zone", 1186: "interval", 1266: "time with time zone",
-    1560: "bit", 1562: "bit varying", 1700: "numeric", 2950: "uuid", 3802: "jsonb",
-}  # fmt: skip
-_PG_ARRAYS = {
-    1000: 16, 1001: 17, 1005: 21, 1007: 23, 1009: 25, 1014: 1042, 1015: 1043, 1016: 20,
-    1021: 700, 1022: 701, 1115: 1114, 1182: 1082, 1185: 1184, 1231: 1700, 2951: 2950,
-    199: 114, 3807: 3802,
-}  # fmt: skip
-_PRECISION_TIMES = {1083: "time", 1114: "timestamp", 1184: "timestamp", 1266: "time"}
-
-
-def source_type_text(type_oid, typmod):
-    """A source column's type as PostgreSQL writes it (format_type): `integer`,
-    `character varying(10000)`, `numeric(12,2)`, `timestamp(3) with time zone`, an
-    array as `text[]`; an unknown type as `oid <n>` (and `typmod <m>`)."""
-    if type_oid in _PG_ARRAYS:
-        return source_type_text(_PG_ARRAYS[type_oid], typmod) + "[]"
-    name = _PG_NAMES.get(type_oid)
-    if name is None:
-        return f"oid {type_oid}" + (f" typmod {typmod}" if typmod != -1 else "")
-    if typmod < 0:
-        return name
-    if type_oid in (1042, 1043) and typmod >= 4:
-        return f"{name}({typmod - 4})"
-    if type_oid == 1700 and typmod >= 4:
-        # The scale is 11-bit signed (PostgreSQL 15 allows a negative one).
-        precision = ((typmod - 4) >> 16) & 0xFFFF
-        scale = (((typmod - 4) & 0x7FF) ^ 1024) - 1024
-        return f"numeric({precision},{scale})"
-    if type_oid in (1560, 1562):
-        return f"{name}({typmod})"
-    if type_oid in _PRECISION_TIMES:
-        zone = name.removeprefix(_PRECISION_TIMES[type_oid])
-        return f"{_PRECISION_TIMES[type_oid]}({typmod}){zone}"
-    return name
-
-
-# The type mapping's revisions (dev-docs/design.md, type mapping). A mirror keeps the
-# revision its generation was built with (apply_state.type_mapping; NULL is 1), so a new
-# release never retypes an existing mirror: only a new generation (a new table, a resync,
-# start-from-log) takes revision 2, once every stamped Flight runs NATIVE_TYPES.
-TEXT_TYPES, NATIVE = 1, 2
-TYPE_MAPPINGS = (TEXT_TYPES, NATIVE)
-_UUID, _INTERVAL = 2950, 1186
-# Revision 2: one-dimensional arrays of these element types become LISTs. Others (enum,
-# domain, range, inet, json, interval, bytea, user types) keep their text form.
-_NATIVE_ARRAYS = {
-    1000: 16, 1005: 21, 1007: 23, 1016: 20, 1021: 700, 1022: 701, 1009: 25, 1014: 1042,
-    1015: 1043, 2951: 2950, 1182: 1082, 1115: 1114, 1185: 1184, 1231: 1700,
-}  # fmt: skip
-
-
-def duck_type(type_oid, typmod, types=TEXT_TYPES, key=False):
-    """Map a pgoutput column to the mirror's DuckDB type (DESIGN type table), under the
-    mirror's type mapping revision `types`. `key`: the column is in the replica identity;
-    under revision 2 only uuid goes native there (one text per value, as the folds'
-    text grouping needs); interval and arrays stay text."""
-    if types == NATIVE:
-        if type_oid == _UUID:
-            return "UUID"
-        if not key and type_oid == _INTERVAL:
-            return "INTERVAL"
-        if not key and type_oid in _NATIVE_ARRAYS:
-            element = duck_type(_NATIVE_ARRAYS[type_oid], typmod, NATIVE)
-            # An unconstrained numeric[] has no exact element type: the whole value stays text.
-            if element != "VARCHAR" or _NATIVE_ARRAYS[type_oid] in (25, 1042, 1043):
-                return element + "[]"
-    elif types != TEXT_TYPES:
-        raise ValueError(f"unknown type mapping revision {types!r}")
-    if type_oid == 16:
-        return "BOOLEAN"
-    if type_oid in _INTEGER:
-        return "BIGINT"
-    if type_oid in _FLOAT:
-        return "DOUBLE"
-    if type_oid == 1700:
-        if typmod >= 4:
-            precision = ((typmod - 4) >> 16) & 0xFFFF
-            scale = (typmod - 4) & 0xFFFF
-            if 1 <= precision <= 38 and 0 <= scale <= precision:
-                return f"DECIMAL({precision},{scale})"
-        # Unconstrained or out-of-range numeric: exact text, never a lossy decimal.
-        return "VARCHAR"
-    if type_oid == 1082:
-        return "DATE"
-    if type_oid == 1083:
-        return "TIME"
-    if type_oid == 1114:
-        return "TIMESTAMP"
-    if type_oid == 1184:
-        return "TIMESTAMPTZ"
-    if type_oid in (114, 3802):
-        return "JSON"
-    if type_oid == 17:
-        return "BLOB"
-    return "VARCHAR"
-
-
-# PostgreSQL's interval output under IntervalStyle=postgres (pinned by the binding and
-# every connection's settings): [N year[s]] [N mon[s]] [N day[s]] [±H:MM:SS[.f]], each part
-# signed on its own. DuckDB's own cast refuses mixed signs and long hour counts, so revision
-# 2 parses it here, keeping months, days and microseconds apart as PostgreSQL stores them.
-_INTERVAL_RE = (
-    r"^(?:([+-]?\d+) years? ?)?(?:([+-]?\d+) mons? ?)?(?:([+-]?\d+) days? ?)?"
-    r"(?:([+-])?(\d+):(\d\d):(\d\d)(?:\.(\d{1,6}))?)?$"
+from cdc_flight.sources.postgres.types import (  # noqa: F401 (re-exported; dev-docs/sources.md)
+    _FLOAT,
+    _INT_WIDTH,
+    _INTEGER,
+    _INTERVAL,
+    _NATIVE_ARRAYS,
+    _PG_ARRAYS,
+    _PG_NAMES,
+    _PRECISION_TIMES,
+    _TEXT,
+    _TEXT_EXACT,
+    _UUID,
+    _VARCHAR,
+    NATIVE,
+    NEGATIVE_ZERO,
+    TEXT_TYPES,
+    TYPE_MAPPINGS,
+    cast_sql,
+    duck_type,
+    float_keys,
+    source_type_text,
+    type_kept,
 )
-_INTERVAL_PARTS = ("y", "mo", "d", "sg", "h", "mi", "se", "f")
-# One element of a PostgreSQL array's text form: a quoted element (\-escapes), or a bare
-# one, which PostgreSQL never prints with braces, commas, quotes, backslashes or spaces.
-_ELEMENT_RE = r'"(?:[^"\\]|\\.)*"|[^,{}"\\\s]+'
-_ARRAY_RE = rf"\{{(?:(?:{_ELEMENT_RE})(?:,(?:{_ELEMENT_RE}))*)?\}}"
 
 
-def _interval_sql(x):
-    parts = f"regexp_extract({x}, '{_INTERVAL_RE}', {list(_INTERVAL_PARTS)})"
-
-    def num(part):
-        return f"coalesce(nullif(p__iv.{part},'')::HUGEINT,0)"
-
-    micros = (
-        f"({num('h')}*3600000000+{num('mi')}*60000000+{num('se')}*1000000"
-        f"+coalesce(rpad(nullif(p__iv.f,''),6,'0')::HUGEINT,0))"
-    )
-    value = (
-        f"to_months(({num('y')}*12+{num('mo')})::INTEGER)+to_days({num('d')}::INTEGER)"
-        f"+to_microseconds((CASE WHEN p__iv.sg='-' THEN -1 ELSE 1 END*{micros})::BIGINT)"
-    )
-    return (
-        f"CASE WHEN {x} IS NULL THEN NULL "
-        f"WHEN {x}='' OR NOT regexp_full_match({x}, '{_INTERVAL_RE}') "
-        f"THEN error('not a PostgreSQL interval the mirror can hold: '||left({x},60)||"
-        f"'; use the \"Resync\" action with text types') "
-        f"ELSE (SELECT {value} FROM (SELECT {parts} AS p__iv)) END"
-    )
+def canonical_key(name, value, float_names):
+    """A key cell's text as the fold groups it (the source kind's TypeMapping.canonical_key;
+    PostgreSQL: a float key's -0 is 0)."""
+    return _types().canonical_key(name, value, float_names)
 
 
-def _array_sql(x, element):
-    each = (
-        "CASE WHEN t__a='NULL' THEN NULL WHEN left(t__a,1)='\"' "
-        "THEN regexp_replace(t__a[2:-2], '\\\\(.)', '\\1', 'g') ELSE t__a END"
-    )
-    return (
-        f"CASE WHEN {x} IS NULL THEN NULL WHEN NOT regexp_full_match({x}, '{_ARRAY_RE}') "
-        f"THEN error('not a one-dimensional array with default bounds: '||left({x},60)||"
-        f"'; use the \"Resync\" action with text types') "
-        f"ELSE list_transform(list_transform(regexp_extract_all({x}, '{_ELEMENT_RE}'), "
-        f"t__a -> {each}), e__a -> {cast_sql('e__a', element)}) END"
-    )
+def _types(kind=None):
+    """The source kind's type mapping (core.adapter.mapping; PostgreSQL until stores record a
+    kind, R7). Imported here, not at the top: core.adapter imports this module."""
+    from cdc_flight.core.adapter import mapping
+
+    return mapping(kind)
 
 
-def cast_sql(expression, dtype):
-    """SQL converting a staged PostgreSQL text value to the mirror type; errors are loud."""
-    if dtype == "VARCHAR":
-        return expression
-    if dtype == "INTERVAL":
-        return _interval_sql(expression)
-    if dtype.endswith("[]"):
-        return _array_sql(expression, dtype[:-2])
-    if dtype == "BLOB":
-        # bytea_output=hex is checked by preflight; never guess the escape format.
-        return (
-            f"CASE WHEN {expression} IS NULL THEN NULL WHEN left({expression},2)='\\x' "
-            f"THEN from_hex(substr({expression},3)) "
-            f"ELSE error('bytea value is not in hex output format') END"
-        )
-    return f"CAST({expression} AS {dtype})"
+RESERVED_PREFIX = "_cdc_"
 
 
 @dataclass(frozen=True)
@@ -205,8 +62,9 @@ def descriptor_columns(descriptor, types=TEXT_TYPES, keys=()):
     """Columns of a stored Relation descriptor (Phase 1 schema_versions JSON), under the
     mirror's type mapping revision; `keys`: the registered key columns."""
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
+    mapping = _types()
     return [
-        Column(name, duck_type(type_oid, typmod, types, name in keys), type_oid, typmod)
+        Column(name, mapping.duck_type(type_oid, typmod, types, name in keys), type_oid, typmod)
         for _flags, name, type_oid, typmod in value["columns"]
     ]
 
@@ -216,8 +74,8 @@ def kept_dtype(stored, incoming):
     revision-1 (text) type: a column added by an older build to a revision-2 mirror stays
     VARCHAR, rather than holding as retyped at the next schema step (so does a source
     retype to a natively mapped type, which goes through type_kept as in revision 1)."""
-    if stored.dtype != incoming.dtype and stored.dtype == duck_type(
-        incoming.type_oid, incoming.typmod
+    if stored.dtype != incoming.dtype and stored.dtype == _types().duck_type(
+        incoming.type_oid, incoming.typmod, TEXT_TYPES
     ):
         return Column(incoming.name, stored.dtype, incoming.type_oid, incoming.typmod)
     return incoming
@@ -235,36 +93,7 @@ NATIVE_TYPES = 4
 FORMAT3 = 5
 
 
-class Blocked(Exception):
-    """A change that apply must not guess about; the table moves to a held state."""
-
-    def __init__(self, state, reason, commit_lsn=None, *, code):
-        # code: the hold's apply_status.hold_code (hold_codes.HOLD_CODES; checked by tests).
-        super().__init__(reason)
-        self.state, self.reason, self.commit_lsn, self.code = state, reason, commit_lsn, code
-
-
-_VARCHAR, _TEXT = 1043, 25
-_INT_WIDTH = {21: 2, 23: 4, 20: 8}  # int2, int4, int8
-
-
-def type_kept(old, new):
-    """True when `new`'s source type (OID, typmod) holds `old`'s values unchanged: the
-    same type, a varchar widening (a longer or unlimited varchar, or text), or a wider
-    integer. Anything else under the same mirror type, a USING rewrite included, may
-    have changed values; bpchar never widens (its padding
-    changes values)."""
-    if (old.type_oid, old.typmod) == (new.type_oid, new.typmod):
-        return True
-    if old.type_oid in _INT_WIDTH and new.type_oid in _INT_WIDTH:
-        return _INT_WIDTH[new.type_oid] >= _INT_WIDTH[old.type_oid]
-    if old.type_oid != _VARCHAR:
-        return False
-    if new.type_oid == _TEXT:
-        return True
-    return new.type_oid == _VARCHAR and (
-        new.typmod == -1 or (old.typmod != -1 and new.typmod >= old.typmod)
-    )
+from cdc_flight.core.errors import Blocked  # noqa: E402,F401 (re-exported)
 
 
 @dataclass(frozen=True)
@@ -586,9 +415,11 @@ def reconcile(
         blocked.diff = dict(
             # [name, mirror type, PostgreSQL type]: a rename keeps the mirror type and a
             # source type that keeps every value (type_kept).
-            missing=[[c.name, c.dtype, source_type_text(c.type_oid, c.typmod)] for c in lost],
+            missing=[
+                [c.name, c.dtype, _types().source_type_text(c.type_oid, c.typmod)] for c in lost
+            ],
             added=[
-                [c.name, c.dtype, source_type_text(c.type_oid, c.typmod)]
+                [c.name, c.dtype, _types().source_type_text(c.type_oid, c.typmod)]
                 for c in incoming
                 if c.name not in known
             ],
@@ -598,7 +429,7 @@ def reconcile(
     for column in columns:
         if column.name in renames:
             other = by_name[renames[column.name]]
-            if other.dtype != column.dtype or not type_kept(column, other):
+            if other.dtype != column.dtype or not _types().kept(column, other):
                 raise Blocked(
                     "needs_action",
                     f"the column mapping doesn't fit: renaming {column.name!r} to "
@@ -614,14 +445,14 @@ def reconcile(
             raise Blocked(
                 "needs_action", f"column {column.name!r} changed type", code=SCHEMA_CHANGED
             )
-        if not type_kept(column, other):
+        if not _types().kept(column, other):
             retyped.append((column, other))
         # A widening is kept as the column's current source type (later checks use it).
         kept.append(other)
     if retyped:
         column, other = retyped[0]
-        old = source_type_text(column.type_oid, column.typmod)
-        new = source_type_text(other.type_oid, other.typmod)
+        old = _types().source_type_text(column.type_oid, column.typmod)
+        new = _types().source_type_text(other.type_oid, other.typmod)
         way_out = (
             'use the "Resync" action (an exact re-snapshot) or the "Start from log" action'
             if append
@@ -642,8 +473,8 @@ def reconcile(
             changed=[
                 dict(
                     column=c.name,
-                    old=source_type_text(c.type_oid, c.typmod),
-                    new=source_type_text(o.type_oid, o.typmod),
+                    old=_types().source_type_text(c.type_oid, c.typmod),
+                    new=_types().source_type_text(o.type_oid, o.typmod),
                     mirror_type=c.dtype,
                 )
                 for c, o in retyped
@@ -684,22 +515,6 @@ def reconcile(
     )
 
 
-NEGATIVE_ZERO = "-0"  # PostgreSQL's text for float -0 (any extra_float_digits)
-
-
-def float_keys(columns, keys):
-    """The key columns whose mirror type is DOUBLE (PostgreSQL float4/float8): the fold
-    groups them by canonical value (dev-docs/apply.md, float keys)."""
-    return frozenset(c.name for c in columns or () if c.name in keys and c.dtype == "DOUBLE")
-
-
-def canonical_key(name, value, float_names):
-    """A key cell's text as the fold groups it: a float key's -0 is 0 (PostgreSQL, its
-    unique index and the typed MERGE treat them as equal); every other text, NaN
-    included, is itself."""
-    return "0" if value == NEGATIVE_ZERO and name in float_names else value
-
-
 @dataclass
 class Image:
     """Latest state of one key after folding events in commit order.
@@ -715,7 +530,7 @@ class Image:
     commit_ts_us: int = 0
 
 
-def fold(state, events, keys, mirror_names, *, float_keys, soft=False):
+def fold(state, events, keys, mirror_names, *, float_keys, soft=False):  # noqa: F811 (a parameter)
     """Fold events (already in commit/ordinal order) into per-key images.
 
     Each event is a dict with commit_lsn, commit_ts_us, op, full_old (the event's
@@ -734,6 +549,7 @@ def fold(state, events, keys, mirror_names, *, float_keys, soft=False):
     it (its key always);
     a key change's old key is such a delete image carrying the pre-change values.
     """
+    canonical = canonical_key  # read once per call (the fold is the hot path)
     for event in events:
         op = event["op"]
         payload = event["payload"]
@@ -753,7 +569,7 @@ def fold(state, events, keys, mirror_names, *, float_keys, soft=False):
                         commit,
                         code="key_cell",
                     )
-                values.append(canonical_key(name, cell["value"], float_keys))
+                values.append(canonical(name, cell["value"], float_keys))
             return tuple(values)
 
         if op == "truncate":
@@ -821,7 +637,7 @@ def fold(state, events, keys, mirror_names, *, float_keys, soft=False):
                 )
         for name in float_keys:  # the key is written as it is grouped
             if name in values:
-                values[name] = canonical_key(name, values[name], float_keys)
+                values[name] = canonical(name, values[name], float_keys)
         complete = base.complete or all(name in values for name in mirror_names)
         if old_key != new_key:
             if not complete:

@@ -29,7 +29,8 @@ fold for that batch, which raises or holds exactly as before.
 from dataclasses import dataclass
 
 from cdc_flight.config import quoted
-from cdc_flight.mirror import NEGATIVE_ZERO, cast_sql, float_keys
+from cdc_flight.core.adapter import mapping
+from cdc_flight.mirror import NEGATIVE_ZERO
 
 ABSENT, NULL, UNCHANGED, TEXT = range(4)  # format2's persisted cell tags
 EXCLUDED = 4  # format 3: a column ingest excludes (format3.EXCLUDED); never a value
@@ -40,6 +41,11 @@ PG_EPOCH_US = 946_684_800_000_000
 BASELINE_ERROR = "cdc apply: update of a row absent from the mirror lacks a full image"
 # An event's position in frames() order, as one orderable integer.
 ORD = "(f.unit_start_lsn::HUGEINT*18446744073709551616+f.frame_ordinal)"
+
+
+def float_keys(columns, keys):
+    """The source kind's float key columns (TypeMapping.float_keys), grouped by canonical value."""
+    return mapping().float_keys(columns, keys)
 
 
 def literal(text):
@@ -442,6 +448,7 @@ def page_plan_sql(frames, relations, only=None):
 
 def source_sql(layout, relation_id, frames, soft=False):
     """The MERGE source: the fold, cast to the mirror types as Apply._merge casts."""
+    cast_sql = mapping().cast_sql
     casts = ",".join(f"{cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(layout.columns))
     return (
         f"(WITH frames AS ({frames}) SELECT {casts},_s_op,_s_known,_s_complete,_s_lsn,_s_ts "

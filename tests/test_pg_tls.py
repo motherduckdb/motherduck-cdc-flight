@@ -305,12 +305,12 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
     calls are pg_connect.connect's two psycopg2.connect calls (fed by
     connection_options) and replication.py's PGconn.connect (fed by its caller's
     connection_options; ingest and bootstrap observe the stream session)."""
-    from authority_scan import reach
+    from authority_scan import _path, reach
 
     modules = {m for c in build_flight.PG_COMMANDS for m in reach(c)}
     calls = {}
     for name in sorted(modules):
-        text = (ROOT / "src/cdc_flight" / f"{name}.py").read_text()
+        text = _path(name).read_text()
         found = re.findall(
             r"psycopg2?\.connect\(|PGconn\.connect(?:_start)?\(|\bconnect\(\*\*", text
         )
@@ -323,8 +323,7 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
     users = [
         n
         for n in sorted(modules)
-        if "ReplicationStream(" in (ROOT / "src/cdc_flight" / f"{n}.py").read_text()
-        and n != "replication"
+        if "ReplicationStream(" in _path(n).read_text() and n != "replication"
     ]
     assert users == ["bootstrap", "ingest"]
     ingest = (ROOT / "src/cdc_flight/ingest.py").read_text()

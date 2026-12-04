@@ -72,7 +72,9 @@ message also carries **the bytes its format line digests**. For PostgreSQL that'
 excluded columns in it. A new format line defines its own digest payload. The spool's entry point is
 `Spool.feed_decoded(message, payload)` (since R2); `Spool.feed(wire)` decodes pgoutput and calls it.
 
-**TypeMapping:**
+**TypeMapping** (since R3, the core reaches a kind's mapping through `core.adapter.mapping(kind)`,
+PostgreSQL until stores record a kind; PostgreSQL's is `sources/postgres/types.py`, and `mapping()`
+imports nothing else of the source's code):
 - `duck_type(type_id, typmod, revision, key)`;
 - `source_type_text(type_id, typmod)`;
 - `cast_sql(expr, dtype, revision)`;
@@ -120,6 +122,9 @@ changes them.
   server raises `SourceMismatch`.
 
 ## Errors
+
+They're defined in `cdc_flight/core/errors.py` (since R3), which imports nothing; the modules that
+defined them before re-export them.
 
 An adapter raises only the core's error types, or lets an I/O error propagate unchanged:
 - `SourceMismatch`;

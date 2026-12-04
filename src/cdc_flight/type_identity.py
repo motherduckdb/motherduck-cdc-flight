@@ -17,7 +17,8 @@ import hashlib
 import json
 
 from cdc_flight.apply import ApplyError, LeaseBusy, table_name
-from cdc_flight.mirror import TEXT_TYPES, Column, duck_type, kept_dtype, type_kept
+from cdc_flight.core.adapter import mapping
+from cdc_flight.mirror import TEXT_TYPES, Column, kept_dtype
 from cdc_flight.preflight import query
 
 
@@ -70,12 +71,14 @@ def _compare(columns, source):
         if current is None:
             continue  # dropped or renamed: reconcile holds that already, unchanged
         types, keys = getattr(columns, "types", TEXT_TYPES), getattr(columns, "keys", ())
-        other = Column(column.name, duck_type(*current, types, column.name in keys), *current)
+        other = Column(
+            column.name, mapping().duck_type(*current, types, column.name in keys), *current
+        )
         if types != TEXT_TYPES:
             other = kept_dtype(column, other)  # as reconcile: a stored text type is kept
         if other.dtype != column.dtype or (column.type_oid, column.typmod) == current:
             continue  # a mirror type change holds already; equal needs nothing
-        verdict = "widened" if type_kept(column, other) else "holds"
+        verdict = "widened" if mapping().kept(column, other) else "holds"
         out.append((column.name, [column.type_oid, column.typmod], list(current), verdict))
     return out
 
