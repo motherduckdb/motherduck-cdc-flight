@@ -68,6 +68,9 @@ export CDC_TEST_PG_DSN='host=127.0.0.1 port=55432 dbname=cdc_phase0 user=postgre
 python3 scripts/md_suite.py artifacts/md-suite.log
 ```
 
+For a local pytest run on an idle machine, use eight workers by default
+(`uv run pytest -q -n 8`). Use fewer workers when the machine is shared or under load.
+
 The full routine suite runs exactly 31 MotherDuck cases on four workers and, at the
 same time, every local/PostgreSQL test on six workers with MotherDuck disabled. It has a hard ten-minute run budget: soft stop at nine
 minutes, forced stop at 9m50s, failure by ten minutes. Setup and teardown count;
