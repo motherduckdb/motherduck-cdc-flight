@@ -1,13 +1,13 @@
 """The PostgreSQL capture object: the logical replication slot (dev-docs/sources.md, capability
 modules). Every new capture slot is created here, and the epoch path drops slots here.
 
-A new slot is tried before it's returned. PostgreSQL (every version tested, 16 to 18) can build a slot
+A new slot is tried before it's returned. PostgreSQL (every version tested, 13 to 18) can build a slot
 whose first decode fails for good with "pg_attribute catalog is missing N attribute(s) for relation OID
-X", when another session creates a table and then alters it, in two transactions, while the slot is
-built. So create_slot decodes the new slot once, read-only, up to the WAL position read right after it
-was created (where the race's changes are), and recreates it under the same name when that decode hits
-the race, up to ATTEMPTS times. The append copies' temporary export-snapshot slots aren't made here:
-they're never decoded.
+X" (13: "catalog is missing N attribute(s) for relid X"), when another session creates a table and
+then alters it, in two transactions, while the slot is built. So create_slot decodes the new slot
+once, read-only, up to the WAL position read right after it was created (where the race's changes
+are), and recreates it under the same name when that decode hits the race, up to ATTEMPTS times. The
+append copies' temporary export-snapshot slots aren't made here: they're never decoded.
 """
 
 import logging
