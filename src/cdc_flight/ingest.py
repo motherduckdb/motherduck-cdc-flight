@@ -34,14 +34,13 @@ from cdc_flight.preflight import (
 )
 from cdc_flight.retention import is_conflict
 from cdc_flight.source_label import Guard
-from cdc_flight.sources.postgres.adapter import PostgresAdapter
+from cdc_flight.sources.postgres import catalog, retention, stream
 
 logger = logging.getLogger(__name__)
 
 
-# The source adapter (dev-docs/sources.md). Ingest is PostgreSQL's until stores record a
-# kind (R7); core.adapter never imports an adapter, so only source commands load one.
-SOURCE = PostgresAdapter()
+# The source's capability modules (dev-docs/sources.md): ingest imports only those it uses, so
+# the authority scan sees its real reach. PostgreSQL's until stores record a kind (R7).
 
 
 def cpu_counters():
@@ -162,7 +161,7 @@ def catalog_keys(regular, info, config, *, keys_only=False):
     statement for all tables (the adapter's catalog_facts; only the keys for the start
     read), then the source's current position."""
     tables = [t["oid"] for t in info.tables]
-    facts = SOURCE.catalog_facts(regular, tables, keys_only=keys_only)
+    facts = catalog.catalog_facts(regular, tables, keys_only=keys_only)
     observed = {}
     for t in info.tables:
         if t.get("append"):
@@ -172,7 +171,7 @@ def catalog_keys(regular, info, config, *, keys_only=False):
         if t["oid"] in facts:
             observed[t["oid"]] = facts[t["oid"]]["key"]
     # Read after the keys: a change they missed happened after this position.
-    return observed, facts, SOURCE.current_position(regular, config).lsn
+    return observed, facts, catalog.current_position(regular, config).lsn
 
 
 def membership(log, info):
@@ -440,7 +439,7 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         except Exception as exc:  # observation never fails a run
             logger.warning("slot observation failed (%s)", type(exc).__name__)
         try:
-            SOURCE.retention(regular, config, log.slot_name, Position(boundary))
+            retention.check(regular, config, log.slot_name, Position(boundary))
             if fault:
                 fault("after_slot_check")
         except LeaseBusy:
@@ -504,10 +503,10 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
                 fenced(at)
                 last_renew = at  # this renew counts: no second one right after
 
-        # The source's change stream (the adapter's; PostgreSQL: a replication stream that
+        # The source's change stream (its stream capability; PostgreSQL: a replication stream that
         # sends every status update itself, see replication.py), so feedback never exceeds
         # the durable checkpoint. Assigned before its checks, so cleanup closes it.
-        replication = SOURCE.open_stream(config, fence=fence)
+        replication = stream.open_stream(config, fence=fence)
         replication.check(backend.verify_session, regular)
         if fault:
             fault("before_stream")

@@ -170,6 +170,26 @@ An adapter raises only the core's error types, or lets an I/O error propagate un
 - It reads only its own registered config keys (the authority registry checks environment reads).
 - It never changes frames, digests, the fold rules, a frozen region, a golden or a pin.
 
+## Capability modules
+
+An adapter is a set of capability modules, one per thing a command asks of the source. PostgreSQL's
+are:
+- `sources/postgres/stream.py`: open, check, start, read and acknowledge the change stream;
+- `retention.py`: the capture's health against the checkpoint;
+- `catalog.py`: catalog facts and the current position;
+- and the type mapping, `types.py`.
+
+The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol, for
+conformance tests. It only delegates.
+
+- **A command imports only the capability modules it uses, never the composite.** The authority scan
+  follows imports, including function-level ones, so a command that imported the composite would reach
+  every capability's writes. For example, backfill would reach slot creation.
+- A test pins that no command reaches the composite, and the authority registry pins each command's
+  reach and write sites.
+- A new source keeps the same split. Its kind dispatch (R7) must stay visible to the scan: an import the
+  scan can't see (`importlib`, a computed name) is a test failure, not an exemption.
+
 ## Formats
 
 - **PostgreSQL** keeps change-log formats 2 and 3 exactly ([log-format.md](log-format.md)).

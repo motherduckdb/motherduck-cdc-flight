@@ -6,7 +6,14 @@ the 0.4.0 refactor; ingest calls it through PostgresAdapter.retention.
 from cdc_flight.config import LeaseBusy
 from cdc_flight.core.errors import SourceMismatch
 from cdc_flight.pg_connect import query
-from cdc_flight.positions import PRIMARY, STANDBY
+from cdc_flight.positions import PRIMARY, STANDBY, role_of
+
+
+def check(session, config, capture, confirmed):
+    """The capture's health against the durable checkpoint `confirmed` (a Position), for the
+    run's role: the slot's positions and WAL status, or SourceMismatch (lost, gone,
+    invalidated, ahead of the checkpoint) or LeaseBusy (another reader is active)."""
+    return slot_health(session, capture, confirmed.lsn, role_of(config.heartbeat_writer))
 
 
 def slot_health(con, slot, checkpoint, role=PRIMARY):
