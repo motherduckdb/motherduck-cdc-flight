@@ -44,7 +44,7 @@ class SourceAdapter(Protocol):
     def preflight(self, config, **options)
     def ensure_capture(self, session, config, *, create: bool) -> CaptureState
     def drop_capture(self, session, config) -> DropResult
-    def open_stream(self, config, start: Position, binding) -> ChangeStream
+    def open_stream(self, config, *, fence) -> ChangeStream
     def retention(self, session, config, confirmed: Position) -> RetentionStatus
     def current_position(self, session, config) -> Position
     def write_marker(self, session, config, token: str) -> None
@@ -52,11 +52,25 @@ class SourceAdapter(Protocol):
     def describe(self, session, tables) -> dict     # table -> TableFacts (stable relation id, key, columns)
     def catalog_facts(self, session, relation_ids) -> dict
 
-class ChangeStream(Protocol):
-    def messages(self, *, budget) -> Iterator[LogicalMessage]
-    def confirm(self, position: Position) -> None
+class ChangeStream(Protocol):                       # since R4
+    def check(self, verify, regular) -> None
+    def start(self, config, capture: str, position: Position) -> None
+    def read(self, timeout: float) -> StreamItem | None
+    def acknowledge(self, position: Position) -> None
     def close(self) -> None
+
+class StreamItem:                                    # frozen dataclass
+    message: LogicalMessage
+    payload: bytes
 ```
+
+**The stream** (since R4): ingest's loop drives it. `open_stream` connects without starting; `fence(lsn)`
+runs before every status value the stream sends. `check` runs the session checks before streaming: the core's
+`verify(show, regular)` and the source's own (PostgreSQL: the negotiated TLS state and the value formats
+pgoutput renders with). `start` streams from `position` on the capture object (PostgreSQL: the slot).
+`read` returns None when nothing arrived within `timeout`, and raises on a message over `max_event_bytes`.
+`acknowledge` sends feedback, never past the core's durable checkpoint. The core closes the stream on every
+exit, including a failed check.
 
 **LogicalMessage** is one of:
 - Begin(txid, commit_ts_us);
@@ -70,7 +84,13 @@ Cells arrive already encoded by the binding: (kind, text) pairs that the spool f
 message also carries **the bytes its format line digests**. For PostgreSQL that's the pgoutput message: formats
 2 and 3 hash it into the transaction digest, store its length, read the old-tuple marker from it, and redact
 excluded columns in it. A new format line defines its own digest payload. The spool's entry point is
-`Spool.feed_decoded(message, payload)` (since R2); `Spool.feed(wire)` decodes pgoutput and calls it.
+`Spool.feed_decoded(message, payload)` (since R2); `Spool.feed(wire)` decodes pgoutput and calls it. Since R4
+ingest feeds each `StreamItem` to `feed_decoded`.
+
+The payload is **canonical**: reading the same position again yields the same bytes, so a re-read
+transaction gets the same digest. A source whose wire isn't (a binlog event carries a server timestamp or a
+checksum that can differ on re-read, for example) defines a canonical payload in its format line and
+derives it from the decoded message; a conformance case re-reads a transaction and compares digests.
 
 **TypeMapping** (since R3, the core reaches a kind's mapping through `core.adapter.mapping(kind)`,
 PostgreSQL until stores record a kind; PostgreSQL's is `sources/postgres/types.py`, and `mapping()`
@@ -114,7 +134,8 @@ changes them.
   an epoch.
 - A Relation message comes before a relation's first change and before every schema change. Its descriptor
   is deterministic: the same table gives the same JSON.
-- `confirm` never confirms past the core's durable checkpoint.
+- `acknowledge` never confirms past the core's durable checkpoint.
+- The payload is canonical: re-reading a position yields the same bytes and the same digest.
 - A chunk read is consistent within the chunk, and `current_position` is at or before any chunk read after
   it.
 - `write_marker` produces a change the stream delivers after every change committed before it.

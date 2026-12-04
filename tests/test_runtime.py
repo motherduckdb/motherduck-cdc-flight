@@ -272,7 +272,7 @@ def test_retained_slot_bootstrap_records_actual_anchor_and_starts_explicitly(
     pg_phase1,  # noqa: F811
     monkeypatch,
 ):
-    from cdc_flight import ingest, preflight
+    from cdc_flight import ingest, preflight, replication
     from cdc_flight.replication import ReplicationStream
 
     source, cfg = pg_phase1
@@ -296,7 +296,8 @@ def test_retained_slot_bootstrap_records_actual_anchor_and_starts_explicitly(
             starts.append(start_lsn)
             return super().start(slot, start_lsn, publication)
 
-    monkeypatch.setattr(ingest, "ReplicationStream", Tracked)
+    # The PostgreSQL adapter opens the stream (R4), resolving the class at each open.
+    monkeypatch.setattr(replication, "ReplicationStream", Tracked)
     assert ingest.run_once(log.config, log).status == "drained"
     assert starts == [actual]
 

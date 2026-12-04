@@ -8,7 +8,6 @@ module imports no source's code: mapping() loads only a kind's pure type mapping
 
 from __future__ import annotations
 
-from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -83,6 +82,16 @@ LogicalMessage = Begin | Relation | Change | Truncate | Commit | Keepalive
 
 
 @dataclass(frozen=True)
+class StreamItem:
+    """One message a ChangeStream read: the decoded message, and the bytes its format line
+    digests, stores the length of and redacts (PostgreSQL: the pgoutput message). The payload
+    is canonical: re-reading the same position yields the same bytes (dev-docs/sources.md)."""
+
+    message: Any
+    payload: bytes
+
+
+@dataclass(frozen=True)
 class LogFormat:
     """A source kind's change-log format line: the format versions it writes and reads, its
     binding class, and the highest min_reader its builds satisfy."""
@@ -114,9 +123,16 @@ class TypeMapping(Protocol):
 
 @runtime_checkable
 class ChangeStream(Protocol):
-    def messages(self, *, budget) -> Iterator[LogicalMessage]: ...
+    """One run's stream, driven by ingest's loop: checked, started, read without blocking
+    past `timeout`, acknowledged (never past the core's durable checkpoint), closed."""
 
-    def confirm(self, position: Position) -> None: ...
+    def check(self, verify, regular) -> None: ...
+
+    def start(self, config, capture: str, position: Position) -> None: ...
+
+    def read(self, timeout: float) -> StreamItem | None: ...
+
+    def acknowledge(self, position: Position) -> None: ...
 
     def close(self) -> None: ...
 
@@ -147,7 +163,7 @@ class SourceAdapter(Protocol):
 
     def drop_capture(self, session, config): ...
 
-    def open_stream(self, config, start: Position, binding) -> ChangeStream: ...
+    def open_stream(self, config, *, fence) -> ChangeStream: ...
 
     def retention(self, session, config, confirmed: Position): ...
 

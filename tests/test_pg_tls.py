@@ -304,7 +304,8 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
     """Static guard: in every module a PostgreSQL command can import, the only connection
     calls are pg_connect.connect's two psycopg2.connect calls (fed by
     connection_options) and replication.py's PGconn.connect (fed by its caller's
-    connection_options; ingest and bootstrap observe the stream session)."""
+    connection_options; bootstrap and the PostgreSQL adapter's stream, which ingest opens,
+    observe the stream session)."""
     from authority_scan import _path, reach
 
     modules = {m for c in build_flight.PG_COMMANDS for m in reach(c)}
@@ -325,9 +326,10 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
         for n in sorted(modules)
         if "ReplicationStream(" in _path(n).read_text() and n != "replication"
     ]
-    assert users == ["bootstrap", "ingest"]
-    ingest = (ROOT / "src/cdc_flight/ingest.py").read_text()
-    assert "ReplicationStream(connection_options(config)" in ingest
+    assert users == ["bootstrap", "sources.postgres.adapter"]
+    adapter = (ROOT / "src/cdc_flight/sources/postgres/adapter.py").read_text()
+    assert "ReplicationStream(connection_options(config)" in adapter
+    assert "SOURCE.open_stream(config" in (ROOT / "src/cdc_flight/ingest.py").read_text()
     bootstrap = (ROOT / "src/cdc_flight/bootstrap.py").read_text()
     assert "ReplicationStream(connection_options(config)" in bootstrap
 
@@ -712,8 +714,9 @@ def test_the_tls_state_reaches_every_run_row_writer():
     backfill = cli[cli.index("def backfill_main") :]
     assert "tls=pg_ca.fields()" in backfill
     assert "observed.update(pg_ca.fields())" in cli
-    ingest = (src / "ingest.py").read_text()
-    assert "pg_ca.note_in_use(replication.conn.ssl_in_use)" in ingest
+    stream = (src / "sources/postgres/stream.py").read_text()  # ingest's stream (R4)
+    assert "pg_ca.note_in_use(self.replication.conn.ssl_in_use)" in stream
+    assert "replication.check(backend.verify_session" in (src / "ingest.py").read_text()
 
 
 @pytest.mark.postgres

@@ -368,7 +368,6 @@ NOT_REACHED = {
     "type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
     "store": "the executable protocol model, for tests",
-    "sources.postgres.adapter": "the PostgreSQL adapter, called by no command until the 0.4.0 refactor's R4 and R5",
 }
 
 
