@@ -1,6 +1,7 @@
 """Selection is a fixed budget, including exact secondary-parameter IDs."""
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -96,27 +97,52 @@ def test_a_skipped_mandatory_remote_case_is_not_green(policy_probe, monkeypatch)
     assert "mandatory remote cases did not pass" in result.stdout.str()
 
 
-def test_real_collection_has_only_the_exact_allowlisted_remote_nodes():
+def test_real_collection_partitions_into_the_two_md_suite_phases():
+    """One real collection, as md_suite.py's local phase runs it (MotherDuck off). Every remote
+    case is deselected, the allowlist among them (the remote phase runs exactly those ids),
+    and the local phase keeps everything else. So the two phases cover everything a
+    single-phase run executed, with no overlap."""
     root = Path(__file__).resolve().parents[1]
     script = """import json,pytest
 class Check:
+ deselected=[]
+ def pytest_deselected(self,items): self.deselected.extend(items)
  def pytest_collection_finish(self,session):
-  nodes=[i.nodeid for i in session.items if getattr(getattr(i,'callspec',None),'params',{}).get('stores')=='motherduck' or i.get_closest_marker('motherduck') is not None]
-  print('NODES='+json.dumps(sorted(nodes)))
-pytest.main(['--collect-only','-q','-p','no:cacheprovider'],plugins=[Check()])
+  r=lambda i: getattr(getattr(i,'callspec',None),'params',{}).get('stores')=='motherduck' or i.get_closest_marker('motherduck') is not None
+  print('PHASES='+json.dumps({'local':[i.nodeid for i in session.items],'local_remote':[i.nodeid for i in session.items if r(i)],'deselected':[i.nodeid for i in self.deselected],'deselected_local':[i.nodeid for i in self.deselected if not r(i)]}))
+pytest.main(['--collect-only','-q','-p','no:cacheprovider','--md-suite-phase=local'],plugins=[Check()])
 """
+    env = {
+        k: v
+        for k, v in os.environ.items()
+        if not k.startswith(("CDC_TEST_MD", "PYTEST_", "MD_SUITE_"))
+        and k.lower() != "motherduck_token"
+    }
     result = subprocess.run(
-        [sys.executable, "-c", script], cwd=root, text=True, capture_output=True, timeout=30
+        [sys.executable, "-c", script],
+        cwd=root,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=60,
     )
-    assert result.returncode == 0, result.stderr
-    nodes = json.loads(
+    assert result.returncode == 0, result.stdout[-2000:] + result.stderr
+    phases = json.loads(
         next(
             line.split("=", 1)[1]
             for line in result.stdout.splitlines()
-            if line.startswith("NODES=")
+            if line.startswith("PHASES=")
         )
     )
-    assert nodes == sorted(md_policy.allowlist())
+    remote_ids = set(md_policy.allowlist())
+    assert phases["local_remote"] == [] and phases["deselected_local"] == []
+    # Deselected: the allowlist (the remote phase runs it) plus remote cases outside it, which
+    # the budget removes in every run (the old single-phase shape never ran them either).
+    deselected = set(phases["deselected"])
+    assert remote_ids <= deselected and len(deselected) == len(phases["deselected"])
+    local = set(phases["local"])
+    assert len(local) == len(phases["local"]) and local.isdisjoint(remote_ids)
+    assert len(local) > 3000  # the whole local tier, not an empty or partial collection
 
 
 def test_an_allowlist_entry_requires_its_justification(policy_probe):
@@ -160,3 +186,59 @@ def test_only_the_controller_writes_failed_ids(policy_probe, monkeypatch):
     )
     assert len([line for line in lines if line.startswith("# start ")]) == 1
     assert len([line for line in lines if line.startswith("# end ")]) == 1
+
+
+def test_the_local_phase_deselects_the_remote_budget(policy_probe):
+    result = policy_probe.runpytest_subprocess("-q", "--md-suite-phase=local")
+    result.assert_outcomes(passed=md_policy.BUDGET + 2, deselected=md_policy.BUDGET)
+
+
+def test_the_local_phase_refuses_any_motherduck_connection(policy_probe):
+    path = policy_probe.path / "test_cases.py"
+    path.write_text(
+        path.read_text() + '\ndef test_unmarked():\n import duckdb\n duckdb.connect("md:")\n'
+    )
+    result = policy_probe.runpytest_subprocess("-q", "--md-suite-phase=local")
+    assert result.ret != 0
+    assert "MotherDuck connection in md-suite's local phase" in result.stdout.str()
+
+
+def remote_ids(probe):
+    return [row["nodeid"] for row in json.loads((probe.path / "md_allowlist.json").read_text())]
+
+
+def test_the_remote_phase_runs_exactly_the_budget(policy_probe, monkeypatch):
+    monkeypatch.setenv("CDC_TEST_MD", "1")
+    monkeypatch.setenv("CDC_TEST_PG_DSN", "fake-unused-by-these-fixtures")
+    result = policy_probe.runpytest_subprocess(
+        "-q", "--md-suite", "--md-suite-phase=remote", *remote_ids(policy_probe)
+    )
+    result.assert_outcomes(passed=md_policy.BUDGET)
+
+
+def test_the_remote_phase_requires_the_md_suite_contract_and_no_local_cases(
+    policy_probe, monkeypatch
+):
+    monkeypatch.setenv("CDC_TEST_MD", "1")
+    monkeypatch.setenv("CDC_TEST_PG_DSN", "fake-unused-by-these-fixtures")
+    ids = remote_ids(policy_probe)
+    bare = policy_probe.runpytest_subprocess("-q", "--md-suite-phase=remote", *ids)
+    assert bare.ret != 0 and "requires --md-suite" in bare.stdout.str() + bare.stderr.str()
+    mixed = policy_probe.runpytest_subprocess(
+        "-q", "--md-suite", "--md-suite-phase=remote", *ids, "test_cases.py::test_case_0[local]"
+    )
+    assert mixed.ret != 0
+    assert "remote phase collected local cases" in mixed.stdout.str() + mixed.stderr.str()
+
+
+def test_events_carry_the_suite_phase(policy_probe, monkeypatch):
+    events = policy_probe.path / "events"
+    events.mkdir()
+    monkeypatch.setenv("MD_SUITE_EVENTS_DIR", str(events))
+    monkeypatch.setenv("MD_SUITE_STARTED", "0")
+    policy_probe.runpytest_subprocess("-q", "--md-suite-phase=local").assert_outcomes(
+        passed=md_policy.BUDGET + 2, deselected=md_policy.BUDGET
+    )
+    rows = [json.loads(line) for f in events.glob("*.jsonl") for line in f.read_text().splitlines()]
+    assert rows and {r["suite_phase"] for r in rows} == {"local"}
+    assert {"configure", "collection_finish", "session_finish"} <= {r["phase"] for r in rows}
