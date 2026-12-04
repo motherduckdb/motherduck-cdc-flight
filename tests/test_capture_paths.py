@@ -6,7 +6,8 @@ before the move:
 - which functions may call create_slot and drop_slot;
 - preflight.check creates only past its create_objects gate (the standby path, too);
 - without create_objects, check never reaches create_slot, on a primary or in external mode;
-- bootstrap (create_objects) creates the configured slot exactly once.
+- bootstrap (create_objects) creates the configured slot exactly once (create_slot itself may recreate
+  it after a failed trial decode, under the same name: tests/test_decode_wedge.py).
 """
 
 import ast
@@ -92,7 +93,7 @@ class Called(Exception):
 
 
 def _forbid(monkeypatch):
-    def create(con, name):
+    def create(con, name, **_):
         raise Called(f"create_slot({name})")
 
     def drop(con, name):
@@ -118,9 +119,9 @@ def test_bootstrap_creates_the_configured_slot_once(pg_phase1, monkeypatch):  # 
     source, config = pg_phase1
     seen, real = [], capture.create_slot
 
-    def create(con, name):
+    def create(con, name, **options):
         seen.append(name)
-        return real(con, name)
+        return real(con, name, **options)
 
     monkeypatch.setattr(capture, "create_slot", create)
     preflight.check(config, create_objects=True)

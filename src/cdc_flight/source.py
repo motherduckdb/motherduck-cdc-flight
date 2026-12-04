@@ -44,9 +44,11 @@ class Source:
                 )
             )
             self.created_publication = True
-            self.execute(
-                "SELECT * FROM pg_create_logical_replication_slot(%s, 'pgoutput')", [self.slot]
-            )
+            # Through the capture module's trial decode: PostgreSQL's decoding race at slot
+            # creation (sources/postgres/capture.py) otherwise makes this fixture flaky.
+            from cdc_flight.sources.postgres import capture
+
+            capture.create_slot(self.con, self.slot, publication=self.publication)
             self.created_slot = True
             return self
         except BaseException:

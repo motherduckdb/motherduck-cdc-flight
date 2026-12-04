@@ -22,6 +22,8 @@ import psycopg
 from psycopg import pq
 from psycopg2.extensions import make_dsn
 
+from cdc_flight.core.errors import SlotUnusable
+
 PG_EPOCH_US = 946_684_800_000_000  # 2000-01-01 in Unix microseconds
 HEADER = 25  # 'w' + data_start + wal_end + send time
 
@@ -29,6 +31,28 @@ HEADER = 25  # 'w' + data_start + wal_end + send time
 class ReplicationError(RuntimeError):
     """A replication connection or protocol failure. Messages never include libpq
     text, which can echo host or user names."""
+
+
+# PostgreSQL's decoding race at slot creation (sources/postgres/capture.py): SQLSTATE XX000
+# with this elog text, which is never translated.
+RACE_SQLSTATE, RACE_TEXT = b"XX000", b"pg_attribute catalog is missing"
+SLOT_UNUSABLE = (
+    'the replication slot can\'t decode (a PostgreSQL race at its creation); use the "Recover slot" '
+    "action, then resync every table"
+)
+
+
+class SlotRace(ReplicationError, SlotUnusable):
+    """The slot fails to decode with PostgreSQL's catalog race: it won't recover by retrying."""
+
+
+def _race(result):
+    """True when a failed result is PostgreSQL's decoding race (by SQLSTATE and elog text)."""
+    if result is None:
+        return False
+    sqlstate = result.error_field(pq.DiagnosticField.SQLSTATE) or b""
+    primary = result.error_field(pq.DiagnosticField.MESSAGE_PRIMARY) or b""
+    return sqlstate == RACE_SQLSTATE and RACE_TEXT in primary
 
 
 @dataclass(frozen=True)
@@ -101,6 +125,8 @@ class ReplicationStream:
         )
         result = self._result()
         if result is None or result.status != pq.ExecStatus.COPY_BOTH:
+            if _race(result):
+                raise SlotRace(SLOT_UNUSABLE)
             raise ReplicationError("START_REPLICATION was refused")
         self.streaming = True
         self.acked = start_lsn
@@ -179,6 +205,15 @@ class ReplicationStream:
                 return None
             if size < 0:
                 self.streaming = False
+                # The final result, waited for without holding the GIL (see _result). Only
+                # to classify PostgreSQL's decoding race: any failure reading it keeps the
+                # plain end-of-stream error.
+                try:
+                    ended = self._result()
+                except Exception:
+                    ended = None
+                if _race(ended):
+                    raise SlotRace(SLOT_UNUSABLE)
                 raise ReplicationError("the server ended the replication stream")
             message = bytes(buffer)
             if message[:1] == b"w":
