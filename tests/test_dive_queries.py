@@ -23,7 +23,7 @@ from test_phase2 import Harness
 from test_table_actions import caught_up_items, lsn_of, poisoned, quarantine
 
 from cdc_flight import ops_ingest
-from cdc_flight.backfill import Backfill
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.ops import ops as flight_ops
 from cdc_flight.core.ops import ops_apply, ops_compact
@@ -2371,7 +2371,7 @@ def test_the_dives_hold_texts_are_the_writers():
     )
     # The waiting start's texts (WAITING_FOR_INGEST), and an earlier release's refusal
     # (WAITS_FOR_INGEST: still matched in stored runs).
-    backfill_src = (src / "backfill.py").read_text()
+    backfill_src = (src / "core/backfill/backfill.py").read_text()
     assert backfill_src.count('waiting for the "Ingest" Flight to') == 2
     for reason in ("append_identity", "append_partitioned"):
         assert f'"{reason}"' in (src / "core/log/ingest_common.py").read_text()

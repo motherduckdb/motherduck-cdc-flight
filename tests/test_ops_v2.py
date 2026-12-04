@@ -12,8 +12,8 @@ from test_ops import ingest_config, observed, ops_db, row  # noqa: F401 (fixture
 from test_phase2 import Harness
 
 from cdc_flight import ops_ingest
-from cdc_flight.backfill import Backfill
 from cdc_flight.core.apply.apply import TableResult
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.ops import ops_apply, ops_compact
 from cdc_flight.core.ops.ops import Ops
 from cdc_flight.core.runtime.config import BackfillConfig

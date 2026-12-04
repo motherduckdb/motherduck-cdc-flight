@@ -16,9 +16,9 @@ from test_keyless_add import declare_all
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, ingest_once
 
-from cdc_flight import append_backfill as ab
-from cdc_flight.backfill import Backfill
 from cdc_flight.core.apply.append_apply import kept_aside
+from cdc_flight.core.backfill import append_backfill as ab
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.ops.releases import (
     APPEND_SNAPSHOT,
     COLUMN_RETIRE,
@@ -32,6 +32,7 @@ from cdc_flight.core.ops.releases import (
 )
 from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.membership import add_table
+from cdc_flight.sources.postgres import snapshot
 from cdc_flight.sources.postgres.preflight import query
 
 PG = pytest.mark.postgres
@@ -41,8 +42,8 @@ PG = pytest.mark.postgres
 
 
 def test_lsn_text_and_stamps():
-    assert ab.lsn_int("0/0") == 0
-    assert ab.lsn_int("1/9C4FF18") == (1 << 32) + 0x9C4FF18
+    assert snapshot.lsn_int("0/0") == 0
+    assert snapshot.lsn_int("1/9C4FF18") == (1 << 32) + 0x9C4FF18
     # Levels are cumulative: every stamped command records the current one, which passes
     # both the add rule (>= KEYLESS_GUARD) and the append snapshot's (>= APPEND_SNAPSHOT).
     assert set(STAMP.values()) == {SOFT_DELETES}
@@ -621,8 +622,8 @@ def test_the_kept_aside_bound_covers_a_retired_mirror(schema_source):  # noqa: F
 def test_replication_connect_failures_are_told_apart():
     """Connect errors carry no SQLSTATE, so their message decides."""
     cases = {
-        "FATAL:  must be superuser or replication role to start walsender": ab.CAPABILITY,
-        "FATAL:  permission denied to start WAL sender": ab.CAPABILITY,
+        "FATAL:  must be superuser or replication role to start walsender": snapshot.CAPABILITY,
+        "FATAL:  permission denied to start WAL sender": snapshot.CAPABILITY,
         "FATAL:  number of requested standby connections exceeds max_wal_senders (currently 2)": (
             "no free replication slot"
         ),
@@ -632,7 +633,7 @@ def test_replication_connect_failures_are_told_apart():
         ),
     }
     for message, expected in cases.items():
-        assert ab.connect_refusal(psycopg2.OperationalError(message)).startswith(expected)
+        assert snapshot.connect_refusal(psycopg2.OperationalError(message)).startswith(expected)
 
 
 @PG

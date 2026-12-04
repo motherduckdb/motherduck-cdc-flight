@@ -9,10 +9,17 @@ import duckdb
 import psycopg2
 import pytest
 
-from cdc_flight import action_flight, append_backfill, membership
-from cdc_flight import standby_backfill as sb
-from cdc_flight.backfill import Backfill, GenerationFailed
+from cdc_flight import action_flight, membership
 from cdc_flight.core.apply.apply import ApplyError
+from cdc_flight.core.backfill import append_backfill
+from cdc_flight.core.backfill import standby_backfill as sb
+from cdc_flight.core.backfill.backfill import Backfill, GenerationFailed
+from cdc_flight.core.backfill.standby_backfill import (
+    CONFLICT_FLOOR_ROWS,
+    CONFLICT_RETRIES,
+    ReplayBehind,
+    recovery_conflict,
+)
 from cdc_flight.core.errors import (
     ExportWaiting,
     NotStandby,
@@ -22,12 +29,6 @@ from cdc_flight.core.errors import (
 )
 from cdc_flight.core.runtime import chain
 from cdc_flight.sources.postgres import chunks, snapshot
-from cdc_flight.standby_backfill import (
-    CONFLICT_FLOOR_ROWS,
-    CONFLICT_RETRIES,
-    ReplayBehind,
-    recovery_conflict,
-)
 
 UUID = "00000000-0000-0000-0000-000000000001"
 
@@ -228,7 +229,7 @@ def test_each_conflict_retry_reopens_sessions_halves_the_rows_and_is_bounded(mon
 def test_the_new_statuses_continue_the_chain_and_are_bounded(status):
     """A standby that never catches up (or a dead heartbeat job) stops the chain
     visibly, not forever."""
-    from cdc_flight.backfill import BackfillResult
+    from cdc_flight.core.backfill.backfill import BackfillResult
 
     assert status in chain.CONTINUE and status in chain.WAITING
     result = BackfillResult("s.t", "g", status, 1, 1, 0)
@@ -390,7 +391,7 @@ def test_a_slot_wait_timeout_writes_nothing_and_waits_for_the_primary(monkeypatc
     monkeypatch.setattr(snapshot, "export_standby", timed_out)
     backfill = bare(slot_wait_seconds=2, lease_seconds=900)
     backfill.held = lambda *a: pytest.fail("nothing is written on a timeout")
-    from cdc_flight.backfill import BackfillResult
+    from cdc_flight.core.backfill.backfill import BackfillResult
 
     backfill.result = lambda table, generation_id, status: BackfillResult(
         table, generation_id, status
@@ -402,7 +403,7 @@ def test_a_slot_wait_timeout_writes_nothing_and_waits_for_the_primary(monkeypatc
 
 
 def test_waiting_for_primary_continues_the_chain_and_is_bounded():
-    from cdc_flight.backfill import BackfillResult
+    from cdc_flight.core.backfill.backfill import BackfillResult
 
     assert "waiting_for_primary" in chain.CONTINUE and "waiting_for_primary" in chain.WAITING
     result = BackfillResult("s.t", "g", "waiting_for_primary", 1, 1, 0)
@@ -468,7 +469,7 @@ class ImportConflict:
 def test_a_conflict_before_copy_started_is_retryable_not_a_failure(monkeypatch):
     """Before copy_started nothing was copied, so a conflict or lost
     session during the import ends the run snapshotting; the next run takes a new slot."""
-    from cdc_flight.backfill import BackfillResult
+    from cdc_flight.core.backfill.backfill import BackfillResult
 
     replication = SimpleNamespace(close=lambda: None)
     sessions = iter([replication, ImportConflict()])
@@ -597,7 +598,7 @@ def _shell(log, gen, **config):
 def test_a_primary_copy_marks_copy_started_before_it_connects_and_keeps_the_refusal_text(
     monkeypatch,
 ):
-    from cdc_flight import append_backfill as ab
+    from cdc_flight.core.backfill import append_backfill as ab
 
     log, gen = [], dict(generation_id="g" * 32, pin_lsn=1)
 
@@ -608,14 +609,14 @@ def test_a_primary_copy_marks_copy_started_before_it_connects_and_keeps_the_refu
     monkeypatch.setattr(snapshot, "connect", refused)
     with pytest.raises(GenerationFailed) as raised:
         ab.copy(_shell(log, gen), "public.t", gen, "token")
-    assert str(raised.value) == ab.CAPABILITY
+    assert str(raised.value) == snapshot.CAPABILITY
     assert log == ["progress_scan ['copy_started']", "connect"]
 
 
 def test_the_copys_close_loop_swallows_close_errors(monkeypatch):
     """A failure after the export still fails the generation with its own text when the
     exporter's close raises too."""
-    from cdc_flight import append_backfill as ab
+    from cdc_flight.core.backfill import append_backfill as ab
 
     def failing_close():
         raise RuntimeError("close failed")
@@ -711,7 +712,7 @@ def test_backfills_export_wait_is_not_preflights_refusal():
 )
 def test_a_primary_copy_tells_a_stopped_copy_from_a_failed_one(monkeypatch, error, text):
     """faults.STOPPED is caught before faults.DRIVER_ERROR, which contains it."""
-    from cdc_flight import append_backfill as ab
+    from cdc_flight.core.backfill import append_backfill as ab
 
     def raising(*a):
         raise error()

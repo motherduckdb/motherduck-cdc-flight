@@ -196,7 +196,7 @@ def test_the_marker_is_todays_upsert(monkeypatch):
 
 
 def test_backfill_writes_its_marker_through_the_capability(monkeypatch):
-    from cdc_flight import backfill
+    from cdc_flight.core.backfill import backfill
 
     seen = []
     monkeypatch.setattr(backfill.marker, "write_marker", lambda *a: seen.append(a))

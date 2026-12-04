@@ -703,7 +703,7 @@ def backfill_main(args):
     flag also come from CDC_BACKFILL_TABLE and CDC_BACKFILL_ABANDON=1. Inside a Flight
     the run re-triggers itself (resume only) until the generation is published,
     failed or idle; see chain.after_backfill."""
-    from cdc_flight.backfill import Backfill
+    from cdc_flight.core.backfill.backfill import Backfill
     from cdc_flight.core.ops import ops_apply
     from cdc_flight.core.ops.releases import record_release
     from cdc_flight.sources.postgres import ca as pg_ca

@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 from test_backfill import populated  # noqa: F401  (fixture)
 
-from cdc_flight.backfill import BackfillResult
+from cdc_flight.core.backfill.backfill import BackfillResult
 from cdc_flight.core.runtime import chain as chain_mod
 from cdc_flight.core.runtime.chain import (
     CONTINUE,
