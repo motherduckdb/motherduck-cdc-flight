@@ -212,7 +212,7 @@ def test_an_append_tables_unverified_widening_holds_before_any_drop(tmp_path, en
     written with the widened frames (a key_changes row with the reason, cut at the
     widening unit's start), so apply holds there, before any frame that would drop the
     whole mirror, whether or not ingest's end read has run."""
-    from cdc_flight.spool2 import Spool
+    from wire_spool import WireSpool as Spool
 
     side = Side(tmp_path, "ap", "python", LAYOUT, max_commits=1, apply_options={})
     try:

@@ -106,10 +106,10 @@ def test_epoch_abandons_the_whole_prefix_without_inventing_a_commit(log2):  # no
     import json
 
     from test_spool2 import REL, transaction
+    from wire_spool import WireSpool as Spool
 
     from cdc_flight.ingest_log import FenceLost
     from cdc_flight.retention2 import Retention2
-    from cdc_flight.spool2 import Spool
 
     items = build(log2)
     log2.append(items[:1], partition_day="20261106")

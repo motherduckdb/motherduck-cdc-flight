@@ -16,6 +16,7 @@ from psycopg2.extensions import make_dsn
 from test_format2_protocol import SETTINGS
 from test_phase1 import pg_phase1  # noqa: F401
 from test_phase2 import ITEMS, Wire, relation_message
+from wire_spool import WireSpool as Spool
 
 from cdc_flight import format3
 from cdc_flight.bootstrap import bootstrap_log
@@ -25,7 +26,6 @@ from cdc_flight.ingest import run_once
 from cdc_flight.ingest_log2 import IngestConfig2
 from cdc_flight.preflight import check, connect, connection_options, query
 from cdc_flight.replication import ReplicationStream
-from cdc_flight.spool2 import Spool
 
 
 def spool(config, keys, heartbeat_oid, start_lsn):

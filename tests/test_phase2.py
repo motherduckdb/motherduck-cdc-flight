@@ -16,6 +16,7 @@ import pyarrow as pa
 import pytest
 from psycopg2 import sql
 from psycopg2.extras import Json
+from wire_spool import WireSpool as Spool2
 
 from cdc_flight.apply import ApplyError, FenceLost
 from cdc_flight.apply_run import ApplyRun
@@ -43,7 +44,6 @@ from cdc_flight.preflight import (
     query,
 )
 from cdc_flight.source import Source
-from cdc_flight.spool2 import Spool as Spool2
 
 UNCHANGED = object()
 TEXT, INT4, BOOL = 25, 23, 16

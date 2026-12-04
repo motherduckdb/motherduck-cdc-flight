@@ -13,6 +13,7 @@ import pgstream
 import pytest
 from test_format2_protocol import binding
 from test_format2_protocol import config as f2_config
+from wire_spool import WireSpool as Spool
 
 from cdc_flight.apply2 import Apply2, consumer_for
 from cdc_flight.apply_run import ApplyRun
@@ -22,7 +23,6 @@ from cdc_flight.ingest_common import NOT_SET_UP, NotSetUp
 from cdc_flight.ingest_log import SourceMismatch
 from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.retention2 import Retention2
-from cdc_flight.spool2 import Spool
 
 OID, TABLE, START = 101, "public.items", 90
 OTHER, OTHER_TABLE = 102, "public.others"

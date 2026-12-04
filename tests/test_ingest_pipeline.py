@@ -675,10 +675,11 @@ def test_an_open_unit_between_source_commits_is_partial():
     import pgstream
     from test_format2_protocol import binding
     from test_format2_protocol import config as f2_config
+    from wire_spool import WireSpool  # this spool is fed wires
 
     from cdc_flight.ingest_backend import Backend2
 
-    spool = Spool2(
+    spool = WireSpool(
         f2_config(),
         {101: ("id",)},
         900,

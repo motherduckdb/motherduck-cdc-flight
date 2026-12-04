@@ -88,3 +88,44 @@ def test_feed_decoded_keeps_the_size_limit():
     small.config = small.config.__class__(**{**small.config.__dict__, "max_event_bytes": 8})
     with pytest.raises(ValueError, match="max_event_bytes"):
         small.feed_decoded(decode(wire), wire)
+
+
+# R5e: the core spool takes decoded messages only; decoding a pgoutput wire is the PostgreSQL
+# tests' WireSpool (tests/wire_spool.py), so spool2 imports no pgoutput (dev-docs/sources.md).
+
+SRC = __import__("pathlib").Path(__file__).resolve().parents[1] / "src/cdc_flight"
+WIRE_FEED = """def feed(self, wire):
+    if len(wire) > self.config.max_event_bytes:
+        raise ValueError('pgoutput message exceeds max_event_bytes')
+    return self.feed_decoded(decode(wire), wire)"""
+
+
+def test_the_core_spool_has_no_wire_feed_and_imports_no_pgoutput():
+    import ast
+
+    from cdc_flight.spool2 import Spool
+
+    assert not hasattr(Spool, "feed")
+    tree = ast.parse((SRC / "spool2.py").read_text())
+    imported = {
+        n.module if isinstance(n, ast.ImportFrom) else a.name
+        for n in ast.walk(tree)  # function-level imports too
+        if isinstance(n, (ast.Import, ast.ImportFrom))
+        for a in (n.names if isinstance(n, ast.Import) else [None])
+    }
+    assert not {m for m in imported if m and ("pgoutput" in m or "psycopg" in m)}, imported
+
+
+def test_the_wire_feed_is_the_old_spool_feed_verbatim():
+    import ast
+
+    from wire_spool import WireSpool
+
+    from cdc_flight.spool2 import Spool
+
+    tree = ast.parse((SRC.parents[1] / "tests/wire_spool.py").read_text())
+    cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "WireSpool")
+    feed = next(n for n in cls.body if isinstance(n, ast.FunctionDef) and n.name == "feed")
+    assert ast.unparse(feed) == WIRE_FEED
+    assert WireSpool.__bases__ == (Spool,)
+    assert set(vars(WireSpool)) - {"__module__", "__qualname__", "__doc__"} == {"feed"}

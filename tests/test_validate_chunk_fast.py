@@ -17,10 +17,10 @@ import pyarrow as pa
 import pytest
 from test_format2_protocol import binding, config
 from test_spool2 import relation_for
+from wire_spool import WireSpool as Spool
 
 from cdc_flight import format2 as f2
 from cdc_flight import ingest_log2 as L
-from cdc_flight.spool2 import Spool
 
 N = int(os.getenv("CDC_TEST_VALIDATE_FUZZ", "600"))
 COLS = ((1, "id", 25, -1), (0, "v", 25, -1))

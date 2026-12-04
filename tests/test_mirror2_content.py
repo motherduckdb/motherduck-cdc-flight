@@ -27,12 +27,12 @@ import pgstream
 import pytest
 from reference import mirror_ref, payload_v1_ref, pgoutput_ref, spool_ref
 from test_format2_protocol import binding, config
+from wire_spool import WireSpool as Spool2
 
 from cdc_flight import mirror, mirror2
 from cdc_flight.apply import Apply, create_mirror_table
 from cdc_flight.format2 import Chunk as Chunk2
 from cdc_flight.mirror import descriptor_columns
-from cdc_flight.spool2 import Spool as Spool2
 from cdc_flight.spool2 import logical_events
 
 # Independent historical oracle: never run the v1 arm through active decoder code.

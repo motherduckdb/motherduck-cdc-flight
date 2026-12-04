@@ -10,6 +10,7 @@ from dataclasses import replace
 
 import conftest
 import pytest
+from wire_spool import WireSpool as Spool
 
 from cdc_flight import format2 as f2
 from cdc_flight.bootstrap import bootstrap_log
@@ -28,7 +29,6 @@ from cdc_flight.preflight import (
 )
 from cdc_flight.runtime import open_log
 from cdc_flight.source import Source
-from cdc_flight.spool2 import Spool
 
 # The local stores' text binding (test_format2_protocol's, by value: a fixture source).
 SETTINGS = tuple(
@@ -1122,9 +1122,9 @@ def format2_chunk(lsn):
     import pgstream
     from test_format2_protocol import binding
     from test_format2_protocol import config as f2_config
+    from wire_spool import WireSpool as Spool2
 
     from cdc_flight import format2 as f2
-    from cdc_flight.spool2 import Spool as Spool2
 
     columns = (
         (1, "id", 25, -1),

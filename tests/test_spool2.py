@@ -10,9 +10,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pgstream  # noqa: E402
 from test_format2_protocol import binding, config  # noqa: E402
+from wire_spool import WireSpool as Spool  # noqa: E402
 
 from cdc_flight.format2 import COMMIT, EVENT, Chunk, UnitComplete, UnitConfig  # noqa: E402
-from cdc_flight.spool2 import Spool  # noqa: E402
 
 REL = pgstream.relation(101, "public", "items", "f", ((1, "id", 25, -1), (0, "v", 25, -1)))
 

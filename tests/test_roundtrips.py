@@ -829,8 +829,7 @@ def unit_ends(con, *ends, epoch=1, start=0):
     registered log of `registered_log`: format-2 pins sit only at the epoch start or a
     complete unit end. epoch > 1 first begins it at `start` under the ingest lease."""
     import pgstream
-
-    from cdc_flight.spool2 import Spool
+    from wire_spool import WireSpool as Spool
 
     if epoch > 1:
         previous = IngestLog(con, replace(make_config(), epoch=epoch - 1))

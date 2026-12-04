@@ -16,10 +16,11 @@ import pytest
 from test_format3_cut import LAYOUT, commit
 from test_format3_protocol import binding, config
 from test_sql_fold_e2e import OID, Side
+from wire_spool import WireSpool
+from wire_spool import WireSpool as Spool
 
 from cdc_flight import exclusion as ex
 from cdc_flight import format3 as f3
-from cdc_flight.spool2 import Spool
 
 COLS = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "b", 25, -1))
 REL = pgstream.relation(101, "public", "items", "f", COLS)
@@ -197,6 +198,7 @@ def test_a_list_changed_inside_an_open_unit_replays_and_activates_past_the_prefi
             backend.setup_exclusions(recovery, regular=None)
             assert backend.exclusions[OID] == frozenset()  # the prefix's set
             assert backend.pending_configured == []  # not at this unit's start
+            # Backend2 builds ingest's core spool; feed wires as the stream decodes them.
             spool = backend.spool(
                 side.log_config,
                 {OID: ("id",), 102: ("id",), 900: ("id",)},
@@ -211,7 +213,7 @@ def test_a_list_changed_inside_an_open_unit_replays_and_activates_past_the_prefi
                 *_commit_wire(100, cells),
                 *_commit_wire(110, ("2",) + cells[1:]),
             ):
-                items += spool.feed(wire)  # the prefix replays byte-identically
+                items += WireSpool.feed(spool, wire)  # the prefix replays byte-identically
             if described:  # a Relation message past the prefix: active from it
                 wires = (relation, *_commit_wire(120, ("3", "2.5", "SECRET-c1")))
             else:
@@ -221,7 +223,7 @@ def test_a_list_changed_inside_an_open_unit_replays_and_activates_past_the_prefi
                 wires += (*_commit_wire(130, ("4", "2.5", "SECRET-c1")),)
                 wires += (*_commit_wire(140, ("5", "2.5", "SECRET-c1-b")),)  # a durable chunk
             for wire in wires:
-                items += spool.feed(wire)
+                items += WireSpool.feed(spool, wire)
             events = spool.drain_exclusion_events()
             assert [e[3:5] for e in events] == [(frozenset({"t"}), "configured")]
             for event in events:

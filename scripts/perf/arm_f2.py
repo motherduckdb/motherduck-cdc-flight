@@ -28,7 +28,10 @@ def hooks():
     """(owner, attribute, label). Labels starting "spool" make up spool CPU; "append" is
     the log append (on the pipelined worker); "merge" is apply's MERGE."""
     return [
-        (Spool, "feed", "spool_feed"),
+        # Ingest feeds the stream's decoded items (feed_decoded, since the 0.4.0 refactor's
+        # R4a); the core spool has no wire feed since R5e. A tree before feed_decoded existed
+        # fed wires through feed.
+        (Spool, "feed_decoded" if hasattr(Spool, "feed_decoded") else "feed", "spool_feed"),
         (Spool, "_flush", "spool_flush"),
         (Spool, "poll", "spool_poll"),
         (Spool, "close", "spool_close"),

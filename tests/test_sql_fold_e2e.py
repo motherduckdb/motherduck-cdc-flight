@@ -17,6 +17,7 @@ import pgstream
 import pytest
 from test_format2_protocol import binding
 from test_format2_protocol import config as f2_config
+from wire_spool import WireSpool as Spool
 
 from cdc_flight import sql_fold
 from cdc_flight.apply_run import ApplyRun
@@ -24,7 +25,6 @@ from cdc_flight.config import ApplyConfig
 from cdc_flight.format2 import UnitConfig
 from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.retention2 import Retention2
-from cdc_flight.spool2 import Spool
 from cdc_flight.store import Store, ident
 
 OID, OTHER, HEARTBEAT = 101, 102, 900

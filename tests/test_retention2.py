@@ -6,11 +6,11 @@ import duckdb
 import pytest
 from test_ingest_log2 import build, log2  # noqa: F401 (fixture)
 from test_spool2 import REL, transaction
+from wire_spool import WireSpool as Spool
 
 from cdc_flight.ingest_log2 import IngestLog2
 from cdc_flight.retention import HistoryDropped, generation_owner
 from cdc_flight.retention2 import Retention2
-from cdc_flight.spool2 import Spool
 
 
 def emit(log, start, *commits):
