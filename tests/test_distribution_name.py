@@ -1,4 +1,4 @@
-"""The distribution's name lives in one place in src/ (cdc_flight/distribution.py), and every
+"""The distribution's name lives in one place in src/ (cdc_flight/core/runtime/distribution.py), and every
 other spelling of it (pyproject, the Dive, the workflow) equals it, so a rename is one edit plus
 these literals, and a release never mixes names."""
 

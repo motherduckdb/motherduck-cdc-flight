@@ -1,8 +1,8 @@
 # Source adapters (draft)
 
-**Status: a draft for 0.4.0.** The code doesn't have this structure yet. 0.4.0 restructures it into a
-source-neutral core and per-source adapters, in small PRs that change no behaviour for PostgreSQL
-([STATUS.md](../STATUS.md), item 19). This document is the contract those PRs implement, and the one a new
+**Status: a draft for 0.4.0.** 0.4.0 restructures the code into a source-neutral core and per-source
+adapters, in small PRs that change no behaviour for PostgreSQL ([STATUS.md](../STATUS.md), item 19). The
+modules are now in their packages, except the flat ones listed in [The layout](#the-layout). This document is the contract those PRs implement, and the one a new
 source (MySQL, planned for 0.5.0) is written against. Names and signatures may still change before the
 interfaces land; the rules below don't.
 
@@ -163,10 +163,16 @@ An adapter raises only the core's error types, or lets an I/O error propagate un
 
 ## What an adapter may not touch
 
-- An adapter package (`cdc_flight/sources/<kind>/`) may import only the core's adapter module (its types,
-  errors and hold codes) and its own package.
-  - In particular, never `duckdb`, nor the core's log, apply or ops modules.
-  - An import-graph test enforces this.
+- An adapter package (`cdc_flight/sources/<kind>/`) imports only `core.*` and its own package.
+  - Never a flat module, never another kind's package, and never `duckdb` directly: store access goes
+    through core APIs.
+  - Its **capability modules** (below) import less: the core's adapter module (types, errors and hold
+    codes), `core.errors`, config's helpers, the format binding modules (`core/log/format2`, `format3`) and
+    their own package. Never the core's apply, ops, backfill or log-writing modules. They are the contract a
+    new source mirrors.
+  - Its other modules are the source's commands and plumbing (PostgreSQL's preflight, epoch, standby,
+    connect, ca, ssh_tunnel and so on), which may use core APIs.
+  - `tests/test_layout.py` enforces this.
 - It reads only its own registered config keys (the authority registry checks environment reads).
 - It never changes frames, digests, the fold rules, a frozen region, a golden or a pin.
 
@@ -196,6 +202,34 @@ conformance tests. It only delegates.
   reach and write sites.
 - A new source keeps the same split. Its kind dispatch (R7) must stay visible to the scan: an import the
   scan can't see (`importlib`, a computed name) is a test failure, not an exemption.
+
+## The layout
+
+- **`cdc_flight/core/`:** `log`, `apply`, `backfill`, `actions`, `ops` and `runtime`, plus `adapter.py`
+  and `errors.py`.
+  - A core module's import closure, function-level imports included, never reaches `psycopg`,
+    `psycopg2` or a `sources.postgres` module, except through a capability module. Core may import those
+    by name until the source kind dispatch exists.
+  - A computed import (`importlib`) in core is a test failure, because the closure can't follow it.
+- **`cdc_flight/sources/postgres/`:** the capability modules, and the PostgreSQL modules moved whole:
+  - `epoch`, `ca` (was `pg_ca`), `connect` (was `pg_connect`), `pgoutput`, `positions`, `preflight`,
+    `rds_global_ca`, `replication`, `row_security`, `source_label`, `standby`, `text_settings` and
+    `type_identity`;
+  - `ssh_tunnel`, which is PostgreSQL transport: it imports `psycopg2` and the CA module.
+- **Flat (`cdc_flight/*.py`):** a pinned set, each with its reason in `tests/test_layout.py`:
+  - `cli` and `run_logs`, which deployed stubs import by name;
+  - the redaction chain;
+  - the run loops and mixed modules still waiting on a seam;
+  - the four modules the notifier build embeds by flat name.
+- **Aliases.** Each moved module left a shim at its old path. It replaces itself in `sys.modules` with the
+  moved module, so both names give one module object.
+  - Code and tests import the new path. No test reads a shim's file in place of the code: `srcscan`
+    skips shims.
+  - The names a deployed stub imports (`pg_ca`, `ssh_tunnel`, `drop_mode` and `deletes_mode`) keep their
+    shims permanently.
+  - So do the names the frozen copies in `tests/reference` import. Those copies are never edited.
+- **Logger names.** A moved module that names its logger after itself keeps its pre-0.4.0 name, because
+  `run_logs` persists the logger name in `cdc_ops`.
 
 ## Formats
 

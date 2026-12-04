@@ -1,4 +1,4 @@
-"""The SSH tunnel (cdc_flight/ssh_tunnel.py) against an in-process SSH server (paramiko's
+"""The SSH tunnel (cdc_flight/sources/postgres/ssh_tunnel.py) against an in-process SSH server (paramiko's
 server mode): host-key pinning, key handling, the forward, its failures and their fixed
 messages. The documented sshd configuration is tested by the ssh-tunnel CI job
 (tests/test_ssh_sshd.py)."""
