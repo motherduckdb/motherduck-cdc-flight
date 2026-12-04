@@ -152,8 +152,17 @@ CDC_TEST_SHARD=2/4 uv run pytest -q -k 'not benchmark' -n 2   # one shard, local
   ten files in and out of a shard. That is a balance issue only. A test that
   fails in some compositions has a hidden precondition to fix in the test, not in the
   weights.
-- The weights are pooled across majors, so shard i holds the same files on every major,
-  and per-shard pass/skip counts are comparable across majors.
+- The weights are pooled across majors. On PRs, `test_sql_fold_e2e`, `test_sql_fold`,
+  `test_float_keys`, `test_format3_store` and `test_column_retire` run on PG16 only.
+  They exercise synthetic streams and local DuckDB stores, so their cases and seeds
+  run once without changing the PostgreSQL coverage. On `main` the three majors run
+  the same files. When refreshing the weights, use complete three-major runs from
+  `main` so each file is measured on every major.
+- The SSH job runs the online dependency closure for x86-64 and AArch64. The offline
+  checks run in the local suite and generic shards. To opt into the online check
+  locally, run `CDC_REQUIRE_ONLINE=1 uv run pytest tests/test_ssh_deploy.py -k whole_closure`.
+- PG16 shard jobs publish JUnit XML so the local-tier comparison can use actual
+  passed node IDs and skip reasons.
 - Each job prints its CPU model (`lscpu`). At least five models have been seen (AMD
   EPYC 9V74, 9V45 and 7763; Intel Xeon 8370C and 6973P-C). Serial runs of the same suite
   took 700-949 s across runners (about 1.4x), which explains most job-to-job timing

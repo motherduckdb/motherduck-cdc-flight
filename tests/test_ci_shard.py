@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import ci_shard
 import pytest
@@ -35,24 +37,36 @@ def test_a_malformed_shard_spec_is_a_usage_error(spec):
         ci_shard.parse(spec)
 
 
-def collected(shard=None):
+def collected(*paths, shard=None):
     env = {k: v for k, v in os.environ.items() if k != ci_shard.ENV}
     if shard:
         env[ci_shard.ENV] = shard
     proc = subprocess.run(
-        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider"],
+        [sys.executable, "-m", "pytest", "--collect-only", "-q", "-p", "no:cacheprovider", *paths],
         cwd=ROOT,
         env=env,
         capture_output=True,
         text=True,
     )
     assert proc.returncode == 0, proc.stdout[-2000:] + proc.stderr[-2000:]
-    return [line for line in proc.stdout.splitlines() if "::" in line]
+    return [line for line in proc.stdout.splitlines() if line.startswith("tests/") and "::" in line]
 
 
-def test_the_shards_of_the_real_collection_are_disjoint_and_cover_it():
+def test_the_shards_of_the_real_collection_are_disjoint_and_cover_it(monkeypatch):
+    monkeypatch.setenv(ci_shard.ENV, "invalid inherited shard")
     whole = collected()
-    shards = [collected(f"{i}/4") for i in range(1, 5)]
+    items = [SimpleNamespace(nodeid=node) for node in whole]
+    shards = []
+    for index in range(1, 5):
+        selected = items.copy()
+        config = Mock()
+        ci_shard.ShardPlugin(index, 4).pytest_collection_modifyitems(config, selected)
+        nodes = [item.nodeid for item in selected]
+        kept = set(nodes)
+        config.hook.pytest_deselected.assert_called_once_with(
+            items=[item for item in items if item.nodeid not in kept]
+        )
+        shards.append(nodes)
     assert all(shards), [len(s) for s in shards]
     union = [node for shard in shards for node in shard]
     assert len(union) == len(set(union)), "a test landed in two shards"
@@ -60,6 +74,14 @@ def test_the_shards_of_the_real_collection_are_disjoint_and_cover_it():
     # Whole files only: no file is split between shards.
     files = [{node.split("::")[0] for node in shard} for shard in shards]
     assert sum(len(f) for f in files) == len(set().union(*files))
+
+
+def test_pytest_registers_the_shard_and_deselects_other_files():
+    files = ["tests/test_ci_shard.py", "tests/test_docs.py"]
+    shard_of = ci_shard.assign(files, 2, ci_shard.load_weights())
+    nodes = collected(*files, shard=f"{shard_of[files[0]]}/2")
+    assert len(nodes) > 1
+    assert {node.split("::", 1)[0] for node in nodes} == {files[0]}
 
 
 def test_weights_are_mean_seconds_per_file_over_the_logs(tmp_path):
