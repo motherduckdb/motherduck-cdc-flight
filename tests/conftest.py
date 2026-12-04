@@ -103,6 +103,8 @@ def pytest_sessionstart(session):
     the output once per session: CI's images follow a major's floating tag, so a new minor
     shows up in the log."""
     timing_event("preflight_start", session.config)
+    if local_phase():
+        refuse_motherduck_in_local_phase()
     if session.config.getoption("md_suite", default=False):
         md_token()
     expected = os.getenv("CDC_TEST_PG_MAJOR")
@@ -217,6 +219,7 @@ def drain_only_units(monkeypatch):
 # are part of routine validation; md_gate is historical evidence metadata only.
 from md_policy import (  # noqa: E402,F401
     configure,
+    local_phase,
     pytest_addoption,
     pytest_collection_finish,
     pytest_collection_modifyitems,
@@ -316,13 +319,39 @@ def md_size(stores, *, local, motherduck):
 # import (a test that loads a copy of this file in-process with CDC_TEST_MD unset) must
 # not replace a MotherDuck run's real token, which monkeypatch could not restore.
 LOCAL_RUN_TOKEN = "local-run-placeholder-not-a-motherduck-token"
+TOKEN_NAMES = ("MOTHERDUCK_TOKEN", "motherduck_token")
 if not hasattr(sys, "_cdc_test_token_mode"):
     sys._cdc_test_token_mode = "md" if os.getenv("CDC_TEST_MD") == "1" else "local"
+    # Whether this process inherited a real token, before the placeholder replaces it:
+    # md-suite's local phase refuses to start with one (refuse_motherduck_in_local_phase).
+    sys._cdc_test_inherited_token = any(
+        os.environ.get(name, LOCAL_RUN_TOKEN) != LOCAL_RUN_TOKEN for name in TOKEN_NAMES
+    )
 if sys._cdc_test_token_mode == "local":
     os.environ["MOTHERDUCK_TOKEN"] = os.environ["motherduck_token"] = LOCAL_RUN_TOKEN
 
 
+def refuse_motherduck_in_local_phase():
+    """md-suite's local phase runs with MotherDuck disabled: md_suite.py removes the token
+    variables and CDC_TEST_MD from its environment, and md_token() never reads .env in it.
+    So any remote-capable test outside the allowlist fails fast instead of running remotely.
+    This runs at session start, after anything that could have loaded a token."""
+    found = [
+        name for name in TOKEN_NAMES if os.environ.get(name, LOCAL_RUN_TOKEN) != LOCAL_RUN_TOKEN
+    ]
+    if getattr(sys, "_cdc_test_inherited_token", False):
+        found.append("an inherited token")
+    if os.getenv("CDC_TEST_MD") == "1":
+        found.append("CDC_TEST_MD=1")
+    if found:
+        raise pytest.UsageError(
+            "md-suite's local phase runs with MotherDuck disabled, but found: " + ", ".join(found)
+        )
+
+
 def md_token():
+    if local_phase():
+        pytest.fail("md-suite's local phase never loads a MotherDuck token")
     load_dotenv(Path(__file__).resolve().parents[1] / ".env", override=False)
     token = os.getenv("MOTHERDUCK_TOKEN") or os.getenv("motherduck_token")
     if not token:

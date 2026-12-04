@@ -18,13 +18,31 @@ CONFIG = None
 ORIGINAL_CONNECT = None
 
 
+def suite_phase(config):
+    """md_suite.py's phase for this session: "remote" (the 31 allowlisted nodes), "local"
+    (everything else, MotherDuck disabled), or None for an ordinary run."""
+    return config.getoption("md_suite_phase", default=None)
+
+
+def local_phase():
+    return CONFIG is not None and suite_phase(CONFIG) == "local"
+
+
 def timing_event(phase, config, **fields):
     directory = os.getenv("MD_SUITE_EVENTS_DIR")
-    if not directory or not config.getoption("md_suite", default=False):
+    if not directory or not (config.getoption("md_suite", default=False) or suite_phase(config)):
         return
     start = float(os.environ["MD_SUITE_STARTED"])
     role = getattr(config, "workerinput", {}).get("workerid", "controller")
-    row = {"phase": phase, "role": role, "elapsed": round(time.monotonic() - start, 3), **fields}
+    # "phase" is the event's name (an older field); "suite_phase" is md_suite.py's phase,
+    # since the two phases' xdist workers reuse the same gw ids.
+    row = {
+        "phase": phase,
+        "suite_phase": suite_phase(config) or "all",
+        "role": role,
+        "elapsed": round(time.monotonic() - start, 3),
+        **fields,
+    }
     with (Path(directory) / f"{os.getpid()}.jsonl").open("a") as out:
         out.write(json.dumps(row) + "\n")
 
@@ -49,17 +67,22 @@ def configure(config):
     config._md_busy_seconds = 0.0
     config._md_remote_seconds = 0.0
     result_line("# md-suite results: FAILED/ERROR ids as they happened (short-summary format)")
-    result_line(f"# start {time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()}")
+    phase = suite_phase(config)
+    result_line(
+        f"# start {time.strftime('%Y-%m-%d %H:%M:%S')} pid {os.getpid()}"
+        + (f" phase {phase}" if phase else "")
+    )
     timing_event("configure", config)
-    if not config.getoption("md_suite", default=False):
+    if not (config.getoption("md_suite", default=False) or phase == "local"):
         return
     ORIGINAL_CONNECT = duckdb.connect
 
     def checked(database=":memory:", *args, **kwargs):
-        if str(database).startswith("md:") and not (
-            md_resources.ACTIVE_REMOTE or md_resources.CLEANING
-        ):
-            raise AssertionError("unbudgeted MotherDuck connection outside an allowlisted case")
+        if str(database).startswith("md:"):
+            if phase == "local":
+                raise AssertionError("MotherDuck connection in md-suite's local phase")
+            if not (md_resources.ACTIVE_REMOTE or md_resources.CLEANING):
+                raise AssertionError("unbudgeted MotherDuck connection outside an allowlisted case")
         return ORIGINAL_CONNECT(database, *args, **kwargs)
 
     duckdb.connect = checked
@@ -101,6 +124,13 @@ def pytest_addoption(parser):
     parser.addoption(
         "--md-suite", action="store_true", help=f"require the complete {BUDGET}-case MD budget"
     )
+    parser.addoption(
+        "--md-suite-phase",
+        choices=("remote", "local"),
+        default=None,
+        help="md_suite.py's phase: remote runs only the allowlist (with --md-suite); "
+        "local runs everything else with MotherDuck disabled",
+    )
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -136,6 +166,13 @@ def pytest_collection_modifyitems(config, items):
         if remote(item) and item.nodeid not in allowed and item.nodeid != diagnostic:
             items.remove(item)
             removed.append(item)
+    if suite_phase(config) == "local":
+        # The allowlisted remote cases run in the remote phase. Here they're deselected,
+        # not skipped, so the two phases partition the collection.
+        for item in list(items):
+            if remote(item):
+                items.remove(item)
+                removed.append(item)
     if removed:
         config.hook.pytest_deselected(items=removed)
     # Ordinary local cases and complete-table variants retain their relative order.
@@ -145,6 +182,15 @@ def pytest_collection_modifyitems(config, items):
 
 def pytest_collection_finish(session):
     timing_event("collection_finish", session.config, items=len(session.items))
+    phase = suite_phase(session.config)
+    if phase == "local" and any(remote(i) for i in session.items):
+        raise pytest.UsageError("md-suite's local phase collected a remote case")
+    if phase == "remote":
+        if not session.config.getoption("md_suite"):
+            raise pytest.UsageError("--md-suite-phase=remote requires --md-suite")
+        local = [i.nodeid for i in session.items if not remote(i)]
+        if local:
+            raise pytest.UsageError(f"md-suite's remote phase collected local cases: {local[:5]}")
     if not session.config.getoption("md_suite"):
         return
     if os.getenv("CDC_TEST_MD") != "1" or not os.getenv("CDC_TEST_PG_DSN"):
@@ -195,7 +241,11 @@ def pytest_sessionfinish(session, exitstatus):
                     f"md-suite FAILED: mandatory remote cases did not pass: {sorted(missing)}"
                 )
 
-    result_line(f"# end {time.strftime('%Y-%m-%d %H:%M:%S')} exitstatus {int(session.exitstatus)}")
+    phase = suite_phase(session.config)
+    result_line(
+        f"# end {time.strftime('%Y-%m-%d %H:%M:%S')} exitstatus {int(session.exitstatus)}"
+        + (f" phase {phase}" if phase else "")
+    )
     timing_event(
         "session_finish",
         session.config,
