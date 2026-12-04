@@ -19,9 +19,9 @@ from test_explainer import branches, drift
 from cdc_flight import action_flight as af
 from cdc_flight import epoch
 from cdc_flight import epoch_flight as ef
-from cdc_flight.chain import FLIGHT_CONFIG
-from cdc_flight.config import lsn_text
 from cdc_flight.core.log.ingest_log import IngestLog
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import lsn_text
 from cdc_flight.flightlog import Run
 from cdc_flight.ingest import run_once
 

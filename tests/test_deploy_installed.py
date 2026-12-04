@@ -257,7 +257,7 @@ def test_installed_mode_takes_a_release_candidate_as_a_release(monkeypatch):
 def test_a_refusal_names_the_distribution_the_pinned_release_has(monkeypatch):
     """PyPI has no renames: a pin up to 0.3.0 is told to run that release's command under the
     former name, a later one under the current name."""
-    from cdc_flight import distribution
+    from cdc_flight.core.runtime import distribution
 
     assert (
         distribution.name_of("0.3.0")

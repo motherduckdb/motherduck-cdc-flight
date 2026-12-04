@@ -15,10 +15,10 @@ from test_ingest_log2 import build, log2  # noqa: F401 (fixture)
 from test_phase2 import Harness
 
 from cdc_flight.backfill import Backfill
-from cdc_flight.config import BackfillConfig
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.log.retention2 import Retention2
 from cdc_flight.core.ops import audits
+from cdc_flight.core.runtime.config import BackfillConfig
 
 DAYS = ["20260101", "20260102", "20260103"]
 

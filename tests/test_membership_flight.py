@@ -27,8 +27,8 @@ from test_table_hold import add_to_publication, ingest_once, recreate
 from cdc_flight import action_flight as af
 from cdc_flight import membership
 from cdc_flight import membership_flight as mf
-from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.core.log.ingest_log import IngestLog, LeaseBusy
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.flightlog import Run
 
 PG = pytest.mark.postgres
@@ -219,7 +219,7 @@ def test_the_flight_declares_only_its_inputs_and_owner_settings_are_validated():
 def test_one_role_by_default_membership_reads_the_same_secret_as_ingest(monkeypatch):
     """One PostgreSQL role by default (operations.md): with no --dsn-env, table-membership
     reads the same secret variable as ingest and backfill do with no CDC_DSN_ENV."""
-    from cdc_flight.config import BackfillConfig, IngestConfig
+    from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 
     monkeypatch.delenv("CDC_DSN_ENV", raising=False)
     monkeypatch.setenv("CDC_SOURCE_ID", "probe")

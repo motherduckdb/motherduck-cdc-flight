@@ -24,7 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pgstream  # noqa: E402
 
 from cdc_flight import pgoutput  # noqa: E402
-from cdc_flight.config import IngestConfig  # noqa: E402
+from cdc_flight.core.runtime.config import IngestConfig  # noqa: E402
 
 REFERENCE = Path(__file__).resolve().parent / "reference"
 PINS = {

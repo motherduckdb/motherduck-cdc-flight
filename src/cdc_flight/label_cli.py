@@ -16,7 +16,7 @@ import os
 import duckdb
 
 from cdc_flight import source_label
-from cdc_flight.config import identifier
+from cdc_flight.core.runtime.config import identifier
 
 
 def main(argv=None):

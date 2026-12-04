@@ -6,7 +6,7 @@ import re
 import tomllib
 from pathlib import Path
 
-from cdc_flight import distribution
+from cdc_flight.core.runtime import distribution
 from cdc_flight.deploy import build_flight, origin
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -61,7 +61,7 @@ def test_the_old_name_is_left_only_in_history():
         "CHANGELOG.md",
         "docs/upgrading.md",
         "README.md",
-        "src/cdc_flight/distribution.py",  # FORMER_NAME: releases up to 0.3.0
+        "src/cdc_flight/core/runtime/distribution.py",  # FORMER_NAME: releases up to 0.3.0
         "tests/test_distribution_name.py",
         "tests/test_deploy_installed.py",  # refusals naming a former-name release
     }

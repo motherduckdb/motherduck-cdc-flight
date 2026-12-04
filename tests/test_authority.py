@@ -277,12 +277,14 @@ def test_pg_commands_are_the_commands_whose_imports_reach_pg_ca():
 
 
 def test_trigger_targets_match_config_owner_settings_and_the_runtime_id():
-    from cdc_flight.chain import FLIGHT_CONFIG
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 
     self_readers = {
         c
         for s in AUTHORITY["sites"]
-        if s["kind"] == "env" and s["token"] == "MOTHERDUCK_FLIGHT_ID" and s["module"] == "chain"
+        if s["kind"] == "env"
+        and s["token"] == "MOTHERDUCK_FLIGHT_ID"
+        and s["module"] == "core.runtime.chain"
         for c in s["commands"]
     }
     errors = check_triggers(AUTHORITY["commands"], FLIGHT_CONFIG, owner_flight_fields, self_readers)
@@ -438,7 +440,7 @@ def test_canary_unlisted_pg_ddl_fails():
 def test_canary_a_budget_that_drifts_from_the_code_fails():
     budget = {"id": "x", "scope": "run", "unit": "s", "target": 541, "admission_cap": None,
               "os_cap": None, "overshoot": "", "owner": "", "enforcer": "code", "hard": False,
-              "code": "field:config:ApplyConfig.runtime_seconds", "exhaustion": ""}  # fmt: skip
+              "code": "field:core.runtime.config:ApplyConfig.runtime_seconds", "exhaustion": ""}  # fmt: skip
     assert check_budgets([budget]) == ["x: registry 541, code 540"]
 
 

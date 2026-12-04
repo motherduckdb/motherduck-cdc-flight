@@ -204,8 +204,8 @@ def test_a_new_source_registers_and_ingests_a_default_identity_table(
     from psycopg2 import sql
 
     from cdc_flight import bootstrap
-    from cdc_flight.config import IngestConfig
     from cdc_flight.core.ops.releases import DESTRUCTIVE_READERS, LOG_READERS
+    from cdc_flight.core.runtime.config import IngestConfig
     from cdc_flight.preflight import PreflightError, query
     from cdc_flight.source import Source
 

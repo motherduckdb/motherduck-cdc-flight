@@ -191,7 +191,7 @@ def test_a_format3_store_reads_back_as_format_3(tmp_path):
         tmp_path, "rb", "sql", FIXED[SCENARIOS[0]][0], max_commits=2, apply_options={}, protocol=3
     )
     try:
-        from cdc_flight.runtime import open_log
+        from cdc_flight.core.runtime.runtime import open_log
 
         log = open_log(side.con, side.log_config)
         assert isinstance(log.config.text_binding, f3.Binding)

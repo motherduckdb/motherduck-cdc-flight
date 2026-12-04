@@ -24,13 +24,12 @@ import hashlib
 import json
 import re
 
-from cdc_flight.config import lsn_text, table_name
-
 # Re-exported: the action Flights import these from the dependency-free module, and
 # table_actions.Refused is action_types.Refused (one class, one identity).
 from cdc_flight.core.actions.action_types import ActionResult, Refused, lsn_or_none, parse_lsn  # noqa: F401
 from cdc_flight.core.apply.apply import POISON, ApplyError, LeaseBusy
 from cdc_flight.core.apply.mirror import TEXT_TYPES, descriptor_columns, kept_dtype
+from cdc_flight.core.runtime.config import lsn_text, table_name
 
 GAP = "rows touched by commit {} in {} may diverge until a resync"
 POISON_DETAIL = re.compile("^" + POISON.format(r"\w+", r"(\d+)") + "$")

@@ -5,10 +5,10 @@ here from backfill.py unchanged, so compaction can fail an expired generation un
 the same fence without importing the backfill (its PostgreSQL scan).
 """
 
-from cdc_flight.config import quoted
 from cdc_flight.core.apply.apply import LeaseBusy
 from cdc_flight.core.backfill import generation_commands as commands
 from cdc_flight.core.backfill.generation_spec import ACTIVE, ENDED  # noqa: F401  (re-exported)
+from cdc_flight.core.runtime.config import quoted
 
 
 def stale_generation(gen, generation_id, current, old):

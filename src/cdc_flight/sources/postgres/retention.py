@@ -3,8 +3,8 @@ streams from, read under the lease before the stream starts. Moved from ingest u
 the 0.4.0 refactor; ingest calls it through PostgresAdapter.retention.
 """
 
-from cdc_flight.config import LeaseBusy
 from cdc_flight.core.errors import SourceMismatch
+from cdc_flight.core.runtime.config import LeaseBusy
 from cdc_flight.pg_connect import query
 from cdc_flight.positions import PRIMARY, STANDBY, role_of
 

@@ -156,8 +156,8 @@ def test_an_older_build_refuses_a_store_with_an_active_exclusion(stores, populat
     source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
     assert run_once(ingest, log).status == "drained"
     assert min_reader(log) == 4
-    from cdc_flight import runtime
     from cdc_flight.core.log.ingest_common import SourceMismatch
+    from cdc_flight.core.runtime import runtime
 
     monkeypatch.setattr(runtime, "READER", 3)  # an older build (0.2.0's reader)
     with pytest.raises(SourceMismatch):

@@ -50,22 +50,22 @@ from cdc_flight.action_base import (
     whois,
 )
 from cdc_flight.action_base import refusal as refusal_line
-from cdc_flight.chain import FLIGHT_CONFIG, kick_notifier, run_flight
-from cdc_flight.config import (
+from cdc_flight.core.actions.action_types import Refused, parse_lsn
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import SourceDeleted
+from cdc_flight.core.ops import ops
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, kick_notifier, run_flight
+from cdc_flight.core.runtime.config import (
     IngestConfig,
     LeaseBusy,
     heartbeat_writer,
     identifier,
     lsn_text,
 )
-from cdc_flight.config import table_name as split_table
-from cdc_flight.core.actions.action_types import Refused, parse_lsn
-from cdc_flight.core.log.ingest_common import SourceMismatch
-from cdc_flight.core.log.retention import SourceDeleted
-from cdc_flight.core.ops import ops
+from cdc_flight.core.runtime.config import table_name as split_table
+from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.epoch import EpochError, begin_epoch, preview_epoch
 from cdc_flight.flightlog import Run
-from cdc_flight.runtime import open_log
 
 logger = logging.getLogger(__name__)
 

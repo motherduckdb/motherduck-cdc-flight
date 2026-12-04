@@ -23,13 +23,13 @@ from dataclasses import dataclass, field
 
 import duckdb
 
-from cdc_flight.config import ApplyConfig
 from cdc_flight.core.apply.apply import Apply, FenceLost, LeaseBusy
 from cdc_flight.core.apply.attach import LocalStore, attach_motherduck
 from cdc_flight.core.backfill import generations
 from cdc_flight.core.backfill.generation_spec import InvariantViolation
 from cdc_flight.core.backfill.generations import ACTIVE, stale_generation
 from cdc_flight.core.log.retention import is_conflict
+from cdc_flight.core.runtime.config import ApplyConfig
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
 logger = logging.getLogger("cdc_flight.expiry")

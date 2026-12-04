@@ -7,9 +7,10 @@ from types import SimpleNamespace
 import duckdb
 import pytest
 
-from cdc_flight import delete_source_flight, flight_schedules
+from cdc_flight import delete_source_flight
 from cdc_flight.core.ops import ops_cleanup
 from cdc_flight.core.ops.ops import Ops
+from cdc_flight.core.runtime import flight_schedules
 from cdc_flight.flightlog import Run
 
 SOURCE, OTHER = "gone", "kept"

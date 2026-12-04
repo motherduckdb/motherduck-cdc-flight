@@ -7,12 +7,12 @@ by a member COMMIT LSN, and every data read is bounded by a snapshotted high.
 import json
 from dataclasses import dataclass
 
-from cdc_flight.config import quoted
 from cdc_flight.core.log import format3
 from cdc_flight.core.log.format2 import Binding, Descriptor, uint
 from cdc_flight.core.log.format3 import READABLE, READER
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention_common import HistoryDropped, PinMissing
+from cdc_flight.core.runtime.config import quoted
 
 
 def pending_key_observations(payload):

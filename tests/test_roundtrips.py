@@ -24,7 +24,6 @@ from test_phase1 import pg_phase1, spool_all, transaction  # noqa: F401  (fixtur
 from test_sql_fold_apply import fresh  # noqa: F401  (fixture)
 
 from cdc_flight.backfill import Backfill
-from cdc_flight.config import ApplyConfig, BackfillConfig, IngestConfig
 from cdc_flight.core.apply.apply import Apply, next_step
 from cdc_flight.core.apply.apply import LeaseBusy as ApplyLeaseBusy
 from cdc_flight.core.apply.apply_run import ApplyRun
@@ -39,6 +38,7 @@ from cdc_flight.core.log.ingest_log import (
 )
 from cdc_flight.core.log.ingest_log2 import IngestConfig2
 from cdc_flight.core.log.unit_progress import Progress
+from cdc_flight.core.runtime.config import ApplyConfig, BackfillConfig, IngestConfig
 from cdc_flight.ingest import run_once
 
 LOCAL = (
@@ -620,7 +620,7 @@ def test_key_projection_is_read_once_even_when_a_run_flushes_many_batches(stores
 @pytest.mark.parametrize("stores", ["local"], indirect=True)
 def test_cli_shaped_run_limits_registration_reads_to_setup_and_registry_refresh(stores, pg_phase1):  # noqa: F811
     from cdc_flight.bootstrap import bootstrap_log
-    from cdc_flight.runtime import open_log
+    from cdc_flight.core.runtime.runtime import open_log
 
     _, base = pg_phase1
     first, info = bootstrap_log(stores[0].con, base, create_objects=True)

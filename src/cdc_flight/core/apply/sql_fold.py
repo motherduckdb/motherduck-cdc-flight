@@ -28,9 +28,9 @@ fold for that batch, which raises or holds exactly as before.
 
 from dataclasses import dataclass
 
-from cdc_flight.config import quoted
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply.mirror import NEGATIVE_ZERO
+from cdc_flight.core.runtime.config import quoted
 
 ABSENT, NULL, UNCHANGED, TEXT = range(4)  # format2's persisted cell tags
 EXCLUDED = 4  # format 3: a column ingest excludes (format3.EXCLUDED); never a value

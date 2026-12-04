@@ -12,7 +12,6 @@ import duckdb
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from cdc_flight.config import IngestConfig, quoted
 from cdc_flight.core.apply import catalog_checks
 from cdc_flight.core.backfill import lifecycle_commands as lc
 from cdc_flight.core.log import format3 as f3
@@ -64,6 +63,7 @@ from cdc_flight.core.log.unit_store import (
     pending_key_observations,
     stored_binding,
 )
+from cdc_flight.core.runtime.config import IngestConfig, quoted
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
 logger = logging.getLogger("cdc_flight.ingest_log2")

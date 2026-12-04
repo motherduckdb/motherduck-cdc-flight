@@ -15,10 +15,10 @@ from srcscan import rel, src_files
 from test_format2_protocol import SETTINGS
 from wire_spool import WireSpool as Spool
 
-from cdc_flight.config import IngestConfig
 from cdc_flight.core.log.format2 import FRAME_SCHEMA, Binding, UnitConfig
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.ingest_log2 import IngestConfig2
+from cdc_flight.core.runtime.config import IngestConfig
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "cdc_flight"
 

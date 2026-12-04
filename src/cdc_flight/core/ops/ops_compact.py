@@ -3,8 +3,8 @@ expires-at estimate) and the retained log days, as of the compaction lease."""
 
 import json
 
-from cdc_flight.config import quoted
 from cdc_flight.core.ops.ops import NOW, Ops, Sql, to_json
+from cdc_flight.core.runtime.config import quoted
 from cdc_flight.ops_schema import COMPACTION as TABLES
 from cdc_flight.ops_schema import COMPACTION_V2 as TABLES_V2
 

@@ -13,10 +13,10 @@ from test_phase2 import Harness
 
 from cdc_flight import ops_ingest
 from cdc_flight.backfill import Backfill
-from cdc_flight.config import BackfillConfig
 from cdc_flight.core.apply.apply import TableResult
 from cdc_flight.core.ops import ops_apply, ops_compact
 from cdc_flight.core.ops.ops import Ops
+from cdc_flight.core.runtime.config import BackfillConfig
 
 POSITION = dict(
     format_version=2,

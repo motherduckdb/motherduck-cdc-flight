@@ -17,10 +17,10 @@ from test_phase2 import ITEMS, OTHER, TABLES, Harness, relation_message
 from test_retention import ingest
 
 from cdc_flight.backfill import Backfill
-from cdc_flight.config import BackfillConfig
 from cdc_flight.core.log import expiry
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.log.retention import generation_owner, table_owner
+from cdc_flight.core.runtime.config import BackfillConfig
 
 
 def on(h, **options):

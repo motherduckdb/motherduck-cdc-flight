@@ -17,7 +17,6 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from cdc_flight.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.apply.mirror import (
@@ -48,6 +47,7 @@ from cdc_flight.core.log.retention import (
     table_owner,
 )
 from cdc_flight.core.ops.releases import deletes_ready
+from cdc_flight.core.runtime.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
 logger = logging.getLogger("cdc_flight.apply")

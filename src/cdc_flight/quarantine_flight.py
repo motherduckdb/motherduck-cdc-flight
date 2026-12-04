@@ -16,9 +16,9 @@ from dataclasses import dataclass, fields
 
 from cdc_flight import action_flight
 from cdc_flight.action_flight import InputError, Spec
-from cdc_flight.chain import FLIGHT_CONFIG
-from cdc_flight.config import ApplyConfig, identifier
 from cdc_flight.core.ops import ops
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import ApplyConfig, identifier
 
 KEYS = FLIGHT_CONFIG["quarantine"]
 

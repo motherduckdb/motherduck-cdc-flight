@@ -16,7 +16,7 @@ never changes the run's result.
 import logging
 import re
 
-from cdc_flight.config import identifier, quoted
+from cdc_flight.core.runtime.config import identifier, quoted
 
 logger = logging.getLogger(__name__)
 

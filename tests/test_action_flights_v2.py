@@ -18,10 +18,10 @@ from test_phase1 import pg_phase1  # noqa: F401 (fixture, for the real epoch cor
 from cdc_flight import action_base as base
 from cdc_flight import action_flight as af
 from cdc_flight import quarantine_flight as qf
-from cdc_flight.chain import FLIGHT_CONFIG
-from cdc_flight.config import ApplyConfig, lsn_text
 from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.backfill.table_actions import ActionResult, Refused, parse_lsn
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import ApplyConfig, lsn_text
 
 TABLE = "public.orders"
 OWNER = af.Owner(

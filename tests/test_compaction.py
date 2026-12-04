@@ -18,7 +18,7 @@ from test_retention import drop, ingest, status
 
 from cdc_flight.core.log.compact import CompactConfig, run_compaction
 from cdc_flight.core.log.retention import FloorAboveCheckpoint, Retention, table_owner
-from cdc_flight.runtime import open_log
+from cdc_flight.core.runtime.runtime import open_log
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
 

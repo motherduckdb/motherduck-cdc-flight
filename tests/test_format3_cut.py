@@ -234,8 +234,8 @@ def test_an_older_reader_refuses_the_cut_store(tmp_path, monkeypatch):
         commit(side, 100, cells(1))
         stamp(side.log)
         assert run_cut(side)
-        from cdc_flight import runtime
         from cdc_flight.core.log import unit_store
+        from cdc_flight.core.runtime import runtime
 
         # An older build reads format 2 only.
         monkeypatch.setattr(runtime, "READABLE", (2,))

@@ -16,7 +16,6 @@ from dataclasses import dataclass, field
 
 import duckdb
 
-from cdc_flight.config import identifier
 from cdc_flight.core.backfill.generation_spec import InvariantViolation
 from cdc_flight.core.log import expiry
 from cdc_flight.core.log.retention import (
@@ -26,6 +25,7 @@ from cdc_flight.core.log.retention import (
     check_lifecycle,
     is_conflict,
 )
+from cdc_flight.core.runtime.config import identifier
 
 # How long the run records (compactions, expirations) are kept.
 RECORD_DAYS = 90

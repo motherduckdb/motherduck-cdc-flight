@@ -168,7 +168,7 @@ def test_the_postgres_sides_text_is_pinned(stores, monkeypatch):
     from psycopg2.extras import LogicalReplicationConnection, ReplicationCursor
 
     from cdc_flight import bootstrap
-    from cdc_flight.config import IngestConfig
+    from cdc_flight.core.runtime.config import IngestConfig
     from cdc_flight.preflight import query
     from cdc_flight.source import Source
 
@@ -443,9 +443,9 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
 
     from cdc_flight import bootstrap
     from cdc_flight.backfill import Backfill
-    from cdc_flight.config import BackfillConfig, IngestConfig
     from cdc_flight.core.apply import deletes_mode
     from cdc_flight.core.apply.apply_run import ApplyRun
+    from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
     from cdc_flight.epoch import preview_epoch
     from cdc_flight.ingest import run_once
     from cdc_flight.preflight import query

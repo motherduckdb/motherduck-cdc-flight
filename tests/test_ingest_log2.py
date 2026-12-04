@@ -107,7 +107,7 @@ def test_exception_after_commit_invalidates_days_before_retry(log2):
 def test_legacy_catalog_is_refused_before_ddl_or_lease_change(log2):
     from reference.legacy_store import create
 
-    from cdc_flight.runtime import open_log
+    from cdc_flight.core.runtime.runtime import open_log
 
     cfg = replace(
         log2.config,
@@ -560,8 +560,8 @@ def test_cache_bounds_protect_joint_metadata_loss_even_when_a_day_would_be_omitt
 
 
 def test_the_full_text_binding_is_persisted_and_readable_without_runtime_settings(log2):
-    from cdc_flight.config import ApplyConfig
     from cdc_flight.core.log.unit_store import UnitReader
+    from cdc_flight.core.runtime.config import ApplyConfig
 
     reader = UnitReader(
         log2.con, ApplyConfig(log2.config.source_id, (), database=log2.config.database)

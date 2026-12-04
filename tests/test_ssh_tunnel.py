@@ -646,7 +646,7 @@ def test_preflight_probes_the_tunnel_instead_of_resolving_the_host(monkeypatch):
     """With a tunnel, the bastion resolves the database host (often a private name): preflight
     never runs its Flight-side IPv4 check of the host, and probes the tunnel first instead."""
     from cdc_flight import preflight
-    from cdc_flight.config import IngestConfig
+    from cdc_flight.core.runtime.config import IngestConfig
 
     ssh_tunnel.bake(
         dict(

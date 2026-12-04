@@ -7,12 +7,12 @@ sys.path (ab.load_arm checks where `cdc_flight` came from). Never imported on it
 from collections import Counter
 
 from cdc_flight import bootstrap
-from cdc_flight.config import ApplyConfig, IngestConfig
 from cdc_flight.core.apply.apply import Apply
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.ingest_log2 import IngestLog2
 from cdc_flight.core.log.spool2 import Spool
 from cdc_flight.core.log.unit_store import UnitReader
+from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
 from cdc_flight.ingest import run_once
 
 FORMAT = 2

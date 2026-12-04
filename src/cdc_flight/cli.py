@@ -15,7 +15,9 @@ import psycopg2
 from psycopg2.extensions import parse_dsn
 
 from cdc_flight import explain, flightlog, run_logs
-from cdc_flight.chain import (
+from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
+from cdc_flight.core.ops import ops
+from cdc_flight.core.runtime.chain import (
     ApplyChain,
     BackfillChain,
     ConfigError,
@@ -27,16 +29,14 @@ from cdc_flight.chain import (
     notify_flight,
     run_flight,
 )
-from cdc_flight.config import (
+from cdc_flight.core.runtime.config import (
     ApplyConfig,
     BackfillConfig,
     IngestConfig,
     identifier,
     quoted,
 )
-from cdc_flight.config import table_name as split_table
-from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
-from cdc_flight.core.ops import ops
+from cdc_flight.core.runtime.config import table_name as split_table
 from cdc_flight.flightlog import Run
 
 
@@ -149,8 +149,8 @@ def main():
     # follows these imports for each command's authority).
     from cdc_flight import epoch, ops_ingest, pg_ca
     from cdc_flight.bootstrap import bootstrap_log
+    from cdc_flight.core.runtime.runtime import open_log
     from cdc_flight.ingest import observe_after_failure, run_once
-    from cdc_flight.runtime import open_log
     from cdc_flight.standby import WaitingForPrimary
 
     config = IngestConfig.from_env()

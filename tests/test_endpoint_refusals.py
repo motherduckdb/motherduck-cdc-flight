@@ -6,7 +6,7 @@ import socket
 import pytest
 
 from cdc_flight import preflight
-from cdc_flight.config import IngestConfig
+from cdc_flight.core.runtime.config import IngestConfig
 
 HOST = "db.secret-ref.example.com"
 

@@ -1,10 +1,10 @@
 """Apply's and backfill's operations status (see ops.py): snapshots of the mirror,
 read inside the write, newest read wins per row."""
 
-from cdc_flight.config import quoted
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.log.ingest_common import managed
 from cdc_flight.core.ops.ops import Ops, commit_time_sql, prune_window
+from cdc_flight.core.runtime.config import quoted
 from cdc_flight.ops_schema import APPLY as APPLY
 from cdc_flight.ops_schema import APPLY_V2 as APPLY_V2
 from cdc_flight.ops_schema import BACKFILL as BACKFILL

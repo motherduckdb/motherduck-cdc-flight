@@ -5,8 +5,8 @@ import pytest
 from test_ingest_log2 import log2  # noqa: F401 (fixture)
 
 from cdc_flight import ingest
-from cdc_flight.chain import ApplyChain, after_ingest
 from cdc_flight.core.log.ingest_log import FenceLost, GuardedIngestConflict, SourceMismatch
+from cdc_flight.core.runtime.chain import ApplyChain, after_ingest
 
 
 class Log:

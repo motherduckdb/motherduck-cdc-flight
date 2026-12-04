@@ -10,8 +10,8 @@ from psycopg2 import sql
 from psycopg2.extensions import parse_dsn
 
 from cdc_flight import pg_ca, row_security, ssh_tunnel
-from cdc_flight.config import table_name
 from cdc_flight.core.errors import SlotUnusable
+from cdc_flight.core.runtime.config import table_name
 from cdc_flight.pg_connect import (  # noqa: F401
     STATEMENT_TIMEOUT,
     PreflightError,

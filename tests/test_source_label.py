@@ -22,8 +22,8 @@ from test_ingest_pipeline import prepared
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
 from cdc_flight import label_cli, ops_ingest, source_label
-from cdc_flight.config import ApplyConfig
 from cdc_flight.core.ops.ops import Ops
+from cdc_flight.core.runtime.config import ApplyConfig
 from cdc_flight.ingest import run_once
 from cdc_flight.source_label import (
     WITHHELD_MATCH,

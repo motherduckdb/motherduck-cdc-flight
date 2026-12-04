@@ -32,7 +32,6 @@ from cdc_flight.backfill import (
     rls_failures,
     standby_backfill,
 )
-from cdc_flight.config import quoted, table_name
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply.append_apply import (
     _keep_mirror,
@@ -61,6 +60,7 @@ from cdc_flight.core.backfill import generation_commands as commands
 from cdc_flight.core.backfill.generations import ACTIVE
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
+from cdc_flight.core.runtime.config import quoted, table_name
 from cdc_flight.pg_connect import check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
 

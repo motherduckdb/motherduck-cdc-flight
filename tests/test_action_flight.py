@@ -27,8 +27,8 @@ from test_phase2 import OTHER, Harness, relation_message
 from test_table_actions import LOCAL, OTHER_T, act, caught_up_items, poisoned, row
 
 from cdc_flight import action_flight as af
-from cdc_flight.chain import FLIGHT_CONFIG
-from cdc_flight.config import lsn_text
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import lsn_text
 from cdc_flight.flightlog import Run
 
 ITEMS_T = "public.items"

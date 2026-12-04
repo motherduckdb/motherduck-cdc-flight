@@ -45,11 +45,12 @@ import sys
 import tomllib
 from pathlib import Path
 
-from cdc_flight import alert_rules, delete_source_flight, flight_schedules, run_logs, ssh_tunnel
-from cdc_flight.chain import FLIGHT_CONFIG
-from cdc_flight.config import DEFAULT_DATABASE, identifier
+from cdc_flight import alert_rules, delete_source_flight, run_logs, ssh_tunnel
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.ops import ops_cleanup
+from cdc_flight.core.runtime import flight_schedules
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import DEFAULT_DATABASE, identifier
 from cdc_flight.deploy import build_flight, origin
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS
 
@@ -773,9 +774,9 @@ class MD:
         'skipped:no_database' when MotherDuck confirms the database doesn't exist (a
         deploy never creates it: docs/setup.md, step 7). `user`: md_user_info()'s username,
         as audit.token_user records it."""
-        from cdc_flight.config import quoted
         from cdc_flight.core.apply.attach import attach_motherduck
         from cdc_flight.core.ops import ops
+        from cdc_flight.core.runtime.config import quoted
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -857,8 +858,8 @@ class MD:
     def deleted_source(self, source, database="cdc_ops"):
         """Whether `source` is in `database`.main.deleted_sources (delete-source's tombstone).
         False when the database or the table doesn't exist; a failed read raises."""
-        from cdc_flight.config import quoted
         from cdc_flight.core.apply.attach import attach_motherduck
+        from cdc_flight.core.runtime.config import quoted
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -881,7 +882,7 @@ class MD:
         """The source store's lifecycle (`deleting`, `deleted` or None), or "absent" when the
         database, the source's schema or its `source` table isn't in the catalog. Fails
         closed: any read error raises (the caller refuses)."""
-        from cdc_flight.config import quoted
+        from cdc_flight.core.runtime.config import quoted
 
         listed = self._rows("SELECT 1 AS x FROM md_all_databases() WHERE alias=?", [database])
         if not listed:
@@ -903,8 +904,8 @@ class MD:
         """Create or upgrade `database`.main.alerts (alert_view.install), then snapshot it
         for share readers. Never downgrades a newer view."""
         from cdc_flight import alert_view
-        from cdc_flight.config import quoted
         from cdc_flight.core.apply.attach import attach_motherduck
+        from cdc_flight.core.runtime.config import quoted
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -922,9 +923,9 @@ class MD:
         (releases.record_deployed), in one transaction: 'written', or 'skipped:no_store'
         when the source has no change log yet (its first preflight creates it, and its
         Flights' runs record their levels)."""
-        from cdc_flight.config import quoted
         from cdc_flight.core.apply.attach import attach_motherduck
         from cdc_flight.core.ops import releases
+        from cdc_flight.core.runtime.config import quoted
 
         # The level recorded is this code's: the cdc_flight these deploy tools belong to (the
         # checkout pinned() checked, or the installed release), never some other copy.

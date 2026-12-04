@@ -18,7 +18,6 @@ from test_table_hold import add_to_publication, ingest_once
 
 from cdc_flight import append_backfill as ab
 from cdc_flight.backfill import Backfill
-from cdc_flight.config import BackfillConfig
 from cdc_flight.core.apply.append_apply import kept_aside
 from cdc_flight.core.ops.releases import (
     APPEND_SNAPSHOT,
@@ -31,6 +30,7 @@ from cdc_flight.core.ops.releases import (
     SOFT_DELETES,
     STAMP,
 )
+from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.membership import add_table
 from cdc_flight.preflight import query
 

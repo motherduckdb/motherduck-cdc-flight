@@ -19,10 +19,10 @@ from test_phase2 import ITEMS, Wire, relation_message
 from wire_spool import WireSpool as Spool
 
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.config import IngestConfig
 from cdc_flight.core.log import format3
 from cdc_flight.core.log.format2 import Binding, UnitConfig
 from cdc_flight.core.log.ingest_log2 import IngestConfig2
+from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.ingest import run_once
 from cdc_flight.preflight import check, connect, connection_options, query
 from cdc_flight.replication import ReplicationStream

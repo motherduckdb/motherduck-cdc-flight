@@ -4,8 +4,8 @@ A/B reference on one tree. Measurement only; production has no such switch."""
 import importlib.util
 from pathlib import Path
 
-from cdc_flight.config import ApplyConfig
 from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.core.runtime.config import ApplyConfig
 
 _spec = importlib.util.spec_from_file_location("arm_f2_base", Path(__file__).with_name("arm_f2.py"))
 _base = importlib.util.module_from_spec(_spec)

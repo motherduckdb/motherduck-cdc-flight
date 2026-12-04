@@ -636,7 +636,7 @@ def test_a_chained_run_follows_its_own_stub():
     """Chaining starts another Flight (MD_RUN_FLIGHT) with config overrides only: the
     target runs its own stub, so its own bake (or none) decides. No config key turns
     logs on or off, so no caller can pass one."""
-    from cdc_flight.chain import FLIGHT_CONFIG
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 
     assert not [k for keys in FLIGHT_CONFIG.values() for k in keys if "LOGS" in k]
 

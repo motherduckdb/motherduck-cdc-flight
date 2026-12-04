@@ -21,9 +21,9 @@ from dataclasses import dataclass
 
 import psycopg2.errors
 
-from cdc_flight.config import identifier, lsn_text
 from cdc_flight.core.errors import SlotUnusable
 from cdc_flight.core.log.ingest_log import REASONS, LeaseBusy, SourceMismatch, leased
+from cdc_flight.core.runtime.config import identifier, lsn_text
 from cdc_flight.positions import PRIMARY, flush_sql, role_of
 from cdc_flight.preflight import STATEMENT_TIMEOUT, connect, query
 from cdc_flight.sources.postgres import capture

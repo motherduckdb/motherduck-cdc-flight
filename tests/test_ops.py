@@ -21,13 +21,13 @@ from cdc_flight import ingest as ingest_module
 from cdc_flight import ops_ingest
 from cdc_flight.backfill import Backfill
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.config import BackfillConfig, IngestConfig
 from cdc_flight.core.apply.apply import TableResult
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.ingest_log2 import IngestConfig2
 from cdc_flight.core.ops import ops_apply, ops_compact
 from cdc_flight.core.ops.ops import write_audit
+from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.ingest import run_once
 from cdc_flight.preflight import check, query
 from cdc_flight.sources.postgres import slots as slot_obs

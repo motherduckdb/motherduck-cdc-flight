@@ -323,7 +323,7 @@ def test_backfill_resolves_the_baked_default(source, monkeypatch):
     s.apply()
     from dataclasses import fields
 
-    from cdc_flight.config import ApplyConfig, BackfillConfig
+    from cdc_flight.core.runtime.config import ApplyConfig, BackfillConfig
 
     shared = {f.name: getattr(s.side.config, f.name) for f in fields(ApplyConfig)}
     backfill = Backfill(s.side.con, BackfillConfig(**shared))

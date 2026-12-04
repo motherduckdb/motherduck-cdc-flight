@@ -24,11 +24,11 @@ from test_table_actions import caught_up_items, lsn_of, poisoned, quarantine
 
 from cdc_flight import ops_ingest
 from cdc_flight.backfill import Backfill
-from cdc_flight.config import BackfillConfig
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.ops import ops as flight_ops
 from cdc_flight.core.ops import ops_apply, ops_compact
 from cdc_flight.core.ops.ops import write_audit
+from cdc_flight.core.runtime.config import BackfillConfig
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = json.loads((ROOT / "dive" / "queries.snapshot.json").read_text())
@@ -1241,7 +1241,7 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
         membership_flight,
         quarantine_flight,
     )
-    from cdc_flight.chain import FLIGHT_CONFIG
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 
     names = {
         "table_action": "table-action",
@@ -1580,7 +1580,7 @@ def test_a_128_membership_flight_takes_the_dives_add_without_its_mode_keys():
     matches, before any deploy. (Whether MotherDuck starts a run whose config omits a declared
     key is checked once live, with an Enable dry run.)"""
     from cdc_flight import membership_flight
-    from cdc_flight.chain import FLIGHT_CONFIG
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 
     assert {"CDC_MODE", "CDC_IGNORE_DELETES"} <= set(FLIGHT_CONFIG["table-membership"])
     for run in ("dry", "real"):

@@ -6,7 +6,7 @@ import conftest
 import pytest
 from psycopg2 import sql
 
-from cdc_flight.config import IngestConfig
+from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.preflight import PreflightError, check, query
 from cdc_flight.source import Source
 

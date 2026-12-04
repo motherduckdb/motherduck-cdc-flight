@@ -6,7 +6,7 @@ exactly this write (R5b of the 0.4.0 refactor; the statement is Backfill.write_m
 
 from psycopg2 import sql
 
-from cdc_flight.config import table_name
+from cdc_flight.core.runtime.config import table_name
 from cdc_flight.pg_connect import query
 
 

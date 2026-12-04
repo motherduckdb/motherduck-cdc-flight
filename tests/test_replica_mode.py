@@ -14,9 +14,9 @@ import duckdb
 import pytest
 
 from cdc_flight import cli, delete_source_flight, epoch_flight, membership_flight
-from cdc_flight.config import BackfillConfig, IngestConfig
 from cdc_flight.core.log.format2 import UnitComplete
 from cdc_flight.core.log.ingest_common import REGISTRATION, SourceMismatch, check_mode
+from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.ingest_backend import Backend2
 from cdc_flight.positions import PRIMARY, STANDBY
 from cdc_flight.sources.postgres.retention import slot_health
@@ -447,7 +447,7 @@ def test_preflight_refuses_an_aurora_reader_before_the_wal_level_advice(
     import psycopg2
 
     from cdc_flight import standby
-    from cdc_flight.config import IngestConfig
+    from cdc_flight.core.runtime.config import IngestConfig
     from cdc_flight.pg_connect import PreflightError
     from cdc_flight.pg_connect import is_aurora as pg_is_aurora
     from cdc_flight.preflight import check
@@ -484,7 +484,7 @@ def test_an_aurora_reader_is_refused_before_the_wal_level_advice(monkeypatch):
     """The order, without a server: an Aurora reader whose wal_level isn't logical (as on
     every Aurora reader) gets the Aurora text, never "set wal_level=logical"."""
     from cdc_flight import pg_connect, preflight, standby
-    from cdc_flight.config import IngestConfig
+    from cdc_flight.core.runtime.config import IngestConfig
     from cdc_flight.pg_connect import PreflightError
 
     answers = {

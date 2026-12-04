@@ -26,9 +26,9 @@ from test_phase2 import (  # noqa: F401 (pg_phase2 is a fixture)
 
 from cdc_flight.backfill import Backfill
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.config import BackfillConfig
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.retention import table_owner
+from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.epoch import begin_epoch
 from cdc_flight.ingest import run_once
 from cdc_flight.preflight import PreflightError, query

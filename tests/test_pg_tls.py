@@ -22,12 +22,12 @@ import pytest
 from test_format2_protocol import binding
 
 from cdc_flight import ops_ingest, pg_ca, preflight
-from cdc_flight.chain import FLIGHT_CONFIG
-from cdc_flight.config import IngestConfig
 from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.core.ops import ops_apply
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import IngestConfig
+from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.replication import ReplicationStream
-from cdc_flight.runtime import open_log
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -473,8 +473,8 @@ def test_a_later_pre_tls_run_reads_as_unknown_not_stale(tmp_path):
 
 
 def test_backfill_and_audit_rows_record_tls(tmp_path):
-    from cdc_flight.config import BackfillConfig
     from cdc_flight.core.ops import ops
+    from cdc_flight.core.runtime.config import BackfillConfig
 
     store = Store(tmp_path)
     store.con.execute("ATTACH ':memory:' AS mirror")

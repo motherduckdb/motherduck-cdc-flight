@@ -13,11 +13,12 @@ import pytest
 from wire_spool import WireSpool as Spool
 
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.config import IngestConfig
 from cdc_flight.core.log import format2 as f2
 from cdc_flight.core.log.format2 import EVENT, Chunk, UnitComplete, UnitConfig
 from cdc_flight.core.log.ingest_log import LeaseBusy, SourceMismatch
 from cdc_flight.core.log.ingest_log2 import IngestConfig2
+from cdc_flight.core.runtime.config import IngestConfig
+from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.ingest import run_once
 from cdc_flight.preflight import (
     PreflightError,
@@ -27,7 +28,6 @@ from cdc_flight.preflight import (
     resolve,
     validate_table,
 )
-from cdc_flight.runtime import open_log
 from cdc_flight.source import Source
 
 # The local stores' text binding (test_format2_protocol's, by value: a fixture source).
@@ -600,7 +600,7 @@ def test_a_role_that_owns_no_table_gets_the_owners_sql_and_then_creates_only_the
         assert f"TO {role};" in message and "CDC_CREATE_OBJECTS=1" in message
         # With create_objects: refused before creating anything (not RDS's raw error),
         # and before the store's bootstrap marker, so the retry needs no recovery.
-        from cdc_flight.runtime import _catalog
+        from cdc_flight.core.runtime.runtime import _catalog
 
         store = stores[0].con
         with pytest.raises(PreflightError) as refused:

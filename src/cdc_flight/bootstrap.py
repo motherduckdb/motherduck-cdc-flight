@@ -8,13 +8,13 @@ import importlib.metadata
 
 import duckdb
 
-from cdc_flight import distribution
-from cdc_flight.config import quoted
 from cdc_flight.core.apply.attach import LocalStore, attach_motherduck
 from cdc_flight.core.log.format3 import Binding, UnitConfig
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.ops.releases import deployed_levels, identity_default_from
-from cdc_flight.runtime import _catalog, _configured, open_log
+from cdc_flight.core.runtime import distribution
+from cdc_flight.core.runtime.config import quoted
+from cdc_flight.core.runtime.runtime import _catalog, _configured, open_log
 
 
 def source_binding(config):

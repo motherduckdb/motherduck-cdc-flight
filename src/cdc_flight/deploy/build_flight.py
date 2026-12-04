@@ -21,8 +21,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from cdc_flight import distribution
-from cdc_flight.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime import distribution
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.deploy import origin
 
 # Each command's entry function in cdc_flight/cli.py (tests/authority_scan.py follows its

@@ -15,7 +15,7 @@ import paramiko
 import pytest
 
 from cdc_flight import ssh_tunnel
-from cdc_flight.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.deploy import build_flight
 
 ROOT = Path(__file__).resolve().parents[1]

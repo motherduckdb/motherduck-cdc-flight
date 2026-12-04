@@ -10,9 +10,9 @@ from test_format3_protocol import binding as binding3
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
 from cdc_flight import bootstrap as provisioning
-from cdc_flight import runtime
 from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.core.runtime import runtime
 from cdc_flight.preflight import SourceInfo, connection_options
 
 

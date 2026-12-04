@@ -53,16 +53,22 @@ from cdc_flight.action_base import (
     whois,
 )
 from cdc_flight.action_base import refusal as refusal_line
-from cdc_flight.chain import FLIGHT_CONFIG, run_flight
-from cdc_flight.config import ApplyConfig, IngestConfig, heartbeat_writer, identifier, quoted
-from cdc_flight.config import table_name as split_table
 from cdc_flight.core.apply.apply import Apply
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.ops import ops
 from cdc_flight.core.ops.releases import APPEND_SNAPSHOT, record_release, release_level
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, run_flight
+from cdc_flight.core.runtime.config import (
+    ApplyConfig,
+    IngestConfig,
+    heartbeat_writer,
+    identifier,
+    quoted,
+)
+from cdc_flight.core.runtime.config import table_name as split_table
+from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.flightlog import Run
-from cdc_flight.runtime import open_log
 
 logger = logging.getLogger(__name__)
 

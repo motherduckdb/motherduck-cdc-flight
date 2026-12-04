@@ -12,8 +12,8 @@ from dataclasses import dataclass
 
 import duckdb
 
-from cdc_flight.config import quoted
 from cdc_flight.core.backfill import lifecycle_commands as lc
+from cdc_flight.core.runtime.config import quoted
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
 logger = logging.getLogger("cdc_flight.retention_common")

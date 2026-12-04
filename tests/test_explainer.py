@@ -28,11 +28,11 @@ from test_phase2 import ITEMS, OTHER, TABLES, Harness, relation_message
 
 from cdc_flight import explain, flightlog
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.chain import ApplyChain, BackfillChain, after_backfill, after_ingest
+from cdc_flight.core.runtime.chain import ApplyChain, BackfillChain, after_backfill, after_ingest
+from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.flightlog import Run, Stages
 from cdc_flight.ingest import run_once
 from cdc_flight.preflight import PreflightError, connect, query
-from cdc_flight.runtime import open_log
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = (

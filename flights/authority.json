@@ -504,7 +504,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "BackfillChain.from_env",
       "token": "<k>",
       "slot": "config",
@@ -526,7 +526,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "BackfillChain.from_env",
       "token": "MOTHERDUCK_FLIGHT_ID",
       "slot": "flight_id",
@@ -549,7 +549,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "blank_to_unset",
       "token": "<key>",
       "slot": "config",
@@ -570,7 +570,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "flag",
       "token": "<key>",
       "slot": "config",
@@ -592,7 +592,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "flight_id",
       "token": "<key>",
       "slot": "config",
@@ -614,7 +614,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "integer",
       "token": "<key>",
       "slot": "config",
@@ -676,7 +676,7 @@
     },
     {
       "kind": "env",
-      "module": "config",
+      "module": "core.runtime.config",
       "function": "BackfillConfig.from_env",
       "token": "<secret_key>",
       "slot": "pg_dsn",
@@ -698,7 +698,7 @@
     },
     {
       "kind": "env",
-      "module": "config",
+      "module": "core.runtime.config",
       "function": "IngestConfig.from_env",
       "token": "<secret_key>",
       "slot": "pg_dsn",
@@ -1159,7 +1159,7 @@
     },
     {
       "kind": "run_flight",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "run_flight",
       "token": "MD_RUN_FLIGHT",
       "effect": "executes",
@@ -1234,7 +1234,7 @@
     },
     {
       "kind": "update_flight",
-      "module": "flight_schedules",
+      "module": "core.runtime.flight_schedules",
       "function": "unschedule",
       "token": "MD_UPDATE_FLIGHT",
       "effect": "executes",

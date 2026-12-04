@@ -144,9 +144,9 @@ def test_remove_table_is_refused_while_a_generation_is_active_and_force_logs_wal
 def test_there_is_one_lease_busy_class():
     """ingest_log and apply re-export one class, so no caller can catch the wrong one
     (found under load: membership caught ingest_log's around apply.acquire)."""
-    from cdc_flight import config
     from cdc_flight.core.apply import apply as apply_module
     from cdc_flight.core.log import ingest_log
+    from cdc_flight.core.runtime import config
 
     assert apply_module.LeaseBusy is ingest_log.LeaseBusy is config.LeaseBusy
 
@@ -376,8 +376,8 @@ def test_a_binding_registered_with_a_table_list_still_matches(stores, tmp_path):
     binding: they compare equal on everything else."""
     from test_format2_protocol import binding
 
-    from cdc_flight.config import IngestConfig
     from cdc_flight.core.log.ingest_log2 import IngestConfig2
+    from cdc_flight.core.runtime.config import IngestConfig
 
     s, _ = stores
     base = IngestConfig(

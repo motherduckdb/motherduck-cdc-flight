@@ -7,7 +7,7 @@ import uuid
 
 import duckdb
 
-from cdc_flight.config import quoted, table_name
+from cdc_flight.core.runtime.config import quoted, table_name
 from cdc_flight.membership import add_table, remove_table
 
 
@@ -22,12 +22,12 @@ def main():
     import os
     from dataclasses import asdict
 
-    from cdc_flight.chain import blank_to_unset
     from cdc_flight.cli import required
-    from cdc_flight.config import ApplyConfig, IngestConfig
     from cdc_flight.core.apply.apply import Apply
+    from cdc_flight.core.runtime.chain import blank_to_unset
+    from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
+    from cdc_flight.core.runtime.runtime import open_log
     from cdc_flight.preflight import connect
-    from cdc_flight.runtime import open_log
 
     parser = argparse.ArgumentParser(prog="cdc-flight-tables")
     parser.add_argument(
@@ -137,9 +137,9 @@ def _releases(args):
     recording the declaration if given. Outside a Flight: no stamp is written here."""
     import getpass
 
-    from cdc_flight.config import IngestConfig
     from cdc_flight.core.ops.releases import ReleaseError, declare_not_deployed, release_status
-    from cdc_flight.runtime import open_log
+    from cdc_flight.core.runtime.config import IngestConfig
+    from cdc_flight.core.runtime.runtime import open_log
 
     config = IngestConfig.from_env()
     con = duckdb.connect(f"md:{config.database}?attach_mode=single")
@@ -162,8 +162,8 @@ def _types(args):
     `accept-types --table T [--dry-run] [--confirm TEXT]`: accept one table's source
     retype (type_identity.accept). The source's catalog is read with the DSN secret."""
     from cdc_flight import type_identity
-    from cdc_flight.config import ApplyConfig, IngestConfig
     from cdc_flight.core.apply.apply import Apply
+    from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
     from cdc_flight.preflight import connect
 
     config, apply_config = IngestConfig.from_env(), ApplyConfig.from_env()
@@ -199,9 +199,9 @@ def _table_action(args):
     from dataclasses import asdict
 
     from cdc_flight.action_flight import Inputs, unit_arguments
-    from cdc_flight.config import ApplyConfig
     from cdc_flight.core.apply.apply import Apply
     from cdc_flight.core.backfill import table_actions
+    from cdc_flight.core.runtime.config import ApplyConfig
 
     inputs = {}
     try:

@@ -7,7 +7,7 @@ objects, so `table_actions.Refused is action_types.Refused`.
 import re
 from dataclasses import dataclass, field
 
-from cdc_flight.config import lsn_text
+from cdc_flight.core.runtime.config import lsn_text
 
 
 @dataclass(frozen=True)

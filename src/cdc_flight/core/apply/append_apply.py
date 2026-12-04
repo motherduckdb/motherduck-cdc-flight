@@ -13,7 +13,6 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from cdc_flight.config import LeaseBusy, quoted, table_name
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply.apply import (
     PG_EPOCH_US,
@@ -39,6 +38,7 @@ from cdc_flight.core.log.retention import (
     generation_owner,
     table_owner,
 )
+from cdc_flight.core.runtime.config import LeaseBusy, quoted, table_name
 
 
 class AppendRows:

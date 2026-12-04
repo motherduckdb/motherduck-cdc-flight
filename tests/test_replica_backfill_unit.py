@@ -9,10 +9,11 @@ import duckdb
 import psycopg2
 import pytest
 
-from cdc_flight import action_flight, append_backfill, chain, membership
+from cdc_flight import action_flight, append_backfill, membership
 from cdc_flight import standby_backfill as sb
 from cdc_flight.backfill import Backfill, GenerationFailed
 from cdc_flight.core.apply.apply import ApplyError
+from cdc_flight.core.runtime import chain
 from cdc_flight.standby_backfill import (
     CONFLICT_FLOOR_ROWS,
     CONFLICT_RETRIES,

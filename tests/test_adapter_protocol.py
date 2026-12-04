@@ -291,7 +291,7 @@ def test_the_stream_keeps_the_size_limit():
 def test_on_a_real_source_identity_and_position_match_todays_reads():
     """Against PostgreSQL: identity is the triple the core's identity check compares (system
     id, database OID, timeline), and the current position is an int Position."""
-    from cdc_flight.config import IngestConfig
+    from cdc_flight.core.runtime.config import IngestConfig
     from cdc_flight.epoch import identify
     from cdc_flight.pg_connect import connect, query
 

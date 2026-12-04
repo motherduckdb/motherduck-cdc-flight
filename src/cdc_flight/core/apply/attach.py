@@ -10,7 +10,7 @@ import os
 
 import duckdb
 
-from cdc_flight.config import quoted
+from cdc_flight.core.runtime.config import quoted
 
 
 class LocalStore(RuntimeError):
