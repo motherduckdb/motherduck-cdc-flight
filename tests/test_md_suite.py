@@ -1,6 +1,7 @@
 """Real process groups exercise success, stuck calls, and stuck teardown cheaply."""
 
 import importlib.util
+import json
 import os
 import sys
 import time
@@ -81,7 +82,7 @@ def test_a_truncated_allocation_record_cannot_be_green(tmp_path):
     ]
 
 
-def test_runner_distributes_the_remote_budget_across_four_workers(policy_probe, monkeypatch):  # noqa: F811
+def test_the_remote_phase_spreads_the_budget_across_four_workers(policy_probe, monkeypatch):  # noqa: F811
     monkeypatch.setenv("CDC_TEST_MD", "1")
     monkeypatch.setenv("CDC_TEST_PG_DSN", "fake-unused-by-these-fixtures")
     path = policy_probe.path / "test_cases.py"
@@ -92,12 +93,157 @@ def test_runner_distributes_the_remote_budget_across_four_workers(policy_probe, 
         "(stores): pass",
         '(stores):\n if stores == "motherduck":\n  with open("md-workers", "a") as out: out.write(os.environ["PYTEST_XDIST_WORKER"] + "\\n")\n  time.sleep(0.02)',
     )
-    # Reproduce the original pathology: with 450+ items xdist's default initial
-    # chunk is about28, enough to strand the entire sorted remote budget on gw0.
     text += "\n" + "\n".join(f"def test_local_extra_{n}(): pass" for n in range(400))
     path.write_text(text)
-    args = runner.pytest_command(sys.executable)[3:]
+    command = runner.pytest_command(sys.executable, "remote")
+    ids = [
+        row["nodeid"] for row in json.loads((policy_probe.path / "md_allowlist.json").read_text())
+    ]
+    # The real allowlist's ids end the command; the probe has its own.
+    args = command[3 : len(command) - md_policy.BUDGET] + ids
     result = policy_probe.runpytest_subprocess(*args)
-    result.assert_outcomes(passed=2 * md_policy.BUDGET + 2 + 400)
+    result.assert_outcomes(passed=md_policy.BUDGET)
     workers = (policy_probe.path / "md-workers").read_text().splitlines()
     assert len(workers) == md_policy.BUDGET and set(workers) == {"gw0", "gw1", "gw2", "gw3"}
+
+    local = runner.pytest_command(sys.executable, "local")[3:]
+    monkeypatch.delenv("CDC_TEST_MD")
+    result = policy_probe.runpytest_subprocess(*local)
+    # Under xdist the controller doesn't collect, so the summary has no deselected count;
+    # md-workers shows no remote case ran.
+    result.assert_outcomes(passed=md_policy.BUDGET + 2 + 400)
+    assert len((policy_probe.path / "md-workers").read_text().splitlines()) == md_policy.BUDGET
+
+
+def test_the_phase_commands_and_environments():
+    remote = runner.pytest_command("py", "remote")
+    local = runner.pytest_command("py", "local")
+    allowlist = sorted(md_policy.allowlist())
+    assert remote[remote.index("-n") + 1] == "4" and local[local.index("-n") + 1] == "6"
+    assert "--md-suite" in remote and "--md-suite-phase=remote" in remote
+    assert sorted(a for a in remote if "::" in a) == allowlist
+    assert "--md-suite" not in local and "--md-suite-phase=local" in local
+    assert not [a for a in local if "::" in a]
+    for command in (remote, local):
+        assert "-x" in command and "--max-worker-restart=0" in command
+
+    base = {
+        "MOTHERDUCK_TOKEN": "t",
+        "motherduck_token": "t",
+        "Motherduck_Token": "t",
+        "CDC_TEST_MD": "1",
+        "CDC_TEST_PG_DSN": "dsn",
+        "MD_SUITE_STARTED": "1",
+    }
+    assert runner.phase_env(base, "local") == {"CDC_TEST_PG_DSN": "dsn", "MD_SUITE_STARTED": "1"}
+    assert runner.phase_env({**base, "CDC_TEST_MD": "0"}, "remote")["CDC_TEST_MD"] == "1"
+
+
+def supervise_two(scripts, tmp_path, soft=3.0, force=4.0, limit=5.0):
+    start = time.monotonic()
+    outputs = {name: (tmp_path / f"{name}.log").open("w", buffering=1) for name in scripts}
+    with (tmp_path / "notes.log").open("w", buffering=1) as notes:
+        codes, cancelled, failed = runner.supervise_all(
+            {name: [sys.executable, "-c", script] for name, script in scripts.items()},
+            envs={name: os.environ.copy() for name in scripts},
+            outputs=outputs,
+            notes=notes,
+            started=start,
+            soft=soft,
+            force=force,
+            limit=limit,
+        )
+    for out in outputs.values():
+        out.close()
+    return codes, cancelled, failed, time.monotonic() - start, (tmp_path / "notes.log").read_text()
+
+
+SLEEP = "import time; time.sleep(30)"
+
+
+def test_a_failing_phase_stops_the_other_before_the_budget(tmp_path):
+    codes, cancelled, failed, elapsed, notes = supervise_two(
+        {"remote": "import time; time.sleep(0.2); raise SystemExit(3)", "local": SLEEP}, tmp_path
+    )
+    assert failed == "remote" and not cancelled
+    assert codes["remote"] == 3 and codes["local"] != 0
+    assert elapsed < 2
+    assert "phase remote failed (exit 3); stopping the others" in notes
+
+
+def test_a_peer_that_ignores_the_stop_is_killed_force_minus_soft_after_the_failure(tmp_path):
+    stubborn = "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+    codes, cancelled, failed, elapsed, notes = supervise_two(
+        {"remote": stubborn, "local": "raise SystemExit(1)"},
+        tmp_path,
+        soft=3.0,
+        force=3.5,
+        limit=5.0,
+    )
+    assert failed == "local" and codes["local"] == 1 and codes["remote"] != 0
+    assert 0.5 <= elapsed < 2.5
+    assert "forced stop" in notes
+
+
+def test_both_phases_share_one_deadline(tmp_path):
+    codes, cancelled, failed, elapsed, notes = supervise_two(
+        {"remote": SLEEP, "local": SLEEP}, tmp_path, soft=0.4, force=0.7, limit=1.0
+    )
+    assert cancelled and failed is None and codes == {"remote": 124, "local": 124}
+    assert elapsed < 2
+
+
+def test_both_phases_passing_is_green(tmp_path):
+    codes, cancelled, failed, _, _ = supervise_two({"remote": "pass", "local": "pass"}, tmp_path)
+    assert codes == {"remote": 0, "local": 0} and not cancelled and failed is None
+
+
+def fake_run(tmp_path, monkeypatch, scripts):
+    """run() end to end, with each phase's pytest replaced by a tiny script."""
+    (tmp_path / ".venv/bin").mkdir(parents=True)
+    (tmp_path / ".venv/bin/python").write_text("")
+    monkeypatch.setattr(runner, "ROOT", tmp_path)
+    monkeypatch.setattr(
+        runner, "pytest_command", lambda python, phase: [sys.executable, "-c", scripts[phase]]
+    )
+    monkeypatch.setenv("CDC_TEST_PG_DSN", "fake-unused")
+    log = tmp_path / "out/md-suite.log"
+    code = runner.run([str(log)], time.monotonic())
+    return code, log.read_text()
+
+
+def test_the_log_holds_both_phases_and_a_per_phase_exit_line(tmp_path, monkeypatch):
+    code, text = fake_run(
+        tmp_path,
+        monkeypatch,
+        {"remote": "print('remote says hi')", "local": "print('local says hi')"},
+    )
+    assert code == 0
+    assert "mode=concurrent" in text and "workers=remote:-n4,local:-n6 peak=10" in text
+    log = tmp_path / "out/md-suite.log"
+    assert f"phase output while running: remote={log}.remote local={log}.local" in text
+    assert text.index("phase remote output") < text.index("remote says hi")
+    assert text.index("phase local output") < text.index("local says hi")
+    assert "md-suite: phase remote: passed" in text and "md-suite: phase local: passed" in text
+    exit_line = [line for line in text.splitlines() if line.startswith("md-suite: exit=")]
+    assert len(exit_line) == 1
+    for field in (
+        "exit=0",
+        "elapsed=",
+        "pending_resources=0",
+        "cancelled=False",
+        "remote=0",
+        "local=0",
+        "stopped_by=none",
+    ):
+        assert field in exit_line[0]
+    assert not list((tmp_path / "out").glob("md-suite.log.remote")), "phase logs are folded in"
+
+
+def test_a_remote_failure_reports_the_local_phase_as_incomplete_not_passed(tmp_path, monkeypatch):
+    code, text = fake_run(tmp_path, monkeypatch, {"remote": "raise SystemExit(1)", "local": SLEEP})
+    assert code == 1
+    assert "md-suite: phase remote: failed (exit 1)" in text
+    assert "md-suite: phase local: stopped after phase remote failed" in text
+    assert "incomplete, not a pass" in text
+    assert "stopped_by=remote" in text
