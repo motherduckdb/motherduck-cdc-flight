@@ -1111,15 +1111,19 @@ def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase
     # forms.
     import zlib
 
-    import cdc_flight.ingest as ingest_module
+    # Ingest's heartbeat marker upsert runs in the marker capability since R5d (the same
+    # statement as backfill's marker): hook it there, and only for ingest's row (backfill's
+    # rows are keyed `backfill:<relation id>`).
+    from cdc_flight.sources.postgres import marker as marker_capability
 
-    real_query = ingest_module.query
+    real_query = marker_capability.query
     commit_c = {"armed": False}
     lock_key = zlib.crc32(source.schema.encode())
 
     def query_then_commit_c(con, statement, params=None):
         text = statement.as_string(con) if hasattr(statement, "as_string") else statement
-        if not (commit_c["armed"] and "(id,marker)" in text):
+        ingest_row = bool(params) and not str(params[0]).startswith("backfill:")
+        if not (commit_c["armed"] and "(id,marker)" in text and ingest_row):
             return real_query(con, statement, params)
         commit_c["armed"] = False
         rows = commit_right_after(
@@ -1132,7 +1136,7 @@ def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase
         workload.c_claims = None
         return rows
 
-    request.getfixturevalue("monkeypatch").setattr(ingest_module, "query", query_then_commit_c)
+    request.getfixturevalue("monkeypatch").setattr(marker_capability, "query", query_then_commit_c)
     # Attempts are cheap locally (about 0.3 s) and dear on MotherDuck (about 40 s).
     attempts = conftest.md_size(stores, local=20, motherduck=5)
     for _attempt in range(attempts):

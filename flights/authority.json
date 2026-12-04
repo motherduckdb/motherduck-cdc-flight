@@ -914,9 +914,13 @@
       "token": "INSERT",
       "effect": "executes",
       "commands": [
-        "backfill"
+        "backfill",
+        "ingest"
       ],
-      "note": "the heartbeat marker upsert"
+      "note": "the heartbeat marker upsert, from two paths: Backfill.write_marker (a generation's marker, row backfill:<relation id>) and ingest's _run_once (the run's heartbeat on a primary, row <source_id>)",
+      "not_executed": {
+        "preflight": "preflight returns before the ingest loop and never runs a backfill"
+      }
     },
     {
       "kind": "pg_write",
@@ -1013,20 +1017,6 @@
         "ingest": "never runs the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
         "preflight": "never runs the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
         "table-membership": "never runs the new-epoch path"
-      }
-    },
-    {
-      "kind": "pg_write",
-      "module": "ingest",
-      "function": "_run_once",
-      "token": "INSERT",
-      "effect": "executes",
-      "commands": [
-        "ingest"
-      ],
-      "note": "the heartbeat upsert",
-      "not_executed": {
-        "preflight": "preflight returns before the ingest loop"
       }
     },
     {

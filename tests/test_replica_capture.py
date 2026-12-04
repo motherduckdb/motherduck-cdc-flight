@@ -19,11 +19,12 @@ import pytest
 from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.config import IngestConfig
 from cdc_flight.delete_source import preview_delete
-from cdc_flight.ingest import observed_slots, run_once
+from cdc_flight.ingest import run_once
 from cdc_flight.pg_connect import PreflightError
 from cdc_flight.positions import STANDBY
 from cdc_flight.preflight import FAILOVER_EXTERNAL, FAILOVER_PRIMARY, check
 from cdc_flight.runtime import _catalog
+from cdc_flight.sources.postgres.slots import observed_slots
 from cdc_flight.standby import WaitingForPrimary
 
 pytestmark = pytest.mark.replica

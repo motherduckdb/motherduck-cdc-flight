@@ -433,7 +433,7 @@ def test_the_status_contract():
 
 
 def test_observed_slots_reports_an_exact_leftover_only(monkeypatch):
-    from cdc_flight import ingest
+    from cdc_flight.sources.postgres import slots as ingest  # observed_slots' module (R5d)
 
     rows = [
         ("s_e2", True, "reserved", None, 200, 150, 300),  # current
