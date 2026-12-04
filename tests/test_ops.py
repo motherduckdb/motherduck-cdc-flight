@@ -29,6 +29,7 @@ from cdc_flight.ingest_log import IngestLog
 from cdc_flight.ingest_log2 import IngestConfig2
 from cdc_flight.ops import write_audit
 from cdc_flight.preflight import check, query
+from cdc_flight.sources.postgres import slots as slot_obs
 
 
 @pytest.fixture
@@ -255,7 +256,7 @@ def test_pending_slots_are_matched_exactly(stores, pg_phase1):  # noqa: F811
     try:
         for name in names:
             query(source.con, "SELECT pg_create_logical_replication_slot(%s,'pgoutput')", [name])
-        slots = ingest_module.observed_slots(source.con, config.slot, config.slot, 1)
+        slots = slot_obs.observed_slots(source.con, config.slot, config.slot, 1)
         assert {s["name"]: s["epoch"] for s in slots} == {config.slot: 1, names[0]: 2}
     finally:
         for name in names:
@@ -576,8 +577,8 @@ def test_the_oldest_transaction_age_is_read_as_a_float(stores, pg_phase1, monkey
 
     source, config = pg_phase1
     check(config, create_objects=True)
-    monkeypatch.setattr(ingest_module, "GAP_FOR_XACT_AGE", -1)  # read it whatever the gap
-    slots = ingest_module.observed_slots(source.con, config.slot, config.slot, 1)
+    monkeypatch.setattr(slot_obs, "GAP_FOR_XACT_AGE", -1)  # read it whatever the gap
+    slots = slot_obs.observed_slots(source.con, config.slot, config.slot, 1)
     current = [s for s in slots if s["is_current"]][0]
     assert isinstance(current["oldest_xact_age_s"], float)
     json.loads(to_json(slots))
