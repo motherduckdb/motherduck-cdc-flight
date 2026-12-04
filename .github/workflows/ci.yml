@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.event_name == 'pull_request' && format('ci-pr-{0}', github.event.pull_request.number) || format('ci-run-{0}', github.run_id) }}
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
@@ -90,7 +90,7 @@ jobs:
           fi
           uv run pytest -q -rs -k 'not benchmark' -n 2 --durations=0 "${selection[@]}"
       - name: Upload PG16 test results
-        if: matrix.postgres == 16
+        if: always() && matrix.postgres == 16
         uses: actions/upload-artifact@v7
         with:
           name: pg16-shard-${{ matrix.shard }}
