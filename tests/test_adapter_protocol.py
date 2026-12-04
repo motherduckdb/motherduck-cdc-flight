@@ -118,7 +118,6 @@ def test_current_position_sends_todays_sql():
     [
         ("ensure_capture", (None, None)),
         ("drop_capture", (None, None)),
-        ("write_marker", (None, None, None)),
         ("chunk_reader", (None, None, None, None, None)),
         ("describe", (None, None)),
     ],
@@ -169,6 +168,46 @@ def test_catalog_facts_is_preflights_read(monkeypatch):
     assert pg.catalog_facts("s", [7, 9]) == {7: {"key": ["id"]}}
     pg.catalog_facts("s", [7], keys_only=True)
     assert seen == [("s", [7, 9], False), ("s", [7], True)]
+
+
+def test_the_marker_is_todays_upsert(monkeypatch):
+    """R5b: backfill's marker through the marker capability: the statement and parameters
+    Backfill.write_marker sent before (row key, generation id), in the heartbeat table; the
+    composite delegates to it."""
+    from psycopg2 import sql
+
+    from cdc_flight.sources.postgres import marker
+
+    sent = []
+    monkeypatch.setattr(marker, "query", lambda con, statement, params=None: sent.append(
+        (con, statement, params)))  # fmt: skip
+
+    class Config:
+        heartbeat = "ops.heartbeat"
+
+    marker.write_marker("s", "ops.heartbeat", "backfill:7", "g-1")
+    PostgresAdapter().write_marker("s", Config, "backfill:8", "g-2")
+    want = sql.SQL(
+        "INSERT INTO {} (id,marker) VALUES (%s,%s) "
+        "ON CONFLICT(id) DO UPDATE SET marker=excluded.marker"
+    ).format(sql.Identifier("ops", "heartbeat"))
+    assert sent == [("s", want, ["backfill:7", "g-1"]), ("s", want, ["backfill:8", "g-2"])]
+
+
+def test_backfill_writes_its_marker_through_the_capability(monkeypatch):
+    from cdc_flight import backfill
+
+    seen = []
+    monkeypatch.setattr(backfill.marker, "write_marker", lambda *a: seen.append(a))
+
+    class Fake:
+        pg = "pg"
+
+        class config:
+            heartbeat = "ops.heartbeat"
+
+    backfill.Backfill.write_marker(Fake, {"relation_id": 7, "generation_id": "g-1"})
+    assert seen == [("pg", "ops.heartbeat", "backfill:7", "g-1")]
 
 
 class FakeReplication:

@@ -47,7 +47,7 @@ class SourceAdapter(Protocol):
     def open_stream(self, config, *, fence) -> ChangeStream
     def retention(self, session, config, capture: str, confirmed: Position) -> RetentionStatus
     def current_position(self, session, config) -> Position
-    def write_marker(self, session, config, token: str) -> None
+    def write_marker(self, session, config, key: str, token) -> None  # since R5
     def chunk_reader(self, session, table, columns, keys, types) -> ChunkReader
     def describe(self, session, tables) -> dict     # table -> TableFacts (stable relation id, key, columns)
     def catalog_facts(self, session, relation_ids, *, keys_only=False) -> dict  # since R5
@@ -169,6 +169,30 @@ An adapter raises only the core's error types, or lets an I/O error propagate un
   - An import-graph test enforces this.
 - It reads only its own registered config keys (the authority registry checks environment reads).
 - It never changes frames, digests, the fold rules, a frozen region, a golden or a pin.
+
+## Capability modules
+
+An adapter is a set of capability modules, one per thing a command asks of the source. PostgreSQL's
+are:
+- `sources/postgres/stream.py`: open, check, start, read and acknowledge the change stream;
+- `retention.py`: the capture's health against the checkpoint;
+- `catalog.py`: catalog facts and the current position;
+- `marker.py`: the change marker backfill waits for;
+- `capture.py`: create and drop the slot. Every new slot is created here: preflight's bootstrap, the
+  standby path and the new-epoch path. Each caller keeps its own timeout and error handling, and
+  `tests/test_capture_paths.py` pins which paths may call it and under what conditions;
+- and the type mapping, `types.py`.
+
+The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol, for
+conformance tests. It only delegates.
+
+- **A command imports only the capability modules it uses, never the composite.** The authority scan
+  follows imports, including function-level ones, so a command that imported the composite would reach
+  every capability's writes. For example, backfill would reach slot creation.
+- A test pins that no command reaches the composite, and the authority registry pins each command's
+  reach and write sites.
+- A new source keeps the same split. Its kind dispatch (R7) must stay visible to the scan: an import the
+  scan can't see (`importlib`, a computed name) is a test failure, not an exemption.
 
 ## Formats
 

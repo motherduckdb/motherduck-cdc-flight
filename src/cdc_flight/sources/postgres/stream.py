@@ -4,8 +4,17 @@ the same order; read() hands the spool a decoded pgoutput message with its wire,
 and 3 digest (Spool.feed_decoded).
 """
 
+from cdc_flight import replication
 from cdc_flight.core.adapter import StreamItem
+from cdc_flight.pg_connect import connection_options
 from cdc_flight.pgoutput import decode
+
+
+def open_stream(config, *, fence):
+    """A connected replication stream, not yet started (ingest checks, then starts it).
+    `fence(lsn)` runs before every new status value, as ReplicationStream's."""
+    stream = replication.ReplicationStream(connection_options(config), fence=fence)
+    return PostgresStream(stream, config.max_event_bytes)
 
 
 class PostgresStream:

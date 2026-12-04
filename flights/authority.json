@@ -909,8 +909,8 @@
     },
     {
       "kind": "pg_write",
-      "module": "backfill",
-      "function": "Backfill.write_marker",
+      "module": "sources.postgres.marker",
+      "function": "write_marker",
       "token": "INSERT",
       "effect": "executes",
       "commands": [
@@ -983,30 +983,36 @@
     },
     {
       "kind": "pg_write",
-      "module": "epoch",
-      "function": "_drop_quietly",
+      "module": "sources.postgres.capture",
+      "function": "create_slot",
+      "token": "create_slot",
+      "effect": "executes",
+      "commands": [
+        "epoch",
+        "preflight"
+      ],
+      "note": "every new slot, from three call paths: preflight.check with create_objects (bootstrap, primary); standby.create_standby_slot (external mode, with create_objects, under the bounded wait); epoch._recreate (the new-epoch path: recover and skip)",
+      "not_executed": {
+        "delete-source": "calls preflight.check without create_objects (only preflight's bootstrap passes it) and never runs the new-epoch path",
+        "ingest": "calls preflight.check without create_objects and never runs the new-epoch CLI subcommand (recover and skip are the epoch Flight's)",
+        "table-membership": "calls preflight.check without create_objects and never runs the new-epoch path"
+      }
+    },
+    {
+      "kind": "pg_write",
+      "module": "sources.postgres.capture",
+      "function": "drop_slot",
       "token": "drop_slot",
       "effect": "executes",
       "commands": [
         "epoch"
       ],
+      "note": "from epoch._drop_quietly only (the new-epoch path's cleanup)",
       "not_executed": {
-        "ingest": "the ingest and preflight Flights never run the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
-        "preflight": "the ingest and preflight Flights never run the new-epoch CLI subcommand; recover and skip are the epoch Flight's"
-      }
-    },
-    {
-      "kind": "pg_write",
-      "module": "epoch",
-      "function": "_recreate",
-      "token": "create_slot",
-      "effect": "executes",
-      "commands": [
-        "epoch"
-      ],
-      "not_executed": {
-        "ingest": "the ingest and preflight Flights never run the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
-        "preflight": "the ingest and preflight Flights never run the new-epoch CLI subcommand; recover and skip are the epoch Flight's"
+        "delete-source": "drops its slots through delete_source._drop, never the new-epoch path",
+        "ingest": "never runs the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
+        "preflight": "never runs the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
+        "table-membership": "never runs the new-epoch path"
       }
     },
     {
@@ -1058,23 +1064,6 @@
       "effect": "message",
       "commands": [],
       "note": "a hold reason's text"
-    },
-    {
-      "kind": "pg_write",
-      "module": "preflight",
-      "function": "check",
-      "token": "create_slot",
-      "effect": "executes",
-      "commands": [
-        "preflight"
-      ],
-      "note": "only with create_objects (bootstrap); ingest, table-membership, epoch and delete-source call check without it",
-      "not_executed": {
-        "delete-source": "calls check without create_objects (only preflight's bootstrap passes it)",
-        "epoch": "calls check without create_objects (only preflight's bootstrap passes it)",
-        "ingest": "calls check without create_objects (only preflight's bootstrap passes it)",
-        "table-membership": "calls check without create_objects (only preflight's bootstrap passes it)"
-      }
     },
     {
       "kind": "pg_write",
@@ -1167,23 +1156,6 @@
       "effect": "message",
       "commands": [],
       "note": "the drop for a reused standby slot, in a warning"
-    },
-    {
-      "kind": "pg_write",
-      "module": "standby",
-      "function": "create_standby_slot",
-      "token": "create_slot",
-      "effect": "executes",
-      "commands": [
-        "preflight"
-      ],
-      "note": "external mode only, with create_objects (bootstrap, under the bounded wait); a standby slot",
-      "not_executed": {
-        "delete-source": "the external-mode slot is created only by preflight with create_objects (bootstrap)",
-        "epoch": "the external-mode slot is created only by preflight with create_objects (bootstrap)",
-        "ingest": "the external-mode slot is created only by preflight with create_objects (bootstrap)",
-        "table-membership": "never runs a preflight; it reaches standby only through imports it never calls"
-      }
     },
     {
       "kind": "pg_write",

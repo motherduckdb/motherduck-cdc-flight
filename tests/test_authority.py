@@ -245,6 +245,13 @@ def check_budgets(budgets, resolver=resolve, tests_in=functions_in, anchors_in=d
 REACH = {command: reach(command) for command in COMMANDS}
 
 
+def test_no_command_reaches_the_composite_adapter():
+    """A command imports the source capabilities it uses (sources.postgres.stream, retention,
+    catalog, ...), never the composite PostgresAdapter, whose delegation would make every
+    command that touches it reach every capability's writes (dev-docs/sources.md)."""
+    assert {c for c in COMMANDS if "sources.postgres.adapter" in REACH[c]} == set()
+
+
 def test_every_site_is_listed_and_reachable():
     assert check_sites(scan_all(), AUTHORITY["sites"], REACH) == []
 
@@ -368,6 +375,8 @@ NOT_REACHED = {
     "type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
     "store": "the executable protocol model, for tests",
+    "sources.postgres.adapter": "the composite SourceAdapter, for conformance tests: commands import "
+    "the capability modules they use, never it (test_no_command_reaches_the_composite_adapter)",
 }
 
 
