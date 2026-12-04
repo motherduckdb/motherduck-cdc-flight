@@ -2,6 +2,10 @@ name: PostgreSQL matrix
 
 on:
   workflow_call:
+    inputs:
+      separate_nightly_tier:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -95,9 +99,13 @@ jobs:
       - name: Run full PostgreSQL shard
         if: matrix.shard != ''
         env:
+          EXCLUDE_NIGHTLY: ${{ github.event_name == 'pull_request' || inputs.separate_nightly_tier }}
           PG16_ONLY_DUCKDB: ${{ github.event_name == 'pull_request' && matrix.major != 16 }}
         run: |
           selection=()
+          if [[ "$EXCLUDE_NIGHTLY" == true ]]; then
+            selection+=(-m 'not nightly')
+          fi
           if [[ "$PG16_ONLY_DUCKDB" == true ]]; then
             selection+=(
               --ignore=tests/test_sql_fold_e2e.py
@@ -116,7 +124,7 @@ jobs:
         env:
           PYTHONPATH: tests
         run: >-
-          uv run pytest -q -rs --ignore=tests/test_ssh_sshd.py -m pg_compat
+          uv run pytest -q -rs --ignore=tests/test_ssh_sshd.py -m 'pg_compat and not nightly'
           -p pg_compat --pg-compat-profile=compatibility --durations=0
       - name: Upload PG16 test results
         if: always() && matrix.major == 16

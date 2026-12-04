@@ -89,6 +89,7 @@ testpaths = ["tests"]
 markers = [
     "postgres: requires CDC_TEST_PG_DSN",
     "pg_compat(family): required PostgreSQL compatibility evidence",
+    "nightly: long workload or subprocess coverage checked on targeted PRs and nightly",
     "motherduck: requires CDC_TEST_MD=1",
     "md_gate: heavy MotherDuck test; runs only with CDC_TEST_MD_GATE=1 or -m md_gate",
     "replica: needs a primary + standby pair (compose profile replica, CDC_TEST_REPLICA_DSNS)",

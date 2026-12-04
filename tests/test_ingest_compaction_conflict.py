@@ -501,11 +501,7 @@ def short_lease(stores, pg_phase1, monkeypatch):  # noqa: F811
     yield from built_world(stores, pg_phase1, monkeypatch, lease_seconds=30)
 
 
-@pytest.mark.postgres
-def test_b2_a_drop_holding_past_every_retry_fails_the_run_until_the_lease_expires(short_lease):
-    """The documented fallback: the run raises the original conflict, its lease row is
-    still held, and after expiry the next run acquires and resumes exactly once."""
-    world = short_lease
+def hold_past_release_retries(world):
     world.commit(120)
     drop = world.drop()
     attempts = release_attempts(world)
@@ -527,7 +523,26 @@ def test_b2_a_drop_holding_past_every_retry_fails_the_run_until_the_lease_expire
     ).fetchone()[0]
     assert held, "the lease row was released despite the conflict"
     drop.committed = drop.finish()
-    time.sleep(world.config.lease_seconds + 0.5)  # the lease expires on its own
+    return drop
+
+
+@pytest.mark.postgres
+def test_b2_a_drop_holding_past_every_retry_leaves_the_lease_held(short_lease):
+    world = short_lease
+    hold_past_release_retries(world)
+    before = world.source_row()
+    retry = run_once(world.config, world.log)
+    assert retry.status == "busy", retry
+    assert world.source_row() == before
+
+
+@pytest.mark.postgres
+@pytest.mark.nightly
+def test_b2_a_drop_holding_past_every_retry_fails_the_run_until_the_lease_expires(short_lease):
+    """The real-expiry fallback acquires the lease and resumes exactly once."""
+    world = short_lease
+    drop = hold_past_release_retries(world)
+    time.sleep(world.config.lease_seconds + 0.5)
     world.finish_and_resume(drop, world.log.checkpoint())
 
 

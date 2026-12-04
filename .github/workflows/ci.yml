@@ -14,6 +14,36 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  nightly-plan:
+    name: Plan nightly coverage
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.plan.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          trusted="$RUNNER_TEMP/ci_nightly.py"
+          if base=$(git merge-base "$PR_BASE" "$PR_HEAD") &&
+             git show "$base:scripts/ci_nightly.py" > "$trusted" 2>/dev/null &&
+             python3 -I "$trusted" targeted; then
+            exit
+          fi
+          echo 'run=true' >> "$GITHUB_OUTPUT"
+
+  nightly-tier:
+    name: Targeted nightly tier
+    if: needs.nightly-plan.outputs.run == 'true'
+    needs: nightly-plan
+    uses: ./.github/workflows/nightly-postgres.yml
+
   lint:
     runs-on: ubuntu-24.04
     steps:
@@ -107,10 +137,23 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [lint, postgres, ssh-tunnel, package, dive]
+    needs: [lint, postgres, ssh-tunnel, package, dive, nightly-plan, nightly-tier]
     runs-on: ubuntu-24.04
     env:
       CHECKS: ${{ toJSON(needs) }}
+      NIGHTLY_PLANNED: ${{ needs.nightly-plan.outputs.run }}
     steps:
       - run: |
-          jq -e 'length > 0 and all(.[]; .result == "success")' <<< "$CHECKS"
+          jq -e --arg event "$GITHUB_EVENT_NAME" --arg nightly "$NIGHTLY_PLANNED" '
+            (.["nightly-plan"].result as $plan |
+             .["nightly-tier"].result as $tier |
+             if $event == "pull_request" then
+               $plan == "success" and
+               (($nightly == "true" and $tier == "success") or
+                ($nightly == "false" and $tier == "skipped"))
+             else
+               $plan == "skipped" and $tier == "skipped"
+             end) and
+            (del(.["nightly-plan"], .["nightly-tier"]) |
+             length > 0 and all(.[]; .result == "success"))
+          ' <<< "$CHECKS"

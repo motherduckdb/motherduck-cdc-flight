@@ -124,7 +124,7 @@ and keep WAL below the shared server budget; don't share mutable stores across t
 
 ## CI (GitHub Actions)
 
-The PR gate runs the full local tier on PG16, in six whole-file shards with
+The PR gate runs the regular local tier on PG16, in six whole-file shards with
 two pytest workers per runner. The SSH job owns the two online dependency
 resolution cases. The PG16 shards publish JUnit XML with node IDs and skip
 reasons for comparison against a standalone PG16 run.
@@ -181,6 +181,28 @@ CDC_TEST_SHARD=2/6 uv run pytest -q -k 'not benchmark' -n 2
 - Add a new test file to the weights table with its measured worker-seconds
   or the median for a light file. Every shard reports its CPU model so timing
   comparisons can account for hardware differences.
+
+### Nightly PostgreSQL
+
+The `Nightly PostgreSQL` workflow runs daily at 04:47 UTC on `main` and can
+also be started manually. It runs the full three-major matrix and a separate
+`nightly` tier on all three majors. GitHub can disable scheduled workflows
+after 60 days of repository inactivity. Release maintainers own triage
+and check the workflow history with `gh run list --workflow nightly.yml`.
+
+The ordinary PR shards exclude `nightly`. Changes under `src/`, `tests/`,
+`scripts/perf/` or `.github/`, and changes to the test supervisor, Compose,
+project metadata or lockfile, add the nightly tier to the PR checks. The path
+check accounts for deletions and both sides of renames. A path detection
+failure runs the tier.
+
+The tier includes the long seeded backfill, epoch and log-only workloads,
+the real lease expiry after all four cleanup attempts fail, and the
+expensive performance-harness subprocess cases. PR checks retain the
+deterministic multi-chunk catch-up and source equality, real slot loss and
+resync, stale worker takeover fencing, the B2 held-lease and immediate retry assertions, and
+a real subprocess termination and cleanup smoke. The nightly job fails
+if it runs zero cases or encounters a skip outside its explicit allowlist.
 
 Under parallel tests on PostgreSQL 13/14, pgoutput sends other sessions' transactions in
 the same database to every slot as empty members, at any point in the stream. Two kinds of

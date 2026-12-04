@@ -1047,6 +1047,7 @@ def adjacent_commits(log):
 
 
 @pytest.mark.postgres
+@pytest.mark.nightly
 def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase2, request):
     source, ingest_config, apply_config = pg_phase2
     log, info = bootstrap_log(stores[0].con, ingest_config, create_objects=True)

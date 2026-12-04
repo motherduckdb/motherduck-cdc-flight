@@ -1,0 +1,23 @@
+name: Nightly PostgreSQL
+
+on:
+  schedule:
+    - cron: "47 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  full-matrix:
+    name: Full PostgreSQL matrix
+    uses: ./.github/workflows/postgres.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      separate_nightly_tier: true
+
+  nightly-tier:
+    name: Nightly tier
+    uses: ./.github/workflows/nightly-postgres.yml
