@@ -909,8 +909,8 @@
     },
     {
       "kind": "pg_write",
-      "module": "backfill",
-      "function": "Backfill.write_marker",
+      "module": "sources.postgres.marker",
+      "function": "write_marker",
       "token": "INSERT",
       "effect": "executes",
       "commands": [
