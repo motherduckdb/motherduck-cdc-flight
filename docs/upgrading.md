@@ -40,6 +40,16 @@ form; `cdc-flight-deploy` refuses it.
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to 0.4.0: the store's source kind
+
+0.4.0 adds one nullable column to the change log's `protocol_v2` table, `source_kind`. Ingest adds it to an
+existing store once, on its first run. A PostgreSQL store keeps it NULL, which means PostgreSQL, so nothing
+already stored changes.
+- **Any update order works.** Apply, backfill, compaction and the actions read a store that doesn't have the
+  column yet as PostgreSQL.
+- **Rolling back to 0.3.x is safe.** Earlier releases name the columns they read and write, so they don't see
+  the new one.
+
 ### Upgrading to 0.3.1: the package's new name
 
 From 0.3.1 on, the package is `motherduck-cdc-flight` (until 0.3.0, `motherduck-pg-cdc-flight`). Upgrade as usual,

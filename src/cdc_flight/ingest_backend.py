@@ -5,6 +5,7 @@ import logging
 
 import pyarrow.compute as pc
 
+from cdc_flight.core import kinds
 from cdc_flight.core.log.format2 import COMMIT, OUTPUT_SETTINGS, UnitComplete
 from cdc_flight.core.log.format2 import Chunk as Chunk2
 from cdc_flight.core.log.ingest_log import SourceMismatch
@@ -104,10 +105,11 @@ class Backend2:
             )
         # Once any exclusion has activated on this source (min_reader raised), every list
         # applies whatever the levels, in every epoch: a new epoch starts with no history.
-        active = (
-            log.execute("SELECT min_reader FROM {s}protocol_v2 WHERE id=1").fetchone()[0]
-            >= ex.EXCLUSION_READER
-        )
+        minimum, source_kind = log.execute(
+            f"SELECT min_reader,{kinds.SQL} FROM {{s}}protocol_v2 p WHERE id=1"
+        ).fetchone()
+        kinds.check(source_kind)
+        active = minimum >= ex.EXCLUSION_READER
         releases = [
             dict(zip("cgn", r))
             for r in log.execute(

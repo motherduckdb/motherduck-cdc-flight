@@ -269,6 +269,17 @@ conformance tests. It only delegates.
 - **Logger names.** A moved module that names its logger after itself keeps its pre-0.4.0 name, because
   `run_logs` persists the logger name in `cdc_ops`.
 
+## The source kind
+
+- **Where it's recorded:** each store records its kind in `protocol_v2.source_kind` (since R7; `core/kinds.py`).
+- **What 0.4.0 writes:** nothing. A PostgreSQL store keeps NULL. NULL, a store whose `protocol_v2` doesn't
+  have the column yet, and a hand-written `'postgres'` are all PostgreSQL.
+- **How openers read it:** every opener reads the kind beside its `min_reader` gate, without naming the
+  column, because a store from before 0.4.0 lacks it until its ingest adds it under the ingest lease.
+- **Any other kind is refused** before anything is written.
+- **A new source** writes its kind, and its first store also raises `min_reader` (see Formats), so a build
+  without that kind refuses the store before reading its kind.
+
 ## Formats
 
 - **PostgreSQL** keeps change-log formats 2 and 3 exactly ([log-format.md](log-format.md)).

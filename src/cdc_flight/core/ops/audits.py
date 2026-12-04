@@ -25,6 +25,7 @@ from typing import Literal
 
 import duckdb
 
+from cdc_flight.core import kinds
 from cdc_flight.core.backfill.generations import ACTIVE
 from cdc_flight.core.log.format3 import READER
 from cdc_flight.core.runtime.config import quoted
@@ -298,6 +299,7 @@ def _audit(run, database, source_id, mirror, lease_seconds, previous, shape):
         protocol is None
         or protocol["format_version"] not in (2, 3)
         or protocol["min_reader"] > READER
+        or not kinds.supported(protocol["source_kind"])
     ):
         run.inconclusive(
             log_audits + log_pairs + mirror_audits + mirror_pairs,
@@ -382,7 +384,10 @@ def _audit(run, database, source_id, mirror, lease_seconds, previous, shape):
 
 def _log_sql(s, retention):
     # One row of nested values, so the change log is one statement.
-    protocol = f"(SELECT struct_pack(format_version,min_reader) FROM {s}protocol_v2 WHERE id=1)"
+    protocol = (
+        f"(SELECT struct_pack(format_version,min_reader,source_kind:={kinds.SQL}) "
+        f"FROM {s}protocol_v2 p WHERE id=1)"
+    )
     source = (
         "(SELECT struct_pack(epoch,confirmed_lsn,open_unit_anchor,token,lifecycle,"
         "holder_set:=holder IS NOT NULL,expires_set:=expires_at IS NOT NULL,"

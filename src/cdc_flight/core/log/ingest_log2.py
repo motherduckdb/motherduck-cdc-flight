@@ -12,6 +12,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from cdc_flight.core import kinds
 from cdc_flight.core.apply import catalog_checks
 from cdc_flight.core.backfill import lifecycle_commands as lc
 from cdc_flight.core.log import format3 as f3
@@ -636,13 +637,14 @@ class IngestLog2(LogBase):
             "SELECT s.epoch,s.confirmed_lsn,s.open_unit_anchor,p.active_revision,"
             "p.binding_hash,u.tail_commit,u.last_commit,u.last_end,u.frame_count,"
             "(SELECT count(*) FROM {s}chunks_v2 c WHERE c.epoch=s.epoch "
-            "AND c.unit_start_lsn=s.open_unit_anchor),p.format_version,p.min_reader "
+            f"AND c.unit_start_lsn=s.open_unit_anchor),p.format_version,p.min_reader,{kinds.SQL} "
             "FROM {s}source s CROSS JOIN {s}protocol_v2 p LEFT JOIN {s}units_v2 u "
             "ON u.epoch=s.epoch AND u.unit_start_lsn=s.open_unit_anchor "
             "WHERE s.id=1 AND p.id=1"
         ).fetchone()
         if row is None or row[10] != self.config.format_version or row[11] > READER:
             raise SourceMismatch("unsupported or unregistered source format")
+        kinds.check(row[12])
         epoch, confirmed, anchor, revision, binding = row[:5]
         if binding != self.config.text_binding.digest.hex():
             raise SourceMismatch("source binding mismatch")
@@ -737,10 +739,12 @@ class IngestLog2(LogBase):
     def _protocol(self):
         row = self.execute(
             "SELECT format_version,min_reader,binding_hash,active_revision,"
-            "(SELECT open_unit_anchor FROM {s}source WHERE id=1),server_major,binding_json FROM {s}protocol_v2 WHERE id=1"
+            "(SELECT open_unit_anchor FROM {s}source WHERE id=1),server_major,binding_json,"
+            f"{kinds.SQL},{kinds.PRESENT_SQL} FROM {{s}}protocol_v2 p WHERE id=1"
         ).fetchone()
         if row is None or row[0] not in READABLE or row[1] > READER:
             raise SourceMismatch("protocol binding or reader capability mismatch")
+        kinds.check(row[7])
         return row
 
     def protocol_changed(self, reason, recorded, observed, anchor, protocol=None):
@@ -797,10 +801,29 @@ class IngestLog2(LogBase):
             raise FenceLost("ingest lease, epoch, slot or unit configuration changed")
 
     def acquire(self, run_id):
-        self._protocol()
+        protocol = self._protocol()
         result = super().acquire(run_id)
         self._days = None
+        if not protocol[8]:
+            self._add_source_kind()
         return result
+
+    def _add_source_kind(self):
+        """A store from before 0.4.0 gains protocol_v2.source_kind (NULL: PostgreSQL), once,
+        under this run's lease: the ALTER and the guard commit together. A concurrent writer's
+        conflict leaves it for the next run; until then every opener reads the missing column
+        as PostgreSQL (kinds.SQL)."""
+        try:
+            with self.transaction():
+                self.execute(
+                    "ALTER TABLE {s}protocol_v2 ADD COLUMN IF NOT EXISTS source_kind VARCHAR"
+                )
+                self.guard()
+        except GuardedIngestConflict:
+            pass
+        except duckdb.TransactionException as exc:
+            if not is_conflict(exc):
+                raise
 
     def activate_config(self, unit_config):
         """A lease-guarded revision change at a drained complete boundary only.
