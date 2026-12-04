@@ -11,6 +11,7 @@ not only that the two folds agree.
 import math
 
 import pytest
+from srcscan import rel, src_files
 from test_sql_fold_e2e import DEL, UPD, I, O, run_pair
 
 from cdc_flight import mirror, sql_fold
@@ -169,18 +170,16 @@ def test_without_the_canonical_rule_the_review_repro_diverges(tmp_path, monkeypa
 def test_every_production_fold_call_passes_float_keys():
     """`float_keys` is keyword-required, and every call site in src/ passes it
     (the generation path and backfill catch-up go through Apply.fold_batch)."""
-    import pathlib
     import re
 
-    src = pathlib.Path(mirror.__file__).parent
     calls = []
-    for path in sorted(src.glob("*.py")):
+    for path in src_files():
         text = path.read_text()
         for m in re.finditer(r"(?<![\w.])(?:mirror2?\.)?fold\(", text):
             line = text[: m.start()].count("\n") + 1
             if text[max(0, m.start() - 4) : m.start()] == "def ":
                 continue
-            calls.append((path.name, line, text[m.start() : m.start() + 300]))
+            calls.append((rel(path), line, text[m.start() : m.start() + 300]))
     assert calls, "no fold call found"
     for name, line, call in calls:
         assert "float_keys=" in call.split(")\n")[0] or "float_keys=" in call[:300], (name, line)

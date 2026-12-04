@@ -5,6 +5,8 @@ import ast
 import re
 from pathlib import Path
 
+from srcscan import src_files
+
 from cdc_flight import catalog_checks, mirror
 from cdc_flight.hold_codes import HOLD_CODES
 from cdc_flight.ingest_common import MEMBERSHIP_HOLDS, VALIDATION_HOLDS
@@ -13,7 +15,7 @@ SRC = Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
 
 
 def _blocked_calls():
-    for path in sorted(SRC.glob("*.py")):
+    for path in src_files():
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "Blocked":
@@ -79,7 +81,7 @@ WRITE = re.compile(r"(UPDATE \{m\}apply_state SET|INSERT INTO \{m\}apply_state)"
 
 
 def _apply_state_writes():
-    for path in sorted(SRC.glob("*.py")):
+    for path in src_files():
         text = path.read_text()
         tree = ast.parse(text)
         for node in ast.walk(tree):

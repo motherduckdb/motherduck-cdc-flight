@@ -8,6 +8,8 @@ helper any more.
 import pathlib
 import re
 
+from srcscan import rel, src_files
+
 from cdc_flight import positions
 from cdc_flight.positions import PRIMARY, STANDBY
 
@@ -44,9 +46,9 @@ def test_no_position_function_is_spelled_outside_the_helper():
     """The eight sites go through positions.py: a new raw read would bypass the role."""
     raw = re.compile(r"pg_current_wal_(flush_)?lsn\(|pg_last_wal_replay_lsn\(")
     found = {
-        path.name
-        for path in SRC.glob("*.py")
-        if path.name != "positions.py" and raw.search(path.read_text())
+        rel(path)
+        for path in src_files()
+        if rel(path) != "positions.py" and raw.search(path.read_text())
     }
     assert found == set(), found
 
