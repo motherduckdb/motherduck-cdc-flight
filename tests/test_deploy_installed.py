@@ -477,7 +477,15 @@ with open(built, "w") as f:
     f.write(build_notifier.source())
 for name in [n for n in sys.modules if n == "cdc_flight" or n.startswith("cdc_flight.")]:
     del sys.modules[name]  # the built file stands alone: nothing of the package
-sys.path[:] = [p for p in sys.path if p not in (SITE, TESTS)]
+
+
+class NoPackage:  # the site stays on sys.path (duckdb is there), but cdc_flight can't load
+    def find_spec(self, name, path=None, target=None):
+        if name == "cdc_flight" or name.startswith("cdc_flight."):
+            raise ImportError(f"the built notifier imported {name} from the package")
+
+
+sys.meta_path.insert(0, NoPackage())
 import duckdb
 real, opened, posted = duckdb.connect, [], []
 
@@ -513,8 +521,7 @@ def test_the_installed_notifier_build_runs_to_its_end(installed, tmp_path):
     exits 0, and runs on the four embedded modules alone (no file of the package)."""
     found = probe(
         installed,
-        f"SITE, TESTS, TMP = {str(installed)!r}, {str(ROOT / 'tests')!r}, {str(tmp_path)!r}\n"
-        + NOTIFIER,
+        f"TMP = {str(tmp_path)!r}\n" + NOTIFIER,
         tmp_path,
     )
     assert found["code"] == 0
