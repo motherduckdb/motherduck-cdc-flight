@@ -361,9 +361,9 @@ the replay position, delete-source's split). CI's `replica` job runs them on the
 `.github/workflows/ci.yml` runs on pull requests and on pushes to `main`.
 
 - A lint job runs `ruff check` and `ruff format --check`.
-- Pull requests run six PG16 shards and either full shards or focused compatibility
-  jobs on PG13 and PG18. Pushes to `main` and the release workflow run four full
-  shards on each major. See [CI selection and evidence](testing.md#ci-github-actions).
+- Pull requests run six PG16 shards and either compatibility jobs or shards
+  covering the remaining PostgreSQL test corpus on PG13 and PG18. Pushes to
+  `main` and the release workflow run four full shards on each major. See [CI selection and evidence](testing.md#ci-github-actions).
 
 The workflow uses no secrets. MotherDuck variants and benchmarks skip, as they do
 locally without `CDC_TEST_MD` and `CDC_BENCHMARK`. The servers start from

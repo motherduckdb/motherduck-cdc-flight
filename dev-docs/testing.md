@@ -129,13 +129,26 @@ two pytest workers per runner. The SSH job owns the two online dependency
 resolution cases. The PG16 shards publish JUnit XML with node IDs and skip
 reasons for comparison against a standalone PG16 run.
 
-A PR whose changed paths are all Markdown files under `docs/` also runs a
-compatibility job on PG13 and another on PG18. The planner compares the PR head
-against the merge base, including deleted paths and both sides of renames.
-Any other changed path, empty or unclassifiable diff, or the `full-matrix`
-label runs the full suite on both majors. Adding the label starts a new run.
-Pushes to `main` and the release workflow always run the full three-major
-matrix, four shards per major. The replica checks run on PG16 and PG18.
+A PR qualifies for the narrower PG13 and PG18 jobs only when all changed paths
+are in the reviewed zones. These include `docs/`, the Dive app and gallery,
+Python modules in R6's enforced core zone, and tests whose import closure
+and collected fixtures and marks avoid PostgreSQL. The planner checks test
+modules that depend on a changed test as well. The core zone excludes the
+source capability interface, runtime and connection configuration, mirror type
+mapping, and the format and spool modules that carry PostgreSQL protocol data.
+Non-Python source files, remaining flat modules, source adapters, harnesses,
+workflow files, lockfiles and unknown paths require the full PR matrix.
+
+The planner comes from the merge base. It compares both sides of renames and
+deletions. An empty or unclassifiable diff, a missing base planner, or the
+`full-matrix` label selects the full PR matrix. Adding the label starts a new
+run. Full PR shards on PG13 and PG18 still omit the five DuckDB-only modules
+that run on PG16: `test_sql_fold_e2e`, `test_sql_fold`, `test_float_keys`,
+`test_format3_store` and `test_column_retire`.
+
+Pushes to `main` and the release workflow always run every module on all
+three majors, with four shards per major. The release maintainers watch
+and triages red main-push matrix runs. Replica checks run on PG16 and PG18.
 PostgreSQL 13 has no supported standby logical capture.
 
 The compatibility jobs select the `pg_compat` families. They cover the
@@ -155,6 +168,7 @@ CDC_TEST_SHARD=2/6 uv run pytest -q -k 'not benchmark' -n 2
 
 - `tests/ci_shard.py` assigns whole files to the lightest shard, heaviest file
   first, using `tests/ci_weights.json`. An unweighted file gets the median.
+  A stale table only unbalances the shards and never drops a test.
   Without `CDC_TEST_SHARD` the full collection runs.
 - To regenerate the weights, use a complete three-major run from `main`.
   Concatenate the four logs from each major into one file per major. Shards

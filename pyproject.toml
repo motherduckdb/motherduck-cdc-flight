@@ -54,6 +54,7 @@ dev = [
     "pytest-xdist>=3.6,<4",
     "basedpyright==1.40.2",
     "motherduck-cdc-flight[ssh]",
+    "pyyaml>=6,<7",
 ]
 
 [build-system]

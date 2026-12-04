@@ -1,8 +1,12 @@
 import importlib.util
+import json
+import os
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+import yaml
 from pg_compat import COMPAT_FAMILIES, Gate
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "ci_postgres.py"
@@ -32,7 +36,10 @@ def test_pr_paths_include_both_sides_of_renames_and_deletions(monkeypatch):
 
     monkeypatch.setattr(subprocess, "check_output", git)
     assert ci.narrow_pull_request(pr)
-    changed = b"src/old.py\0docs/new.md\0"
+    changed = b"src/old.py\0docs/new.txt\0"
+    assert not ci.narrow_pull_request(pr)
+    changed = b"src/cdc_flight/sources/postgres/new.py\0src/cdc_flight/core/new.py\0"
+    monkeypatch.setattr(Path, "is_file", lambda path: True)
     assert not ci.narrow_pull_request(pr)
     changed = b""
     assert not ci.narrow_pull_request(pr)
@@ -74,3 +81,126 @@ def test_aggregate_gate_rejects_extra_or_duplicate_jobs():
 def test_a_missing_compatibility_family_fails_collection(missing):
     with pytest.raises(pytest.UsageError, match=missing):
         Gate(COMPAT_FAMILIES, {}).require_families(COMPAT_FAMILIES - {missing}, "collected")
+
+
+@pytest.mark.parametrize(
+    ("filename", "expected"),
+    [
+        ("docs/layout.svg", "safe"),
+        ("dive/src/screens/source.tsx", "safe"),
+        ("dive/runtime/main.tsx", "safe"),
+        ("dive/gallery.html", "safe"),
+        ("dive/package-lock.json", "full"),
+        ("src/cdc_flight/core/ops/alert.py", "safe"),
+        ("src/cdc_flight/core/log/format2.py", "full"),
+        ("src/cdc_flight/core/runtime/runtime.py", "full"),
+        ("src/cdc_flight/core/apply/stored.sql", "full"),
+        ("src/cdc_flight/sources/postgres/catalog.py", "full"),
+        ("src/cdc_flight/ingest.py", "full"),
+        ("tests/test_example.py", "test"),
+        ("tests/pgstream.py", "full"),
+        ("tests/conftest.py", "full"),
+        ("tests/test_md_policy.py", "full"),
+        ("tests/test_perf_harness.py", "full"),
+        ("tests/test_layout.py", "full"),
+        ("tests/fixtures/settings.json", "full"),
+        ("flights/authority.json", "full"),
+        ("scripts/ci_postgres.py", "full"),
+        (".github/workflows/ci.yml", "full"),
+        ("pyproject.toml", "full"),
+        ("uv.lock", "full"),
+        ("unknown.txt", "full"),
+    ],
+)
+def test_reviewed_zones(filename, expected):
+    assert ci.path_kind(Path(filename), has_zones=True) == expected
+
+
+def test_core_without_zone_enforcement_requires_full():
+    assert ci.path_kind(Path("src/cdc_flight/core/errors.py"), has_zones=False) == "full"
+
+
+def test_test_imports_and_consumers_are_followed_transitively(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    tests = Path("tests")
+    tests.mkdir()
+    good = tests / "test_safe.py"
+    good.write_text("import pytest\n")
+    assert ci.collectable_tests([good]) == [good]
+
+    (tests / "test_consumer.py").write_text("import test_safe\nimport test_bridge\n")
+    (tests / "test_bridge.py").write_text("from cdc_flight.sources.postgres import capture\n")
+    assert not ci.collectable_tests([good])
+    assert not ci.collectable_tests([tests / "test_consumer.py"])
+
+    (tests / "test_consumer.py").unlink()
+    core = Path("src/cdc_flight/core")
+    core.mkdir(parents=True)
+    (core / "helper.py").write_text("from .deeper import unused\n")
+    (core / "deeper.py").write_text("from cdc_flight.sources.postgres import types\n")
+    good.write_text("from cdc_flight.core import helper\n")
+    assert not ci.collectable_tests([good])
+
+
+@pytest.mark.parametrize(
+    ("source", "expected"),
+    [
+        ("def test_plain(tmp_path): pass\n", 0),
+        ("import pytest\n@pytest.mark.postgres\ndef test_marked(): pass\n", 1),
+        ("def test_fixture(simple): pass\n", 1),
+        ("# no collected tests\n", 1),
+    ],
+)
+def test_real_collection_checks_markers_and_fixture_closure(tmp_path, source, expected):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/conftest.py").write_text(
+        "import pytest\n@pytest.fixture\ndef pg_dsn(): pass\n"
+        "@pytest.fixture\ndef simple(pg_dsn): pass\n"
+    )
+    (tmp_path / "tests/test_example.py").write_text(source)
+    result = subprocess.run(
+        [sys.executable, "-I", str(SCRIPT), "inspect-collection", "tests/test_example.py"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == expected, result.stdout + result.stderr
+
+
+def workflow_jobs(name):
+    path = SCRIPT.parents[1] / ".github" / "workflows" / name
+    return yaml.safe_load(path.read_text())["jobs"]
+
+
+@pytest.mark.parametrize("workflow,gate", [("ci.yml", "gate"), ("postgres.yml", "verify")])
+def test_gate_depends_on_every_other_workflow_job(workflow, gate):
+    jobs = workflow_jobs(workflow)
+    assert set(jobs[gate]["needs"]) == jobs.keys() - {gate}
+
+
+def test_missing_trusted_planner_never_uses_the_pr_head(tmp_path):
+    step = next(
+        step for step in workflow_jobs("postgres.yml")["plan"]["steps"] if step.get("id") == "plan"
+    )
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts/ci_postgres.py").write_text("raise AssertionError('head planner ran')\n")
+    output = tmp_path / "outputs"
+    subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
+        cwd=tmp_path,
+        env=os.environ
+        | {
+            "GITHUB_EVENT_NAME": "pull_request",
+            "PR_BASE": "missing",
+            "PR_HEAD": "missing",
+            "RUNNER_TEMP": str(tmp_path),
+            "GITHUB_OUTPUT": str(output),
+        },
+        capture_output=True,
+        check=True,
+    )
+    result = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    tests, replicas = ci.plan(True)
+    assert json.loads(result["tests"]) == {"include": tests}
+    assert json.loads(result["replicas"]) == {"include": replicas}
+    assert json.loads(result["expected"]) == [row["name"] for row in tests + replicas]
