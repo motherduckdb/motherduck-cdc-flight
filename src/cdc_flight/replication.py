@@ -23,6 +23,7 @@ from psycopg import pq
 from psycopg2.extensions import make_dsn
 
 from cdc_flight.core.errors import SlotUnusable
+from cdc_flight.sources.postgres.capture import race_message
 
 PG_EPOCH_US = 946_684_800_000_000  # 2000-01-01 in Unix microseconds
 HEADER = 25  # 'w' + data_start + wal_end + send time
@@ -33,9 +34,6 @@ class ReplicationError(RuntimeError):
     text, which can echo host or user names."""
 
 
-# PostgreSQL's decoding race at slot creation (sources/postgres/capture.py): SQLSTATE XX000
-# with this elog text, which is never translated.
-RACE_SQLSTATE, RACE_TEXT = b"XX000", b"pg_attribute catalog is missing"
 SLOT_UNUSABLE = (
     'the replication slot can\'t decode (a PostgreSQL race at its creation); use the "Recover slot" '
     "action, then resync every table"
@@ -47,12 +45,12 @@ class SlotRace(ReplicationError, SlotUnusable):
 
 
 def _race(result):
-    """True when a failed result is PostgreSQL's decoding race (by SQLSTATE and elog text)."""
+    """True when a failed result is PostgreSQL's decoding race (sources/postgres/capture.py)."""
     if result is None:
         return False
     sqlstate = result.error_field(pq.DiagnosticField.SQLSTATE) or b""
     primary = result.error_field(pq.DiagnosticField.MESSAGE_PRIMARY) or b""
-    return sqlstate == RACE_SQLSTATE and RACE_TEXT in primary
+    return race_message(sqlstate.decode("ascii", "replace"), primary.decode("utf-8", "replace"))
 
 
 @dataclass(frozen=True)

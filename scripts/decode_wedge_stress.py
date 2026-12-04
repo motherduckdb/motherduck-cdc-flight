@@ -1,7 +1,8 @@
 """Throwaway server only: stress a PostgreSQL logical-decoding race at slot creation.
 
 A newly created logical slot can be unusable from its first START_REPLICATION: decoding fails with
-"pg_attribute catalog is missing N attribute(s) for relation OID ...", the same on every retry. It happens
+"pg_attribute catalog is missing N attribute(s) for relation OID ..." (PostgreSQL 13: "catalog is missing N
+attribute(s) for relid ..."), the same on every retry. It happens
 when another session creates a table and alters it, in two transactions, while the slot is being built.
 
 This script reproduces that shape on a server you can throw away:
@@ -18,6 +19,7 @@ DDL session's error if it stopped (a stopped DDL session makes "no wedges" meani
 
 import json
 import os
+import re
 import sys
 import threading
 import time
@@ -29,7 +31,8 @@ import psycopg2.extras
 DSN = os.environ["CDC_WEDGE_DSN"]
 SECONDS = float(sys.argv[1])
 DB = "decode_wedge_stress"
-WEDGE = "pg_attribute catalog is missing"
+# Both wordings of the elog (13, and 14 and later); kept standalone, so not imported from cdc_flight.
+WEDGE = re.compile(r"catalog is missing \d+ attribute\(s\) for rel(?:id|ation OID) \d+")
 
 
 def connect(db, **options):
@@ -121,7 +124,7 @@ def main():
             error = start(name)
             if error is not None:
                 retries = [start(name), start(name)]
-                if WEDGE in error:
+                if WEDGE.search(error):
                     wedged += 1
                 else:
                     other += 1
