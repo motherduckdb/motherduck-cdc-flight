@@ -1,3 +1,4 @@
+import ast
 import importlib.util
 import json
 import os
@@ -366,3 +367,34 @@ def test_partial_gate_plans_known_docs_only(tmp_path, monkeypatch, paths, labels
     assert any(name.startswith("partial tests") for name in jobs) == expected_name.startswith(
         "partial tests"
     )
+
+
+def literal_path(node):
+    """Find literal path suffixes in direct strings, Path(...), and / joins."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        parts = (literal_path(node.left), literal_path(node.right))
+        return "/".join(part for part in parts if part)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "Path":
+        return "/".join(part for arg in node.args if (part := literal_path(arg)))
+    return ""
+
+
+def test_partial_corpus_contains_the_static_docs_and_presentation_readers():
+    root = SCRIPT.parents[1]
+    presentation = {path.as_posix() for path in ci.PARTIAL_UI_FILES}
+    readers = set()
+    for file in (root / "tests").glob("test_*.py"):
+        # Count path-shaped literals conservatively, even if a particular use
+        # only checks existence. Ignore prose and SQL that happen to cite a doc.
+        for node in ast.walk(ast.parse(file.read_text(), filename=str(file))):
+            path = literal_path(node)
+            if path in presentation or (
+                not any(char.isspace() for char in path)
+                and (path == "docs" or path.startswith("docs/"))
+            ):
+                readers.add(file.relative_to(root).as_posix())
+                break
+    assert readers
+    assert readers <= set(ci.PARTIAL_PG16_FILES), sorted(readers - set(ci.PARTIAL_PG16_FILES))

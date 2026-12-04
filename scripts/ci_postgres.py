@@ -71,6 +71,7 @@ PARTIAL_PG16_FILES = tuple(
         "arrow_spool",
         "authority",
         "backfill_sql_fold",
+        "ci_postgres",
         "column_retire",
         "deploy_flights",
         "dist",
