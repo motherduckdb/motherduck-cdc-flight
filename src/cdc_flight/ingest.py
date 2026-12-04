@@ -15,16 +15,8 @@ import duckdb
 from cdc_flight.core.adapter import Position
 from cdc_flight.ingest_backend import Backend2
 from cdc_flight.ingest_log import FenceLost, GuardedIngestConflict, LeaseBusy, SourceMismatch
-from cdc_flight.positions import (
-    role_of,
-)
-from cdc_flight.preflight import (
-    check,
-    connect,
-)
 from cdc_flight.retention import is_conflict
-from cdc_flight.source_label import Guard
-from cdc_flight.sources.postgres import catalog, retention, slots, stream
+from cdc_flight.sources.postgres import catalog, retention, session, slots, stream
 from cdc_flight.sources.postgres import marker as marker_capability
 
 logger = logging.getLogger(__name__)
@@ -144,14 +136,14 @@ def observe_after_failure(config, slot, observe):
         observe["lifecycle"] = "deleting_or_deleted"
         return
     try:
-        regular = connect(config)
+        regular = session.connect(config)
         try:
             observe["slots"] = slots.observed_slots(
                 regular,
                 config.slot,
                 slot or config.slot,
                 observe.get("epoch"),
-                role=role_of(config.heartbeat_writer),
+                role=session.role(config),
             )
             observe["slots_read_now"] = True  # no lease: stamped with the write's time
         finally:
@@ -213,7 +205,7 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         slot = log.registered_slot()
         from cdc_flight.releases import identity_default_from
 
-        info = check(
+        info = session.check(
             config,
             slot=slot,
             registry=log.registry(),
@@ -252,13 +244,13 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         # steady state); unmanaged rows join key_columns before the spool needs them.
         log.record_tables(info.held, info.present, info.unmanaged, info.held_names)
         reported = membership(log, info)  # from the cached registry, before finish clears it
-        regular = connect(config)
+        regular = session.connect(config)
         # Column exclusion's starting sets and live catalog check (format 3), under the lease.
         if hasattr(backend, "setup_exclusions"):
             backend.setup_exclusions(recovery, regular)
         # The source label's withhold check (ops only): this connection's effective
         # values, kept in memory; never raises, fails closed.
-        observe["label_guard"] = Guard.from_connection(regular)
+        observe["label_guard"] = session.label_guard(regular)
         # Keys read now, under the lease, held for everything captured so far.
         # Preflight's view predates the lease and may be stale.
         record_catalog_keys(log, regular, info, boundary, config)
@@ -269,7 +261,7 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
                 log.slot_name,
                 log.epoch,
                 extra=log.previous_slots(),
-                role=role_of(config.heartbeat_writer),
+                role=session.role(config),
             )
         except Exception as exc:  # observation never fails a run
             logger.warning("slot observation failed (%s)", type(exc).__name__)
