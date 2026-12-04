@@ -22,11 +22,11 @@ from cdc_flight import ops_apply, ops_compact, ops_ingest
 from cdc_flight.apply import TableResult
 from cdc_flight.backfill import Backfill
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.compact import run_compaction
 from cdc_flight.config import BackfillConfig, IngestConfig
+from cdc_flight.core.log.compact import run_compaction
+from cdc_flight.core.log.ingest_log import IngestLog
+from cdc_flight.core.log.ingest_log2 import IngestConfig2
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log import IngestLog
-from cdc_flight.ingest_log2 import IngestConfig2
 from cdc_flight.ops import write_audit
 from cdc_flight.preflight import check, query
 from cdc_flight.sources.postgres import slots as slot_obs
@@ -509,7 +509,7 @@ def test_compaction_status_carries_the_recorded_expirations(stores, tmp_path, op
 
 
 def test_the_expirations_window_fits_the_records_kept():
-    from cdc_flight.compact import RECORD_DAYS
+    from cdc_flight.core.log.compact import RECORD_DAYS
 
     assert ops_compact.EXPIRATION_DAYS <= RECORD_DAYS
 

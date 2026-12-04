@@ -23,7 +23,7 @@ log = open_log(con, config)  # use the recorded format-2 configuration
 config = log.config
 stage = settings["stage"]
 if stage == "mid_chunk":
-    from cdc_flight.spool2 import Spool
+    from cdc_flight.core.log.spool2 import Spool
 
     def dies(self):
         os._exit(77)  # while building a chunk's Arrow table, before any append

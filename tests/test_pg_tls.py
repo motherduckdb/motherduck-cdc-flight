@@ -24,7 +24,7 @@ from test_format2_protocol import binding
 from cdc_flight import ops_apply, ops_ingest, pg_ca, preflight
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.config import IngestConfig
-from cdc_flight.format2 import UnitConfig
+from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.replication import ReplicationStream
 from cdc_flight.runtime import open_log
 

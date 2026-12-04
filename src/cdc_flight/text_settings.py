@@ -1,6 +1,6 @@
 """Closed PostgreSQL text-output contract shared by bootstrap and streaming."""
 
-from cdc_flight.format2 import OUTPUT_SETTINGS
+from cdc_flight.core.log.format2 import OUTPUT_SETTINGS
 
 # server_encoding is read-only: bootstrap verifies UTF8 rather than setting it.
 DEFAULT_SETTINGS = tuple(

@@ -5,8 +5,8 @@ reach (a test pins that no command reaches this module). The methods not yet rou
 NotImplementedError naming the refactor PR that routes them.
 """
 
-from cdc_flight import format3
 from cdc_flight.core.adapter import LogFormat
+from cdc_flight.core.log import format3
 from cdc_flight.sources.postgres.types import PostgresTypes
 
 

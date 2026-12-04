@@ -155,40 +155,40 @@ WHY: Mapping[tuple[str, str], str] = {
 # Inventories (tests only): module:qualname -> (status, write statements), checked both
 # ways by tests/test_lifecycle_commands.py.
 SOURCE: Mapping[str, tuple[str, int]] = {
-    "ingest_common:LogBase.register": ("spec", 1),
-    "ingest_common:LogBase.record_created": ("spec", 1),
+    "core.log.ingest_common:LogBase.register": ("spec", 1),
+    "core.log.ingest_common:LogBase.record_created": ("spec", 1),
     "delete_source:delete_source.action": ("spec", 2),
-    "ingest_log2:IngestLog2.begin_epoch": ("spec", 1),
+    "core.log.ingest_log2:IngestLog2.begin_epoch": ("spec", 1),
     # The source lease: spec'd by reference (its SQL shared with every ingest run).
-    "ingest_common:GUARD": ("lease", 1),
-    "ingest_common:LogBase.acquire": ("lease", 1),
-    "ingest_common:RELEASE": ("lease", 1),
+    "core.log.ingest_common:GUARD": ("lease", 1),
+    "core.log.ingest_common:LogBase.acquire": ("lease", 1),
+    "core.log.ingest_common:RELEASE": ("lease", 1),
     # ingest's checkpoint and protocol bookkeeping (the hot path): a later PR.
-    "ingest_log2:IngestLog2._record_progress": ("out_of_scope", 1),
-    "ingest_log2:IngestLog2.append": ("out_of_scope", 1),
-    "ingest_log2:IngestLog2.protocol_changed": ("out_of_scope", 1),
+    "core.log.ingest_log2:IngestLog2._record_progress": ("out_of_scope", 1),
+    "core.log.ingest_log2:IngestLog2.append": ("out_of_scope", 1),
+    "core.log.ingest_log2:IngestLog2.protocol_changed": ("out_of_scope", 1),
     # The format-3 cutover's registered identity (dev-docs/log-format.md, format 3).
-    "ingest_log2:IngestLog2.cut_to_format3": ("out_of_scope", 1),
-    "retention2:Retention2.drop_partition": ("out_of_scope", 1),
+    "core.log.ingest_log2:IngestLog2.cut_to_format3": ("out_of_scope", 1),
+    "core.log.retention2:Retention2.drop_partition": ("out_of_scope", 1),
 }
 SOURCE_EPOCHS: Mapping[str, tuple[str, int]] = {
-    "ingest_log2:IngestLog2._record_initial_epoch": ("spec", 1),  # register's
-    "ingest_log2:IngestLog2.begin_epoch": ("spec", 1),
+    "core.log.ingest_log2:IngestLog2._record_initial_epoch": ("spec", 1),  # register's
+    "core.log.ingest_log2:IngestLog2.begin_epoch": ("spec", 1),
 }
 TABLES: Mapping[str, tuple[str, int]] = {
-    "ingest_common:LogBase.register": ("spec", 1),
-    "ingest_log2:IngestLog2.begin_epoch": ("spec", 1),
-    "retention_common:RetentionBase._transfer": ("spec", 1),
-    "retention_common:RetentionBase._expire": ("spec", 1),
+    "core.log.ingest_common:LogBase.register": ("spec", 1),
+    "core.log.ingest_log2:IngestLog2.begin_epoch": ("spec", 1),
+    "core.log.retention_common:RetentionBase._transfer": ("spec", 1),
+    "core.log.retention_common:RetentionBase._expire": ("spec", 1),
     # The registry hold/key machine: a later change.
-    "ingest_common:LogBase.record_tables": ("out_of_scope", 4),
-    "ingest_log2:IngestLog2._activate_append": ("out_of_scope", 1),
-    "ingest_log2:IngestLog2._activate_keys": ("out_of_scope", 2),
-    "ingest_log2:IngestLog2._record_keys": ("out_of_scope", 4),
+    "core.log.ingest_common:LogBase.record_tables": ("out_of_scope", 4),
+    "core.log.ingest_log2:IngestLog2._activate_append": ("out_of_scope", 1),
+    "core.log.ingest_log2:IngestLog2._activate_keys": ("out_of_scope", 2),
+    "core.log.ingest_log2:IngestLog2._record_keys": ("out_of_scope", 4),
     # Column exclusion's registry state, with its recorded change (exclusion.py).
-    "ingest_log2:IngestLog2._write_exclusion_changes": ("out_of_scope", 1),
-    "ingest_log2:IngestLog2.activate_member": ("out_of_scope", 2),
-    "ingest_log2:IngestLog2.append": ("out_of_scope", 1),
+    "core.log.ingest_log2:IngestLog2._write_exclusion_changes": ("out_of_scope", 1),
+    "core.log.ingest_log2:IngestLog2.activate_member": ("out_of_scope", 2),
+    "core.log.ingest_log2:IngestLog2.append": ("out_of_scope", 1),
     "membership:_add": ("out_of_scope", 1),
     "membership:_add_append": ("out_of_scope", 1),
     "membership:_relabel": ("out_of_scope", 1),
@@ -197,36 +197,39 @@ TABLES: Mapping[str, tuple[str, int]] = {
     # columns" action (exclusion.py).
     "membership:add_table.action": ("out_of_scope", 1),
     "membership:exclude_columns.action": ("out_of_scope", 1),
-    "retention_common:RetentionBase.statements": ("out_of_scope", 1),  # upgrade DDL
+    "core.log.retention_common:RetentionBase.statements": ("out_of_scope", 1),  # upgrade DDL
 }
 PINS: Mapping[str, tuple[str, int]] = {
-    "retention_common:RetentionBase._register_generation": ("spec", 1),
-    "retention_common:RetentionBase._put": ("spec", 1),
-    "retention_common:RetentionBase._transfer": ("spec", 1),
-    "retention_common:RetentionBase._expire": ("spec", 1),
-    "retention_common:RetentionBase.advance": ("spec", 1),
-    "retention2:Retention2.advance": ("spec", 1),
-    "retention_common:RetentionBase._release": ("spec", 2),
+    "core.log.retention_common:RetentionBase._register_generation": ("spec", 1),
+    "core.log.retention_common:RetentionBase._put": ("spec", 1),
+    "core.log.retention_common:RetentionBase._transfer": ("spec", 1),
+    "core.log.retention_common:RetentionBase._expire": ("spec", 1),
+    "core.log.retention_common:RetentionBase.advance": ("spec", 1),
+    "core.log.retention2:Retention2.advance": ("spec", 1),
+    "core.log.retention_common:RetentionBase._release": ("spec", 2),
     "membership:_release_pins": ("spec", 1),
 }
 # The only statements that may assign these {s}source columns (INSERT or SET):
 SOURCE_COLUMN_WRITERS: Mapping[str, Mapping[str, int]] = {
     "lifecycle": {"delete_source:delete_source.action": 2},
-    "epoch": {"ingest_common:LogBase.register": 1, "ingest_log2:IngestLog2.begin_epoch": 1},
+    "epoch": {
+        "core.log.ingest_common:LogBase.register": 1,
+        "core.log.ingest_log2:IngestLog2.begin_epoch": 1,
+    },
     "slot_name": {
-        "ingest_common:LogBase.register": 1,
-        "ingest_log2:IngestLog2.begin_epoch": 1,
+        "core.log.ingest_common:LogBase.register": 1,
+        "core.log.ingest_log2:IngestLog2.begin_epoch": 1,
         "delete_source:delete_source.action": 1,
     },
     # Replica capture: the mode and the standby's timeline, written once.
-    "heartbeat_writer": {"ingest_common:LogBase.register": 1},
-    "timeline_id": {"ingest_common:LogBase.register": 1},
+    "heartbeat_writer": {"core.log.ingest_common:LogBase.register": 1},
+    "timeline_id": {"core.log.ingest_common:LogBase.register": 1},
 }
 # The only {s}tables INSERT sites, each in a transaction that writes the source row
 # (begin_epoch's every-row premise), with that write.
 TABLES_INSERT_SITES: Mapping[str, str] = {
-    "ingest_common:LogBase.register": "the source INSERT, in the same transaction",
-    "ingest_common:LogBase.record_tables": "self.guard() first in its transaction",
-    "ingest_log2:IngestLog2.activate_member": "membership's source-guarded transaction",
-    "ingest_log2:IngestLog2._activate_append": "only via activate_member",
+    "core.log.ingest_common:LogBase.register": "the source INSERT, in the same transaction",
+    "core.log.ingest_common:LogBase.record_tables": "self.guard() first in its transaction",
+    "core.log.ingest_log2:IngestLog2.activate_member": "membership's source-guarded transaction",
+    "core.log.ingest_log2:IngestLog2._activate_append": "only via activate_member",
 }

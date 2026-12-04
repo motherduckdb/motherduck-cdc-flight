@@ -16,7 +16,7 @@ fails closed: every non-key column is excluded from that message on, and the tab
 import json
 from dataclasses import dataclass
 
-from cdc_flight.format3 import exclusion_hash
+from cdc_flight.core.log.format3 import exclusion_hash
 
 # The release level from which every command that opens the change log handles EXCLUDED
 # cells (apply folds them), so a configured exclusion may activate (exclusion_ready).

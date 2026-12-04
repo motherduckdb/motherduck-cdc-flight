@@ -31,9 +31,9 @@ from dataclasses import dataclass, field, replace
 from cdc_flight import lifecycle_commands as lc
 from cdc_flight.action_types import Refused
 from cdc_flight.config import quoted, table_name
-from cdc_flight.ingest_common import append_refusal
-from cdc_flight.ingest_log import LeaseBusy
-from cdc_flight.ingest_log import leased as _leased
+from cdc_flight.core.log.ingest_common import append_refusal
+from cdc_flight.core.log.ingest_log import LeaseBusy
+from cdc_flight.core.log.ingest_log import leased as _leased
 from cdc_flight.preflight import (
     PreflightError,
     catalog_key,
@@ -129,7 +129,7 @@ def _unit_observation(log, table):
 
 
 def _require_boundary(log):
-    from cdc_flight.ingest_log import SourceMismatch
+    from cdc_flight.core.log.ingest_log import SourceMismatch
 
     try:
         log.require_unit_boundary()

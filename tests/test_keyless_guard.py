@@ -23,7 +23,7 @@ from cdc_flight import sql_fold
 from cdc_flight import table_actions as ta
 from cdc_flight.apply import ApplyError
 from cdc_flight.apply2 import Apply2
-from cdc_flight.ingest_common import append_refusal
+from cdc_flight.core.log.ingest_common import append_refusal
 from cdc_flight.membership import add_table, remove_table
 from cdc_flight.releases import (
     KEYLESS_GUARD,

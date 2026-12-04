@@ -16,9 +16,9 @@ from test_format2_protocol import SETTINGS
 from wire_spool import WireSpool as Spool
 
 from cdc_flight.config import IngestConfig
-from cdc_flight.format2 import FRAME_SCHEMA, Binding, UnitConfig
-from cdc_flight.ingest_log import IngestLog
-from cdc_flight.ingest_log2 import IngestConfig2
+from cdc_flight.core.log.format2 import FRAME_SCHEMA, Binding, UnitConfig
+from cdc_flight.core.log.ingest_log import IngestLog
+from cdc_flight.core.log.ingest_log2 import IngestConfig2
 
 SRC = Path(__file__).resolve().parent.parent / "src" / "cdc_flight"
 
@@ -170,10 +170,10 @@ def test_nothing_in_src_reads_a_chunk_path_as_a_file():
     for file in src_files():
         text = file.read_text()
         assert not re.search(r"\b(chunk|item|c)\.path\b", text), rel(file)
-    spool, ingest = (SRC / "spool2.py").read_text(), (SRC / "ingest.py").read_text()
+    spool, ingest = (SRC / "core/log/spool2.py").read_text(), (SRC / "ingest.py").read_text()
     assert not re.search(r"pyarrow\.parquet|write_table|\.parquet\b", spool)
     assert "TemporaryDirectory" not in ingest
-    assert "read_parquet" not in (SRC / "ingest_log2.py").read_text()
+    assert "read_parquet" not in (SRC / "core/log/ingest_log2.py").read_text()
 
 
 def test_the_spool_writes_no_files(config, tmp_path, monkeypatch):

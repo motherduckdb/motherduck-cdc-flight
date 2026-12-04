@@ -17,14 +17,14 @@ from test_backfill import BigWorkload, Session, big_rows
 from test_ingest_pipeline import replication_binding
 from test_phase2 import assert_mirror_equals_source
 
-from cdc_flight import format2 as f2
 from cdc_flight.apply2 import Apply2
 from cdc_flight.backfill2 import Backfill2
 from cdc_flight.config import BackfillConfig, IngestConfig
+from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
+from cdc_flight.core.log.retention2 import Retention2
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.preflight import check, query
-from cdc_flight.retention2 import Retention2
 from cdc_flight.source import Source
 
 

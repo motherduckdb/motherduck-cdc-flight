@@ -4,8 +4,8 @@ from dataclasses import replace
 
 from test_ingest_log2 import build, log2  # noqa: F401 (fixture)
 
-from cdc_flight.format2 import Chunk
-from cdc_flight.unit_store import CHUNK_TYPES, insert_statement, metadata_parameter
+from cdc_flight.core.log.format2 import Chunk
+from cdc_flight.core.log.unit_store import CHUNK_TYPES, insert_statement, metadata_parameter
 
 
 class Recording:
@@ -52,7 +52,7 @@ def _plan(log, sql, params):
 def test_bulk_chunk_projection_plan_does_not_expand_with_input(
     log2,  # noqa: F811
 ):
-    from cdc_flight.ingest_log2 import _chunk_row
+    from cdc_flight.core.log.ingest_log2 import _chunk_row
 
     chunk = next(c for c in build(log2) if isinstance(c, Chunk))
     sql = insert_statement("chunks_v2", CHUNK_TYPES).replace("{s}", log2.prefix)

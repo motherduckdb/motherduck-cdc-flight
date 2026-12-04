@@ -32,9 +32,10 @@ from test_sql_fold_e2e import (
 )
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import format3 as f3
+from cdc_flight.core.log import format3 as f3
+from cdc_flight.core.log.ingest_log2 import _validate_chunk_rows
+from cdc_flight.core.log.unit_store import encoded
 from cdc_flight.exclusion import EXCLUSION
-from cdc_flight.ingest_log2 import _validate_chunk_rows
 from cdc_flight.mirror import FORMAT3
 from cdc_flight.releases import (
     IDENTITY_DEFAULT,
@@ -44,7 +45,6 @@ from cdc_flight.releases import (
     STAMP,
     record_deployed,
 )
-from cdc_flight.unit_store import encoded
 
 SCENARIOS = sorted(FIXED)[:6]
 
@@ -306,7 +306,7 @@ def test_the_store_checks_an_exclusion_set_against_its_hash():
 
 
 def test_a_format3_chunk_needs_format3_descriptors():
-    from cdc_flight import format2 as f2
+    from cdc_flight.core.log import format2 as f2
 
     chunk = _chunk()
     plain = tuple(
@@ -345,7 +345,7 @@ RECORDED_IN = {
     "ingest": "cli",
     "apply": "cli",
     "backfill": "cli",
-    "compact": "compact",
+    "compact": "core.log.compact",
     "epoch": "epoch_flight",
     "delete-source": "delete_source_flight",
     "table-membership": "membership_flight",

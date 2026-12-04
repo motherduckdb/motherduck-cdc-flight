@@ -10,9 +10,9 @@ from test_phase2 import assert_mirror_equals_source
 
 from cdc_flight import epoch
 from cdc_flight.apply_run import ApplyRun
+from cdc_flight.core.log.ingest_log import FenceLost, IngestLog, LeaseBusy, SourceMismatch
 from cdc_flight.epoch import EpochError, begin_epoch
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log import FenceLost, IngestLog, LeaseBusy, SourceMismatch
 from cdc_flight.preflight import PreflightError, query
 from cdc_flight.replication import ReplicationError
 

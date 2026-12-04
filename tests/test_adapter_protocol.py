@@ -7,8 +7,9 @@ from decimal import Decimal
 
 import pytest
 
-from cdc_flight import format3, mirror, replication
+from cdc_flight import mirror, replication
 from cdc_flight.core import adapter as core
+from cdc_flight.core.log import format3
 from cdc_flight.positions import current_sql, role_of
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
@@ -24,9 +25,9 @@ def test_the_postgres_adapter_satisfies_the_protocols():
 
 
 def test_the_errors_are_todays_classes():
-    from cdc_flight.ingest_common import SourceMismatch
+    from cdc_flight.core.log.ingest_common import SourceMismatch
+    from cdc_flight.core.log.retention_common import HistoryDropped
     from cdc_flight.pg_connect import PreflightError
-    from cdc_flight.retention_common import HistoryDropped
 
     assert core.ERRORS == (SourceMismatch, HistoryDropped, PreflightError, mirror.Blocked)
 

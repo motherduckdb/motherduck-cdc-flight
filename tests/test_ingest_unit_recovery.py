@@ -84,7 +84,7 @@ def test_changed_replication_setting_records_action_before_start(
     monkeypatch,
     setting,
 ):
-    from cdc_flight.ingest_log import SourceMismatch
+    from cdc_flight.core.log.ingest_log import SourceMismatch
 
     source, config, log, harness = prepared(stores, pg_phase1, monkeypatch, "v2")
     original = ReplicationStream.show
@@ -114,7 +114,7 @@ def test_recovery_mismatch_refuses_before_start_and_releases_the_lease(
     monkeypatch,
     changed,
 ):
-    from cdc_flight.ingest_log import SourceMismatch
+    from cdc_flight.core.log.ingest_log import SourceMismatch
 
     _, config, log, _ = prepared(stores, pg_phase1, monkeypatch, "v2")
     log.acquire("capture")

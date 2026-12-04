@@ -26,13 +26,13 @@ from test_ingest_batching import small_transactions, stored_once
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
 import cdc_flight.ingest as ingest_module
-from cdc_flight import format2 as f2
+from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
+from cdc_flight.core.log.spool2 import Spool as Spool2
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.pgoutput import decode
 from cdc_flight.preflight import check, connect, connection_options, query
 from cdc_flight.replication import ReplicationStream
-from cdc_flight.spool2 import Spool as Spool2
 
 CHUNKS = (f2.Chunk,)
 

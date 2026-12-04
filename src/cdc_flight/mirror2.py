@@ -22,10 +22,10 @@ from collections.abc import Mapping
 from types import MappingProxyType
 
 from cdc_flight import mirror
-from cdc_flight.format2 import ABSENT as ABSENT
-from cdc_flight.format2 import NO_OLD as OLD_NONE
-from cdc_flight.format2 import NULL, OLD_FULL, OLD_KEY, TEXT
-from cdc_flight.format2 import UNCHANGED as UNCHANGED
+from cdc_flight.core.log.format2 import ABSENT as ABSENT
+from cdc_flight.core.log.format2 import NO_OLD as OLD_NONE
+from cdc_flight.core.log.format2 import NULL, OLD_FULL, OLD_KEY, TEXT
+from cdc_flight.core.log.format2 import UNCHANGED as UNCHANGED
 
 # The fold reads cells and never mutates them; read-only, so it can't start to.
 _NULL = MappingProxyType({"kind": "null", "value": None})

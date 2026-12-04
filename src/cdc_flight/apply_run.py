@@ -36,11 +36,11 @@ from cdc_flight.apply import (
     next_step,
     source_from,
 )
+from cdc_flight.core.log.ingest_common import SourceMismatch, append_refusal
+from cdc_flight.core.log.retention import HistoryDropped, PinMissing, is_conflict, refuse_lifecycle
+from cdc_flight.core.log.spool2 import logical_events
 from cdc_flight.generation_spec import InvariantViolation
-from cdc_flight.ingest_common import SourceMismatch, append_refusal
 from cdc_flight.mirror import Blocked
-from cdc_flight.retention import HistoryDropped, PinMissing, is_conflict, refuse_lifecycle
-from cdc_flight.spool2 import logical_events
 from cdc_flight.sql_path import (
     CACHE_CAP_BYTES,
     PageFacts,

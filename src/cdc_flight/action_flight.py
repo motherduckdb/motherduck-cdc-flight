@@ -67,10 +67,10 @@ from cdc_flight.config import (
     identifier,
     quoted,
 )
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import SourceDeleted, check_lifecycle
 from cdc_flight.flightlog import Run
-from cdc_flight.ingest_common import SourceMismatch
 from cdc_flight.releases import record_release
-from cdc_flight.retention import SourceDeleted, check_lifecycle
 from cdc_flight.table_actions import ActionResult, Refused, lsn_text, parse_lsn
 
 logger = logging.getLogger(__name__)

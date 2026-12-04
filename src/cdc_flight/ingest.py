@@ -14,9 +14,14 @@ import duckdb
 
 from cdc_flight.core.adapter import Position
 from cdc_flight.core.errors import SlotUnusable
+from cdc_flight.core.log.ingest_log import (
+    FenceLost,
+    GuardedIngestConflict,
+    LeaseBusy,
+    SourceMismatch,
+)
+from cdc_flight.core.log.retention import is_conflict
 from cdc_flight.ingest_backend import Backend2
-from cdc_flight.ingest_log import FenceLost, GuardedIngestConflict, LeaseBusy, SourceMismatch
-from cdc_flight.retention import is_conflict
 from cdc_flight.sources.postgres import catalog, retention, session, slots, stream
 from cdc_flight.sources.postgres import marker as marker_capability
 

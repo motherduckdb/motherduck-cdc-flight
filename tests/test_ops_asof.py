@@ -15,7 +15,7 @@ import pytest
 from test_sql_fold_e2e import HEARTBEAT, OID, OTHER_TABLE, TABLE, Side, text_layout
 
 from cdc_flight import apply, ops, ops_apply, ops_ingest, sql_fold
-from cdc_flight.format2 import Chunk, UnitComplete
+from cdc_flight.core.log.format2 import Chunk, UnitComplete
 from cdc_flight.ingest_backend import Backend2, last_commit_ts
 from cdc_flight.ops import Ops
 

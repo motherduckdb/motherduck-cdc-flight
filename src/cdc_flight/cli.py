@@ -35,8 +35,8 @@ from cdc_flight.config import (
     quoted,
 )
 from cdc_flight.config import table_name as split_table
+from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
 from cdc_flight.flightlog import Run
-from cdc_flight.ingest_common import NOT_SET_UP, NotSetUp
 
 
 def process_age():
@@ -630,9 +630,9 @@ def compact_main():
     fixed) and 3 when a drop would raise the floor past the ingest checkpoint; busy
     and capped runs exit 0, since the next run continues."""
     from cdc_flight import ops_compact
-    from cdc_flight.compact import CompactConfig, run_compaction
+    from cdc_flight.core.log.compact import CompactConfig, run_compaction
+    from cdc_flight.core.log.retention import FloorAboveCheckpoint
     from cdc_flight.generation_spec import InvariantViolation
-    from cdc_flight.retention import FloorAboveCheckpoint
 
     try:
         config = CompactConfig.from_env()

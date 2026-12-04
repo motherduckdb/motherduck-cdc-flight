@@ -52,8 +52,9 @@ from cdc_flight.backfill import (
 )
 from cdc_flight.config import quoted, table_name
 from cdc_flight.core.adapter import mapping
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
 from cdc_flight.generations import ACTIVE
-from cdc_flight.ingest_common import SourceMismatch
 from cdc_flight.mirror import (
     RESERVED_PREFIX,
     TEXT_TYPES,
@@ -62,7 +63,6 @@ from cdc_flight.mirror import (
 )
 from cdc_flight.pg_connect import check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
-from cdc_flight.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
 
 MODE = "append_snapshot"
 # The slot wait (Q5; below every lease TTL, which is at least 900 s) and the copy rate

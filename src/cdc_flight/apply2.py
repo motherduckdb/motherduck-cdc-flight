@@ -3,7 +3,7 @@ ApplyRun now (apply.py / apply_run.py); new code constructs it directly."""
 
 from cdc_flight.apply import V2_COLUMNS, Apply, with_v2_columns  # noqa: F401 (aliases)
 from cdc_flight.apply_run import CACHE_CAP_BYTES, ApplyRun, UnitBatch  # noqa: F401 (aliases)
-from cdc_flight.ingest_common import store_mismatch
+from cdc_flight.core.log.ingest_common import store_mismatch
 
 Apply2 = ApplyRun
 

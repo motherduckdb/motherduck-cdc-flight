@@ -31,7 +31,7 @@ from psycopg2 import sql
 
 from cdc_flight import lifecycle_commands as lc
 from cdc_flight.config import table_name
-from cdc_flight.ingest_log import leased
+from cdc_flight.core.log.ingest_log import leased
 from cdc_flight.lifecycle_spec import check as check_lifecycle
 from cdc_flight.lifecycle_spec import command as spec_command
 from cdc_flight.lifecycle_spec import lifecycle as lifecycle_of

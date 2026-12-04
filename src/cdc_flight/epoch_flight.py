@@ -60,10 +60,10 @@ from cdc_flight.config import (
     lsn_text,
 )
 from cdc_flight.config import table_name as split_table
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.epoch import EpochError, begin_epoch, preview_epoch
 from cdc_flight.flightlog import Run
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.retention import SourceDeleted
 from cdc_flight.runtime import open_log
 
 logger = logging.getLogger(__name__)

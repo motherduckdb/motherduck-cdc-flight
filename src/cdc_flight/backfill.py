@@ -50,11 +50,18 @@ from cdc_flight.apply import (
 )
 from cdc_flight.config import quoted, table_name
 from cdc_flight.core.adapter import mapping
-from cdc_flight.format2 import TEXT
+from cdc_flight.core.log.format2 import TEXT
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import (
+    HistoryDropped,
+    PinMissing,
+    TableHeld,
+    generation_owner,
+    is_conflict,
+)
 from cdc_flight.generation_spec import STATES
 from cdc_flight.generation_spec import check as check_command
 from cdc_flight.generations import ACTIVE, stale_generation
-from cdc_flight.ingest_common import SourceMismatch
 from cdc_flight.mirror import (
     RESERVED_PREFIX,
     TEXT_TYPES,
@@ -65,13 +72,6 @@ from cdc_flight.mirror import (
 from cdc_flight.pg_connect import catalog_key, check_formats, connect, query
 from cdc_flight.positions import PRIMARY, current_sql
 from cdc_flight.releases import deletes_ready, identity_default_from
-from cdc_flight.retention import (
-    HistoryDropped,
-    PinMissing,
-    TableHeld,
-    generation_owner,
-    is_conflict,
-)
 from cdc_flight.sources.postgres import marker
 from cdc_flight.sql_path import PageFacts, SqlBatch, SqlImages, SqlWrite, decide, versions_of
 

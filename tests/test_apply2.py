@@ -18,11 +18,11 @@ from wire_spool import WireSpool as Spool
 from cdc_flight.apply2 import Apply2, consumer_for
 from cdc_flight.apply_run import ApplyRun
 from cdc_flight.config import ApplyConfig, quoted
-from cdc_flight.format2 import UnitConfig
-from cdc_flight.ingest_common import NOT_SET_UP, NotSetUp
-from cdc_flight.ingest_log import SourceMismatch
-from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
-from cdc_flight.retention2 import Retention2
+from cdc_flight.core.log.format2 import UnitConfig
+from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
+from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
+from cdc_flight.core.log.retention2 import Retention2
 
 OID, TABLE, START = 101, "public.items", 90
 OTHER, OTHER_TABLE = 102, "public.others"

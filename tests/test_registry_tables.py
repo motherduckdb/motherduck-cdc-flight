@@ -24,7 +24,7 @@ from cdc_flight import cli, table_set
 from cdc_flight.apply_run import ApplyRun
 from cdc_flight.backfill import Backfill
 from cdc_flight.config import ApplyConfig, IngestConfig, configured_tables
-from cdc_flight.ingest_log import IngestLog
+from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.membership import add_table, remove_table
 from cdc_flight.preflight import PreflightError, check, query, registered_slot_missing
 

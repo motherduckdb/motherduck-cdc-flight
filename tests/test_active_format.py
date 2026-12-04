@@ -6,11 +6,12 @@ import duckdb
 import pytest
 from reference.legacy_store import create
 
-from cdc_flight import compact, epoch, membership
+from cdc_flight import epoch, membership
 from cdc_flight.action_types import Refused
 from cdc_flight.config import IngestConfig
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.retention2 import Retention2
+from cdc_flight.core.log import compact
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention2 import Retention2
 
 
 def test_compaction_refuses_a_legacy_backend_before_initializing():

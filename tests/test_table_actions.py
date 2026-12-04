@@ -20,10 +20,10 @@ from test_retention import ingest
 
 from cdc_flight import explain, table_actions
 from cdc_flight.cli import apply_failed
-from cdc_flight.compact import run_compaction
+from cdc_flight.core.log.compact import run_compaction
+from cdc_flight.core.log.retention import table_owner
 from cdc_flight.epoch import lsn_text
 from cdc_flight.flightlog import Run
-from cdc_flight.retention import table_owner
 from cdc_flight.table_actions import confirmation, parse_lsn, unit_confirmation
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)

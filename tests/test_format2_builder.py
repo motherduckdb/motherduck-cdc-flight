@@ -7,8 +7,8 @@ from pathlib import Path
 import pyarrow as pa
 import pytest
 
-from cdc_flight import spool2
-from cdc_flight.format2 import FRAME_SCHEMA
+from cdc_flight.core.log import spool2
+from cdc_flight.core.log.format2 import FRAME_SCHEMA
 
 
 def frames():

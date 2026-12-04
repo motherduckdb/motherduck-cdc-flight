@@ -10,7 +10,7 @@ import pytest
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.format2 import EVENT
+from cdc_flight.core.log.format2 import EVENT
 from cdc_flight.ingest import run_once
 from cdc_flight.ingest_backend import Backend2
 from cdc_flight.preflight import query

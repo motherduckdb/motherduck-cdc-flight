@@ -4,8 +4,8 @@ import pgstream
 import pytest
 from test_apply2 import OID, OTHER_TABLE, TABLE, Env, ins
 
-from cdc_flight.compact import CompactConfig, run_compaction
-from cdc_flight.retention import table_owner
+from cdc_flight.core.log.compact import CompactConfig, run_compaction
+from cdc_flight.core.log.retention import table_owner
 
 
 @pytest.mark.parametrize("crash_at", ["before_mirror_hold", "between_expiry_steps"])

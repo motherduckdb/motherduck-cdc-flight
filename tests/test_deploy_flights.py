@@ -826,7 +826,7 @@ def test_record_releases_writes_the_levels_in_the_sources_change_log(monkeypatch
     import duckdb
 
     from cdc_flight import releases
-    from cdc_flight.retention_common import TABLES
+    from cdc_flight.core.log.retention_common import TABLES
 
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS cdc_internal")

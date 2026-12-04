@@ -28,9 +28,8 @@ from cdc_flight.apply import LeaseBusy as ApplyLeaseBusy
 from cdc_flight.apply_run import ApplyRun
 from cdc_flight.backfill import Backfill
 from cdc_flight.config import ApplyConfig, BackfillConfig, IngestConfig
-from cdc_flight.format2 import Binding, Chunk, UnitConfig
-from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log import (
+from cdc_flight.core.log.format2 import Binding, Chunk, UnitConfig
+from cdc_flight.core.log.ingest_log import (
     TABLES,
     FenceLost,
     IngestLog,
@@ -38,8 +37,9 @@ from cdc_flight.ingest_log import (
     SourceMismatch,
     TableRefused,
 )
-from cdc_flight.ingest_log2 import IngestConfig2
-from cdc_flight.unit_progress import Progress
+from cdc_flight.core.log.ingest_log2 import IngestConfig2
+from cdc_flight.core.log.unit_progress import Progress
+from cdc_flight.ingest import run_once
 
 LOCAL = (
     re.compile(r"^BEGIN$"),
@@ -1140,7 +1140,7 @@ def test_merge_precheck_runs_only_for_an_incomplete_upsert(applied, tmp_path):
 
 
 def test_retention_pin_write_counts(mirror):
-    from cdc_flight.retention import Retention, generation_owner, table_owner
+    from cdc_flight.core.log.retention import Retention, generation_owner, table_owner
 
     retention = Retention(mirror, "rt", "rt")
     # Table 1 is registered (every table pin has one; pin_state is set once), and
@@ -1180,7 +1180,7 @@ def test_retention_pin_write_counts(mirror):
 
 
 def test_retention_pin_writes_refuse_below_the_floor(mirror):
-    from cdc_flight.retention import HistoryDropped, Retention, generation_owner
+    from cdc_flight.core.log.retention import HistoryDropped, Retention, generation_owner
 
     retention = Retention(mirror.con, "rt", "rt")
     unit_ends(mirror.con, 10, 40, 50)
@@ -1197,7 +1197,7 @@ def test_retention_pin_writes_refuse_below_the_floor(mirror):
 
 
 def test_retention_register_requires_initialized_metadata(mirror):
-    from cdc_flight.retention import Retention
+    from cdc_flight.core.log.retention import Retention
 
     # Format 2 refuses at the cut check, before the guarded write (v1: PinMissing).
     mirror.con.execute('DELETE FROM "rt"."rt".retention')
@@ -1220,7 +1220,7 @@ def test_a_stale_release_leaves_the_successors_lease(applied):
 
 
 def test_transfer_repins_a_table_pin_of_another_epoch(mirror):
-    from cdc_flight.retention import Retention, table_owner
+    from cdc_flight.core.log.retention import Retention, table_owner
 
     retention = Retention(mirror.con, "rt", "rt")
     unit_ends(mirror.con, 10, 20)

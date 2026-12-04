@@ -25,8 +25,8 @@ from test_table_actions import caught_up_items, lsn_of, poisoned, quarantine
 from cdc_flight import ops as flight_ops
 from cdc_flight import ops_apply, ops_compact, ops_ingest
 from cdc_flight.backfill import Backfill
-from cdc_flight.compact import run_compaction
 from cdc_flight.config import BackfillConfig
+from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.ops import write_audit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -2370,7 +2370,7 @@ def test_the_dives_hold_texts_are_the_writers():
     backfill_src = (src / "backfill.py").read_text()
     assert backfill_src.count('waiting for the "Ingest" Flight to') == 2
     for reason in ("append_identity", "append_partitioned"):
-        assert f'"{reason}"' in (src / "ingest_common.py").read_text()
+        assert f'"{reason}"' in (src / "core/log/ingest_common.py").read_text()
 
 
 def test_every_hold_code_has_a_dive_state():

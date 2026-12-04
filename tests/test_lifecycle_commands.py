@@ -17,11 +17,11 @@ from test_ingest_log2 import log2  # noqa: F401 (fixture)
 from test_publication_commands import statements
 from test_retention2 import retained  # noqa: F401 (fixture)
 
-from cdc_flight import expiry, ingest_log2
 from cdc_flight import lifecycle_commands as lc
 from cdc_flight import lifecycle_spec as spec
 from cdc_flight import lifecycle_spec_text as text
-from cdc_flight.ingest_common import FenceLost
+from cdc_flight.core.log import expiry, ingest_log2
+from cdc_flight.core.log.ingest_common import FenceLost
 from cdc_flight.lifecycle_spec import IllegalTransition, InvariantViolation
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -144,7 +144,7 @@ def judge_insert_guards(sources_):
     its transaction. register: the source INSERT before the registry INSERT; record_tables:
     guard() before its INSERT; activate_member: every caller guards before calling it;
     _activate_append: only activate_member calls it."""
-    common = ast.parse(sources_["ingest_common"])
+    common = ast.parse(sources_["core.log.ingest_common"])
     register = _function(common, "LogBase.register")
     assert _literal_line(register, "INSERT INTO {s}source") < _literal_line(
         register, "INSERT INTO {s}tables"
@@ -617,12 +617,14 @@ def test_canary_expire_without_its_state_check_is_caught(retained, monkeypatch):
 
 def test_canary_record_tables_without_its_guard_is_caught():
     seeded = dict(sources())
-    seeded["ingest_common"] = seeded["ingest_common"].replace(
+    seeded["core.log.ingest_common"] = seeded["core.log.ingest_common"].replace(
         "        with self.transaction():\n            self.guard()\n",
         "        with self.transaction():\n",
         1,
     )
-    assert seeded["ingest_common"] != sources()["ingest_common"], "seed didn't apply"
+    assert seeded["core.log.ingest_common"] != sources()["core.log.ingest_common"], (
+        "seed didn't apply"
+    )
     with pytest.raises(AssertionError, match="record_tables"):
         judge_insert_guards(seeded)
 

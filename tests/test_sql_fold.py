@@ -25,7 +25,7 @@ import pytest
 
 from cdc_flight import mirror, sql_fold
 from cdc_flight.apply import Apply
-from cdc_flight.format2 import FRAME_SCHEMA, NO_OLD, OLD_FULL, OLD_KEY, project
+from cdc_flight.core.log.format2 import FRAME_SCHEMA, NO_OLD, OLD_FULL, OLD_KEY, project
 from cdc_flight.mirror import Blocked, descriptor_columns, reconcile
 from cdc_flight.mirror2 import to_v1
 

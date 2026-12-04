@@ -1513,7 +1513,7 @@ class RealDeleteCore:
 @pytest.fixture(params=["fake", "real"])
 def delete_core(request, monkeypatch):
     if request.param == "real":
-        from cdc_flight.ingest_log2 import IngestLog2
+        from cdc_flight.core.log.ingest_log2 import IngestLog2
 
         if not hasattr(IngestLog2, "unit_position"):
             pytest.skip("the format-2 lifecycle core is not on this branch")

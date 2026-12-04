@@ -7,7 +7,7 @@ reported `not_configured`.
 """
 
 from cdc_flight.apply import TableResult
-from cdc_flight.ingest_common import managed
+from cdc_flight.core.log.ingest_common import managed
 
 OMITTED = (
     "registered but not in CDC_TABLES: not applied, and its pin holds the log; "

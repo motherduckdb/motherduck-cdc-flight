@@ -23,7 +23,7 @@ from authority_scan import (
     scan,
     scan_all,
 )
-from srcscan import dotted, rel, src_files
+from srcscan import dotted, is_shim, rel, src_files
 
 AUTHORITY = json.loads((ROOT / "flights/authority.json").read_text())
 BUDGETS = json.loads((ROOT / "flights/budgets.json").read_text())
@@ -142,9 +142,15 @@ def literal(node):
 
 
 def module_tree(module):
-    for path in (ROOT / "src/cdc_flight" / f"{module}.py", ROOT / "tests" / f"{module}.py",
+    """A pointer's module: dotted under src (core.log.compact), or a tests/, deploy/ or
+    scripts/ module. Never an R6 alias shim: a pointer naming a pre-0.4.0 path would
+    resolve against the shim's one line, not the module's code."""
+    rel = module.replace(".", "/")
+    for path in (ROOT / "src/cdc_flight" / f"{rel}.py", ROOT / "tests" / f"{module}.py",
                  ROOT / "src/cdc_flight/deploy" / f"{module}.py", ROOT / "scripts" / f"{module}.py"):  # fmt: skip
         if path.exists():
+            if is_shim(path):
+                raise LookupError(f"{module} is an alias shim; point at its new module")
             return ast.parse(path.read_text())
     raise LookupError(module)
 

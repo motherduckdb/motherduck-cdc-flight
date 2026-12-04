@@ -19,9 +19,9 @@ from cdc_flight import sql_path
 from cdc_flight.apply import Apply, FenceLost
 from cdc_flight.backfill import CATCHUP_OOM, Backfill, GenerationFailed
 from cdc_flight.config import quoted
+from cdc_flight.core.log.unit_store import UnitReader
 from cdc_flight.mirror import Column, duck_type
 from cdc_flight.sql_path import SqlWrite
-from cdc_flight.unit_store import UnitReader
 
 GEN = "g1"
 STAGING = "items__gen_g1"

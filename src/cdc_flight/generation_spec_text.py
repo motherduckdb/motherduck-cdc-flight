@@ -317,6 +317,6 @@ MIRROR_DDL: Mapping[str, tuple[str, int]] = {
     "delete_source:_drop": ("out_of_scope", 1),  # delete-source (S4 part 2)
     "delete_source:observe": ("out_of_scope", 1),
     "preflight:membership_plan": ("out_of_scope", 1),  # ALTER PUBLICATION ... DROP TABLE text
-    "retention2:Retention2.drop_partition": ("out_of_scope", 1),
+    "core.log.retention2:Retention2.drop_partition": ("out_of_scope", 1),
     "store:Store.compact": ("out_of_scope", 1),  # Phase 0
 }

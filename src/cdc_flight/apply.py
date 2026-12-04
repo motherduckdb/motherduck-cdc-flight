@@ -20,7 +20,16 @@ import pyarrow.parquet as pq
 from cdc_flight import deletes_mode, drop_mode
 from cdc_flight.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
 from cdc_flight.core.adapter import mapping
-from cdc_flight.ingest_common import append_refusal, store_mismatch
+from cdc_flight.core.log.ingest_common import append_refusal, store_mismatch
+from cdc_flight.core.log.retention import (
+    PinMissing,
+    Retention,
+    TableHeld,
+    generation_owner,
+    is_conflict,
+    refuse_lifecycle,
+    table_owner,
+)
 from cdc_flight.mirror import (
     COLUMN_RETIRE,
     NATIVE,
@@ -39,15 +48,6 @@ from cdc_flight.mirror import (
     with_exclusion,
 )
 from cdc_flight.releases import deletes_ready
-from cdc_flight.retention import (
-    PinMissing,
-    Retention,
-    TableHeld,
-    generation_owner,
-    is_conflict,
-    refuse_lifecycle,
-    table_owner,
-)
 
 logger = logging.getLogger(__name__)
 
@@ -528,7 +528,7 @@ class Apply:
         if retention is None:
             retention = Retention(con, config.database, config.source_id, config.lease_seconds)
         self.retention = retention
-        from cdc_flight.unit_store import UnitReader
+        from cdc_flight.core.log.unit_store import UnitReader
 
         self.reader = UnitReader(con, config)
         # schema_version -> Relation JSON, served to fold_batch. It accumulates safely:

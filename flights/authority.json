@@ -872,7 +872,7 @@
     },
     {
       "kind": "md_create",
-      "module": "ingest_log2",
+      "module": "core.log.ingest_log2",
       "function": "IngestLog2.initialize",
       "token": "SCHEMA",
       "effect": "executes",

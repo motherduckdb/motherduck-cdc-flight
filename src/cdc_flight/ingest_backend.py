@@ -5,12 +5,12 @@ import logging
 
 import pyarrow.compute as pc
 
-from cdc_flight.format2 import COMMIT, OUTPUT_SETTINGS, UnitComplete
-from cdc_flight.format2 import Chunk as Chunk2
-from cdc_flight.ingest_log import SourceMismatch
+from cdc_flight.core.log.format2 import COMMIT, OUTPUT_SETTINGS, UnitComplete
+from cdc_flight.core.log.format2 import Chunk as Chunk2
+from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.core.log.spool2 import Spool as Spool2
+from cdc_flight.core.log.unit_progress import Progress
 from cdc_flight.preflight import query
-from cdc_flight.spool2 import Spool as Spool2
-from cdc_flight.unit_progress import Progress
 
 logger = logging.getLogger(__name__)
 
@@ -230,7 +230,7 @@ class Backend2:
             )
 
     def spool(self, config, keys, heartbeat_oid, marker, recovery):
-        from cdc_flight import format3
+        from cdc_flight.core.log import format3
 
         spool = Spool2(
             config,

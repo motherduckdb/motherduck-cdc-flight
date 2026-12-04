@@ -18,11 +18,11 @@ from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from cdc_flight import explain
 from cdc_flight.apply import ApplyError, TableResult
 from cdc_flight.cli import apply_failed
+from cdc_flight.core.log.ingest_log import IngestLog
+from cdc_flight.core.log.retention import TableHeld, table_owner
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log import IngestLog
 from cdc_flight.membership import add_table, remove_table
 from cdc_flight.preflight import PreflightError, query
-from cdc_flight.retention import TableHeld, table_owner
 
 
 def slot_position(source, ingest):
@@ -145,7 +145,8 @@ def test_there_is_one_lease_busy_class():
     """ingest_log and apply re-export one class, so no caller can catch the wrong one
     (found under load: membership caught ingest_log's around apply.acquire)."""
     from cdc_flight import apply as apply_module
-    from cdc_flight import config, ingest_log
+    from cdc_flight import config
+    from cdc_flight.core.log import ingest_log
 
     assert apply_module.LeaseBusy is ingest_log.LeaseBusy is config.LeaseBusy
 
@@ -376,7 +377,7 @@ def test_a_binding_registered_with_a_table_list_still_matches(stores, tmp_path):
     from test_format2_protocol import binding
 
     from cdc_flight.config import IngestConfig
-    from cdc_flight.ingest_log2 import IngestConfig2
+    from cdc_flight.core.log.ingest_log2 import IngestConfig2
 
     s, _ = stores
     base = IngestConfig(

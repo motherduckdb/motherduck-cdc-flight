@@ -8,7 +8,7 @@ from test_ingest_log2 import build, log2  # noqa: F401 (fixture)
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
 from cdc_flight import epoch
-from cdc_flight.ingest_log import SourceMismatch
+from cdc_flight.core.log.ingest_log import SourceMismatch
 
 
 def fake_pg(monkeypatch, actual):

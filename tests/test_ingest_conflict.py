@@ -6,7 +6,7 @@ from test_ingest_log2 import log2  # noqa: F401 (fixture)
 
 from cdc_flight import ingest
 from cdc_flight.chain import ApplyChain, after_ingest
-from cdc_flight.ingest_log import FenceLost, GuardedIngestConflict, SourceMismatch
+from cdc_flight.core.log.ingest_log import FenceLost, GuardedIngestConflict, SourceMismatch
 
 
 class Log:
@@ -124,7 +124,7 @@ def test_only_conflict_with_durable_progress_chains_apply(status, boundary, expe
 
 @pytest.mark.parametrize("failures", [1, 3, 4])
 def test_v2_release_retries_only_the_token_matched_autocommit(log2, monkeypatch, caplog, failures):  # noqa: F811
-    from cdc_flight.ingest_log import RELEASE
+    from cdc_flight.core.log.ingest_log import RELEASE
 
     execute, token = log2.execute, log2.token
     attempts, applied, sleeps = [], [], []
@@ -156,7 +156,7 @@ def test_v2_release_retries_only_the_token_matched_autocommit(log2, monkeypatch,
 
 
 def test_v2_release_never_retries_an_unrelated_failure(log2, monkeypatch):  # noqa: F811
-    from cdc_flight.ingest_log import RELEASE
+    from cdc_flight.core.log.ingest_log import RELEASE
 
     execute, token = log2.execute, log2.token
     error, sleeps = duckdb.TransactionException("unrelated transaction failure"), []
@@ -186,7 +186,7 @@ def test_legacy_log_is_refused_before_the_loop(monkeypatch):
     "failures,unrelated", [(0, False), (1, False), (3, False), (4, False), (0, True)]
 )
 def test_run_observes_cleanup_release_even_when_it_raises(log2, monkeypatch, failures, unrelated):  # noqa: F811
-    from cdc_flight.ingest_log import RELEASE
+    from cdc_flight.core.log.ingest_log import RELEASE
 
     execute, attempts = log2.execute, []
     nonconflict = duckdb.TransactionException("unrelated transaction failure")
@@ -228,7 +228,7 @@ def test_run_observes_cleanup_release_even_when_it_raises(log2, monkeypatch, fai
 
 
 def test_cleanup_observation_does_not_reuse_a_previous_runs_count(log2, monkeypatch):  # noqa: F811
-    from cdc_flight.ingest_log import RELEASE
+    from cdc_flight.core.log.ingest_log import RELEASE
 
     execute, attempts = log2.execute, []
     result = object()

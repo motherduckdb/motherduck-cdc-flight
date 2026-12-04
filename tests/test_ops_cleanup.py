@@ -25,7 +25,7 @@ from cdc_flight import (
     run_logs,
 )
 from cdc_flight.apply import TableResult
-from cdc_flight.compact import run_compaction
+from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.ops import Ops, write_audit
 
 SOURCE, OTHER = "gone", "kept"

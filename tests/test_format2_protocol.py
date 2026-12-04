@@ -12,8 +12,8 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pgstream  # noqa: E402
 
-from cdc_flight import format2 as f2  # noqa: E402
 from cdc_flight.config import IngestConfig  # noqa: E402
+from cdc_flight.core.log import format2 as f2  # noqa: E402
 from cdc_flight.pgoutput import Cell  # noqa: E402
 
 SETTINGS = tuple(

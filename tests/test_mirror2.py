@@ -238,7 +238,7 @@ def test_malformed_events_are_rejected(fields):
 
 
 def test_shared_protocol_codes_satisfy_the_access_layer_invariants():
-    from cdc_flight import format2
+    from cdc_flight.core.log import format2
 
     # cells() uses a contiguous non-ABSENT range, not just equality of aliases.
     assert {NULL, UNCHANGED, TEXT} == set(range(NULL, TEXT + 1))

@@ -16,8 +16,8 @@ from srcscan import rel, src_files
 from test_phase2 import ITEMS, SIMPLE, TABLES, Harness, relation_message
 from test_retention import drop, ingest, status
 
-from cdc_flight.compact import CompactConfig, run_compaction
-from cdc_flight.retention import FloorAboveCheckpoint, Retention, table_owner
+from cdc_flight.core.log.compact import CompactConfig, run_compaction
+from cdc_flight.core.log.retention import FloorAboveCheckpoint, Retention, table_owner
 from cdc_flight.runtime import open_log
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
@@ -380,7 +380,7 @@ def ledger_writes(text):
 
 def test_only_append_and_the_drop_write_the_ledger():
     writers = {rel(p) for p in src_files() if ledger_writes(p.read_text())}
-    assert writers == {"ingest_log2.py", "retention2.py"}
+    assert writers == {"core/log/ingest_log2.py", "core/log/retention2.py"}
     # The check sees a write split over two literals (the mutant it must catch).
     mutant = 'con.execute(\n    "UPDATE "\n    "{s}units_v2 SET frame_count=0"\n)'
     assert ledger_writes(mutant)

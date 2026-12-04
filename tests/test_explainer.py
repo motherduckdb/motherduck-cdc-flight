@@ -586,7 +586,7 @@ def test_backfill_lines_match_the_chart(stores, populated, capsys):  # noqa: F81
 def test_compact_lines_match_the_chart(stores, tmp_path, capsys):
     from test_compaction import config, days_log
 
-    from cdc_flight.compact import run_compaction
+    from cdc_flight.core.log.compact import run_compaction
 
     h = Harness(stores, tmp_path)
     days_log(h, ["20260101", "20260102"])

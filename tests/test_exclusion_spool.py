@@ -20,7 +20,7 @@ from wire_spool import WireSpool
 from wire_spool import WireSpool as Spool
 
 from cdc_flight import exclusion as ex
-from cdc_flight import format3 as f3
+from cdc_flight.core.log import format3 as f3
 
 COLS = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "b", 25, -1))
 REL = pgstream.relation(101, "public", "items", "f", COLS)

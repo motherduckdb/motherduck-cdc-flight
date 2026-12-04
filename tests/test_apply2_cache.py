@@ -16,7 +16,7 @@ from test_apply2 import Env as _Env
 
 from cdc_flight import apply_run
 from cdc_flight.apply2 import Apply2
-from cdc_flight.unit_store import UnitReader
+from cdc_flight.core.log.unit_store import UnitReader
 
 TABLES = (TABLE, OTHER_TABLE)
 
@@ -265,7 +265,7 @@ def test_a_new_epoch_at_the_same_start_and_high_never_shares_the_page(stores):
 
     from wire_spool import WireSpool as Spool
 
-    from cdc_flight.ingest_log2 import IngestLog2
+    from cdc_flight.core.log.ingest_log2 import IngestLog2
 
     env = Env(stores, max_commits=1)
     for table in TABLES:

@@ -8,8 +8,8 @@ from pathlib import Path
 from srcscan import src_files
 
 from cdc_flight import catalog_checks, mirror
+from cdc_flight.core.log.ingest_common import MEMBERSHIP_HOLDS, VALIDATION_HOLDS
 from cdc_flight.hold_codes import HOLD_CODES
-from cdc_flight.ingest_common import MEMBERSHIP_HOLDS, VALIDATION_HOLDS
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
 

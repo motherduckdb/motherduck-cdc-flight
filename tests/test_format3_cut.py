@@ -21,9 +21,9 @@ import pytest
 from test_sql_fold_e2e import FIXED, OID, TABLE, Side
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import format3 as f3
+from cdc_flight.core.log import format3 as f3
+from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.ingest_backend import Backend2
-from cdc_flight.ingest_common import SourceMismatch
 from cdc_flight.mirror import FORMAT3
 from cdc_flight.releases import LOG_READERS
 
@@ -234,7 +234,8 @@ def test_an_older_reader_refuses_the_cut_store(tmp_path, monkeypatch):
         commit(side, 100, cells(1))
         stamp(side.log)
         assert run_cut(side)
-        from cdc_flight import runtime, unit_store
+        from cdc_flight import runtime
+        from cdc_flight.core.log import unit_store
 
         # An older build reads format 2 only.
         monkeypatch.setattr(runtime, "READABLE", (2,))

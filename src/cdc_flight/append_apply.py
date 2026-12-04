@@ -17,6 +17,13 @@ from cdc_flight import publication_commands as pub
 from cdc_flight.apply import PG_EPOCH_US, RELEASES_SQL, ApplyError, _DryRun, pin_holds, types_for
 from cdc_flight.config import LeaseBusy, quoted, table_name
 from cdc_flight.core.adapter import mapping
+from cdc_flight.core.log.retention import (
+    HistoryDropped,
+    PinMissing,
+    TableHeld,
+    generation_owner,
+    table_owner,
+)
 from cdc_flight.generation_commands import inserted
 from cdc_flight.mirror import (
     Blocked,
@@ -24,13 +31,6 @@ from cdc_flight.mirror import (
     exclusion_step,
     reconcile,
     with_exclusion,
-)
-from cdc_flight.retention import (
-    HistoryDropped,
-    PinMissing,
-    TableHeld,
-    generation_owner,
-    table_owner,
 )
 
 

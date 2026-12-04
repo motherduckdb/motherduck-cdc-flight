@@ -12,13 +12,13 @@ import conftest
 import pytest
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import format2 as f2
 from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.config import IngestConfig
-from cdc_flight.format2 import EVENT, Chunk, UnitComplete, UnitConfig
+from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log.format2 import EVENT, Chunk, UnitComplete, UnitConfig
+from cdc_flight.core.log.ingest_log import LeaseBusy, SourceMismatch
+from cdc_flight.core.log.ingest_log2 import IngestConfig2
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log import LeaseBusy, SourceMismatch
-from cdc_flight.ingest_log2 import IngestConfig2
 from cdc_flight.preflight import (
     PreflightError,
     TableInvalid,
@@ -1124,7 +1124,7 @@ def format2_chunk(lsn):
     from test_format2_protocol import config as f2_config
     from wire_spool import WireSpool as Spool2
 
-    from cdc_flight import format2 as f2
+    from cdc_flight.core.log import format2 as f2
 
     columns = (
         (1, "id", 25, -1),
@@ -1168,7 +1168,7 @@ def format2_chunk(lsn):
 def format2_frames_round_trip(log, lsn):
     import duckdb
 
-    from cdc_flight.spool2 import _small_frame_table
+    from cdc_flight.core.log.spool2 import _small_frame_table
 
     f2, chunk = format2_chunk(lsn)
     # The same real rows through the small-unit builder (B′'s path for one-row units):
