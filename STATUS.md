@@ -74,8 +74,8 @@ experimental release without official support. How to work in the repository is 
 per-source adapters, with no behaviour change for PostgreSQL. No new features: the change-log formats, fold rules
 and Flights' behaviour stay exactly as in 0.3.0, with one fix (**done**): PostgreSQL can create a replication slot
 that fails its first decode when another session creates and alters tables at that moment. Each new slot is now
-test-decoded and recreated if needed, and a slot that still can't decode pages for the "Recover slot" action
-([docs/limits.md](docs/limits.md)).
+test-decoded and recreated if needed, and a slot that still can't decode pages for the "Recover slot" action and a
+resync of every table ([docs/limits.md](docs/limits.md)).
 
 **Planned for 0.5.0** (roadmap only: each needs a design first):
 
