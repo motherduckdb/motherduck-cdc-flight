@@ -96,7 +96,14 @@ or raises `SourceMismatch` when its history is gone, it was invalidated, or it's
 (`sources/postgres/retention.py`), reading a standby's recovery-conflict columns when the heartbeat writer is
 external.
 
-**LogicalMessage** is one of:
+**The message a stream yields.** For formats 2 and 3, `StreamItem.message` is the pgoutput-shaped dict that
+`Spool.feed_decoded` reads, and `StreamItem.payload` is the pgoutput bytes. The dict's keys and kinds are
+declared once, as `spool2.DECODED_KEYS` and `spool2.DECODED_KINDS`, and a test pins that `feed_decoded` reads
+no other key or kind. That shape is the format-2/3 stream contract. A new source's message and payload are
+defined with its own format version (MySQL: 0.5.0), not by emitting pgoutput.
+
+The neutral types below are the intended future message types. They're defined in `core/adapter.py`, but no
+stream produces them yet and the spool doesn't read them. **LogicalMessage** is one of:
 - Begin(txid, commit_ts_us);
 - Relation(relation_id, descriptor);
 - Change(op, relation_id, old, new, old_tuple_kind);
@@ -154,6 +161,14 @@ changes them.
 
 ## Contracts (each one a conformance test)
 
+`tests/test_conformance.py` runs each contract against every kind's harness: PostgreSQL
+(`tests/conformance_pg.py`) and an in-memory reference adapter (`tests/conformance_memory.py`, a test double
+that also serves as a model of every method).
+- **The harness:** it drives its source and nothing else. A test the harness can't drive is skipped by its
+  capability flags, never by kind.
+- **Stream properties:** read through an interpreter over `spool2.DECODED_KEYS`.
+- **Formats 2 and 3:** an acceptance test feeds the PostgreSQL items into a real spool.
+
 - A commit's changes come between its Begin and Commit, in commit order; positions never go backwards within
   an epoch.
 - A Relation message comes before a relation's first change and before every schema change. Its descriptor
@@ -163,8 +178,12 @@ changes them.
 - A chunk read is consistent within the chunk, and `current_position` is at or before any chunk read after
   it.
 - `write_marker` produces a change the stream delivers after every change committed before it.
-- A position the source no longer has raises `HistoryDropped` (which leads to a new epoch). A different
-  server raises `SourceMismatch`.
+- Resuming from a position P, in the core's order (`retention` at the durable checkpoint, then `open_stream`
+  and `start` at P), either delivers every change committed after P, starting with the first commit after P,
+  or raises `HistoryDropped` or `SourceMismatch` before the first change is yielded. A silent skip fails.
+  PostgreSQL resumes silently from a slot's confirmed point when asked to start earlier, so its refusal is
+  `retention`'s.
+- A different server has a different identity (the core's identity check raises `SourceMismatch`).
 
 ## Errors
 
@@ -322,5 +341,8 @@ may be added.
 3. **The stream:** positions, relation ids, identity, and `HistoryDropped` on a purged position.
 4. **The chunk reader and the marker.**
 5. **Preflight and catalog facts,** with approved refusal texts.
-6. **The conformance suite** passing in its own CI job (a service container for the source).
+6. **The conformance suite** (`tests/test_conformance.py`) passing with the source's harness, which has the
+   same interface as `tests/conformance_pg.py` and its capability flags, in its own CI job (a service
+   container for the source). Also an acceptance test for its format line, as
+   `test_postgres_items_build_units_in_the_spool` is for formats 2 and 3.
 7. **Docs:** `docs/sources/<kind>/` setup and limits; STATUS.md.
