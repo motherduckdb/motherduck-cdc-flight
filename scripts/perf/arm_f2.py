@@ -25,8 +25,9 @@ def is_payload(table):
 
 
 def hooks():
-    """(owner, attribute, label). Labels starting "spool" make up spool CPU; "append" is
-    the log append (on the pipelined worker); "merge" is apply's MERGE."""
+    """(owner, attribute, label[, group]). Labels starting "spool" make up spool CPU;
+    "append" is the log append (on the pipelined worker); "merge" is apply's MERGE. Each
+    must fire in a measured rep, or one of its group must (ab.Hooks.unfired)."""
     return [
         # Ingest feeds the stream's decoded items (feed_decoded, since the 0.4.0 refactor's
         # R4a); the core spool has no wire feed since R5e. A tree before feed_decoded existed
@@ -37,13 +38,19 @@ def hooks():
         (Spool, "close", "spool_close"),
         (IngestLog2, "append", "append"),
         (IngestLog2, "finish", "finish"),
-        (Apply, "_merge", "merge"),
+        # The Python fold's MERGE and the SQL fold's: one of the two runs, by tree and fold.
+        (Apply, "_merge", "merge", "apply_merge"),
         # The SQL fold's MERGE is the fold and the MERGE in one statement: its own label, so
         # "merge" stays the MERGE-only figure (the Python fold, older arms). Hooked where it
         # is defined, so backfill catch-up's SQL MERGE counts too (sql_path.SqlWrite; an
         # archived tree before sql_path defines it on ApplyRun).
-        (sql_merge_owner(), "_sql_merge", "sql_merge"),
+        (sql_merge_owner(), "_sql_merge", "sql_merge", "apply_merge"),
     ]
+
+
+def expects_fold_stats():
+    """A tree with the SQL fold (sql_path) records ApplyRun.fold_stats per batch."""
+    return sql_merge_owner() is not ApplyRun
 
 
 def sql_merge_owner():

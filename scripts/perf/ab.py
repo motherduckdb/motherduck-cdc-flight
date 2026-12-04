@@ -356,7 +356,9 @@ class Hooks:
         with self.lock:
             self.totals = {}  # label -> [calls, wall, cpu]
 
-    def install(self, owner, attribute, label):
+    def install(self, owner, attribute, label, group=None):
+        """Time `owner.attribute` as `label`. `group`: hooks of which at least one must fire
+        in a measured rep (default: the label alone must fire); see unfired()."""
         original = getattr(owner, attribute)
         hooks = self
 
@@ -383,7 +385,17 @@ class Hooks:
 
         timed.__wrapped__ = original
         setattr(owner, attribute, timed)
-        self.installed.append((owner, attribute, label))
+        self.installed.append((owner, attribute, label, group or label))
+
+    def unfired(self, *summaries):
+        """The groups none of whose hooks fired in `summaries` (hooks.summary() outputs, for
+        example the ingest and the apply phase). A hook on a method the arm no longer calls
+        (renamed, or bypassed by a new entry point) would otherwise time zero forever."""
+        fired = {label for s in summaries for label, (calls, *_rest) in s.items() if calls}
+        groups = {}
+        for _owner, _attribute, label, group in self.installed:
+            groups.setdefault(group, set()).add(label)
+        return sorted(g for g, labels in groups.items() if not labels & fired)
 
     def summary(self):
         with self.lock:
@@ -1034,8 +1046,8 @@ def rep(spec, emit):
             runtime_seconds=600,
         )
         hooks = Hooks()
-        for owner, attribute, label in adapter.hooks():
-            hooks.install(owner, attribute, label)
+        for entry in adapter.hooks():
+            hooks.install(*entry)
         step("bootstrap")
         started = time.perf_counter()
         log, info = adapter.open(proxy, config)
@@ -1105,8 +1117,16 @@ def rep(spec, emit):
             **{k: v for k, v in apply_proxy.summary().items() if k.startswith("statements")},
             hooks=hooks.summary(),
         )
-        # ApplyRun's fold path per batch ("sql" / "fallback:<reason>"); absent on arms
-        # that predate the SQL fold.
+        # Every installed hook (or one of its group) fired, or the rep fails: a silent zero
+        # hid the f2 arm's spool timer for weeks (it hooked a method ingest stopped calling).
+        unfired = hooks.unfired(hooks_ingest, out["apply"]["hooks"])
+        if unfired:
+            raise RuntimeError(f"timing hooks that never fired: {unfired}")
+        # ApplyRun's fold path per batch ("sql" / "fallback:<reason>"). An arm whose tree has
+        # the SQL fold must expose fold_stats; only a tree before it may lack them.
+        expects = getattr(adapter, "expects_fold_stats", lambda: False)()
+        if expects and not isinstance(getattr(apply, "fold_stats", None), dict):
+            raise RuntimeError("the arm's tree has the SQL fold but apply has no fold_stats")
         if isinstance(getattr(apply, "fold_stats", None), dict):
             out["apply"]["fold"] = getattr(apply, "fold", None)
             out["apply"]["fold_stats"] = dict(apply.fold_stats)
