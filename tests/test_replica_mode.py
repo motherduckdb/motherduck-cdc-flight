@@ -341,7 +341,7 @@ def test_deploy_passes_the_mode_only_for_an_external_source(tmp_path):
 
 def test_observed_slots_on_a_standby_carry_the_conflict_reason():
     """The reason is in the Dive's slot detail, not only the run's error."""
-    from cdc_flight.ingest import observed_slots
+    from cdc_flight.sources.postgres.slots import observed_slots
 
     base = ("s", False, "lost", None, 10, 5, 20)
     con = Rows([(*base, "true", "rows_removed")])
@@ -392,7 +392,7 @@ def test_a_standby_safe_wal_size_is_rebased_on_replay():
     """The RDS PostgreSQL 17 read replica (standby): 64 MiB segments, a 10 GB cap.
     PostgreSQL reported 98582921216 (the absolute LSN of the limit) at replay
     87845784648; the limit is about 10 GiB ahead of replay."""
-    from cdc_flight.ingest import observed_slots, standby_safe_wal_size
+    from cdc_flight.sources.postgres.slots import observed_slots, standby_safe_wal_size
 
     seg, replay, restart = 64 * 1024**2, 87845784648, 87845784648 - 66942816
     assert standby_safe_wal_size(98582921216, restart, replay, seg, 10240, 0) == (
