@@ -62,8 +62,14 @@ class PostgresAdapter:
         replication = ReplicationStream(connection_options(config), fence=fence)
         return PostgresStream(replication, config.max_event_bytes)
 
-    def retention(self, session, config, confirmed):
-        raise NotImplementedError("routed through the adapter in R4")
+    def retention(self, session, config, capture, confirmed):
+        """The capture's health against the durable checkpoint `confirmed`: the slot's
+        positions and WAL status, or SourceMismatch (lost, gone, invalidated, ahead of the
+        checkpoint) or LeaseBusy (another reader is active)."""
+        from cdc_flight.positions import role_of
+        from cdc_flight.sources.postgres.retention import slot_health
+
+        return slot_health(session, capture, confirmed.lsn, role_of(config.heartbeat_writer))
 
     def write_marker(self, session, config, token):
         raise NotImplementedError("routed through the adapter in R5")

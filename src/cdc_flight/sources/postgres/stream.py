@@ -36,6 +36,8 @@ class PostgresStream:
         if message is None:
             return None
         wire = message.payload
+        # Checked before decoding, as Spool.feed(wire) did; feed_decoded checks the spool's
+        # copy again. Both are the run's IngestConfig.max_event_bytes.
         if len(wire) > self.max_event_bytes:
             raise ValueError("pgoutput message exceeds max_event_bytes")
         return StreamItem(decode(wire), wire)

@@ -159,47 +159,6 @@ def standby_diagnostics(row, interval):
     )
 
 
-def slot_health(con, slot, checkpoint, role=PRIMARY):
-    if role == STANDBY:
-        # F3: a recovery conflict invalidates a standby's slot. Its columns (conflicting
-        # 16+, invalidation_reason 17+) through to_jsonb: no version gate, no error text.
-        rows = query(
-            con,
-            "SELECT plugin,database,active,confirmed_flush_lsn-'0/0'::pg_lsn,"
-            "restart_lsn-'0/0'::pg_lsn,wal_status,safe_wal_size,"
-            "to_jsonb(s)->>'conflicting',to_jsonb(s)->>'invalidation_reason' "
-            "FROM pg_replication_slots s WHERE slot_name=%s",
-            [slot],
-        )
-        if rows and rows[0][7] == "true":
-            reason = rows[0][8] or rows[0][5]
-            raise SourceMismatch(
-                f"replication slot was invalidated by a recovery conflict ({reason}); "
-                "resync required"
-            )
-        rows = [row[:7] for row in rows]
-    else:
-        rows = query(
-            con,
-            "SELECT plugin,database,active,confirmed_flush_lsn-'0/0'::pg_lsn,"
-            "restart_lsn-'0/0'::pg_lsn,wal_status,safe_wal_size FROM pg_replication_slots "
-            "WHERE slot_name=%s",
-            [slot],
-        )
-    if not rows:
-        raise SourceMismatch("replication slot disappeared; explicit resync is required")
-    plugin, database, active, confirmed, restart, status, safe = rows[0]
-    if status == "lost" or confirmed is None or int(confirmed) > checkpoint:
-        raise SourceMismatch(
-            "slot history is unavailable or ahead of the durable checkpoint; resync required"
-        )
-    if active:
-        raise LeaseBusy("Postgres replication slot already has an active reader")
-    return dict(
-        confirmed=int(confirmed), restart=int(restart or 0), wal_status=status, safe_wal_size=safe
-    )
-
-
 def catalog_keys(regular, info, *, keys_only=False, role=PRIMARY):
     """(observed keys, the facts of every managed table, checked LSN): one catalog
     statement for all tables (preflight.catalog_facts; only the keys for the start
@@ -483,7 +442,7 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         except Exception as exc:  # observation never fails a run
             logger.warning("slot observation failed (%s)", type(exc).__name__)
         try:
-            slot_health(regular, log.slot_name, boundary, role_of(config.heartbeat_writer))
+            SOURCE.retention(regular, config, log.slot_name, Position(boundary))
             if fault:
                 fault("after_slot_check")
         except LeaseBusy:
@@ -788,7 +747,7 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         # lease is released before cleanup closes the stream, so its last status
         # update is sent after the release. That status only repeats the fenced
         # boundary, and while this stream holds the slot active no successor can
-        # use it (slot_health and new-epoch report busy), the precondition the
+        # use it (the adapter's retention check and new-epoch report busy), the precondition the
         # fence comment above relies on. Re-check if close() or those
         # preconditions change.
         if fault:

@@ -118,7 +118,6 @@ def test_current_position_sends_todays_sql():
     [
         ("ensure_capture", (None, None)),
         ("drop_capture", (None, None)),
-        ("retention", (None, None, None)),
         ("write_marker", (None, None, None)),
         ("chunk_reader", (None, None, None, None, None)),
         ("describe", (None, None)),
@@ -129,6 +128,30 @@ def test_the_seams_of_later_prs_are_not_wired_yet(method, args):
     kwargs = {"create": False} if method == "ensure_capture" else {}
     with pytest.raises(NotImplementedError, match=r"in R[45]"):
         getattr(PostgresAdapter(), method)(*args, **kwargs)
+
+
+def test_retention_is_the_slot_check_with_the_runs_role(monkeypatch):
+    """R4b: ingest's slot check through the adapter, on the capture it names, at the durable
+    checkpoint, with the role the heartbeat writer implies (a standby reads the conflict
+    columns)."""
+    from cdc_flight.positions import PRIMARY, STANDBY
+    from cdc_flight.sources.postgres import retention
+
+    seen = []
+
+    def health(con, slot, checkpoint, role=PRIMARY):
+        seen.append((con, slot, checkpoint, role))
+        return {"confirmed": checkpoint}
+
+    class Config:
+        heartbeat_writer = "self"
+
+    monkeypatch.setattr(retention, "slot_health", health)
+    pg = PostgresAdapter()
+    assert pg.retention("s", Config, "slot_2", core.Position(9)) == {"confirmed": 9}
+    Config.heartbeat_writer = "external"
+    pg.retention("s", Config, "slot_2", core.Position(9))
+    assert seen == [("s", "slot_2", 9, PRIMARY), ("s", "slot_2", 9, STANDBY)]
 
 
 class FakeReplication:
