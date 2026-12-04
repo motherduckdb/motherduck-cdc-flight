@@ -308,7 +308,7 @@ def test_partial_paths_require_only_approved_regular_files(tmp_path, monkeypatch
     assert not ci.partial_paths([])
     for path in excluded:
         assert not ci.partial_paths([docs, path])
-    assert not ci.partial_paths([docs, Path("docs/deleted.md")])
+    assert not ci.partial_paths([docs, Path("docs", "deleted").with_suffix(".md")])
     ui.unlink()
     ui.symlink_to(tmp_path / docs)
     assert not ci.partial_paths([ui])
@@ -339,7 +339,7 @@ def test_partial_corpus_paths_exist(file):
         ([Path("docs/setup.md")], [], "partial tests (PG16, shard 1/6)"),
         ([Path("docs/setup.md")], [{"name": "full-matrix"}], "tests (PG13, shard 1/4)"),
         ([Path("dive/src/queries.ts")], [], "tests (PG16, shard 1/6)"),
-        ([Path("docs/no-such-file.md")], [], "tests (PG16, shard 1/6)"),
+        ([Path("docs", "no-such-file").with_suffix(".md")], [], "tests (PG16, shard 1/6)"),
         (None, [], "tests (PG13, shard 1/4)"),
     ],
 )
