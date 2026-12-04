@@ -11,6 +11,7 @@ import os
 import shutil
 import time
 import uuid
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -57,16 +58,21 @@ def read(path, name, which="all"):
     return names, rows
 
 
+def checked_read(path, name, which):
+    columns, rows = read(path, name, which)
+    assert columns == SNAPSHOT["queries"][name]["columns"], name
+    if which == "source" and name != "sources":
+        assert all(row.get("source_id", SOURCE) == SOURCE for row in rows), name
+    return rows
+
+
 def every(path):
     """Every query for both filters: columns as declared; returns {name: all rows}."""
     out = {}
-    for name, query in SNAPSHOT["queries"].items():
+    for name in SNAPSHOT["queries"]:
         for which in ("all", "source"):
-            names, rows = read(path, name, which)
-            assert names == query["columns"], name
-            if which == "source" and name != "sources":  # the filter's domain
-                assert all(r.get("source_id", SOURCE) == SOURCE for r in rows), name
-            else:
+            rows = checked_read(path, name, which)
+            if which == "all" or name == "sources":
                 out[name] = rows
     return out
 
@@ -82,12 +88,23 @@ class Ops:
         self.h.store.con.execute(f"ATTACH IF NOT EXISTS '{self.path}' AS cdc_ops")
         return self.h.store.con
 
-    def read(self):
+    @contextmanager
+    def detached(self):
         self.h.store.con.execute("DETACH cdc_ops")
         try:
-            return every(self.path)
+            yield
         finally:
             self.attach()
+
+    def read(self):
+        with self.detached():
+            return every(self.path)
+
+    def read_query(self, name):
+        with self.detached():
+            rows = checked_read(self.path, name, "all")
+            checked_read(self.path, name, "source")
+        return rows
 
 
 @pytest.fixture
@@ -389,7 +406,9 @@ def test_each_writers_statuses_map_to_health_explicitly(scenario):
 
 
 def one(s, writer, source=SOURCE):
-    rows = [r for r in s.ops.read()["health"] if r["flight"] == writer and r["source_id"] == source]
+    rows = [
+        r for r in s.ops.read_query("health") if r["flight"] == writer and r["source_id"] == source
+    ]
     assert len(rows) == 1, rows
     return rows[0]
 
@@ -418,7 +437,7 @@ def test_staleness_calibrates_to_the_cadence(scenario):
     runs("late", 3600, 9000, 20)  # 2.5 h since the last hourly run: stale (2 x 1 h)
     runs("fast", 60, 900, 20)  # 15 min since the last of 1-minute runs: stale (floor 10 min)
     runs("few", 3600, 900, 3)  # 3 runs: the floor alone (10 min): stale
-    health = {r["source_id"]: r for r in s.ops.read()["health"] if r["flight"] == "ingest"}
+    health = {r["source_id"]: r for r in s.ops.read_query("health") if r["flight"] == "ingest"}
     assert health["hourly"]["health"] == "ok" and health["hourly"]["stale_after_s"] == 7200
     assert health["late"]["health"] == "stale" and health["late"]["stale_after_s"] == 7200
     assert health["fast"]["health"] == "stale" and health["fast"]["stale_after_s"] == 600
@@ -451,7 +470,7 @@ def test_repeated_ingest_conflicts_need_attention_unless_stale(scenario):
     conflicts("two", 2, 60)
     conflicts("old", 2, 25 * 3600)  # outside the 24 h window
     conflicts("stale", 2, 60)
-    health = {r["source_id"]: r for r in s.ops.read()["health"] if r["flight"] == "ingest"}
+    health = {r["source_id"]: r for r in s.ops.read_query("health") if r["flight"] == "ingest"}
     assert health["one"]["health"] == "ok" and health["one"]["conflicts_24h"] == 1
     assert health["two"]["health"] == "attention" and health["two"]["conflicts_24h"] == 2
     assert health["two"]["last_conflict_at"]
@@ -503,7 +522,7 @@ def test_a_burst_of_manual_runs_doesnt_shrink_the_cadence(scenario):
     # Apply: the demo's own 10 run rows (gaps in seconds, newest first), its newest 50 min
     # ago and no ingest rows: upper quartile 3594 s, so 2 x = 7188 s.
     apply_at(con, "demo_apply", ages(3000, 369, 3604, 3600, 3594, 1454, 38, 300, 183, 113))
-    health = {(r["source_id"], r["flight"]): r for r in s.ops.read()["health"]}
+    health = {(r["source_id"], r["flight"]): r for r in s.ops.read_query("health")}
     burst = health["burst", "ingest"]
     assert burst["health"] == "ok" and burst["stale_after_s"] == 7200, burst
     demo = health["demo_apply", "apply"]
@@ -528,7 +547,7 @@ def test_no_successful_run_past_six_intervals_needs_action(scenario):
         "INSERT INTO cdc_ops.main.compaction_status (source_id,run_as_of,status) "
         "VALUES ('hourly_7h', epoch_us(current_timestamp) - 30 * 86400 * 1000000::BIGINT, 'done')"
     )
-    health = {(r["source_id"], r["flight"]): r for r in s.ops.read()["health"]}
+    health = {(r["source_id"], r["flight"]): r for r in s.ops.read_query("health")}
 
     def check(key, stale, urgent, after):
         r = health[key]
@@ -545,7 +564,7 @@ def test_no_successful_run_past_six_intervals_needs_action(scenario):
     check(("chained_7h", "apply"), True, True, 21600)
     check(("hourly_7h", "compaction"), True, False, None)
     assert health["hourly_7h", "ingest"]["ok_at_s"] is not None
-    rows = {r["source_id"]: r for r in s.ops.read()["sourceStatus"]}
+    rows = {r["source_id"]: r for r in s.ops.read_query("sourceStatus")}
     assert (
         rows["hourly_7h"]["ingest_urgent"] is True and rows["hourly_3h"]["ingest_urgent"] is False
     )
@@ -566,7 +585,7 @@ def test_apply_is_never_stale_sooner_than_its_ingest(scenario):
     # Apply's own cadence above ingest's keeps its own (the greater).
     ingest_at(con, "slow_apply", ages(600, *[600] * 19))  # every 10 min: 20 min
     apply_at(con, "slow_apply", ages(3000, *[3600] * 19))  # hourly: 2 h
-    health = {(r["source_id"], r["flight"]): r for r in s.ops.read()["health"]}
+    health = {(r["source_id"], r["flight"]): r for r in s.ops.read_query("health")}
     chained = health["chained", "apply"]
     assert chained["health"] == "ok" and chained["stale_after_s"] == 7200, chained
     late = health["chained_late", "apply"]
@@ -590,7 +609,7 @@ def test_expiration_gaps_close_when_the_table_is_rebuilt(scenario):
 
     def gap():
         ops_apply.report_apply(con, h.config, uuid.uuid4().hex, [])
-        (row,) = [r for r in s.ops.read()["tableGaps"] if r["kind"] == "expiration"]
+        (row,) = [r for r in s.ops.read_query("tableGaps") if r["kind"] == "expiration"]
         return row["open"]
 
     assert gap() is True  # needs_resync
@@ -614,7 +633,7 @@ def test_expiration_gaps_close_when_the_table_is_rebuilt(scenario):
     con.execute(f"UPDATE {h.log.prefix}tables SET held_reason='removed' WHERE relation_id=?", [rel])
     con.execute("DELETE FROM cdc_ops.main.apply_status")
     ops_apply.report_apply(con, h.config, uuid.uuid4().hex, [])
-    (row,) = [r for r in s.ops.read()["tableGaps"] if r["kind"] == "expiration"]
+    (row,) = [r for r in s.ops.read_query("tableGaps") if r["kind"] == "expiration"]
     assert row["open"] is False and row["table_name"].endswith("(table removed)")
 
 
@@ -1214,7 +1233,7 @@ def test_a_pending_key_change_is_not_a_problem(scenario):
         [json.dumps(queue), relation_id],
     )
     ops_ingest.report_ingest(con, h.ingest_config, dict(run_id="i-key", status="drained"))
-    rows = [r for r in s.ops.read()["tableStatus"] if r["table_name"] == "public.items"]
+    rows = [r for r in s.ops.read_query("tableStatus") if r["table_name"] == "public.items"]
     assert all(r["kind"] != "registry" for r in rows)
     holds = con.execute("SELECT holds FROM cdc_ops.main.ingest_status").fetchone()[0]
     assert "key_change_pending" in holds
@@ -1424,7 +1443,7 @@ def test_a_deleting_or_deleted_source_needs_action(scenario):
     s, h, con = scenario, scenario.h, scenario.con
     caught_up_items(h)
     ops_apply.report_apply(con, h.config, "a-ok", [])
-    status = lambda: [r for r in s.ops.read()["sourceStatus"] if r["source_id"] == SOURCE][0]  # noqa: E731
+    status = lambda: [r for r in s.ops.read_query("sourceStatus") if r["source_id"] == SOURCE][0]  # noqa: E731
     assert status()["lifecycle"] is None  # active
     # Delete: the newest delete-source audit row decides.
     for state, lifecycle in (("waiting", "deleting"), ("done", "deleted")):
@@ -1441,7 +1460,7 @@ def test_a_deleting_or_deleted_source_needs_action(scenario):
         assert status()["lifecycle"] == lifecycle
     ops_apply.report_apply(con, h.config, "refused", [], status="failed", error="SourceDeleted")
     assert status()["apply_health"] == "deleted"  # not `failed`
-    assert {r["status"] for r in s.ops.read()["tableStatus"] if r["status"] != "removed"} <= {
+    assert {r["status"] for r in s.ops.read_query("tableStatus") if r["status"] != "removed"} <= {
         "waiting",
         "needs_action",
     }
@@ -1484,7 +1503,7 @@ def test_a_quarantine_stays_in_gaps_after_the_resync_that_closes_it(scenario):
     def gaps():
         return [
             r
-            for r in s.ops.read()["tableGaps"]
+            for r in s.ops.read_query("tableGaps")
             if r["kind"] == "quarantine" and r["table_name"] == "public.q"
         ]
 
@@ -1541,7 +1560,7 @@ def test_the_panel_reads_a_deletes_drop_list_and_dba_statements(scenario):
         retained_bytes=0,
         would_unschedule=[{"command": "ingest", "name": "cdc-x-ingest", "id": "i"}],
     )
-    (row,) = s.ops.read()["auditRun"]
+    (row,) = s.ops.read_query("auditRun")
     assert row["action"] == "delete-source" and row["status"] == "would"
     assert json.loads(row["drops"]) == [] and json.loads(row["dba"]) == dba
     # the Flights whose schedules it would turn off; none yet on a real run
@@ -1564,7 +1583,7 @@ def test_the_panel_reads_a_deletes_drop_list_and_dba_statements(scenario):
         next_steps=[f"the DBA runs: {dba[0]}"],
         flights=[{"command": "ingest", "name": "cdc-x-ingest", "id": "i", "status": "unscheduled"}],
     )
-    (row,) = s.ops.read()["auditRun"]
+    (row,) = s.ops.read_query("auditRun")
     assert row["dry_run"] is False and row["status"] == "done"
     assert json.loads(row["drops"]) == dropped and json.loads(row["dba"]) == dba[:1]
     assert (
@@ -1611,7 +1630,7 @@ def test_finish_recovery_repeats_the_last_transition_exactly(scenario):
         False,
         status="done",
     )
-    (last,) = s.ops.read()["lastTransition"]
+    (last,) = s.ops.read_query("lastTransition")
     assert (last["action"], last["expected_epoch"], last["confirm"]) == ("recover-slot", 1, recover)
     to_lsn = (5 << 32) + 0xAB
     skip = epoch_flight.confirmation(SOURCE, "skip-to-lsn", 2, to_lsn)
@@ -1627,7 +1646,7 @@ def test_finish_recovery_repeats_the_last_transition_exactly(scenario):
     audit(
         con, h, str(uuid.uuid4()), "recover-slot", {"expected_epoch": 9}, True, status="would"
     )  # a dry run
-    (last,) = s.ops.read()["lastTransition"]
+    (last,) = s.ops.read_query("lastTransition")
     assert (last["action"], last["expected_epoch"], last["to_lsn"]) == ("skip-to-lsn", 2, "5/AB")
     assert (
         last["confirm"] == skip == f"SKIP {SOURCE} TO {last['to_lsn']}"
@@ -1856,7 +1875,9 @@ def test_table_status_from_the_flights_own_rows(scenario):
     )
 
     def read():
-        return {r["table_name"]: r for r in s.ops.read()["tableStatus"] if r["source_id"] == src}
+        return {
+            r["table_name"]: r for r in s.ops.read_query("tableStatus") if r["source_id"] == src
+        }
 
     tables = read()
     assert {t: r["status"] for t, r in tables.items()} == {
@@ -1909,7 +1930,7 @@ def test_sync_marks_per_table(scenario):
     run("public.a", "caught_up", 40)  # outside the window
     marks = {
         r["table_name"]: r["marks"].split(",")
-        for r in s.ops.read()["syncMarks"]
+        for r in s.ops.read_query("syncMarks")
         if r["source_id"] == src
     }
     assert sorted(marks) == ["public.a", "public.b"]
@@ -2500,7 +2521,7 @@ def test_a_read_replica_sources_diagnostics_read_as_advisory(scenario):
     stale; no pg_read_all_stats reads "unknown" with no contact age."""
     s, con, h = scenario, scenario.con, scenario.h
     write_ingest(con, h, slots=[slot()])
-    assert s.ops.read()["sourceStandby"] == []  # a primary source
+    assert s.ops.read_query("sourceStandby") == []  # a primary source
 
     now = datetime.now(timezone.utc)
     iso = lambda ago: None if ago is None else (now - timedelta(seconds=ago)).isoformat()  # noqa: E731
@@ -2523,7 +2544,7 @@ def test_a_read_replica_sources_diagnostics_read_as_advisory(scenario):
             observed_ts=iso(0),
         )
         write_ingest(con, h, slots=[slot()], standby=standby)
-        (r,) = s.ops.read()["sourceStandby"]
+        (r,) = s.ops.read_query("sourceStandby")
         assert r["heartbeat_stale"] is stale, beat
         assert r["receiver_status"] == status
         assert r["contact_age_s"] == contact and r["heartbeat_age_s"] == beat
@@ -2577,7 +2598,7 @@ def test_a_read_replica_heartbeat_job_reads_from_its_last_three_runs(scenario):
         )
 
     def job():
-        (r,) = s.ops.read()["sourceStandby"]
+        (r,) = s.ops.read_query("sourceStandby")
         return r["heartbeat_job"], r["heartbeat_job_span_s"]
 
     run(contact=0)
@@ -2618,7 +2639,7 @@ def test_a_read_replica_slot_conflict_and_backfill_waits(scenario):
     replica's backfill waits map to health explicitly (waiting_for_primary needs the DBA)."""
     s, con, h = scenario, scenario.con, scenario.h
     write_ingest(con, h, slots=[slot(wal_status="lost", invalidated_by_conflict="rows_removed")])
-    (src,) = [r for r in s.ops.read()["sourceStatus"] if r["source_id"] == SOURCE]
+    (src,) = [r for r in s.ops.read_query("sourceStatus") if r["source_id"] == SOURCE]
     assert src["wal_status"] == "lost" and src["slot_conflict"] == "rows_removed"
     for status, health in (
         ("waiting_for_replay", "ok"),
