@@ -18,16 +18,24 @@ pytest_plugins = ["pytester"]
 PREVIOUS_SIGTERM = pytest.StashKey()
 
 
-def server_version(dsn):
+def server_identity(dsn):
+    """(server_version_num, server_version): the number for checks, the text for logs."""
     import psycopg2
 
     con = psycopg2.connect(dsn)
     try:
         with con.cursor() as cur:
-            cur.execute("SHOW server_version_num")
-            return int(cur.fetchone()[0])
+            cur.execute(
+                "SELECT current_setting('server_version_num'), current_setting('server_version')"
+            )
+            number, text = cur.fetchone()
+            return int(number), text
     finally:
         con.close()
+
+
+def server_version(dsn):
+    return server_identity(dsn)[0]
 
 
 SIGTERM_REPEAT_GRACE = 2.0  # seconds
@@ -91,7 +99,9 @@ def pytest_unconfigure(config):
 
 def pytest_sessionstart(session):
     """With CDC_TEST_PG_MAJOR set (CI), prove the DSN reaches that server version, so a
-    wrong DSN cannot turn every Postgres test into a skip."""
+    wrong DSN cannot turn every Postgres test into a skip. The full server version goes to
+    the output once per session: CI's images follow a major's floating tag, so a new minor
+    shows up in the log."""
     timing_event("preflight_start", session.config)
     if local_phase():
         refuse_motherduck_in_local_phase()
@@ -104,7 +114,11 @@ def pytest_sessionstart(session):
     dsn = os.getenv("CDC_TEST_PG_DSN")
     if not dsn:
         raise pytest.UsageError("CDC_TEST_PG_MAJOR requires CDC_TEST_PG_DSN")
-    actual = server_version(dsn) // 10000
+    number, text = server_identity(dsn)
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    if reporter is not None:  # an xdist worker's output never reaches the run's log
+        reporter.write_line(f"postgresql server: {text}")
+    actual = number // 10000
     if actual != int(expected):
         raise pytest.UsageError(f"CDC_TEST_PG_DSN is PostgreSQL {actual}, expected {expected}")
     timing_event("preflight_done", session.config)

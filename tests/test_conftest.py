@@ -604,3 +604,38 @@ def test_the_local_phase_never_reads_a_token_from_dotenv(monkeypatch):
     with pytest.raises(pytest.fail.Exception, match="never loads a MotherDuck token"):
         conftest.md_token()
     assert loads == []
+
+
+# The server version in the session output ---------------------------------------------
+
+
+@pytest.mark.parametrize("workers", [[], ["-n", "2"]])
+def test_the_session_logs_the_full_server_version_once(pg_version, workers):
+    """CI follows each major's floating image tag, so the full version goes to the output,
+    exactly once per run, with or without xdist, even with -q."""
+    env = {
+        **{k: v for k, v in os.environ.items() if not k.startswith(("PYTEST_", "MD_SUITE_"))},
+        "CDC_TEST_PG_MAJOR": str(pg_version // 10000),
+    }
+    run = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            *workers,
+            # A pure test, run for real: --collect-only would skip xdist's workers.
+            "tests/test_md_suite.py::test_resource_journal_retains_only_unreleased_names",
+        ],
+        cwd=TESTS_DIR.parent,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    lines = [line for line in run.stdout.splitlines() if line.startswith("postgresql server: ")]
+    assert len(lines) == 1, run.stdout
+    assert lines[0].split(": ", 1)[1].split()[0].startswith(f"{pg_version // 10000}.")
