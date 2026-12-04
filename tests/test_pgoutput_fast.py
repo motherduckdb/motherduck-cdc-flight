@@ -26,7 +26,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import pgstream  # noqa: E402
 
-from cdc_flight import pgoutput  # noqa: E402
+from cdc_flight.sources.postgres import pgoutput  # noqa: E402
 
 _spec = importlib.util.spec_from_file_location(
     "_fast_reference_pgoutput", Path(__file__).resolve().parent / "reference" / "pgoutput_ref.py"

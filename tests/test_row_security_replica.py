@@ -26,8 +26,8 @@ from test_replica_backfill import (  # noqa: F401 (fixtures)
 )
 
 from cdc_flight import append_backfill as ab
-from cdc_flight.apply_run import ApplyRun
 from cdc_flight.backfill import Backfill
+from cdc_flight.core.apply.apply_run import ApplyRun
 
 pytestmark = pytest.mark.replica
 

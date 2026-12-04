@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass, fields
 
 import duckdb
 
-from cdc_flight import explain, membership, ops, pg_ca
+from cdc_flight import explain, membership
 from cdc_flight.action_base import (
     EXIT,
     InputError,
@@ -53,15 +53,23 @@ from cdc_flight.action_base import (
     whois,
 )
 from cdc_flight.action_base import refusal as refusal_line
-from cdc_flight.apply import Apply
-from cdc_flight.chain import FLIGHT_CONFIG, run_flight
-from cdc_flight.config import ApplyConfig, IngestConfig, heartbeat_writer, identifier, quoted
-from cdc_flight.config import table_name as split_table
+from cdc_flight.core.apply.apply import Apply
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import SourceDeleted
+from cdc_flight.core.ops import ops
+from cdc_flight.core.ops.releases import APPEND_SNAPSHOT, record_release, release_level
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, run_flight
+from cdc_flight.core.runtime.config import (
+    ApplyConfig,
+    IngestConfig,
+    heartbeat_writer,
+    identifier,
+    quoted,
+)
+from cdc_flight.core.runtime.config import table_name as split_table
+from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.flightlog import Run
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.releases import APPEND_SNAPSHOT, record_release, release_level
-from cdc_flight.retention import SourceDeleted
-from cdc_flight.runtime import open_log
+from cdc_flight.sources.postgres import ca as pg_ca
 
 logger = logging.getLogger(__name__)
 
@@ -139,7 +147,7 @@ def _ignore_deletes(text):
 
 def _names(key, name):
     def parse(text):
-        from cdc_flight.exclusion import parse_names
+        from cdc_flight.core.apply.exclusion import parse_names
 
         try:
             return name, parse_names(text)
@@ -456,7 +464,7 @@ def main(owner, environ=None):
 
     def pg():
         nonlocal pg_con
-        from cdc_flight.preflight import connect
+        from cdc_flight.sources.postgres.preflight import connect
 
         dsn = environ.get(owner.dsn_env, "")
         if not dsn:

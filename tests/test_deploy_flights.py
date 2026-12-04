@@ -20,7 +20,7 @@ SHA = "0123456789abcdef0123456789abcdef01234567"
 OTHER_SHA = "89abcdef0123456789abcdef0123456789abcdef"
 ALL = list(df.ORDER)
 # The example names rds-global.
-from cdc_flight import pg_ca as _cas  # noqa: E402
+from cdc_flight.sources.postgres import ca as _cas  # noqa: E402
 
 CA = "rds-global" if "rds-global" in _cas.CAS else "rds-us-east-1"
 CORE_AND_ACTIONS = [c for c in df.ORDER if c not in df.DESTRUCTIVE]
@@ -825,8 +825,8 @@ def test_record_releases_writes_the_levels_in_the_sources_change_log(monkeypatch
     nothing behind."""
     import duckdb
 
-    from cdc_flight import releases
-    from cdc_flight.retention_common import TABLES
+    from cdc_flight.core.log.retention_common import TABLES
+    from cdc_flight.core.ops import releases
 
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS cdc_internal")
@@ -856,6 +856,30 @@ def test_record_releases_writes_the_levels_in_the_sources_change_log(monkeypatch
     with pytest.raises(RuntimeError, match="second write fails"):
         md.record_releases("shop", rows)
     assert con.execute('SELECT count(*) FROM cdc_internal."shop".releases').fetchone() == (0,)
+
+
+def test_record_releases_records_only_this_packages_level(monkeypatch, tmp_path):
+    """The releases module record_releases imports must resolve inside this cdc_flight, at any
+    depth (core/ops since 0.4.0); a copy anywhere else, a sibling whose path only starts with
+    the package root's text included, is refused before anything is read or written."""
+    import duckdb
+
+    from cdc_flight.core.ops import releases
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_internal")
+    md = df.MD(con)
+    assert md.record_releases("shop", []) == "skipped:no_store"  # this package's own module
+    root = df.origin.HERE.parent.resolve()
+    shadows = (
+        tmp_path / "cdc_flight/core/ops/releases.py",
+        root.with_name(root.name + "_old") / "core/ops/releases.py",
+    )
+    for shadow in shadows:
+        monkeypatch.setattr(releases, "__file__", str(shadow))
+        with pytest.raises(RuntimeError, match="cdc_flight is imported from") as raised:
+            md.record_releases("shop", [])
+        assert str(shadow) in str(raised.value) and str(root) in str(raised.value)
 
 
 # --- a PyPI release as `package` --------------------------------------------------------
@@ -1193,7 +1217,8 @@ def test_install_alerts_view_on_a_local_cdc_ops(tmp_path):
     connection's current database is unchanged."""
     import duckdb
 
-    from cdc_flight import alert_view, ops
+    from cdc_flight import alert_view
+    from cdc_flight.core.ops import ops
 
     con = duckdb.connect()
     con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
@@ -1422,7 +1447,7 @@ def test_register_clears_the_tombstone_and_writers_resume_only_then(tmp_path):
     until then every Ops writer skips the source."""
     import duckdb
 
-    from cdc_flight.ops import Ops
+    from cdc_flight.core.ops.ops import Ops
 
     con = duckdb.connect()
     con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")

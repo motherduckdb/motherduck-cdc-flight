@@ -15,13 +15,13 @@ from test_apply2 import COLUMNS, OID, START, TABLE, ins
 from test_backfill2 import BEnv
 from test_sql_fold_apply import fresh  # noqa: F401 (fixture)
 
-from cdc_flight import sql_path
-from cdc_flight.apply import Apply, FenceLost
 from cdc_flight.backfill import CATCHUP_OOM, Backfill, GenerationFailed
-from cdc_flight.config import quoted
-from cdc_flight.mirror import Column, duck_type
-from cdc_flight.sql_path import SqlWrite
-from cdc_flight.unit_store import UnitReader
+from cdc_flight.core.apply import sql_path
+from cdc_flight.core.apply.apply import Apply, FenceLost
+from cdc_flight.core.apply.mirror import Column, duck_type
+from cdc_flight.core.apply.sql_path import SqlWrite
+from cdc_flight.core.log.unit_store import UnitReader
+from cdc_flight.core.runtime.config import quoted
 
 GEN = "g1"
 STAGING = "items__gen_g1"
@@ -419,7 +419,7 @@ def test_float_keys_catch_up_by_canonical_value(fresh, spec, rows, changes, expe
 
 def at_identity_default(env):
     """Every log reader recorded at IDENTITY_DEFAULT: catch-up defers, as past the gate."""
-    from cdc_flight.releases import IDENTITY_DEFAULT, LOG_READERS
+    from cdc_flight.core.ops.releases import IDENTITY_DEFAULT, LOG_READERS
 
     for command in LOG_READERS:
         env.log.execute(

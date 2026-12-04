@@ -13,12 +13,12 @@ from dataclasses import replace
 import psycopg2
 import psycopg2.errors
 
-from cdc_flight import row_security
 from cdc_flight.backfill import GenerationFailed, rls_failures
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.pg_connect import connect
-from cdc_flight.positions import STANDBY, current_lsn, current_sql
-from cdc_flight.retention import HistoryDropped, PinMissing
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import HistoryDropped, PinMissing
+from cdc_flight.sources.postgres import row_security
+from cdc_flight.sources.postgres.connect import connect
+from cdc_flight.sources.postgres.positions import STANDBY, current_lsn, current_sql
 
 logger = logging.getLogger(__name__)
 

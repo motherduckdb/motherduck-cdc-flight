@@ -5,8 +5,8 @@ from dataclasses import replace
 import pytest
 from test_ingest_log2 import build, log2  # noqa: F401 (fixture)
 
-from cdc_flight.ingest_log import SourceMismatch
-from cdc_flight.ingest_log2 import IngestLog2
+from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.core.log.ingest_log2 import IngestLog2
 
 
 def test_initial_epoch_start_survives_checkpoint_advance(log2):  # noqa: F811
@@ -72,8 +72,8 @@ def test_unit_position_refuses_a_missing_open_ledger(log2):  # noqa: F811
 
 
 def test_unit_pins_share_the_recorded_initial_cut_and_reject_interior_members(log2):  # noqa: F811
-    from cdc_flight.retention import generation_owner
-    from cdc_flight.retention2 import Retention2
+    from cdc_flight.core.log.retention import generation_owner
+    from cdc_flight.core.log.retention2 import Retention2
 
     retention = Retention2(log2.con, log2.config.database, log2.config.source_id)
     retention.initialize()
@@ -92,7 +92,7 @@ def test_unit_pins_share_the_recorded_initial_cut_and_reject_interior_members(lo
 
 
 def test_missing_epoch_start_is_not_guessed_from_existing_units(log2):  # noqa: F811
-    from cdc_flight.retention2 import Retention2
+    from cdc_flight.core.log.retention2 import Retention2
 
     log2.append(build(log2), partition_day="20261106")
     log2.execute("DELETE FROM {s}source_epochs WHERE epoch=1")
@@ -108,8 +108,8 @@ def test_epoch_abandons_the_whole_prefix_without_inventing_a_commit(log2):  # no
     from test_spool2 import REL, transaction
     from wire_spool import WireSpool as Spool
 
-    from cdc_flight.ingest_log import FenceLost
-    from cdc_flight.retention2 import Retention2
+    from cdc_flight.core.log.ingest_log import FenceLost
+    from cdc_flight.core.log.retention2 import Retention2
 
     items = build(log2)
     log2.append(items[:1], partition_day="20261106")
@@ -221,8 +221,8 @@ def test_epoch_skip_cannot_start_behind_durable_members(log2, start):  # noqa: F
 def test_sql_unit_upsert_cannot_reopen_an_abandoned_prefix(log2):  # noqa: F811
     from test_unit_plans import Recording
 
-    from cdc_flight.ingest_log2 import NULLABLE_UNIT
-    from cdc_flight.unit_store import UNIT_TYPES, metadata_parameter
+    from cdc_flight.core.log.ingest_log2 import NULLABLE_UNIT
+    from cdc_flight.core.log.unit_store import UNIT_TYPES, metadata_parameter
 
     recording = Recording(log2.con)
     log2.con = recording

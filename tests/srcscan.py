@@ -12,9 +12,20 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
 
 
-def src_files(root=SRC):
-    """Every .py file under `root`, recursively, sorted; never __pycache__."""
-    return sorted(p for p in root.rglob("*.py") if "__pycache__" not in p.parts)
+def is_shim(path):
+    """An R6 alias shim: a module left at a pre-0.4.0 path that replaces itself in
+    sys.modules with the moved module. It holds no code of its own to scan."""
+    text = path.read_text()
+    return "sys.modules[__name__] = _m" in text and text.count("\n") < 12
+
+
+def src_files(root=SRC, *, shims=False):
+    """Every .py file under `root`, recursively, sorted; never __pycache__, and no alias
+    shim unless `shims` (a test scanning the source would otherwise read a shim's one
+    line and pass vacuously on a negative check)."""
+    return sorted(
+        p for p in root.rglob("*.py") if "__pycache__" not in p.parts and (shims or not is_shim(p))
+    )
 
 
 def dotted(path, root=SRC):

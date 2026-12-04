@@ -13,9 +13,9 @@ from test_format2_protocol import binding, config
 from test_spool2 import REL, relation_for
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import unit_store
-from cdc_flight.format2 import COMMIT, EVENT, UnitConfig
-from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
+from cdc_flight.core.log import unit_store
+from cdc_flight.core.log.format2 import COMMIT, EVENT, UnitConfig
+from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 
 UNIT = UnitConfig(max_commits=2, chunk_frames=3)
 DAY = "20261108"

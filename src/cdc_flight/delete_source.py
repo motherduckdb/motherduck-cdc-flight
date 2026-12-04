@@ -29,15 +29,15 @@ from dataclasses import dataclass, field
 import psycopg2.errors
 from psycopg2 import sql
 
-from cdc_flight import lifecycle_commands as lc
-from cdc_flight.config import table_name
-from cdc_flight.ingest_log import leased
-from cdc_flight.lifecycle_spec import check as check_lifecycle
-from cdc_flight.lifecycle_spec import command as spec_command
-from cdc_flight.lifecycle_spec import lifecycle as lifecycle_of
-from cdc_flight.lifecycle_spec import lifecycle_sql
-from cdc_flight.positions import current_lsn, role_of
-from cdc_flight.preflight import connect, query
+from cdc_flight.core.backfill import lifecycle_commands as lc
+from cdc_flight.core.backfill.lifecycle_spec import check as check_lifecycle
+from cdc_flight.core.backfill.lifecycle_spec import command as spec_command
+from cdc_flight.core.backfill.lifecycle_spec import lifecycle as lifecycle_of
+from cdc_flight.core.backfill.lifecycle_spec import lifecycle_sql
+from cdc_flight.core.log.ingest_log import leased
+from cdc_flight.core.runtime.config import table_name
+from cdc_flight.sources.postgres.positions import current_lsn, role_of
+from cdc_flight.sources.postgres.preflight import connect, query
 
 TOMBSTONE = "deleted:{}"
 

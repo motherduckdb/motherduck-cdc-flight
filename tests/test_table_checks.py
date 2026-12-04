@@ -14,10 +14,10 @@ from test_backfill import drive
 from test_phase2 import assert_mirror_equals_source
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
-from cdc_flight import preflight
-from cdc_flight.apply import ApplyError
+from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.ingest import run_once
-from cdc_flight.preflight import PreflightError, TableInvalid, query
+from cdc_flight.sources.postgres import preflight
+from cdc_flight.sources.postgres.preflight import PreflightError, TableInvalid, query
 
 
 def slot_position(source, ingest):

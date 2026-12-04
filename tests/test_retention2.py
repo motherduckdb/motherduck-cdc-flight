@@ -8,9 +8,9 @@ from test_ingest_log2 import build, log2  # noqa: F401 (fixture)
 from test_spool2 import REL, transaction
 from wire_spool import WireSpool as Spool
 
-from cdc_flight.ingest_log2 import IngestLog2
-from cdc_flight.retention import HistoryDropped, generation_owner
-from cdc_flight.retention2 import Retention2
+from cdc_flight.core.log.ingest_log2 import IngestLog2
+from cdc_flight.core.log.retention import HistoryDropped, generation_owner
+from cdc_flight.core.log.retention2 import Retention2
 
 
 def emit(log, start, *commits):
@@ -129,7 +129,7 @@ def test_abandoned_prefix_reclaims_after_resync_but_pin_at_anchor_blocks(log2, r
 
 @pytest.mark.parametrize("erase_counts", [False, True])
 def test_missing_ledger_cannot_authorize_a_partition_drop(log2, retained, erase_counts):  # noqa: F811
-    from cdc_flight.ingest_log import SourceMismatch
+    from cdc_flight.core.log.ingest_log import SourceMismatch
 
     retention, token = retained
     three_days(log2)
@@ -239,8 +239,8 @@ def test_retention_uses_typed_abandonment_not_audit_json(log2, retained):  # noq
 
 
 def test_expiry_day_summary_never_treats_an_open_unit_as_sealed(log2, retained):  # noqa: F811
-    from cdc_flight.compact import CompactConfig
-    from cdc_flight.expiry import thresholds
+    from cdc_flight.core.log.compact import CompactConfig
+    from cdc_flight.core.log.expiry import thresholds
 
     retention, _ = retained
     items = build(log2)
@@ -260,7 +260,7 @@ def test_expiry_day_summary_never_treats_an_open_unit_as_sealed(log2, retained):
 
 
 def test_injected_compaction_records_unit_counters_without_legacy_tables(log2, monkeypatch):  # noqa: F811
-    from cdc_flight import compact, expiry
+    from cdc_flight.core.log import compact, expiry
 
     three_days(log2)
     retention = Retention2(log2.con, log2.config.database, log2.config.source_id)
@@ -334,7 +334,7 @@ def test_prune_keeps_referenced_complete_endpoints_without_readable_history(
 ):
     import json
 
-    from cdc_flight.ingest_log import SourceMismatch
+    from cdc_flight.core.log.ingest_log import SourceMismatch
 
     retention, token = retained
     three_days(log2)
@@ -382,7 +382,7 @@ def test_a_malformed_pending_queue_cannot_authorize_endpoint_pruning(log2, retai
     retention.register_generation(101, "keeper", 1, 106)
     assert retention.drop_partition("20261104", token)
     log2.execute("UPDATE {s}tables SET pending_keys_v2='{}'")
-    from cdc_flight.ingest_log import SourceMismatch
+    from cdc_flight.core.log.ingest_log import SourceMismatch
 
     with pytest.raises(SourceMismatch, match="malformed pending"):
         retention.prune(token)
@@ -399,8 +399,8 @@ def grouped_retention_round_trip(store, lsn):
     """
     from test_format2_protocol import binding, config
 
-    from cdc_flight.format2 import UnitConfig
-    from cdc_flight.ingest_log2 import IngestConfig2
+    from cdc_flight.core.log.format2 import UnitConfig
+    from cdc_flight.core.log.ingest_log2 import IngestConfig2
 
     base = replace(config(), source_id="f2_retention", database=store.database.strip('"'))
     cfg = IngestConfig2(

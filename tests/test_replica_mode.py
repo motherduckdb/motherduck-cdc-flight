@@ -14,13 +14,13 @@ import duckdb
 import pytest
 
 from cdc_flight import cli, delete_source_flight, epoch_flight, membership_flight
-from cdc_flight.config import BackfillConfig, IngestConfig
-from cdc_flight.format2 import UnitComplete
+from cdc_flight.core.log.format2 import UnitComplete
+from cdc_flight.core.log.ingest_common import REGISTRATION, SourceMismatch, check_mode
+from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.ingest_backend import Backend2
-from cdc_flight.ingest_common import REGISTRATION, SourceMismatch, check_mode
-from cdc_flight.positions import PRIMARY, STANDBY
+from cdc_flight.sources.postgres.positions import PRIMARY, STANDBY
 from cdc_flight.sources.postgres.retention import slot_health
-from cdc_flight.standby import (
+from cdc_flight.sources.postgres.standby import (
     adopted_slot_warning,
     endpoint_refusal,
     primary_setup_sql,
@@ -271,7 +271,7 @@ def test_a_timed_out_standby_slot_wait_exits_3_as_waiting_for_primary(monkeypatc
     """`waiting_for_primary` exits 3 (an action Flight's busy), so the run
     shows FAILED; the status row and the printed line say waiting_for_primary."""
     from cdc_flight import bootstrap, ops_ingest
-    from cdc_flight.standby import WaitingForPrimary
+    from cdc_flight.sources.postgres.standby import WaitingForPrimary
 
     for key, value in dict(
         CDC_SOURCE_ID="s",
@@ -359,7 +359,7 @@ def test_observed_slots_on_a_standby_carry_the_conflict_reason():
 
 def test_standby_slot_creation_needs_an_autocommit_connection():
     """The SET after a cancelled creation needs no aborted transaction."""
-    from cdc_flight.standby import create_standby_slot
+    from cdc_flight.sources.postgres.standby import create_standby_slot
 
     con = Rows([])
     con.autocommit = False
@@ -419,7 +419,8 @@ def test_a_standby_safe_wal_size_is_rebased_on_replay():
 
 
 def test_an_aurora_reader_is_recognized_by_recovery_and_aurora_version(monkeypatch):
-    from cdc_flight import pg_connect, standby
+    from cdc_flight.sources.postgres import connect as pg_connect
+    from cdc_flight.sources.postgres import standby
 
     answers = {}
 
@@ -446,12 +447,12 @@ def test_preflight_refuses_an_aurora_reader_before_the_wal_level_advice(
     can't be put in recovery here): preflight refuses with the Aurora text."""
     import psycopg2
 
-    from cdc_flight import standby
-    from cdc_flight.config import IngestConfig
-    from cdc_flight.pg_connect import PreflightError
-    from cdc_flight.pg_connect import is_aurora as pg_is_aurora
-    from cdc_flight.preflight import check
-    from cdc_flight.preflight import connect as pg_connect
+    from cdc_flight.core.runtime.config import IngestConfig
+    from cdc_flight.sources.postgres import standby
+    from cdc_flight.sources.postgres.connect import PreflightError
+    from cdc_flight.sources.postgres.connect import is_aurora as pg_is_aurora
+    from cdc_flight.sources.postgres.preflight import check
+    from cdc_flight.sources.postgres.preflight import connect as pg_connect
 
     dsn = private_pg_database
     config = IngestConfig(
@@ -483,9 +484,10 @@ def test_preflight_refuses_an_aurora_reader_before_the_wal_level_advice(
 def test_an_aurora_reader_is_refused_before_the_wal_level_advice(monkeypatch):
     """The order, without a server: an Aurora reader whose wal_level isn't logical (as on
     every Aurora reader) gets the Aurora text, never "set wal_level=logical"."""
-    from cdc_flight import pg_connect, preflight, standby
-    from cdc_flight.config import IngestConfig
-    from cdc_flight.pg_connect import PreflightError
+    from cdc_flight.core.runtime.config import IngestConfig
+    from cdc_flight.sources.postgres import connect as pg_connect
+    from cdc_flight.sources.postgres import preflight, standby
+    from cdc_flight.sources.postgres.connect import PreflightError
 
     answers = {
         "SHOW server_version_num": "170011",

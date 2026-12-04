@@ -5,8 +5,8 @@ reach (a test pins that no command reaches this module). The methods not yet rou
 NotImplementedError naming the refactor PR that routes them.
 """
 
-from cdc_flight import format3
 from cdc_flight.core.adapter import LogFormat
+from cdc_flight.core.log import format3
 from cdc_flight.sources.postgres.types import PostgresTypes
 
 
@@ -16,15 +16,15 @@ class PostgresAdapter:
     types = PostgresTypes()
 
     def connect(self, config, *, purpose):
-        from cdc_flight.pg_connect import connect
+        from cdc_flight.sources.postgres.connect import connect
 
         return connect(config)
 
     def identity(self, config):
         """(system_id, database_id, extra), as the core's identity check compares the source
         row: the system id (IDENTIFY_SYSTEM), the database's OID, and the timeline."""
-        from cdc_flight.epoch import identify
-        from cdc_flight.pg_connect import connect, query
+        from cdc_flight.sources.postgres.connect import connect, query
+        from cdc_flight.sources.postgres.epoch import identify
 
         system_id, timeline = identify(config)
         con = connect(config)
@@ -42,7 +42,7 @@ class PostgresAdapter:
         return current_position(session, config)
 
     def preflight(self, config, **options):
-        from cdc_flight.preflight import check
+        from cdc_flight.sources.postgres.preflight import check
 
         return check(config, **options)
 

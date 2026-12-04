@@ -5,12 +5,12 @@ import logging
 
 import pyarrow.compute as pc
 
-from cdc_flight.format2 import COMMIT, OUTPUT_SETTINGS, UnitComplete
-from cdc_flight.format2 import Chunk as Chunk2
-from cdc_flight.ingest_log import SourceMismatch
-from cdc_flight.preflight import query
-from cdc_flight.spool2 import Spool as Spool2
-from cdc_flight.unit_progress import Progress
+from cdc_flight.core.log.format2 import COMMIT, OUTPUT_SETTINGS, UnitComplete
+from cdc_flight.core.log.format2 import Chunk as Chunk2
+from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.core.log.spool2 import Spool as Spool2
+from cdc_flight.core.log.unit_progress import Progress
+from cdc_flight.sources.postgres.preflight import query
 
 logger = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ class Backend2:
         durable open unit is pending (a format-2 prefix completes in format 2) and every
         command that opens the log runs FORMAT3 (releases.format3_ready). Returns the
         recovery the run streams from: format 3's after a cut, else the one given."""
-        from cdc_flight.releases import format3_ready, format3_waiting
+        from cdc_flight.core.ops.releases import format3_ready, format3_waiting
 
         if self.log.config.format_version == 3 or recovery.open_anchor is not None:
             return recovery
@@ -71,7 +71,7 @@ class Backend2:
         and the live catalog check. A configured list activates only once every log reader
         runs EXCLUSION (exclusion.exclusion_ready) and only at a unit start; once active it
         always applies, whatever the levels. A durable open unit replays its recorded sets."""
-        from cdc_flight import exclusion as ex
+        from cdc_flight.core.apply import exclusion as ex
 
         log = self.log
         self.exclusions, self.recorded, self.verify = {}, {}, None
@@ -230,7 +230,7 @@ class Backend2:
             )
 
     def spool(self, config, keys, heartbeat_oid, marker, recovery):
-        from cdc_flight import format3
+        from cdc_flight.core.log import format3
 
         spool = Spool2(
             config,

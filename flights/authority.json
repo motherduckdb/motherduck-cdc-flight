@@ -464,7 +464,7 @@
     },
     {
       "kind": "env",
-      "module": "attach",
+      "module": "core.apply.attach",
       "function": "attach_motherduck",
       "token": "MOTHERDUCK_TOKEN",
       "slot": "motherduck_token",
@@ -484,7 +484,7 @@
     },
     {
       "kind": "env",
-      "module": "attach",
+      "module": "core.apply.attach",
       "function": "attach_motherduck",
       "token": "motherduck_token",
       "slot": "motherduck_token",
@@ -504,7 +504,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "BackfillChain.from_env",
       "token": "<k>",
       "slot": "config",
@@ -526,7 +526,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "BackfillChain.from_env",
       "token": "MOTHERDUCK_FLIGHT_ID",
       "slot": "flight_id",
@@ -549,7 +549,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "blank_to_unset",
       "token": "<key>",
       "slot": "config",
@@ -570,7 +570,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "flag",
       "token": "<key>",
       "slot": "config",
@@ -592,7 +592,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "flight_id",
       "token": "<key>",
       "slot": "config",
@@ -614,7 +614,7 @@
     },
     {
       "kind": "env",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "integer",
       "token": "<key>",
       "slot": "config",
@@ -676,7 +676,7 @@
     },
     {
       "kind": "env",
-      "module": "config",
+      "module": "core.runtime.config",
       "function": "BackfillConfig.from_env",
       "token": "<secret_key>",
       "slot": "pg_dsn",
@@ -698,7 +698,7 @@
     },
     {
       "kind": "env",
-      "module": "config",
+      "module": "core.runtime.config",
       "function": "IngestConfig.from_env",
       "token": "<secret_key>",
       "slot": "pg_dsn",
@@ -753,7 +753,7 @@
     },
     {
       "kind": "env",
-      "module": "releases",
+      "module": "core.ops.releases",
       "function": "record_release",
       "token": "MOTHERDUCK_FLIGHT_ID",
       "slot": "flight_id",
@@ -775,7 +775,7 @@
     },
     {
       "kind": "md_create",
-      "module": "apply",
+      "module": "core.apply.apply",
       "function": "Apply.mirror_statements",
       "token": "SCHEMA",
       "effect": "executes",
@@ -792,7 +792,7 @@
     },
     {
       "kind": "md_create",
-      "module": "apply",
+      "module": "core.apply.apply",
       "function": "create_mirror_table",
       "token": "SCHEMA",
       "effect": "executes",
@@ -872,7 +872,7 @@
     },
     {
       "kind": "md_create",
-      "module": "ingest_log2",
+      "module": "core.log.ingest_log2",
       "function": "IngestLog2.initialize",
       "token": "SCHEMA",
       "effect": "executes",
@@ -974,7 +974,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "epoch",
+      "module": "sources.postgres.epoch",
       "function": "_advance",
       "token": "advance_slot",
       "effect": "executes",
@@ -1040,7 +1040,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "preflight",
+      "module": "sources.postgres.preflight",
       "function": "add_tables",
       "token": "alter_publication",
       "effect": "message",
@@ -1049,7 +1049,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "preflight",
+      "module": "sources.postgres.preflight",
       "function": "check",
       "token": "alter_publication",
       "effect": "message",
@@ -1058,7 +1058,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "preflight",
+      "module": "sources.postgres.preflight",
       "function": "check",
       "token": "drop_publication",
       "effect": "message",
@@ -1067,7 +1067,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "preflight",
+      "module": "sources.postgres.preflight",
       "function": "ddl_plan",
       "token": "CREATE",
       "effect": "executes",
@@ -1084,7 +1084,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "preflight",
+      "module": "sources.postgres.preflight",
       "function": "ddl_plan",
       "token": "create_publication",
       "effect": "executes",
@@ -1100,7 +1100,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "preflight",
+      "module": "sources.postgres.preflight",
       "function": "ddl_plan",
       "token": "create_slot",
       "effect": "executes",
@@ -1116,7 +1116,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "preflight",
+      "module": "sources.postgres.preflight",
       "function": "membership_plan",
       "token": "alter_publication",
       "effect": "message",
@@ -1125,7 +1125,7 @@
     },
     {
       "kind": "env",
-      "module": "ssh_tunnel",
+      "module": "sources.postgres.ssh_tunnel",
       "function": "load_key",
       "token": "<key_variable(secret)>",
       "slot": "ssh_key",
@@ -1141,7 +1141,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "standby",
+      "module": "sources.postgres.standby",
       "function": "adopted_slot_warning",
       "token": "drop_slot",
       "effect": "message",
@@ -1150,7 +1150,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "standby",
+      "module": "sources.postgres.standby",
       "function": "primary_setup_sql",
       "token": "create_publication",
       "effect": "message",
@@ -1159,7 +1159,7 @@
     },
     {
       "kind": "run_flight",
-      "module": "chain",
+      "module": "core.runtime.chain",
       "function": "run_flight",
       "token": "MD_RUN_FLIGHT",
       "effect": "executes",
@@ -1234,7 +1234,7 @@
     },
     {
       "kind": "update_flight",
-      "module": "flight_schedules",
+      "module": "core.runtime.flight_schedules",
       "function": "unschedule",
       "token": "MD_UPDATE_FLIGHT",
       "effect": "executes",

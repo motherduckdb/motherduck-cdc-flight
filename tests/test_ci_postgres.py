@@ -117,6 +117,12 @@ def test_reviewed_zones(filename, expected):
     assert ci.path_kind(Path(filename), has_zones=True) == expected
 
 
+@pytest.mark.parametrize("path", sorted(ci.CORE_PG_FILES), ids=lambda path: path.as_posix())
+def test_pg_shaped_core_paths_exist_and_require_full(path):
+    assert (SCRIPT.parents[1] / path).is_file()
+    assert ci.path_kind(path, has_zones=True) == "full"
+
+
 def test_core_without_zone_enforcement_requires_full():
     assert ci.path_kind(Path("src/cdc_flight/core/errors.py"), has_zones=False) == "full"
 

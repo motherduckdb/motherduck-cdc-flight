@@ -18,14 +18,10 @@ from psycopg2 import sql
 from psycopg2.extras import Json
 from wire_spool import WireSpool as Spool2
 
-from cdc_flight.apply import ApplyError, FenceLost
-from cdc_flight.apply_run import ApplyRun
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.config import ApplyConfig, IngestConfig
-from cdc_flight.format2 import Binding, UnitConfig
-from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
-from cdc_flight.mirror import (
+from cdc_flight.core.apply.apply import ApplyError, FenceLost
+from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.core.apply.mirror import (
     Blocked,
     Column,
     cast_sql,
@@ -34,8 +30,13 @@ from cdc_flight.mirror import (
     fold,
     reconcile,
 )
-from cdc_flight.pgoutput import Cell, Event, Relation, normalize
-from cdc_flight.preflight import (
+from cdc_flight.core.log.format2 import Binding, UnitConfig
+from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
+from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
+from cdc_flight.ingest import run_once
+from cdc_flight.source import Source
+from cdc_flight.sources.postgres.pgoutput import Cell, Event, Relation, normalize
+from cdc_flight.sources.postgres.preflight import (
     FAILOVER_AURORA,
     FAILOVER_EXTERNAL,
     FAILOVER_PRIMARY,
@@ -43,7 +44,6 @@ from cdc_flight.preflight import (
     check,
     query,
 )
-from cdc_flight.source import Source
 
 UNCHANGED = object()
 TEXT, INT4, BOOL = 25, 23, 16

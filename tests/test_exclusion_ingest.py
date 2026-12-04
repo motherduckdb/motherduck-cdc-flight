@@ -17,10 +17,10 @@ import json
 import pytest
 from test_backfill2_pg import populated2  # noqa: F401 (fixture)
 
-from cdc_flight import exclusion as ex
+from cdc_flight.core.apply import exclusion as ex
+from cdc_flight.core.apply.mirror import FORMAT3
+from cdc_flight.core.ops.releases import LOG_READERS
 from cdc_flight.ingest import run_once
-from cdc_flight.mirror import FORMAT3
-from cdc_flight.releases import LOG_READERS
 
 SECRET = "SECRET-91c4"
 
@@ -156,8 +156,8 @@ def test_an_older_build_refuses_a_store_with_an_active_exclusion(stores, populat
     source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
     assert run_once(ingest, log).status == "drained"
     assert min_reader(log) == 4
-    from cdc_flight import runtime
-    from cdc_flight.ingest_common import SourceMismatch
+    from cdc_flight.core.log.ingest_common import SourceMismatch
+    from cdc_flight.core.runtime import runtime
 
     monkeypatch.setattr(runtime, "READER", 3)  # an older build (0.2.0's reader)
     with pytest.raises(SourceMismatch):
@@ -232,7 +232,7 @@ def test_a_resync_under_a_list_never_reads_the_column(stores, populated2):  # no
     catch-up and apply see EXCLUDED cells, and no value reaches the log or the mirror."""
     from dataclasses import replace
 
-    from cdc_flight.apply2 import Apply2
+    from cdc_flight.core.apply.apply2 import Apply2
 
     source, other, ingest, log, backfill, retention = populated2
     big = f"{source.schema}.big"

@@ -34,7 +34,7 @@ from dataclasses import asdict, dataclass, fields
 import duckdb
 
 from cdc_flight import action_base as base
-from cdc_flight import deletes_mode, drop_mode, explain, ops, ops_apply, table_actions
+from cdc_flight import explain
 from cdc_flight.action_base import (  # noqa: F401 (re-exported)
     EXIT,
     FRAMEWORK,
@@ -59,19 +59,22 @@ from cdc_flight.action_base import (  # noqa: F401 (re-exported)
     run_id_from,
     whois,
 )
-from cdc_flight.apply import Apply, ApplyError
-from cdc_flight.chain import FLIGHT_CONFIG, run_flight
-from cdc_flight.config import (
+from cdc_flight.core.apply import deletes_mode, drop_mode
+from cdc_flight.core.apply.apply import Apply, ApplyError
+from cdc_flight.core.backfill import table_actions
+from cdc_flight.core.backfill.table_actions import ActionResult, Refused, lsn_text, parse_lsn
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import SourceDeleted, check_lifecycle
+from cdc_flight.core.ops import ops, ops_apply
+from cdc_flight.core.ops.releases import record_release
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, run_flight
+from cdc_flight.core.runtime.config import (
     ApplyConfig,
     heartbeat_writer,
     identifier,
     quoted,
 )
 from cdc_flight.flightlog import Run
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.releases import record_release
-from cdc_flight.retention import SourceDeleted, check_lifecycle
-from cdc_flight.table_actions import ActionResult, Refused, lsn_text, parse_lsn
 
 logger = logging.getLogger(__name__)
 
@@ -519,9 +522,9 @@ def _append_resync_refusal(apply, table, relation_id, observed):
     """An append table's resync (a re-snapshot): refused while the backfill Flight's
     release predates append snapshots, or while a replaced mirror is still kept aside (Q3b).
     Records ignore_deletes in `observed` for the preview."""
-    from cdc_flight.append_apply import kept_refusal
-    from cdc_flight.config import table_name
-    from cdc_flight.releases import APPEND_SNAPSHOT, release_level
+    from cdc_flight.core.apply.append_apply import kept_refusal
+    from cdc_flight.core.ops.releases import APPEND_SNAPSHOT, release_level
+    from cdc_flight.core.runtime.config import table_name
 
     (ignore,) = apply.execute(
         "SELECT coalesce(ignore_deletes,false) FROM {s}tables WHERE relation_id=?", [relation_id]
@@ -587,7 +590,7 @@ def snapshot_check(apply, inputs):
         detail = "a backfill is already running for this table"
         return None, None, ActionResult("refused", table, detail, [], shown)
     if mode == "append":
-        from cdc_flight.releases import APPEND_SNAPSHOT, release_level
+        from cdc_flight.core.ops.releases import APPEND_SNAPSHOT, release_level
 
         level = release_level(apply.execute, "backfill")
         if level is None or level < APPEND_SNAPSHOT:

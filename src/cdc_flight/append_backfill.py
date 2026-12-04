@@ -22,25 +22,6 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from psycopg2 import errors, sql
 
-from cdc_flight import generation_commands as commands
-from cdc_flight import row_security
-from cdc_flight.append_apply import (
-    _keep_mirror,
-    backfill_running,
-    kept_refusal,
-    passed_catalog_version,
-    start_decision,
-    write_append,
-)
-from cdc_flight.apply import (
-    DATA_ERRORS,
-    RELEASES_SQL,
-    ApplyError,
-    LeaseBusy,
-    column_json,
-    create_mirror_table,
-    types_for,
-)
 from cdc_flight.backfill import (
     BackfillResult,
     GenerationFailed,
@@ -50,19 +31,38 @@ from cdc_flight.backfill import (
     rls_failures,
     standby_backfill,
 )
-from cdc_flight.config import quoted, table_name
 from cdc_flight.core.adapter import mapping
-from cdc_flight.generations import ACTIVE
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.mirror import (
+from cdc_flight.core.apply.append_apply import (
+    _keep_mirror,
+    backfill_running,
+    kept_refusal,
+    passed_catalog_version,
+    start_decision,
+    write_append,
+)
+from cdc_flight.core.apply.apply import (
+    DATA_ERRORS,
+    RELEASES_SQL,
+    ApplyError,
+    LeaseBusy,
+    column_json,
+    create_mirror_table,
+    types_for,
+)
+from cdc_flight.core.apply.mirror import (
     RESERVED_PREFIX,
     TEXT_TYPES,
     Blocked,
     ExclusionState,
 )
-from cdc_flight.pg_connect import check_formats, connect, query
-from cdc_flight.positions import PRIMARY, current_sql
-from cdc_flight.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
+from cdc_flight.core.backfill import generation_commands as commands
+from cdc_flight.core.backfill.generations import ACTIVE
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
+from cdc_flight.core.runtime.config import quoted, table_name
+from cdc_flight.sources.postgres import row_security
+from cdc_flight.sources.postgres.connect import check_formats, connect, query
+from cdc_flight.sources.postgres.positions import PRIMARY, current_sql
 
 MODE = "append_snapshot"
 # The slot wait (Q5; below every lease TTL, which is at least 900 s) and the copy rate

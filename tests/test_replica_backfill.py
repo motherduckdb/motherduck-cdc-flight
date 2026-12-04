@@ -20,11 +20,11 @@ from test_replica_capture import (  # noqa: F401 (the pair fixture)
     replayed,
 )
 
-from cdc_flight.apply import ApplyError
-from cdc_flight.apply_run import ApplyRun
 from cdc_flight.backfill import Backfill
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.config import BackfillConfig
+from cdc_flight.core.apply.apply import ApplyError
+from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.ingest import run_once
 
 pytestmark = pytest.mark.replica
@@ -359,7 +359,7 @@ def test_epoch_on_a_standby_recovers_a_lost_slot_and_clamps_a_skip_to_replay(
     """Recover-slot recreates the slot on the standby under the bounded wait
     (a slot missing or invalidated is `lost`; spike item 4: a conflict-invalidated slot
     reads wal_status 'lost'); skip-to-lsn clamps to the replay position."""
-    from cdc_flight.epoch import begin_epoch
+    from cdc_flight.sources.postgres.epoch import begin_epoch
 
     cfg, log, _ = standby_backfill
     assert ingest_once(pair, cfg, log).status == "drained"

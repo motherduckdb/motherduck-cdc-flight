@@ -11,11 +11,12 @@ from test_expiry import vars_of
 from test_ops import ingest_config, observed, ops_db, row  # noqa: F401 (fixture)
 from test_phase2 import Harness
 
-from cdc_flight import ops_apply, ops_compact, ops_ingest
-from cdc_flight.apply import TableResult
+from cdc_flight import ops_ingest
 from cdc_flight.backfill import Backfill
-from cdc_flight.config import BackfillConfig
-from cdc_flight.ops import Ops
+from cdc_flight.core.apply.apply import TableResult
+from cdc_flight.core.ops import ops_apply, ops_compact
+from cdc_flight.core.ops.ops import Ops
+from cdc_flight.core.runtime.config import BackfillConfig
 
 POSITION = dict(
     format_version=2,
@@ -333,7 +334,7 @@ def test_initialize_v2_creates_every_ops_table_with_v2_columns_and_no_rows(
     tmp_path,
     ops_db,  # noqa: F811
 ):
-    from cdc_flight.ops_init import TABLES_V2, OpsUnavailable, initialize_v2
+    from cdc_flight.core.ops.ops_init import TABLES_V2, OpsUnavailable, initialize_v2
 
     h = v2_harness(stores, tmp_path)
     created = initialize_v2(ops_db, h.config.database, h.config.source_id)

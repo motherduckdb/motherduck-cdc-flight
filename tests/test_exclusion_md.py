@@ -19,9 +19,9 @@ import pytest
 from test_backfill2_pg import populated2  # noqa: F401 (fixture)
 from test_exclusion_ingest import SECRET, min_reader, mirror_hits, stamp, stored_anywhere
 
-from cdc_flight import exclusion as ex
 from cdc_flight import membership
-from cdc_flight.apply2 import Apply2
+from cdc_flight.core.apply import exclusion as ex
+from cdc_flight.core.apply.apply2 import Apply2
 from cdc_flight.ingest import run_once
 
 
@@ -81,8 +81,8 @@ def test_column_exclusion_end_to_end(stores, populated2, monkeypatch):  # noqa: 
 
     # 3. The one-way door: min_reader 4, and an older reader refuses the store.
     assert min_reader(log) == ex.EXCLUSION_READER
-    from cdc_flight import runtime
-    from cdc_flight.ingest_common import SourceMismatch
+    from cdc_flight.core.log.ingest_common import SourceMismatch
+    from cdc_flight.core.runtime import runtime
 
     with monkeypatch.context() as m:
         m.setattr(runtime, "READER", 3)  # 0.2.0's reader, before column exclusion

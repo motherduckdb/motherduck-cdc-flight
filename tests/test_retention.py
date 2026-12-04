@@ -5,8 +5,8 @@ import pytest
 from audit_points import audited
 from test_phase2 import ITEMS, SIMPLE, TABLES, Harness, relation_message
 
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.retention import (
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import (
     HistoryDropped,
     Retention,
     generation_owner,

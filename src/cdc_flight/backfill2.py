@@ -1,9 +1,9 @@
 """Format 2 aliases, kept for one release. The format-2 backfill IS the public
 Backfill now (backfill.py); new code constructs it directly."""
 
-from cdc_flight.apply2 import has_protocol_v2
 from cdc_flight.backfill import MARKER_COLUMN, Backfill  # noqa: F401 (aliases)
-from cdc_flight.ingest_common import SourceMismatch, store_mismatch  # noqa: F401 (alias)
+from cdc_flight.core.apply.apply2 import has_protocol_v2
+from cdc_flight.core.log.ingest_common import SourceMismatch, store_mismatch  # noqa: F401 (alias)
 
 Backfill2 = Backfill
 

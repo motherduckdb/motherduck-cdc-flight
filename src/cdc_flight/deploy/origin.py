@@ -15,7 +15,7 @@ import subprocess
 import tomllib
 from pathlib import Path
 
-from cdc_flight import distribution
+from cdc_flight.core.runtime import distribution
 
 PACKAGE = distribution.NAME
 HERE = Path(__file__).resolve().parent  # cdc_flight/deploy

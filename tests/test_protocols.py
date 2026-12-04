@@ -7,7 +7,7 @@ import json
 import duckdb
 import pytest
 
-from cdc_flight.pgoutput import Cell, Event, Relation, event_dict
+from cdc_flight.sources.postgres.pgoutput import Cell, Event, Relation, event_dict
 from cdc_flight.store import LeaseHeld, LostCommitResponse, StaleFence
 
 

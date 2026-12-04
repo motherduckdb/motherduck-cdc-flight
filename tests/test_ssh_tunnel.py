@@ -1,4 +1,4 @@
-"""The SSH tunnel (cdc_flight/ssh_tunnel.py) against an in-process SSH server (paramiko's
+"""The SSH tunnel (cdc_flight/sources/postgres/ssh_tunnel.py) against an in-process SSH server (paramiko's
 server mode): host-key pinning, key handling, the forward, its failures and their fixed
 messages. The documented sshd configuration is tested by the ssh-tunnel CI job
 (tests/test_ssh_sshd.py)."""
@@ -17,7 +17,9 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
-from cdc_flight import pg_ca, pg_connect, ssh_tunnel
+from cdc_flight.sources.postgres import ca as pg_ca
+from cdc_flight.sources.postgres import connect as pg_connect
+from cdc_flight.sources.postgres import ssh_tunnel
 
 USER = "cdc_tunnel"
 SECRET = "cdc_ssh"
@@ -645,8 +647,8 @@ def test_the_base_package_imports_without_the_extra():
 def test_preflight_probes_the_tunnel_instead_of_resolving_the_host(monkeypatch):
     """With a tunnel, the bastion resolves the database host (often a private name): preflight
     never runs its Flight-side IPv4 check of the host, and probes the tunnel first instead."""
-    from cdc_flight import preflight
-    from cdc_flight.config import IngestConfig
+    from cdc_flight.core.runtime.config import IngestConfig
+    from cdc_flight.sources.postgres import preflight
 
     ssh_tunnel.bake(
         dict(

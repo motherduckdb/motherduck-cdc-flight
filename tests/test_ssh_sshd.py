@@ -18,8 +18,9 @@ from pathlib import Path
 import psycopg2
 import pytest
 
-from cdc_flight import pg_connect, ssh_tunnel
-from cdc_flight.replication import ReplicationStream
+from cdc_flight.sources.postgres import connect as pg_connect
+from cdc_flight.sources.postgres import ssh_tunnel
+from cdc_flight.sources.postgres.replication import ReplicationStream
 
 pytestmark = pytest.mark.ssh
 

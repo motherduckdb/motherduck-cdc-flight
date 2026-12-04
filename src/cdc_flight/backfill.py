@@ -32,10 +32,9 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 from psycopg2 import sql
 
-from cdc_flight import deletes_mode, generations, row_security, sql_fold, sql_path
-from cdc_flight import generation_commands as commands
-from cdc_flight import publication_commands as pub
-from cdc_flight.apply import (
+from cdc_flight.core.adapter import mapping
+from cdc_flight.core.apply import deletes_mode, sql_fold, sql_path
+from cdc_flight.core.apply.apply import (
     BY_NAME,
     DATA_ERRORS,
     RELEASES_SQL,
@@ -48,32 +47,41 @@ from cdc_flight.apply import (
     source_from,
     types_for,
 )
-from cdc_flight.config import quoted, table_name
-from cdc_flight.core.adapter import mapping
-from cdc_flight.format2 import TEXT
-from cdc_flight.generation_spec import STATES
-from cdc_flight.generation_spec import check as check_command
-from cdc_flight.generations import ACTIVE, stale_generation
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.mirror import (
+from cdc_flight.core.apply.mirror import (
     RESERVED_PREFIX,
     TEXT_TYPES,
     Blocked,
     Column,
     ExclusionState,
 )
-from cdc_flight.pg_connect import catalog_key, check_formats, connect, query
-from cdc_flight.positions import PRIMARY, current_sql
-from cdc_flight.releases import deletes_ready, identity_default_from
-from cdc_flight.retention import (
+from cdc_flight.core.apply.sql_path import (
+    PageFacts,
+    SqlBatch,
+    SqlImages,
+    SqlWrite,
+    decide,
+    versions_of,
+)
+from cdc_flight.core.backfill import generation_commands as commands
+from cdc_flight.core.backfill import generations
+from cdc_flight.core.backfill import publication_commands as pub
+from cdc_flight.core.backfill.generation_spec import STATES
+from cdc_flight.core.backfill.generation_spec import check as check_command
+from cdc_flight.core.backfill.generations import ACTIVE, stale_generation
+from cdc_flight.core.log.format2 import TEXT
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import (
     HistoryDropped,
     PinMissing,
     TableHeld,
     generation_owner,
     is_conflict,
 )
-from cdc_flight.sources.postgres import marker
-from cdc_flight.sql_path import PageFacts, SqlBatch, SqlImages, SqlWrite, decide, versions_of
+from cdc_flight.core.ops.releases import deletes_ready, identity_default_from
+from cdc_flight.core.runtime.config import quoted, table_name
+from cdc_flight.sources.postgres import marker, row_security
+from cdc_flight.sources.postgres.connect import catalog_key, check_formats, connect, query
+from cdc_flight.sources.postgres.positions import PRIMARY, current_sql
 
 logger = logging.getLogger(__name__)
 

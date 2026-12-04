@@ -108,11 +108,11 @@ select = ["E4", "E7", "E9", "F", "I"]
 # check refuses to run if these settings are loosened.
 [tool.basedpyright]
 include = [
-    "src/cdc_flight/generation_spec.py",
-    "src/cdc_flight/generation_commands.py",
-    "src/cdc_flight/publication_commands.py",
-    "src/cdc_flight/lifecycle_spec.py",
-    "src/cdc_flight/lifecycle_commands.py",
+    "src/cdc_flight/core/backfill/generation_spec.py",
+    "src/cdc_flight/core/backfill/generation_commands.py",
+    "src/cdc_flight/core/backfill/publication_commands.py",
+    "src/cdc_flight/core/backfill/lifecycle_spec.py",
+    "src/cdc_flight/core/backfill/lifecycle_commands.py",
 ]
 typeCheckingMode = "strict"
 enableTypeIgnoreComments = false

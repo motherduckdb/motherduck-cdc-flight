@@ -21,8 +21,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-from cdc_flight import distribution
-from cdc_flight.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime import distribution
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.deploy import origin
 
 # Each command's entry function in cdc_flight/cli.py (tests/authority_scan.py follows its
@@ -65,7 +65,7 @@ def literals(text):
         if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant):
             name = getattr(node.targets[0], "id", "")
             if name == "PG_CA_PEM":  # a CA file: summarized, never printed
-                from cdc_flight import pg_ca
+                from cdc_flight.sources.postgres import ca as pg_ca
 
                 try:
                     shown = pg_ca.summary(*pg_ca.normalize_pem(node.value.value))
@@ -112,7 +112,7 @@ def _ssh_settings(command, ssh, token):
     """The checked SSH tunnel settings of a stub (ssh_tunnel.check_settings), or None."""
     if ssh is None:
         return None
-    from cdc_flight import ssh_tunnel
+    from cdc_flight.sources.postgres import ssh_tunnel
 
     if command not in PG_COMMANDS:
         raise ValueError(f"--ssh: {command} doesn't connect to PostgreSQL")
@@ -132,7 +132,7 @@ def _settings(command, owner, pg_ca, pg_ca_file=None):
     if pg_ca_file is not None and command not in PG_COMMANDS:
         raise ValueError(f"--pg-ca-file: {command} doesn't connect to PostgreSQL")
     if pg_ca is not None:
-        from cdc_flight import pg_ca as cas
+        from cdc_flight.sources.postgres import ca as cas
 
         if command not in PG_COMMANDS:
             raise ValueError(f"--pg-ca: {command} doesn't connect to PostgreSQL")
@@ -368,7 +368,8 @@ def stub(
     of a named CA."""
     owner = _settings(command, owner, pg_ca, pg_ca_file)
     ssh = _ssh_settings(command, ssh, token)
-    from cdc_flight import deletes_mode, drop_mode, run_logs
+    from cdc_flight import run_logs
+    from cdc_flight.core.apply import deletes_mode, drop_mode
 
     if logs_days is not None:
         run_logs.check(logs_days)
@@ -394,7 +395,7 @@ def stub(
         pg_ca_line += f"PG_CA = {pg_ca!r}\n"
         bake += "from cdc_flight import pg_ca\n\npg_ca.bake(PG_CA)\n"
     if pg_ca_file is not None:
-        from cdc_flight import pg_ca as cas
+        from cdc_flight.sources.postgres import ca as cas
 
         try:
             pem, sha, _ = cas.check_file(pg_ca_file)
@@ -567,7 +568,7 @@ def main(argv=None):
             on_pypi(args.package)
         pg_ca_file = None
         if args.pg_ca_file is not None:
-            from cdc_flight import pg_ca as cas
+            from cdc_flight.sources.postgres import ca as cas
 
             pg_ca_file = args.pg_ca_file.read_text()
             try:

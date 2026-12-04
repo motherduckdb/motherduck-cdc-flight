@@ -6,8 +6,8 @@ tests/test_replica_capture.py, against real servers.
 
 import pytest
 
-from cdc_flight import pg_connect
-from cdc_flight.preflight import (
+from cdc_flight.sources.postgres import connect as pg_connect
+from cdc_flight.sources.postgres.preflight import (
     FAILOVER_AURORA,
     FAILOVER_EXTERNAL,
     FAILOVER_PRIMARY,

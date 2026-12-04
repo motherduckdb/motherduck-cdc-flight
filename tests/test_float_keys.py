@@ -14,7 +14,7 @@ import pytest
 from srcscan import rel, src_files
 from test_sql_fold_e2e import DEL, UPD, I, O, run_pair
 
-from cdc_flight import mirror, sql_fold
+from cdc_flight.core.apply import mirror, sql_fold
 
 FLOAT8, FLOAT4, INT8, TEXT = 701, 700, 20, 25
 

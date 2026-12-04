@@ -6,7 +6,7 @@ from test_ingest_log2 import build, log2  # noqa: F401
 from test_retention2 import emit
 from test_roundtrips import Counting
 
-from cdc_flight.ingest_common import SourceMismatch
+from cdc_flight.core.log.ingest_common import SourceMismatch
 
 
 def tables(log, count):

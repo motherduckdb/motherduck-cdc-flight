@@ -134,8 +134,9 @@ are in the reviewed zones. These include `docs/`, the Dive app and gallery,
 Python modules in R6's enforced core zone, and tests whose import closure
 and collected fixtures and marks avoid PostgreSQL. The planner checks test
 modules that depend on a changed test as well. The core zone excludes the
-source capability interface, runtime and connection configuration, mirror type
-mapping, and the format and spool modules that carry PostgreSQL protocol data.
+source capability interface, runtime and connection configuration, catalog
+and replica-identity semantics, mirror type mapping and release gates, and
+the modules that handle PostgreSQL protocol data and persisted wire bindings.
 Non-Python source files, remaining flat modules, source adapters, harnesses,
 workflow files, lockfiles and unknown paths require the full PR matrix.
 

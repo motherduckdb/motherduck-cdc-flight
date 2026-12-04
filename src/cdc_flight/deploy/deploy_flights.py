@@ -45,20 +45,15 @@ import sys
 import tomllib
 from pathlib import Path
 
-from cdc_flight import (
-    alert_rules,
-    delete_source_flight,
-    deletes_mode,
-    drop_mode,
-    flight_schedules,
-    ops_cleanup,
-    run_logs,
-    ssh_tunnel,
-)
-from cdc_flight.chain import FLIGHT_CONFIG
-from cdc_flight.config import DEFAULT_DATABASE, identifier
+from cdc_flight import alert_rules, delete_source_flight, run_logs
+from cdc_flight.core.apply import deletes_mode, drop_mode
+from cdc_flight.core.ops import ops_cleanup
+from cdc_flight.core.runtime import flight_schedules
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import DEFAULT_DATABASE, identifier
 from cdc_flight.deploy import build_flight, origin
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS
+from cdc_flight.sources.postgres import ssh_tunnel
 
 # Creation order: a Flight's dependencies come first (ingest bakes apply's id into its
 # config; the action Flights bake backfill's and compact's into their OWNER).
@@ -340,7 +335,7 @@ def load_source(path):
             )
         pg_ca = raw.get("pg_ca")
         if pg_ca is not None:
-            from cdc_flight import pg_ca as cas
+            from cdc_flight.sources.postgres import ca as cas
 
             if pg_ca not in cas.CAS:
                 raise SourceError(f"pg_ca: unknown CA {pg_ca!r}; known: {sorted(cas.CAS)}")
@@ -489,7 +484,7 @@ def ca_file(value, source_path):
         return None
     if not isinstance(value, str) or not value:
         raise SourceError("pg_ca_file must be a path")
-    from cdc_flight import pg_ca as cas
+    from cdc_flight.sources.postgres import ca as cas
 
     file = Path(source_path).parent / value
     try:
@@ -780,9 +775,9 @@ class MD:
         'skipped:no_database' when MotherDuck confirms the database doesn't exist (a
         deploy never creates it: docs/setup.md, step 7). `user`: md_user_info()'s username,
         as audit.token_user records it."""
-        from cdc_flight import ops
-        from cdc_flight.attach import attach_motherduck
-        from cdc_flight.config import quoted
+        from cdc_flight.core.apply.attach import attach_motherduck
+        from cdc_flight.core.ops import ops
+        from cdc_flight.core.runtime.config import quoted
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -839,7 +834,7 @@ class MD:
     def notify_flight_id(self, database="cdc_ops"):
         """The deployed notifier's Flight id (scripts/deploy_notifier.py), or "" when there
         is none or no cdc_ops. Read only."""
-        from cdc_flight.attach import attach_motherduck
+        from cdc_flight.core.apply.attach import attach_motherduck
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -864,8 +859,8 @@ class MD:
     def deleted_source(self, source, database="cdc_ops"):
         """Whether `source` is in `database`.main.deleted_sources (delete-source's tombstone).
         False when the database or the table doesn't exist; a failed read raises."""
-        from cdc_flight.attach import attach_motherduck
-        from cdc_flight.config import quoted
+        from cdc_flight.core.apply.attach import attach_motherduck
+        from cdc_flight.core.runtime.config import quoted
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -888,7 +883,7 @@ class MD:
         """The source store's lifecycle (`deleting`, `deleted` or None), or "absent" when the
         database, the source's schema or its `source` table isn't in the catalog. Fails
         closed: any read error raises (the caller refuses)."""
-        from cdc_flight.config import quoted
+        from cdc_flight.core.runtime.config import quoted
 
         listed = self._rows("SELECT 1 AS x FROM md_all_databases() WHERE alias=?", [database])
         if not listed:
@@ -910,8 +905,8 @@ class MD:
         """Create or upgrade `database`.main.alerts (alert_view.install), then snapshot it
         for share readers. Never downgrades a newer view."""
         from cdc_flight import alert_view
-        from cdc_flight.attach import attach_motherduck
-        from cdc_flight.config import quoted
+        from cdc_flight.core.apply.attach import attach_motherduck
+        from cdc_flight.core.runtime.config import quoted
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -929,15 +924,19 @@ class MD:
         (releases.record_deployed), in one transaction: 'written', or 'skipped:no_store'
         when the source has no change log yet (its first preflight creates it, and its
         Flights' runs record their levels)."""
-        from cdc_flight import releases
-        from cdc_flight.attach import attach_motherduck
-        from cdc_flight.config import quoted
+        from cdc_flight.core.apply.attach import attach_motherduck
+        from cdc_flight.core.ops import releases
+        from cdc_flight.core.runtime.config import quoted
 
         # The level recorded is this code's: the cdc_flight these deploy tools belong to (the
         # checkout pinned() checked, or the installed release), never some other copy.
-        here = Path(releases.__file__).resolve().parent
-        if here != origin.HERE.parent:
-            raise RuntimeError(f"cdc_flight is imported from {here}, not {origin.HERE.parent}")
+        # releases lives in a subpackage since the 0.4.0 refactor (core/ops): the module
+        # imported (never an alias shim's file) must resolve inside this package, at any depth;
+        # a path comparison, so a sibling like cdc_flight_old/ is outside.
+        root = origin.HERE.parent.resolve()
+        here = Path(releases.__file__).resolve()
+        if not here.is_relative_to(root):
+            raise RuntimeError(f"cdc_flight is imported from {here}, not {root}")
 
         store = self._rows("SELECT current_database() AS name")[0]["name"]
         if not attach_motherduck(self.con, store, database):
@@ -1551,7 +1550,7 @@ def main(argv=None, md=None, version=None):
             f"  ssh: {s['user']}@{s['host']}:{s['port']}, host key {ssh_tunnel.fingerprint(blob)}"
         )
     if src.pg_ca_file is not None:
-        from cdc_flight import pg_ca as cas
+        from cdc_flight.sources.postgres import ca as cas
 
         pem, sha = cas.normalize_pem(src.pg_ca_file)
         _, _, warnings = cas.check_file(pem)
@@ -1607,7 +1606,7 @@ def main(argv=None, md=None, version=None):
     summary["releases"] = "skipped:read_back_failed"
     if ok:
         try:
-            from cdc_flight.releases import LOG_READERS
+            from cdc_flight.core.ops.releases import LOG_READERS
 
             # An opted-out log reader is declared not deployed only when it has no Flight:
             # one left from an earlier deploy may still run (an older build would refuse a

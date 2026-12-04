@@ -15,14 +15,14 @@ from test_format2_protocol import binding
 from test_format2_protocol import config as f2_config
 from wire_spool import WireSpool as Spool
 
-from cdc_flight.apply2 import Apply2, consumer_for
-from cdc_flight.apply_run import ApplyRun
-from cdc_flight.config import ApplyConfig, quoted
-from cdc_flight.format2 import UnitConfig
-from cdc_flight.ingest_common import NOT_SET_UP, NotSetUp
-from cdc_flight.ingest_log import SourceMismatch
-from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
-from cdc_flight.retention2 import Retention2
+from cdc_flight.core.apply.apply2 import Apply2, consumer_for
+from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.core.log.format2 import UnitConfig
+from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
+from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
+from cdc_flight.core.log.retention2 import Retention2
+from cdc_flight.core.runtime.config import ApplyConfig, quoted
 
 OID, TABLE, START = 101, "public.items", 90
 OTHER, OTHER_TABLE = 102, "public.others"
@@ -659,8 +659,8 @@ def test_the_poisoned_unit_env_holds_on_a_real_cast_and_quarantine_skips_it(stor
     """Local twin of the remote node's setup: the fixture's real poison, its unit and
     blocked commit; the core quarantine leaves the log unwritten and the checkpoint at
     the unit's start; the next apply passes the unit's end without any of its rows."""
-    from cdc_flight import table_actions
     from cdc_flight.action_flight import unit_literal
+    from cdc_flight.core.backfill import table_actions
 
     env, unit, blocked = poisoned_unit_env(stores)
     start, end, digest, members = unit

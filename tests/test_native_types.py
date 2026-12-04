@@ -17,9 +17,9 @@ import pytest
 from test_column_retire import I, drive, same
 from test_sql_fold_e2e import OID, TABLE
 
-from cdc_flight import apply as apply_module
-from cdc_flight.apply import types_for
-from cdc_flight.mirror import (
+from cdc_flight.core.apply import apply as apply_module
+from cdc_flight.core.apply.apply import types_for
+from cdc_flight.core.apply.mirror import (
     NATIVE,
     NATIVE_TYPES,
     TEXT_TYPES,
@@ -29,7 +29,7 @@ from cdc_flight.mirror import (
     duck_type,
     reconcile,
 )
-from cdc_flight.releases import RELEASE_STAMPED
+from cdc_flight.core.ops.releases import RELEASE_STAMPED
 
 NUMERIC_5_2 = ((5 << 16) | 2) + 4
 # (type OID, typmod, a PostgreSQL value expression, its text form, the mirror value as
@@ -346,7 +346,7 @@ def test_the_types_report_keeps_a_stored_text_type_on_a_native_mirror():
     """`cdc-flight-tables types` on a revision-2 mirror whose uuid column an older build
     stored as text (oid 25): the source's uuid retype is a held retype under the same
     mirror type (VARCHAR), not a mirror type change it would skip."""
-    from cdc_flight.type_identity import MirrorTypes, _compare
+    from cdc_flight.sources.postgres.type_identity import MirrorTypes, _compare
 
     stored = MirrorTypes([Column("u", "VARCHAR", 25, -1)], types=NATIVE, keys=("id",))
     assert _compare(stored, {"u": (2950, -1)}) == [("u", [25, -1], [2950, -1], "holds")]
@@ -359,7 +359,7 @@ def test_the_confirm_type_trial_keeps_a_stored_text_type_on_a_native_mirror():
     change is offered, not refused as a mirror type change."""
     from types import SimpleNamespace
 
-    from cdc_flight import table_actions
+    from cdc_flight.core.backfill import table_actions
 
     version, key_hash = "v2", "k"
     descriptor = SimpleNamespace(

@@ -16,7 +16,7 @@ from pathlib import Path
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from cdc_flight.pgoutput import event_from_dict, normalize
+from cdc_flight.sources.postgres.pgoutput import event_from_dict, normalize
 
 
 class StaleFence(RuntimeError):
@@ -238,7 +238,7 @@ class Store:
         for row in rows:
             row = dict(row)
             if "relation" in row:
-                from cdc_flight.pgoutput import Relation
+                from cdc_flight.sources.postgres.pgoutput import Relation
 
                 relation = row.pop("relation")
                 version = Relation(**relation).version

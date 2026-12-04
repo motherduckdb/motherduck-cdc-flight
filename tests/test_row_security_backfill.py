@@ -15,9 +15,9 @@ from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_checks import ingest_once
 
 from cdc_flight import append_backfill as ab
-from cdc_flight import row_security
-from cdc_flight.apply import ApplyError
 from cdc_flight.backfill import Backfill
+from cdc_flight.core.apply.apply import ApplyError
+from cdc_flight.sources.postgres import row_security
 
 pytestmark = pytest.mark.postgres
 

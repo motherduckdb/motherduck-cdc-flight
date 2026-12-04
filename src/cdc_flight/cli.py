@@ -14,8 +14,10 @@ import duckdb
 import psycopg2
 from psycopg2.extensions import parse_dsn
 
-from cdc_flight import explain, flightlog, ops, run_logs
-from cdc_flight.chain import (
+from cdc_flight import explain, flightlog, run_logs
+from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
+from cdc_flight.core.ops import ops
+from cdc_flight.core.runtime.chain import (
     ApplyChain,
     BackfillChain,
     ConfigError,
@@ -27,16 +29,15 @@ from cdc_flight.chain import (
     notify_flight,
     run_flight,
 )
-from cdc_flight.config import (
+from cdc_flight.core.runtime.config import (
     ApplyConfig,
     BackfillConfig,
     IngestConfig,
     identifier,
     quoted,
 )
-from cdc_flight.config import table_name as split_table
+from cdc_flight.core.runtime.config import table_name as split_table
 from cdc_flight.flightlog import Run
-from cdc_flight.ingest_common import NOT_SET_UP, NotSetUp
 
 
 def process_age():
@@ -117,11 +118,11 @@ def main():
     )
     args = parser.parse_args()
     if args.deletes:
-        from cdc_flight import deletes_mode
+        from cdc_flight.core.apply import deletes_mode
 
         deletes_mode.bake(args.deletes)  # refused if the stub baked another
     if args.dropped_columns:
-        from cdc_flight import drop_mode
+        from cdc_flight.core.apply import drop_mode
 
         drop_mode.bake(args.dropped_columns)  # refused if the stub baked another
     if args.command == "table-action":
@@ -146,11 +147,13 @@ def main():
         return backfill_main(args)
     # Each command imports its own modules, before any I/O (tests/authority_scan.py
     # follows these imports for each command's authority).
-    from cdc_flight import epoch, ops_ingest, pg_ca
+    from cdc_flight import ops_ingest
     from cdc_flight.bootstrap import bootstrap_log
+    from cdc_flight.core.runtime.runtime import open_log
     from cdc_flight.ingest import observe_after_failure, run_once
-    from cdc_flight.runtime import open_log
-    from cdc_flight.standby import WaitingForPrimary
+    from cdc_flight.sources.postgres import ca as pg_ca
+    from cdc_flight.sources.postgres import epoch
+    from cdc_flight.sources.postgres.standby import WaitingForPrimary
 
     config = IngestConfig.from_env()
     try:
@@ -201,7 +204,7 @@ def main():
                 log = open_log(con, config)
                 config = log.config
                 # The release level this Flight reads (releases.LOG_READERS: format 3).
-                from cdc_flight.releases import record_release
+                from cdc_flight.core.ops.releases import record_release
 
                 record_release(log.execute, "ingest", os.environ)
                 slot = log.registered_slot()
@@ -524,9 +527,10 @@ def apply_main(args):
     transaction touches only the mirror database; retention pins are written to
     cdc_internal in separate transactions, so the change log stays attached
     read-write."""
-    from cdc_flight import ops_apply, table_set
-    from cdc_flight.apply_run import ApplyRun
-    from cdc_flight.releases import record_release
+    from cdc_flight.core.apply.apply_run import ApplyRun
+    from cdc_flight.core.backfill import table_set
+    from cdc_flight.core.ops import ops_apply
+    from cdc_flight.core.ops.releases import record_release
 
     config = ApplyConfig.from_env()
     try:
@@ -629,10 +633,10 @@ def compact_main():
     Exits 2 when a published table has lost its pin (nothing more drops until it's
     fixed) and 3 when a drop would raise the floor past the ingest checkpoint; busy
     and capped runs exit 0, since the next run continues."""
-    from cdc_flight import ops_compact
-    from cdc_flight.compact import CompactConfig, run_compaction
-    from cdc_flight.generation_spec import InvariantViolation
-    from cdc_flight.retention import FloorAboveCheckpoint
+    from cdc_flight.core.backfill.generation_spec import InvariantViolation
+    from cdc_flight.core.log.compact import CompactConfig, run_compaction
+    from cdc_flight.core.log.retention import FloorAboveCheckpoint
+    from cdc_flight.core.ops import ops_compact
 
     try:
         config = CompactConfig.from_env()
@@ -699,10 +703,11 @@ def backfill_main(args):
     flag also come from CDC_BACKFILL_TABLE and CDC_BACKFILL_ABANDON=1. Inside a Flight
     the run re-triggers itself (resume only) until the generation is published,
     failed or idle; see chain.after_backfill."""
-    from cdc_flight import ops_apply, pg_ca
     from cdc_flight.backfill import Backfill
-    from cdc_flight.pg_connect import query
-    from cdc_flight.releases import record_release
+    from cdc_flight.core.ops import ops_apply
+    from cdc_flight.core.ops.releases import record_release
+    from cdc_flight.sources.postgres import ca as pg_ca
+    from cdc_flight.sources.postgres.connect import query
 
     config = BackfillConfig.from_env()
     table = args.table or os.getenv("CDC_BACKFILL_TABLE", "")

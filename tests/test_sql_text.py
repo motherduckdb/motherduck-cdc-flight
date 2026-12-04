@@ -106,7 +106,7 @@ class Recorder:
 def test_the_sql_folds_text_is_pinned():
     import test_sql_fold as t
 
-    from cdc_flight import sql_fold
+    from cdc_flight.core.apply import sql_fold
 
     statements = []
     for seed in range(6):
@@ -169,9 +169,9 @@ def test_the_postgres_sides_text_is_pinned(stores, monkeypatch):
     from psycopg2.extras import LogicalReplicationConnection, ReplicationCursor
 
     from cdc_flight import bootstrap
-    from cdc_flight.config import IngestConfig
-    from cdc_flight.preflight import query
+    from cdc_flight.core.runtime.config import IngestConfig
     from cdc_flight.source import Source
+    from cdc_flight.sources.postgres.preflight import query
 
     dsn = os.getenv("CDC_TEST_PG_DSN")
     if not dsn:
@@ -341,7 +341,7 @@ class Connections:
         from psycopg2.extensions import cursor as base_cursor
         from psycopg2.extras import LogicalReplicationConnection, ReplicationCursor
 
-        from cdc_flight import replication
+        from cdc_flight.sources.postgres import replication
 
         sinks, alive = {}, []
 
@@ -448,14 +448,15 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
     from test_backfill import drive
     from test_sql_fold_e2e import stamp_soft
 
-    from cdc_flight import bootstrap, deletes_mode
-    from cdc_flight.apply_run import ApplyRun
+    from cdc_flight import bootstrap
     from cdc_flight.backfill import Backfill
-    from cdc_flight.config import BackfillConfig, IngestConfig
-    from cdc_flight.epoch import preview_epoch
+    from cdc_flight.core.apply import deletes_mode
+    from cdc_flight.core.apply.apply_run import ApplyRun
+    from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
     from cdc_flight.ingest import run_once
-    from cdc_flight.preflight import query
     from cdc_flight.source import Source
+    from cdc_flight.sources.postgres.epoch import preview_epoch
+    from cdc_flight.sources.postgres.preflight import query
 
     dsn = os.getenv("CDC_TEST_PG_DSN")
     if not dsn:

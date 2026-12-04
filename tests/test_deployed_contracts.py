@@ -1,0 +1,88 @@
+"""Deployed contracts the file moves of the 0.4.0 refactor (R6 onward) must not change.
+
+A Flight's source is its stub (build_flight.stub) or, for the notifier, a self-contained build
+(build_notifier.source); both are in every deploy plan's digest. Moving modules must leave them
+byte-identical, so these pin them to the bytes built on main before R6. A change here is a
+deliberate deploy-visible change: its own PR, with the user told the digests change.
+"""
+
+import hashlib
+
+from test_package_stub import BACKFILL_FLIGHT
+
+from cdc_flight.deploy import build_flight, build_notifier
+
+# A fixed bastion host key (public, not a secret): test_ssh_deploy's SSH generates a new key
+# per import, which would make the stub bytes differ between runs.
+SSH = dict(
+    host="bastion.example.com",
+    port=22,
+    user="cdc_tunnel",
+    host_key="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILK+PwXOJvhFSMkQ0wJu4YBXl0rNgi3mWQGzfFDe5t6x",
+    secret="cdc_ssh",
+)
+NOTIFIER_SOURCE_SHA256 = "9e7b3c4bdc95876bf664c3977f30f4f3207cdd9b88a6f15231d435ff92c49074"
+STUBS_SHA256 = "32d349c5f552d0c1636d876f9831fdfd765beb4be02f7bf23d2790785d763c08"
+STUBS_BUILT = 37
+# Variants a command refuses (not its setting): pinned too, so acceptance can't drift.
+STUBS_REFUSED = [
+    "backfill|dropped_columns|ValueError",
+    "compact|deletes|ValueError",
+    "compact|dropped_columns|ValueError",
+    "delete-source|deletes|ValueError",
+    "delete-source|dropped_columns|ValueError",
+    "epoch|deletes|ValueError",
+    "epoch|dropped_columns|ValueError",
+    "ingest|deletes|ValueError",
+    "ingest|dropped_columns|ValueError",
+    "preflight|deletes|ValueError",
+    "preflight|dropped_columns|ValueError",
+    "quarantine|deletes|ValueError",
+    "quarantine|dropped_columns|ValueError",
+    "table-membership|deletes|TypeError",
+    "table-membership|dropped_columns|TypeError",
+]
+
+
+def _stubs():
+    """(sha256 over every accepted stub variant, count built, sorted refusals)."""
+    h, built, refused = hashlib.sha256(), 0, []
+    for cmd in sorted(build_flight.ENTRY):
+        owners = [None]
+        if cmd in build_flight.ACTION_COMMANDS:
+            owners = [
+                {"source_id": "probe", "backfill_flight": BACKFILL_FLIGHT},
+                {
+                    "source_id": "probe",
+                    "backfill_flight": BACKFILL_FLIGHT,
+                    "compact_flight": BACKFILL_FLIGHT,
+                },
+                {"source_id": "probe"},
+            ]
+        variants = [{}]
+        if cmd in build_flight.PG_COMMANDS:
+            variants += [{"pg_ca": "rds-us-east-1"}, {"ssh": SSH}]
+        variants += [{"deletes": "soft"}, {"dropped_columns": "retire"}, {"logs_days": 7}]
+        for kw in variants:
+            for owner in owners:
+                try:
+                    text = build_flight.stub(cmd, "0" * 40, "0.4.0", owner, **kw)
+                except Exception as exc:  # a refused variant: pinned by its type below
+                    reason = type(exc).__name__
+                    continue
+                h.update(f"{cmd}|{sorted(kw)}|{owner}\n".encode())
+                h.update(text.encode())
+                built += 1
+                break
+            else:
+                refused.append(f"{cmd}|{','.join(sorted(kw))}|{reason}")
+    return h.hexdigest(), built, sorted(refused)
+
+
+def test_the_built_notifier_source_is_unchanged():
+    assert hashlib.sha256(build_notifier.source().encode()).hexdigest() == NOTIFIER_SOURCE_SHA256
+
+
+def test_every_flight_stub_is_unchanged():
+    digest, built, refused = _stubs()
+    assert (digest, built, refused) == (STUBS_SHA256, STUBS_BUILT, STUBS_REFUSED)

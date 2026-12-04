@@ -9,8 +9,8 @@ from test_ingest_pipeline import prepared, stored_ids, stored_once_any
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
 from cdc_flight.ingest import run_once
-from cdc_flight.preflight import query
-from cdc_flight.replication import ReplicationStream
+from cdc_flight.sources.postgres.preflight import query
+from cdc_flight.sources.postgres.replication import ReplicationStream
 
 
 @pytest.mark.postgres
@@ -84,7 +84,7 @@ def test_changed_replication_setting_records_action_before_start(
     monkeypatch,
     setting,
 ):
-    from cdc_flight.ingest_log import SourceMismatch
+    from cdc_flight.core.log.ingest_log import SourceMismatch
 
     source, config, log, harness = prepared(stores, pg_phase1, monkeypatch, "v2")
     original = ReplicationStream.show
@@ -114,7 +114,7 @@ def test_recovery_mismatch_refuses_before_start_and_releases_the_lease(
     monkeypatch,
     changed,
 ):
-    from cdc_flight.ingest_log import SourceMismatch
+    from cdc_flight.core.log.ingest_log import SourceMismatch
 
     _, config, log, _ = prepared(stores, pg_phase1, monkeypatch, "v2")
     log.acquire("capture")

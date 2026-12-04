@@ -8,20 +8,20 @@ import importlib.metadata
 
 import duckdb
 
-from cdc_flight import distribution
-from cdc_flight.attach import LocalStore, attach_motherduck
-from cdc_flight.config import quoted
-from cdc_flight.format3 import Binding, UnitConfig
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.releases import deployed_levels, identity_default_from
-from cdc_flight.runtime import _catalog, _configured, open_log
+from cdc_flight.core.apply.attach import LocalStore, attach_motherduck
+from cdc_flight.core.log.format3 import Binding, UnitConfig
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.ops.releases import deployed_levels, identity_default_from
+from cdc_flight.core.runtime import distribution
+from cdc_flight.core.runtime.config import quoted
+from cdc_flight.core.runtime.runtime import _catalog, _configured, open_log
 
 
 def source_binding(config):
     """Observe the actual replication session, before streaming or provisioning."""
-    from cdc_flight.format2 import OUTPUT_SETTINGS
-    from cdc_flight.preflight import connect, connection_options, query
-    from cdc_flight.replication import ReplicationStream
+    from cdc_flight.core.log.format2 import OUTPUT_SETTINGS
+    from cdc_flight.sources.postgres.preflight import connect, connection_options, query
+    from cdc_flight.sources.postgres.replication import ReplicationStream
 
     regular = connect(config)
     replication = None
@@ -76,8 +76,8 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database
     and is retryable. A run that stops between that slot and the
     marker leaves a slot the retry reuses without owning it (reported with its drop).
     """
-    from cdc_flight.preflight import check
-    from cdc_flight.standby import adopted_slot_warning
+    from cdc_flight.sources.postgres.preflight import check
+    from cdc_flight.sources.postgres.standby import adopted_slot_warning
 
     fault = fault or (lambda stage: None)
     rehearsed = None
@@ -144,7 +144,7 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database
         elif info.timeline is not None and not info.created.get("slot"):
             info.warnings.append(adopted_slot_warning(configured))
     if not catalog:
-        from cdc_flight.releases import declare_absent, record_deployed
+        from cdc_flight.core.ops.releases import declare_absent, record_deployed
 
         for command, flight_id in flights.items():
             record_deployed(log.execute, command, flight_id)

@@ -21,13 +21,13 @@ from test_ingest_batching import small_transactions
 from test_ingest_pipeline import prepared
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
-from cdc_flight import format2 as f2
 from cdc_flight import ingest as ingest_module
 from cdc_flight import ops_ingest
+from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log.ingest_log import GuardedIngestConflict
+from cdc_flight.core.log.retention2 import Retention2
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log import GuardedIngestConflict
-from cdc_flight.preflight import query
-from cdc_flight.retention2 import Retention2
+from cdc_flight.sources.postgres.preflight import query
 
 OLD_DAY = "20000101"
 WAIT = 30  # seconds: a stuck interleaving fails loudly instead of hanging
@@ -435,8 +435,8 @@ def test_the_catcher_is_installed_on_this_branch():
 # A bounded, v2-only retry of the lease release on a conflict, inside
 # IngestLog2.release. F1 (cleanup): a drop must leave a fresh log able to ingest. ---------
 
-from cdc_flight.ingest_log import RELEASE  # noqa: E402
-from cdc_flight.ingest_log2 import IngestLog2  # noqa: E402
+from cdc_flight.core.log.ingest_log import RELEASE  # noqa: E402
+from cdc_flight.core.log.ingest_log2 import IngestLog2  # noqa: E402
 
 
 def release_attempts(world, on_conflict=None):

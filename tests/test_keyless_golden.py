@@ -11,9 +11,9 @@ import pgstream
 from test_format2_protocol import binding, config
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import format2 as f2
-from cdc_flight.format2 import UnitConfig
-from cdc_flight.ingest_log2 import IngestConfig2
+from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log.format2 import UnitConfig
+from cdc_flight.core.log.ingest_log2 import IngestConfig2
 
 GOLDEN = json.loads((Path(__file__).parent / "fixtures/format2-keyless.json").read_text())
 

@@ -8,8 +8,8 @@ from test_ingest_log2 import build, log2  # noqa: F401
 from test_phase1 import pg_phase1  # noqa: F401
 from wire_spool import WireSpool as Spool
 
-from cdc_flight.format2 import Chunk
-from cdc_flight.ingest_log import SourceMismatch
+from cdc_flight.core.log.format2 import Chunk
+from cdc_flight.core.log.ingest_log import SourceMismatch
 
 
 def row(log):
@@ -209,10 +209,10 @@ def test_new_identity_k_updates_and_deletes_keep_capturing_with_an_old_projectio
     from psycopg2 import sql
     from test_format2_protocol import binding, config
 
-    from cdc_flight.format2 import OLD_KEY, UnitConfig
-    from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
-    from cdc_flight.pgoutput import decode
-    from cdc_flight.preflight import catalog_key, query
+    from cdc_flight.core.log.format2 import OLD_KEY, UnitConfig
+    from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
+    from cdc_flight.sources.postgres.pgoutput import decode
+    from cdc_flight.sources.postgres.preflight import catalog_key, query
 
     source, _ = pg_phase1
     source.execute("CREATE TABLE others (id int PRIMARY KEY)")

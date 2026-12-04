@@ -10,8 +10,8 @@ import re
 
 from srcscan import rel, src_files
 
-from cdc_flight import positions
-from cdc_flight.positions import PRIMARY, STANDBY
+from cdc_flight.sources.postgres import positions
+from cdc_flight.sources.postgres.positions import PRIMARY, STANDBY
 
 SRC = pathlib.Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
 
@@ -48,7 +48,7 @@ def test_no_position_function_is_spelled_outside_the_helper():
     found = {
         rel(path)
         for path in src_files()
-        if rel(path) != "positions.py" and raw.search(path.read_text())
+        if rel(path) != "sources/postgres/positions.py" and raw.search(path.read_text())
     }
     assert found == set(), found
 
@@ -64,7 +64,7 @@ def test_the_eight_sites_call_the_helper():
         "standby_backfill.py": 3,
         "append_backfill.py": 1,
         "delete_source.py": 1,
-        "epoch.py": 3,
+        "sources/postgres/epoch.py": 3,
     }
     helper = re.compile(r"\b(current_sql|flush_sql|slots_now|current_lsn)\(")
     for name, count in calls.items():

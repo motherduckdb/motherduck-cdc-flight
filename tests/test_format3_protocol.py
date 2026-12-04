@@ -28,9 +28,9 @@ import pytest
 from test_format2_protocol import SETTINGS, config
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import format2 as f2
-from cdc_flight import format3 as f3
-from cdc_flight.spool2 import OP_TAG, TERMINAL_HEADER
+from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log import format3 as f3
+from cdc_flight.core.log.spool2 import OP_TAG, TERMINAL_HEADER
 
 GOLDEN = Path(__file__).parent / "fixtures/format3-protocol.json"
 SENTINEL = "SECRET-7f3a"

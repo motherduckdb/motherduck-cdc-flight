@@ -14,11 +14,11 @@ import psycopg2.extras
 import pytest
 from test_backfill import populated  # noqa: F401 (fixture)
 
-from cdc_flight import epoch, ingest, replication
+from cdc_flight import ingest
 from cdc_flight.core.errors import SlotUnusable, SourceMismatch
 from cdc_flight.ops_ingest import slot_bad
-from cdc_flight.positions import STANDBY
-from cdc_flight.sources.postgres import capture
+from cdc_flight.sources.postgres import capture, epoch, replication
+from cdc_flight.sources.postgres.positions import STANDBY
 
 RACE = "pg_attribute catalog is missing 3 attribute(s) for relation OID 16999"
 # The race's message in each supported PostgreSQL major's wording (it changed in 14).
@@ -318,10 +318,10 @@ def test_recover_slot_takes_a_slot_that_cant_decode_and_nothing_restarts_from_th
     start from the log (a log-only start's evidence is the old slot's), so every table resyncs."""
     from test_epoch_pg import drop_slot
 
-    from cdc_flight.apply import ApplyError
-    from cdc_flight.apply_run import ApplyRun
-    from cdc_flight.epoch import begin_epoch
+    from cdc_flight.core.apply.apply import ApplyError
+    from cdc_flight.core.apply.apply_run import ApplyRun
     from cdc_flight.ingest import run_once
+    from cdc_flight.sources.postgres.epoch import begin_epoch
 
     source, _, config, log, backfill = populated
     new_slot = config.slot + "_e2"

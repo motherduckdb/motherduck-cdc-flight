@@ -18,9 +18,9 @@ from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, ingest_once
 
 from cdc_flight.backfill import Backfill
+from cdc_flight.core.apply.mirror import NATIVE, NATIVE_TYPES, TEXT_TYPES
+from cdc_flight.core.ops.releases import RELEASE_STAMPED
 from cdc_flight.membership import add_table
-from cdc_flight.mirror import NATIVE, NATIVE_TYPES, TEXT_TYPES
-from cdc_flight.releases import RELEASE_STAMPED
 
 PG = pytest.mark.postgres
 NATIVE_COLUMNS = {"u": "UUID", "iv": "INTERVAL", "tags": "VARCHAR[]", "ns": "BIGINT[]"}

@@ -1,22 +1,8 @@
-"""The distribution's name and home: the one place they're spelled in src/.
+"""Alias: `cdc_flight.distribution` is `cdc_flight.core.runtime.distribution` (moved in R6 of the 0.4.0 refactor).
+Importing either name gives the same module object, so patches and attributes are shared."""
 
-Everything that installs, checks or reports the package uses these: the Flight stub's
-requirements line and its install check (deploy/build_flight.py), installed mode
-(deploy/origin.py), and the runtime's own version lookups (bootstrap.py, run_logs.py).
-Each release is self-consistent: its stubs install and check the name it was published under.
-tests/test_distribution_name.py keeps every other file in src/ from spelling either name.
-"""
+import sys
 
-NAME = "motherduck-cdc-flight"
-# The name releases up to FORMER_UNTIL were published under (PyPI has no renames): a pin to
-# one of them installs, and deploys with, that name.
-FORMER_NAME = "motherduck-pg-cdc-flight"
-FORMER_UNTIL = (0, 3, 0)
-# The repository a commit pin installs from, as (scheme, host, path).
-REPOSITORY = ("https", "github.com", "/motherduckdb/motherduck-cdc-flight")
+from cdc_flight.core.runtime import distribution as _m
 
-
-def name_of(version):
-    """The distribution a release X.Y.Z or X.Y.ZrcN was published under."""
-    major, minor, patch = (int(part) for part in version.split("rc")[0].split("."))
-    return FORMER_NAME if (major, minor, patch) <= FORMER_UNTIL else NAME
+sys.modules[__name__] = _m

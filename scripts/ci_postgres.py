@@ -15,15 +15,28 @@ PORTS = {13: 55413, 16: 55432, 18: 55418}
 
 
 CORE = Path("src/cdc_flight/core")
+# Core still owns some PostgreSQL catalog, wire-format and type contracts.
 CORE_PG_FILES = {
     CORE / name
     for name in (
         "adapter.py",
+        "apply/append_apply.py",
+        "apply/apply.py",
+        "apply/catalog_checks.py",
         "apply/mirror.py",
+        "apply/mirror2.py",
+        "apply/sql_fold.py",
+        "apply/sql_path.py",
+        "backfill/table_actions.py",
         "log/format2.py",
         "log/format3.py",
         "log/ingest_common.py",
+        "log/ingest_log.py",
+        "log/ingest_log2.py",
         "log/spool2.py",
+        "log/unit_store.py",
+        "ops/ops.py",
+        "ops/releases.py",
         "runtime/config.py",
         "runtime/runtime.py",
     )

@@ -14,9 +14,9 @@ from test_format2_protocol import binding, config
 from test_spool2 import REL, transaction
 from wire_spool import WireSpool as Spool
 
-from cdc_flight.format2 import Chunk, UnitComplete, UnitConfig
-from cdc_flight.ingest_log import SourceMismatch
-from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
+from cdc_flight.core.log.format2 import Chunk, UnitComplete, UnitConfig
+from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 
 UNIT = UnitConfig(max_commits=2, chunk_frames=3)  # 2 commits per unit, small chunks
 LSNS = (100, 110, 120, 130, 140, 150)  # 6 commits: 3 units of 2
@@ -160,7 +160,7 @@ def test_a_reader_with_another_binding_is_refused(store):
     )
     if other.text_binding.digest == log.config.text_binding.digest:
         pytest.skip("the test binding has no extensions to drop")
-    from cdc_flight.unit_store import UnitReader
+    from cdc_flight.core.log.unit_store import UnitReader
 
     with pytest.raises(SourceMismatch, match="binding"):
         UnitReader(log.con, other).units(1, 90, high)

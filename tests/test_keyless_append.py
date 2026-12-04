@@ -20,8 +20,8 @@ import pytest
 from test_apply2 import COLUMNS, OID, OTHER, OTHER_TABLE, TABLE, Env
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import table_actions as ta
-from cdc_flight.apply import ApplyError
+from cdc_flight.core.apply.apply import ApplyError
+from cdc_flight.core.backfill import table_actions as ta
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
 WIDE = ((1, "id", 25, -1), (0, "v", 25, -1), (0, "w", 25, -1))
@@ -352,7 +352,7 @@ def test_keyed_paths_refuse_an_append_table_and_resync_needs_the_snapshot_releas
     """Every keyed path still refuses an append table. Its resync is an exact re-snapshot
     (keyless phase 2), refused until the backfill release stamps APPEND_SNAPSHOT."""
     from cdc_flight import action_flight as af
-    from cdc_flight.releases import record_release
+    from cdc_flight.core.ops.releases import record_release
 
     env = append_env(stores)
     with pytest.raises(ApplyError, match="insert-only"):

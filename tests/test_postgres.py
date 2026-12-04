@@ -6,8 +6,8 @@ import psycopg2
 import pytest
 from psycopg2 import sql
 
-from cdc_flight.pgoutput import event_dict, normalize
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.pgoutput import event_dict, normalize
 from cdc_flight.store import LostCommitResponse
 
 

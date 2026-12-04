@@ -11,15 +11,15 @@ import pytest
 from psycopg2 import sql
 from test_phase2 import assert_mirror_equals_source
 
-from cdc_flight.apply import ApplyError, FenceLost
-from cdc_flight.apply_run import ApplyRun
 from cdc_flight.backfill import Backfill
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.config import BackfillConfig, IngestConfig
+from cdc_flight.core.apply.apply import ApplyError, FenceLost
+from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.core.log.retention import generation_owner, table_owner
+from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.ingest import run_once
-from cdc_flight.preflight import query
-from cdc_flight.retention import generation_owner, table_owner
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.preflight import query
 
 
 class Session:

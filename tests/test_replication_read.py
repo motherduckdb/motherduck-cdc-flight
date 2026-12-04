@@ -15,8 +15,8 @@ from psycopg2.extensions import make_dsn
 from test_feedback import KEEPALIVE_TIMEOUT, confirmed
 from test_phase1 import pg_phase1  # noqa: F401
 
-from cdc_flight.preflight import check, connection_options, query
-from cdc_flight.replication import HEADER, ReplicationStream
+from cdc_flight.sources.postgres.preflight import check, connection_options, query
+from cdc_flight.sources.postgres.replication import HEADER, ReplicationStream
 
 
 def xlog(n):
@@ -145,7 +145,7 @@ def test_keepalives_are_answered_while_a_large_backlog_drains(stores, pg_phase1)
 def test_the_end_of_the_stream_is_an_error_not_an_empty_read():
     """get_copy_data returns -1 when the server ends the copy: read() must raise,
     whether the end is already buffered or arrives from the socket."""
-    from cdc_flight.replication import ReplicationError
+    from cdc_flight.sources.postgres.replication import ReplicationError
 
     class Ended(FakeConn):
         def get_copy_data(self, asynchronous):

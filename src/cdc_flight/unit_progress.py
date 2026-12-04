@@ -1,11 +1,8 @@
-"""In-memory collected frame progress; no stream or database dependencies."""
+"""Alias: `cdc_flight.unit_progress` is `cdc_flight.core.log.unit_progress` (moved in R6 of the 0.4.0 refactor).
+Importing either name gives the same module object, so patches and attributes are shared."""
 
-from dataclasses import dataclass
+import sys
 
+from cdc_flight.core.log import unit_progress as _m
 
-@dataclass(frozen=True)
-class Progress:
-    epoch: int
-    unit_anchor: int
-    active_commit: int | None
-    durable_frame_end: int
+sys.modules[__name__] = _m

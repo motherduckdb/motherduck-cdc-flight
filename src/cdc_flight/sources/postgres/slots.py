@@ -8,9 +8,15 @@ from datetime import datetime
 
 from psycopg2 import sql
 
-from cdc_flight.pg_connect import query
-from cdc_flight.positions import PRIMARY, STANDBY, current_lsn, receive_lsn, slots_now
-from cdc_flight.preflight import qualified
+from cdc_flight.sources.postgres.connect import query
+from cdc_flight.sources.postgres.positions import (
+    PRIMARY,
+    STANDBY,
+    current_lsn,
+    receive_lsn,
+    slots_now,
+)
+from cdc_flight.sources.postgres.preflight import qualified
 
 # Replica capture: B (the replay position) and the standby's diagnostics, one read.
 # pg_stat_wal_receiver's status and contact columns are NULL without pg_read_all_stats,
