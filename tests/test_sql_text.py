@@ -724,3 +724,282 @@ def test_a_standby_chunks_text_is_pinned(monkeypatch, path, standby, before, aft
     except Exception as exc:  # the exit's kind and text are pinned with the statements
         outcome = f"{type(exc).__name__}: {exc}"
     recorded(f"standby_chunk_{path}", [*sink, outcome])
+
+
+# The append snapshot copy (primary) ---------------------------------------------------------
+# Every PostgreSQL statement of one append snapshot run, per connection: the start's refusal checks
+# (catalog, publication, size, the replication-capability probe, free slots), the exported slot,
+# the import, the copy in batches (each with its statement timeout), the guarded read's checks and
+# B. Also the start's refusals (the size limit, a table outside the publication) and a column added
+# after the pin ("changed its columns" inside the snapshot).
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("path", ["copy", "changed", "limit", "publication"])
+def test_an_append_snapshots_text_is_pinned(stores, schema_source, monkeypatch, path):  # noqa: F811
+    import dataclasses
+
+    from psycopg2 import sql
+    from test_append_snapshot import _setup
+
+    from cdc_flight.backfill import Backfill
+
+    if stores[0].remote:
+        pytest.skip("local store only, as the other live scenarios")
+    rows = tuple(f"r{i}" for i in range(5))
+    source, ingest, log, snap, apply, table = _setup(schema_source, rows=rows)
+    changes = {
+        "copy": dict(chunk_rows=2),  # three batches
+        "changed": {},
+        "limit": dict(append_snapshot_max_bytes=1),
+        "publication": dict(publication="nope"),
+    }[path]
+    snap = Backfill(snap.con, dataclasses.replace(snap.config, **changes))
+
+    def fault(point):
+        if path == "changed" and point == "after_pin":
+            source.execute(sql.SQL("ALTER TABLE t_app ADD COLUMN extra int"))
+
+    connections = Connections()
+    connections.postgres(monkeypatch)
+    try:
+        result = snap.run_table(table, fault=fault)
+    finally:
+        monkeypatch.undo()
+        snap.close()
+    expected = {
+        "copy": "waiting_for_marker",  # copied (3 batches), its marker not yet ingested
+        "changed": "failed",
+        "limit": "refused",
+        "publication": "refused",
+    }[path]
+    assert result.status == expected, result
+    if path == "changed":
+        assert result.detail == "before the snapshot, the source table changed its columns", result
+    schema = source.schema
+    recorded_per_connection(
+        f"append_snapshot_{path}",
+        [[t.replace(schema, "<schema>") for t in seq] for seq in connections.lists],
+    )
+
+
+# The order across connections the per-connection scenarios can't show: one global sequence of
+# the append snapshot copy's PostgreSQL events (each connection's creation, statements, session
+# settings, fetches, commit and close), so the exporter's close after the import's SET
+# TRANSACTION SNAPSHOT and before the first fetch, and the import's set_session, are pinned.
+
+
+@pytest.mark.postgres
+def test_an_append_snapshots_order_across_connections_is_pinned(stores, schema_source, monkeypatch):  # noqa: F811
+    import dataclasses
+
+    import psycopg2
+    from psycopg2 import sql
+    from psycopg2.extensions import connection as base_connection
+    from psycopg2.extensions import cursor as base_cursor
+    from psycopg2.extras import LogicalReplicationConnection, ReplicationCursor
+    from test_append_snapshot import _setup
+
+    from cdc_flight.backfill import Backfill
+
+    if stores[0].remote:
+        pytest.skip("local store only, as the other live scenarios")
+    source, ingest, log, snap, apply, table = _setup(schema_source, rows=("a", "b", "c"))
+    snap = Backfill(snap.con, dataclasses.replace(snap.config, chunk_rows=2))
+    events, names = [], {}
+
+    def name(con):
+        return names.setdefault(id(con), f"c{len(names)}")
+
+    def text(cur, statement):
+        return statement.as_string(cur) if isinstance(statement, sql.Composable) else statement
+
+    def cursor_class(base):
+        class Logged(base):
+            def execute(self, statement, params=None):
+                events.append(f"{name(self.connection)} execute {text(self, statement)}")
+                return super().execute(statement, params)
+
+            def fetchmany(self, size=None):
+                events.append(f"{name(self.connection)} fetchmany")
+                return super().fetchmany(size)
+
+        return Logged
+
+    def connection_class(base, kind):
+        class Logged(base):
+            def __init__(self, *args, **kwargs):
+                super().__init__(*args, **kwargs)
+                events.append(f"{name(self)} connect {kind}")
+
+            def set_session(self, *args, **kwargs):
+                events.append(f"{name(self)} set_session {sorted(kwargs.items())}")
+                return super().set_session(*args, **kwargs)
+
+            def commit(self):
+                events.append(f"{name(self)} commit")
+                return super().commit()
+
+            def close(self):
+                if not self.closed:
+                    events.append(f"{name(self)} close")
+                return super().close()
+
+        return Logged
+
+    real = psycopg2.connect
+    regular = connection_class(base_connection, "regular")
+    replication = connection_class(LogicalReplicationConnection, "replication")
+
+    def connect(*args, **kwargs):
+        if kwargs.get("connection_factory") is LogicalReplicationConnection:
+            kwargs["connection_factory"] = replication
+            kwargs.setdefault("cursor_factory", cursor_class(ReplicationCursor))
+        else:
+            kwargs.setdefault("connection_factory", regular)
+            kwargs.setdefault("cursor_factory", cursor_class(base_cursor))
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(psycopg2, "connect", connect)
+    try:
+        result = snap.run_table(table)
+    finally:
+        monkeypatch.undo()
+        snap.close()
+    assert result.status == "waiting_for_marker", result
+    recorded("append_snapshot_order", [e.replace(source.schema, "<schema>") for e in events])
+
+
+# The standby's append copy (replica capture), on scripted connections: one global sequence of its
+# PostgreSQL events (connections, statements, session settings, fetches, commit, close) and the
+# generation's steps (copy_started, finish_scan). The order pinned: the export slot, the import's
+# session and SET TRANSACTION SNAPSHOT, the replay read (C check), the exporter's close,
+# copy_started, the source checks, the same-server check, the guarded copy, finish_scan, commit.
+
+
+class _Scripted:
+    """A psycopg2-like connection answering the copy's reads; every event goes to `log`."""
+
+    ANSWERS = (
+        ("SHOW DateStyle", [("ISO, MDY",)]),
+        ("SHOW bytea_output", [("hex",)]),
+        ("SHOW extra_float_digits", [("1",)]),
+        ("CREATE_REPLICATION_SLOT", [("slot", "0/100", "snap-1", "pgoutput")]),
+        ("SELECT pg_is_in_recovery()", [(True, 300)]),
+        ("SELECT relkind,relreplident", [("r", "f")]),
+        ("SELECT 1 FROM pg_publication_rel", [(1,)]),
+        ("SELECT attname,atttypid,atttypmod FROM", []),
+        ("SELECT host(inet_server_addr())", [("h", 5432, "t0")]),
+    )
+
+    def __init__(self, log, name, kind):
+        self.log, self.name, self.closed, self.autocommit = log, name, 0, False
+        self.info = type("Info", (), {"ssl_in_use": False})()
+        log.append(f"{name} connect {kind}")
+
+    def get_backend_pid(self):
+        return 42
+
+    def cancel(self):
+        self.log.append(f"{self.name} cancel")
+
+    def set_session(self, **kwargs):
+        self.log.append(f"{self.name} set_session {sorted(kwargs.items())}")
+
+    def commit(self):
+        self.log.append(f"{self.name} commit")
+
+    def close(self):
+        if not self.closed:
+            self.log.append(f"{self.name} close")
+        self.closed = 1
+
+    def cursor(self, name=None):
+        connection = self
+
+        class Cursor:
+            description, answer = None, []
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, statement, params=None):
+                text = statement if isinstance(statement, str) else repr(statement)
+                connection.log.append(f"{connection.name} execute {text}")
+                for prefix, rows in connection.ANSWERS:
+                    if text.startswith(prefix):
+                        self.description, self.answer = [("x",)], list(rows)
+                        return
+                self.description, self.answer = None, []
+
+            def fetchall(self):
+                return self.answer
+
+            def fetchone(self):
+                return self.answer.pop(0)
+
+            def fetchmany(self, size=None):
+                connection.log.append(f"{connection.name} fetchmany")
+                return []
+
+        return Cursor()
+
+
+def test_a_standby_append_copys_order_is_pinned(monkeypatch):
+    import contextlib
+
+    import psycopg2
+
+    from cdc_flight import standby_backfill as sb
+    from cdc_flight.backfill import Backfill
+    from cdc_flight.core.runtime.config import BackfillConfig
+    from cdc_flight.sources.postgres import row_security
+
+    log = []
+
+    def connect(*args, **kwargs):
+        kind = "replication" if "connection_factory" in kwargs else "regular"
+        return _Scripted(log, f"c{sum(e.endswith(('regular', 'replication')) for e in log)}", kind)
+
+    @contextlib.contextmanager
+    def guarded(con, check, oid, schema, name):
+        log.append("<guarded_read>")
+        yield
+        log.append("</guarded_read>")
+
+    monkeypatch.setattr(psycopg2, "connect", connect)
+    monkeypatch.setattr(row_security, "guarded_read", guarded)
+    backfill = Backfill.__new__(Backfill)
+    backfill.config = BackfillConfig(
+        "s", ("public.t",), dsn="host=h dbname=d", allow_local=True, chunk_rows=2
+    )
+    backfill._pg = backfill._snapshot_pg = None
+    gen = dict(
+        generation_id="0" * 32,
+        pin_lsn=100,
+        relation_id=7,
+        columns=[],
+        excluded_columns=None,
+        rows=0,
+        chunks=0,
+    )
+
+    class Lease:
+        def progress_scan(self, gen, **fields):
+            log.append(f"progress_scan {sorted(fields)}")
+
+        def finish_scan(self, gen, **fields):
+            log.append(f"finish_scan {sorted(fields.items())}")
+
+    @contextlib.contextmanager
+    def held(generation_id, token):
+        yield Lease()
+
+    backfill.held = held
+    backfill.generation = lambda generation_id: gen
+    backfill.staging_current = lambda gen, schema: {"target": "x"}
+    assert sb.append_copy(backfill, "public.t", gen, "token") is None
+    recorded("standby_append_copy_order", log)
