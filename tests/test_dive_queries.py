@@ -58,16 +58,21 @@ def read(path, name, which="all"):
     return names, rows
 
 
+def checked_read(path, name, which):
+    columns, rows = read(path, name, which)
+    assert columns == SNAPSHOT["queries"][name]["columns"], name
+    if which == "source" and name != "sources":
+        assert all(row.get("source_id", SOURCE) == SOURCE for row in rows), name
+    return rows
+
+
 def every(path):
     """Every query for both filters: columns as declared; returns {name: all rows}."""
     out = {}
-    for name, query in SNAPSHOT["queries"].items():
+    for name in SNAPSHOT["queries"]:
         for which in ("all", "source"):
-            names, rows = read(path, name, which)
-            assert names == query["columns"], name
-            if which == "source" and name != "sources":  # the filter's domain
-                assert all(r.get("source_id", SOURCE) == SOURCE for r in rows), name
-            else:
+            rows = checked_read(path, name, which)
+            if which == "all" or name == "sources":
                 out[name] = rows
     return out
 
@@ -97,8 +102,8 @@ class Ops:
 
     def read_query(self, name):
         with self.detached():
-            columns, rows = read(self.path, name)
-        assert columns == SNAPSHOT["queries"][name]["columns"], name
+            rows = checked_read(self.path, name, "all")
+            checked_read(self.path, name, "source")
         return rows
 
 
