@@ -41,6 +41,17 @@ from cdc_flight.core.log.format2 import (
     validate_projection,
 )
 
+# The decoded message feed_decoded reads (formats 2 and 3; dev-docs/sources.md): pgoutput's
+# shape, with the pgoutput bytes as its payload. Listed once: the conformance suite's stream
+# interpreter reads these names, and a test pins that feed_decoded reads no other key or kind.
+DECODED_KINDS = (
+    "begin", "commit", "relation", "insert", "update", "delete", "truncate", "type", "origin",
+)  # fmt: skip
+DECODED_KEYS = (
+    "kind", "xid", "final_lsn", "time", "lsn", "end", "oid", "old", "new", "relation",
+    "relations", "options",
+)  # fmt: skip
+
 OP_TAG = {"insert": ord("I"), "update": ord("U"), "delete": ord("D"), "truncate": ord("T")}
 TERMINAL_HEADER = struct.Struct("!BH32sIQqIQQ")  # COMMIT_HEADER without its digest field
 _FRAME_ROW_TYPE = pa.struct(FRAME_SCHEMA)

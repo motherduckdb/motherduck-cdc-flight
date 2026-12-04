@@ -1,13 +1,21 @@
 """The PostgreSQL adapter (dev-docs/sources.md): the composite that satisfies the SourceAdapter
 protocol, delegating to the capability modules (stream, retention, catalog, ...). Commands import
 the capability modules they use, never this class, so the authority scan sees each command's real
-reach (a test pins that no command reaches this module). The methods not yet routed raise
-NotImplementedError naming the refactor PR that routes them.
+reach (a test pins that no command reaches this module). Every method is wired since R8; the
+conformance suite (tests/test_conformance.py) drives them.
 """
 
 from cdc_flight.core.adapter import LogFormat
 from cdc_flight.core.log import format3
 from cdc_flight.sources.postgres.types import PostgresTypes
+
+SLOT_EXISTS = "SELECT 1 FROM pg_replication_slots WHERE slot_name=%s"
+SLOT_ACTIVE = "SELECT active FROM pg_replication_slots WHERE slot_name=%s"
+# Each "schema.name" that exists, with its OID (to_regclass parses the quoted form).
+RELATIONS = (
+    "SELECT t.name,to_regclass(t.name)::oid::bigint FROM unnest(%s::text[]) t(name) "
+    "WHERE to_regclass(t.name) IS NOT NULL"
+)
 
 
 class PostgresAdapter:
@@ -47,10 +55,34 @@ class PostgresAdapter:
         return check(config, **options)
 
     def ensure_capture(self, session, config, *, create):
-        raise NotImplementedError("routed through the adapter in R5")
+        """The run's capture object (the slot `config.slot`): "present" if it exists, else
+        "created" (capture.create_slot, with its trial decode) when `create`, else "missing".
+        Without `create` it only reads."""
+        from cdc_flight.sources.postgres import capture
+        from cdc_flight.sources.postgres.connect import query
+        from cdc_flight.sources.postgres.positions import role_of
+
+        if query(session, SLOT_EXISTS, [config.slot]):
+            return "present"
+        if not create:
+            return "missing"
+        role = role_of(config.heartbeat_writer)
+        capture.create_slot(session, config.slot, publication=config.publication, role=role)
+        return "created"
 
     def drop_capture(self, session, config):
-        raise NotImplementedError("routed through the adapter in R5")
+        """Drop the config's own slot, and only it: "dropped", "absent", or "busy" (another
+        session streams from it; nothing is dropped). Never takes another name."""
+        from cdc_flight.sources.postgres import capture
+        from cdc_flight.sources.postgres.connect import query
+
+        found = query(session, SLOT_ACTIVE, [config.slot])
+        if not found:
+            return "absent"
+        if found[0][0]:
+            return "busy"
+        capture.drop_slot(session, config.slot)
+        return "dropped"
 
     def open_stream(self, config, *, fence):
         from cdc_flight.sources.postgres.stream import open_stream
@@ -78,7 +110,19 @@ class PostgresAdapter:
         return KeyedChunks(session, table, columns, keys, types, **options)
 
     def describe(self, session, tables):
-        raise NotImplementedError("routed through the adapter in R5")
+        """{table: facts} for each "schema.name" in `tables` that exists: its stable relation
+        id (the OID), key (catalog_key's columns, or None) and live columns, from one
+        catalog_facts read. A missing table is absent."""
+        from cdc_flight.sources.postgres.catalog import catalog_facts
+        from cdc_flight.sources.postgres.connect import query
+
+        found = dict(query(session, RELATIONS, [list(tables)])) if tables else {}
+        facts = catalog_facts(session, list(found.values()))
+        return {
+            table: dict(relation_id=oid, key=facts[oid]["key"], columns=facts[oid]["columns"])
+            for table, oid in found.items()
+            if oid in facts
+        }
 
     def catalog_facts(self, session, relation_ids, *, keys_only=False):
         from cdc_flight.sources.postgres.catalog import catalog_facts

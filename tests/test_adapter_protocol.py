@@ -115,18 +115,22 @@ def test_current_position_sends_todays_sql():
         assert sent[-1] == current_sql(role_of(writer))
 
 
-@pytest.mark.parametrize(
-    "method,args",
-    [
-        ("ensure_capture", (None, None)),
-        ("drop_capture", (None, None)),
-        ("describe", (None, None)),
-    ],
-)
-def test_the_seams_of_later_prs_are_not_wired_yet(method, args):
-    kwargs = {"create": False} if method == "ensure_capture" else {}
-    with pytest.raises(NotImplementedError, match=r"in R[45]"):
-        getattr(PostgresAdapter(), method)(*args, **kwargs)
+def test_every_protocol_method_is_wired():
+    """R8 wired the last three (ensure_capture, drop_capture, describe), which the conformance
+    suite drives (tests/test_conformance.py): no method raises NotImplementedError any more."""
+    import ast
+    import inspect
+
+    from cdc_flight.sources.postgres import adapter as module
+
+    raises = [
+        node.lineno
+        for node in ast.walk(ast.parse(inspect.getsource(module)))
+        if isinstance(node, ast.Raise)
+        and isinstance(node.exc, ast.Call)
+        and getattr(node.exc.func, "id", None) == "NotImplementedError"
+    ]
+    assert raises == []
 
 
 def test_retention_is_the_slot_check_with_the_runs_role(monkeypatch):

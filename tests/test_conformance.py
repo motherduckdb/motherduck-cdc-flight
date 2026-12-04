@@ -1,0 +1,522 @@
+"""The SourceAdapter conformance suite (R8; dev-docs/sources.md, "Contracts (each one a
+conformance test)" and "Conventions every adapter maps into").
+
+Every test runs against each kind's harness: PostgreSQL (conformance_pg.py, on CDC_TEST_PG_DSN)
+and the in-memory reference adapter (conformance_memory.py, a test double). A harness drives its
+source and nothing else; the assertions are here. A test a harness can't drive is skipped by the
+harness's capability flags, never by kind.
+
+The stream properties read messages through a small interpreter over the format-2/3 message
+shape, by the names spool2 declares (DECODED_KEYS, DECODED_KINDS) and feed_decoded reads. A
+source with another format line brings that format's acceptance test (as
+test_postgres_items_build_units_in_the_spool does for formats 2 and 3).
+
+Nothing here depends on timing: interleavings are driven from the test thread, reads are bounded
+by a message count, and acknowledgement is checked by a bounded poll.
+"""
+
+import ast
+import inspect
+import os
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from conformance_memory import MemoryHarness
+
+from cdc_flight.core import adapter as core
+from cdc_flight.core.errors import HistoryDropped, SourceMismatch
+from cdc_flight.core.log import spool2
+
+ROOT = Path(__file__).resolve().parents[1]
+KEY = dict(zip(spool2.DECODED_KEYS, spool2.DECODED_KEYS))  # a missing name is a KeyError
+KIND = dict(zip(spool2.DECODED_KINDS, spool2.DECODED_KINDS))
+CHANGES = (KIND["insert"], KIND["update"], KIND["delete"])
+
+
+def pg_harness():
+    dsn = os.getenv("CDC_TEST_PG_DSN")
+    if not dsn:
+        pytest.skip("set CDC_TEST_PG_DSN for real PostgreSQL probes")
+    from conformance_pg import PostgresHarness
+
+    return PostgresHarness(dsn)
+
+
+@pytest.fixture(params=["memory", "postgres"])
+def harness(request):
+    made = MemoryHarness() if request.param == "memory" else pg_harness()
+    try:
+        yield made
+    finally:
+        made.close()
+
+
+def needs(harness, capability):
+    if capability not in harness.capabilities:
+        pytest.skip(f"the {harness.kind} harness can't drive {capability}")
+
+
+# The interpreter ---------------------------------------------------------------------------------
+
+
+def read(stream, commits, limit=500):
+    """Items until `commits` transactions with at least one change arrived (bounded by `limit`
+    reads). An empty transaction (a DDL statement's, which PostgreSQL before 15 sends and 15+
+    skips) may or may not be delivered, so it never counts."""
+    items, seen, changed = [], 0, False
+    for _ in range(limit):
+        item = stream.read(1.0)
+        if item is None:
+            continue
+        items.append(item)
+        kind = item.message[KEY["kind"]]
+        if kind == KIND["begin"]:
+            changed = False
+        elif kind in CHANGES:
+            changed = True
+        elif kind == KIND["commit"] and changed:
+            seen += 1
+            if seen == commits:
+                return items
+    raise AssertionError(f"{seen} of {commits} commits arrived in {limit} reads")
+
+
+def transactions(items):
+    """[{xid, commit, end, time, changes: [(op, oid, old, new)], index}] in stream order (the
+    transactions with changes), and every relation message with its position in the stream."""
+    txns, relations, current = [], [], None
+    for index, item in enumerate(items):
+        message, kind = item.message, item.message[KEY["kind"]]
+        if kind == KIND["begin"]:
+            assert current is None, "a Begin inside a transaction"
+            current = dict(xid=message[KEY["xid"]], final=message[KEY["final_lsn"]],
+                           time=message[KEY["time"]], changes=[], index=index)  # fmt: skip
+        elif kind == KIND["relation"]:
+            relations.append((index, message[KEY["relation"]]))
+        elif kind in CHANGES:
+            assert current is not None, "a change outside a transaction"
+            current["changes"].append(
+                (kind, message[KEY["oid"]], message[KEY["old"]], message[KEY["new"]], index)
+            )
+        elif kind == KIND["commit"]:
+            assert current is not None, "a Commit outside a transaction"
+            current.update(commit=message[KEY["lsn"]], end=message[KEY["end"]])
+            if current["changes"]:  # an empty transaction is the source's to send or skip
+                txns.append(current)
+            current = None
+    return txns, relations
+
+
+def relation_oid(relation):
+    return relation["oid"] if isinstance(relation, dict) else relation.oid
+
+
+def cell_kinds(cells):
+    return [c.kind for c in cells]
+
+
+def started(harness):
+    """The harness's capture, and the position its stream starts from."""
+    assert harness.capture() == "created"
+    return core.Position(0)
+
+
+def config_with(harness, **changes):
+    return harness.config(**changes)
+
+
+# C1: order --------------------------------------------------------------------------------------
+
+
+def test_c1_changes_come_between_begin_and_commit_in_commit_order(harness):
+    a = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    b = harness.create_table("b", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    harness.commit(("insert", "a", {"id": 1, "v": "a1"}))
+    harness.commit(("insert", "b", {"id": 1, "v": "b1"}), ("update", "a", {"id": 1}, {"v": "a2"}))
+    harness.commit(("delete", "b", {"id": 1}))
+    stream = harness.open(start)
+    try:
+        txns, _ = transactions(read(stream, 3))
+    finally:
+        stream.close()
+    assert [[(op, oid) for op, oid, *_ in t["changes"]] for t in txns] == [
+        [("insert", a)],
+        [("insert", b), ("update", a)],
+        [("delete", b)],
+    ]
+    commits = [t["commit"] for t in txns]
+    assert commits == sorted(commits) and len(set(commits)) == 3  # never backwards
+    assert all(t["final"] == t["commit"] and t["end"] > t["commit"] for t in txns)
+
+
+# C2: relations ----------------------------------------------------------------------------------
+
+
+def test_c2_a_relation_precedes_a_tables_first_change_and_each_schema_change(harness):
+    a = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}))
+    harness.add_column("a", "w", "text")
+    harness.commit(("insert", "a", {"id": 2, "v": "y", "w": "z"}))
+    stream = harness.open(start)
+    try:
+        txns, relations = transactions(read(stream, 2))
+    finally:
+        stream.close()
+    for txn in txns:
+        (_, oid, *_, index) = txn["changes"][0]
+        before = [r for i, r in relations if i < index and relation_oid(r) == a]
+        assert before, "a change before its table's relation"
+    first, second = (t["changes"][0][-1] for t in txns)
+    between = [r for i, r in relations if first < i < second and relation_oid(r) == a]
+    assert between, "no relation after the schema change"
+
+
+def test_c2_the_same_table_gives_the_same_descriptor(harness):
+    harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}))
+    descriptors = []
+    for _ in range(2):
+        stream = harness.open(start)
+        try:
+            _, relations = transactions(read(stream, 1))
+        finally:
+            stream.close()
+        descriptors.append([repr(r) for _, r in relations])
+    assert descriptors[0] == descriptors[1] and descriptors[0]
+
+
+# C3: acknowledge --------------------------------------------------------------------------------
+
+
+def test_c3_acknowledge_never_confirms_past_the_cores_checkpoint(harness):
+    harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    for i in range(3):
+        harness.commit(("insert", "a", {"id": i, "v": "x"}))
+    stream = harness.open(start)
+    try:
+        txns, _ = transactions(read(stream, 3))
+        checkpoint = core.Position(txns[0]["end"])
+        stream.acknowledge(checkpoint)
+        for _ in range(10):  # bounded: reads pump the source's status exchanges
+            stream.read(0.2)
+            assert harness.confirmed().lsn <= checkpoint.lsn
+    finally:
+        stream.close()
+    assert harness.confirmed().lsn <= checkpoint.lsn
+
+
+# C4: payload ------------------------------------------------------------------------------------
+
+
+def test_c4_rereading_a_position_yields_the_same_bytes(harness):
+    harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}), ("insert", "a", {"id": 2, "v": "y"}))
+    harness.commit(("update", "a", {"id": 1}, {"v": "z"}))
+    payloads = []
+    for _ in range(2):  # no acknowledgement between the two reads
+        stream = harness.open(start)
+        try:
+            payloads.append([item.payload for item in read(stream, 2)])
+        finally:
+            stream.close()
+    assert payloads[0] == payloads[1]
+
+
+# C5: chunks -------------------------------------------------------------------------------------
+
+
+def test_c5_a_chunk_reads_the_committed_rows_and_the_position_before_it_bounds_them(harness):
+    oid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    harness.commit(*[("insert", "a", {"id": i, "v": f"v{i}"}) for i in range(1, 6)])
+    config = harness.config()
+    position = harness.adapter.current_position(harness.session, config)
+    harness.commit(("insert", "a", {"id": 6, "v": "v6"}))  # after the position, before the chunk
+    reader = harness.adapter.chunk_reader(
+        harness.chunk_session(),
+        (oid, harness.tag if harness.kind == "postgres" else "memory", "a"),
+        [SimpleNamespace(name="id"), SimpleNamespace(name="v")],
+        ["id"],
+        {"id": "integer"},
+        timeout_seconds=30,
+        max_bytes=1 << 20,
+    )
+    first = reader.read(None, 4)
+    rest = reader.read(first.rows[-1][:1], 100)
+    assert [r[0] for r in first.rows + rest.rows] == [str(i) for i in range(1, 7)]
+    stream = harness.open(start)
+    try:
+        txns, _ = transactions(read(stream, 2))
+    finally:
+        stream.close()
+    assert txns[1]["commit"] >= position.lsn  # the row the chunk saw commits at or after it
+
+
+# C6: the marker ---------------------------------------------------------------------------------
+
+
+def test_c6_the_marker_is_delivered_after_every_earlier_commit(harness):
+    harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}))
+    harness.commit(("insert", "a", {"id": 2, "v": "y"}))
+    harness.adapter.write_marker(harness.session, harness.config(), "conf:1", "token-1")
+    pulse = harness.relation_id("pulse")
+    stream = harness.open(start)
+    try:
+        txns, _ = transactions(read(stream, 3))
+    finally:
+        stream.close()
+    marked = [i for i, t in enumerate(txns) if any(oid == pulse for _, oid, *_ in t["changes"])]
+    assert marked == [2]
+
+
+# C7: resuming -----------------------------------------------------------------------------------
+
+
+def resume(harness, checkpoint):
+    """The core's order: retention at the durable checkpoint, then open the stream there.
+    Returns the stream, or the refusal raised before any change was read."""
+    config = harness.config()
+    try:
+        harness.adapter.retention(harness.session, config, harness.tag, checkpoint)
+    except (HistoryDropped, SourceMismatch) as exc:
+        return exc
+    return harness.open(checkpoint)
+
+
+def test_c7_resuming_delivers_every_commit_after_the_checkpoint(harness):
+    harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}))
+    harness.commit(("insert", "a", {"id": 2, "v": "y"}))
+    stream = harness.open(start)
+    try:
+        first, second = transactions(read(stream, 2))[0]
+    finally:
+        stream.close()
+    resumed = resume(harness, core.Position(first["end"]))
+    assert not isinstance(resumed, Exception), resumed
+    try:
+        (txn,) = transactions(read(resumed, 1))[0]
+    finally:
+        resumed.close()
+    assert txn["commit"] == second["commit"]  # the first commit after the checkpoint
+
+
+def test_c7_a_lost_history_refuses_before_any_change_never_skips(harness):
+    needs(harness, "lose_history")
+    harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    for i in range(3):
+        harness.commit(("insert", "a", {"id": i, "v": "x"}))
+    stream = harness.open(start)
+    try:
+        first, second, third = transactions(read(stream, 3))[0]
+    finally:
+        stream.close()
+    harness.lose_history(core.Position(second["end"]))  # the source no longer has `second`
+    resumed = resume(harness, core.Position(first["end"]))
+    if isinstance(resumed, Exception):
+        return  # refused before any change: the contract
+    try:
+        (txn,) = transactions(read(resumed, 1))[0]
+    finally:
+        resumed.close()
+    assert txn["commit"] == second["commit"], "resumed past the checkpoint silently"
+
+
+def test_c7_another_server_has_another_identity(harness):
+    needs(harness, "other_server")
+    config = harness.config()
+    mine = harness.adapter.identity(config)
+    assert harness.adapter.identity(config) == mine  # stable
+    assert harness.other_server().identity(config) != mine
+
+
+# Conventions ------------------------------------------------------------------------------------
+
+
+def test_position_text_is_the_cores_x_y():
+    assert core.Position((0x1A << 32) | 0x2B).text() == "1A/2B"
+    assert core.Position(0).text() == "0/0"
+
+
+def test_commit_time_is_microseconds_since_2000(harness):
+    harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    at = harness.commit(("insert", "a", {"id": 1, "v": "x"}))
+    stream = harness.open(start)
+    try:
+        (txn,) = transactions(read(stream, 1))[0]
+    finally:
+        stream.close()
+    assert abs(txn["time"] - at) < 60_000_000  # within a minute of the source's own clock
+
+
+def test_relation_ids_survive_a_rename_and_a_reconnect(harness):
+    needs(harness, "rename")
+    oid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    start = started(harness)
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}))
+    harness.rename("a", "renamed")
+    harness.commit(("insert", "renamed", {"id": 2, "v": "y"}))
+    for _ in range(2):  # a reconnect: a new stream from the same start
+        stream = harness.open(start)
+        try:
+            txns, _ = transactions(read(stream, 2))
+        finally:
+            stream.close()
+        assert [t["changes"][0][1] for t in txns] == [oid, oid]
+    facts = harness.adapter.describe(harness.session, [harness.qualified("renamed")])
+    assert facts[harness.qualified("renamed")]["relation_id"] == oid
+
+
+@pytest.mark.parametrize("identity", ["default", "full"])
+def test_a_deletes_old_image_is_the_key_or_every_column(harness, identity):
+    if identity == "full":
+        needs(harness, "identity_full")
+    harness.create_table("a", [("id", "int"), ("v", "text")], ["id"], identity=identity)
+    start = started(harness)
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}))
+    harness.commit(("delete", "a", {"id": 1}))
+    stream = harness.open(start)
+    try:
+        txns, _ = transactions(read(stream, 2))
+    finally:
+        stream.close()
+    (op, _, old, new, _) = txns[1]["changes"][0]
+    assert (op, new) == ("delete", None)
+    values = [c.value for c in old]
+    assert values == (["1", None] if identity == "default" else ["1", "x"])
+
+
+def test_an_unsent_value_is_unchanged_never_a_guess(harness):
+    needs(harness, "toast")
+    harness.create_table("a", [("id", "int"), ("big", "text"), ("v", "text")], ["id"])
+    start = started(harness)
+    # Large and incompressible: stored out of line, so an update that leaves it doesn't send it.
+    big = "".join(f"{i:08x}" for i in range(20_000))
+    harness.commit(("insert", "a", {"id": 1, "big": big, "v": "x"}))
+    harness.commit(("update", "a", {"id": 1}, {"v": "y"}))
+    stream = harness.open(start)
+    try:
+        txns, _ = transactions(read(stream, 2))
+    finally:
+        stream.close()
+    (_, _, _, new, _) = txns[1]["changes"][0]
+    assert cell_kinds(new) == ["value", "unchanged", "value"]
+
+
+# The capture ------------------------------------------------------------------------------------
+
+
+def test_ensure_capture_without_create_only_reads(harness):
+    config = harness.config()
+    assert harness.adapter.ensure_capture(harness.session, config, create=False) == "missing"
+    assert harness.adapter.ensure_capture(harness.session, config, create=False) == "missing"
+    assert harness.capture() == "created"
+    assert harness.adapter.ensure_capture(harness.session, config, create=False) == "present"
+
+
+def test_drop_capture_touches_only_the_configs_own_capture(harness):
+    assert harness.capture() == "created"
+    other = harness.config(slot=harness.tag + "_other")
+    assert harness.adapter.drop_capture(harness.session, other) == "absent"
+    config = harness.config()
+    assert harness.adapter.ensure_capture(harness.session, config, create=False) == "present"
+
+
+# Formats 2 and 3: the PostgreSQL stream's items build units in the real spool ----------------------
+
+
+def test_feed_decoded_reads_only_the_declared_keys_and_kinds():
+    """spool2.DECODED_KEYS and DECODED_KINDS are the format-2/3 stream contract the interpreter
+    above reads: feed_decoded (and its commit check) read no other key, and branch on no other
+    kind."""
+    tree = ast.parse(inspect.getsource(spool2))
+    keys, kinds = set(), set()
+    for fn in (n for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)):
+        if fn.name not in ("feed_decoded", "_commit"):
+            continue
+        for node in ast.walk(fn):
+            if (
+                isinstance(node, ast.Subscript)
+                and isinstance(node.value, ast.Name)
+                and node.value.id == "msg"
+                and isinstance(node.slice, ast.Constant)
+            ):
+                keys.add(node.slice.value)
+            if isinstance(node, ast.Compare) and getattr(node.left, "id", None) == "kind":
+                for comparator in node.comparators:
+                    if isinstance(comparator, ast.Constant):
+                        kinds.add(comparator.value)
+                    elif isinstance(comparator, ast.Tuple):
+                        kinds |= {e.value for e in comparator.elts}
+    assert keys <= set(spool2.DECODED_KEYS), keys - set(spool2.DECODED_KEYS)
+    assert kinds <= set(spool2.DECODED_KINDS), kinds - set(spool2.DECODED_KINDS)
+    assert set(spool2.OP_TAG) <= set(spool2.DECODED_KINDS)
+
+
+def test_postgres_items_build_units_in_the_spool():
+    """The format-2/3 acceptance test: the PostgreSQL stream's items, fed as they are into the
+    real Spool.feed_decoded, become units holding every transaction and change. A source with
+    another format line replaces this with its format's acceptance test."""
+    import test_spool2 as s2
+
+    from cdc_flight.core.log.format2 import UnitComplete
+
+    harness = pg_harness()
+    try:
+        oid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+        start = started(harness)
+        harness.commit(("insert", "a", {"id": 1, "v": "x"}), ("insert", "a", {"id": 2, "v": "y"}))
+        harness.commit(("update", "a", {"id": 1}, {"v": "z"}))
+        stream = harness.open(start)
+        try:
+            items = read(stream, 2)
+        finally:
+            stream.close()
+    finally:
+        harness.close()
+    spool = spool2.Spool(
+        s2.config(), {oid: ("id",)}, 900, "marker", binding=s2.binding(), start_lsn=0,
+        clock=lambda: 0.0,
+    )  # fmt: skip
+    out = []
+    for item in items:
+        out.extend(spool.feed_decoded(item.message, item.payload))
+    out.extend(spool.close())
+    units = [u for u in out if isinstance(u, UnitComplete)]
+    assert sum(u.member_count for u in units) == 2
+    assert sum(u.event_count for u in units) == 3
+    txns, _ = transactions(items)
+    assert units[-1].end_lsn == txns[-1]["end"]
+
+
+# No production caller --------------------------------------------------------------------------
+
+
+def test_the_adapter_methods_wired_in_r8_have_no_production_caller():
+    """ensure_capture, drop_capture and describe exist only on the composite PostgresAdapter,
+    which no module under src imports (commands import the capability modules they use;
+    test_authority pins that no command reaches it): this suite is their only caller."""
+    importers = []
+    for path in (ROOT / "src/cdc_flight").rglob("*.py"):
+        if path.parts[-3:] == ("sources", "postgres", "adapter.py"):
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            names = []
+            if isinstance(node, ast.ImportFrom) and node.module:
+                names = [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+            elif isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            if any(n.startswith("cdc_flight.sources.postgres.adapter") for n in names):
+                importers.append(str(path.relative_to(ROOT)))
+    assert importers == []
