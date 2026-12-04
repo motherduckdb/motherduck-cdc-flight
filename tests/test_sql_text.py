@@ -685,9 +685,8 @@ def test_a_standby_chunks_text_is_pinned(monkeypatch, path, standby, before, aft
     import contextlib
     from types import SimpleNamespace
 
-    from cdc_flight import standby_backfill as sb
     from cdc_flight.backfill import Backfill
-    from cdc_flight.sources.postgres import row_security
+    from cdc_flight.sources.postgres import chunks, row_security
 
     sink = []
 
@@ -701,11 +700,19 @@ def test_a_standby_chunks_text_is_pinned(monkeypatch, path, standby, before, aft
     backfill = Backfill.__new__(Backfill)
     backfill.config = SimpleNamespace(chunk_timeout_seconds=600, max_chunk_bytes=64 << 20)
     backfill._snapshot_pg = _Standby(sink, standby, before, after)
-    gen = dict(replay_bound=bound, pin_lsn=pin)
+    gen = dict(
+        replay_bound=bound,
+        pin_lsn=pin,
+        finality_mode="external",
+        relation_id=1,
+        columns=[],
+        key_columns=[],
+    )
+    # The chunk's statement is a placeholder: its text is the keyed scenarios' (above).
+    monkeypatch.setattr(chunks.KeyedChunks, "statement", lambda self, after: ("SELECT <chunk>", []))
     try:
-        rows, size, capped, replay = sb.read_chunk(
-            backfill, "SELECT <chunk>", [], gen, relation=(1, "s", "t")
-        )
+        got = Backfill.read_chunk(backfill.chunk_reader(gen, "s", "t", {}), None, 0)
+        rows, size, capped, replay = got.rows, got.size, got.capped, got.replay.lsn
         outcome = f"returned rows={rows} size={size} capped={capped} replay={replay}"
     except Exception as exc:  # the exit's kind and text are pinned with the statements
         outcome = f"{type(exc).__name__}: {exc}"

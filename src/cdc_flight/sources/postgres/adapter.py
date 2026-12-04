@@ -70,8 +70,12 @@ class PostgresAdapter:
 
         write_marker(session, config.heartbeat, key, token)
 
-    def chunk_reader(self, session, table, columns, keys, types):
-        raise NotImplementedError("routed through the adapter in R5")
+    def chunk_reader(self, session, table, columns, keys, types, **options):
+        """The keyed chunk reader (chunks.KeyedChunks): `table` is (oid, schema, name);
+        `options` its timeout_seconds and max_bytes, and a standby's replay bounds."""
+        from cdc_flight.sources.postgres.chunks import KeyedChunks
+
+        return KeyedChunks(session, table, columns, keys, types, **options)
 
     def describe(self, session, tables):
         raise NotImplementedError("routed through the adapter in R5")

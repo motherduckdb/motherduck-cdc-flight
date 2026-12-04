@@ -120,7 +120,6 @@ def test_current_position_sends_todays_sql():
     [
         ("ensure_capture", (None, None)),
         ("drop_capture", (None, None)),
-        ("chunk_reader", (None, None, None, None, None)),
         ("describe", (None, None)),
     ],
 )
@@ -311,3 +310,16 @@ def test_on_a_real_source_identity_and_position_match_todays_reads():
         assert type(position.lsn) is int and position.lsn > 0
     finally:
         con.close()
+
+
+def test_the_chunk_reader_is_wired_to_the_keyed_reader():
+    """B1 of the backfill seam: chunk_reader is sources/postgres/chunks.py's reader."""
+    from cdc_flight.sources.postgres.chunks import KeyedChunks
+
+    relation = (1, "s", "t")
+    reader = PostgresAdapter().chunk_reader(
+        "session", relation, [], ["id"], {"id": "integer"}, timeout_seconds=30, max_bytes=1024
+    )
+    assert isinstance(reader, KeyedChunks) and isinstance(reader, core.ChunkReader)
+    assert (reader.session, reader.relation, reader.keys) == ("session", relation, ["id"])
+    assert (reader.timeout_seconds, reader.max_bytes, reader.standby) == (30, 1024, False)

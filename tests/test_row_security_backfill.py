@@ -17,7 +17,7 @@ from test_table_checks import ingest_once
 from cdc_flight import append_backfill as ab
 from cdc_flight.backfill import Backfill
 from cdc_flight.core.apply.apply import ApplyError
-from cdc_flight.sources.postgres import row_security
+from cdc_flight.sources.postgres import chunks, row_security
 
 pytestmark = pytest.mark.postgres
 
@@ -111,13 +111,13 @@ def test_a_role_change_during_a_keyed_chunk_fails_the_generation(keyed, monkeypa
     table = f"{source.schema}.t_default"
     role.rls("t_default")
     as_role = role.backfill(backfill)
-    fetch = as_role._fetch_chunk
+    fetch = chunks.KeyedChunks.fetch
 
-    def granted_mid_read(con, statement, params):
+    def granted_mid_read(self, con, statement, params):
         role.join_group()  # committed by another session while the chunk reads
-        return fetch(con, statement, params)
+        return fetch(self, con, statement, params)
 
-    monkeypatch.setattr(as_role, "_fetch_chunk", granted_mid_read)
+    monkeypatch.setattr(chunks.KeyedChunks, "fetch", granted_mid_read)
     result = drive(as_role, table, ingest, log)
     assert result.status == "failed" and "changed during the read" in result.detail, result
     rows = as_role.execute(
@@ -133,13 +133,13 @@ def test_rls_that_starts_applying_to_an_exempt_read_fails_it(keyed, monkeypatch)
     source, ingest, log, backfill, apply, role = keyed
     table = f"{source.schema}.t_default"
     as_role = role.backfill(backfill)
-    fetch = as_role._fetch_chunk
+    fetch = chunks.KeyedChunks.fetch
 
-    def enabled_mid_read(con, statement, params):
+    def enabled_mid_read(self, con, statement, params):
         source.execute("ALTER TABLE t_default ENABLE ROW LEVEL SECURITY")
-        return fetch(con, statement, params)
+        return fetch(self, con, statement, params)
 
-    monkeypatch.setattr(as_role, "_fetch_chunk", enabled_mid_read)
+    monkeypatch.setattr(chunks.KeyedChunks, "fetch", enabled_mid_read)
     result = drive(as_role, table, ingest, log)
     assert result.status == "failed" and "now applies" in result.detail, result
 

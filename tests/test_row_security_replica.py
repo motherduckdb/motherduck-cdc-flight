@@ -28,6 +28,7 @@ from test_replica_backfill import (  # noqa: F401 (fixtures)
 from cdc_flight import append_backfill as ab
 from cdc_flight.backfill import Backfill
 from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.sources.postgres import chunks
 
 pytestmark = pytest.mark.replica
 
@@ -108,13 +109,13 @@ def test_a_role_change_replayed_during_a_keyed_standby_chunk_fails_it(
     role.rls(table)
     assert ingest_once(pair, cfg, log).status == "drained"
     as_role = role.backfill(backfill)
-    fetch = as_role._fetch_chunk
+    fetch = chunks.KeyedChunks.fetch
 
-    def granted_mid_read(con, statement, params):
+    def granted_mid_read(self, con, statement, params):
         role.join_group()
-        return fetch(con, statement, params)
+        return fetch(self, con, statement, params)
 
-    monkeypatch.setattr(as_role, "_fetch_chunk", granted_mid_read)
+    monkeypatch.setattr(chunks.KeyedChunks, "fetch", granted_mid_read)
     try:
         result = drive(pair, as_role, table, cfg, log)
         assert result.status == "failed" and "changed during the read" in result.detail, result
