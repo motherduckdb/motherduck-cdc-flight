@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from collections import Counter
 from pathlib import Path
 from xml.etree import ElementTree
 
@@ -14,6 +15,18 @@ TARGET_FILES = {
     b"scripts/md_suite.py",
     b"uv.lock",
 }
+EXPECTED_NODES = (
+    "tests/test_gate_backfill.py::test_phase2_gate_backfill_every_table_under_seeded_workload[local]",
+    "tests/test_gate_epoch.py::test_phase2_gate_resync_after_slot_loss_under_seeded_workload[local]",
+    "tests/test_ingest_compaction_conflict.py::test_b2_a_drop_holding_past_every_retry_fails_the_run_until_the_lease_expires[local]",
+    "tests/test_perf_harness.py::test_tiny_local_reps_through_the_f2_arm",
+    "tests/test_perf_harness.py::test_the_deadline_stops_the_rep_cleanly_and_starts_no_other",
+    "tests/test_perf_harness.py::test_a_rep_stuck_in_cleanup_is_killed_after_the_grace",
+    "tests/test_perf_harness.py::test_a_rep_whose_parent_is_gone_stops_at_its_own_deadline",
+    "tests/test_perf_harness.py::test_the_backstop_ends_a_rep_blocked_inside_a_postgres_call",
+    "tests/test_perf_harness.py::test_a_rep_outliving_a_killed_run_stops_itself_after_the_deadline",
+    "tests/test_phase2.py::test_phase2_gate_source_equals_mirror_under_seeded_workload[local]",
+)
 # Each version runs the same nightly tier today. Future version-specific skips
 # must name the exact node and reason so infrastructure skips still fail.
 EXPECTED_SKIPS = {}
@@ -43,8 +56,10 @@ def verify_report(path):
     if not cases:
         raise SystemExit("The nightly tier ran zero tests")
     passed = 0
+    observed = Counter()
     for case in cases:
         name = f"{case.get('file')}::{case.get('name')}"
+        observed[name] += 1
         skipped = case.find("skipped")
         if skipped is not None:
             if name not in EXPECTED_SKIPS or EXPECTED_SKIPS[name] != skipped.get("message"):
@@ -55,6 +70,12 @@ def verify_report(path):
             passed += 1
     if not passed:
         raise SystemExit("The nightly tier recorded no passes")
+    expected = Counter(EXPECTED_NODES)
+    if observed != expected:
+        raise SystemExit(
+            f"Nightly node list mismatch: missing={expected - observed}, "
+            f"unexpected={observed - expected}"
+        )
     print(f"Nightly tier: {passed} passed, {len(cases) - passed} expected skips")
 
 

@@ -528,6 +528,7 @@ def hold_past_release_retries(world):
 
 @pytest.mark.postgres
 def test_b2_a_drop_holding_past_every_retry_leaves_the_lease_held(short_lease):
+    """Nightly companion: test_b2_a_drop_holding_past_every_retry_fails_the_run_until_the_lease_expires."""
     world = short_lease
     hold_past_release_retries(world)
     before = world.source_row()
