@@ -171,6 +171,9 @@ def test_replication_socket_ack_follows_commit_and_retries_lost_response(
     )[0][0]
     assert after == before
 
+    # Closing the lost-response stream does not immediately release the slot.
+    conftest.wait_slot_released(pg.con, pg.slot)
+
     def commit(end, events):
         s.append(1, events.commit_lsn, end, [event_dict(e) for e in events], token)
 
