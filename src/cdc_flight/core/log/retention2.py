@@ -8,6 +8,7 @@ checkpoint, so every legitimate reader low is above it: equality remains refused
 import json
 import re
 
+from cdc_flight.core import kinds
 from cdc_flight.core.backfill import lifecycle_commands as lc
 from cdc_flight.core.log.format2 import uint
 from cdc_flight.core.log.format3 import READABLE, READER
@@ -47,10 +48,11 @@ class Retention2(RetentionBase):
                 "retention requires a format-2 store; recreate and re-backfill",
             )  # fmt: skip
         row = self.execute(
-            "SELECT format_version,min_reader FROM {s}protocol_v2 WHERE id=1"
+            f"SELECT format_version,min_reader,{kinds.SQL} FROM {{s}}protocol_v2 p WHERE id=1"
         ).fetchone()
         if row is None or row[0] not in READABLE or row[1] > READER:
             raise SourceMismatch("unsupported unit retention format")
+        kinds.check(row[2])
         super().initialize()
 
     def initial_cut(self, epoch):

@@ -200,8 +200,8 @@ _MAPPINGS = {}
 
 
 def mapping(kind=None):
-    """A source kind's TypeMapping. `None` is PostgreSQL: every store is until R7 records a
-    kind (protocol_v2.source_kind, NULL meaning postgres). One instance per kind."""
+    """A source kind's TypeMapping. `None` is PostgreSQL, as a store's NULL
+    protocol_v2.source_kind is (core/kinds.py). One instance per kind."""
     kind = kind or "postgres"
     found = _MAPPINGS.get(kind)
     if found is None:

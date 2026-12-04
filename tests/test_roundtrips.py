@@ -105,7 +105,10 @@ NAMED = (
     (re.compile(r"^SELECT \(SELECT count\(\*\) FROM retention_pins"), "read:pins"),
     # Format-2 consumers (retention pins). Retention2's stored-protocol check, and its pin
     # position check (the epoch start or a complete unit end, above the floor).
-    (re.compile(r"^SELECT format_version,min_reader FROM protocol_v2"), "read:retention_protocol"),
+    (
+        re.compile(r"^SELECT format_version,min_reader,.* FROM protocol_v2 p"),
+        "read:retention_protocol",
+    ),
     (re.compile(r"^SELECT e\.start_lsn,r\.floor_epoch,r\.floor_lsn,EXISTS"), "read:pin_cut"),
     # UnitReader: the page (units with the floor), its frames, its descriptors.
     (re.compile(r"^SELECT \(SELECT list\(u ORDER BY unit_start_lsn\)"), "read:units"),

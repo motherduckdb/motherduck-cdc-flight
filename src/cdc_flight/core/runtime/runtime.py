@@ -8,6 +8,7 @@ replication connection to reconstruct the recorded binding and unit config.
 import json
 from dataclasses import fields
 
+from cdc_flight.core import kinds
 from cdc_flight.core.log import format3 as f3
 from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.core.log.format3 import READABLE, READER
@@ -64,7 +65,7 @@ def open_log(con, config, *, create=False, binding=None, unit_config=None, serve
     rows = con.execute(
         "SELECT p.format_version,p.min_reader,p.binding_hash,p.active_revision,"
         "p.server_major,p.binding_json,c.binding_hash,c.config_json,"
-        f"(SELECT binding FROM {prefix}source WHERE id=1) "
+        f"(SELECT binding FROM {prefix}source WHERE id=1),{kinds.SQL} "
         f"FROM {prefix}protocol_v2 p LEFT JOIN {prefix}unit_configs_v2 c "
         "ON c.revision=p.active_revision WHERE p.id=1"
     ).fetchall()
@@ -80,9 +81,11 @@ def open_log(con, config, *, create=False, binding=None, unit_config=None, serve
         config_digest,
         config_json,
         source_identity,
+        source_kind,
     ) = rows[0]
     if version not in READABLE or minimum is None or minimum > READER:
         raise SourceMismatch("unsupported source protocol")
+    kinds.check(source_kind)
     if config_digest != digest or config_json is None:
         raise SourceMismatch("missing or inconsistent immutable unit configuration")
     recorded_binding = stored_binding(payload, digest, config.source_id)
