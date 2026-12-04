@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       seconds:
-        description: Seconds of stress per version
+        description: Seconds of stress per version (at most 1500)
         default: "600"
 
 permissions:
@@ -42,8 +42,15 @@ jobs:
             sleep 1
           done
       - name: stress
+        env:
+          SECONDS_INPUT: ${{ inputs.seconds }}
         run: |
-          uv run python scripts/decode_wedge_stress.py "${{ inputs.seconds }}" | tee stress.log
+          # A number of seconds that fits the job's timeout, never anything else.
+          if ! printf '%s' "$SECONDS_INPUT" | grep -Eq '^[0-9]+$' || [ "$SECONDS_INPUT" -gt 1500 ]; then
+            echo "seconds must be a whole number from 0 to 1500" >&2
+            exit 1
+          fi
+          uv run python scripts/decode_wedge_stress.py "$SECONDS_INPUT" | tee stress.log
           tail -1 stress.log > result.json
       - name: server log lines
         if: always()
