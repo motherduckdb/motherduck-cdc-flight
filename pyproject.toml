@@ -54,6 +54,7 @@ dev = [
     "pytest-xdist>=3.6,<4",
     "basedpyright==1.40.2",
     "motherduck-cdc-flight[ssh]",
+    "pyyaml>=6,<7",
 ]
 
 [build-system]
@@ -87,6 +88,7 @@ replacement = '](https://github.com/motherduckdb/motherduck-cdc-flight/blob/main
 testpaths = ["tests"]
 markers = [
     "postgres: requires CDC_TEST_PG_DSN",
+    "pg_compat(family): required PostgreSQL compatibility evidence",
     "motherduck: requires CDC_TEST_MD=1",
     "md_gate: heavy MotherDuck test; runs only with CDC_TEST_MD_GATE=1 or -m md_gate",
     "replica: needs a primary + standby pair (compose profile replica, CDC_TEST_REPLICA_DSNS)",

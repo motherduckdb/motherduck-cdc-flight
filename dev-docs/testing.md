@@ -124,51 +124,63 @@ and keep WAL below the shared server budget; don't share mutable stores across t
 
 ## CI (GitHub Actions)
 
-The `tests` job runs the local and PostgreSQL tier (no MotherDuck, no secrets) on
-PostgreSQL 13, 16 and 18. GitHub's standard runner for this repository has 2 vCPUs, and
-the suite is CPU-bound (in-process DuckDB plus the PostgreSQL server on the same cores).
-Serially one major took 12-16 minutes, and `-n 4`/`-n 8` on one runner gained little and
-exposed timing assumptions. So each major runs as **four shards**, 12 jobs in all, each
-`pytest -n 2` on its own runner:
+The PR gate runs the full local tier on PG16, in six whole-file shards with
+two pytest workers per runner. The SSH job owns the two online dependency
+resolution cases. The PG16 shards publish JUnit XML with node IDs and skip
+reasons for comparison against a standalone PG16 run.
+
+A PR qualifies for the narrower PG13 and PG18 jobs only when all changed paths
+are in the reviewed zones. These include `docs/`, the Dive app and gallery,
+Python modules in R6's enforced core zone, and tests whose import closure
+and collected fixtures and marks avoid PostgreSQL. The planner checks test
+modules that depend on a changed test as well. The core zone excludes the
+source capability interface, runtime and connection configuration, catalog
+and replica-identity semantics, mirror type mapping and release gates, and
+the modules that handle PostgreSQL protocol data and persisted wire bindings.
+Non-Python source files, remaining flat modules, source adapters, harnesses,
+workflow files, lockfiles and unknown paths require the full PR matrix.
+
+The planner comes from the merge base. It compares both sides of renames and
+deletions. An empty or unclassifiable diff, a missing base planner, or the
+`full-matrix` label selects the full PR matrix. Adding the label starts a new
+run. Full PR shards on PG13 and PG18 still omit the five DuckDB-only modules
+that run on PG16: `test_sql_fold_e2e`, `test_sql_fold`, `test_float_keys`,
+`test_format3_store` and `test_column_retire`.
+
+Pushes to `main` and the release workflow always run every module on all
+three majors, with four shards per major. The release maintainers watch
+and triage red main-push matrix runs. Replica checks run on PG16 and PG18.
+PostgreSQL 13 has no supported standby logical capture.
+
+The compatibility jobs select the `pg_compat` families. They cover the
+per-major SQL recorder for PostgreSQL, the hard- and soft-delete
+ingest/backfill/epoch recorders, the PostgreSQL version features, real source
+binding and slot bootstrap, a generation catch-up, native type rendering,
+ingest and epoch recovery, the concurrent-DDL trial decode, the three-race
+refusal, and recovery of a present but undecodable slot. Every family must
+collect and pass. The allowed skips cover version-specific publication features
+unavailable on PG13 and empty pgoutput transactions absent on PG18.
+The replica jobs also fail on unexpected skips. The `CI gate` check requires
+the expected PostgreSQL jobs and the four specialist checks to succeed.
 
 ```sh
-CDC_TEST_SHARD=2/4 uv run pytest -q -k 'not benchmark' -n 2   # one shard, locally
+CDC_TEST_SHARD=2/6 uv run pytest -q -k 'not benchmark' -n 2
 ```
 
-- `tests/ci_shard.py` assigns whole test files to shards, heaviest first onto the
-  lightest shard, by the per-file weights in `tests/ci_weights.json`. Every shard
-  computes the same assignment, so each test runs in exactly one shard per major
-  (`tests/test_ci_shard.py` checks this against the real collection). A file missing from
-  the table gets the median weight. Without `CDC_TEST_SHARD` nothing changes, and nested
-  pytest runs never inherit it.
-- **Regenerating the weights:** when a shard's job nears five minutes, or after adding a
-  heavy file, concatenate each major's four shard job logs (each prints `--durations=0`)
-  into one file per major, then run
+- `tests/ci_shard.py` assigns whole files to the lightest shard, heaviest file
+  first, using `tests/ci_weights.json`. An unweighted file gets the median.
+  A stale table only unbalances the shards and never drops a test.
+  Without `CDC_TEST_SHARD` the full collection runs.
+- To regenerate the weights, use a complete three-major run from `main`.
+  Concatenate the four logs from each major into one file per major. Shards
+  report all test durations. Then run
   `python tests/ci_shard.py weights pg13.log pg16.log pg18.log > tests/ci_weights.json`.
-  A stale table only unbalances shards; it never drops a test.
-- **A new test file:** add it to `tests/ci_weights.json` in the same PR, with its
-  worker-seconds from a local `--durations=0` run (or the median if it is light). A missing
-  entry gets the median, which reshuffles the greedy assignment: one new file moved about
-  ten files in and out of a shard. That is a balance issue only. A test that
-  fails in some compositions has a hidden precondition to fix in the test, not in the
-  weights.
-- The weights are pooled across majors. On PRs, `test_sql_fold_e2e`, `test_sql_fold`,
-  `test_float_keys`, `test_format3_store` and `test_column_retire` run on PG16 only.
-  They exercise synthetic streams and local DuckDB stores, so their cases and seeds
-  run once without changing the PostgreSQL coverage. On `main` the three majors run
-  the same files. When refreshing the weights, use complete three-major runs from
-  `main` so each file is measured on every major.
-- The SSH job runs the online dependency closure for x86-64 and AArch64. The offline
-  checks run in the local suite and generic shards. To opt into the online check
-  locally, run `CDC_REQUIRE_ONLINE=1 uv run pytest tests/test_ssh_deploy.py -k whole_closure`.
-- PG16 shard jobs publish JUnit XML so the local-tier comparison can use actual
-  passed node IDs and skip reasons.
-- Each job prints its CPU model (`lscpu`). At least five models have been seen (AMD
-  EPYC 9V74, 9V45 and 7763; Intel Xeon 8370C and 6973P-C). Serial runs of the same suite
-  took 700-949 s across runners (about 1.4x), which explains most job-to-job timing
-  differences, including the old "PG18 is slower" observation.
-- Measured on 2026-11-08: 1.5-4 min per shard job, against 12-16 min per serial job,
-  at fewer total runner minutes.
+  The six PG16 PR shards use PG16-only weights. Concatenate their logs into
+  `pg16.log` and run
+  `python tests/ci_shard.py weights pg16.log > tests/ci_weights_pg16.json`.
+- Add a new test file to the weights table with its measured worker-seconds
+  or the median for a light file. Every shard reports its CPU model so timing
+  comparisons can account for hardware differences.
 
 Under parallel tests on PostgreSQL 13/14, pgoutput sends other sessions' transactions in
 the same database to every slot as empty members, at any point in the stream. Two kinds of

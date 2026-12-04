@@ -10,7 +10,7 @@ from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.source import Source
 from cdc_flight.sources.postgres.preflight import PreflightError, check, query
 
-pytestmark = pytest.mark.postgres
+pytestmark = [pytest.mark.postgres, pytest.mark.pg_compat("version_features")]
 
 
 @pytest.fixture

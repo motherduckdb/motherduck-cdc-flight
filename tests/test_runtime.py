@@ -167,6 +167,7 @@ def test_connection_options_pin_the_closed_text_contract_after_dsn_options():
     assert "server_encoding=" not in value
 
 
+@pytest.mark.pg_compat("source_binding")
 def test_binding_is_observed_on_the_real_replication_session(pg_dsn, pg_version):
     from cdc_flight.sources.postgres.text_settings import DEFAULT_SETTINGS
 
