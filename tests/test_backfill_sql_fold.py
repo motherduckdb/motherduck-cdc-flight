@@ -15,11 +15,11 @@ from test_apply2 import COLUMNS, OID, START, TABLE, ins
 from test_backfill2 import BEnv
 from test_sql_fold_apply import fresh  # noqa: F401 (fixture)
 
-from cdc_flight.backfill import CATCHUP_OOM, Backfill, GenerationFailed
 from cdc_flight.core.apply import sql_path
 from cdc_flight.core.apply.apply import Apply, FenceLost
 from cdc_flight.core.apply.mirror import Column, duck_type
 from cdc_flight.core.apply.sql_path import SqlWrite
+from cdc_flight.core.backfill.backfill import CATCHUP_OOM, Backfill, GenerationFailed
 from cdc_flight.core.log.unit_store import UnitReader
 from cdc_flight.core.runtime.config import quoted
 

@@ -16,9 +16,9 @@ from test_keyless_add import declare_all
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, ingest_once
 
-from cdc_flight import append_backfill as ab
-from cdc_flight.backfill import Backfill
 from cdc_flight.core.apply.append_apply import kept_aside
+from cdc_flight.core.backfill import append_backfill as ab
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.ops.releases import (
     APPEND_SNAPSHOT,
     COLUMN_RETIRE,

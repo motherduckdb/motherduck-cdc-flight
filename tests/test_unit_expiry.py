@@ -115,7 +115,7 @@ def test_stale_unit_planning_is_a_consumer_resync_outcome_not_an_uncaught_gap(st
     from test_apply2 import START
     from test_backfill2 import BEnv
 
-    from cdc_flight.backfill import GenerationFailed
+    from cdc_flight.core.backfill.backfill import GenerationFailed
 
     env = BEnv(stores)
     env.apply.start_from_log(TABLE)

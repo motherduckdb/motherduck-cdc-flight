@@ -20,10 +20,10 @@ from test_replica_capture import (  # noqa: F401 (the pair fixture)
     replayed,
 )
 
-from cdc_flight.backfill import Backfill
 from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.ingest import run_once
 from cdc_flight.sources.postgres import chunks

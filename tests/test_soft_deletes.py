@@ -263,8 +263,8 @@ def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold,
 
     from test_backfill import drive
 
-    from cdc_flight.backfill import Backfill
     from cdc_flight.core.apply.apply_run import ApplyRun
+    from cdc_flight.core.backfill.backfill import Backfill
     from cdc_flight.ingest import run_once
 
     source, _, ingest, log, fixture = populated
@@ -315,7 +315,7 @@ def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold,
 def test_backfill_resolves_the_baked_default(source, monkeypatch):
     """A backfill Flight's config has no deletes key: a new generation's staging follows the
     source's default its stub bakes (deletes_mode.COMMANDS has backfill), else the table's."""
-    from cdc_flight.backfill import Backfill
+    from cdc_flight.core.backfill.backfill import Backfill
 
     assert "backfill" in deletes_mode.COMMANDS
     s = source()

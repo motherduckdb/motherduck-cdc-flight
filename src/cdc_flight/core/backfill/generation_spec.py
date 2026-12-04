@@ -295,8 +295,8 @@ class Site:
 # tests/test_generation_commands.py scans the source for them both ways: no unlisted site,
 # no stale entry, the same number of write statements.
 INVENTORY: Mapping[str, Site] = {
-    "backfill:Backfill._start": Site(("create",), "spec", 2),
-    "append_backfill:start": Site(("create_append",), "spec", 2),
+    "core.backfill.backfill:Backfill._start": Site(("create",), "spec", 2),
+    "core.backfill.append_backfill:start": Site(("create_append",), "spec", 2),
     "core.backfill.generation_commands:acquire": Site(("acquire",), "spec", 1),
     "core.backfill.generation_commands:release": Site(("release",), "spec", 1),
     "core.backfill.generation_commands:GUARD": Site(("guard",), "spec", 1),

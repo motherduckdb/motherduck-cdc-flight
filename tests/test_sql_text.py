@@ -450,9 +450,9 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
     from test_sql_fold_e2e import stamp_soft
 
     from cdc_flight import bootstrap
-    from cdc_flight.backfill import Backfill
     from cdc_flight.core.apply import deletes_mode
     from cdc_flight.core.apply.apply_run import ApplyRun
+    from cdc_flight.core.backfill.backfill import Backfill
     from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
     from cdc_flight.ingest import run_once
     from cdc_flight.source import Source
@@ -573,7 +573,7 @@ def test_a_keyed_chunk_reads_text_is_pinned(stores, schema_source, monkeypatch, 
     from psycopg2 import sql
     from test_row_security_backfill import Role
 
-    from cdc_flight.backfill import Backfill
+    from cdc_flight.core.backfill.backfill import Backfill
     from cdc_flight.sources.postgres import row_security
 
     source, ingest, log, backfill, apply = schema_source
@@ -692,7 +692,7 @@ def test_a_standby_chunks_text_is_pinned(monkeypatch, path, standby, before, aft
     import contextlib
     from types import SimpleNamespace
 
-    from cdc_flight.backfill import Backfill
+    from cdc_flight.core.backfill.backfill import Backfill
     from cdc_flight.sources.postgres import chunks, row_security
 
     sink = []
@@ -751,7 +751,7 @@ def test_an_append_snapshots_text_is_pinned(stores, schema_source, monkeypatch, 
     from psycopg2 import sql
     from test_append_snapshot import _setup
 
-    from cdc_flight.backfill import Backfill
+    from cdc_flight.core.backfill.backfill import Backfill
 
     if stores[0].remote:
         pytest.skip("local store only, as the other live scenarios")
@@ -809,7 +809,7 @@ def test_an_append_snapshots_order_across_connections_is_pinned(stores, schema_s
     from psycopg2.extras import LogicalReplicationConnection, ReplicationCursor
     from test_append_snapshot import _setup
 
-    from cdc_flight.backfill import Backfill
+    from cdc_flight.core.backfill.backfill import Backfill
 
     if stores[0].remote:
         pytest.skip("local store only, as the other live scenarios")
@@ -965,8 +965,8 @@ def test_a_standby_append_copys_order_is_pinned(monkeypatch):
 
     import psycopg2
 
-    from cdc_flight import standby_backfill as sb
-    from cdc_flight.backfill import Backfill
+    from cdc_flight.core.backfill import standby_backfill as sb
+    from cdc_flight.core.backfill.backfill import Backfill
     from cdc_flight.core.runtime.config import BackfillConfig
     from cdc_flight.sources.postgres import row_security
 

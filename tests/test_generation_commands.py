@@ -14,11 +14,11 @@ import duckdb
 import pytest
 from srcscan import dotted, src_files
 
-from cdc_flight.backfill import GENERATION_COLUMNS, Backfill
 from cdc_flight.core.apply.apply import Apply, FenceLost, LeaseBusy
 from cdc_flight.core.backfill import generation_commands as commands
 from cdc_flight.core.backfill import generation_spec as spec
 from cdc_flight.core.backfill import generations
+from cdc_flight.core.backfill.backfill import GENERATION_COLUMNS, Backfill
 from cdc_flight.core.backfill.generation_spec import IllegalTransition, InvariantViolation
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
@@ -526,7 +526,7 @@ def test_canary_unlisted_write_is_caught():
 
 def test_canary_stale_inventory_entry_is_caught():
     found = write_sites(sources())
-    found.pop("backfill:Backfill._start")
+    found.pop("core.backfill.backfill:Backfill._start")
     with pytest.raises(AssertionError, match="no write site"):
         judge_inventory(found)
 

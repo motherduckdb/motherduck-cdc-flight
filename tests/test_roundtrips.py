@@ -23,10 +23,10 @@ from test_format2_protocol import SETTINGS
 from test_phase1 import pg_phase1, spool_all, transaction  # noqa: F401  (fixture)
 from test_sql_fold_apply import fresh  # noqa: F401  (fixture)
 
-from cdc_flight.backfill import Backfill
 from cdc_flight.core.apply.apply import Apply, next_step
 from cdc_flight.core.apply.apply import LeaseBusy as ApplyLeaseBusy
 from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.format2 import Binding, Chunk, UnitConfig
 from cdc_flight.core.log.ingest_log import (
     TABLES,
@@ -965,7 +965,7 @@ def test_mirror_initialize_upgrades_an_older_store(mirror):
         con.execute(statement.replace("{m}", '"rt_mirror"._cdc.'))
     backfill = Backfill(mirror, BackfillConfig("rt", ("public.items",), database="rt"))
     backfill.initialize()
-    from cdc_flight.backfill import GENERATION_COLUMNS
+    from cdc_flight.core.backfill.backfill import GENERATION_COLUMNS
 
     assert mirror.take() == [
         "read:unit_position",  # check_format

@@ -16,7 +16,7 @@ from test_compaction import Statements, config, days_log, status
 from test_phase2 import ITEMS, OTHER, TABLES, Harness, relation_message
 from test_retention import ingest
 
-from cdc_flight.backfill import Backfill
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log import expiry
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.log.retention import generation_owner, table_owner

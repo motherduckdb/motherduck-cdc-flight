@@ -356,12 +356,13 @@ def test_canary_a_module_reached_only_through_a_function_level_import_is_scanned
     """reach() follows imports inside function bodies: standby_backfill is imported only
     in backfill.standby_backfill(), yet it is in backfill's reach and its sites are
     scanned and listed."""
-    tree = ast.parse(_source("backfill"))
+    standby = "core.backfill.standby_backfill"  # both in core/backfill since the seam's B4
+    tree = ast.parse(_source("core.backfill.backfill"))
     module_level = {n for n in tree.body if isinstance(n, (ast.Import, ast.ImportFrom))}
-    assert not any("standby_backfill" in _imports(n) for n in module_level)
-    assert "standby_backfill" in set(_imports(tree))
-    assert "standby_backfill" in REACH["backfill"]
-    assert "standby_backfill" in flight_modules()
+    assert not any(standby in _imports(n) for n in module_level)
+    assert standby in set(_imports(tree))
+    assert standby in REACH["backfill"]
+    assert standby in flight_modules()
     # Its export slot is created through it (sources.postgres.snapshot, since the backfill
     # seam's B3): reached only through that function-level import, and scanned.
     assert "sources.postgres.snapshot" in REACH["backfill"]

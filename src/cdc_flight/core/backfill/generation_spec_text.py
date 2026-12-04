@@ -279,7 +279,7 @@ WHY: Mapping[tuple[str, str], str] = {
 # source both ways, as test_generation_commands does for INVENTORY.
 APPLY_STATE: Mapping[str, tuple[str, int]] = {
     # The publication edges (spec).
-    "backfill:Backfill.publish": ("spec", 4),  # apply_insert x2, apply_cas x2
+    "core.backfill.backfill:Backfill.publish": ("spec", 4),  # apply_insert x2, apply_cas x2
     "core.backfill.publication_commands:retired_delete": ("spec", 1),
     "core.apply.apply:Apply._start_from_log": ("spec", 1),
     "core.apply.append_apply:start_append": ("spec", 2),  # apply_insert, apply_cas
@@ -302,15 +302,18 @@ APPLY_STATE: Mapping[str, tuple[str, int]] = {
 # Statements that assign apply_state.generation_id (INSERT or SET), by site: publish's
 # premise (claim exclusivity) holds only while this set is exactly these.
 GENERATION_ID_WRITERS: Mapping[str, int] = {
-    "backfill:Backfill.publish": 4,
+    "core.backfill.backfill:Backfill.publish": 4,
     "core.apply.apply:Apply._start_from_log": 1,
     "core.apply.append_apply:start_append": 2,
 }
 # Every DROP TABLE / ... RENAME TO string in src (mirror or not): a new one must be listed.
 MIRROR_DDL: Mapping[str, tuple[str, int]] = {
-    "backfill:Backfill.publish": ("spec", 3),  # DROP the retired / the previous, RENAME staging
+    "core.backfill.backfill:Backfill.publish": (
+        "spec",
+        3,
+    ),  # DROP the retired / the previous, RENAME staging
     "core.apply.append_apply:_keep_mirror": ("spec", 1),  # keep_aside / start_append: renamed aside
-    "backfill:Backfill.end": ("out_of_scope", 1),  # the staging table
+    "core.backfill.backfill:Backfill.end": ("out_of_scope", 1),  # the staging table
     "core.backfill.generations:fail_generation": ("out_of_scope", 1),  # the staging table
     "membership:_relabel": ("out_of_scope", 1),  # a relabel's rename
     "core.apply.append_apply:kept_refusal": ("out_of_scope", 1),  # an error message
