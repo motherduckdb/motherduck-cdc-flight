@@ -211,6 +211,9 @@ are:
   run's role;
 - `chunks.py`: backfill's keyed chunk reads (the protocol's `chunk_reader`), with the row-level security
   guard and, on a standby, the replay readings around each chunk;
+- `reads.py`: backfill's source reads (since B2): its checked sessions, a table's relation, published
+  columns, key and row-security refusal, and a primary's current position. It is kept apart from `session.py`
+  and `catalog.py`, which import preflight, so a backfill reaches no preflight write;
 - `capture.py`: create and drop the slot. Every new slot is created here: preflight's bootstrap, the
   standby path and the new-epoch path. Each caller keeps its own timeout and error handling, and
   `tests/test_capture_paths.py` pins which paths may call it and under what conditions;

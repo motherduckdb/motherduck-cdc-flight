@@ -78,9 +78,7 @@ from cdc_flight.core.log.retention import (
 )
 from cdc_flight.core.ops.releases import deletes_ready, identity_default_from
 from cdc_flight.core.runtime.config import quoted, table_name
-from cdc_flight.sources.postgres import chunks, marker, row_security
-from cdc_flight.sources.postgres.connect import catalog_key, check_formats, connect, query
-from cdc_flight.sources.postgres.positions import PRIMARY, current_sql
+from cdc_flight.sources.postgres import chunks, marker, reads
 
 logger = logging.getLogger(__name__)
 
@@ -258,8 +256,7 @@ class Backfill(SqlWrite, Apply):
     @property
     def pg(self):
         if self._pg is None:
-            self._pg = connect(self.config)
-            check_formats(lambda name: query(self._pg, "SHOW " + name)[0][0])
+            self._pg = reads.connect_checked(self.config)
         return self._pg
 
     @property
@@ -267,9 +264,7 @@ class Backfill(SqlWrite, Apply):
         """A separate connection for chunk reads, which need a transaction for a
         server-side cursor and their own statement timeout."""
         if self._snapshot_pg is None:
-            self._snapshot_pg = connect(self.config)
-            check_formats(lambda name: query(self._snapshot_pg, "SHOW " + name)[0][0])
-            self._snapshot_pg.autocommit = False
+            self._snapshot_pg = reads.connect_snapshot(self.config)
         return self._snapshot_pg
 
     def close(self):
@@ -283,21 +278,10 @@ class Backfill(SqlWrite, Apply):
         """Current published columns (pgoutput's set: not dropped, not generated), mapped
         under the generation's type mapping revision `types` (`keys`: its key columns)."""
         schema, name = table_name(table)
-        found = query(
-            self.pg,
-            "SELECT n.nspname,c.relname FROM pg_class c JOIN pg_namespace n "
-            "ON n.oid=c.relnamespace WHERE c.oid=%s",
-            [relation_id],
-        )
+        found = reads.relation(self.pg, relation_id)
         if found != [(schema, name)]:
             raise ApplyError(f"{table} no longer matches its registered relation")
-        rows = query(
-            self.pg,
-            "SELECT attname,atttypid,atttypmod,format_type(atttypid,atttypmod) FROM pg_attribute "
-            "WHERE attrelid=%s AND attnum>0 AND NOT attisdropped AND attgenerated='' "
-            "ORDER BY attnum",
-            [relation_id],
-        )
+        rows = reads.columns(self.pg, relation_id)
         columns = [
             Column(n, mapping().duck_type(oid, mod, types, n in keys), oid, mod)
             for n, oid, mod, _ in rows
@@ -307,7 +291,7 @@ class Backfill(SqlWrite, Apply):
     def row_security_refusal(self, relation_id, table, *, named=True):
         """Why row-level security keeps the role from reading the whole table, or None
         (row_security.py). A captured table isn't held for it, so every start checks."""
-        return row_security.refusal(table, row_security.state(self.pg, relation_id), named=named)
+        return reads.row_security_refusal(self.pg, table, relation_id, named=named)
 
     def verify_source(self, table, gen):
         """Fail the generation if the source no longer matches what it builds.
@@ -332,7 +316,7 @@ class Backfill(SqlWrite, Apply):
                 raise GenerationFailed(
                     f"source schema changed during backfill: column {column.name!r}"
                 )
-        key = catalog_key(self.pg, gen["relation_id"])
+        key = reads.key(self.pg, gen["relation_id"])
         if key is None or tuple(key) != tuple(gen["key_columns"]):
             raise GenerationFailed("source replica identity key changed during backfill")
         return types
@@ -447,7 +431,7 @@ class Backfill(SqlWrite, Apply):
         # from the key registered at preflight (a resync after a key change). Every
         # change in [L, H) must be under this key: ingest must have recorded it,
         # and L must follow the change.
-        keys = catalog_key(self.pg, relation_id)
+        keys = reads.key(self.pg, relation_id)
         if not keys:
             raise ApplyError(f"{table} has no primary key or replica identity index")
         keys = tuple(keys)
@@ -1419,9 +1403,9 @@ class Backfill(SqlWrite, Apply):
                         fault("after_scan_done")
                 elif gen["state"] == "snapshotting":
                     # Scan complete: every later marker commits after every chunk read.
-                    wal = query(self.pg, current_sql(PRIMARY))[0][0]
+                    wal = reads.primary_position(self.pg).lsn
                     with self.held(generation_id, token) as lease:
-                        lease.finish_scan(gen, marker=generation_id, wal_before_marker=int(wal))
+                        lease.finish_scan(gen, marker=generation_id, wal_before_marker=wal)
                     if fault:
                         fault("after_scan_done")
                 elif gen["marker_lsn"] is None:

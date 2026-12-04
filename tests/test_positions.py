@@ -59,7 +59,7 @@ def test_the_eight_sites_call_the_helper():
         "sources/postgres/slots.py": 3,
         # current_position: ingest's catalog_keys read (R5a), via the catalog capability.
         "sources/postgres/catalog.py": 1,
-        "backfill.py": 1,  # B on a primary
+        "sources/postgres/reads.py": 1,  # B on a primary (backfill's, since the seam's B2)
         # A standby chunk's replay before and after (the chunk reader, since the backfill
         # seam's B1); the append import session's B.
         "sources/postgres/chunks.py": 2,
