@@ -11,14 +11,16 @@ is the stream contract those formats define; its payload is the message's canoni
 source with its own format line defines its own message and payload with that format.
 
 Like PostgreSQL, it resumes silently from its capture's confirmed point when asked to start
-earlier; retention() is what refuses a resume below what the source still has.
+earlier, and retention() is what refuses a resume below what the source still has. With
+`refuses_at_start` (a harness capability flag) it refuses at start instead, as a source whose
+stream knows its history is gone does (MySQL's purged binlog): the contract accepts either.
 """
 
 import json
 from dataclasses import dataclass, field
 
 from cdc_flight.core.adapter import Chunk, Position, StreamItem
-from cdc_flight.core.errors import SourceMismatch
+from cdc_flight.core.errors import HistoryDropped, SourceMismatch
 
 EPOCH_2000_US = 946_684_800_000_000
 
@@ -45,8 +47,9 @@ class Table:
 class Source:
     """The in-memory server: its tables, its committed history, its captures."""
 
-    def __init__(self, server_id="memory-1"):
+    def __init__(self, server_id="memory-1", *, refuses_at_start=False):
         self.server_id = server_id
+        self.refuses_at_start = refuses_at_start
         self.tables = {}  # name -> Table
         self.history = []  # [(commit, end, time_us, xid, [message dict])]
         self.next_lsn = 1000
@@ -106,6 +109,8 @@ class MemoryStream:
     def start(self, config, capture, position):
         if capture not in self.source.captures:
             raise SourceMismatch("capture is gone")
+        if self.source.refuses_at_start and position.lsn < self.source.captures[capture]:
+            raise HistoryDropped("the capture no longer has history from that position")
         self.slot = capture
         self.source.active.add(capture)
         # As PostgreSQL: from the later of the requested and the confirmed point.
@@ -168,7 +173,7 @@ class MemoryAdapter:
     def retention(self, session, config, capture, confirmed):
         if capture not in session.captures:
             raise SourceMismatch("capture is gone")
-        if session.captures[capture] > confirmed.lsn:
+        if session.captures[capture] > confirmed.lsn and not session.refuses_at_start:
             raise SourceMismatch("capture history is ahead of the durable checkpoint")
         return dict(confirmed=session.captures[capture])
 
@@ -216,8 +221,10 @@ class MemoryHarness:
     kind = "memory"
     capabilities = frozenset({"rename", "lose_history", "identity_full", "other_server"})
 
-    def __init__(self):
-        self.source = Source()
+    def __init__(self, *, refuses_at_start=False):
+        self.source = Source(refuses_at_start=refuses_at_start)
+        if refuses_at_start:
+            self.capabilities = self.capabilities | {"refuses_at_start"}
         self.adapter = MemoryAdapter(self.source)
         self.tag = "cdc_conf_memory"
         self.session = self.source

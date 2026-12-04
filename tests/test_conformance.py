@@ -43,9 +43,15 @@ def pg_harness():
     return PostgresHarness(dsn)
 
 
-@pytest.fixture(params=["memory", "postgres"])
+@pytest.fixture(params=["memory", "memory_refuses_at_start", "postgres"])
 def harness(request):
-    made = MemoryHarness() if request.param == "memory" else pg_harness()
+    """Each kind's harness. The memory source runs twice: refusing a lost history in
+    retention, as PostgreSQL does, and at start, as a source whose stream knows it (MySQL's
+    purged binlog) does; the contract accepts either."""
+    if request.param == "postgres":
+        made = pg_harness()
+    else:
+        made = MemoryHarness(refuses_at_start=request.param.endswith("at_start"))
     try:
         yield made
     finally:
@@ -117,9 +123,10 @@ def cell_kinds(cells):
 
 
 def started(harness):
-    """The harness's capture, and the position its stream starts from."""
+    """The harness's capture, and its stream's start: the capture's confirmed point at its
+    creation, the first position it has history from (a source may refuse any earlier one)."""
     assert harness.capture() == "created"
-    return core.Position(0)
+    return harness.confirmed()
 
 
 def config_with(harness, **changes):
@@ -280,15 +287,37 @@ def test_c6_the_marker_is_delivered_after_every_earlier_commit(harness):
 # C7: resuming -----------------------------------------------------------------------------------
 
 
+REFUSALS = (HistoryDropped, SourceMismatch)
+
+
 def resume(harness, checkpoint):
-    """The core's order: retention at the durable checkpoint, then open the stream there.
-    Returns the stream, or the refusal raised before any change was read."""
-    config = harness.config()
+    """The core's order: retention at the durable checkpoint, then open and start the stream
+    there, then read. Returns the first transaction with changes delivered after the
+    checkpoint, or the refusal, by whichever of retention, start or a read refused, as long
+    as no change was yielded before it (a refusal after a change fails)."""
     try:
-        harness.adapter.retention(harness.session, config, harness.tag, checkpoint)
-    except (HistoryDropped, SourceMismatch) as exc:
+        harness.adapter.retention(harness.session, harness.config(), harness.tag, checkpoint)
+        stream = harness.open(checkpoint)
+    except REFUSALS as exc:
         return exc
-    return harness.open(checkpoint)
+    items = []
+    try:
+        for _ in range(500):
+            try:
+                item = stream.read(1.0)
+            except REFUSALS as exc:
+                changed = [i for i in items if i.message[KEY["kind"]] in CHANGES]
+                assert not changed, f"refused after {len(changed)} changes were yielded"
+                return exc
+            if item is None:
+                continue
+            items.append(item)
+            txns, _ = transactions(items)
+            if txns:
+                return txns[0]
+        raise AssertionError("no transaction arrived after the checkpoint")
+    finally:
+        stream.close()
 
 
 def test_c7_resuming_delivers_every_commit_after_the_checkpoint(harness):
@@ -301,12 +330,8 @@ def test_c7_resuming_delivers_every_commit_after_the_checkpoint(harness):
         first, second = transactions(read(stream, 2))[0]
     finally:
         stream.close()
-    resumed = resume(harness, core.Position(first["end"]))
-    assert not isinstance(resumed, Exception), resumed
-    try:
-        (txn,) = transactions(read(resumed, 1))[0]
-    finally:
-        resumed.close()
+    txn = resume(harness, core.Position(first["end"]))
+    assert not isinstance(txn, Exception), txn
     assert txn["commit"] == second["commit"]  # the first commit after the checkpoint
 
 
@@ -322,13 +347,9 @@ def test_c7_a_lost_history_refuses_before_any_change_never_skips(harness):
     finally:
         stream.close()
     harness.lose_history(core.Position(second["end"]))  # the source no longer has `second`
-    resumed = resume(harness, core.Position(first["end"]))
-    if isinstance(resumed, Exception):
-        return  # refused before any change: the contract
-    try:
-        (txn,) = transactions(read(resumed, 1))[0]
-    finally:
-        resumed.close()
+    txn = resume(harness, core.Position(first["end"]))
+    if isinstance(txn, Exception):
+        return  # refused (by retention, start or a read) before any change: the contract
     assert txn["commit"] == second["commit"], "resumed past the checkpoint silently"
 
 
