@@ -435,9 +435,10 @@ def plan(pull_request=False, *, narrow=False, partial=False):
                     port=PORTS[major],
                     shard=f"{shard}/{count}",
                     shard_number=shard,
-                    selected_files=list(PARTIAL_PG16_FILES) if partial else [],
                 )
             )
+            if partial:
+                tests[-1]["selected_files"] = list(PARTIAL_PG16_FILES)
     replicas = [
         dict(
             name=f"replica (PG{major} primary + standby)",

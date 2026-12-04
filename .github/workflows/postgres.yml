@@ -100,6 +100,7 @@ jobs:
         if: matrix.shard != ''
         env:
           EXCLUDE_NIGHTLY: ${{ github.event_name == 'pull_request' || inputs.separate_nightly_tier }}
+          PARTIAL_PG16: ${{ startsWith(matrix.name, 'partial tests (PG16,') }}
           PG16_SELECTED_FILES: ${{ toJSON(matrix.selected_files) }}
           PG16_ONLY_DUCKDB: ${{ github.event_name == 'pull_request' && matrix.major != 16 }}
         run: |
@@ -119,7 +120,7 @@ jobs:
           if [[ "$CDC_TEST_PG_MAJOR" == 16 ]]; then
             selection+=(-o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pg16.xml")
           fi
-          if [[ "$PG16_SELECTED_FILES" != null && "$PG16_SELECTED_FILES" != '[]' ]]; then
+          if [[ "$PARTIAL_PG16" == true ]]; then
             jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' \
               <<< "$PG16_SELECTED_FILES" >/dev/null
             mapfile -t selected_files < <(jq -r '.[]' <<< "$PG16_SELECTED_FILES")
