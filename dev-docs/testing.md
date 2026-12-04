@@ -233,6 +233,21 @@ Opt-in wider sweeps, not run in CI: `CDC_TEST_SQL_FOLD_SEEDS` (default 400),
 every fixed SQL fold scenario at all four (batch, unit) pairs (by default only the
 boundary-sensitive scenarios do).
 
+### Docs and Dive presentation changes
+
+A pull request touching only Markdown directly under `docs/` or the explicitly
+listed Dive presentation files may use the partial PR gate. The planner
+classifies the merge-base diff, including old and new rename paths and
+deletions. Missing paths, Python, query and shared runtime code, lockfiles,
+workflow files and other unlisted files use the ordinary PR gate. The
+`full-matrix` label overrides partial selection.
+
+The same required `CI gate` verifies the six PG16 shards with the protocol floor
+and known docs and query readers, the PG13 and PG18 compatibility families,
+replica and SSH checks, and the packaging, Dive and lint jobs. The planner logs
+`partial CI (docs/UI)` on an eligible PR. Use that evidence line for those PRs.
+Main pushes and releases retain the full matrix.
+
 ## Timing evidence
 
 Before this policy, a 128-MD-case full run took 28m28s and reported 6,433.58 remote

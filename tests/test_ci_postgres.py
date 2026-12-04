@@ -280,3 +280,89 @@ def test_missing_trusted_planner_never_uses_the_pr_head(tmp_path):
     assert json.loads(result["tests"]) == {"include": tests}
     assert json.loads(result["replicas"]) == {"include": replicas}
     assert json.loads(result["expected"]) == [row["name"] for row in tests + replicas]
+
+
+def test_partial_paths_require_only_approved_regular_files(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    docs = Path("docs/setup.md")
+    ui = Path("dive/src/screens/source.tsx")
+    excluded = [
+        Path(name)
+        for name in (
+            "docs/example.py",
+            "docs/unlisted.toml",
+            "dive/src/queries.ts",
+            "dive/src/screens/new.tsx",
+            "dive/runtime/main.tsx",
+            "dive/package-lock.json",
+            "pyproject.toml",
+            "src/cdc_flight/core/new.py",
+            ".github/workflows/ci.yml",
+        )
+    ]
+    for path in [docs, ui, *excluded]:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.touch()
+    assert ci.partial_paths([docs])
+    assert ci.partial_paths([docs, ui])
+    assert not ci.partial_paths([])
+    for path in excluded:
+        assert not ci.partial_paths([docs, path])
+    assert not ci.partial_paths([docs, Path("docs/deleted.md")])
+    ui.unlink()
+    ui.symlink_to(tmp_path / docs)
+    assert not ci.partial_paths([ui])
+
+
+def test_partial_matrix_preserves_all_specialist_postgres_jobs():
+    tests, replicas = ci.plan(True, narrow=True, partial=True)
+    ordinary, ordinary_replicas = ci.plan(True, narrow=True)
+    pg16 = [row for row in tests if row["major"] == 16]
+    assert len(pg16) == 6
+    for row in pg16:
+        assert row["name"].startswith("partial tests (PG16")
+        assert set(row["selected_files"]) == set(ci.PARTIAL_PG16_FILES)
+    assert [row for row in tests if row["major"] != 16] == [
+        row for row in ordinary if row["major"] != 16
+    ]
+    assert replicas == ordinary_replicas
+
+
+@pytest.mark.parametrize("file", ci.PARTIAL_PG16_FILES)
+def test_partial_corpus_paths_exist(file):
+    assert (SCRIPT.parents[1] / file).is_file()
+
+
+@pytest.mark.parametrize(
+    ("paths", "labels", "expected_name"),
+    [
+        ([Path("docs/setup.md")], [], "partial tests (PG16, shard 1/6)"),
+        ([Path("docs/setup.md")], [{"name": "full-matrix"}], "tests (PG13, shard 1/4)"),
+        ([Path("dive/src/queries.ts")], [], "tests (PG16, shard 1/6)"),
+        ([Path("docs/no-such-file.md")], [], "tests (PG16, shard 1/6)"),
+        (None, [], "tests (PG13, shard 1/4)"),
+    ],
+)
+def test_partial_gate_plans_known_docs_only(tmp_path, monkeypatch, paths, labels, expected_name):
+    monkeypatch.chdir(SCRIPT.parents[1])
+    event = tmp_path / "event.json"
+    event.write_text(json.dumps({"pull_request": {"labels": labels}}))
+    output = tmp_path / "output"
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "pull_request")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event))
+    monkeypatch.setenv("GITHUB_OUTPUT", str(output))
+    monkeypatch.setattr(sys, "argv", [str(SCRIPT), "plan"])
+
+    def changed_paths(request):
+        if paths is None:
+            raise subprocess.CalledProcessError(1, "git diff")
+        return paths
+
+    monkeypatch.setattr(ci, "changed_pr_paths", changed_paths)
+    ci.main()
+    result = dict(line.split("=", 1) for line in output.read_text().splitlines())
+    jobs = json.loads(result["expected"])
+    assert expected_name in jobs
+    assert any(name.startswith("partial tests") for name in jobs) == expected_name.startswith(
+        "partial tests"
+    )

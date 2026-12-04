@@ -100,6 +100,7 @@ jobs:
         if: matrix.shard != ''
         env:
           EXCLUDE_NIGHTLY: ${{ github.event_name == 'pull_request' || inputs.separate_nightly_tier }}
+          PG16_SELECTED_FILES: ${{ toJSON(matrix.selected_files) }}
           PG16_ONLY_DUCKDB: ${{ github.event_name == 'pull_request' && matrix.major != 16 }}
         run: |
           selection=()
@@ -117,6 +118,13 @@ jobs:
           fi
           if [[ "$CDC_TEST_PG_MAJOR" == 16 ]]; then
             selection+=(-o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pg16.xml")
+          fi
+          if [[ "$PG16_SELECTED_FILES" != null && "$PG16_SELECTED_FILES" != '[]' ]]; then
+            jq -e 'type == "array" and length > 0 and all(.[]; type == "string")' \
+              <<< "$PG16_SELECTED_FILES" >/dev/null
+            mapfile -t selected_files < <(jq -r '.[]' <<< "$PG16_SELECTED_FILES")
+            test "${#selected_files[@]}" -gt 0
+            selection+=("${selected_files[@]}")
           fi
           uv run pytest -q -rs -k 'not benchmark' -n 2 --durations=0 "${selection[@]}"
       - name: Run PostgreSQL compatibility families
