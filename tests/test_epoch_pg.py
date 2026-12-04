@@ -68,6 +68,7 @@ def logged(log, epoch, text):
 
 @pytest.mark.postgres
 @pytest.mark.md_gate
+@pytest.mark.pg_compat("ingest_epoch")
 def test_slot_loss_begins_an_epoch_and_a_resync_rebuilds_the_mirror(stores, populated):  # noqa: F811
     source, _, ingest, log, backfill = populated
     pairs = f"{source.schema}.pairs"

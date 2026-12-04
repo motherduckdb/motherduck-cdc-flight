@@ -19,6 +19,13 @@ permissions:
   contents: read
 
 jobs:
+  postgres:
+    name: PostgreSQL
+    uses: ./.github/workflows/postgres.yml
+    permissions:
+      contents: read
+      actions: read
+
   build:
     runs-on: ubuntu-24.04
     steps:
@@ -68,7 +75,7 @@ jobs:
   pypi:
     # A tag push only: a manual run, even on a tag ref, publishes to TestPyPI at most.
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build, postgres]
     runs-on: ubuntu-24.04
     environment:
       name: pypi
@@ -86,7 +93,7 @@ jobs:
 
   testpypi:
     if: github.event_name == 'workflow_dispatch' && inputs.testpypi
-    needs: build
+    needs: [build, postgres]
     runs-on: ubuntu-24.04
     environment:
       name: testpypi
