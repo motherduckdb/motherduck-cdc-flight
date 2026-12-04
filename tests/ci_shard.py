@@ -12,6 +12,8 @@ concatenate each major's four shard job logs (each prints `--durations=0`) into 
 file per major, then (`dev-docs/testing.md`):
 
     python tests/ci_shard.py weights pg13.log pg16.log pg18.log > tests/ci_weights.json
+
+For the six PG16 PR shards, refresh ci_weights_pg16.json from PG16-only logs.
 """
 
 import json
@@ -25,6 +27,7 @@ from pathlib import Path
 import pytest
 
 WEIGHTS = Path(__file__).with_name("ci_weights.json")
+PG16_WEIGHTS = Path(__file__).with_name("ci_weights_pg16.json")
 ENV = "CDC_TEST_SHARD"
 
 
@@ -62,12 +65,13 @@ def file_of(item):
 
 
 class ShardPlugin:
-    def __init__(self, index, count):
+    def __init__(self, index, count, weights_path=WEIGHTS):
         self.index, self.count = index, count
+        self.weights_path = weights_path
 
     @pytest.hookimpl(trylast=True)
     def pytest_collection_modifyitems(self, config, items):
-        shard_of = assign({file_of(i) for i in items}, self.count, load_weights())
+        shard_of = assign({file_of(i) for i in items}, self.count, load_weights(self.weights_path))
         keep = [i for i in items if shard_of[file_of(i)] == self.index]
         drop = [i for i in items if shard_of[file_of(i)] != self.index]
         if drop:
@@ -81,7 +85,10 @@ class ShardPlugin:
 def configure(config):
     spec = os.getenv(ENV)
     if spec:
-        config.pluginmanager.register(ShardPlugin(*parse(spec)), "cdc-ci-shard")
+        index, count = parse(spec)
+        pg16_pr = count == 6 and os.getenv("CDC_TEST_PG_MAJOR") == "16"
+        weights = PG16_WEIGHTS if pg16_pr else WEIGHTS
+        config.pluginmanager.register(ShardPlugin(index, count, weights), "cdc-ci-shard")
 
 
 def weights_from_logs(paths):

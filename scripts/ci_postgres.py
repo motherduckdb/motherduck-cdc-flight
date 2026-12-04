@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -41,7 +42,7 @@ HARNESS_PREFIXES = (
 )
 PG_MARKERS = {"postgres", "replica", "pg_compat", "pg_sensitive"}
 LOCAL_LIBRARIES = {"duckdb", "pyarrow", "pytest"}
-OPAQUE_IMPORTS = {"importlib", "runpy", "subprocess"}
+OPAQUE_IMPORTS = {"atexit", "importlib", "runpy", "subprocess", "__main__"}
 SAFE_CONFTEST_FIXTURES = {
     "track_source_namespaces",
     "isolate_nested_harness_environment",
@@ -137,10 +138,21 @@ def inspect_imports(path, packages, package=""):
             "pytest_plugins",
         }:
             opaque = True
-        if isinstance(node, ast.Attribute) and node.attr == "getfixturevalue":
+        if isinstance(node, ast.Attribute) and node.attr in {
+            "getfixturevalue",
+            "_exit",
+            "exit",
+            "modules",
+        }:
+            opaque = True
+        if isinstance(node, ast.alias) and node.name in {"_exit", "exit", "modules", "__main__"}:
             opaque = True
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            if "CDC_TEST_PG" in node.value or "CDC_TEST_REPLICA_DSNS" in node.value:
+            if (
+                node.value == "__main__"
+                or "CDC_TEST_PG" in node.value
+                or "CDC_TEST_REPLICA_DSNS" in node.value
+            ):
                 opaque = True
     root_names = {name.split(".", 1)[0] for name in imports}
     external = sys.stdlib_module_names | LOCAL_LIBRARIES | {"cdc_flight"}
@@ -212,26 +224,53 @@ def narrow_pull_request(pull_request):
     targets = collectable_tests(tests)
     if not targets:
         return False
-    result = subprocess.run(
-        [sys.executable, "-I", __file__, "inspect-collection", *map(str, targets)],
-        capture_output=True,
-        timeout=90,
+    return collect_independently(targets)
+
+
+def collect_independently(targets):
+    with tempfile.TemporaryDirectory(prefix="pg-collection-") as temp:
+        record_path = Path(temp) / "collection.json"
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-I",
+                __file__,
+                "inspect-collection",
+                str(record_path),
+                *map(str, targets),
+            ],
+            capture_output=True,
+            timeout=90,
+        )
+        if result.returncode:
+            return False
+        try:
+            record = json.loads(record_path.read_text())
+        except (OSError, ValueError):
+            return False
+    return (
+        isinstance(record, dict)
+        and record.keys() == {"accepted", "items"}
+        and record["accepted"] is True
+        and type(record["items"]) is int
+        and record["items"] >= max(1, len(targets))
     )
-    return result.returncode == 0
 
 
-def inspect_collection(paths):
+def inspect_collection(record_path, paths):
     import pytest
 
     class Collection:
         accepted = False
         skipped = False
+        items = 0
 
         def pytest_collectreport(self, report):
             self.skipped |= report.skipped
 
         def pytest_collection_finish(self, session):
             collected = {item.path.relative_to(Path.cwd()).as_posix() for item in session.items}
+            self.items = len(session.items)
             self.accepted = collected == set(paths) and all(
                 independent_item(item) for item in session.items
             )
@@ -252,7 +291,10 @@ def inspect_collection(paths):
     result = pytest.main(
         ["--collect-only", "-q", "-p", "no:cacheprovider", *paths], plugins=[collector]
     )
-    return result == pytest.ExitCode.OK and collector.accepted and not collector.skipped
+    if result != pytest.ExitCode.OK or not collector.accepted or collector.skipped:
+        return False
+    Path(record_path).write_text(json.dumps({"accepted": True, "items": collector.items}))
+    return True
 
 
 def independent_item(item):
@@ -331,7 +373,7 @@ def verify(expected, pages):
 
 def main():
     if sys.argv[1:2] == ["inspect-collection"]:
-        raise SystemExit(0 if inspect_collection(sys.argv[2:]) else 1)
+        raise SystemExit(0 if inspect_collection(sys.argv[2], sys.argv[3:]) else 1)
     if sys.argv[1:] == ["verify"]:
         verify(json.loads(os.environ["EXPECTED_POSTGRES_JOBS"]), json.load(sys.stdin))
         return

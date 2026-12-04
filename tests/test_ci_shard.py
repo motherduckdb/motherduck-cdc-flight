@@ -24,6 +24,21 @@ def test_every_real_test_file_lands_in_exactly_one_shard(count):
     assert ci_shard.assign(list(reversed(FILES)), count, weights) == shard_of
 
 
+@pytest.mark.parametrize(
+    ("major", "count", "weights_path"),
+    [(16, 6, ci_shard.PG16_WEIGHTS), (16, 4, ci_shard.WEIGHTS), (18, 6, ci_shard.WEIGHTS)],
+)
+def test_only_six_pg16_shards_use_the_pg16_weights(monkeypatch, major, count, weights_path):
+    monkeypatch.setenv("CDC_TEST_PG_MAJOR", str(major))
+    monkeypatch.setenv(ci_shard.ENV, f"1/{count}")
+    config = Mock()
+    ci_shard.configure(config)
+    (plugin, name), _ = config.pluginmanager.register.call_args
+    assert plugin.weights_path == weights_path
+    assert ci_shard.load_weights(weights_path)
+    assert name == "cdc-ci-shard"
+
+
 def test_an_unknown_file_still_gets_a_shard_and_a_missing_table_is_balanced_by_count():
     files = ["tests/test_a.py", "tests/test_new.py", "tests/test_b.py"]
     shard_of = ci_shard.assign(files, 2, {"tests/test_a.py": 10.0, "tests/test_b.py": 1.0})

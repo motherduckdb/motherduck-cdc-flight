@@ -148,7 +148,7 @@ that run on PG16: `test_sql_fold_e2e`, `test_sql_fold`, `test_float_keys`,
 
 Pushes to `main` and the release workflow always run every module on all
 three majors, with four shards per major. The release maintainers watch
-and triages red main-push matrix runs. Replica checks run on PG16 and PG18.
+and triage red main-push matrix runs. Replica checks run on PG16 and PG18.
 PostgreSQL 13 has no supported standby logical capture.
 
 The compatibility jobs select the `pg_compat` families. They cover the
@@ -174,6 +174,9 @@ CDC_TEST_SHARD=2/6 uv run pytest -q -k 'not benchmark' -n 2
   Concatenate the four logs from each major into one file per major. Shards
   report all test durations. Then run
   `python tests/ci_shard.py weights pg13.log pg16.log pg18.log > tests/ci_weights.json`.
+  The six PG16 PR shards use PG16-only weights. Concatenate their logs into
+  `pg16.log` and run
+  `python tests/ci_shard.py weights pg16.log > tests/ci_weights_pg16.json`.
 - Add a new test file to the weights table with its measured worker-seconds
   or the median for a light file. Every shard reports its CPU model so timing
   comparisons can account for hardware differences.

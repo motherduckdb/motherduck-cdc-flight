@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -158,13 +159,82 @@ def test_real_collection_checks_markers_and_fixture_closure(tmp_path, source, ex
         "@pytest.fixture\ndef simple(pg_dsn): pass\n"
     )
     (tmp_path / "tests/test_example.py").write_text(source)
+    record_path = tmp_path / "collection.json"
     result = subprocess.run(
-        [sys.executable, "-I", str(SCRIPT), "inspect-collection", "tests/test_example.py"],
+        [
+            sys.executable,
+            "-I",
+            str(SCRIPT),
+            "inspect-collection",
+            str(record_path),
+            "tests/test_example.py",
+        ],
         cwd=tmp_path,
         capture_output=True,
         text=True,
     )
     assert result.returncode == expected, result.stdout + result.stderr
+    if expected == 0:
+        assert json.loads(record_path.read_text()) == {"accepted": True, "items": 1}
+    else:
+        assert not record_path.exists()
+
+
+@pytest.mark.parametrize(
+    ("record", "accepted"),
+    [
+        (None, False),
+        ("{", False),
+        ("null", False),
+        ('{"accepted":true}', False),
+        ('{"accepted":false,"items":2}', False),
+        ('{"accepted":true,"items":true}', False),
+        ('{"accepted":true,"items":0}', False),
+        ('{"accepted":true,"items":1}', False),
+        ('{"accepted":true,"items":2}', True),
+    ],
+)
+def test_parent_requires_a_complete_positive_record(monkeypatch, record, accepted):
+    def run(command, **kwargs):
+        path = Path(command[4])
+        assert not path.exists()
+        if record is not None:
+            path.write_text(record)
+        return SimpleNamespace(returncode=0)
+
+    monkeypatch.setattr(subprocess, "run", run)
+    assert ci.collect_independently(["tests/test_first.py", "tests/test_second.py"]) is accepted
+
+
+def test_clean_process_exit_during_collection_still_requires_full(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("tests").mkdir()
+    probe = Path("tests/test_truncated.py")
+    probe.write_text(
+        "import os\nimport pytest\n@pytest.mark.postgres\ndef test_pg(): pass\nos._exit(0)\n"
+    )
+    assert not ci.collectable_tests([probe])
+    # Exercise the independent parent guard even if an opaque call evades the
+    # static classification. The child really exits zero without finishing.
+    assert not ci.collect_independently([probe])
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "import atexit",
+        "from os import _exit",
+        "import sys as system\nsystem.exit(0)",
+        "import sys\nsys.modules.clear()",
+        "if __name__ == '__main__': pass",
+    ],
+)
+def test_process_and_module_mutations_require_full(tmp_path, monkeypatch, source):
+    monkeypatch.chdir(tmp_path)
+    Path("tests").mkdir()
+    path = Path("tests/test_opaque.py")
+    path.write_text(source)
+    assert not ci.collectable_tests([path])
 
 
 def workflow_jobs(name):
