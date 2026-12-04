@@ -155,6 +155,7 @@ def test_the_apply_runs_text_is_pinned(tmp_path, monkeypatch, soft):
 
 
 @pytest.mark.postgres
+@pytest.mark.pg_compat("postgres_recorder")
 def test_the_postgres_sides_text_is_pinned(stores, monkeypatch):
     """Every statement the PostgreSQL side executes, on regular and replication connections,
     during a first registration (create_objects) and a registered preflight. Recorded at the
@@ -427,7 +428,13 @@ def test_an_append_tables_text_is_pinned(stores, fold):
 
 
 @pytest.mark.postgres
-@pytest.mark.parametrize("deletes", ["hard", "soft"])
+@pytest.mark.parametrize(
+    "deletes",
+    [
+        pytest.param("hard", marks=pytest.mark.pg_compat("ingest_recorder_hard")),
+        pytest.param("soft", marks=pytest.mark.pg_compat("ingest_recorder_soft")),
+    ],
+)
 def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
     """A keyed source on a local store, recorded per connection after its bootstrap (pinned by
     the postgres scenario): an ingest run; a backfill (start, chunks, a delete during catch-up,

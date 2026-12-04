@@ -62,6 +62,7 @@ def encoded(rows):
 
 
 @pytest.mark.postgres
+@pytest.mark.pg_compat("generation_catchup")
 def test_real_pgoutput_and_generation_catchup(pg, stores, unpublished_commit, pg_version):
     s, observer = stores
     ingest, apply = s.acquire("ingest"), s.acquire("apply")

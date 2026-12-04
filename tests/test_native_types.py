@@ -164,6 +164,7 @@ def test_an_older_builds_generic_cast_errors_or_agrees(duck, oid, typmod, _expr,
 PG15_ONLY = ("2562047788 hours",)
 
 
+@pytest.mark.pg_compat("native_types")
 def test_the_corpus_is_postgresqls_own_output(pg_dsn, pg_version):
     """CORPUS's text forms are what the server under test prints, under the binding's
     pinned settings (IntervalStyle postgres, DateStyle ISO, UTC, extra_float_digits)."""

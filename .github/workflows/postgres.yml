@@ -1,0 +1,123 @@
+name: PostgreSQL matrix
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Plan PostgreSQL checks
+    runs-on: ubuntu-24.04
+    outputs:
+      tests: ${{ steps.plan.outputs.tests }}
+      replicas: ${{ steps.plan.outputs.replicas }}
+      expected: ${{ steps.plan.outputs.expected }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - id: plan
+        run: python3 scripts/ci_postgres.py plan
+
+  tests:
+    name: ${{ matrix.name }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.tests) }}
+    env:
+      CDC_TEST_PG_DSN: host=127.0.0.1 port=${{ matrix.port }} dbname=cdc_phase0 user=postgres password=phase0-local-only
+      CDC_TEST_PG_MAJOR: ${{ matrix.major }}
+      CDC_TEST_SHARD: ${{ matrix.shard }}
+      PG_SERVICE: ${{ matrix.service }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+      - run: nproc; lscpu | grep 'Model name'
+      - run: uv sync --dev --locked
+      - run: docker compose --profile matrix up -d --wait "$PG_SERVICE"
+      - name: Run full PostgreSQL shard
+        if: matrix.shard != ''
+        run: |
+          report=()
+          if [[ "$CDC_TEST_PG_MAJOR" == 16 ]]; then
+            report=(-o junit_family=xunit1 --junitxml="$RUNNER_TEMP/pg16.xml")
+          fi
+          uv run pytest -q -rs -k 'not benchmark' -n 2 --durations=0 "${report[@]}"
+      - name: Run PostgreSQL compatibility families
+        if: matrix.shard == ''
+        env:
+          PYTHONPATH: tests
+        run: >-
+          uv run pytest -q -rs --ignore=tests/test_ssh_sshd.py -m pg_compat
+          -p pg_compat --pg-compat-profile=compatibility --durations=0
+      - name: Upload PG16 test results
+        if: always() && matrix.major == 16
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pg16-shard-${{ matrix.shard_number }}
+          path: ${{ runner.temp }}/pg16.xml
+          if-no-files-found: error
+      - if: failure()
+        run: docker compose --profile matrix logs "$PG_SERVICE"
+
+  replica:
+    name: ${{ matrix.name }}
+    needs: plan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.replicas) }}
+    env:
+      PG_MAJOR: ${{ matrix.major }}
+      CDC_TEST_REPLICA_DSNS: >-
+        {"${{ matrix.major }}": {"primary": "host=127.0.0.1 port=${{ matrix.primary_port }} dbname=cdc_phase0 user=postgres password=phase0-local-only",
+        "standby": "host=127.0.0.1 port=${{ matrix.standby_port }} dbname=cdc_phase0 user=postgres password=phase0-local-only"}}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --dev --locked
+      - run: docker compose --profile replica up -d --wait "replica$PG_MAJOR-primary" "replica$PG_MAJOR-standby"
+      - name: Run replica cases
+        env:
+          PYTHONPATH: tests
+        run: >-
+          uv run pytest -q -rs --ignore=tests/test_ssh_sshd.py -m replica
+          -p pg_compat --pg-compat-profile=replica --durations=0
+      - if: failure()
+        run: docker compose --profile replica logs "replica$PG_MAJOR-primary" "replica$PG_MAJOR-standby"
+
+  verify:
+    name: Verify PostgreSQL checks
+    if: always()
+    needs: [plan, tests, replica]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    env:
+      EXPECTED_POSTGRES_JOBS: ${{ needs.plan.outputs.expected }}
+      GH_TOKEN: ${{ github.token }}
+      CHECKS: ${{ toJSON(needs) }}
+    steps:
+      - run: jq -e 'length == 3 and all(.[]; .result == "success")' <<< "$CHECKS"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs?filter=latest&per_page=100" |
+            python3 scripts/ci_postgres.py verify

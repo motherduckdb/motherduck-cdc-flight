@@ -65,6 +65,7 @@ def test_a_slot_that_hits_the_race_is_recreated_under_the_same_name(monkeypatch,
     assert "slot s1 was unusable at creation (PostgreSQL decoding race); recreated" in caplog.text
 
 
+@pytest.mark.pg_compat("three_races")
 def test_three_races_raise_slot_unusable_and_leave_no_slot(monkeypatch):
     fake = Fake([race_error()] * 3)
     monkeypatch.setattr(capture, "query", fake.query)
@@ -220,6 +221,7 @@ def _stream(dsn, slot):
 
 
 @pytest.mark.postgres
+@pytest.mark.pg_compat("trial_decode")
 def test_no_slot_create_slot_returns_hits_the_race_under_concurrent_ddl(raced_database, caplog):
     """The gate: another session creates and alters tables while slots are created. Every slot
     create_slot returns streams cleanly, after its raced tables get changes first."""
@@ -282,6 +284,7 @@ def test_no_slot_create_slot_returns_hits_the_race_under_concurrent_ddl(raced_da
 
 
 @pytest.mark.postgres
+@pytest.mark.pg_compat("recover_present")
 def test_recover_slot_takes_a_slot_that_cant_decode_and_nothing_restarts_from_the_log(
     stores,
     populated,  # noqa: F811

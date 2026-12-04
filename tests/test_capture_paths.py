@@ -115,6 +115,7 @@ def test_check_without_create_objects_never_creates_a_slot(pg_phase1, monkeypatc
 
 
 @pytest.mark.postgres
+@pytest.mark.pg_compat("slot_create")
 def test_bootstrap_creates_the_configured_slot_once(pg_phase1, monkeypatch):  # noqa: F811
     source, config = pg_phase1
     seen, real = [], capture.create_slot

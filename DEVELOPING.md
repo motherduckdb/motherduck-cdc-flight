@@ -91,10 +91,12 @@ before deleting them. The local Compose password is only a test fixture credenti
 
 The same suite runs on PostgreSQL 13 and 18. Those servers are behind the `matrix` compose
 profile on ports 55413 and 55418; see [the version matrix](dev-docs/test-map.md#postgresql-version-matrix).
-CI runs lint and PostgreSQL coverage on 13, 16 and 18 on every pull request,
-markdown-only ones included, without MotherDuck. Five DuckDB-only modules run once on
-PG16 per PR and on all three majors on pushes to `main`. The SSH job runs the online
-dependency closure on both platforms. See [CI](dev-docs/testing.md#ci-github-actions).
+CI runs lint, the full local suite on PG16, and PostgreSQL coverage on 13 and 18
+on every pull request, including Markdown-only PRs. PRs that change only Markdown
+under `docs/` run compatibility jobs on 13 and 18. The `full-matrix` label requires
+the full suite on all three versions, as do pushes to `main` and release builds.
+The SSH job runs the online dependency closure on both platforms. See
+[CI](dev-docs/testing.md#ci-github-actions).
 
 ```sh
 docker compose --profile matrix up -d --wait postgres13 postgres18

@@ -225,6 +225,7 @@ def test_the_byte_cap_still_flushes_first(stores, pg_phase1):  # noqa: F811
 
 
 @pytest.mark.postgres
+@pytest.mark.pg_compat("version_features")
 def test_empty_transactions_are_bounded_by_the_cap(stores, pg_phase1):  # noqa: F811
     """PostgreSQL 13 and 14 send a BEGIN/COMMIT for every transaction, even one that
     touched no published table: chunkless commits, which the unit count includes."""

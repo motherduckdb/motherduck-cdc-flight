@@ -113,6 +113,7 @@ def test_a_dropped_primary_key_holds_alone_until_restored(stores, schema_source)
 
 
 @pytest.mark.postgres
+@pytest.mark.pg_compat("version_features")
 def test_a_publication_row_filter_on_one_table_holds_it(stores, schema_source):  # noqa: F811
     source, ingest, log, backfill, apply = schema_source
     if int(query(source.con, "SHOW server_version_num")[0][0]) < 150000:
