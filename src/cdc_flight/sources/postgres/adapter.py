@@ -80,5 +80,9 @@ class PostgresAdapter:
     def describe(self, session, tables):
         raise NotImplementedError("routed through the adapter in R5")
 
-    def catalog_facts(self, session, relation_ids):
-        raise NotImplementedError("routed through the adapter in R5")
+    def catalog_facts(self, session, relation_ids, *, keys_only=False):
+        """{relation id: facts} for each id that still exists (a dropped table is absent), in
+        one statement; `keys_only` reads just the keys (ingest's start read)."""
+        from cdc_flight.preflight import catalog_facts
+
+        return catalog_facts(session, relation_ids, keys_only=keys_only)

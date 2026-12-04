@@ -22,13 +22,11 @@ from cdc_flight.positions import (
     PRIMARY,
     STANDBY,
     current_lsn,
-    current_sql,
     receive_lsn,
     role_of,
     slots_now,
 )
 from cdc_flight.preflight import (
-    catalog_facts,
     check,
     connect,
     qualified,
@@ -159,11 +157,12 @@ def standby_diagnostics(row, interval):
     )
 
 
-def catalog_keys(regular, info, *, keys_only=False, role=PRIMARY):
+def catalog_keys(regular, info, config, *, keys_only=False):
     """(observed keys, the facts of every managed table, checked LSN): one catalog
-    statement for all tables (preflight.catalog_facts; only the keys for the start
-    read), then the WAL position."""
-    facts = catalog_facts(regular, [t["oid"] for t in info.tables], keys_only=keys_only)
+    statement for all tables (the adapter's catalog_facts; only the keys for the start
+    read), then the source's current position."""
+    tables = [t["oid"] for t in info.tables]
+    facts = SOURCE.catalog_facts(regular, tables, keys_only=keys_only)
     observed = {}
     for t in info.tables:
         if t.get("append"):
@@ -173,8 +172,7 @@ def catalog_keys(regular, info, *, keys_only=False, role=PRIMARY):
         if t["oid"] in facts:
             observed[t["oid"]] = facts[t["oid"]]["key"]
     # Read after the keys: a change they missed happened after this position.
-    checked = query(regular, current_sql(role))[0][0]
-    return observed, facts, int(checked)
+    return observed, facts, SOURCE.current_position(regular, config).lsn
 
 
 def membership(log, info):
@@ -191,8 +189,8 @@ def membership(log, info):
     )
 
 
-def record_catalog_keys(log, regular, info, boundary, role=PRIMARY):
-    observed, _, checked = catalog_keys(regular, info, keys_only=True, role=role)  # the start read
+def record_catalog_keys(log, regular, info, boundary, config):
+    observed, _, checked = catalog_keys(regular, info, config, keys_only=True)  # the start read
     log.record_keys(observed, boundary, checked)
 
 
@@ -429,7 +427,7 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         observe["label_guard"] = Guard.from_connection(regular)
         # Keys read now, under the lease, held for everything captured so far.
         # Preflight's view predates the lease and may be stale.
-        record_catalog_keys(log, regular, info, boundary, role_of(config.heartbeat_writer))
+        record_catalog_keys(log, regular, info, boundary, config)
         try:
             observe["slots"] = observed_slots(
                 regular,
@@ -739,9 +737,7 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
             collect()
         # Re-read keys after the last durable flush: a key change during this
         # run is caught before apply can pass this run's checkpoint.
-        observed, facts, checked = catalog_keys(
-            regular, info, role=role_of(config.heartbeat_writer)
-        )
+        observed, facts, checked = catalog_keys(regular, info, config)
         partial = backend.partial(spool)
         # Keys, progress, the final status and the release commit together. The
         # lease is released before cleanup closes the stream, so its last status

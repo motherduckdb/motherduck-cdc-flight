@@ -50,7 +50,7 @@ class SourceAdapter(Protocol):
     def write_marker(self, session, config, token: str) -> None
     def chunk_reader(self, session, table, columns, keys, types) -> ChunkReader
     def describe(self, session, tables) -> dict     # table -> TableFacts (stable relation id, key, columns)
-    def catalog_facts(self, session, relation_ids) -> dict
+    def catalog_facts(self, session, relation_ids, *, keys_only=False) -> dict  # since R5
 
 class ChangeStream(Protocol):                       # since R4
     def check(self, verify, regular) -> None

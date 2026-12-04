@@ -121,7 +121,6 @@ def test_current_position_sends_todays_sql():
         ("write_marker", (None, None, None)),
         ("chunk_reader", (None, None, None, None, None)),
         ("describe", (None, None)),
-        ("catalog_facts", (None, None)),
     ],
 )
 def test_the_seams_of_later_prs_are_not_wired_yet(method, args):
@@ -152,6 +151,24 @@ def test_retention_is_the_slot_check_with_the_runs_role(monkeypatch):
     Config.heartbeat_writer = "external"
     pg.retention("s", Config, "slot_2", core.Position(9))
     assert seen == [("s", "slot_2", 9, PRIMARY), ("s", "slot_2", 9, STANDBY)]
+
+
+def test_catalog_facts_is_preflights_read(monkeypatch):
+    """R5a: ingest's catalog reads through the adapter, the full read and the keys-only
+    start read alike, with the same ids."""
+    from cdc_flight import preflight
+
+    seen = []
+
+    def facts(con, oids, *, keys_only=False):
+        seen.append((con, list(oids), keys_only))
+        return {7: {"key": ["id"]}}
+
+    monkeypatch.setattr(preflight, "catalog_facts", facts)
+    pg = PostgresAdapter()
+    assert pg.catalog_facts("s", [7, 9]) == {7: {"key": ["id"]}}
+    pg.catalog_facts("s", [7], keys_only=True)
+    assert seen == [("s", [7, 9], False), ("s", [7], True)]
 
 
 class FakeReplication:
