@@ -4,8 +4,12 @@ inconclusive, never a pass. Local DuckDB only: the MotherDuck placement lives in
 test_retention's allowlisted case."""
 
 import re
+from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
+from shutil import copyfile
 
+import duckdb
 import pytest
 from srcscan import rel, src_files
 from test_compaction import config, days_log
@@ -14,11 +18,14 @@ from test_expiry import vars_of
 from test_ingest_log2 import build, log2  # noqa: F401 (fixture)
 from test_phase2 import Harness
 
+from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.compact import run_compaction
+from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.core.log.retention2 import Retention2
 from cdc_flight.core.ops import audits
-from cdc_flight.core.runtime.config import BackfillConfig
+from cdc_flight.core.runtime.config import ApplyConfig, BackfillConfig
+from cdc_flight.store import Store
 
 DAYS = ["20260101", "20260102", "20260103"]
 
@@ -70,22 +77,140 @@ def add_generation(h, generation_id, state, *, expires_after=None, catchup=0):
     )
 
 
-@pytest.fixture
-def healthy(stores, tmp_path):
-    """Three days of changes, every table applied and pinned, a mirror with the
-    backfill's generation columns: no floor yet."""
+def seed_store(stores, tmp_path):
+    """Three days applied and pinned, with the backfill's generation columns."""
     h = Harness(stores, tmp_path)
     Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
     days_log(h, DAYS)
     return h
 
 
-@pytest.fixture
-def compacted(healthy):
-    """The healthy store after a compaction run: two days dropped, a floor."""
-    result = run_compaction(config(healthy), healthy.store.con)
+def compact_store(h):
+    result = run_compaction(config(h), h.store.con)
     assert result.status == "done" and result.days == DAYS[:2]
-    return healthy
+
+
+IMAGE_DATABASES = ("audit_log", "audit_mirror")
+
+
+@dataclass(frozen=True)
+class AuditImage:
+    directory: Path
+    ingest: IngestConfig2
+    apply: ApplyConfig
+
+
+@dataclass
+class AuditStore:
+    store: Store
+    log: IngestLog2
+    apply: ApplyRun
+    config: ApplyConfig
+
+
+@contextmanager
+def open_store(directory):
+    database, mirror = IMAGE_DATABASES
+    mirror_path = str(directory / f"{mirror}.duckdb").replace("'", "''")
+    with duckdb.connect(str(directory / f"{database}.duckdb")) as con:
+        con.execute(f"ATTACH '{mirror_path}' AS {mirror}")
+        con.execute("SET TimeZone='UTC'")
+        store = Store(con, database, mirror)
+        try:
+            yield store
+        finally:
+            store.release_all()
+
+
+def build_image(directory, *, compact):
+    with open_store(directory) as store:
+        store.initialize()
+        h = seed_store((store, None), directory)
+        if compact:
+            compact_store(h)
+        image = AuditImage(directory, h.ingest_config, h.config)
+    # All connections are closed before making the two files immutable.
+    assert not list(directory.glob("*.wal"))
+    for database in IMAGE_DATABASES:
+        (directory / f"{database}.duckdb").chmod(0o444)
+    return image
+
+
+@contextmanager
+def open_copy(image, directory):
+    for database in IMAGE_DATABASES:
+        filename = f"{database}.duckdb"
+        copyfile(image.directory / filename, directory / filename)
+    with open_store(directory) as store:
+        yield AuditStore(
+            store,
+            IngestLog2(store.con, image.ingest),
+            ApplyRun(store.con, image.apply),
+            image.apply,
+        )
+
+
+# Preserve the [local] node IDs previously supplied by the stores fixture.
+@pytest.fixture(scope="session", params=["local"])
+def audit_images(request, tmp_path_factory):
+    images = {}
+
+    def for_mode(mode):
+        if mode not in images:
+            directory = tmp_path_factory.mktemp(f"audit-{request.param}-{mode}-image")
+            images[mode] = build_image(directory, compact=mode == "compacted")
+        return images[mode]
+
+    return for_mode
+
+
+@pytest.fixture
+def healthy(audit_images, tmp_path):
+    with open_copy(audit_images("healthy"), tmp_path) as h:
+        yield h
+
+
+@pytest.fixture
+def compacted(audit_images, tmp_path):
+    with open_copy(audit_images("compacted"), tmp_path) as h:
+        yield h
+
+
+def audit_state(h):
+    report, snapshot = run(h)
+    assert report.ok, report.render()
+    # Independent builds assign new generation UUIDs. Compare pins through the
+    # relation that owns each generation, retaining pin ownership, epoch and LSN.
+    generations = {
+        generation: relation for relation, (generation, _, _, _) in snapshot.applied.items()
+    }
+    pins = {
+        owner: (generations[generation], epoch, lsn)
+        for owner, (generation, epoch, lsn) in snapshot.pins.items()
+    }
+    leases = (
+        sql(h, "SELECT token,holder,expires_at FROM {s}source").fetchall(),
+        sql(h, "SELECT token,holder,expires_at FROM {s}retention").fetchall(),
+        sql(
+            h, "SELECT relation_id,token,holder,expires_at FROM {m}apply_state ORDER BY relation_id"
+        ).fetchall(),
+        sql(
+            h, "SELECT relation_id,token,holder,expires_at FROM {m}generations ORDER BY relation_id"
+        ).fetchall(),
+    )
+    return snapshot.checkpoint, snapshot.floor, pins, leases, report.findings
+
+
+@pytest.mark.parametrize("mode", ["healthy", "compacted"])
+def test_audit_image_copy_matches_a_fresh_build(audit_images, stores, tmp_path, mode):
+    fresh = seed_store(stores, tmp_path)
+    if mode == "compacted":
+        compact_store(fresh)
+    image = audit_images(mode)
+    directory = tmp_path / "private-copy"
+    directory.mkdir()
+    with open_copy(image, directory) as copied:
+        assert audit_state(copied) == audit_state(fresh)
 
 
 # Healthy stores -------------------------------------------------------------------
