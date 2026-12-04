@@ -25,6 +25,7 @@ from cdc_flight.config import identifier, lsn_text
 from cdc_flight.ingest_log import REASONS, LeaseBusy, SourceMismatch, leased
 from cdc_flight.positions import PRIMARY, flush_sql, role_of
 from cdc_flight.preflight import STATEMENT_TIMEOUT, connect, query
+from cdc_flight.sources.postgres import capture
 
 
 class EpochError(RuntimeError):
@@ -144,9 +145,11 @@ class Waiting(RuntimeError):
 
 
 def _bounded(con, seconds, statement, args, message):
+    """Run `statement` (SQL with `args`, or a callable taking the connection) under a
+    statement timeout of `seconds`; a cancel raises Waiting(message)."""
     query(con, f"SET statement_timeout='{int(seconds * 1000)}ms'")
     try:
-        query(con, statement, args)
+        statement(con) if callable(statement) else query(con, statement, args)
     except psycopg2.errors.QueryCanceled:
         raise Waiting(message) from None
     finally:
@@ -228,8 +231,8 @@ def _recreate(con, config, observed, new_epoch, database, fault, created):
         _bounded(
             con,
             min(CREATE_SECONDS, config.slot_wait_seconds) if standby else CREATE_SECONDS,
-            "SELECT * FROM pg_create_logical_replication_slot(%s,'pgoutput')",
-            [name],
+            lambda c: capture.create_slot(c, name),
+            None,
             STANDBY_WAITING
             if standby
             else "creating the new slot waits for running source transactions; retry",
@@ -330,7 +333,7 @@ def _drop_quietly(con, name, database):
             return None
         if info["active"] or info["plugin"] != "pgoutput" or info["database"] != database:
             return name
-        query(con, "SELECT pg_drop_replication_slot(%s)", [name])
+        capture.drop_slot(con, name)
         return None
     except Exception:
         return name
