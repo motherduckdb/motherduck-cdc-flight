@@ -195,6 +195,48 @@ def test_hooks_are_exclusive_when_nested():
     assert totals["outer"][1] < totals["inner"][1]  # the nested call's time is the inner's
 
 
+def test_a_hook_that_never_fires_is_reported_and_a_group_needs_one():
+    """A hook on a method nothing calls (renamed, or bypassed by a new entry point) is
+    reported, so the rep fails instead of timing zero; one hook of a group is enough."""
+
+    class Owner:
+        def called(self):
+            pass
+
+        def dead(self):
+            pass
+
+        def python_merge(self):
+            pass
+
+        def sql_merge(self):
+            pass
+
+    hooks = ab.Hooks()
+    hooks.install(Owner, "called", "called")
+    hooks.install(Owner, "dead", "dead")
+    hooks.install(Owner, "python_merge", "merge", "apply_merge")
+    hooks.install(Owner, "sql_merge", "sql_merge", "apply_merge")
+    Owner().called()
+    ingest = hooks.summary()
+    hooks.reset()
+    Owner().sql_merge()
+    assert hooks.unfired(ingest, hooks.summary()) == ["dead"]
+    hooks.reset()
+    assert hooks.unfired(ingest, hooks.summary()) == ["apply_merge", "dead"]
+
+
+def test_the_f2_arm_groups_its_merges_and_expects_fold_stats():
+    spec = importlib.util.spec_from_file_location("arm_f2_hooks", ROOT / "scripts/perf/arm_f2.py")
+    arm = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(arm)
+    entries = arm.hooks()
+    groups = {e[2]: (e[3] if len(e) > 3 else e[2]) for e in entries}
+    assert groups["merge"] == groups["sql_merge"] == "apply_merge"
+    assert all(groups[k] == k for k in groups if k not in ("merge", "sql_merge"))
+    assert arm.expects_fold_stats()  # this tree has the SQL fold (sql_path)
+
+
 # Wire: the default-route interface only ----------------------------------------------
 
 ROUTES = """Iface\tDestination\tGateway\tFlags\tRefCnt\tUse\tMetric\tMask\tMTU\tWindow\tIRTT
