@@ -326,10 +326,10 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
         for n in sorted(modules)
         if "ReplicationStream(" in _path(n).read_text() and n != "replication"
     ]
-    assert users == ["bootstrap", "sources.postgres.adapter"]
-    adapter = (ROOT / "src/cdc_flight/sources/postgres/adapter.py").read_text()
-    assert "ReplicationStream(connection_options(config)" in adapter
-    assert "SOURCE.open_stream(config" in (ROOT / "src/cdc_flight/ingest.py").read_text()
+    assert users == ["bootstrap", "sources.postgres.stream"]
+    stream = (ROOT / "src/cdc_flight/sources/postgres/stream.py").read_text()
+    assert "ReplicationStream(connection_options(config)" in stream
+    assert "stream.open_stream(config" in (ROOT / "src/cdc_flight/ingest.py").read_text()
     bootstrap = (ROOT / "src/cdc_flight/bootstrap.py").read_text()
     assert "ReplicationStream(connection_options(config)" in bootstrap
 
