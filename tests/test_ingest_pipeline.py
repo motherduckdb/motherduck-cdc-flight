@@ -29,6 +29,7 @@ import cdc_flight.ingest as ingest_module
 from cdc_flight import format2 as f2
 from cdc_flight.ingest import run_once
 from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
+from cdc_flight.pgoutput import decode
 from cdc_flight.preflight import check, connect, connection_options, query
 from cdc_flight.replication import ReplicationStream
 from cdc_flight.spool2 import Spool as Spool2
@@ -174,7 +175,9 @@ class Harness:
 
     def _wrap_spool(self, monkeypatch):
         harness, cls = self, self.spool_class
-        init, feed = cls.__init__, cls.feed
+        # Ingest feeds the adapter stream's decoded messages (R4): hook feed_decoded; the
+        # respool decodes and calls the unhooked one (feed would reach the hook).
+        init, feed = cls.__init__, cls.feed_decoded
         self.original_feed = feed
 
         def record_init(spool, *args, **kwargs):
@@ -200,7 +203,7 @@ class Harness:
 
                 monkeypatch.setattr(cls, name, emitting)
 
-        def recorded_feed(spool, payload):
+        def recorded_feed(spool, msg, payload):
             if harness.crash_feed_when_busy and harness.busy:
                 harness.crash_feed_when_busy = False
                 harness.fed += 1  # releases a held append
@@ -210,7 +213,7 @@ class Harness:
             harness.payloads.append(bytes(payload))
             harness.depth += 1
             try:
-                items = feed(spool, payload)
+                items = feed(spool, msg, payload)
             finally:
                 harness.depth -= 1
             harness.fed += 1
@@ -218,7 +221,7 @@ class Harness:
             return items
 
         monkeypatch.setattr(cls, "__init__", record_init)
-        monkeypatch.setattr(cls, "feed", recorded_feed)
+        monkeypatch.setattr(cls, "feed_decoded", recorded_feed)
 
     def _wrap_replication(self, monkeypatch):
         harness = self
@@ -268,7 +271,7 @@ class Harness:
         cls.__init__(fresh, *self.spool_args, **self.spool_kwargs)
         items = []
         for payload in self.payloads:
-            items += self.original_feed(fresh, payload)
+            items += self.original_feed(fresh, decode(payload), payload)
         if cls is Spool2:
             items += fresh.close()
         return {(c.id, c.digest, c.chain_digest) for c in items if isinstance(c, CHUNKS)}

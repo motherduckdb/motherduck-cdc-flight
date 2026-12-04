@@ -15,7 +15,7 @@ from time import perf_counter, thread_time  # timing lines only (tests fake `tim
 import duckdb
 from psycopg2 import sql
 
-from cdc_flight import pg_ca
+from cdc_flight.core.adapter import Position
 from cdc_flight.ingest_backend import Backend2
 from cdc_flight.ingest_log import FenceLost, GuardedIngestConflict, LeaseBusy, SourceMismatch
 from cdc_flight.positions import (
@@ -30,17 +30,20 @@ from cdc_flight.positions import (
 from cdc_flight.preflight import (
     catalog_facts,
     check,
-    check_formats,
     connect,
-    connection_options,
     qualified,
     query,
 )
-from cdc_flight.replication import ReplicationStream
 from cdc_flight.retention import is_conflict
 from cdc_flight.source_label import Guard
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 logger = logging.getLogger(__name__)
+
+
+# The source adapter (dev-docs/sources.md). Ingest is PostgreSQL's until stores record a
+# kind (R7); core.adapter never imports an adapter, so only source commands load one.
+SOURCE = PostgresAdapter()
 
 
 def cpu_counters():
@@ -544,17 +547,14 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
                 fenced(at)
                 last_renew = at  # this renew counts: no second one right after
 
-        # This stream sends every status update itself (see replication.py), so
-        # feedback never exceeds the durable checkpoint.
-        replication = ReplicationStream(connection_options(config), fence=fence)
-        pg_ca.note_in_use(replication.conn.ssl_in_use)  # the negotiated state (cdc_ops)
-        # pgoutput renders values in this session: check its formats on every run,
-        # not only in preflight (a different driver could set them differently).
-        backend.verify_session(replication.show, regular)
-        check_formats(replication.show)
+        # The source's change stream (the adapter's; PostgreSQL: a replication stream that
+        # sends every status update itself, see replication.py), so feedback never exceeds
+        # the durable checkpoint. Assigned before its checks, so cleanup closes it.
+        replication = SOURCE.open_stream(config, fence=fence)
+        replication.check(backend.verify_session, regular)
         if fault:
             fault("before_stream")
-        replication.start(log.slot_name, boundary, config.publication)
+        replication.start(config, log.slot_name, Position(boundary))
         if fault:
             fault("after_start")
         log.run_status(run_id, "running")
@@ -572,7 +572,7 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
 
         def feedback():
             nonlocal last_status
-            replication.acknowledge(boundary)
+            replication.acknowledge(Position(boundary))
             last_status = time.monotonic()
 
         def wait(task):
@@ -740,8 +740,8 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
                 timeout = min(0.02, config.status_seconds)
             else:
                 timeout = 0 if pending else min(0.1, config.status_seconds)
-            message = replication.read(timeout)
-            items = [*spool.feed(message.payload)] if message else []
+            item = replication.read(timeout)
+            items = [*spool.feed_decoded(item.message, item.payload)] if item else []
             # Poll even on idle reads and while the worker owns the destination.
             # These hooks only operate on memory; emitted chunks queue in order.
             items.extend(backend.poll(spool))

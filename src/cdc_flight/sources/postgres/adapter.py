@@ -52,8 +52,15 @@ class PostgresAdapter:
     def drop_capture(self, session, config):
         raise NotImplementedError("routed through the adapter in R5")
 
-    def open_stream(self, config, start, binding):
-        raise NotImplementedError("routed through the adapter in R4")
+    def open_stream(self, config, *, fence):
+        """A connected replication stream, not yet started (ingest checks, then starts it).
+        `fence(lsn)` runs before every new status value, as ReplicationStream's."""
+        from cdc_flight.pg_connect import connection_options
+        from cdc_flight.replication import ReplicationStream
+        from cdc_flight.sources.postgres.stream import PostgresStream
+
+        replication = ReplicationStream(connection_options(config), fence=fence)
+        return PostgresStream(replication, config.max_event_bytes)
 
     def retention(self, session, config, confirmed):
         raise NotImplementedError("routed through the adapter in R4")

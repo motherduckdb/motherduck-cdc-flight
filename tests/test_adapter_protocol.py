@@ -118,7 +118,6 @@ def test_current_position_sends_todays_sql():
     [
         ("ensure_capture", (None, None)),
         ("drop_capture", (None, None)),
-        ("open_stream", (None, None, None)),
         ("retention", (None, None, None)),
         ("write_marker", (None, None, None)),
         ("chunk_reader", (None, None, None, None, None)),
@@ -130,6 +129,81 @@ def test_the_seams_of_later_prs_are_not_wired_yet(method, args):
     kwargs = {"create": False} if method == "ensure_capture" else {}
     with pytest.raises(NotImplementedError, match=r"in R[45]"):
         getattr(PostgresAdapter(), method)(*args, **kwargs)
+
+
+class FakeReplication:
+    """ReplicationStream's surface as ingest drives it, recording each call."""
+
+    def __init__(self, wires):
+        self.calls, self.wires = [], list(wires)
+
+        class Conn:
+            ssl_in_use = False
+
+        self.conn = Conn()
+
+    def show(self, name):
+        self.calls.append(("show", name))
+        return {"DateStyle": "ISO, MDY", "IntervalStyle": "postgres", "TimeZone": "UTC",
+                "extra_float_digits": "3", "bytea_output": "hex"}.get(name, "")  # fmt: skip
+
+    def start(self, slot, lsn, publication):
+        self.calls.append(("start", slot, lsn, publication))
+
+    def read(self, timeout):
+        self.calls.append(("read", timeout))
+        if not self.wires:
+            return None
+        return replication.XLogData(0, 0, self.wires.pop(0))
+
+    def acknowledge(self, lsn):
+        self.calls.append(("acknowledge", lsn))
+
+    def close(self):
+        self.calls.append(("close",))
+
+
+def test_the_stream_makes_todays_replication_calls_and_yields_the_wire(monkeypatch):
+    """R4a: ingest's loop through the adapter's stream. The calls reach ReplicationStream as
+    before, and each item is the decoded pgoutput message with its wire, which is what the
+    spool digests (the payload contract in dev-docs/sources.md)."""
+    import pgstream
+
+    from cdc_flight import pg_ca
+    from cdc_flight.pgoutput import decode
+    from cdc_flight.sources.postgres.stream import PostgresStream
+
+    monkeypatch.setattr(pg_ca, "note_in_use", lambda used: None)
+    wire = pgstream.begin(100, 100, 7)
+    fake = FakeReplication([wire])
+    stream = PostgresStream(fake, 1 << 20)
+    assert isinstance(stream, core.ChangeStream)
+    verified = []
+    stream.check(lambda show, regular: verified.append(regular), "r")
+    assert verified == ["r"]
+
+    class Config:
+        publication = "pub"
+
+    stream.start(Config, "slot", core.Position(42))
+    item = stream.read(1.0)
+    assert item == core.StreamItem(decode(wire), wire)
+    assert stream.read(1.0) is None
+    stream.acknowledge(core.Position(43))
+    stream.close()
+    assert [c for c in fake.calls if c[0] != "show"] == [
+        ("start", "slot", 42, "pub"), ("read", 1.0), ("read", 1.0), ("acknowledge", 43), ("close",),
+    ]  # fmt: skip
+
+
+def test_the_stream_keeps_the_size_limit():
+    import pgstream
+
+    from cdc_flight.sources.postgres.stream import PostgresStream
+
+    wire = pgstream.insert(101, ("1", "x" * 64))
+    with pytest.raises(ValueError, match="max_event_bytes"):
+        PostgresStream(FakeReplication([wire]), 8).read(1.0)
 
 
 @pytest.mark.postgres
