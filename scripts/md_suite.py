@@ -282,6 +282,13 @@ def run(argv, started):
                 f"md-suite: mode=concurrent start={stamp} cwd={ROOT} workers={workers} peak={sum(WORKERS.values())} slot={slot.name if slot else 'direct'} cap=600s deadline={deadline}\n"
             )
             output.write(f"md-suite: resource registry={resources}\n")
+            # Appended below when both phases end; after a forced exit (the outer watchdog),
+            # they stay where they are.
+            output.write(
+                "md-suite: phase output while running: "
+                + " ".join(f"{phase}={phase_logs[phase]}" for phase in phases)
+                + "\n"
+            )
             files = {phase: phase_logs[phase].open("w", buffering=1) for phase in phases}
             try:
                 codes, cancelled, failed = supervise_all(

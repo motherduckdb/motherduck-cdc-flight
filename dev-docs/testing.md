@@ -56,9 +56,10 @@ A machine that runs several suites at once can put a queue in front of the runne
 wait is reported separately and is outside the cap. A queue execs the same tracked
 supervisor; it cannot extend the deadline. A direct invocation of the tracked runner is
 already admitted and has no queue. Each run is up to ten workers (four remote and six
-local, at the same time), so admission counts ten per run, and concurrent runs share
-MotherDuck and local infrastructure. Timing under contention must be measured, not
-inferred by multiplying quiet-run timings.
+local, at the same time), so a queue admits one run at a time. Runs on one machine
+still share MotherDuck and local infrastructure with anything else running there.
+Timing under contention must be measured, not inferred by multiplying quiet-run
+timings.
 
 ## Coverage that remains, and coverage deliberately reduced
 
@@ -95,7 +96,8 @@ not satisfy the complete bounded suite's `--md-suite` contract.
 The runner writes progress/summary to the requested log and failed node ids to
 `<log>.results` as they happen. Each phase's pytest output goes to `<log>.remote` and
 `<log>.local` while it runs, and is appended to the log, each under a header, when both
-finish. Then come one status line per phase and the exit line, which carries each
+finish; the log's header names both files. After a forced exit by the outer watchdog,
+they aren't appended: read them where they are. Then come one status line per phase and the exit line, which carries each
 phase's exit code and `stopped_by` (the phase that failed first, `deadline`, or
 `none`). Timing events carry `suite_phase`, since both phases' workers are named gw0,
 gw1 and so on. A directory named `<log>.resources-<run-id>` holds

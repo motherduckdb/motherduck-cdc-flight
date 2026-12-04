@@ -220,6 +220,8 @@ def test_the_log_holds_both_phases_and_a_per_phase_exit_line(tmp_path, monkeypat
     )
     assert code == 0
     assert "mode=concurrent" in text and "workers=remote:-n4,local:-n6 peak=10" in text
+    log = tmp_path / "out/md-suite.log"
+    assert f"phase output while running: remote={log}.remote local={log}.local" in text
     assert text.index("phase remote output") < text.index("remote says hi")
     assert text.index("phase local output") < text.index("local says hi")
     assert "md-suite: phase remote: passed" in text and "md-suite: phase local: passed" in text
