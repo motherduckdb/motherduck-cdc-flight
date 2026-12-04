@@ -70,7 +70,7 @@ The rules and their defaults are listed in `cdc_flight/alert_rules.py`, `RULES`.
 | `ingest_absent` | page | no successful ingest reported for 5 × its schedule's interval |
 | `wal_retained` | page | retained WAL over 0.5 of the slot's WAL limit (`max_slot_wal_keep_size`) |
 | `wal_retained_bytes` | page | retained WAL over 50 GiB, when the source sets no WAL limit |
-| `slot_lost` | page | the slot is lost, missing or invalidated |
+| `slot_lost` | page | the slot is lost, missing or invalidated, or can't decode (a PostgreSQL race at its creation; then the "Recover slot" action and a resync of every table) |
 | `mirror_behind_page` | page | a table over 60 min behind the source |
 | `recovery_stuck` | page | a recovery (a new epoch) still incomplete after 6 h |
 | `new_epoch` | notify | a recovery started (the "Recover slot" or "Skip to LSN" action) |
