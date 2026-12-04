@@ -7,9 +7,9 @@ from test_format2_protocol import binding, config
 from test_spool2 import REL, transaction
 from wire_spool import WireSpool as Spool
 
-from cdc_flight.format2 import Chunk, UnitConfig
-from cdc_flight.ingest_log import SourceMismatch
-from cdc_flight.ingest_log2 import IngestConfig2, IngestLog2
+from cdc_flight.core.log.format2 import Chunk, UnitConfig
+from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 
 
 @pytest.fixture
@@ -107,7 +107,7 @@ def test_exception_after_commit_invalidates_days_before_retry(log2):
 def test_legacy_catalog_is_refused_before_ddl_or_lease_change(log2):
     from reference.legacy_store import create
 
-    from cdc_flight.runtime import open_log
+    from cdc_flight.core.runtime.runtime import open_log
 
     cfg = replace(
         log2.config,
@@ -260,7 +260,7 @@ def test_partition_cache_bound_drift_fails_before_a_replay_can_skip_a_day(log2):
 
 @pytest.mark.parametrize("kind", ["binding", "mapping", "config"])
 def test_recovery_mismatch_records_safe_needs_action_under_the_lease(log2, monkeypatch, kind):
-    from cdc_flight import format2
+    from cdc_flight.core.log import format2
 
     log2.append(build(log2)[:1], partition_day="20261106")
     if kind == "binding":
@@ -334,7 +334,7 @@ def test_recovery_preserves_two_descriptor_versions_in_one_durable_chunk(log2):
 
 
 def test_adjacent_commit_at_the_previous_unit_end_is_retained(log2):
-    from cdc_flight.format2 import UnitConfig
+    from cdc_flight.core.log.format2 import UnitConfig
 
     log2.activate_config(UnitConfig(revision=2, max_commits=1, chunk_frames=3))
     items = build(log2)
@@ -352,7 +352,7 @@ def test_adjacent_commit_at_the_previous_unit_end_is_retained(log2):
 def test_malformed_arrow_cells_and_projections_fail_before_guard(log2, monkeypatch, damage):
     import pyarrow as pa
 
-    from cdc_flight.format2 import FRAME_SCHEMA
+    from cdc_flight.core.log.format2 import FRAME_SCHEMA
 
     chunk = build(log2)[0]
     rows = chunk.table.to_pylist()
@@ -387,7 +387,7 @@ def test_missing_chunk_and_unit_metadata_cannot_duplicate_a_durable_prefix(log2)
 
 
 def test_stale_token_and_changed_active_revision_never_write(log2):
-    from cdc_flight.ingest_log import FenceLost
+    from cdc_flight.core.log.ingest_log import FenceLost
 
     items = build(log2)
     log2.recovery()
@@ -406,8 +406,8 @@ def test_stale_token_and_changed_active_revision_never_write(log2):
 def test_sql_unit_upsert_itself_cannot_overwrite_a_terminal(log2):
     from test_unit_plans import Recording
 
-    from cdc_flight.ingest_log2 import NULLABLE_UNIT
-    from cdc_flight.unit_store import UNIT_TYPES, metadata_parameter
+    from cdc_flight.core.log.ingest_log2 import NULLABLE_UNIT
+    from cdc_flight.core.log.unit_store import UNIT_TYPES, metadata_parameter
 
     recording = Recording(log2.con)
     log2.con = recording
@@ -560,8 +560,8 @@ def test_cache_bounds_protect_joint_metadata_loss_even_when_a_day_would_be_omitt
 
 
 def test_the_full_text_binding_is_persisted_and_readable_without_runtime_settings(log2):
-    from cdc_flight.config import ApplyConfig
-    from cdc_flight.unit_store import UnitReader
+    from cdc_flight.core.log.unit_store import UnitReader
+    from cdc_flight.core.runtime.config import ApplyConfig
 
     reader = UnitReader(
         log2.con, ApplyConfig(log2.config.source_id, (), database=log2.config.database)

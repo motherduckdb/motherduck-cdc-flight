@@ -37,7 +37,8 @@ import sys
 import threading
 from datetime import datetime, timezone
 
-from cdc_flight import distribution, logredact
+from cdc_flight import logredact
+from cdc_flight.core.runtime import distribution
 from cdc_flight.ops_schema import RUN_LOGS
 
 logger = logging.getLogger(__name__)
@@ -374,7 +375,7 @@ def flush(
     if capture is None:
         return None
     try:
-        from cdc_flight.ops import Ops, prune_window
+        from cdc_flight.core.ops.ops import Ops, prune_window
 
         rows = capture.take(result)
         if not rows:

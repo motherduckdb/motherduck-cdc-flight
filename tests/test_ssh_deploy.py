@@ -14,9 +14,9 @@ from pathlib import Path
 import paramiko
 import pytest
 
-from cdc_flight import ssh_tunnel
-from cdc_flight.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.deploy import build_flight
+from cdc_flight.sources.postgres import ssh_tunnel
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -48,7 +48,7 @@ def test_a_postgres_stub_bakes_the_tunnel_before_the_ca(command):
 @pytest.mark.parametrize("command", build_flight.PG_COMMANDS)
 def test_a_postgres_stub_bakes_the_tunnel_before_a_ca_file(command):
     """The same order with a CA file (--pg-ca-file) in place of a named CA."""
-    from cdc_flight import pg_ca
+    from cdc_flight.sources.postgres import ca as pg_ca
 
     if command in build_flight.ACTION_COMMANDS:
         pytest.skip("action commands need owner settings; covered through deploy below")

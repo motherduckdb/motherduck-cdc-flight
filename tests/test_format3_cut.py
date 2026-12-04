@@ -21,11 +21,11 @@ import pytest
 from test_sql_fold_e2e import FIXED, OID, TABLE, Side
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import format3 as f3
+from cdc_flight.core.apply.mirror import FORMAT3
+from cdc_flight.core.log import format3 as f3
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.ops.releases import LOG_READERS
 from cdc_flight.ingest_backend import Backend2
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.mirror import FORMAT3
-from cdc_flight.releases import LOG_READERS
 
 LAYOUT = FIXED[sorted(FIXED)[0]][0]
 
@@ -169,7 +169,7 @@ def test_no_cut_until_every_log_reader_runs_level_5(tmp_path):
         assert not run_cut(side)  # one log reader never ran
         stamp(side.log, level=FORMAT3 - 1)
         assert not run_cut(side)  # every reader recorded, one level below
-        from cdc_flight.releases import declare_absent
+        from cdc_flight.core.ops.releases import declare_absent
 
         stamp(side.log, skip=("epoch", "delete-source"))
         side.log.execute("DELETE FROM {s}releases WHERE command IN ('epoch','delete-source')")
@@ -213,7 +213,7 @@ def test_the_cut_itself_refuses_a_durable_open_unit(tmp_path):
 
 
 def test_declaring_a_command_absent_never_overwrites_its_stamp(tmp_path):
-    from cdc_flight.releases import declare_absent
+    from cdc_flight.core.ops.releases import declare_absent
 
     side = Side(tmp_path, "absent", "sql", LAYOUT, max_commits=1, apply_options={}, protocol=2)
     try:
@@ -234,7 +234,8 @@ def test_an_older_reader_refuses_the_cut_store(tmp_path, monkeypatch):
         commit(side, 100, cells(1))
         stamp(side.log)
         assert run_cut(side)
-        from cdc_flight import runtime, unit_store
+        from cdc_flight.core.log import unit_store
+        from cdc_flight.core.runtime import runtime
 
         # An older build reads format 2 only.
         monkeypatch.setattr(runtime, "READABLE", (2,))
@@ -262,7 +263,7 @@ def test_an_ingest_run_cuts_on_a_format2_day_and_the_mirror_equals_the_source(
     from test_backfill import BigWorkload, big_rows
     from test_phase2 import assert_mirror_equals_source
 
-    from cdc_flight.apply2 import Apply2
+    from cdc_flight.core.apply.apply2 import Apply2
     from cdc_flight.ingest import run_once
 
     source, other, ingest, log, backfill, retention = populated2

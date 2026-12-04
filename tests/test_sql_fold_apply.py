@@ -10,9 +10,9 @@ import pytest
 from srcscan import src_files
 from test_apply2 import OID, OTHER, OTHER_TABLE, START, TABLE, Env, ins
 
-from cdc_flight import apply2, sql_fold
-from cdc_flight.apply_run import ApplyRun
-from cdc_flight.unit_store import UnitReader
+from cdc_flight.core.apply import apply2, sql_fold
+from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.core.log.unit_store import UnitReader
 
 TABLES = (TABLE, OTHER_TABLE)
 PLAN = "WITH frames AS MATERIALIZED"
@@ -164,7 +164,7 @@ def test_a_binding_change_under_the_plan_holds_as_the_python_read_does(fresh, mo
 def test_the_precheck_clause_raises_a_constraint_error_carrying_the_marker():
     """If a DuckDB upgrade changes the class or drops the message, this fails in CI
     (ApplyRun maps only ConstraintException carrying the marker to the hold)."""
-    from cdc_flight.mirror import Column
+    from cdc_flight.core.apply.mirror import Column
 
     con = duckdb.connect()
     con.execute(

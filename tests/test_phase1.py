@@ -12,14 +12,16 @@ import conftest
 import pytest
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import format2 as f2
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.config import IngestConfig
-from cdc_flight.format2 import EVENT, Chunk, UnitComplete, UnitConfig
+from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log.format2 import EVENT, Chunk, UnitComplete, UnitConfig
+from cdc_flight.core.log.ingest_log import LeaseBusy, SourceMismatch
+from cdc_flight.core.log.ingest_log2 import IngestConfig2
+from cdc_flight.core.runtime.config import IngestConfig
+from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log import LeaseBusy, SourceMismatch
-from cdc_flight.ingest_log2 import IngestConfig2
-from cdc_flight.preflight import (
+from cdc_flight.source import Source
+from cdc_flight.sources.postgres.preflight import (
     PreflightError,
     TableInvalid,
     check,
@@ -27,8 +29,6 @@ from cdc_flight.preflight import (
     resolve,
     validate_table,
 )
-from cdc_flight.runtime import open_log
-from cdc_flight.source import Source
 
 # The local stores' text binding (test_format2_protocol's, by value: a fixture source).
 SETTINGS = tuple(
@@ -600,7 +600,7 @@ def test_a_role_that_owns_no_table_gets_the_owners_sql_and_then_creates_only_the
         assert f"TO {role};" in message and "CDC_CREATE_OBJECTS=1" in message
         # With create_objects: refused before creating anything (not RDS's raw error),
         # and before the store's bootstrap marker, so the retry needs no recovery.
-        from cdc_flight.runtime import _catalog
+        from cdc_flight.core.runtime.runtime import _catalog
 
         store = stores[0].con
         with pytest.raises(PreflightError) as refused:
@@ -1124,7 +1124,7 @@ def format2_chunk(lsn):
     from test_format2_protocol import config as f2_config
     from wire_spool import WireSpool as Spool2
 
-    from cdc_flight import format2 as f2
+    from cdc_flight.core.log import format2 as f2
 
     columns = (
         (1, "id", 25, -1),
@@ -1168,7 +1168,7 @@ def format2_chunk(lsn):
 def format2_frames_round_trip(log, lsn):
     import duckdb
 
-    from cdc_flight.spool2 import _small_frame_table
+    from cdc_flight.core.log.spool2 import _small_frame_table
 
     f2, chunk = format2_chunk(lsn)
     # The same real rows through the small-unit builder (B′'s path for one-row units):
@@ -1251,7 +1251,7 @@ def test_canonical_format_v1_golden(monkeypatch):
 
 @pytest.mark.postgres
 def test_lingering_source_reader_is_busy(stores, pg_phase1):
-    from cdc_flight.preflight import connect
+    from cdc_flight.sources.postgres.preflight import connect
 
     source, base = pg_phase1
     log, info = bootstrap_log(stores[0].con, base, create_objects=True)
@@ -1273,7 +1273,7 @@ def test_lingering_source_reader_is_busy(stores, pg_phase1):
 def test_acquire_write_conflict_returns_busy(config, log, stores):
     import duckdb
 
-    from cdc_flight.preflight import SourceInfo
+    from cdc_flight.sources.postgres.preflight import SourceInfo
 
     log.release()
     other = open_log(stores[1].con, config)
@@ -1295,7 +1295,7 @@ def test_acquire_write_conflict_returns_busy(config, log, stores):
 def test_preflight_carries_the_tunnels_key_exchange_warning(stores, pg_phase1, monkeypatch):
     """A tunnel whose key exchange isn't post-quantum adds its warning to preflight's
     (ssh_tunnel.kex_warning); without one, preflight's warnings are as before."""
-    from cdc_flight import ssh_tunnel
+    from cdc_flight.sources.postgres import ssh_tunnel
 
     _, config = pg_phase1
     plain = check(config, create_objects=True).warnings

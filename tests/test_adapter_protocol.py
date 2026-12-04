@@ -7,10 +7,12 @@ from decimal import Decimal
 
 import pytest
 
-from cdc_flight import format3, mirror, replication
 from cdc_flight.core import adapter as core
-from cdc_flight.positions import current_sql, role_of
+from cdc_flight.core.apply import mirror
+from cdc_flight.core.log import format3
+from cdc_flight.sources.postgres import replication
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
+from cdc_flight.sources.postgres.positions import current_sql, role_of
 
 
 def test_the_postgres_adapter_satisfies_the_protocols():
@@ -24,9 +26,9 @@ def test_the_postgres_adapter_satisfies_the_protocols():
 
 
 def test_the_errors_are_todays_classes():
-    from cdc_flight.ingest_common import SourceMismatch
-    from cdc_flight.pg_connect import PreflightError
-    from cdc_flight.retention_common import HistoryDropped
+    from cdc_flight.core.log.ingest_common import SourceMismatch
+    from cdc_flight.core.log.retention_common import HistoryDropped
+    from cdc_flight.sources.postgres.connect import PreflightError
 
     assert core.ERRORS == (SourceMismatch, HistoryDropped, PreflightError, mirror.Blocked)
 
@@ -132,8 +134,8 @@ def test_retention_is_the_slot_check_with_the_runs_role(monkeypatch):
     """R4b: ingest's slot check through the adapter, on the capture it names, at the durable
     checkpoint, with the role the heartbeat writer implies (a standby reads the conflict
     columns)."""
-    from cdc_flight.positions import PRIMARY, STANDBY
     from cdc_flight.sources.postgres import retention
+    from cdc_flight.sources.postgres.positions import PRIMARY, STANDBY
 
     seen = []
 
@@ -155,7 +157,7 @@ def test_retention_is_the_slot_check_with_the_runs_role(monkeypatch):
 def test_catalog_facts_is_preflights_read(monkeypatch):
     """R5a: ingest's catalog reads through the adapter, the full read and the keys-only
     start read alike, with the same ids."""
-    from cdc_flight import preflight
+    from cdc_flight.sources.postgres import preflight
 
     seen = []
 
@@ -248,8 +250,8 @@ def test_the_stream_makes_todays_replication_calls_and_yields_the_wire(monkeypat
     spool digests (the payload contract in dev-docs/sources.md)."""
     import pgstream
 
-    from cdc_flight import pg_ca
-    from cdc_flight.pgoutput import decode
+    from cdc_flight.sources.postgres import ca as pg_ca
+    from cdc_flight.sources.postgres.pgoutput import decode
     from cdc_flight.sources.postgres.stream import PostgresStream
 
     monkeypatch.setattr(pg_ca, "note_in_use", lambda used: None)
@@ -289,9 +291,9 @@ def test_the_stream_keeps_the_size_limit():
 def test_on_a_real_source_identity_and_position_match_todays_reads():
     """Against PostgreSQL: identity is the triple the core's identity check compares (system
     id, database OID, timeline), and the current position is an int Position."""
-    from cdc_flight.config import IngestConfig
-    from cdc_flight.epoch import identify
-    from cdc_flight.pg_connect import connect, query
+    from cdc_flight.core.runtime.config import IngestConfig
+    from cdc_flight.sources.postgres.connect import connect, query
+    from cdc_flight.sources.postgres.epoch import identify
 
     dsn = os.getenv("CDC_TEST_PG_DSN")
     if not dsn:

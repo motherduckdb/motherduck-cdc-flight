@@ -18,14 +18,14 @@ from test_phase1 import pg_phase1  # noqa: F401
 from test_phase2 import ITEMS, Wire, relation_message
 from wire_spool import WireSpool as Spool
 
-from cdc_flight import format3
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.config import IngestConfig
-from cdc_flight.format2 import Binding, UnitConfig
+from cdc_flight.core.log import format3
+from cdc_flight.core.log.format2 import Binding, UnitConfig
+from cdc_flight.core.log.ingest_log2 import IngestConfig2
+from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log2 import IngestConfig2
-from cdc_flight.preflight import check, connect, connection_options, query
-from cdc_flight.replication import ReplicationStream
+from cdc_flight.sources.postgres.preflight import check, connect, connection_options, query
+from cdc_flight.sources.postgres.replication import ReplicationStream
 
 
 def spool(config, keys, heartbeat_oid, start_lsn):
@@ -352,8 +352,8 @@ def test_normalizing_drops_only_identical_relation_repeats():
 def test_close_never_runs_the_fence_after_it_failed():
     """A failed fence leaves the value unacknowledged: close() sends no final status
     (which would fence again), never raises, and still finishes the connection."""
-    from cdc_flight.ingest_log import FenceLost
-    from cdc_flight.replication import ReplicationStream
+    from cdc_flight.core.log.ingest_log import FenceLost
+    from cdc_flight.sources.postgres.replication import ReplicationStream
 
     class Conn:
         finished = False

@@ -16,13 +16,13 @@ from test_phase2 import assert_mirror_equals_source
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
 from cdc_flight import explain
-from cdc_flight.apply import ApplyError, TableResult
 from cdc_flight.cli import apply_failed
+from cdc_flight.core.apply.apply import ApplyError, TableResult
+from cdc_flight.core.log.ingest_log import IngestLog
+from cdc_flight.core.log.retention import TableHeld, table_owner
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log import IngestLog
 from cdc_flight.membership import add_table, remove_table
-from cdc_flight.preflight import PreflightError, query
-from cdc_flight.retention import TableHeld, table_owner
+from cdc_flight.sources.postgres.preflight import PreflightError, query
 
 
 def slot_position(source, ingest):
@@ -144,8 +144,9 @@ def test_remove_table_is_refused_while_a_generation_is_active_and_force_logs_wal
 def test_there_is_one_lease_busy_class():
     """ingest_log and apply re-export one class, so no caller can catch the wrong one
     (found under load: membership caught ingest_log's around apply.acquire)."""
-    from cdc_flight import apply as apply_module
-    from cdc_flight import config, ingest_log
+    from cdc_flight.core.apply import apply as apply_module
+    from cdc_flight.core.log import ingest_log
+    from cdc_flight.core.runtime import config
 
     assert apply_module.LeaseBusy is ingest_log.LeaseBusy is config.LeaseBusy
 
@@ -375,8 +376,8 @@ def test_a_binding_registered_with_a_table_list_still_matches(stores, tmp_path):
     binding: they compare equal on everything else."""
     from test_format2_protocol import binding
 
-    from cdc_flight.config import IngestConfig
-    from cdc_flight.ingest_log2 import IngestConfig2
+    from cdc_flight.core.log.ingest_log2 import IngestConfig2
+    from cdc_flight.core.runtime.config import IngestConfig
 
     s, _ = stores
     base = IngestConfig(
@@ -505,7 +506,7 @@ def test_a_failed_publish_over_a_retired_mirror_frees_its_lease_at_once(stores, 
 
 @pytest.mark.postgres
 def test_a_stale_classification_does_not_re_hold_a_relabelled_table(stores, schema_source):  # noqa: F811
-    from cdc_flight.preflight import check
+    from cdc_flight.sources.postgres.preflight import check
 
     source, ingest, log, backfill, apply = schema_source
     schema = source.schema

@@ -22,15 +22,15 @@ from cdc_flight import action_flight as af
 from cdc_flight import delete_source as ds
 from cdc_flight import delete_source_flight as df
 from cdc_flight import membership_flight as mf
-from cdc_flight.apply_run import ApplyRun
-from cdc_flight.chain import FLIGHT_CONFIG
-from cdc_flight.compact import CompactConfig, run_compaction
-from cdc_flight.epoch import begin_epoch
+from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.core.log.compact import CompactConfig, run_compaction
+from cdc_flight.core.log.ingest_log import IngestLog
+from cdc_flight.core.log.retention import SourceDeleted
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.flightlog import Run
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log import IngestLog
-from cdc_flight.preflight import query
-from cdc_flight.retention import SourceDeleted
+from cdc_flight.sources.postgres.epoch import begin_epoch
+from cdc_flight.sources.postgres.preflight import query
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
 PG = pytest.mark.postgres
@@ -502,7 +502,7 @@ def test_check_lifecycle_treats_only_a_missing_column_as_active():
     """A transient failure is raised, never read as `not being deleted`."""
     import duckdb as ddb
 
-    from cdc_flight.retention import check_lifecycle
+    from cdc_flight.core.log.retention import check_lifecycle
 
     class Store:
         names = ("db", "s")

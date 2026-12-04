@@ -9,7 +9,8 @@ import re
 import duckdb
 import pytest
 
-from cdc_flight import alert_rules, alert_view, ops
+from cdc_flight import alert_rules, alert_view
+from cdc_flight.core.ops import ops
 
 NOW = dt.datetime.now(dt.timezone.utc)
 

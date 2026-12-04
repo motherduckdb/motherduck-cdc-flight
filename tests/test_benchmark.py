@@ -8,8 +8,8 @@ from pathlib import Path
 import pytest
 from psycopg2.extras import execute_values
 
-from cdc_flight.pgoutput import Decoder, event_dict, normalize
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.pgoutput import Decoder, event_dict, normalize
 
 
 @pytest.mark.postgres

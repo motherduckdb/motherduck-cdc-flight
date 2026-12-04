@@ -23,11 +23,11 @@ import duckdb
 import pyarrow as pa
 import pytest
 
-from cdc_flight import mirror, sql_fold
-from cdc_flight.apply import Apply
-from cdc_flight.format2 import FRAME_SCHEMA, NO_OLD, OLD_FULL, OLD_KEY, project
-from cdc_flight.mirror import Blocked, descriptor_columns, reconcile
-from cdc_flight.mirror2 import to_v1
+from cdc_flight.core.apply import mirror, sql_fold
+from cdc_flight.core.apply.apply import Apply
+from cdc_flight.core.apply.mirror import Blocked, descriptor_columns, reconcile
+from cdc_flight.core.apply.mirror2 import to_v1
+from cdc_flight.core.log.format2 import FRAME_SCHEMA, NO_OLD, OLD_FULL, OLD_KEY, project
 
 NULL, UNCH, TEXT = 1, 2, 3
 REL, OTHER = 101, 202

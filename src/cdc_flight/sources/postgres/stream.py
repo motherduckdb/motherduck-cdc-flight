@@ -4,10 +4,10 @@ the same order; read() hands the spool a decoded pgoutput message with its wire,
 and 3 digest (Spool.feed_decoded).
 """
 
-from cdc_flight import replication
 from cdc_flight.core.adapter import StreamItem
-from cdc_flight.pg_connect import connection_options
-from cdc_flight.pgoutput import decode
+from cdc_flight.sources.postgres import replication
+from cdc_flight.sources.postgres.connect import connection_options
+from cdc_flight.sources.postgres.pgoutput import decode
 
 
 def open_stream(config, *, fence):
@@ -26,8 +26,8 @@ class PostgresStream:
         """Session checks before the stream starts: the TLS state actually negotiated, the
         binding's settings on this walsender session (`verify`, the core's check), and the
         value formats pgoutput renders with."""
-        from cdc_flight import pg_ca
-        from cdc_flight.pg_connect import check_formats
+        from cdc_flight.sources.postgres import ca as pg_ca
+        from cdc_flight.sources.postgres.connect import check_formats
 
         pg_ca.note_in_use(self.replication.conn.ssl_in_use)  # the negotiated state (cdc_ops)
         # pgoutput renders values in this session: check its formats on every run,

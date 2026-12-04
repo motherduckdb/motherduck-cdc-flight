@@ -206,6 +206,10 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    - **How 0.4.0 lands:** a sequence of small PRs. The interfaces come first, then one mechanical file move.
      Then the source kind is recorded in each store, with a reference adapter and a conformance suite that
      every adapter must pass.
+   - **Done:** the interfaces and the capability modules, then the file move. The code is now in `core/` and
+     `sources/postgres/`, with an alias at each old path ([dev-docs/sources.md](dev-docs/sources.md), "The
+     layout"). Thirty modules stay flat until their seams land, each with its reason.
+   - **Next:** those seams, then the source kind recorded in each store.
    - **Safety:** PostgreSQL's change-log formats 2 and 3, their goldens and the fold rules don't change,
      and each PR keeps the existing tests' assertions and the SQL apply generates byte-identical.
    - **0.5.0:** a MySQL adapter on that seam:

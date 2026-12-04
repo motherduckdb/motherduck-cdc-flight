@@ -15,21 +15,21 @@ from dataclasses import replace
 from pathlib import Path
 
 import pytest
+from srcscan import is_shim
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
-from cdc_flight import preflight
-from cdc_flight.pg_connect import PreflightError
-from cdc_flight.sources.postgres import capture
+from cdc_flight.sources.postgres import capture, preflight
+from cdc_flight.sources.postgres.connect import PreflightError
 
 SRC = Path(__file__).resolve().parents[1] / "src/cdc_flight"
 
 CALLERS = {
     "create_slot": {
-        ("preflight", "check"),  # primary, first registration, create_objects only
-        ("standby", "create_standby_slot"),  # external mode, create_objects only
-        ("epoch", "_recreate"),  # the new-epoch path (recover and skip)
+        ("sources.postgres.preflight", "check"),  # primary, first registration, create_objects only
+        ("sources.postgres.standby", "create_standby_slot"),  # external mode, create_objects only
+        ("sources.postgres.epoch", "_recreate"),  # the new-epoch path (recover and skip)
     },
-    "drop_slot": {("epoch", "_drop_quietly")},  # the new-epoch path's cleanup
+    "drop_slot": {("sources.postgres.epoch", "_drop_quietly")},  # the new-epoch path's cleanup
 }
 
 
@@ -55,8 +55,8 @@ def _calls(tree, name):
 def test_only_the_known_paths_call_the_capture_writes(name):
     found = set()
     for path in SRC.rglob("*.py"):
-        if path.parts[-3:-1] == ("sources", "postgres"):
-            continue  # the capability package itself
+        if path.parts[-3:] == ("sources", "postgres", "capture.py") or is_shim(path):
+            continue  # the capability itself; an alias at an old flat path (R6)
         found |= {(_module(path), fn) for fn, _ in _calls(ast.parse(path.read_text()), name)}
     assert found == CALLERS[name]
 
@@ -65,7 +65,7 @@ def test_check_creates_only_past_its_create_objects_gate():
     """In preflight.check, both slot creations (the primary's capture.create_slot and the
     standby path's create_standby_slot) come after `if missing and not create_objects:
     raise`, or inside the rehearse branch, which itself requires create_objects."""
-    text = (SRC / "preflight.py").read_text()
+    text = (SRC / "sources/postgres/preflight.py").read_text()
     tree = ast.parse(text)
     check = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == "check")
     gate = next(

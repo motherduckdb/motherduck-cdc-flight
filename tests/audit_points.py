@@ -10,7 +10,7 @@ MotherDuck stores are audited only where `remote=True`: one budgeted placement
 (test_retention's allowlisted case). Never in teardown or in compaction.
 """
 
-from cdc_flight import audits
+from cdc_flight.core.ops import audits
 
 NO_BACKFILL = ("C4", "B6")
 

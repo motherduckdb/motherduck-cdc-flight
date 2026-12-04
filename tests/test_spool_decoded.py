@@ -10,7 +10,7 @@ import pytest
 import test_exclusion_spool as ex3
 import test_spool2 as s2
 
-from cdc_flight.pgoutput import decode
+from cdc_flight.sources.postgres.pgoutput import decode
 
 COLS3 = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "b", 25, -1))
 
@@ -103,10 +103,10 @@ WIRE_FEED = """def feed(self, wire):
 def test_the_core_spool_has_no_wire_feed_and_imports_no_pgoutput():
     import ast
 
-    from cdc_flight.spool2 import Spool
+    from cdc_flight.core.log.spool2 import Spool
 
     assert not hasattr(Spool, "feed")
-    tree = ast.parse((SRC / "spool2.py").read_text())
+    tree = ast.parse((SRC / "core/log/spool2.py").read_text())
     imported = {
         n.module if isinstance(n, ast.ImportFrom) else a.name
         for n in ast.walk(tree)  # function-level imports too
@@ -121,7 +121,7 @@ def test_the_wire_feed_is_the_old_spool_feed_verbatim():
 
     from wire_spool import WireSpool
 
-    from cdc_flight.spool2 import Spool
+    from cdc_flight.core.log.spool2 import Spool
 
     tree = ast.parse((SRC.parents[1] / "tests/wire_spool.py").read_text())
     cls = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "WireSpool")

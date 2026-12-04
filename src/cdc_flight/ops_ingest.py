@@ -4,12 +4,12 @@ import json
 import logging
 import uuid
 
-from cdc_flight import source_label
-from cdc_flight.config import quoted
-from cdc_flight.ops import NOW, Ops, Sql, commit_time_sql, prune_window, to_json
+from cdc_flight.core.ops.ops import NOW, Ops, Sql, commit_time_sql, prune_window, to_json
+from cdc_flight.core.runtime.config import quoted
 from cdc_flight.ops_schema import INGEST, SOURCES
 from cdc_flight.ops_schema import INGEST_V2 as TABLES_V2
 from cdc_flight.ops_schema import PREFLIGHT as PREFLIGHT
+from cdc_flight.sources.postgres import source_label
 
 logger = logging.getLogger(__name__)
 

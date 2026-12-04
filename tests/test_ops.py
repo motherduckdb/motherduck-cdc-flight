@@ -18,18 +18,19 @@ from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 from test_phase2 import Harness, harness_binding
 
 from cdc_flight import ingest as ingest_module
-from cdc_flight import ops_apply, ops_compact, ops_ingest
-from cdc_flight.apply import TableResult
+from cdc_flight import ops_ingest
 from cdc_flight.backfill import Backfill
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.compact import run_compaction
-from cdc_flight.config import BackfillConfig, IngestConfig
+from cdc_flight.core.apply.apply import TableResult
+from cdc_flight.core.log.compact import run_compaction
+from cdc_flight.core.log.ingest_log import IngestLog
+from cdc_flight.core.log.ingest_log2 import IngestConfig2
+from cdc_flight.core.ops import ops_apply, ops_compact
+from cdc_flight.core.ops.ops import write_audit
+from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.ingest import run_once
-from cdc_flight.ingest_log import IngestLog
-from cdc_flight.ingest_log2 import IngestConfig2
-from cdc_flight.ops import write_audit
-from cdc_flight.preflight import check, query
 from cdc_flight.sources.postgres import slots as slot_obs
+from cdc_flight.sources.postgres.preflight import check, query
 
 
 @pytest.fixture
@@ -509,7 +510,7 @@ def test_compaction_status_carries_the_recorded_expirations(stores, tmp_path, op
 
 
 def test_the_expirations_window_fits_the_records_kept():
-    from cdc_flight.compact import RECORD_DAYS
+    from cdc_flight.core.log.compact import RECORD_DAYS
 
     assert ops_compact.EXPIRATION_DAYS <= RECORD_DAYS
 
@@ -522,7 +523,7 @@ def test_to_json_encodes_what_postgres_and_duckdb_return():
     import datetime
     from decimal import Decimal
 
-    from cdc_flight.ops import to_json
+    from cdc_flight.core.ops.ops import to_json
 
     items = json.loads(
         to_json(
@@ -573,7 +574,7 @@ def test_a_value_json_cannot_encode_never_fails_the_run(stores, tmp_path, ops_db
 def test_the_oldest_transaction_age_is_read_as_a_float(stores, pg_phase1, monkeypatch):  # noqa: F811
     """Past the restart-gap threshold ingest reads extract(epoch …), which PostgreSQL
     returns as NUMERIC (a Decimal in psycopg2): read as a float, it encodes."""
-    from cdc_flight.ops import to_json
+    from cdc_flight.core.ops.ops import to_json
 
     source, config = pg_phase1
     check(config, create_objects=True)

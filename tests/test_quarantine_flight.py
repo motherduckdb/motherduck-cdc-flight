@@ -22,9 +22,9 @@ from test_table_actions import LOCAL, OTHER_T, caught_up_items, poisoned, row
 
 from cdc_flight import action_flight as af
 from cdc_flight import quarantine_flight as qf
-from cdc_flight import table_actions
-from cdc_flight.chain import FLIGHT_CONFIG
-from cdc_flight.config import lsn_text
+from cdc_flight.core.backfill import table_actions
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import lsn_text
 from cdc_flight.flightlog import Run
 
 
@@ -472,7 +472,7 @@ def test_finish_passes_who_started_the_run_to_the_audit_copy():
 
 @LOCAL
 def test_write_audit_stores_started_by_and_widens_an_older_audit_table(stores, tmp_path):
-    from cdc_flight.ops import write_audit
+    from cdc_flight.core.ops.ops import write_audit
 
     h = Harness(stores, tmp_path)
     con = stores[0].con

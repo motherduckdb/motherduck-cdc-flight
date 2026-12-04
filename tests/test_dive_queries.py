@@ -22,12 +22,13 @@ from test_expiry import lagging, on, vars_of
 from test_phase2 import Harness
 from test_table_actions import caught_up_items, lsn_of, poisoned, quarantine
 
-from cdc_flight import ops as flight_ops
-from cdc_flight import ops_apply, ops_compact, ops_ingest
+from cdc_flight import ops_ingest
 from cdc_flight.backfill import Backfill
-from cdc_flight.compact import run_compaction
-from cdc_flight.config import BackfillConfig
-from cdc_flight.ops import write_audit
+from cdc_flight.core.log.compact import run_compaction
+from cdc_flight.core.ops import ops as flight_ops
+from cdc_flight.core.ops import ops_apply, ops_compact
+from cdc_flight.core.ops.ops import write_audit
+from cdc_flight.core.runtime.config import BackfillConfig
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = json.loads((ROOT / "dive" / "queries.snapshot.json").read_text())
@@ -1221,7 +1222,7 @@ def test_a_pending_key_change_is_not_a_problem(scenario):
 
 def unit_of(literal):
     """(start, end) from `QUARANTINE <table> UNIT <epoch> <X/Y>..<X/Y>`."""
-    from cdc_flight.action_types import parse_lsn
+    from cdc_flight.core.actions.action_types import parse_lsn
 
     start, end = literal.rsplit(" ", 1)[1].split("..")
     return parse_lsn(start), parse_lsn(end)
@@ -1240,7 +1241,7 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
         membership_flight,
         quarantine_flight,
     )
-    from cdc_flight.chain import FLIGHT_CONFIG
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 
     names = {
         "table_action": "table-action",
@@ -1579,7 +1580,7 @@ def test_a_128_membership_flight_takes_the_dives_add_without_its_mode_keys():
     matches, before any deploy. (Whether MotherDuck starts a run whose config omits a declared
     key is checked once live, with an Enable dry run.)"""
     from cdc_flight import membership_flight
-    from cdc_flight.chain import FLIGHT_CONFIG
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 
     assert {"CDC_MODE", "CDC_IGNORE_DELETES"} <= set(FLIGHT_CONFIG["table-membership"])
     for run in ("dry", "real"):
@@ -2104,7 +2105,7 @@ TYPE_DIFF = (
 def test_append_and_catalog_hold_states(tmp_path):
     """An insert-only table's states and facts, and the catalog-check and type holds,
     each decided from the writers' own stored texts."""
-    from cdc_flight import catalog_checks
+    from cdc_flight.core.apply import catalog_checks
 
     path = tmp_path / "cdc_ops.duckdb"
     update = (
@@ -2354,7 +2355,7 @@ def test_a_held_tables_resync_reads_rebuilding(tmp_path):
 
 def test_the_dives_hold_texts_are_the_writers():
     """The stored detail texts the Dive matches (queries.ts) are the writers' own."""
-    from cdc_flight import catalog_checks
+    from cdc_flight.core.apply import catalog_checks
 
     sql = SNAPSHOT["queries"]["tableStatus"]["all"]
     for text in [*catalog_checks.REASONS.values(), *catalog_checks.APPEND_REASONS.values()]:
@@ -2362,20 +2363,23 @@ def test_the_dives_hold_texts_are_the_writers():
     src = Path(__file__).parents[1] / "src" / "cdc_flight"
     assert (
         'f"append_{op}: an {op.upper()} on an insert-only table'
-        in (src / "append_apply.py").read_text()
+        in (src / "core/apply/append_apply.py").read_text()
     )
-    assert 'f"column {column.name!r} changed type in PostgreSQL' in (src / "mirror.py").read_text()
+    assert (
+        'f"column {column.name!r} changed type in PostgreSQL'
+        in (src / "core/apply/mirror.py").read_text()
+    )
     # The waiting start's texts (WAITING_FOR_INGEST), and an earlier release's refusal
     # (WAITS_FOR_INGEST: still matched in stored runs).
     backfill_src = (src / "backfill.py").read_text()
     assert backfill_src.count('waiting for the "Ingest" Flight to') == 2
     for reason in ("append_identity", "append_partitioned"):
-        assert f'"{reason}"' in (src / "ingest_common.py").read_text()
+        assert f'"{reason}"' in (src / "core/log/ingest_common.py").read_text()
 
 
 def test_every_hold_code_has_a_dive_state():
     """The Dive maps each apply_status.hold_code to a state (queries.ts HOLD_CODE_KIND)."""
-    from cdc_flight.hold_codes import HOLD_CODES
+    from cdc_flight.core.ops.hold_codes import HOLD_CODES
 
     assert set(SNAPSHOT["hold_code_kind"]) == set(HOLD_CODES)
 
@@ -2419,7 +2423,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
     """An older writer's ops db lacks hold_code and the append columns (OPTIONAL_COLUMNS):
     the probe finds which exist, and the status reads absent ones as NULL, falling back to
     the stored texts, never a binder error that blanks every screen."""
-    from cdc_flight import catalog_checks
+    from cdc_flight.core.apply import catalog_checks
 
     optional = SNAPSHOT["queries"]["opsColumns"]["all"]
     full, old = tmp_path / "full.duckdb", tmp_path / "old.duckdb"
@@ -2467,7 +2471,8 @@ def test_the_enable_previews_exclusion_sentence_is_found_whole():
     import inspect
     import re
 
-    from cdc_flight import exclusion, membership
+    from cdc_flight import membership
+    from cdc_flight.core.apply import exclusion
 
     tail = ", then start its backfill"
     # the boundary the pattern relies on, as add_table writes its dry-run detail

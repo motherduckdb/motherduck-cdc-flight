@@ -4,10 +4,10 @@ A capability module: commands import it directly, so the authority scan sees exa
 the statements are unchanged.
 """
 
-from cdc_flight import preflight
 from cdc_flight.core.adapter import Position
-from cdc_flight.pg_connect import query
-from cdc_flight.positions import current_sql, role_of
+from cdc_flight.sources.postgres import preflight
+from cdc_flight.sources.postgres.connect import query
+from cdc_flight.sources.postgres.positions import current_sql, role_of
 
 
 def catalog_facts(session, relation_ids, *, keys_only=False):

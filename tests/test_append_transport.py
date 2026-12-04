@@ -14,8 +14,8 @@ import pyarrow as pa
 import pytest
 from test_phase1 import config, frames, log, spool_all, transaction  # noqa: F401 (fixtures)
 
-from cdc_flight.format2 import FRAME_SCHEMA, Chunk, UnitComplete
-from cdc_flight.unit_store import CHUNK_TYPES, DESCRIPTOR_TYPES, UNIT_TYPES
+from cdc_flight.core.log.format2 import FRAME_SCHEMA, Chunk, UnitComplete
+from cdc_flight.core.log.unit_store import CHUNK_TYPES, DESCRIPTOR_TYPES, UNIT_TYPES
 
 pytestmark = pytest.mark.parametrize("stores", ["local"], indirect=True)
 

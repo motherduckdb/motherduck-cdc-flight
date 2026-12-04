@@ -23,7 +23,7 @@ from authority_scan import (
     scan,
     scan_all,
 )
-from srcscan import dotted, rel, src_files
+from srcscan import dotted, is_shim, rel, src_files
 
 AUTHORITY = json.loads((ROOT / "flights/authority.json").read_text())
 BUDGETS = json.loads((ROOT / "flights/budgets.json").read_text())
@@ -142,9 +142,15 @@ def literal(node):
 
 
 def module_tree(module):
-    for path in (ROOT / "src/cdc_flight" / f"{module}.py", ROOT / "tests" / f"{module}.py",
+    """A pointer's module: dotted under src (core.log.compact), or a tests/, deploy/ or
+    scripts/ module. Never an R6 alias shim: a pointer naming a pre-0.4.0 path would
+    resolve against the shim's one line, not the module's code."""
+    rel = module.replace(".", "/")
+    for path in (ROOT / "src/cdc_flight" / f"{rel}.py", ROOT / "tests" / f"{module}.py",
                  ROOT / "src/cdc_flight/deploy" / f"{module}.py", ROOT / "scripts" / f"{module}.py"):  # fmt: skip
         if path.exists():
+            if is_shim(path):
+                raise LookupError(f"{module} is an alias shim; point at its new module")
             return ast.parse(path.read_text())
     raise LookupError(module)
 
@@ -267,16 +273,20 @@ def test_pg_secret_commands_are_the_ones_built_with_a_ca():
 
 
 def test_pg_commands_are_the_commands_whose_imports_reach_pg_ca():
-    assert set(build_flight.PG_COMMANDS) == {c for c in COMMANDS if "pg_ca" in REACH[c]}
+    assert set(build_flight.PG_COMMANDS) == {
+        c for c in COMMANDS if "sources.postgres.ca" in REACH[c]
+    }
 
 
 def test_trigger_targets_match_config_owner_settings_and_the_runtime_id():
-    from cdc_flight.chain import FLIGHT_CONFIG
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 
     self_readers = {
         c
         for s in AUTHORITY["sites"]
-        if s["kind"] == "env" and s["token"] == "MOTHERDUCK_FLIGHT_ID" and s["module"] == "chain"
+        if s["kind"] == "env"
+        and s["token"] == "MOTHERDUCK_FLIGHT_ID"
+        and s["module"] == "core.runtime.chain"
         for c in s["commands"]
     }
     errors = check_triggers(AUTHORITY["commands"], FLIGHT_CONFIG, owner_flight_fields, self_readers)
@@ -361,19 +371,19 @@ def test_canary_a_module_reached_only_through_a_function_level_import_is_scanned
 # Modules no Flight command imports, each with its reason. A stale entry (a module that
 # is now reached, or one that no longer exists) fails.
 NOT_REACHED = {
-    "apply2": "format-2 aliases kept for one release; no command imports them",
+    "core.apply.apply2": "format-2 aliases kept for one release; no command imports them",
     "backfill2": "format-2 aliases kept for one release; no command imports them",
-    "audits": "invariant audits, run by tests and operators, never by a Flight",
-    "generation_spec_text": "prose for tests and docs; no command imports it (design property)",
-    "lifecycle_spec_text": "prose for tests and docs; no command imports it (design property)",
-    "hold_codes": "the closed hold-code set, read by tests and docs",
+    "core.ops.audits": "invariant audits, run by tests and operators, never by a Flight",
+    "core.backfill.generation_spec_text": "prose for tests and docs; no command imports it (design property)",
+    "core.backfill.lifecycle_spec_text": "prose for tests and docs; no command imports it (design property)",
+    "core.ops.hold_codes": "the closed hold-code set, read by tests and docs",
     "alert_rules": "alert constants, read by the deploy script and tests (the notifier inlines them)",
     "alert_view": "the alerts view's SQL, installed by the deploy script (the notifier inlines it)",
     "notifier": "the notifier Flight, built self-contained by scripts/build_notifier.py (no package install)",
     "label_cli": "the cdc-flight-label CLI, run outside a Flight",
     "tables_cli": "the cdc-flight-tables CLI, run outside a Flight",
-    "ops_init": "explicit ops schema initialization, run by an operator",
-    "type_identity": "the pre-deploy type identity report, run by an operator",
+    "core.ops.ops_init": "explicit ops schema initialization, run by an operator",
+    "sources.postgres.type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
     "store": "the executable protocol model, for tests",
     "sources.postgres.adapter": "the composite SourceAdapter, for conformance tests: commands import "
@@ -432,7 +442,7 @@ def test_canary_unlisted_pg_ddl_fails():
 def test_canary_a_budget_that_drifts_from_the_code_fails():
     budget = {"id": "x", "scope": "run", "unit": "s", "target": 541, "admission_cap": None,
               "os_cap": None, "overshoot": "", "owner": "", "enforcer": "code", "hard": False,
-              "code": "field:config:ApplyConfig.runtime_seconds", "exhaustion": ""}  # fmt: skip
+              "code": "field:core.runtime.config:ApplyConfig.runtime_seconds", "exhaustion": ""}  # fmt: skip
     assert check_budgets([budget]) == ["x: registry 541, code 540"]
 
 

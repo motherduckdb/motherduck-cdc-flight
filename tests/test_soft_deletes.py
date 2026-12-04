@@ -15,9 +15,10 @@ import pytest
 from test_backfill import populated  # noqa: F401 (a fixture)
 from test_sql_fold_e2e import DEL, OID, TABLE, I, Side, stamp_soft, text_layout
 
-from cdc_flight import deletes_mode, table_actions
-from cdc_flight.format3 import READER
-from cdc_flight.releases import LOG_READERS, SOFT_DELETES
+from cdc_flight.core.apply import deletes_mode
+from cdc_flight.core.backfill import table_actions
+from cdc_flight.core.log.format3 import READER
+from cdc_flight.core.ops.releases import LOG_READERS, SOFT_DELETES
 
 LAYOUT = text_layout("f")
 
@@ -209,7 +210,7 @@ def test_the_action_refuses_an_append_table(source):
 
 
 def test_every_log_reader_counts_for_the_gate():
-    from cdc_flight.releases import deletes_ready
+    from cdc_flight.core.ops.releases import deletes_ready
 
     rows = [{"c": c, "g": SOFT_DELETES, "n": None} for c in LOG_READERS]
     assert deletes_ready(rows)
@@ -262,8 +263,8 @@ def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold,
 
     from test_backfill import drive
 
-    from cdc_flight.apply_run import ApplyRun
     from cdc_flight.backfill import Backfill
+    from cdc_flight.core.apply.apply_run import ApplyRun
     from cdc_flight.ingest import run_once
 
     source, _, ingest, log, fixture = populated
@@ -322,7 +323,7 @@ def test_backfill_resolves_the_baked_default(source, monkeypatch):
     s.apply()
     from dataclasses import fields
 
-    from cdc_flight.config import ApplyConfig, BackfillConfig
+    from cdc_flight.core.runtime.config import ApplyConfig, BackfillConfig
 
     shared = {f.name: getattr(s.side.config, f.name) for f in fields(ApplyConfig)}
     backfill = Backfill(s.side.con, BackfillConfig(**shared))

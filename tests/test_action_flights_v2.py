@@ -18,10 +18,10 @@ from test_phase1 import pg_phase1  # noqa: F401 (fixture, for the real epoch cor
 from cdc_flight import action_base as base
 from cdc_flight import action_flight as af
 from cdc_flight import quarantine_flight as qf
-from cdc_flight import table_actions
-from cdc_flight.chain import FLIGHT_CONFIG
-from cdc_flight.config import ApplyConfig, lsn_text
-from cdc_flight.table_actions import ActionResult, Refused, parse_lsn
+from cdc_flight.core.backfill import table_actions
+from cdc_flight.core.backfill.table_actions import ActionResult, Refused, parse_lsn
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import ApplyConfig, lsn_text
 
 TABLE = "public.orders"
 OWNER = af.Owner(
@@ -841,7 +841,7 @@ class RealAddCore:
         from test_ingest_pipeline import prepared
 
         from cdc_flight.ingest import run_once
-        from cdc_flight.preflight import connect
+        from cdc_flight.sources.postgres.preflight import connect
 
         # Units close only at a run's heartbeat marker (or its end), so every batch
         # appended before it ends inside the open unit. With 10-commit units, PostgreSQL
@@ -1014,7 +1014,7 @@ def test_membership_decision_fields_are_pinned():
 # epoch is anchored where PostgreSQL actually advanced). --------------------------------
 
 from cdc_flight import epoch_flight as ef  # noqa: E402
-from cdc_flight.epoch import EpochError, EpochResult  # noqa: E402
+from cdc_flight.sources.postgres.epoch import EpochError, EpochResult  # noqa: E402
 
 EPOCH_OWNER = ef.Owner("src", slot="s", publication="p", heartbeat="public.pulse")
 TARGET = END + 0x1000
@@ -1164,7 +1164,7 @@ class RealEpochCore:
         from test_ingest_pipeline import prepared
 
         from cdc_flight.ingest import run_once
-        from cdc_flight.preflight import query
+        from cdc_flight.sources.postgres.preflight import query
 
         # Units close only at a run's heartbeat marker (or its end), so every batch
         # appended before it ends inside the open unit. With 10-commit units, PostgreSQL
@@ -1513,7 +1513,7 @@ class RealDeleteCore:
 @pytest.fixture(params=["fake", "real"])
 def delete_core(request, monkeypatch):
     if request.param == "real":
-        from cdc_flight.ingest_log2 import IngestLog2
+        from cdc_flight.core.log.ingest_log2 import IngestLog2
 
         if not hasattr(IngestLog2, "unit_position"):
             pytest.skip("the format-2 lifecycle core is not on this branch")

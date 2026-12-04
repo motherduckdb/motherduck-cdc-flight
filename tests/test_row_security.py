@@ -12,8 +12,8 @@ import pytest
 from psycopg2.extensions import make_dsn
 from test_format2_protocol import config
 
-from cdc_flight import preflight, row_security
-from cdc_flight.pg_connect import connect, query
+from cdc_flight.sources.postgres import preflight, row_security
+from cdc_flight.sources.postgres.connect import connect, query
 
 pytestmark = pytest.mark.postgres
 

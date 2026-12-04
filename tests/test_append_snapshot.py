@@ -17,12 +17,9 @@ from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, ingest_once
 
 from cdc_flight import append_backfill as ab
-from cdc_flight.append_apply import kept_aside
 from cdc_flight.backfill import Backfill
-from cdc_flight.config import BackfillConfig
-from cdc_flight.membership import add_table
-from cdc_flight.preflight import query
-from cdc_flight.releases import (
+from cdc_flight.core.apply.append_apply import kept_aside
+from cdc_flight.core.ops.releases import (
     APPEND_SNAPSHOT,
     COLUMN_RETIRE,
     EXCLUSION,
@@ -33,6 +30,9 @@ from cdc_flight.releases import (
     SOFT_DELETES,
     STAMP,
 )
+from cdc_flight.core.runtime.config import BackfillConfig
+from cdc_flight.membership import add_table
+from cdc_flight.sources.postgres.preflight import query
 
 PG = pytest.mark.postgres
 
@@ -325,7 +325,7 @@ def test_resnapshot_keeps_the_old_mirror_and_counts_once(schema_source):  # noqa
     after C. The DELETE counts once, on the new generation, never on the live row;
     the replaced mirror is kept aside, and a second re-snapshot is refused until it
     is dropped (Q3b)."""
-    from cdc_flight import table_actions as ta
+    from cdc_flight.core.backfill import table_actions as ta
 
     source, ingest, log, snap, apply, table = _setup(schema_source, ignore_deletes=True)
     name = table.split(".")[1]
@@ -375,8 +375,8 @@ def test_update_after_c_fails_the_generation(schema_source):  # noqa: F811
 
 @PG
 def test_start_from_log_refuses_while_a_snapshot_runs(schema_source):  # noqa: F811
-    from cdc_flight.append_apply import start_append
-    from cdc_flight.apply import ApplyError
+    from cdc_flight.core.apply.append_apply import start_append
+    from cdc_flight.core.apply.apply import ApplyError
 
     source, ingest, log, snap, apply, table = _setup(schema_source)
     seen = {}
@@ -457,7 +457,7 @@ def test_an_append_add_triggers_the_snapshot_only_from_a_stamped_release(
     from test_action_flight import Trigger
     from test_membership_flight import dry, go
 
-    from cdc_flight.releases import record_release
+    from cdc_flight.core.ops.releases import record_release
 
     source, ingest, log, _, _ = schema_source
     name = "t_trig"
@@ -488,7 +488,7 @@ def test_publication_renames_commit_together(schema_source):  # noqa: F811
     """Q3: publication renames the live mirror aside and staging in, with apply_state, in
     one transaction. A fault after both renames leaves neither; the retry publishes.
     MotherDuck: run its node id with `[motherduck]` (md_policy's diagnostic run)."""
-    from cdc_flight import table_actions as ta
+    from cdc_flight.core.backfill import table_actions as ta
 
     source, ingest, log, snap, apply, table = _setup(schema_source, name="t_pub")
     schema, name = table.split(".")
@@ -587,7 +587,7 @@ def test_a_unit_spanning_c_across_a_resumed_catch_up(schema_source):  # noqa: F8
 def test_the_kept_aside_bound_covers_a_retired_mirror(schema_source):  # noqa: F811
     """A recreated table (a new OID) publishes over the retired
     relation's mirror, keeping it aside, so an older kept table refuses it too."""
-    from cdc_flight import table_actions as ta
+    from cdc_flight.core.backfill import table_actions as ta
     from cdc_flight.membership import remove_table
 
     source, ingest, log, snap, apply, table = _setup(schema_source, name="t_ret")

@@ -10,8 +10,8 @@ from test_apply2 import HEARTBEAT, OID, START, Env, ins
 
 from cdc_flight.backfill import GenerationFailed
 from cdc_flight.backfill2 import Backfill2, backfill_for
-from cdc_flight.config import BackfillConfig
-from cdc_flight.ingest_log import SourceMismatch
+from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.core.runtime.config import BackfillConfig
 
 
 def marker(generation, row_id="backfill:101"):

@@ -17,15 +17,17 @@ from types import SimpleNamespace
 import duckdb
 import psycopg2
 import pytest
+from srcscan import is_shim
 from test_ingest_batching import small_transactions
 from test_ingest_pipeline import prepared
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
-from cdc_flight import label_cli, ops_ingest, source_label
-from cdc_flight.config import ApplyConfig
+from cdc_flight import label_cli, ops_ingest
+from cdc_flight.core.ops.ops import Ops
+from cdc_flight.core.runtime.config import ApplyConfig
 from cdc_flight.ingest import run_once
-from cdc_flight.ops import Ops
-from cdc_flight.source_label import (
+from cdc_flight.sources.postgres import source_label
+from cdc_flight.sources.postgres.source_label import (
     WITHHELD_MATCH,
     WITHHELD_UNREADABLE,
     Guard,
@@ -349,6 +351,8 @@ def test_no_flight_reads_a_label_from_config():
     is scanned, subpackages included, so a RUN override can't set it."""
     importers = set()
     for path in SRC.rglob("*.py"):
+        if is_shim(path):
+            continue  # an alias at an old flat path (R6): its target is scanned
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
             names = []
@@ -405,7 +409,8 @@ def test_a_label_never_moves_the_mirror(local, monkeypatch):
 def test_label_cli_is_not_imported_by_any_flight_command():
     from authority_scan import flight_modules
 
-    assert "label_cli" not in flight_modules() and "source_label" in flight_modules()
+    assert "label_cli" not in flight_modules()
+    assert "sources.postgres.source_label" in flight_modules()
 
 
 # --- the ingest run builds the guard -------------------------------------------------

@@ -251,7 +251,7 @@ def state_name(state):
 
 def test_table_states_follow_the_code():
     from cdc_flight.action_flight import STATES
-    from cdc_flight.hold_codes import HOLD_CODES
+    from cdc_flight.core.ops.hold_codes import HOLD_CODES
 
     lines = section(ROOT / "docs/tables.md", "Table states")
     rows = set(table_cells(lines, 0))
@@ -263,7 +263,7 @@ def test_table_states_follow_the_code():
 
 
 def test_source_lifecycle_follows_the_code():
-    from cdc_flight.lifecycle_spec import LIFECYCLES
+    from cdc_flight.core.backfill.lifecycle_spec import LIFECYCLES
 
     lines = section(ROOT / "docs/operations.md", "Source lifecycle")
     rows = set(table_cells(lines, 0))
@@ -332,8 +332,8 @@ TREE_INTERNAL = [
 TREE_SKIP = {
     "uv.lock",
     "dive/package-lock.json",
-    "src/cdc_flight/rds_global_ca.py",
-    "src/cdc_flight/pg_ca.py",
+    "src/cdc_flight/sources/postgres/rds_global_ca.py",
+    "src/cdc_flight/sources/postgres/ca.py",
     "tests/test_docs.py",
     ".gitignore",
 }

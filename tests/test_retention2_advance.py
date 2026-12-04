@@ -3,10 +3,10 @@
 import pytest
 from test_ingest_log2 import build, log2  # noqa: F401
 
-from cdc_flight.ingest_common import SourceMismatch
-from cdc_flight.retention import HistoryDropped, generation_owner
-from cdc_flight.retention2 import Retention2
-from cdc_flight.retention_common import TABLES
+from cdc_flight.core.log.ingest_common import SourceMismatch
+from cdc_flight.core.log.retention import HistoryDropped, generation_owner
+from cdc_flight.core.log.retention2 import Retention2
+from cdc_flight.core.log.retention_common import TABLES
 
 
 @pytest.fixture

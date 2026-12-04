@@ -8,9 +8,9 @@ from pathlib import Path
 
 import duckdb
 
-from cdc_flight.config import IngestConfig
+from cdc_flight.core.runtime.config import IngestConfig
+from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.ingest import run_once
-from cdc_flight.runtime import open_log
 
 settings = json.loads(Path(sys.argv[1]).read_text())
 config = replace(IngestConfig(**settings["config"]), dsn=os.environ["CDC_TEST_PG_DSN"])
@@ -23,7 +23,7 @@ log = open_log(con, config)  # use the recorded format-2 configuration
 config = log.config
 stage = settings["stage"]
 if stage == "mid_chunk":
-    from cdc_flight.spool2 import Spool
+    from cdc_flight.core.log.spool2 import Spool
 
     def dies(self):
         os._exit(77)  # while building a chunk's Arrow table, before any append

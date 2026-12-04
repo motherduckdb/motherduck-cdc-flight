@@ -6,8 +6,8 @@ feed is the old Spool.feed body verbatim (pinned in test_spool_decoded). It live
 not in src: no src module feeds wires, and a source package may not import the core log.
 """
 
-from cdc_flight.pgoutput import decode
-from cdc_flight.spool2 import Spool
+from cdc_flight.core.log.spool2 import Spool
+from cdc_flight.sources.postgres.pgoutput import decode
 
 
 class WireSpool(Spool):

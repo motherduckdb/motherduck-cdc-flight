@@ -28,13 +28,14 @@ idempotent: a retry after a lost response reports `already` (or finishes the res
 import json
 from dataclasses import dataclass, field, replace
 
-from cdc_flight import lifecycle_commands as lc
-from cdc_flight.action_types import Refused
-from cdc_flight.config import quoted, table_name
-from cdc_flight.ingest_common import append_refusal
-from cdc_flight.ingest_log import LeaseBusy
-from cdc_flight.ingest_log import leased as _leased
-from cdc_flight.preflight import (
+from cdc_flight.core.actions.action_types import Refused
+from cdc_flight.core.backfill import lifecycle_commands as lc
+from cdc_flight.core.log.ingest_common import append_refusal
+from cdc_flight.core.log.ingest_log import LeaseBusy
+from cdc_flight.core.log.ingest_log import leased as _leased
+from cdc_flight.core.ops.releases import release_status
+from cdc_flight.core.runtime.config import quoted, table_name
+from cdc_flight.sources.postgres.preflight import (
     PreflightError,
     catalog_key,
     full_statement,
@@ -45,7 +46,6 @@ from cdc_flight.preflight import (
     validate_append,
     validate_table,
 )
-from cdc_flight.releases import release_status
 
 
 @dataclass(frozen=True)
@@ -129,7 +129,7 @@ def _unit_observation(log, table):
 
 
 def _require_boundary(log):
-    from cdc_flight.ingest_log import SourceMismatch
+    from cdc_flight.core.log.ingest_log import SourceMismatch
 
     try:
         log.require_unit_boundary()
@@ -288,7 +288,7 @@ def add_table(
                 consume=consume,
             )
         try:
-            from cdc_flight.releases import identity_default_from
+            from cdc_flight.core.ops.releases import identity_default_from
 
             info = validate_table(
                 pg, table, found, identity_default=identity_default_from(log.execute)
@@ -298,7 +298,7 @@ def add_table(
         relation_id = info["oid"]
         exclusion = None
         if exclude:
-            from cdc_flight import exclusion as ex
+            from cdc_flight.core.apply import exclusion as ex
 
             live, relnatts = exclusion_catalog(pg, relation_id)
             why = ex.refusal(table, exclude, live, info["keys"], log.config.heartbeat)
@@ -382,7 +382,7 @@ def add_table(
             )
             also = "; retire the dropped table that has this name" if retire else ""
             if exclusion is not None:
-                from cdc_flight.exclusion import enable_text, levels
+                from cdc_flight.core.apply.exclusion import enable_text, levels
 
                 # Below the release level with nothing active, ingest still captures them.
                 active, ready = levels(log.execute)
@@ -394,7 +394,7 @@ def add_table(
             if check is not None:
                 check(observed)
             if exclusion is not None:
-                from cdc_flight.exclusion import ensure_objects
+                from cdc_flight.core.apply.exclusion import ensure_objects
 
                 with log.transaction():
                     ensure_objects(log.execute)  # add-only DDL, before the guarded write
@@ -696,7 +696,7 @@ def exclude_columns(
     the confirmation the real run needs. Removing a name, or confirming the list after an
     unverified widening (which this clears), needs a resync: the result says so, and the
     Flight starts it (status excluded_resync)."""
-    from cdc_flight import exclusion as ex
+    from cdc_flight.core.apply import exclusion as ex
 
     after = frozenset(names)
 

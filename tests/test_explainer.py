@@ -28,11 +28,11 @@ from test_phase2 import ITEMS, OTHER, TABLES, Harness, relation_message
 
 from cdc_flight import explain, flightlog
 from cdc_flight.bootstrap import bootstrap_log
-from cdc_flight.chain import ApplyChain, BackfillChain, after_backfill, after_ingest
+from cdc_flight.core.runtime.chain import ApplyChain, BackfillChain, after_backfill, after_ingest
+from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.flightlog import Run, Stages
 from cdc_flight.ingest import run_once
-from cdc_flight.preflight import PreflightError, connect, query
-from cdc_flight.runtime import open_log
+from cdc_flight.sources.postgres.preflight import PreflightError, connect, query
 
 ROOT = Path(__file__).resolve().parents[1]
 COMMANDS = (
@@ -469,8 +469,8 @@ def test_apply_lines_for_a_table_cdc_tables_leaves_out(stores, tmp_path, capsys)
     storage effect (it isn't touched)."""
     from dataclasses import replace
 
-    from cdc_flight import table_set
-    from cdc_flight.apply_run import ApplyRun
+    from cdc_flight.core.apply.apply_run import ApplyRun
+    from cdc_flight.core.backfill import table_set
 
     h = Harness(stores, tmp_path)
     w = h.wire
@@ -586,7 +586,7 @@ def test_backfill_lines_match_the_chart(stores, populated, capsys):  # noqa: F81
 def test_compact_lines_match_the_chart(stores, tmp_path, capsys):
     from test_compaction import config, days_log
 
-    from cdc_flight.compact import run_compaction
+    from cdc_flight.core.log.compact import run_compaction
 
     h = Harness(stores, tmp_path)
     days_log(h, ["20260101", "20260102"])

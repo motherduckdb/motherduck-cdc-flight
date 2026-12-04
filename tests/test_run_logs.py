@@ -23,9 +23,11 @@ import pytest
 from flight_stub import SHA, VERSION, build_flight
 from srcscan import rel, src_files
 
-from cdc_flight import cli, epoch_flight, expiry, explain, flightlog, ops, run_logs
-from cdc_flight.generation_spec import InvariantViolation
-from cdc_flight.ingest_log import SourceMismatch
+from cdc_flight import cli, epoch_flight, explain, flightlog, run_logs
+from cdc_flight.core.backfill.generation_spec import InvariantViolation
+from cdc_flight.core.log import expiry
+from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.core.ops import ops
 from cdc_flight.logredact import REDACTED, Redactor
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -323,7 +325,7 @@ def test_waiting_for_primary_writes_its_status_never_its_message(
 ):
     """cli.py's waiting_for_primary prints str(exc); the run logs keep the status only."""
     from cdc_flight import bootstrap, ops_ingest
-    from cdc_flight.standby import WaitingForPrimary
+    from cdc_flight.sources.postgres.standby import WaitingForPrimary
 
     for key, value in dict(
         CDC_SOURCE_ID="s", CDC_TABLES='["public.t"]', CDC_HEARTBEAT_WRITER="external"
@@ -634,7 +636,7 @@ def test_a_chained_run_follows_its_own_stub():
     """Chaining starts another Flight (MD_RUN_FLIGHT) with config overrides only: the
     target runs its own stub, so its own bake (or none) decides. No config key turns
     logs on or off, so no caller can pass one."""
-    from cdc_flight.chain import FLIGHT_CONFIG
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 
     assert not [k for keys in FLIGHT_CONFIG.values() for k in keys if "LOGS" in k]
 
@@ -694,7 +696,7 @@ class FailingLogs(Kept):
 
 def test_a_failing_logs_write_leaves_the_cli_runs_exit_and_status(logs_on, ops_con, monkeypatch):
     from cdc_flight import bootstrap, ops_ingest
-    from cdc_flight.standby import WaitingForPrimary
+    from cdc_flight.sources.postgres.standby import WaitingForPrimary
 
     for key, value in dict(
         CDC_SOURCE_ID="s", CDC_TABLES='["public.t"]', CDC_HEARTBEAT_WRITER="external"

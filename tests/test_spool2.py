@@ -12,7 +12,7 @@ import pgstream  # noqa: E402
 from test_format2_protocol import binding, config  # noqa: E402
 from wire_spool import WireSpool as Spool  # noqa: E402
 
-from cdc_flight.format2 import COMMIT, EVENT, Chunk, UnitComplete, UnitConfig  # noqa: E402
+from cdc_flight.core.log.format2 import COMMIT, EVENT, Chunk, UnitComplete, UnitConfig  # noqa: E402
 
 REL = pgstream.relation(101, "public", "items", "f", ((1, "id", 25, -1), (0, "v", 25, -1)))
 
@@ -290,8 +290,8 @@ def test_wire_reconstruction_is_lossless_over_seeded_schema_and_cell_fuzz_corpus
 
     import pyarrow as pa
 
-    from cdc_flight import spool2
-    from cdc_flight.format2 import FRAME_SCHEMA
+    from cdc_flight.core.log import spool2
+    from cdc_flight.core.log.format2 import FRAME_SCHEMA
 
     builder = spool2._frame_table
 
@@ -328,7 +328,7 @@ def test_wire_reconstruction_is_lossless_over_seeded_schema_and_cell_fuzz_corpus
 
 
 def test_logical_projection_expands_truncate_and_keeps_original_event_ordinals():
-    from cdc_flight.spool2 import logical_events
+    from cdc_flight.core.log.spool2 import logical_events
 
     output = collect(
         spool(),
@@ -374,7 +374,7 @@ def test_backfill_marker_requests_commit_boundary_without_becoming_run_marker():
 def test_both_integrity_digests_cover_original_wire_and_the_terminal_counts():
     import hashlib
 
-    from cdc_flight.format2 import domain
+    from cdc_flight.core.log.format2 import domain
 
     settings = UnitConfig(max_commits=2, chunk_frames=2)
     stream = [

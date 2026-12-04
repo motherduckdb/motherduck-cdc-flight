@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from cdc_flight.mirror import Blocked, Column, reconcile, type_kept
+from cdc_flight.core.apply.mirror import Blocked, Column, reconcile, type_kept
 
 VARCHAR, TEXT, BPCHAR, INT2, INT4, INT8 = 1043, 25, 1042, 21, 23, 20
 
@@ -72,8 +72,8 @@ def test_reconcile_holds_a_value_changing_retype_and_keeps_a_widening():
 from test_backfill import drive  # noqa: E402
 from test_schema_cases import schema_source  # noqa: E402,F401
 
-from cdc_flight import type_identity  # noqa: E402
 from cdc_flight.ingest import run_once  # noqa: E402
+from cdc_flight.sources.postgres import type_identity  # noqa: E402
 
 
 @pytest.mark.postgres
@@ -138,7 +138,7 @@ def test_the_report_lists_a_retype_and_accept_rewrites_only_after_its_dry_run(
     ],
 )
 def test_a_source_type_reads_as_postgresql_writes_it(oid, typmod, text):
-    from cdc_flight.mirror import source_type_text
+    from cdc_flight.core.apply.mirror import source_type_text
 
     assert source_type_text(oid, typmod) == text
 

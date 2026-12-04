@@ -7,9 +7,9 @@ from pathlib import Path
 
 from srcscan import src_files
 
-from cdc_flight import catalog_checks, mirror
-from cdc_flight.hold_codes import HOLD_CODES
-from cdc_flight.ingest_common import MEMBERSHIP_HOLDS, VALIDATION_HOLDS
+from cdc_flight.core.apply import catalog_checks, mirror
+from cdc_flight.core.log.ingest_common import MEMBERSHIP_HOLDS, VALIDATION_HOLDS
+from cdc_flight.core.ops.hold_codes import HOLD_CODES
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
 
@@ -61,7 +61,8 @@ def test_not_started_excludes_exactly_the_active_generation_states():
     """ops_apply._not_started hard-codes generations.ACTIVE (the apply command doesn't import
     generations): a new active state must be added there too, or a table mid-backfill
     would read as not_started."""
-    from cdc_flight import generations, ops_apply
+    from cdc_flight.core.backfill import generations
+    from cdc_flight.core.ops import ops_apply
 
     sql = ops_apply._not_started(type("C", (), {"mirror_database": "m", "tables": ()})(), "")
     states = "(" + ",".join(f"'{s}'" for s in generations.ACTIVE) + ")"
@@ -116,8 +117,8 @@ import pytest  # noqa: E402
 from test_ops import ops_db, row  # noqa: E402,F401 (fixture)
 from test_phase2 import Harness  # noqa: E402
 
-from cdc_flight import ops_apply  # noqa: E402
-from cdc_flight.mirror import Blocked  # noqa: E402
+from cdc_flight.core.apply.mirror import Blocked  # noqa: E402
+from cdc_flight.core.ops import ops_apply  # noqa: E402
 
 
 def status(con, h):

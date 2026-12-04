@@ -11,10 +11,10 @@ from audit_points import audited
 from test_phase2 import ITEMS, TABLES, Harness, Wire, relation_message
 from wire_spool import WireSpool as Spool
 
-from cdc_flight.apply import ApplyError
-from cdc_flight.config import ApplyConfig, IngestConfig
-from cdc_flight.ingest_log import FenceLost, IngestLog, SourceMismatch
-from cdc_flight.retention import HistoryDropped, generation_owner
+from cdc_flight.core.apply.apply import ApplyError
+from cdc_flight.core.log.ingest_log import FenceLost, IngestLog, SourceMismatch
+from cdc_flight.core.log.retention import HistoryDropped, generation_owner
+from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
 
 
 def feed(spool, *transactions):
@@ -256,7 +256,7 @@ def test_old_epoch_history_drops_once_pins_move_and_new_pins_stay_above_the_floo
 def test_legacy_epoch_catalog_refuses_without_an_implicit_upgrade(stores):
     from reference.legacy_store import create
 
-    from cdc_flight.runtime import open_log
+    from cdc_flight.core.runtime.runtime import open_log
 
     store, _ = stores
     config = IngestConfig(
@@ -333,7 +333,8 @@ def test_transition_whose_lease_lapsed_writes_nothing(stores, tmp_path):
 def test_new_epoch_command_parses_and_ignores_the_configured_epoch(capsys):
     from types import SimpleNamespace
 
-    from cdc_flight import cli, epoch
+    from cdc_flight import cli
+    from cdc_flight.sources.postgres import epoch
 
     calls = []
 
