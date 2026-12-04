@@ -1221,7 +1221,7 @@ def test_a_pending_key_change_is_not_a_problem(scenario):
 
 def unit_of(literal):
     """(start, end) from `QUARANTINE <table> UNIT <epoch> <X/Y>..<X/Y>`."""
-    from cdc_flight.action_types import parse_lsn
+    from cdc_flight.core.actions.action_types import parse_lsn
 
     start, end = literal.rsplit(" ", 1)[1].split("..")
     return parse_lsn(start), parse_lsn(end)

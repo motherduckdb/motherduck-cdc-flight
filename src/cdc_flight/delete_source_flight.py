@@ -44,10 +44,10 @@ from cdc_flight.action_base import (
     whois,
 )
 from cdc_flight.action_base import refusal as refusal_line
-from cdc_flight.action_types import Refused
 from cdc_flight.chain import FLIGHT_CONFIG
 from cdc_flight.config import IngestConfig, heartbeat_writer, identifier
 from cdc_flight.config import table_name as split_table
+from cdc_flight.core.actions.action_types import Refused
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.delete_source import delete_source, preview_delete, source_row
 from cdc_flight.flightlog import Run

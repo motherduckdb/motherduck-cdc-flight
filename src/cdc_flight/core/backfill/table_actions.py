@@ -24,10 +24,11 @@ import hashlib
 import json
 import re
 
+from cdc_flight.config import lsn_text, table_name
+
 # Re-exported: the action Flights import these from the dependency-free module, and
 # table_actions.Refused is action_types.Refused (one class, one identity).
-from cdc_flight.action_types import ActionResult, Refused, lsn_or_none, parse_lsn  # noqa: F401
-from cdc_flight.config import lsn_text, table_name
+from cdc_flight.core.actions.action_types import ActionResult, Refused, lsn_or_none, parse_lsn  # noqa: F401
 from cdc_flight.core.apply.apply import POISON, ApplyError, LeaseBusy
 from cdc_flight.core.apply.mirror import TEXT_TYPES, descriptor_columns, kept_dtype
 
@@ -1347,7 +1348,7 @@ def map_columns(
 def start_from_log(apply, table, **options):
     """An append (insert-only) table's first generation, from the log at S
     (append_action, imported only here)."""
-    from cdc_flight.append_action import start_from_log_action
+    from cdc_flight.core.actions.append_action import start_from_log_action
 
     return start_from_log_action(apply, table, **options)
 

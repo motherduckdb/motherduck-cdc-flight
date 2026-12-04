@@ -16,10 +16,10 @@ from dataclasses import dataclass, field
 import duckdb
 
 from cdc_flight import ops, run_logs
-from cdc_flight.action_types import Refused, lsn_or_none
 from cdc_flight.chain import ConfigError, flag
 from cdc_flight.config import quoted
 from cdc_flight.config import table_name as split_table
+from cdc_flight.core.actions.action_types import Refused, lsn_or_none
 
 logger = logging.getLogger(__name__)
 
