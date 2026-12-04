@@ -70,8 +70,8 @@ experimental release without official support. How to work in the repository is 
 - a soft-delete mode (**done**, item 12);
 - upgrade commands that need no repository checkout (**done**, item 7).
 
-**Planned for 0.4.0:** pluggable sources (item 19). The code is restructured into a source-neutral core and
-per-source adapters, with no behaviour change for PostgreSQL. No new features: the change-log formats, fold rules
+**Planned for 0.4.0:** pluggable sources (item 19; the restructure is **done**, and the release is next). The code
+is restructured into a source-neutral core and per-source adapters, with no behaviour change for PostgreSQL. No new features: the change-log formats, fold rules
 and Flights' behaviour stay exactly as in 0.3.0, with one fix (**done**): PostgreSQL can create a replication slot
 that fails its first decode when another session creates and alters tables at that moment. Each new slot is now
 test-decoded and recreated if needed, and a slot that still can't decode pages for the "Recover slot" action and a
@@ -206,10 +206,21 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    - **How 0.4.0 lands:** a sequence of small PRs. The interfaces come first, then one mechanical file move.
      Then the source kind is recorded in each store, with a reference adapter and a conformance suite that
      every adapter must pass.
-   - **Done:** the interfaces and the capability modules, then the file move. The code is now in `core/` and
-     `sources/postgres/`, with an alias at each old path ([dev-docs/sources.md](dev-docs/sources.md), "The
-     layout"). Thirty modules stay flat until their seams land, each with its reason.
-   - **Next:** those seams, then the source kind recorded in each store.
+   - **Done:**
+     - the interfaces and the capability modules;
+     - the file move: the code is in `core/` and `sources/postgres/`, with an alias at each old path
+       ([dev-docs/sources.md](dev-docs/sources.md), "The layout");
+     - backfill behind the adapter (the chunk reader, its sessions and catalog reads, the append snapshot copy),
+       then its move into `core/backfill/`;
+     - the source kind in each store: `protocol_v2.source_kind`, NULL for PostgreSQL, so no stored value changes
+       and an older release still reads the store ([docs/upgrading.md](docs/upgrading.md));
+     - the adapter conformance suite (`tests/test_conformance.py`), run on PostgreSQL 13, 16 and 18, with an
+       in-memory reference adapter as a model of every method.
+
+     The modules still flat (27) wait for seams that come after 0.4.0, each with its reason
+     (`tests/test_layout.py`).
+   - **Next:** the 0.4.0 release (a release candidate, then the release). Then the remaining seams, planned
+     with the MySQL adapter's needs in mind.
    - **Safety:** PostgreSQL's change-log formats 2 and 3, their goldens and the fold rules don't change,
      and each PR keeps the existing tests' assertions and the SQL apply generates byte-identical.
    - **0.5.0:** a MySQL adapter on that seam:

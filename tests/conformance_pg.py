@@ -201,7 +201,11 @@ class PostgresHarness:
 
     def open(self, position):
         stream = self.adapter.open_stream(self.config(), fence=lambda lsn: None)
-        stream.start(self.config(), self.tag, position)
+        try:
+            stream.start(self.config(), self.tag, position)
+        except BaseException:
+            stream.close()  # a refused start leaves no open stream
+            raise
         return stream
 
     # Teardown ----------------------------------------------------------------------------------
