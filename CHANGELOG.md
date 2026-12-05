@@ -3,6 +3,32 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## 0.4.0rc1
+
+A release candidate for 0.4.0. The code is restructured into a source-neutral core and a PostgreSQL adapter, the
+groundwork for more sources (MySQL is planned for 0.5.0). Nothing changes for a PostgreSQL source: the change-log
+formats, the fold rules, the SQL apply uses to update the mirror, and every Flight's behaviour are as in 0.3.1,
+apart from the fix below. Read [docs/upgrading.md](docs/upgrading.md#upgrading-to-040-the-stores-source-kind)
+before upgrading.
+
+- **A new replication slot is tested before it's used.** PostgreSQL can create a logical replication slot that
+  fails its first decode when another session creates and alters tables at that moment. This is an unfixed
+  PostgreSQL race, seen on every version tested, 13 to 18. The Flights now test-decode each new slot and recreate
+  it if needed. A slot that still can't decode holds the source for the "Recover slot" action
+  ([docs/limits.md](docs/limits.md)).
+- **The change log records its source's kind.** Ingest adds one nullable column, `protocol_v2.source_kind`, to an
+  existing store on its first 0.4.0 run. A PostgreSQL source keeps it empty, which means PostgreSQL, so nothing
+  already stored changes.
+  - **Any update order works:** apply, backfill, compaction and the actions read a store without the column
+    as PostgreSQL.
+  - **Rolling back to 0.3.x is safe:** earlier releases don't see the column.
+- **Code that imports `cdc_flight` itself:** the modules moved into `cdc_flight.core` and
+  `cdc_flight.sources.postgres`. Every old import path still works, as an alias of the moved module. Deployed
+  Flights, the commands and the deploy tools are unaffected.
+- **The `[ssh]` extra** pins `cryptography` 51.0.1.
+- **Upgrading:** `uvx --from motherduck-cdc-flight==0.4.0rc1 cdc-flight-deploy flights <source>.toml`, then `dive` and
+  `notifier` as usual. Every Flight's plan shows its new package version.
+
 ## 0.3.1
 
 The package's new name. Nothing else changes.
