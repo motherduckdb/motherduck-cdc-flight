@@ -40,7 +40,7 @@ export const RUNBOOK: RunbookRow[] = [
 ];
 
 export const SOURCE_PROBLEMS: { problem: string; step: string }[] = [
-  { problem: 'Replication slot invalidated or missing', step: 'The "Recover slot" action (Danger zone), then the "Resync next queued table" action until none are left (runbook R1).' },
+  { problem: 'Replication slot invalidated, missing or can’t decode', step: 'The "Recover slot" action (Danger zone), then the "Resync next queued table" action until none are left (runbook R1).' },
   { problem: 'A table held past retention', step: 'The "Resync" action (runbook R3).' },
   { problem: 'Sync failing', step: 'The source page’s Pipeline panel shows the error; no action button fixes it.' },
 ];

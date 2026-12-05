@@ -27,12 +27,14 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
 - `tests/`: the suite; `tests/reference/` holds frozen reference copies used as oracles.
 - `docs/`: customer documentation. `dev-docs/`: developer contracts and guidance.
 
-## Source adapters (0.4.0, draft)
+## Source adapters (0.4.0)
 
-0.4.0 restructures the code into a source-neutral core and per-source adapters, with no behaviour change for
-PostgreSQL. The contract, and the rules every refactor PR follows, are in
-[dev-docs/sources.md](dev-docs/sources.md). The SQL-text recorder (`tests/test_sql_text.py`) pins the exact SQL
-the code generates: a PR meant to change no behaviour reproduces it byte for byte.
+The package has a source-neutral core and a PostgreSQL adapter. Production commands call
+PostgreSQL capability modules directly. The composite adapter exercises the shared interface in
+the conformance suite. The nullable source-kind column extends store metadata while preserving
+the PostgreSQL format-2 and format-3 encodings. See the [adapter contract](dev-docs/sources.md).
+The SQL-text recorder (`tests/test_sql_text.py`) pins the generated statements for changes
+intended to preserve behavior.
 
 ## Frozen protocols
 
@@ -43,7 +45,7 @@ both folds, and the differential tests hold the two folds equal; the format-2 go
 
 - Never edit a binding or a checkpoint to make a change fit.
 - A protocol change needs an approved version and cutover plan, plus golden and recovery evidence.
-- `mirror.py` and `sql_fold.py` change together.
+- The folds in `src/cdc_flight/core/apply/mirror.py` and `src/cdc_flight/core/apply/sql_fold.py` change together.
 - The frozen text itself is pinned: `tests/test_docs.py` holds the sha256 of each
   `<!-- frozen:... -->` region, so a change to it is a reviewed change to the pin.
 
@@ -72,7 +74,9 @@ For a local pytest run on an idle machine, use eight workers by default
 (`uv run pytest -q -n 8`). Use fewer workers when the machine is shared or under load.
 
 The full routine suite runs exactly 31 MotherDuck cases on four workers and, at the
-same time, every local/PostgreSQL test on six workers with MotherDuck disabled. It has a hard ten-minute run budget: soft stop at nine
+same time, the local/PostgreSQL phase on six workers with MotherDuck disabled. That phase keeps
+the nightly tests and excludes opt-in benchmarks. It runs without the PR shard or partial
+selection. The suite has a hard ten-minute run budget: soft stop at nine
 minutes, forced stop at 9m50s, failure by ten minutes. Setup and teardown count;
 any external admission queue is outside the run. Preinstall dependencies with
 `uv sync --dev`. A timeout, missing mandatory case or skipped mandatory remote
@@ -94,13 +98,13 @@ before deleting them. The local Compose password is only a test fixture credenti
 
 The same suite runs on PostgreSQL 13 and 18. Those servers are behind the `matrix` compose
 profile on ports 55413 and 55418; see [the version matrix](dev-docs/test-map.md#postgresql-version-matrix).
-CI runs lint, the full local suite on PG16, and PostgreSQL coverage on 13 and 18
-on every pull request, including Markdown-only PRs. Changes confined to the
-reviewed non-PostgreSQL zones run compatibility jobs on 13 and 18. Other changes
-and the `full-matrix` label require the full permitted PR matrix. Pushes to
-`main` and release builds run the full suite on all three versions.
-The SSH job runs the online dependency closure on both platforms. See
-[CI](dev-docs/testing.md#ci-github-actions).
+The ordinary PR gate runs the regular local tier in six PG16 shards. PG13 and PG18 run
+either compatibility jobs or their full PR shard sets. Eligible docs and Dive presentation
+PRs run only the PG16 protocol floor and the docs and query readers, alongside compatibility
+and specialist jobs. The `full-matrix` label selects the full PR matrix. Targeted PRs also run
+the nightly tier. Pushes to `main` and release builds run the full matrix on all three majors.
+See [CI](dev-docs/testing.md#ci-github-actions) for the required gate, path selection and
+specialist jobs.
 
 ```sh
 docker compose --profile matrix up -d --wait postgres13 postgres18
@@ -185,7 +189,8 @@ version must also be new.
 generation. To pick them up:
 - fetch `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem` again;
 - check every block is a self-signed CA certificate (`openssl x509 -noout -text`);
-- replace `rds_global_ca.PEM` and `pg_ca.RDS_GLOBAL_SHA256` in one commit;
+- replace `PEM` in `src/cdc_flight/sources/postgres/rds_global_ca.py` and `RDS_GLOBAL_SHA256`
+  in `src/cdc_flight/sources/postgres/ca.py` in one commit;
 - release the package; every PostgreSQL Flight of each source is then rebuilt and redeployed from it
   ([docs/flights.md](docs/flights.md#postgresql-tls-verify-full)).
 
@@ -205,31 +210,42 @@ measured envelope is in [docs/performance.md](docs/performance.md).
 
 ## Module map
 
-`src/cdc_flight/`, by area (each module's docstring says more):
-- **Entry points:** `cli.py` (CLI and Flight entrypoint), `config.py`, `tables_cli.py`, `label_cli.py`.
-- **Source side:** `preflight.py`, `pg_connect.py`, `pg_ca.py` and `rds_global_ca.py` (TLS roots),
-  `replication.py` (the stream, sending every status update itself), `pgoutput.py` (strict decoder),
-  `text_settings.py`, `standby.py`, `positions.py` (read replica capture).
-- **Ingest and the change log:** `ingest.py`, `ingest_backend.py`, `ingest_common.py`, `ingest_log.py`,
-  `ingest_log2.py`, `spool2.py`, `format2.py`, `unit_store.py`, `unit_progress.py`, `bootstrap.py`,
-  `runtime.py` ([dev-docs/log-format.md](dev-docs/log-format.md)).
-- **Apply:** `apply.py`, `apply_run.py`, `mirror.py`, `mirror2.py`, `sql_fold.py`, `sql_path.py`,
-  `table_set.py`, `catalog_checks.py`, `type_identity.py`, `append_apply.py`
-  ([dev-docs/apply.md](dev-docs/apply.md)).
-- **Backfill:** `backfill.py`, `generations.py`, `append_backfill.py`, `standby_backfill.py`, and the
-  typed generation specs `generation_spec.py`, `generation_commands.py`, `generation_spec_text.py`,
-  `publication_commands.py` ([dev-docs/backfill.md](dev-docs/backfill.md)).
-- **Retention and lifecycle:** `retention.py`, `retention2.py`, `retention_common.py`, `compact.py`,
-  `expiry.py`, `epoch.py`, `delete_source.py`, `releases.py`, `lifecycle_spec.py`,
-  `lifecycle_commands.py`, `lifecycle_spec_text.py` ([dev-docs/retention.md](dev-docs/retention.md)).
-- **Operator actions:** `action_base.py`, `action_types.py`, `action_flight.py`, `append_action.py`,
-  `table_actions.py`, `membership.py`, `membership_flight.py`, `quarantine_flight.py`,
-  `epoch_flight.py`, `delete_source_flight.py`.
-- **Operations status:** `ops.py`, `ops_schema.py`, `ops_init.py`, `ops_ingest.py`, `ops_apply.py`,
-  `ops_compact.py`, `hold_codes.py`, `source_label.py`, `attach.py`, `audits.py`.
-- **Flights:** `chain.py`, `explain.py`, `flightlog.py`.
-- **Aliases and test models:** `apply2.py`, `backfill2.py` (format-2 aliases), `store.py` (the protocol
-  model), `source.py` (a disposable PostgreSQL fixture).
+Paths are relative to `src/cdc_flight/`. Each module's docstring describes its role.
+
+- **Entry points and configuration.** `cli.py`, `tables_cli.py`, `label_cli.py`,
+  and `core/runtime/config.py`.
+- **Source side.** In `sources/postgres/`: `preflight.py`, `connect.py`, `ca.py` and
+  `rds_global_ca.py` (TLS roots), `replication.py` (the stream and its feedback),
+  `pgoutput.py` (decoder), `text_settings.py`, `standby.py`, `positions.py`, and
+  `type_identity.py`.
+- **Ingest and the change log.** The flat entry modules are `ingest.py`, `ingest_backend.py`,
+  and `bootstrap.py`. In `core/log/`: `ingest_common.py`, `ingest_log.py`, `ingest_log2.py`,
+  `spool2.py`, `format2.py`, `unit_store.py`, and `unit_progress.py`. The store opener
+  is `core/runtime/runtime.py`. See [the log contract](dev-docs/log-format.md).
+- **Apply.** In `core/apply/`: `apply.py`, `apply_run.py`, `mirror.py`, `mirror2.py`,
+  `sql_fold.py`, `sql_path.py`, `catalog_checks.py`, and `append_apply.py`.
+  See [the fold contract](dev-docs/apply.md).
+- **Backfill.** In `core/backfill/`: `backfill.py`, `generations.py`, `append_backfill.py`,
+  `standby_backfill.py`, `table_set.py`, `generation_spec.py`, `generation_commands.py`,
+  `generation_spec_text.py`, and `publication_commands.py`.
+  See [backfill generations](dev-docs/backfill.md).
+- **Retention and lifecycle.** `retention.py`, `retention2.py`, `retention_common.py`,
+  `compact.py`, and `expiry.py` live in `core/log/`. The lifecycle specs and commands
+  (`lifecycle_spec.py`, `lifecycle_spec_text.py`, `lifecycle_commands.py`) live in
+  `core/backfill/`. See also `sources/postgres/epoch.py`, `core/ops/releases.py`,
+  `delete_source.py`, and [retention and epochs](dev-docs/retention.md).
+- **Operator actions.** The flat Flight modules are `action_base.py`, `action_flight.py`,
+  `membership.py`, `membership_flight.py`, `quarantine_flight.py`, `epoch_flight.py`, and
+  `delete_source_flight.py`. Helpers live in `core/actions/action_types.py`,
+  `core/actions/append_action.py`, and `core/backfill/table_actions.py`.
+- **Operations status.** In `core/ops/`: `ops.py`, `ops_init.py`, `ops_apply.py`,
+  `ops_compact.py`, `hold_codes.py`, and `audits.py`. The flat modules are
+  `ops_schema.py` and `ops_ingest.py`. See also `sources/postgres/source_label.py`
+  and `core/apply/attach.py`.
+- **Flights.** `core/runtime/chain.py`, `explain.py`, and `flightlog.py`.
+- **Compatibility aliases and test models.** `apply2.py` and `backfill2.py` are format-2
+  aliases. `store.py` is the protocol model and `source.py` is a disposable PostgreSQL fixture.
+  See [the package layout](dev-docs/sources.md#the-layout) for moved-module aliases.
 
 ## Docs rules
 

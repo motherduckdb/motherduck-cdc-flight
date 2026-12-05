@@ -3,7 +3,7 @@
 Formerly `motherduck-pg-cdc-flight` (releases up to 0.3.0).
 
 Change data capture from PostgreSQL into MotherDuck, run as
-[MotherDuck Flights](https://motherduck.com/docs/concepts/flights/). An "ingest" Flight reads the
+[MotherDuck Flights](https://motherduck.com/docs/concepts/compute/flights/). An "ingest" Flight reads the
 source's logical replication stream into a durable change log in MotherDuck; and an "apply" Flight
 keeps a replica of each table up to date from it. A "backfill" Flight loads or resyncs a table's
 replica from a snapshot. An operations Dive shows each source's health and allows a user to perform

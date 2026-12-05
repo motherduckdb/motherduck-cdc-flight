@@ -354,19 +354,22 @@ docker compose --profile replica down -v
 
 `-m replica` runs the spike (`tests/test_replica_spike.py`) and capture from the standby
 (`tests/test_replica_capture.py`: external mode's preflight, bounded slot wait, drain past
-the replay position, delete-source's split). CI's `replica` job runs them on the PG16 pair.
+the replay position, delete-source's split). CI runs the replica jobs on PG16 and PG18
+primary/standby pairs.
 
 ### CI
 
 `.github/workflows/ci.yml` runs on pull requests and on pushes to `main`.
 
 - A lint job runs `ruff check` and `ruff format --check`.
-- Pull requests run six PG16 shards and either compatibility jobs or shards
-  covering the remaining PostgreSQL test corpus on PG13 and PG18. Pushes to
-  `main` and the release workflow run four full shards on each major. See [CI selection and evidence](testing.md#ci-github-actions).
+- The required `CI gate` verifies six PG16 shards, the planned PG13 and PG18 jobs,
+  and the specialist jobs. Eligible docs and Dive presentation changes narrow the
+  PG16 selection. Targeted PRs run the nightly tier as well.
+- Pushes to `main` and the release workflow run four full shards on each major.
+  [CI selection and evidence](testing.md#ci-github-actions) describes the PR and
+  scheduled nightly coverage.
 
-The workflow uses no secrets. MotherDuck variants and benchmarks skip, as they do
-locally without `CDC_TEST_MD` and `CDC_BENCHMARK`. The servers start from
+CI runs with MotherDuck disabled and excludes opt-in benchmarks. The servers start from
 `compose.yaml` rather than GitHub Actions service containers, because a service
 container cannot pass `-c wal_level=logical` to the server. PostgreSQL 13's initdb
 has no `-c` option either, so `POSTGRES_INITDB_ARGS` cannot set it.

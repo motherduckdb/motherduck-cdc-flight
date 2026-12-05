@@ -186,7 +186,7 @@ existing rows remain NULL. Once the column exists, reporting adds no SQL stateme
 ## Hold codes
 
 `apply_status.hold_code` says why a table is held, as a stable code. The Dive matches on it,
-not on `detail`'s wording. The set is closed: `cdc_flight/hold_codes.py`, `HOLD_CODES`.
+not on `detail`'s wording. The set is closed: `src/cdc_flight/core/ops/hold_codes.py`, `HOLD_CODES`.
 The states these codes belong to, and what moves a table between them, are in
 [tables.md](tables.md#table-states).
 

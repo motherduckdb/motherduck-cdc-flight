@@ -1,10 +1,9 @@
-# Source adapters (draft)
+# Source adapters
 
-**Status: a draft for 0.4.0.** 0.4.0 restructures the code into a source-neutral core and per-source
-adapters, in small PRs that change no behaviour for PostgreSQL ([STATUS.md](../STATUS.md), item 19). The
-modules are now in their packages, except the flat ones listed in [The layout](#the-layout). This document is the contract those PRs implement, and the one a new
-source (MySQL, planned for 0.5.0) is written against. Names and signatures may still change before the
-interfaces land; the rules below don't.
+The 0.4.0 layout separates a source-neutral core from the PostgreSQL adapter. The refactor
+preserves PostgreSQL's persisted encodings and adds a nullable source-kind guard to store
+metadata. [The layout](#the-layout) describes the flat entry points and the compatibility
+aliases. The interface below is also the contract for adding a source.
 
 ## What's core and what's an adapter
 
@@ -30,7 +29,8 @@ An adapter returns data. It never writes MotherDuck, and never reads the store o
 ## The interface
 
 The types are in `cdc_flight/core/adapter.py`, and the PostgreSQL adapter is in
-`cdc_flight/sources/postgres/adapter.py` (since R1: it wraps today's functions, and nothing calls it yet).
+`cdc_flight/sources/postgres/adapter.py`. The conformance suite uses the composite adapter.
+Production commands call the individual PostgreSQL capability modules.
 
 ```python
 class SourceAdapter(Protocol):
@@ -220,9 +220,9 @@ An adapter raises only the core's error types, or lets an I/O error propagate un
 
 ## Capability modules
 
-An adapter is a set of capability modules, one per thing a command asks of the source. PostgreSQL's
-are:
-- `sources/postgres/stream.py`: open, check, start, read and acknowledge the change stream;
+An adapter is a set of capability modules, one per thing a command asks of the source. For
+PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
+- `stream.py`: open, check, start, read and acknowledge the change stream;
 - `retention.py`: the capture's health against the checkpoint;
 - `catalog.py`: catalog facts and the current position;
 - `marker.py`: the change marker: backfill's generation marker and ingest's heartbeat (the same upsert);
@@ -244,9 +244,15 @@ are:
   There is no resume: an interrupted copy fails its generation;
 - `faults.py`: the driver errors the core's except chains name (`STOPPED`, `DRIVER_ERROR`), and the
   recovery-conflict and dropped-database predicates;
-- `capture.py`: create and drop the slot. Every new slot is created here: preflight's bootstrap, the
-  standby path and the new-epoch path. Each caller keeps its own timeout and error handling, and
-  `tests/test_capture_paths.py` pins which paths may call it and under what conditions;
+- `capture.py`: create and drop the managed streaming slot for preflight, standby capture,
+  or a new epoch. Each caller sets its own timeout. Creation checks the slot with a bounded
+  read-only peek using the configured publication. The peek stops at the primary's insert
+  position or the standby's replay position and does not advance the slot. For the recognized
+  concurrent-DDL decoding error, the caller's new slot is dropped and creation is tried again,
+  with up to three attempts total. The classifier requires SQLSTATE `XX000` and the matching
+  catalog error text. PG13 uses `for relid`; PG14–18 use `for relation OID`. Other errors
+  propagate. `tests/test_capture_paths.py` and `tests/test_decode_wedge.py` pin these paths
+  and the error handling;
 - and the type mapping, `types.py`.
 
 The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol, for
@@ -257,16 +263,15 @@ conformance tests. It only delegates.
   every capability's writes. For example, backfill would reach slot creation.
 - A test pins that no command reaches the composite, and the authority registry pins each command's
   reach and write sites.
-- A new source keeps the same split. Its kind dispatch (R7) must stay visible to the scan: an import the
-  scan can't see (`importlib`, a computed name) is a test failure, not an exemption.
+- A new source keeps the same split. Any future dispatch between source kinds must keep
+  its imports visible to the authority scan, which rejects computed imports.
 
 ## The layout
 
-- **`cdc_flight/core/`:** `log`, `apply`, `backfill`, `actions`, `ops` and `runtime`, plus `adapter.py`
-  and `errors.py`.
-  - A core module's import closure, function-level imports included, never reaches `psycopg`,
-    `psycopg2` or a `sources.postgres` module, except through a capability module. Core may import those
-    by name until the source kind dispatch exists.
+- **`cdc_flight/core/`:** `log`, `apply`, `backfill`, `actions`, `ops` and `runtime`, plus
+  `adapter.py`, `errors.py`, and the store-kind guard in `kinds.py`.
+  - A core module's import closure, including function-level imports, may reach PostgreSQL
+    only through the allowed capability modules. Core imports those modules by name.
   - A computed import (`importlib`) in core is a test failure, because the closure can't follow it.
 - **`cdc_flight/sources/postgres/`:** the capability modules, and the PostgreSQL modules moved whole:
   - `epoch`, `ca` (was `pg_ca`), `connect` (was `pg_connect`), `pgoutput`, `positions`, `preflight`,
@@ -290,14 +295,15 @@ conformance tests. It only delegates.
 
 ## The source kind
 
-- **Where it's recorded:** each store records its kind in `protocol_v2.source_kind` (since R7; `core/kinds.py`).
-- **What 0.4.0 writes:** nothing. A PostgreSQL store keeps NULL. NULL, a store whose `protocol_v2` doesn't
-  have the column yet, and a hand-written `'postgres'` are all PostgreSQL.
+- **Where it's recorded:** `protocol_v2.source_kind` is a nullable field guarded by `core/kinds.py`.
+- **What 0.4.0 writes:** PostgreSQL stores keep NULL. NULL, a store without the column, and
+  an explicit `'postgres'` value all identify PostgreSQL.
 - **How openers read it:** every opener reads the kind beside its `min_reader` gate, without naming the
   column, because a store from before 0.4.0 lacks it until its ingest adds it under the ingest lease.
-- **Any other kind is refused** before anything is written.
-- **A new source** writes its kind, and its first store also raises `min_reader` (see Formats), so a build
-  without that kind refuses the store before reading its kind.
+- **Any other kind is refused** before the command can write to the store. The guard validates
+  PostgreSQL stores. Production calls the PostgreSQL capabilities directly.
+- **A future source** writes its kind and raises `min_reader` for its first store, as described
+  under [Formats](#formats). This lets older builds refuse the store before writing to it.
 
 ## Formats
 
