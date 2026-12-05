@@ -1,7 +1,9 @@
-# The durable change log (format 2)
+# The durable change log
 
-The frozen format-2 encoding, chunk and unit rules, and how ingest writes them. The frozen regions are pinned
-by `tests/test_docs.py`; changing one needs the versioned cutover described below and in
+The format-2 and format-3 encodings, chunk and unit rules, and how ingest writes them.
+Current entry points read both formats, and new stores start in format 3. The opening frozen
+section describes the original format-2 contract. `tests/test_docs.py` pins both encoding
+regions. Changes require the versioned cutover described below and in
 [DEVELOPING.md](../DEVELOPING.md).
 
 <!-- frozen:log-format begin -->
@@ -122,7 +124,7 @@ over in place, automatically:
   registered identity at format 3. The run then recovers again and streams format 3.
 - **One-way:** an older build refuses the store from then on (docs/upgrading.md).
 
-Column exclusion on a format-3 store (`exclusion.py`):
+Column exclusion on a format-3 store (`src/cdc_flight/core/apply/exclusion.py`):
 - **The registry** holds each table's list (`tables.excluded_columns`: names and attnums)
   and its last verified catalog state (`tables.exclusion_baseline`). A list activates only
   at a unit start (no durable open unit), once every log reader records `EXCLUSION` (6).
@@ -196,8 +198,9 @@ version/cutover plan and golden/recovery evidence; a binary cannot extend an ope
 unit with another mapping. The runtime reason is
 `needs_action:mapping_revision_changed`.
 
-There is no non-resync migration or dual reader. Existing format-1 test setups
-must be explicitly recreated and every mirror re-backfilled. Old bundles must be
+The transition from format 1 to format 2 requires recreation and re-backfill. Current
+entry points refuse format-1 stores. The separate format-2 to format-3 cutover is described
+in the format-3 contract above. Old bundles must be
 fenced/replaced before a new format-2 store exists. Database/share/slot drops and
 Flight updates are operational actions requiring a separately approved, exact
 cutover plan; changing code does not authorize them. Rollback after store deletion

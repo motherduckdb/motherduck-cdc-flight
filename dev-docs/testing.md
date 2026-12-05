@@ -25,6 +25,8 @@ pytest process with one-case scheduler chunks, under one supervisor and one dead
   removes the token variables and `CDC_TEST_MD` from its environment, the session refuses
   to start if any is present, `.env` is never read, and any `md:` connection fails. The
   allowlisted cases are deselected here, so the two phases partition the collection.
+  The local phase includes the `nightly` tests and uses neither PR shard selection
+  nor the partial docs and presentation selection.
 
 A failure in either phase stops the other, as `-x` would, and the summary names the phase
 that stopped the run; a phase stopped that way is reported incomplete, never as a pass.
@@ -70,8 +72,10 @@ resync/publication faults, stale-catalog publish refusal, pins/drop rollback,
 retention serialization, slot recovery, one held-table recovery, compaction and
 fresh-vs-cloned fixture equivalence, and column exclusion end to end (the action, redaction, the dropped mirror column, the one-way door, the unverified hold and the resync).
 
-The broad seeded live/backfill/slot-loss gates and full DDL matrix now run locally
-with PG. Most remote key-version, membership, batching, retention and compaction
+The full local phase runs the broad seeded live, backfill and slot-loss gates and
+the DDL matrix with PostgreSQL. The seeded workloads also run on the nightly
+schedule and targeted PRs. Ordinary PR shards retain the compact coverage below.
+Most remote key-version, membership, batching, retention and compaction
 permutations are no longer routine checks. In particular, exact adjacent-commit
 bounds and key-change/revert regressions retain local/PG coverage but lose their
 dedicated remote executions. This accepts reduced remote combination coverage.
@@ -124,10 +128,12 @@ and keep WAL below the shared server budget; don't share mutable stores across t
 
 ## CI (GitHub Actions)
 
-The PR gate runs the regular local tier on PG16, in six whole-file shards with
-two pytest workers per runner. The SSH job owns the two online dependency
-resolution cases. The PG16 shards publish JUnit XML with node IDs and skip
-reasons for comparison against a standalone PG16 run.
+Ordinary PRs run the regular local tier on PG16 in six whole-file shards, with
+two pytest workers per runner. The shards exclude `nightly`. Targeted PRs run
+that tier separately, and the SSH job owns the two online dependency resolution
+cases. The PG16 shards publish JUnit XML with node IDs and skip reasons. Use the
+same selection on a standalone PG16 run when comparing outcomes. Eligible docs
+and Dive presentation changes use the [partial gate](#docs-and-dive-presentation-changes).
 
 A PR qualifies for the narrower PG13 and PG18 jobs only when all changed paths
 are in the reviewed zones. These include `docs/`, the Dive app and gallery,
@@ -160,11 +166,13 @@ ingest and epoch recovery, the concurrent-DDL trial decode, the three-race
 refusal, and recovery of a present but undecodable slot. Every family must
 collect and pass. The allowed skips cover version-specific publication features
 unavailable on PG13 and empty pgoutput transactions absent on PG18.
-The replica jobs also fail on unexpected skips. The `CI gate` check requires
-the expected PostgreSQL jobs and the four specialist checks to succeed.
+The replica jobs also fail on unexpected skips. The required `CI gate` verifies
+the planned PostgreSQL jobs and the lint, SSH, package and Dive jobs. For PRs it
+also requires a successful nightly plan and the expected result from that tier:
+success when selected and a skip when unselected.
 
 ```sh
-CDC_TEST_SHARD=2/6 uv run pytest -q -k 'not benchmark' -n 2
+CDC_TEST_PG_MAJOR=16 CDC_TEST_SHARD=2/6 uv run pytest -q -k 'not benchmark' -m 'not nightly' -n 2
 ```
 
 - `tests/ci_shard.py` assigns whole files to the lightest shard, heaviest file
@@ -190,9 +198,10 @@ also be started manually. It runs the full three-major matrix and a separate
 after 60 days of repository inactivity. Release maintainers own triage
 and check the workflow history with `gh run list --workflow nightly.yml`.
 
-The ordinary PR shards exclude `nightly`. Changes under `src/`, `tests/`,
-`scripts/perf/` or `.github/`, and changes to the test supervisor, Compose,
-project metadata or lockfile, add the nightly tier to the PR checks. The path
+The ordinary PR shards exclude `nightly`. The nightly tier is required on PRs
+that touch `src/`, `tests/`, `scripts/perf/` or `.github/`, or change the test
+supervisor, Compose file, project metadata, lockfile or nightly selector
+(`scripts/ci_nightly.py`). The path
 check accounts for deletions and both sides of renames. A path detection
 failure runs the tier.
 
@@ -201,8 +210,10 @@ the real lease expiry after all four cleanup attempts fail, and the
 expensive performance-harness subprocess cases. PR checks retain the
 deterministic multi-chunk catch-up and source equality, real slot loss and
 resync, stale worker takeover fencing, the B2 held-lease and immediate retry assertions, and
-a real subprocess termination and cleanup smoke. The nightly job fails
-if it runs zero cases or encounters a skip outside its explicit allowlist.
+a real subprocess termination and cleanup smoke. The nightly job checks its exact
+node manifest, including counts. Missing, additional or repeated IDs, a run with
+no passes, and skips outside the explicit node-and-reason allowlist all fail the
+check.
 
 Under parallel tests on PostgreSQL 13/14, pgoutput sends other sessions' transactions in
 the same database to every slot as empty members, at any point in the stream. Two kinds of

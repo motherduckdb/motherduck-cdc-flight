@@ -30,10 +30,11 @@ code is in this repository.
 - **Leave other people's files alone.** Don't delete or modify editor files
   you didn't create, such as `*.swp`.
 - **Treat encoding, digests and chunk boundaries as versioned persisted protocols.**
-  Read `dev-docs/log-format.md` before changing `format2.py`, `spool2.py`, `pgoutput.py` or
-  the cell mapping. Read `dev-docs/apply.md` (the fold rules) before changing
-  `sql_fold.py` or the fold in `mirror.py`: both read stored frames, and the
-  differential tests hold them equal. Format 2 is frozen by its golden; format 1 is
+  The Python paths below are relative to `src/cdc_flight/`. Read `dev-docs/log-format.md`
+  before changing `core/log/format2.py`, `core/log/spool2.py`, `sources/postgres/pgoutput.py`
+  or the cell mapping. Read `dev-docs/apply.md` (the fold rules) before changing
+  `core/apply/sql_fold.py` or the fold in `core/apply/mirror.py`. Both read stored frames,
+  and the differential tests hold them equal. Format 2 is frozen by its golden; format 1 is
   historical test evidence. A protocol change needs an approved version/cutover plan and golden
   and recovery evidence, never an edited binding or checkpoint.
 - **Keep STATUS.md current.** Update it when a phase finishes or the next steps

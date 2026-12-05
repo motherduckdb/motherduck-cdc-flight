@@ -13,12 +13,13 @@ as [SECURITY.md](SECURITY.md) describes.
 
 ## Tests
 
-- `uv sync --dev`, then `uv run pytest -q` runs the local checks. The MotherDuck cases skip
-  without a MotherDuck token, so you don't need a MotherDuck account to run them.
-- The PostgreSQL tests need the local database from `compose.yaml` (DEVELOPING.md, "Tests
-  and CI").
-- CI runs the local and PostgreSQL tests on every push. It uses no secrets.
-- A Dive change also runs `npm test` in `dive/`.
+- Run `uv sync --dev`, then `uv run pytest -q` for local checks. The routine MotherDuck cases
+  require a separate opt-in.
+- PostgreSQL tests use the disposable database from `compose.yaml`. They skip without a test DSN.
+  See [Tests and CI](DEVELOPING.md#tests-and-ci).
+- CI runs on pull requests and pushes to `main`. See the
+  [coverage policy](dev-docs/testing.md#ci-github-actions) for how CI selects tests.
+- CI includes a Dive job. To run its unit tests locally, run `npm test` in `dive/`.
 
 ## Rules that matter most
 
