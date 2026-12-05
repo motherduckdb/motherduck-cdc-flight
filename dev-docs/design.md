@@ -2,11 +2,11 @@
 
 ## Summary
 
-We will build log-based change data capture from PostgreSQL into MotherDuck using only MotherDuck primitives: Flights for compute, an internal CDC database for the change log and checkpoints, one mirror database per source for mirror tables and apply state, an operations database for derived status, and a Dive for operations. The result is micro-batch CDC with a freshness floor of roughly one to two minutes, not streaming, because a Flight is a triggered process that runs to completion and exits (the default ingest schedule runs every three minutes, for headroom).
+We will build log-based change data capture from PostgreSQL into MotherDuck using only MotherDuck primitives: Flights for compute, an internal CDC database for the change log and checkpoints, one mirror database per source for mirror tables and apply state, an operations database for derived status, and a Dive for operations. Flights run to completion and exit, so capture is micro-batched. With the default three-minute ingest cadence, a change can wait up to one interval before startup, processing, and apply. Backlog or missed runs can add delay.
 
 Headline decisions:
 
-* **Three scheduled Flights, not one.** Ingest drains the Postgres replication slot into an append-only change log. Apply merges the log into current-state mirror tables with pure SQL. Compaction keeps the log bounded. Backfill and operator actions are on-demand Flights.
+* **Three scheduled Flights, not one.** Ingest drains the Postgres replication slot into an append-only change log. Apply folds the log into current-state mirror tables with a SQL path and an equivalent Python fallback. Compaction keeps the log bounded. Backfill and operator actions are on-demand Flights.
 * **The change log is the contract.** Ingest never touches mirrors; apply never touches Postgres. The log is also the replay source, the audit trail, and the thing that makes every step idempotent.
 * **Change log as per-day MotherDuck tables.** `cdc_internal.<source>.frames_v2_<yyyymmdd>`, keyed by ingestion day and sealed before being dropped, so retention is DROP TABLE under explicit consumer pins rather than DELETE.
 * **Slot first, then generation-based backfill.** The replication slot is created before any table is read; each initial load or resync is a generation built in a fresh staging mirror from PK-range chunks, caught up to an end marker observed in the log, and published atomically with its checkpoint. No per-chunk watermarks. (An append table's snapshot is the exception: one exported snapshot; see dev-docs/backfill.md.)
@@ -67,7 +67,7 @@ The design is shaped by five properties of Flights, MotherDuck and Dives. Each o
 | Config is a {string: string} map exposed as environment variables; secrets are separate TYPE flights objects; a run can only override config keys the Flight already declares; every run uses the owner's token and secrets whoever starts it | get_flight_guide | Postgres credentials live in a Flights secret. Every operational knob is declared on the Flight with a default of "". Table-level settings live in cdc_internal.tables, changed from the Dive through action Flights without a new Flight version. Dive-triggered actions validate every config value as untrusted input. |
 | MotherDuck write guidance: avoid row-by-row INSERT (50 to 100 ms per round trip); stage 10 to 100 MB batches via Parquet or read_json_auto; CREATE SNAPSHOT makes writes visible to share readers immediately but blocks writes while it runs; shares otherwise update within about a minute | get_flight_guide | Log appends bulk-load in-memory Arrow. Backfill chunks, and batches the Flight folds, stage through a local Parquet file read by one INSERT or MERGE. Apply never runs CREATE SNAPSHOT; an action Flight runs one on the operations database after its audit copy. |
 | The DuckDB postgres extension and MERGE INTO work from a Flight's DuckDB client against MotherDuck tables; server-side ATTACH of Postgres is unsupported | [Cookbook: flight-postgres-ingest](https://motherduck.com/docs/cookbook/flight-postgres-ingest/) | The fallback (watermark) mode and the apply step are both plain SQL from the Flight. |
-| A Dive cannot write to a database; it runs a Flight the owner granted RUN on and passes viewer input as config | get_flight_guide, Dive guide | Every operator action is a small on-demand Flight with validated config keys and idempotent effects. |
+| The operations Dive reads status and offers actions to the Flight owner | [Action Flights API](../docs/actions-api.md) | Deployment leaves action Flights owner-only. The Dive presents actions to the owner, and the action Flight validates every input. |
 
 ## Architecture overview
 
@@ -126,7 +126,7 @@ Five pipeline Flights per source (preflight, backfill, ingest, apply, compaction
 
 ### Preflight Flight (on demand)
 
-Validates a source before anything is created and writes its result and warnings to cdc_ops.preflight_status, so the Dive shows the setup check. Checks: wal_level, free max_replication_slots and max_wal_senders, role has REPLICATION and SELECT, slot and publication exist or can be created, per-table primary key or replica identity, TOAST-prone columns without REPLICA IDENTITY FULL, publication features that change what pgoutput sends, the session settings the casts rely on, max_slot_wal_keep_size, and pooler hosts; it warns that a failover or major upgrade can lose the slot (recover-slot, then resync), and on a read replica (standby) that promotion and failover aren't supported. Creates slot, publication and heartbeat table when create_objects is set and privileges allow; otherwise emits the exact DDL for the DBA.
+Validates a source before anything is created and writes its result and warnings to cdc_ops.preflight_status, so the Dive shows the setup check. Checks: wal_level, free max_replication_slots and max_wal_senders, role has REPLICATION and SELECT, slot and publication exist or can be created, per-table primary key or replica identity, TOAST-prone columns without REPLICA IDENTITY FULL, publication features that change what pgoutput sends, the session settings the casts rely on, max_slot_wal_keep_size, and pooler hosts; it warns that a failover or major upgrade can lose the slot (recover-slot, then resync), and on a read replica (standby) that promotion and failover aren't supported. Creates the slot, publication, and heartbeat when `create_objects` is set and privileges allow. Otherwise it emits the exact DDL for the DBA. New managed streaming slots must pass the [adapter's read-only trial decode](sources.md#capability-modules) before they can be used.
 
 ### Backfill Flight (on demand, chunked, resumable)
 
@@ -160,18 +160,25 @@ If the run dies after step 4's commit but before feedback, or the commit succeed
 
 ### Apply Flight (chained after ingest, plus a safety cron)
 
-Pure SQL on MotherDuck, one transaction per table on the mirror database. For each table with state = 'live': take the apply fencing token; select contiguous complete units above applied_through_lsn, bounded by the captured high, reading only their physical frame days. Checkpoints and poison holds remain whole-unit boundaries. Reconcile schema: a schema_version not yet applied to the mirror becomes ALTER TABLE ADD COLUMN when the change is additive; any other transition sets the table to needs_action and skips it. Normalize into complete row images in commit order (fold partial updates, distinguishing unchanged-TOAST, SQL NULL and absent; split a changed identity into delete-old-key plus upsert), then reduce to the latest image per key:
+For each live table, apply takes the table's fencing token and selects contiguous complete
+units above its checkpoint through the captured high. It reads only the frame days those
+units touch. Checkpoints and poison holds stay on whole-unit boundaries.
 
-```sql
-SELECT * FROM normalized
-QUALIFY row_number() OVER (PARTITION BY key ORDER BY commit_lsn DESC, event_ordinal DESC) = 1
-```
+Apply handles additive schema changes and supported isolated column drops. The dropped-column
+setting controls whether to retire or remove an eligible column. Incompatible changes can
+hold the table at `needs_action`. The fold builds row images in commit order from partial
+updates, keeping unchanged TOAST, SQL NULL and absent cells distinct. A changed key becomes a
+delete of the old key and an upsert of the new one.
 
-Then one MERGE INTO `<mirror>` with insert, update, and delete when the last image is a delete (deletes are hard deletes). For the common format-2 batch (one schema version and key layout, no key change, no blocking event) the normalization fold runs in SQL inside the MERGE's source, reading the stored frames where they are (`src/cdc_flight/core/apply/sql_fold.py`); any other batch is folded in the Flight over bounded batches of complete units, with the same semantics. The fold contract therefore has two implementations, `mirror.fold` and `sql_fold`, held equal by permanent differential tests; see dev-docs/apply.md. applied_through_lsn advances in the same transaction as the merge, conditional on the fencing token. The guarantee is per-table: a join across two mirrors may see different boundaries.
+The default [SQL fold](../src/cdc_flight/core/apply/sql_fold.py) builds the MERGE input from
+stored frames. Batches it cannot handle use the equivalent Python fold. Hard delete removes
+a row and soft delete keeps a tombstone. Apply writes the mirror and advances
+`applied_through_lsn` in the same mirror transaction under its fencing token. A join across two
+mirrors can see different boundaries. See [Apply](apply.md) for the fold and DDL rules.
 
 ### Compaction Flight (daily)
 
-Candidate days are sealed frame_partitions_v2 whose touching units resolve below every retention pin for the source (live, paused and errored tables, active generations, replay jobs). For each: take the compaction token, DROP TABLE, mark the partition dropped. Consumers that have not advanced within the source's storage budget or maximum retained lag are moved to needs_resync with the gap recorded and their pins released; nothing is dropped while a pin holds it.
+Candidate days are sealed frame_partitions_v2 whose touching units resolve below every retention pin for the source (live, paused and errored tables, active generations, replay jobs). For each: take the compaction token, DROP TABLE, mark the partition dropped. In the default report mode, eligible consumer expiries are recorded without releasing their pins. In on mode, an eligible mirror can move to `needs_resync`, with the gap recorded and its pin released. A day remains protected while a pin needs it.
 
 ### Action Flights (on demand, run from the Dive)
 
@@ -203,7 +210,7 @@ Three kinds of MotherDuck database, chosen so that every correctness-critical tr
 
 ### Change log: `cdc_internal.<source>.frames_v2_<yyyymmdd>`
 
-One append-only table per UTC ingestion day, with the fixed format-2 Arrow schema.
+One append-only table per UTC ingestion day. Production reads formats 2 and 3, and new stores start in format 3. The two formats have separate frozen encodings.
 EVENT and COMMIT frames carry source epoch, unit start and exclusive frame ordinal,
 commit LSN/time/transaction identity, binding/config/mapping revisions and wire
 length. Old/new images and key projections are nullable structs containing aligned
@@ -216,8 +223,9 @@ row reconstruction or a JSON payload. Charged bytes include the 8-byte ordinal,
 frame header and received wire bytes. Chunks close by frame count/charged bytes;
 units group complete commits, default at most 100, with byte/delay targets.
 Relation/Type/Origin messages are session context and never shift frame ordinals
-or boundaries. See [log-format.md](log-format.md#durable-contract-format-2) for binding,
-chunk identity, replay and resources. Format 1 is historical test evidence only;
+or boundaries. See the [format-2 contract](log-format.md#durable-contract-format-2) and the
+[format-3 contract](log-format.md#durable-contract-format-3-column-exclusion) for bindings,
+chunk identity, and replay. Format 1 is historical test evidence only;
 legacy stores require approved recreation and full re-backfill.
 
 ### Mirror: `<source>_mirror.<schema>.<table>`
@@ -229,7 +237,7 @@ Typed columns from the Relation message plus _cdc_commit_lsn and _cdc_updated_at
 | Table | Database | Contract |
 | --- | --- | --- |
 | source, source_epochs | log source schema | One changing guard/lease and durable confirmed END; immutable epoch start, requested/actual skip and abandoned-unit audit |
-| protocol_v2, unit_configs_v2 | log source schema | Recorded text-output binding, mapping and immutable unit revisions |
+| protocol_v2, unit_configs_v2 | log source schema | Recorded text-output binding, cell mapping, immutable unit revisions, and the nullable [source kind](sources.md#the-source-kind) guard |
 | units_v2 | log source schema | Ordered complete-unit END/digest/member count or an explicitly abandoned prefix |
 | chunks_v2 | log source schema | Deterministic ordinal ranges, digests/chains, ordered descriptor keys and exact physical day |
 | frame_partitions_v2 | log source schema | Per-day/epoch bounds, charged bytes and active/sealed/dropped state |

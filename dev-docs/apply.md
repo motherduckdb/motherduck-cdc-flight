@@ -1,6 +1,6 @@
 # Apply: unit consumers, the folds and the mirror
 
-How apply and backfill read the format-2 log and fold it into typed mirrors. The fold rules are frozen: the
+How apply and backfill read format-2 and format-3 logs and fold them into typed mirrors. The fold rules are frozen: the
 two folds (`src/cdc_flight/core/apply/mirror.py` and `src/cdc_flight/core/apply/sql_fold.py`)
 change together, and the frozen regions are pinned by `tests/test_docs.py`.
 

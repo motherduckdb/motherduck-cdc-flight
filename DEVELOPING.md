@@ -27,12 +27,14 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
 - `tests/`: the suite; `tests/reference/` holds frozen reference copies used as oracles.
 - `docs/`: customer documentation. `dev-docs/`: developer contracts and guidance.
 
-## Source adapters (0.4.0, draft)
+## Source adapters (0.4.0)
 
-0.4.0 restructures the code into a source-neutral core and per-source adapters, with no behaviour change for
-PostgreSQL. The contract, and the rules every refactor PR follows, are in
-[dev-docs/sources.md](dev-docs/sources.md). The SQL-text recorder (`tests/test_sql_text.py`) pins the exact SQL
-the code generates: a PR meant to change no behaviour reproduces it byte for byte.
+The package has a source-neutral core and a PostgreSQL adapter. Production commands call
+PostgreSQL capability modules directly. The composite adapter exercises the shared interface in
+the conformance suite. The nullable source-kind column extends store metadata while preserving
+the PostgreSQL format-2 and format-3 encodings. See the [adapter contract](dev-docs/sources.md).
+The SQL-text recorder (`tests/test_sql_text.py`) pins the generated statements for changes
+intended to preserve behavior.
 
 ## Frozen protocols
 
@@ -72,7 +74,9 @@ For a local pytest run on an idle machine, use eight workers by default
 (`uv run pytest -q -n 8`). Use fewer workers when the machine is shared or under load.
 
 The full routine suite runs exactly 31 MotherDuck cases on four workers and, at the
-same time, every local/PostgreSQL test on six workers with MotherDuck disabled. It has a hard ten-minute run budget: soft stop at nine
+same time, the local/PostgreSQL phase on six workers with MotherDuck disabled. That phase keeps
+the nightly tests and excludes opt-in benchmarks. It runs without the PR shard or partial
+selection. The suite has a hard ten-minute run budget: soft stop at nine
 minutes, forced stop at 9m50s, failure by ten minutes. Setup and teardown count;
 any external admission queue is outside the run. Preinstall dependencies with
 `uv sync --dev`. A timeout, missing mandatory case or skipped mandatory remote
@@ -94,13 +98,13 @@ before deleting them. The local Compose password is only a test fixture credenti
 
 The same suite runs on PostgreSQL 13 and 18. Those servers are behind the `matrix` compose
 profile on ports 55413 and 55418; see [the version matrix](dev-docs/test-map.md#postgresql-version-matrix).
-CI runs lint, the full local suite on PG16, and PostgreSQL coverage on 13 and 18
-on every pull request, including Markdown-only PRs. Changes confined to the
-reviewed non-PostgreSQL zones run compatibility jobs on 13 and 18. Other changes
-and the `full-matrix` label require the full permitted PR matrix. Pushes to
-`main` and release builds run the full suite on all three versions.
-The SSH job runs the online dependency closure on both platforms. See
-[CI](dev-docs/testing.md#ci-github-actions).
+The ordinary PR gate runs the regular local tier in six PG16 shards. PG13 and PG18 run
+either compatibility jobs or their full PR shard sets. Eligible docs and Dive presentation
+PRs run only the PG16 protocol floor and the docs and query readers, alongside compatibility
+and specialist jobs. The `full-matrix` label selects the full PR matrix. Targeted PRs also run
+the nightly tier. Pushes to `main` and release builds run the full matrix on all three majors.
+See [CI](dev-docs/testing.md#ci-github-actions) for the required gate, path selection and
+specialist jobs.
 
 ```sh
 docker compose --profile matrix up -d --wait postgres13 postgres18
