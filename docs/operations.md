@@ -399,7 +399,7 @@ backfill Flight must be a package Flight): see [read-replica.md](read-replica.md
 ```mermaid
 flowchart LR
     START(( )) -->|preflight registers the source| REG["Registered"]
-    REG -->|slot invalidated: WAL past max_slot_wal_keep_size,<br/>dropped, or a recovery conflict on a read replica| LOST["Slot lost"]
+    REG -->|slot lost, missing, or unable to decode| LOST["Slot unavailable"]
     LOST -->|Recover slot| REC["Recovering"]
     REG -->|Skip to LSN| REC
     REC -->|every table rebuilt: Resync next queued table| REG
@@ -410,7 +410,7 @@ flowchart LR
 | State | What the Dive shows on the source | What to do |
 | --- | --- | --- |
 | Registered | Healthy, or Warning, Needs action, In progress or Not enabled, from its tables and its sync | Normal operation. |
-| Slot lost | Needs action: "Replication slot invalidated" | Use the "Recover slot" action ([The epoch Flight](#the-epoch-flight), [runbooks.md](runbooks.md) R1). |
+| Slot lost, missing, or unable to decode | Needs action or a failing ingest run | Use the "Recover slot" action ([The epoch Flight](#the-epoch-flight), [recovery runbook](runbooks.md#slot-lost-missing-or-unable-to-decode)). |
 | Recovering | Recovering; its tables show Queued, then Rebuilding | Use the "Resync next queued table" action until none remain, and the "Resync" action on each insert-only table. Each table's mirror stays queryable at its old data until its rebuild publishes. |
 | Deleting | Needs action: "Source being deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Use the "Delete source" action again. It finishes what's left. |
 | Deleted | Needs action: "Source deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Nothing. The source id is final: to capture the database again, register it under a new id. The mirrors and the change log are kept. |
@@ -521,7 +521,7 @@ uv run python scripts/build_flight.py epoch out/epoch.py --package <SHA> --sourc
 
 | `CDC_ACTION` | Inputs | Confirmation (exact) | Effect |
 | --- | --- | --- | --- |
-| `recover-slot` | `CDC_EXPECTED_EPOCH` | `RECOVER <source_id> EPOCH <n+1>` | The slot is lost, missing, or ahead of the durable checkpoint. Creates `<slot>_e<n+1>` and begins epoch n+1 at its consistent point. WAL the old slot lost is gone |
+| `recover-slot` | `CDC_EXPECTED_EPOCH` | `RECOVER <source_id> EPOCH <n+1>` | The slot is lost, missing, ahead of the durable checkpoint, or unable to decode. Creates `<slot>_e<n+1>` and begins epoch n+1 at its consistent point. WAL the old slot lost is gone |
 | `skip-to-lsn` | `CDC_EXPECTED_EPOCH`, `CDC_TO_LSN` | `SKIP <source_id> TO <X/Y>` | Advances the slot to the target and begins epoch n+1. `[checkpoint, target)` is never ingested, and the result states its size |
 
 Either way, **every mirror then needs a resync**: run `resync-all` on the table-action

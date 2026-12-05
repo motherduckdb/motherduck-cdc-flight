@@ -5,4 +5,4 @@ flowchart TD
   observe --> evaluate[Read the alerts view, open, escalate and resolve]:::transform
   evaluate --> digest[Daily digest, once a day]:::step
   digest --> deliver[Send the outbox to the channels]:::load
-  deliver --> heartbeat[Heartbeat row and external ping]:::step
+  deliver --> heartbeat[Heartbeat row and optional external ping]:::step

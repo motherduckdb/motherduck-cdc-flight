@@ -49,8 +49,9 @@ follows these steps every time:
 7. **React to the status:**
    - `refused`: tell the user why (`detail`). If the state moved or the preview expired, start
      again at step 1. Never retry the same preview.
-   - `busy` or `waiting`: nothing changed. Wait, then run again. If the real run is refused,
-     dry-run again.
+   - On `busy` or `waiting`, read the result’s `detail` and `next_steps` before retrying. A waiting
+     ‘Delete source’ run may already have marked the source deleting or removed some objects.
+     Follow its finish instructions.
    - `failed`: the preview is spent. Follow `next_steps`. Never rerun the same preview.
    - `done` or `already`: follow `next_steps` (for example, resync a table after a quarantine).
 8. **A `done` that starts another Flight** means it **started**: follow `triggered.run_id` to

@@ -529,8 +529,12 @@ human approved, ask again: don't leave a new slot unread.
      default identity: preflight accepts that only once every Flight of the source is
      deployed at this release. Run it as the deployed "Preflight" Flight after step 7, not
      from a local checkout.
-   - Every check (tables, publication, heartbeat, capacity, permissions) runs before
-     anything is written, so a refusal leaves nothing to clean up.
+   - When creating a slot, the Flight checks it with a read-only decode that does not advance
+     the slot. For the known concurrent-DDL race, it drops and recreates the new slot, with
+     three attempts total. If all three fail, provisioning refuses. Retry when fewer tables
+     are being created or altered, and follow the incomplete-bootstrap instructions if the
+     store marker remains. If an already registered slot can’t decode, use the
+     [recovery procedure](runbooks.md#slot-lost-missing-or-unable-to-decode).
    - **If the first preflight fails during provisioning** (rare: a DDL error from a race,
      a lost connection, a crash before registering), it has already created this source's
      empty store schema, `<CDC_DATABASE>.<source>` (nothing is registered there). Its retry

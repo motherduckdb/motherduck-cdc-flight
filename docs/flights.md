@@ -15,10 +15,15 @@ it installs:
 - **a commit, `<SHA>`:** from GitHub at that commit. Build from a clean checkout of a
   commit merged into `main`.
 
+For a published release, check out its tag and build with the same version. For example,
+`git fetch origin --tags && git switch --detach v0.3.1`, then `uv sync --dev` and use
+`--package 0.3.1`.
+
 ```sh
-git fetch origin --tags && git switch --detach v0.1.0     # or: <SHA>
+git fetch origin --tags && git switch --detach v0.3.1
+uv sync --dev
 for c in preflight ingest apply backfill; do
-  uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.1.0  # or <SHA>
+  uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.3.1
 done
 ```
 
@@ -32,8 +37,11 @@ files per command:
 
 `scripts/deploy_flights.py` builds and deploys the same stubs for a whole source.
 
-The build refuses:
-- a ref that isn't a full 40-hex commit SHA (no tags, branches or short SHAs);
+The build refuses a pin that is neither a full 40-character commit SHA nor a published
+release version such as `0.3.1`. For a release, check out its matching tag and pass the
+version without `v`.
+
+The build also refuses:
 - a commit that isn't merged into `origin/main`;
 - a checkout whose `HEAD` isn't that commit, or with uncommitted changes under `src/`,
   `scripts/` or `flights/`, or in `pyproject.toml` (the stub, its owner settings, config
@@ -222,7 +230,8 @@ triggered.
   - **backfill:** a new or resumed generation (resuming at the scan, the marker or
     catch-up), the snapshot as a `done / total` fraction, the marker wait, catch-up,
     publication and the re-trigger. `total` is the planner's row estimate over
-    `chunk_rows`, omitted when the table was never analyzed.
+    `chunk_rows`, omitted when the table was never analyzed. The resume path
+    describes keyed backfill.
 - **Run logs:** with the deploy file's `[logs]` on, the same lines (from their fields, never
   their text) also go to `cdc_ops.run_logs` at the end of each run
   ([operations.md](operations.md#run-logs)). `build_flight.py --logs-days N` bakes it into a
@@ -789,8 +798,10 @@ store a newer Flight has run on gains them for good.
   carry ingest and apply, and backfill must be rerun by hand.
 - If MotherDuck rejects a chaining call (`MD_RUN_FLIGHT`), ingest logs `trigger_failed` and
   relies on the apply cron, and backfill exits 3.
+- Scheduled ingest and apply have been exercised on F16. See the
+  [performance guide](performance.md) for measured conditions.
 - Not yet exercised on deployed Flights: backfill re-triggering itself (backfill
-  has run through the local CLI only), scheduled cron runs, and the Lite plan.
+  has run through the local CLI only), and the Lite plan.
 
 Sources: [MD_RUN_FLIGHT](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/flights/md-run-flight/),
 [GRANT RUN ON FLIGHT](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/flights/grant-run-on-flight),

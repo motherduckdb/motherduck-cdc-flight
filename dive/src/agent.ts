@@ -30,7 +30,7 @@ export const RULES: readonly string[] = [
   'Take the expected values (state, blocked LSN, epoch) from the ops database just before the dry run, not from memory or from an earlier answer.',
   "After the dry run, show the user detail and next_steps, and the exact confirmation text when the action has one. Start the real run only after the user says to in this chat. Never decide a confirmation on the user's behalf: show it, and send it only after the user approves it in this chat.",
   'Read the result from the run\'s last log line, or from the audit table by your request id (it can take about a minute to appear). Read status, not the exit code.',
-  'On refused, tell the user why; if the state changed or the preview expired, start over with a new dry run. On busy or waiting, nothing changed: wait and run again. On failed, the preview is used up: follow next_steps.',
+  'On refused, tell the user why; if the state changed or the preview expired, start over with a new dry run. On busy or waiting, read the result’s detail and next_steps before retrying. A waiting ‘Delete source’ run may already have marked the source deleting or removed some objects. Follow its finish instructions. On failed, the preview is used up: follow next_steps.',
   `Full reference: ${REFERENCE_URL}`,
 ];
 

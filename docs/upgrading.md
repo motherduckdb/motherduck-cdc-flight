@@ -42,13 +42,11 @@ Steps that a store or a source created by an earlier version needs before or aft
 
 ### Upgrading to 0.4.0: the store's source kind
 
-0.4.0 adds one nullable column to the change log's `protocol_v2` table, `source_kind`. Ingest adds it to an
-existing store once, on its first run. A PostgreSQL store keeps it NULL, which means PostgreSQL, so nothing
-already stored changes.
-- **Any update order works.** Apply, backfill, compaction and the actions read a store that doesn't have the
-  column yet as PostgreSQL.
-- **Rolling back to 0.3.x is safe.** Earlier releases name the columns they read and write, so they don't see
-  the new one.
+0.4.0 adds the nullable `source_kind` column to the change log’s `protocol_v2` table.
+Ingest adds the column under its lease. Existing and new PostgreSQL stores can leave it NULL;
+an absent column, NULL, or `postgres` is read as PostgreSQL. This build refuses any other kind.
+The column alone does not prevent rollback to 0.3.x. Existing format and reader-level rollback
+restrictions still apply.
 
 ### Upgrading to 0.3.1: the package's new name
 

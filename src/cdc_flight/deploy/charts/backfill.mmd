@@ -5,7 +5,7 @@ flowchart TD
   resume -->|scan| scan
   resume -->|marker| marker
   resume -->|catch_up| catchup
-  pin --> scan[Snapshot chunks into staging]:::load
+  pin --> scan[Read keyed snapshot chunks into staging]:::load
   scan --> marker[Wait for the end marker]:::wait
   marker --> catchup[Catch up from the change log]:::load
   catchup --> publish[Publish the generation]:::load
