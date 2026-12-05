@@ -44,6 +44,8 @@ export type SourceRow = {
   oldest_xact_age_s: number | null; slot_at_s: number | null; wal_pct: number | null;
   /** a read replica's slot invalidated by a recovery conflict: its reason (`lost` on PG16: none given) */
   slot_conflict?: string | null;
+  /** the current slot can't decode (PostgreSQL's race at its creation): recovered like a lost slot */
+  slot_unusable?: boolean | null;
   ingest_health: string | null; apply_health: string | null; ingest_error: string | null; apply_error: string | null;
   failing_since_at_s: number | null; last_ok_at_s: number | null; epoch: number | null;
   /** stale and no successful run for max(1 h, 6 x the usual interval): Needs action */
@@ -417,9 +419,11 @@ export const sourceName = (s: SourceRow): string => s.label || s.source_id;
 /** "usually every ~2 min" from the median of recent run gaps; nothing below 3 gaps. */
 export const usually = (s: SourceRow): string => (s.every_s != null && s.gaps >= 3 ? `usually every ~${formatAge(s.every_s).replace(/ \d+ min$/, '')}` : '');
 
-export type Wal = { pct: number | null; label: string; lost: boolean; alarm: boolean; text: string };
+export type Wal = { pct: number | null; label: string; lost: boolean; alarm: boolean; text: string; undecodable?: boolean };
 /** WAL limit used: retained / (retained + safe_wal_size) of the current slot. */
 export function wal(s: SourceRow): Wal {
+  if (s.slot_unusable && s.wal_status !== 'lost' && s.wal_status !== 'missing')
+    return { pct: 100, label: 'Can’t decode', lost: true, alarm: true, undecodable: true, text: 'The replication slot can’t decode (a PostgreSQL race at its creation).' };
   const lost = s.wal_status === 'lost' || s.wal_status === 'missing';
   if (lost) return { pct: 100, label: 'Lost', lost, alarm: true, text: s.wal_status === 'missing' ? 'The replication slot is missing.' : 'Postgres invalidated the replication slot.' };
   if (s.wal_status === 'unreserved')
@@ -490,7 +494,7 @@ export function sourceHeadline(s: SourceRow, tables: TableRow[]): { status: Sour
   const w = wal(s);
   if (s.lifecycle || s.ingest_health === 'deleted' || s.apply_health === 'deleted')
     return { status: 'needs_action', label: 'Needs action', headline: `Source ${s.lifecycle === 'deleted' ? 'deleted' : s.lifecycle === 'deleting' ? 'being deleted' : 'deleting or deleted'} · ${count}`, detail: null, rank: 0 };
-  if (w.lost) return { status: 'needs_action', label: 'Needs action', headline: `Replication slot invalidated · ${count}`, detail: s.ingest_error ? `Sync failing: ${s.ingest_error}` : null, rank: 0 };
+  if (w.lost) return { status: 'needs_action', label: 'Needs action', headline: `${w.undecodable ? 'Replication slot can’t decode' : 'Replication slot invalidated'} · ${count}`, detail: s.ingest_error ? `Sync failing: ${s.ingest_error}` : null, rank: 0 };
   if (s.ingest_health === 'failed' || s.apply_health === 'failed') {
     const err = s.ingest_health === 'failed' ? s.ingest_error : s.apply_error;
     return { status: 'needs_action', label: 'Needs action', headline: `Sync failing · ${count}`, detail: err ? `Sync failing: ${err}` : null, rank: 0 };

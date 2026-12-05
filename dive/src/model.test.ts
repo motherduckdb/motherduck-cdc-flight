@@ -56,6 +56,22 @@ test('WAL limit: percent, no cap, lost, unreserved', () => {
   assert.equal(usually(source({ gaps: 1 })), '');
 });
 
+test('a slot that can’t decode is recovered like a lost one; lost and missing are unchanged', () => {
+  // ingest marks the current slot unusable (PostgreSQL's race at its creation) while wal_status still looks healthy
+  const bad = source({ wal_status: 'reserved', slot_unusable: true, wal_pct: 3, ingest_error: 'SlotLost' });
+  const w = wal(bad);
+  assert.deepEqual([w.lost, w.alarm, w.undecodable, w.label, w.text], [true, true, true, 'Can’t decode', 'The replication slot can’t decode (a PostgreSQL race at its creation).']);
+  const h = sourceHeadline(bad, [table({})]);
+  assert.deepEqual([h.status, h.headline, h.detail], ['needs_action', 'Replication slot can’t decode · 1 table', 'Sync failing: SlotLost']);
+  for (const wal_status of ['lost', 'missing']) {
+    const lost = wal(source({ wal_status, slot_unusable: wal_status === 'lost' }));
+    assert.deepEqual([lost.lost, lost.undecodable ?? false, lost.label], [true, false, 'Lost']);
+    assert.equal(sourceHeadline(source({ wal_status }), [table({})]).headline, 'Replication slot invalidated · 1 table');
+  }
+  assert.equal(wal(source({ wal_status: 'reserved', slot_unusable: false, wal_pct: 3 })).lost, false);
+  assert.equal(wal(source({ wal_status: 'reserved', slot_unusable: null, wal_pct: 3 })).lost, false);
+});
+
 test('a source shows its own problem first, then recovery, then its worst table', () => {
   assert.equal(sourceHeadline(source({ wal_status: 'lost', ingest_error: 'ObjectNotInPrerequisiteState' }), [table({})]).detail, 'Sync failing: ObjectNotInPrerequisiteState');
   const rec = [

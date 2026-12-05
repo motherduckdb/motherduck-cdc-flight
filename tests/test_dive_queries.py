@@ -2045,6 +2045,18 @@ def test_each_table_status_rule(tmp_path):
             "INSERT INTO apply_status BY NAME SELECT 'down' AS source_id, 1 AS relation_id,"
             " 'public' AS schema_name, 'a' AS table_name, 'live' AS state, 1 AS epoch, 10 AS applied_lsn"
         )
+        # stuck: its slot looks healthy but can't decode (ingest marked it unusable). The slot alone
+        # stops its tables, as a lost slot does, even before ingest's health reads failed.
+        con.execute(
+            "INSERT INTO ingest_status BY NAME SELECT 'stuck' AS source_id, current_timestamp AS written_at,"
+            " epoch_us(current_timestamp) AS status_as_of, 1 AS epoch, 10 AS checkpoint_lsn, 'drained' AS status,"
+            ' \'[{"v":1,"name":"s","epoch":1,"is_current":true,"wal_status":"reserved","unusable":true,'
+            '"retained_bytes":4096,"safe_wal_size":1073741824}]\' AS slots'
+        )
+        con.execute(
+            "INSERT INTO apply_status BY NAME SELECT 'stuck' AS source_id, 1 AS relation_id,"
+            " 'public' AS schema_name, 'a' AS table_name, 'live' AS state, 1 AS epoch, 10 AS applied_lsn"
+        )
         # S2: the rules a lone row decides.
         con.execute(
             "INSERT INTO apply_status BY NAME SELECT 'tpcc' AS source_id, rel AS relation_id,"
@@ -2091,6 +2103,7 @@ def test_each_table_status_rule(tmp_path):
     assert got[("app", "public.sessions")] == ("needs_action", "rebuild_failed")
     assert got[("app", "public.webhooks")] == ("queued", "queued")
     assert got[("down", "public.a")] == ("waiting", "waiting")
+    assert got[("stuck", "public.a")] == ("waiting", "waiting")
     assert got[("demo", "public.orders")] == ("ok", "ok")
     assert got[("tpcc", "public.unknown_time")] == ("ok", "ok")  # unknown is never stale
     assert got[("tpcc", "public.day_behind")] == ("needs_action", "stale")  # over 24 h
@@ -2113,6 +2126,9 @@ def test_each_table_status_rule(tmp_path):
     s = {r["source_id"]: r for r in srcs}
     assert s["tpcc"]["label"] == "tpcc" and s["tpcc"]["wal_pct"] == pytest.approx(62.0, abs=0.1)
     assert s["down"]["wal_status"] == "lost" and s["down"]["wal_pct"] is None
+    assert s["stuck"]["wal_status"] == "reserved" and s["stuck"]["slot_unusable"] is True
+    assert s["stuck"]["wal_pct"] is None
+    assert s["down"]["slot_unusable"] is False and s["tpcc"]["slot_unusable"] is False
     assert s["demo"]["every_s"] == 120
 
 
