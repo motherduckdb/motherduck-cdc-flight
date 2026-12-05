@@ -122,7 +122,7 @@ over in place, automatically:
   registered identity at format 3. The run then recovers again and streams format 3.
 - **One-way:** an older build refuses the store from then on (docs/upgrading.md).
 
-Column exclusion on a format-3 store (`exclusion.py`):
+Column exclusion on a format-3 store (`src/cdc_flight/core/apply/exclusion.py`):
 - **The registry** holds each table's list (`tables.excluded_columns`: names and attnums)
   and its last verified catalog state (`tables.exclusion_baseline`). A list activates only
   at a unit start (no durable open unit), once every log reader records `EXCLUSION` (6).

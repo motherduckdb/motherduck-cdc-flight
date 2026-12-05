@@ -60,10 +60,10 @@ The design is shaped by five properties of Flights, MotherDuck and Dives. Each o
 
 | Constraint | Source | Consequence for the design |
 | :---- | :---- | :---- |
-| A Flight is a triggered process: it runs python main.py to completion and exits; a run starts from a cron (five-field, UTC, per-minute at best) or MD_RUN_FLIGHT | [Flights concepts](https://motherduck.com/docs/concepts/flights/), get_flight_guide | No long-lived replication connection. Ingest is a micro-batch that drains the slot and exits; freshness floor is the cron interval plus run startup. |
-| Maximum runtime per run: 1 hour on Lite, 8 hours default on Business/Enterprise; concurrent runs unlimited on paid plans | [Flights concepts](https://motherduck.com/docs/concepts/flights/#availability-and-plan-limits) | Backfills must be chunked and resumable across runs. Ingest must cap its own runtime on a backlog. Two scheduled runs can overlap, so ingest needs a lease. |
+| A Flight is a triggered process: it runs python main.py to completion and exits; a run starts from a cron (five-field, UTC, per-minute at best) or MD_RUN_FLIGHT | [Flights concepts](https://motherduck.com/docs/concepts/compute/flights/), get_flight_guide | No long-lived replication connection. Ingest is a micro-batch that drains the slot and exits; freshness floor is the cron interval plus run startup. |
+| Maximum runtime per run: 1 hour on Lite, 8 hours default on Business/Enterprise; concurrent runs unlimited on paid plans | [Flights concepts](https://motherduck.com/docs/concepts/compute/flights/#availability-and-plan-limits) | Backfills must be chunked and resumable across runs. Ingest must cap its own runtime on a backlog. Two scheduled runs can overlap, so ingest needs a lease. |
 | Runtime: 2 vCPU / 16 GB (F16 default), 150 GB /tmp, any PyPI package via requirements.txt, DuckDB pinned to the MotherDuck-supported version, git preinstalled | get_flight_guide | pgoutput parsing and the log append run on two cores; this is the ingest ceiling (dev-docs/performance.md). Local DuckDB plus md: connection is the load path. |
-| Outbound connections come from fixed per-region egress IPs; Flights connect over IPv4; no inbound | [Flights: connecting to external systems](https://motherduck.com/docs/concepts/flights/#connecting-to-external-systems) | Customers allowlist two IPs per region. Supabase direct hosts need the IPv4 add-on; connection poolers are rejected by preflight. |
+| Outbound connections come from fixed per-region egress IPs; Flights connect over IPv4; no inbound | [Flights: connecting to external systems](https://motherduck.com/docs/concepts/compute/flights/#connecting-to-external-systems) | Customers allowlist two IPs per region. Supabase direct hosts need the IPv4 add-on; connection poolers are rejected by preflight. |
 | Config is a {string: string} map exposed as environment variables; secrets are separate TYPE flights objects; a run can only override config keys the Flight already declares; every run uses the owner's token and secrets whoever starts it | get_flight_guide | Postgres credentials live in a Flights secret. Every operational knob is declared on the Flight with a default of "". Table-level settings live in cdc_internal.tables, changed from the Dive through action Flights without a new Flight version. Dive-triggered actions validate every config value as untrusted input. |
 | MotherDuck write guidance: avoid row-by-row INSERT (50 to 100 ms per round trip); stage 10 to 100 MB batches via Parquet or read_json_auto; CREATE SNAPSHOT makes writes visible to share readers immediately but blocks writes while it runs; shares otherwise update within about a minute | get_flight_guide | Log appends bulk-load in-memory Arrow. Backfill chunks, and batches the Flight folds, stage through a local Parquet file read by one INSERT or MERGE. Apply never runs CREATE SNAPSHOT; an action Flight runs one on the operations database after its audit copy. |
 | The DuckDB postgres extension and MERGE INTO work from a Flight's DuckDB client against MotherDuck tables; server-side ATTACH of Postgres is unsupported | [Cookbook: flight-postgres-ingest](https://motherduck.com/docs/cookbook/flight-postgres-ingest/) | The fallback (watermark) mode and the apply step are both plain SQL from the Flight. |
@@ -167,7 +167,7 @@ SELECT * FROM normalized
 QUALIFY row_number() OVER (PARTITION BY key ORDER BY commit_lsn DESC, event_ordinal DESC) = 1
 ```
 
-Then one MERGE INTO `<mirror>` with insert, update, and delete when the last image is a delete (deletes are hard deletes). For the common format-2 batch (one schema version and key layout, no key change, no blocking event) the normalization fold runs in SQL inside the MERGE's source, reading the stored frames where they are (`sql_fold.py`); any other batch is folded in the Flight over bounded batches of complete units, with the same semantics. The fold contract therefore has two implementations, `mirror.fold` and `sql_fold`, held equal by permanent differential tests; see dev-docs/apply.md. applied_through_lsn advances in the same transaction as the merge, conditional on the fencing token. The guarantee is per-table: a join across two mirrors may see different boundaries.
+Then one MERGE INTO `<mirror>` with insert, update, and delete when the last image is a delete (deletes are hard deletes). For the common format-2 batch (one schema version and key layout, no key change, no blocking event) the normalization fold runs in SQL inside the MERGE's source, reading the stored frames where they are (`src/cdc_flight/core/apply/sql_fold.py`); any other batch is folded in the Flight over bounded batches of complete units, with the same semantics. The fold contract therefore has two implementations, `mirror.fold` and `sql_fold`, held equal by permanent differential tests; see dev-docs/apply.md. applied_through_lsn advances in the same transaction as the merge, conditional on the fencing token. The guarantee is per-table: a join across two mirrors may see different boundaries.
 
 ### Compaction Flight (daily)
 
@@ -427,14 +427,14 @@ twice. dev-docs/test-map.md maps each claim to its tests, and dev-docs/testing.m
 Settled: publication is a DROP of the current mirror plus a RENAME of the staging table in one mirror
 transaction, never CREATE OR REPLACE TABLE AS SELECT (it drops the primary key); the replication consumer is
 a direct copy-both stream on psycopg 3's libpq wrapper with a strict pgoutput v1 decoder, so slot
-acknowledgment stays under this design's control (`replication.py`); LSNs are stored as UBIGINT. Open work is
+acknowledgment stays under this design's control (`src/cdc_flight/sources/postgres/replication.py`); LSNs are stored as UBIGINT. Open work is
 in STATUS.md; the ingest ceiling is in dev-docs/performance.md.
 
 Risks: the source side is the customer's, so WAL retention and failover remain their responsibility however good the detectors are; a long backfill on a busy source needs the DBA to size max_slot_wal_keep_size up front; Flight scheduling at per-minute granularity means a 1-minute cron with a 50-second run is the practical floor; and bounded storage, indefinite pause and lossless resume cannot all hold at once, so an expired consumer moves to needs_resync rather than pinning the log forever.
 
 ## References
 
-* [MotherDuck: Flights concepts, plan limits, egress IPs](https://motherduck.com/docs/concepts/flights/)
+* [MotherDuck: Flights concepts, plan limits, egress IPs](https://motherduck.com/docs/concepts/compute/flights/)
 * [MotherDuck cookbook: Mirror PostgreSQL tables with a Flight](https://motherduck.com/docs/cookbook/flight-postgres-ingest/)
 * [MotherDuck: Flight sizes](https://motherduck.com/docs/about-motherduck/billing/flight-sizes/)
 * MotherDuck MCP get_flight_guide (runtime, config, secrets, loading guidance, Dive-triggered Flights)

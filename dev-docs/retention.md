@@ -5,7 +5,7 @@ The customer-facing side is [docs/retention.md](../docs/retention.md).
 ## Retention (DESIGN Protocol 4)
 
 Pins let Phase 3 compaction drop whole sealed log days without removing history a
-consumer still needs. They live in `cdc_internal.<source>` (`src/cdc_flight/retention.py`).
+consumer still needs. They live in `cdc_internal.<source>` (`src/cdc_flight/core/log/retention.py`).
 
 | Object | Contents |
 | :---- | :---- |
@@ -191,7 +191,7 @@ uv run --env-file .env cdc-flight new-epoch --epoch 2 --reason skip --to-lsn 0/5
   `CDC_EPOCH` is only an expectation: a mismatch fails closed. Ingest stamps events
   with the registered epoch (a value; the event encoding is unchanged). Apply and
   backfill read each table's log by its mirror's or generation's epoch.
-- **The PostgreSQL step comes first, and is idempotent** (`epoch.py`):
+- **The PostgreSQL step comes first, and is idempotent** (`src/cdc_flight/sources/postgres/epoch.py`):
   - `slot_lost` creates `<slot>_e<n>`, or reuses it if an earlier attempt created
     it (nothing acknowledges a slot before the metadata names it), and drops the
     old slot if it still exists. A healthy slot is refused ("nothing to recover").

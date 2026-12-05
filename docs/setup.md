@@ -133,7 +133,7 @@ for step 4's links.
 3. **Network.** The security group (or firewall) admits connections on 5432, to the
    direct endpoint, from MotherDuck's Flight egress addresses for the org's region. These
    are two fixed IPs per region, listed in MotherDuck's docs:
-   [Connecting to external systems](https://motherduck.com/docs/concepts/flights/#connecting-to-external-systems).
+   [Connecting to external systems](https://motherduck.com/docs/concepts/compute/flights/#connecting-to-external-systems).
    Flights connect over IPv4 only: an endpoint with only an IPv6 address can't be reached.
    Also admit the agent's own machine for step 5's read-only checks, or skip those and
    let preflight be the first network test. Either way, preflight (step 8) is the first
@@ -690,7 +690,7 @@ but doesn't identify you. The key and the forwarding restrictions below are what
      OpenSSH may be older; `ssh -V` on the bastion shows its version.
 4. **The network.**
    - The bastion's security group admits port 22 (or the port you choose) from MotherDuck's
-     Flight egress addresses for your region ([Connecting to external systems](https://motherduck.com/docs/concepts/flights/#connecting-to-external-systems)).
+     Flight egress addresses for your region ([Connecting to external systems](https://motherduck.com/docs/concepts/compute/flights/#connecting-to-external-systems)).
    - The database's security group admits 5432 from the bastion's security group only.
 5. **The host key.** Read the bastion's host key fingerprint from a channel an attacker can't
    touch. For EC2 that's the instance's console output (the "BEGIN SSH HOST KEY FINGERPRINTS"

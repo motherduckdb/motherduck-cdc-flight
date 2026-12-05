@@ -43,7 +43,7 @@ both folds, and the differential tests hold the two folds equal; the format-2 go
 
 - Never edit a binding or a checkpoint to make a change fit.
 - A protocol change needs an approved version and cutover plan, plus golden and recovery evidence.
-- `mirror.py` and `sql_fold.py` change together.
+- The folds in `src/cdc_flight/core/apply/mirror.py` and `src/cdc_flight/core/apply/sql_fold.py` change together.
 - The frozen text itself is pinned: `tests/test_docs.py` holds the sha256 of each
   `<!-- frozen:... -->` region, so a change to it is a reviewed change to the pin.
 
@@ -185,7 +185,8 @@ version must also be new.
 generation. To pick them up:
 - fetch `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem` again;
 - check every block is a self-signed CA certificate (`openssl x509 -noout -text`);
-- replace `rds_global_ca.PEM` and `pg_ca.RDS_GLOBAL_SHA256` in one commit;
+- replace `PEM` in `src/cdc_flight/sources/postgres/rds_global_ca.py` and `RDS_GLOBAL_SHA256`
+  in `src/cdc_flight/sources/postgres/ca.py` in one commit;
 - release the package; every PostgreSQL Flight of each source is then rebuilt and redeployed from it
   ([docs/flights.md](docs/flights.md#postgresql-tls-verify-full)).
 
@@ -205,31 +206,42 @@ measured envelope is in [docs/performance.md](docs/performance.md).
 
 ## Module map
 
-`src/cdc_flight/`, by area (each module's docstring says more):
-- **Entry points:** `cli.py` (CLI and Flight entrypoint), `config.py`, `tables_cli.py`, `label_cli.py`.
-- **Source side:** `preflight.py`, `pg_connect.py`, `pg_ca.py` and `rds_global_ca.py` (TLS roots),
-  `replication.py` (the stream, sending every status update itself), `pgoutput.py` (strict decoder),
-  `text_settings.py`, `standby.py`, `positions.py` (read replica capture).
-- **Ingest and the change log:** `ingest.py`, `ingest_backend.py`, `ingest_common.py`, `ingest_log.py`,
-  `ingest_log2.py`, `spool2.py`, `format2.py`, `unit_store.py`, `unit_progress.py`, `bootstrap.py`,
-  `runtime.py` ([dev-docs/log-format.md](dev-docs/log-format.md)).
-- **Apply:** `apply.py`, `apply_run.py`, `mirror.py`, `mirror2.py`, `sql_fold.py`, `sql_path.py`,
-  `table_set.py`, `catalog_checks.py`, `type_identity.py`, `append_apply.py`
-  ([dev-docs/apply.md](dev-docs/apply.md)).
-- **Backfill:** `backfill.py`, `generations.py`, `append_backfill.py`, `standby_backfill.py`, and the
-  typed generation specs `generation_spec.py`, `generation_commands.py`, `generation_spec_text.py`,
-  `publication_commands.py` ([dev-docs/backfill.md](dev-docs/backfill.md)).
-- **Retention and lifecycle:** `retention.py`, `retention2.py`, `retention_common.py`, `compact.py`,
-  `expiry.py`, `epoch.py`, `delete_source.py`, `releases.py`, `lifecycle_spec.py`,
-  `lifecycle_commands.py`, `lifecycle_spec_text.py` ([dev-docs/retention.md](dev-docs/retention.md)).
-- **Operator actions:** `action_base.py`, `action_types.py`, `action_flight.py`, `append_action.py`,
-  `table_actions.py`, `membership.py`, `membership_flight.py`, `quarantine_flight.py`,
-  `epoch_flight.py`, `delete_source_flight.py`.
-- **Operations status:** `ops.py`, `ops_schema.py`, `ops_init.py`, `ops_ingest.py`, `ops_apply.py`,
-  `ops_compact.py`, `hold_codes.py`, `source_label.py`, `attach.py`, `audits.py`.
-- **Flights:** `chain.py`, `explain.py`, `flightlog.py`.
-- **Aliases and test models:** `apply2.py`, `backfill2.py` (format-2 aliases), `store.py` (the protocol
-  model), `source.py` (a disposable PostgreSQL fixture).
+Paths are relative to `src/cdc_flight/`. Each module's docstring describes its role.
+
+- **Entry points and configuration.** `cli.py`, `tables_cli.py`, `label_cli.py`,
+  and `core/runtime/config.py`.
+- **Source side.** In `sources/postgres/`: `preflight.py`, `connect.py`, `ca.py` and
+  `rds_global_ca.py` (TLS roots), `replication.py` (the stream and its feedback),
+  `pgoutput.py` (decoder), `text_settings.py`, `standby.py`, `positions.py`, and
+  `type_identity.py`.
+- **Ingest and the change log.** The flat entry modules are `ingest.py`, `ingest_backend.py`,
+  and `bootstrap.py`. In `core/log/`: `ingest_common.py`, `ingest_log.py`, `ingest_log2.py`,
+  `spool2.py`, `format2.py`, `unit_store.py`, and `unit_progress.py`. The store opener
+  is `core/runtime/runtime.py`. See [the log contract](dev-docs/log-format.md).
+- **Apply.** In `core/apply/`: `apply.py`, `apply_run.py`, `mirror.py`, `mirror2.py`,
+  `sql_fold.py`, `sql_path.py`, `catalog_checks.py`, and `append_apply.py`.
+  See [the fold contract](dev-docs/apply.md).
+- **Backfill.** In `core/backfill/`: `backfill.py`, `generations.py`, `append_backfill.py`,
+  `standby_backfill.py`, `table_set.py`, `generation_spec.py`, `generation_commands.py`,
+  `generation_spec_text.py`, and `publication_commands.py`.
+  See [backfill generations](dev-docs/backfill.md).
+- **Retention and lifecycle.** `retention.py`, `retention2.py`, `retention_common.py`,
+  `compact.py`, and `expiry.py` live in `core/log/`. The lifecycle specs and commands
+  (`lifecycle_spec.py`, `lifecycle_spec_text.py`, `lifecycle_commands.py`) live in
+  `core/backfill/`. See also `sources/postgres/epoch.py`, `core/ops/releases.py`,
+  `delete_source.py`, and [retention and epochs](dev-docs/retention.md).
+- **Operator actions.** The flat Flight modules are `action_base.py`, `action_flight.py`,
+  `membership.py`, `membership_flight.py`, `quarantine_flight.py`, `epoch_flight.py`, and
+  `delete_source_flight.py`. Helpers live in `core/actions/action_types.py`,
+  `core/actions/append_action.py`, and `core/backfill/table_actions.py`.
+- **Operations status.** In `core/ops/`: `ops.py`, `ops_init.py`, `ops_apply.py`,
+  `ops_compact.py`, `hold_codes.py`, and `audits.py`. The flat modules are
+  `ops_schema.py` and `ops_ingest.py`. See also `sources/postgres/source_label.py`
+  and `core/apply/attach.py`.
+- **Flights.** `core/runtime/chain.py`, `explain.py`, and `flightlog.py`.
+- **Compatibility aliases and test models.** `apply2.py` and `backfill2.py` are format-2
+  aliases. `store.py` is the protocol model and `source.py` is a disposable PostgreSQL fixture.
+  See [the package layout](dev-docs/sources.md#the-layout) for moved-module aliases.
 
 ## Docs rules
 

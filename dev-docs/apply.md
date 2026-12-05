@@ -1,8 +1,13 @@
 # Apply: unit consumers, the folds and the mirror
 
 How apply and backfill read the format-2 log and fold it into typed mirrors. The fold rules are frozen: the
-two folds (`mirror.py` and `sql_fold.py`) change together, and the frozen regions are pinned by
-`tests/test_docs.py`.
+two folds (`src/cdc_flight/core/apply/mirror.py` and `src/cdc_flight/core/apply/sql_fold.py`)
+change together, and the frozen regions are pinned by `tests/test_docs.py`.
+
+The frozen section below uses the original flat paths for `unit_store.py` and `sql_fold.py`.
+Their implementations now live in `src/cdc_flight/core/log/unit_store.py` and
+`src/cdc_flight/core/apply/sql_fold.py`. See [the change-log contract](log-format.md)
+for the current format documentation.
 
 <!-- frozen:apply-consumers begin -->
 ## Format 2: unit consumers
@@ -332,7 +337,7 @@ whether the delete and the insert fold in one batch.
 
 ## Dropped columns
 
-From release level `COLUMN_RETIRE` (`releases.py`), apply handles a dropped column
+From release level `COLUMN_RETIRE` (`src/cdc_flight/core/ops/releases.py`), apply handles a dropped column
 without a resync. It is active only once every stamped Flight command (apply,
 backfill, table-action, table-membership, quarantine) runs that level or later, or
 is declared not deployed; below it every dropped column holds as before. Apply reads
@@ -375,7 +380,7 @@ action; or the "Resync" action).
 - **Remove mode:** what a dropped column becomes is the table's setting
   (`apply_state.dropped_columns`, set by the table-action `set-dropped-columns`), else
   the source's default (the deploy file's `[apply] dropped_columns`, baked into the
-  apply and table-action stubs: `drop_mode.py`), else retire. Under `remove`, an
+  apply and table-action stubs: `src/cdc_flight/core/apply/drop_mode.py`), else retire. Under `remove`, an
   unambiguous drop runs `ALTER TABLE ... DROP COLUMN` in the batch's transaction,
   before any write; the page holding it folds over the live columns only, so a pre-drop
   value in that page goes with the column. If the mirror refuses the DROP (an index
@@ -451,7 +456,7 @@ column's cells as EXCLUDED and keys each frame by its relation's exclusion set
 ## Soft deletes
 
 In soft mode a source DELETE keeps the mirror row and marks it deleted (a tombstone)
-instead of removing it (`deletes_mode.py`).
+instead of removing it (`src/cdc_flight/core/apply/deletes_mode.py`).
 
 - **Columns.** `_cdc_deleted BOOLEAN DEFAULT false` and `_cdc_deleted_at TIMESTAMPTZ` (the
   delete's commit time, NULL on live rows), physical after the mirror columns and never in

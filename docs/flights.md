@@ -460,16 +460,16 @@ roots) and `supabase` (Supabase's root). For RDS and Aurora, use `rds-global`.
   the DSN from that variable, connects with the baked CA (must pass, printing the TLS version), then with the host's
   IP address in place of its name (must fail the name check). It never prints the DSN.
 
-**The CA bundles** are pinned by sha256 in `src/cdc_flight/pg_ca.py`:
-- `rds-global` (`src/cdc_flight/rds_global_ca.py`): Amazon RDS's global bundle, from
+**The CA bundles** are pinned by sha256 in `src/cdc_flight/sources/postgres/ca.py`:
+- `rds-global` (`src/cdc_flight/sources/postgres/rds_global_ca.py`): Amazon RDS's global bundle, from
   `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem`. It holds 114
   roots, 38 regions (including AWS's "Beta us-east-1" and "Preview us-east-2" CAs) in
   three families each: RSA2048 G1 (valid to 2061-2066), RSA4096 G1 and ECC384 G1 (to
   2121-2126). At about 175 KB, its module is imported only for that name.
-- `rds-us-east-1` (inline in `pg_ca.py`): the us-east-1 bundle, from
+- `rds-us-east-1` (inline in `src/cdc_flight/sources/postgres/ca.py`): the us-east-1 bundle, from
   `https://truststore.pki.rds.amazonaws.com/us-east-1/us-east-1-bundle.pem`. Its three
   roots are also in the global bundle.
-- `supabase` (inline in `pg_ca.py`): Supabase's self-signed root, `Supabase Root 2021 CA`
+- `supabase` (inline in `src/cdc_flight/sources/postgres/ca.py`): Supabase's self-signed root, `Supabase Root 2021 CA`
   (serial `6CBC4CA1DEB63F692D0A2024C67289C2D13D54F6`, valid to 2031-04-26), from the
   project dashboard's SSL configuration download (`prod-ca-2021.crt`). Two projects in
   different regions served the same file, byte for byte. **Not yet verified against a
@@ -794,4 +794,4 @@ store a newer Flight has run on gains them for good.
 
 Sources: [MD_RUN_FLIGHT](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/flights/md-run-flight/),
 [GRANT RUN ON FLIGHT](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/flights/grant-run-on-flight),
-[Flights concepts](https://motherduck.com/docs/concepts/flights/).
+[Flights concepts](https://motherduck.com/docs/concepts/compute/flights/).

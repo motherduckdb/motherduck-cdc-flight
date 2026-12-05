@@ -220,9 +220,9 @@ An adapter raises only the core's error types, or lets an I/O error propagate un
 
 ## Capability modules
 
-An adapter is a set of capability modules, one per thing a command asks of the source. PostgreSQL's
-are:
-- `sources/postgres/stream.py`: open, check, start, read and acknowledge the change stream;
+An adapter is a set of capability modules, one per thing a command asks of the source. For
+PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
+- `stream.py`: open, check, start, read and acknowledge the change stream;
 - `retention.py`: the capture's health against the checkpoint;
 - `catalog.py`: catalog facts and the current position;
 - `marker.py`: the change marker: backfill's generation marker and ingest's heartbeat (the same upsert);
