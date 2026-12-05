@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-02. What is built, the open work, and the constraints to preserve. This is an
+Updated 2026-12-05. What is built, the open work, and the constraints to preserve. This is an
 experimental release without official support. How to work in the repository is in
 [DEVELOPING.md](DEVELOPING.md).
 
@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.4.0, released 2026-12-05 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -70,12 +70,12 @@ experimental release without official support. How to work in the repository is 
 - a soft-delete mode (**done**, item 12);
 - upgrade commands that need no repository checkout (**done**, item 7).
 
-**Planned for 0.4.0:** pluggable sources (item 19; the restructure is **done**, and the release is next). The code
-is restructured into a source-neutral core and per-source adapters, with no behaviour change for PostgreSQL. No new features: the change-log formats, fold rules
-and Flights' behaviour stay exactly as in 0.3.0, with one fix (**done**): PostgreSQL can create a replication slot
-that fails its first decode when another session creates and alters tables at that moment. Each new slot is now
-test-decoded and recreated if needed, and a slot that still can't decode pages for the "Recover slot" action and a
-resync of every table ([docs/limits.md](docs/limits.md)).
+**0.4.0, released 2026-12-05:** pluggable sources (item 19, **done**). The code is restructured into a
+source-neutral core and per-source adapters, with no behaviour change for PostgreSQL. No new features: the
+change-log formats, fold rules and Flights' behaviour stay exactly as in 0.3.0, with one fix: PostgreSQL can
+create a replication slot that fails its first decode when another session creates and alters tables at that
+moment. Each new slot is now test-decoded and recreated if needed, and a slot that still can't decode pages for
+the "Recover slot" action and a resync of every table ([docs/limits.md](docs/limits.md)).
 
 **Planned for 0.5.0** (roadmap only: each needs a design first):
 
@@ -198,7 +198,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    - **What it needs from MotherDuck:** creating or prefilling Flights secrets from a link or an API, a
      way for the Dive (or a wizard) to start a deploy, and Flight egress addresses a setup tool can show.
 
-19. **Pluggable sources** (0.4.0), then **MySQL as a source** (0.5.0).
+19. **Pluggable sources** (0.4.0, released 2026-12-05), then **MySQL as a source** (0.5.0).
    - **0.4.0:** the code splits into a core and source adapters, with no behaviour change for PostgreSQL.
      The core is the change log, apply and the fold rules, backfill generations, the actions, the Dive,
      deploy, alerting and compaction. Each adapter covers capture, snapshot reads, preflight and catalog
@@ -219,8 +219,8 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
 
      The modules still flat (27) wait for seams that come after 0.4.0, each with its reason
      (`tests/test_layout.py`).
-   - **Next:** the 0.4.0 release (a release candidate, then the release). Then the remaining seams, planned
-     with the MySQL adapter's needs in mind.
+   - **Next:** the remaining seams, planned with the MySQL adapter's needs in mind, then 0.5.0 (below and the
+     0.5.0 list above).
    - **Safety:** PostgreSQL's change-log formats 2 and 3, their goldens and the fold rules don't change,
      and each PR keeps the existing tests' assertions and the SQL apply generates byte-identical.
    - **0.5.0:** a MySQL adapter on that seam:
