@@ -101,9 +101,8 @@ run has none at all. The screen says so under its heading.
 
 ### Package version
 
-The Dive reads each source's deployed package from `cdc_ops.flights`.
-[deploy_flights.py](flights.md#deploy-a-sources-flights) writes `package_version` and
-`package`, a release or a commit. A commit pin shows the short SHA.
+Each source's deployed package, from `cdc_ops.flights` (`package_version`, and `package`, a
+release or a commit; [deploy_flights.py](flights.md#deploy-a-sources-flights) writes it):
 
 The Source page shows the deployed package version. When a newer release is available, the
 version link opens that release’s PyPI page and ‘How to upgrade’ opens the

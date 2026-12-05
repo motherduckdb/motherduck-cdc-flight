@@ -410,7 +410,7 @@ flowchart LR
 | State | What the Dive shows on the source | What to do |
 | --- | --- | --- |
 | Registered | Healthy, or Warning, Needs action, In progress or Not enabled, from its tables and its sync | Normal operation. |
-| Slot lost, missing, or unable to decode | Needs action or a failing ingest run | Use the "Recover slot" action ([The epoch Flight](#the-epoch-flight), [recovery runbook](runbooks.md#slot-lost-missing-or-unable-to-decode)). |
+| Slot lost, missing, or unable to decode | Needs action: "Replication slot invalidated" | Use the "Recover slot" action ([The epoch Flight](#the-epoch-flight), [recovery runbook](runbooks.md#r1-slot-lost-missing-or-unable-to-decode)). |
 | Recovering | Recovering; its tables show Queued, then Rebuilding | Use the "Resync next queued table" action until none remain, and the "Resync" action on each insert-only table. Each table's mirror stays queryable at its old data until its rebuild publishes. |
 | Deleting | Needs action: "Source being deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Use the "Delete source" action again. It finishes what's left. |
 | Deleted | Needs action: "Source deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Nothing. The source id is final: to capture the database again, register it under a new id. The mirrors and the change log are kept. |

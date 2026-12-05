@@ -52,7 +52,7 @@ Dive's screens and their action panel.
 
 <a id="r1-slot-invalidated-lost-or-missing"></a>
 
-## Slot lost, missing, or unable to decode
+## R1: Slot lost, missing, or unable to decode
 
 **Trigger:**
 - **Overview:** the source reads Needs action, "Replication slot invalidated", WAL limit Lost

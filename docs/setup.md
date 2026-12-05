@@ -534,7 +534,7 @@ human approved, ask again: don't leave a new slot unread.
      three attempts total. If all three fail, provisioning refuses. Retry when fewer tables
      are being created or altered, and follow the incomplete-bootstrap instructions if the
      store marker remains. If an already registered slot can’t decode, use the
-     [recovery procedure](runbooks.md#slot-lost-missing-or-unable-to-decode).
+     [recovery procedure](runbooks.md#r1-slot-lost-missing-or-unable-to-decode).
    - **If the first preflight fails during provisioning** (rare: a DDL error from a race,
      a lost connection, a crash before registering), it has already created this source's
      empty store schema, `<CDC_DATABASE>.<source>` (nothing is registered there). Its retry

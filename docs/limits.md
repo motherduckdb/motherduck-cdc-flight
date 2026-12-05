@@ -31,7 +31,7 @@ When creating a slot, the Flight checks it with a read-only decode that does not
 For the known concurrent-DDL race, it drops and recreates the new slot, with three attempts total.
 If all three fail, provisioning refuses. Retry when fewer tables are being created or altered,
 and follow the incomplete-bootstrap instructions if the store marker remains. If an already
-registered slot can’t decode, use the [recovery procedure](runbooks.md#slot-lost-missing-or-unable-to-decode).
+registered slot can’t decode, use the [recovery procedure](runbooks.md#r1-slot-lost-missing-or-unable-to-decode).
 
 ## Tested setups
 
@@ -54,6 +54,8 @@ Capturing from a primary. For a read replica as the source, see read-replica.md'
 Continuous local-DuckDB coverage runs on PostgreSQL 13, 16 and 18. PR coverage varies by change,
 and main and release run the full three-major matrix. PostgreSQL 14, 15 and 17 are outside the
 routine primary qualification matrix. The targeted slot-creation regression covers all six versions.
+
+"Not qualified" means not tested, not known not to work.
 
 ## Transaction size
 
