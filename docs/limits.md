@@ -25,8 +25,13 @@ A read replica (standby) can be the source on PostgreSQL 16 and later; see
 
 PostgreSQL can create a logical replication slot that fails its first decode, when another session
 creates and alters tables at that moment (an unfixed PostgreSQL race, seen in every version tested, 13
-to 18). The Flights test each new slot and recreate it; a slot that still can't decode holds the source
-for the "Recover slot" action.
+to 18).
+
+When creating a slot, the Flight checks it with a read-only decode that does not advance the slot.
+For the known concurrent-DDL race, it drops and recreates the new slot, with three attempts total.
+If all three fail, provisioning refuses. Retry when fewer tables are being created or altered,
+and follow the incomplete-bootstrap instructions if the store marker remains. If an already
+registered slot can’t decode, use the [recovery procedure](runbooks.md#r1-slot-lost-missing-or-unable-to-decode).
 
 ## Tested setups
 
@@ -35,8 +40,8 @@ Capturing from a primary. For a read replica as the source, see read-replica.md'
 
 | Provider | Versions | Qualified | How |
 |---|---|---|---|
-| Self-managed PostgreSQL | 13, 16, 18 | Yes (every change) | the test suite runs against each version on every pull request (PostgreSQL against local DuckDB stores; MotherDuck end to end: see the RDS row), on the current minor release of the official image |
-| Self-managed PostgreSQL | 14, 15, 17 | Not qualified | accepted by preflight, but not in the test matrix (17 is qualified as a read replica source) |
+| Self-managed PostgreSQL | 13, 16, 18 | Yes | tested against local DuckDB stores on the current minor release of the official image; for MotherDuck end to end, see the RDS row |
+| Self-managed PostgreSQL | 14, 15, 17 | Not qualified as primary sources | accepted by preflight (17 is qualified as a read replica source) |
 | Amazon RDS for PostgreSQL | 16.15 | Yes (2026-11-13) | a fresh end-to-end setup following [setup.md](setup.md), and the TPC-C runs in [performance.md](performance.md) (2026-11-09, on RDS for PostgreSQL 16) |
 | Amazon RDS for PostgreSQL | 13–15, 17, 18 | Not qualified | untested |
 | Aurora PostgreSQL | 17.11 | Yes (2026-12-01), from the writer | a fresh setup following [setup.md](setup.md) (cluster parameter group, writer reboot, cluster endpoint, `verify-full` TLS); backfill, ingest and apply under a background write load; a failover, a fail-back and a writer reboot (the slot survived each at the durable position: no recovery or resync); a 200 MB batch in two transactions; a resync while writing; with Aurora's logical WAL cache on and off. A quiesced row-count and digest comparison matched after each step. Then delete-source: the slot dropped, the operations rows removed, and later runs refused. Readers can't be the source ([read-replica.md](read-replica.md#provider-qualification)) |
@@ -45,6 +50,10 @@ Capturing from a primary. For a read replica as the source, see read-replica.md'
 | Neon | — | Not qualified | untested |
 | Google Cloud SQL, Azure Database for PostgreSQL | — | Not qualified | untested |
 | Others | — | Not qualified | untested |
+
+Continuous local-DuckDB coverage runs on PostgreSQL 13, 16 and 18. PR coverage varies by change,
+and main and release run the full three-major matrix. PostgreSQL 14, 15 and 17 are outside the
+routine primary qualification matrix. The targeted slot-creation regression covers all six versions.
 
 "Not qualified" means not tested, not known not to work.
 

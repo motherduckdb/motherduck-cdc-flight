@@ -8,6 +8,6 @@ flowchart TD
   slot -->|busy| busy(A reader holds the slot):::transform
   stream --> append[Append batches to the change log]:::load
   append --> finish[Record keys and progress, release the lease]:::query
-  finish --> outcome{Did the checkpoint advance?}:::switch
-  outcome -->|advanced| trigger[Trigger apply]:::flight
+  finish --> outcome{Can this run chain after its checkpoint advanced?}:::switch
+  outcome -->|advanced| trigger[Trigger apply when chaining is enabled]:::flight
   outcome -->|unchanged| idle(Nothing new to apply):::transform

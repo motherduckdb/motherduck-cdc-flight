@@ -31,6 +31,9 @@ test('the rules carry the approved protocol', () => {
   assert.deepEqual(realRunOnly.map((r) => r.name), ['accept-types', 'set-dropped-columns', 'set-deletes', 'map-columns']);
   assert.equal(RULES[3], "After the dry run, show the user detail and next_steps, and the exact confirmation text when the action has one. Start the real run only after the user says to in this chat. Never decide a confirmation on the user's behalf: show it, and send it only after the user approves it in this chat.");
   assert.match(RULES[4], /Read status, not the exit code/);
+  assert.ok(RULES[5].includes(
+    'On busy or waiting, read the result’s detail and next_steps before retrying. A waiting ‘Delete source’ run may already have marked the source deleting or removed some objects. Follow its finish instructions.',
+  ));
   assert.ok(RULES[6].endsWith(REFERENCE_URL));
 });
 

@@ -50,7 +50,9 @@ Dive's screens and their action panel.
 - **No row data** goes into any action input, such as a quarantine's reason. Action inputs are
   visible to the whole org, in the audit.
 
-## R1: Slot invalidated (lost) or missing
+<a id="r1-slot-invalidated-lost-or-missing"></a>
+
+## R1: Slot lost, missing, or unable to decode
 
 **Trigger:**
 - **Overview:** the source reads Needs action, "Replication slot invalidated", WAL limit Lost
@@ -72,6 +74,9 @@ Dive's screens and their action panel.
    missing; the Overview's Recover slot button leads there). Type `RECOVER <source> EPOCH
    <n+1>`, preview, then run. The preview shows the new slot name and that every table becomes
    `needs_resync`.
+   - The slot may still exist with healthy-looking WAL status. Use the epoch Flight’s
+     `recover-slot` action through the [action API](actions-api.md#epoch) if the Dive does not
+     show the button.
    - **A slot that can't decode** still holds the log, so the action first decodes it once,
      read-only, to prove it can't. That briefly uses the slot: an ingest run starting at that
      moment ends `busy` once. If the check itself can't finish (for example a timeout on a large
