@@ -57,6 +57,8 @@ Dive's screens and their action panel.
 **Trigger:**
 - **Overview:** the source reads Needs action, "Replication slot invalidated", WAL limit Lost
   (the current slot's `wal_status` is `lost` or `missing`).
+- **Overview, for a slot that can't decode:** the source reads Needs action, "Replication slot
+  can't decode", WAL limit Can't decode.
 - **Source page → the red banner:** "Sync failing: <error>" (ingest's error, for example
   `SlotLost`).
 - **Alerts:** `slot_lost` with "The replication slot can't decode (a PostgreSQL race at its
@@ -70,10 +72,10 @@ Dive's screens and their action panel.
    before the loss. That's a sign of the source disk filling (see below).
 
 **Action (the owner):**
-1. **Source page → Danger zone → the "Recover slot" action** (recommended while the slot is lost or
-   missing; the Overview's Recover slot button leads there). Type `RECOVER <source> EPOCH
-   <n+1>`, preview, then run. The preview shows the new slot name and that every table becomes
-   `needs_resync`.
+1. **Source page → Danger zone → the "Recover slot" action** (recommended while the slot is lost,
+   missing or can't decode; the Overview's Recover slot button leads there). Type `RECOVER
+   <source> EPOCH <n+1>`, preview, then run. The preview shows the new slot name and that every
+   table becomes `needs_resync`.
    - The slot may still exist with healthy-looking WAL status. Use the epoch Flight’s
      `recover-slot` action through the [action API](actions-api.md#epoch) if the Dive does not
      show the button.
