@@ -447,7 +447,9 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     SELECT source_id, epoch AS source_epoch, checkpoint_lsn, lifecycle,
            CASE WHEN durable_through_epoch = epoch AND durable_through_lsn = checkpoint_lsn
                 THEN ${epochS('durable_through_commit_ts')} END AS durable_at_s,
-           (SELECT ${j('wal_status')} FROM (SELECT ${items('slots')} AS i) WHERE ${j('is_current')}::BOOLEAN) AS wal_status
+           (SELECT ${j('wal_status')} FROM (SELECT ${items('slots')} AS i) WHERE ${j('is_current')}::BOOLEAN) AS wal_status,
+           -- the current slot can't decode (PostgreSQL's race at its creation): stopped like a lost slot
+           coalesce((SELECT bool_or(${j('unusable')} = 'true') FROM (SELECT ${items('slots')} AS i) WHERE ${j('is_current')}::BOOLEAN), false) AS slot_unusable
     FROM ${T('ingest_status')} WHERE true${bySource(f)}
   ), transition AS (
     -- the epoch the last done "Recover slot" or "Skip to LSN" began: known from its audit row at once,
@@ -565,7 +567,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            aw.awaiting_at IS NOT NULL AS awaiting,
            (a.epoch = i.source_epoch AND a.applied_lsn >= i.checkpoint_lsn) AS caught_up,
            i.durable_at_s, i.checkpoint_lsn,
-           coalesce(fl.stopped, false) OR i.wal_status IN ('lost', 'missing') OR i.lifecycle IS NOT NULL AS stopped,
+           coalesce(fl.stopped, false) OR i.wal_status IN ('lost', 'missing') OR i.slot_unusable OR i.lifecycle IS NOT NULL AS stopped,
            fl.stale_after_s, coalesce(ap.changes, 0) AS changes_7d
     FROM every e
     LEFT JOIN apply a USING (source_id, table_name) LEFT JOIN holds h USING (source_id, table_name)
@@ -723,7 +725,8 @@ export const sourceStatus = (f: Filters) => `
            ${j('active')}::BOOLEAN AS slot_active,
            ${j('retained_bytes')}::BIGINT AS retained_bytes, ${j('safe_wal_size')}::BIGINT AS safe_wal_size,
            ${j('lag_bytes')}::BIGINT AS lag_bytes, ${j('oldest_xact_age_s')}::DOUBLE AS oldest_xact_age_s,
-           ${j('invalidated_by_conflict')} AS slot_conflict
+           ${j('invalidated_by_conflict')} AS slot_conflict,
+           coalesce(${j('unusable')} = 'true', false) AS slot_unusable
     FROM (SELECT source_id, slots_as_of, ${items('slots')} AS i FROM ${T('ingest_status')} WHERE true${bySource(f)})
     WHERE ${j('is_current')}::BOOLEAN
   ), last_run AS (
@@ -745,8 +748,8 @@ export const sourceStatus = (f: Filters) => `
          ${epochS('r.written_at')} AS last_sync_at_s, r.status AS last_sync_status,
          round(c.every_s) AS every_s, coalesce(c.gaps, 0) AS gaps,
          s.slot_name, s.wal_status, s.slot_active, s.retained_bytes, s.safe_wal_size, s.lag_bytes, s.oldest_xact_age_s,
-         s.slots_as_of / 1e6 AS slot_at_s, s.slot_conflict,
-         CASE WHEN s.wal_status NOT IN ('lost', 'missing') AND s.retained_bytes IS NOT NULL AND s.safe_wal_size IS NOT NULL AND s.retained_bytes + s.safe_wal_size > 0
+         s.slots_as_of / 1e6 AS slot_at_s, s.slot_conflict, coalesce(s.slot_unusable, false) AS slot_unusable,
+         CASE WHEN s.wal_status NOT IN ('lost', 'missing') AND NOT coalesce(s.slot_unusable, false) AND s.retained_bytes IS NOT NULL AND s.safe_wal_size IS NOT NULL AND s.retained_bytes + s.safe_wal_size > 0
               THEN round(100.0 * s.retained_bytes / (s.retained_bytes + s.safe_wal_size), 1) END AS wal_pct,
          fl.ingest_health, fl.apply_health, fl.ingest_error, fl.apply_error,
          coalesce(fl.ingest_urgent, false) AS ingest_urgent, coalesce(fl.apply_urgent, false) AS apply_urgent,
@@ -1094,7 +1097,7 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   syncMarks: { sql: syncMarks, columns: ['source_id', 'table_name', 'marks'] },
   sourceStatus: {
     sql: sourceStatus,
-    columns: ['source_id', 'label', 'description', 'owner_user', 'last_sync_at_s', 'last_sync_status', 'every_s', 'gaps', 'slot_name', 'wal_status', 'slot_active', 'retained_bytes', 'safe_wal_size', 'lag_bytes', 'oldest_xact_age_s', 'slot_at_s', 'slot_conflict', 'wal_pct', 'ingest_health', 'apply_health', 'ingest_error', 'apply_error', 'ingest_urgent', 'apply_urgent', 'ingest_ok_at_s', 'apply_ok_at_s', 'failing_since_at_s', 'last_ok_at_s', 'epoch', 'checkpoint_lsn', 'lifecycle', 'durable_at_s'],
+    columns: ['source_id', 'label', 'description', 'owner_user', 'last_sync_at_s', 'last_sync_status', 'every_s', 'gaps', 'slot_name', 'wal_status', 'slot_active', 'retained_bytes', 'safe_wal_size', 'lag_bytes', 'oldest_xact_age_s', 'slot_at_s', 'slot_conflict', 'slot_unusable', 'wal_pct', 'ingest_health', 'apply_health', 'ingest_error', 'apply_error', 'ingest_urgent', 'apply_urgent', 'ingest_ok_at_s', 'apply_ok_at_s', 'failing_since_at_s', 'last_ok_at_s', 'epoch', 'checkpoint_lsn', 'lifecycle', 'durable_at_s'],
   },
   sourceStandby: { sql: sourceStandby, columns: STANDBY_COLUMNS },
   // the same on an ops db without the column (no read replica source)

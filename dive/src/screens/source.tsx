@@ -73,11 +73,13 @@ export function SourcePage() {
       <ReadOnlyNotice reason={reason} what="section" />
 
       {w.lost ? (
-        <section aria-label={conflict != null ? 'Replication slot invalidated by a recovery conflict' : 'Replication slot invalidated'} style={{ ...card, display: 'flex', flexWrap: 'wrap', gap: '14px 28px', alignItems: 'center', justifyContent: 'space-between', background: STATUS.needs_action.bg, padding: '20px 24px' }}>
+        <section aria-label={w.undecodable ? 'Replication slot can’t decode' : conflict != null ? 'Replication slot invalidated by a recovery conflict' : 'Replication slot invalidated'} style={{ ...card, display: 'flex', flexWrap: 'wrap', gap: '14px 28px', alignItems: 'center', justifyContent: 'space-between', background: STATUS.needs_action.bg, padding: '20px 24px' }}>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, flex: '1 1 560px', minWidth: 0 }}>
-            <h3 style={{ margin: 0, ...caps(15, 0.12), fontWeight: 700 }}>{conflict != null ? 'Replication slot invalidated by a recovery conflict' : 'Replication slot invalidated'}</h3>
+            <h3 style={{ margin: 0, ...caps(15, 0.12), fontWeight: 700 }}>{w.undecodable ? 'Replication slot can’t decode' : conflict != null ? 'Replication slot invalidated by a recovery conflict' : 'Replication slot invalidated'}</h3>
             <p style={{ margin: 0 }}>{s.ingest_error ? `Sync failing: ${s.ingest_error}` : 'Sync failing'}{s.failing_since_at_s ? ` · last failure ${formatTs(s.failing_since_at_s)}` : ''}</p>
-            {conflict != null ? (
+            {w.undecodable ? (
+              <p style={{ margin: 0 }}>PostgreSQL created this slot during a race that keeps it from decoding any change. Use the "Recover slot" action: it first checks the slot once, read-only, then creates a new slot and starts a new epoch. All {enabled.length} tables are then rebuilt; they keep their data as of {formatTs(s.durable_at_s)} until each one finishes.</p>
+            ) : conflict != null ? (
               <p style={{ margin: 0 }}>The read replica dropped the slot to resolve a conflict with activity on the primary{conflict ? ` (reason: ${conflict})` : ''}. Turn hot_standby_feedback back on if it was off, then use the "Recover slot" action: it recreates the slot on the read replica and starts a new epoch. All {enabled.length} tables are then rebuilt; they keep their data as of {formatTs(s.durable_at_s)} until each one finishes.</p>
             ) : (
               <p style={{ margin: 0 }}>Postgres removed WAL this source had not synced yet. All {enabled.length} tables must be rebuilt. Replica tables keep their data as of {formatTs(s.durable_at_s)} until each one is rebuilt.</p>
@@ -185,7 +187,7 @@ function Pipeline({ s, p, enabled, rec, replica, ingestLines = null, applyLines 
   const stages: Stage[] = [
     {
       name: 'Postgres', flight: false, sub: replica ? `read replica · ${slot}` : slot,
-      ...(w.lost ? { status: 'needs_action', label: 'Needs action', line1: conflict != null ? `Slot invalidated by a recovery conflict${conflict ? ` (${conflict})` : ''}` : `Slot invalidated · wal_status ${S(s.wal_status)}`, line2: s.failing_since_at_s ? `Since ${formatTs(s.failing_since_at_s)}` : '' }
+      ...(w.lost ? { status: 'needs_action', label: 'Needs action', line1: w.undecodable ? 'Slot can’t decode (a PostgreSQL race at its creation)' : conflict != null ? `Slot invalidated by a recovery conflict${conflict ? ` (${conflict})` : ''}` : `Slot invalidated · wal_status ${S(s.wal_status)}`, line2: s.failing_since_at_s ? `Since ${formatTs(s.failing_since_at_s)}` : '' }
         : { status: w.alarm ? 'needs_action' : (w.pct ?? 0) >= 50 ? 'warning' : 'healthy', label: w.alarm ? 'Needs action' : (w.pct ?? 0) >= 50 ? 'Warning' : 'OK', line1: `WAL limit ${w.label} · wal_status ${S(s.wal_status) || '—'}`, line2: s.oldest_xact_age_s != null ? `Oldest open transaction ${formatAge(s.oldest_xact_age_s)}` : `Slot ${s.slot_active ? 'active' : 'idle between runs'}` }),
     },
     {
@@ -306,7 +308,7 @@ function WalCard({ s }: { s: SourceRow }) {
       <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 8, alignItems: 'baseline' }}>
         <SectionTitle>WAL limit and slot</SectionTitle>
         {/* "OK" or "Extra slot" counts the slots: no pill until they are read */}
-        {slotQ.fallback && !w.lost ? null : <span style={pill(SOURCE_STATUS[status].bg)}>{w.lost ? 'Invalidated' : status === 'healthy' ? 'OK' : others.length && !w.alarm && (w.pct ?? 0) < 50 ? 'Extra slot' : SOURCE_STATUS[status].label}</span>}
+        {slotQ.fallback && !w.lost ? null : <span style={pill(SOURCE_STATUS[status].bg)}>{w.lost ? (w.undecodable ? 'Can’t decode' : 'Invalidated') : status === 'healthy' ? 'OK' : others.length && !w.alarm && (w.pct ?? 0) < 50 ? 'Extra slot' : SOURCE_STATUS[status].label}</span>}
       </div>
       <div style={{ display: 'flex', flexWrap: 'wrap', gap: '16px 28px', alignItems: 'center' }}>
         <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -530,7 +532,7 @@ export function dangerCards(s: SourceRow, lost: boolean): DangerCardSpec[] {
   const danger = (action: 'recover-slot' | 'skip-to-lsn' | 'delete-source', verb: string, would: string): ActionSpec | null =>
     s.epoch == null ? null : { source: s.source_id, action, verb, target: s.source_id, would, inputs: { expectedEpoch: N(s.epoch) } };
   return [
-    { name: 'Recover slot', spec: w.lost ? danger('recover-slot', 'recover slot', 'Create a new replication slot and begin a new epoch. Every replica table then needs a rebuild.') : null, recommended: w.lost, does: 'Creates a new replication slot and starts a new epoch; every table then needs a rebuild.', cost: 'Every table is rebuilt from a fresh snapshot. Replica tables keep their old data until each one finishes.', note: w.lost ? 'Progress shows in the Recovery panel on this page.' : 'Available when the slot is invalidated.' },
+    { name: 'Recover slot', spec: w.lost ? danger('recover-slot', 'recover slot', 'Create a new replication slot and begin a new epoch. Every replica table then needs a rebuild.') : null, recommended: w.lost, does: 'Creates a new replication slot and starts a new epoch; every table then needs a rebuild.', cost: 'Every table is rebuilt from a fresh snapshot. Replica tables keep their old data until each one finishes.', note: w.lost ? 'Progress shows in the Recovery panel on this page.' : 'Available when the slot is invalidated or can’t decode.' },
     { name: 'Skip to LSN', spec: danger('skip-to-lsn', 'skip', 'Move the slot forward to the LSN you enter and begin a new epoch. Changelogs in between are never ingested into MotherDuck.'), recommended: false, does: 'Moves the slot forward to the LSN you enter, skipping the changes in between.', cost: 'Skipped changes never reach the replica. Every table needs the "Resync" action to match Postgres again.', note: 'Uses the same Recovery panel to track tables that need the "Resync" action.' },
     { name: 'Delete source', spec: danger('delete-source', 'delete', `Stop ingesting changelogs from ${s.source_id} for good, and drop what this pipeline created on Postgres (slot, publication). The replica databases and the change log are kept.`), recommended: false, does: `Stops syncing ${s.source_id} and removes its slot and publication.`, cost: 'The replica databases and the change log are kept; you drop them by hand later (runbooks).', note: 'The preview lists everything that would be removed.' },
   ];
