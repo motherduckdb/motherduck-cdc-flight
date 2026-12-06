@@ -118,7 +118,7 @@ def test_the_global_bundle_matches_its_pin_and_holds_every_regions_roots():
 
 
 def test_a_tampered_global_bundle_fails_closed(monkeypatch):
-    from cdc_flight.sources.postgres import rds_global_ca
+    from cdc_flight.core.tls import rds_global_ca
 
     monkeypatch.setattr(rds_global_ca, "PEM", rds_global_ca.PEM.replace("MII", "MIJ", 1))
     with pytest.raises(pg_ca.CAError, match="pinned sha256"):
@@ -129,10 +129,10 @@ def test_a_tampered_global_bundle_fails_closed(monkeypatch):
 def test_the_global_ca_module_missing_from_the_install_fails_closed(monkeypatch):
     """A broken install without rds_global_ca: baking the name raises CAError before
     anything connects, not an ImportError."""
-    from cdc_flight.sources import postgres
+    from cdc_flight.core import tls
 
-    monkeypatch.setitem(sys.modules, "cdc_flight.sources.postgres.rds_global_ca", None)
-    monkeypatch.delattr(postgres, "rds_global_ca", raising=False)
+    monkeypatch.setitem(sys.modules, "cdc_flight.core.tls.rds_global_ca", None)
+    monkeypatch.delattr(tls, "rds_global_ca", raising=False)
     with pytest.raises(pg_ca.CAError, match="missing from this install"):
         pg_ca.bake(GLOBAL)
     assert pg_ca.baked() is None

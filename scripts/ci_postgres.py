@@ -44,6 +44,10 @@ CORE_PG_FILES = {
         "runtime/config.py",
         "runtime/explain.py",  # reads pg_class.reltuples on the source connection (80, 2026-12-06)
         "runtime/runtime.py",
+        # The CA material: its pins govern PostgreSQL's verify-full (sources/postgres/ca.py).
+        "tls/__init__.py",
+        "tls/cas.py",
+        "tls/rds_global_ca.py",
     )
 }
 # Core files with no PostgreSQL contract: a change to one skips the PostgreSQL tier. Every core
