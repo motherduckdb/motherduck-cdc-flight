@@ -78,7 +78,7 @@ MOVED = {
     "positions": "sources.postgres.positions",
     "preflight": "sources.postgres.preflight",
     "publication_commands": "core.backfill.publication_commands",
-    "rds_global_ca": "sources.postgres.rds_global_ca",
+    "rds_global_ca": "core.tls.rds_global_ca",
     "releases": "core.ops.releases",
     "replication": "sources.postgres.replication",
     "retention": "core.log.retention",
@@ -120,6 +120,7 @@ MOVED_IN = {
         "logredact",
         "ops_ingest",
         "quarantine_flight",
+        "rds_global_ca",
         "run_logs",
         "source_label",
     )
