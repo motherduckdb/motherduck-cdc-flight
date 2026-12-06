@@ -1,0 +1,40 @@
+"""A source kind's deploy spec: what deploy_flights asks of a kind (dev-docs/sources.md; the deploy-by-kind
+design). Each kind fills one record in sources/<kind>/deploy_spec.py, and core.kinds.Kind.deploy returns it.
+
+The record is data and pure functions only. core.kinds imports every kind's spec through its factory,
+and every command imports core.kinds, so a spec module imports nothing beyond core: no driver, no TLS
+module, no tunnel. Which CA a source bakes, and how it's enforced, stays in the kind's TLS module,
+which only the deploy tools and the kind's source commands import.
+"""
+
+from dataclasses import dataclass
+from typing import Callable
+
+
+@dataclass(frozen=True)
+class DeploySpec:
+    # The keys the kind's deploy-file section takes ([postgres], [mysql]); any other is refused.
+    section_keys: frozenset
+    # The kind's extra top-level keys (PostgreSQL: pg_ca, pg_ca_file).
+    top_level_keys: frozenset
+    # The commands that connect to the source: they get the source secret, its DSN variable, and
+    # the kind's TLS and SSH bakes.
+    source_commands: tuple
+    # The commands `[destructive] enabled = false` opts out of.
+    destructive: tuple
+    # (section table) -> the kind's Source fields, or ValueError with the message to show.
+    validate: Callable
+    # (src, command) -> the kind's Flight config values ("" means unset): merged into the
+    # command's config template.
+    config_values: Callable
+    # (src, command) -> the kind's OWNER candidates for an action Flight (filtered to its fields).
+    owner_values: Callable
+    # (src, command) -> the Flights secret holding the command's source DSN.
+    secret_for: Callable
+    # (src, command) -> the environment variable that DSN arrives in (<secret>_<key>).
+    dsn_env_for: Callable
+    # The package extra a source of this kind installs (MySQL: "mysql"), or None.
+    extra: str | None = None
+    # Whether stubs bake `SOURCE_KIND = '<kind>'` (core.kinds.bake): False for PostgreSQL, whose
+    # stubs never carried one, so none of them change.
+    bake_kind: bool = False
