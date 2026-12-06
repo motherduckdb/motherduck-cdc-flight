@@ -220,6 +220,7 @@ def test_the_truncate_and_commit_records():
         lambda: m1.encode_change(a.Change("update", 7, (V("1"),), (V("1"),), "key"), "d"),
         lambda: m1.encode_change(a.Change("insert", 7, None, (a.Cell("unchanged"),), "none"), "f"),
         lambda: m1.encode_change(a.Change("delete", 7, (a.Cell("unchanged"),), None, "full"), "f"),
+        lambda: m1.encode_change(a.Change("insert", 0, None, (V("1"),), "none"), "f"),
         lambda: m1.encode_commit(a.Commit(1, 2, 0)),
         lambda: m1.encode_change("not a change", "f"),
         lambda: m1.encode_truncate((7,)),
@@ -303,7 +304,7 @@ def test_fuzz_records_round_trip_and_redact_exactly(seed):
     old_kind = "none" if op == "insert" else "full"
     old = None if op == "insert" else random_cells(rng, width)
     new = None if op == "delete" else random_cells(rng, width)
-    change = a.Change(op, rng.randrange(0, 1 << 32), old, new, old_kind)
+    change = a.Change(op, rng.randrange(1, 1 << 32), old, new, old_kind)
     rec = m1.encode_change(change, "f")
 
     decoded = decode(rec)

@@ -16,6 +16,7 @@ from cdc_flight.core import kinds
 from cdc_flight.core.apply import catalog_checks
 from cdc_flight.core.backfill import lifecycle_commands as lc
 from cdc_flight.core.log import format3 as f3
+from cdc_flight.core.log import formats
 from cdc_flight.core.log.format2 import (
     ABSENT,
     COMMIT,
@@ -107,8 +108,10 @@ class IngestConfig2(IngestConfig):
     @property
     def format_version(self):
         """The change-log format this configuration writes: its binding's cell mapping
-        revision says which (1: format 2; 2: format 3)."""
-        return 3 if self.text_binding.mapping_revision == 2 else 2
+        revision says which, within PostgreSQL's line (formats.by_mapping)."""
+        return formats.by_mapping(
+            formats.POSTGRES, self.text_binding.mapping_revision
+        ).FORMAT_VERSION
 
     def binding(self):
         value = json.loads(super().binding())
@@ -201,10 +204,9 @@ def _validate_chunk_rows(chunk):
     _hash(chunk.chain_digest, "chunk chain")
     # A format-3 chunk (cell mapping revision 2): its schema, header size, EXCLUDED cells
     # and the exclusion hash in its descriptor identity (dev-docs/log-format.md, format 3).
-    v3 = chunk.mapping_revision == f3.CELL_MAPPING_REVISION
-    schema, header_size = (
-        (f3.FRAME_SCHEMA, f3.EVENT_HEADER.size) if v3 else (FRAME_SCHEMA, EVENT_HEADER.size)
-    )
+    protocol = formats.by_mapping(formats.POSTGRES, chunk.mapping_revision)
+    v3 = protocol is f3
+    schema, header_size = protocol.FRAME_SCHEMA, protocol.EVENT_HEADER.size
     if not isinstance(chunk.table, pa.Table) or not chunk.table.schema.equals(
         schema, check_metadata=True
     ):
@@ -871,7 +873,13 @@ class IngestLog2(LogBase):
         format3_from_lsn: the confirmed end) and the registered identity at format 3. The
         caller checked the gate (releases.format3_ready) under the lease. Returns the cut's
         position, or None when the store already says 3. One-way: an older build refuses
-        the store from here on."""
+        the store from here on. PostgreSQL's only: a store of another kind (its binding is that
+        line's, immutable per store) is refused before anything is read or written."""
+        if type(self.config.text_binding) not in (
+            formats.module(formats.POSTGRES, 2).Binding,
+            formats.module(formats.POSTGRES, 3).Binding,
+        ):
+            raise SourceMismatch("the format-3 cutover is PostgreSQL's")
         if self.config.format_version == 3:
             return None
         if self._spool is not None and (self._spool.active or self._spool.frame_count):
@@ -1630,8 +1638,9 @@ class IngestLog2(LogBase):
                 anchor,
                 protocol,
             )
-        kind = f3.UnitConfig if recorded_config.get("mapping_revision") == 2 else UnitConfig
-        unit_config = kind(**recorded_config)
+        unit_config = formats.by_mapping(
+            formats.POSTGRES, recorded_config.get("mapping_revision")
+        ).UnitConfig(**recorded_config)
         if anchor is not None and anchor != confirmed:
             raise SourceMismatch("open unit anchor differs from confirmed end")
         open_units = self.execute(
