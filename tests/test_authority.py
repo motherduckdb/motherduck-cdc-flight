@@ -385,7 +385,7 @@ NOT_REACHED = {
     "alert_rules": "alert constants, read by the deploy script and tests (the notifier inlines them)",
     "alert_view": "the alerts view's SQL, installed by the deploy script (the notifier inlines it)",
     "notifier": "the notifier Flight, built self-contained by scripts/build_notifier.py (no package install)",
-    "label_cli": "the cdc-flight-label CLI, run outside a Flight",
+    "core.ops.label_cli": "the cdc-flight-label CLI, run outside a Flight",
     "tables_cli": "the cdc-flight-tables CLI, run outside a Flight",
     "core.ops.ops_init": "explicit ops schema initialization, run by an operator",
     "sources.postgres.type_identity": "the pre-deploy type identity report, run by an operator",

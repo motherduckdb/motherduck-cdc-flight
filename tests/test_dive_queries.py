@@ -23,11 +23,10 @@ from test_expiry import lagging, on, vars_of
 from test_phase2 import Harness
 from test_table_actions import caught_up_items, lsn_of, poisoned, quarantine
 
-from cdc_flight import ops_ingest
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.ops import ops as flight_ops
-from cdc_flight.core.ops import ops_apply, ops_compact
+from cdc_flight.core.ops import ops_apply, ops_compact, ops_ingest
 from cdc_flight.core.ops.ops import write_audit
 from cdc_flight.core.runtime.config import BackfillConfig
 

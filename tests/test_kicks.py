@@ -8,7 +8,8 @@ import pytest
 from test_ops import ingest_config, observed, ops_db  # noqa: F401 (fixture)
 from test_phase2 import Harness
 
-from cdc_flight import cli, ops_ingest
+from cdc_flight import cli
+from cdc_flight.core.ops import ops_ingest
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, ConfigError, kick_notifier, notify_flight
 
 NOTIFY = str(uuid.uuid4())

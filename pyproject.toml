@@ -43,7 +43,7 @@ Documentation = "https://github.com/motherduckdb/motherduck-cdc-flight/tree/main
 [project.scripts]
 cdc-flight = "cdc_flight.cli:main"
 cdc-flight-tables = "cdc_flight.tables_cli:main"
-cdc-flight-label = "cdc_flight.label_cli:main"
+cdc-flight-label = "cdc_flight.core.ops.label_cli:main"
 cdc-flight-deploy = "cdc_flight.deploy.main:main"
 
 [dependency-groups]

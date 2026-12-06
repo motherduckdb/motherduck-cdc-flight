@@ -21,7 +21,7 @@ def check(config, **options):
 
 def label_guard(con):
     """The source label's withhold check, from this connection's effective values."""
-    return source_label.Guard.from_connection(con)
+    return source_label.guard_from_connection(con)
 
 
 def role(config):

@@ -16,7 +16,7 @@ from test_backfill import populated  # noqa: F401 (fixture)
 
 from cdc_flight import ingest
 from cdc_flight.core.errors import SlotUnusable, SourceMismatch
-from cdc_flight.ops_ingest import slot_bad
+from cdc_flight.core.ops.ops_ingest import slot_bad
 from cdc_flight.sources.postgres import capture, epoch, replication
 from cdc_flight.sources.postgres.positions import STANDBY
 
