@@ -48,9 +48,10 @@ ACTION_COMMANDS = {
     "epoch": "epoch_flight",
     "delete-source": "delete_source_flight",
 }
-# The PostgreSQL commands: --pg-ca bakes verify-full TLS into these (pg_ca.py).
-# tests/test_authority.py pins this to the commands whose imports reach pg_ca.
-PG_COMMANDS = ("backfill", "delete-source", "epoch", "ingest", "preflight", "table-membership")
+# The PostgreSQL commands (PostgreSQL's deploy spec): --pg-ca bakes verify-full TLS into these
+# (pg_ca.py). tests/test_authority.py pins this to the commands whose imports reach pg_ca.
+from cdc_flight.sources.postgres.deploy_spec import SOURCE_COMMANDS as PG_COMMANDS  # noqa: E402
+
 # MotherDuck's Flight source limit (the build.flight_source_bytes budget).
 LIMIT = 200_000
 # The Flight Explainer charts (package data, so an installed deploy has them).

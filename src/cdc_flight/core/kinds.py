@@ -8,8 +8,9 @@ register is refused before anything is written.
 
 **The registry** (KINDS) has one `Kind` record per supported kind: what bootstrap stores, its
 deploy section, its capabilities (names a core check asks for, never `if kind ==`), the Flight
-commands a source of the kind may deploy, and factories for its type mapping and credential
-parser. (The adapter factory joins when commands are wired to adapters: a static import of a kind's composite
+commands a source of the kind may deploy, and factories for its type mapping, credential
+parser and deploy spec (core.deploy_spec; a pure module, so it adds no driver or TLS module to any
+command's reach). (The adapter factory joins when commands are wired to adapters: a static import of a kind's composite
 adapter here would put the whole source closure, its TLS module included, in every command's reach
 for the authority scan, and no command builds an adapter yet.) Each factory imports its source package statically inside the function, so
 the layout closure and the authority scan see every edge (never importlib). Its formats come
@@ -85,6 +86,9 @@ class Kind:
     commands: frozenset
     types: Callable  # () -> TypeMapping, with no source connection (apply and compaction need it)
     credentials: Callable  # () -> dsn_parts(value) -> (passwords, hosts, users), never raising
+    # () -> the kind's DeploySpec (core.deploy_spec), for the deploy tools; None for a kind that
+    # isn't deployable (a test-only kind without one).
+    deploy: Callable | None = None
 
     @property
     def formats(self):
@@ -115,6 +119,12 @@ def _postgres_credentials():
     return credentials.dsn_parts
 
 
+def _postgres_deploy():
+    from cdc_flight.sources.postgres.deploy_spec import SPEC
+
+    return SPEC
+
+
 KINDS = {
     POSTGRES: Kind(
         name=POSTGRES,
@@ -124,6 +134,7 @@ KINDS = {
         commands=COMMANDS,
         types=_postgres_types,
         credentials=_postgres_credentials,
+        deploy=_postgres_deploy,
     ),
 }
 

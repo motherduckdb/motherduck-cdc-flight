@@ -46,6 +46,7 @@ import tomllib
 from pathlib import Path
 
 from cdc_flight import alert_rules, delete_source_flight
+from cdc_flight.core import kinds
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.ops import ops_cleanup
 from cdc_flight.core.runtime import flight_schedules, run_logs
@@ -69,7 +70,9 @@ ORDER = (
     "epoch",
     "delete-source",
 )
-DESTRUCTIVE = ("epoch", "delete-source")
+# The kind's deploy spec (core.deploy_spec), from the registry: postgres, today's only kind.
+SPEC = kinds.get(kinds.POSTGRES).deploy()
+DESTRUCTIVE = SPEC.destructive
 INGEST_SCHEDULE = "*/3 * * * *"
 
 
@@ -181,16 +184,12 @@ class Source:
         return f"{self.pg_secret}_{self.pg_key}"
 
     def secret_for(self, command):
-        """The PostgreSQL secret a command reads: table-membership's own when set (the
-        optional read-only role, docs/operations.md), else the [postgres] one."""
-        if command == "table-membership" and self.membership_secret:
-            return self.membership_secret
-        return self.pg_secret
+        """The source secret a command reads (the kind's spec: PostgreSQL's table-membership
+        may have its own read-only role)."""
+        return SPEC.secret_for(self, command)
 
     def dsn_env_for(self, command):
-        if command == "table-membership" and self.membership_secret:
-            return f"{self.membership_secret}_{self.membership_key}"
-        return self.dsn_env
+        return SPEC.dsn_env_for(self, command)
 
     def commands(self):
         return [c for c in ORDER if self.destructive or c not in DESTRUCTIVE]
@@ -201,8 +200,7 @@ SCHEMA = {
         "org",
         "source",
         "package",
-        "pg_ca",
-        "pg_ca_file",
+        *SPEC.top_level_keys,
         "postgres",
         "secrets",
         "preflight",
@@ -214,17 +212,7 @@ SCHEMA = {
         "logs",
         "ssh",
     },  # fmt: skip
-    "postgres": {
-        "secret",
-        "key",
-        "membership_secret",
-        "membership_key",
-        "publication",
-        "heartbeat",
-        "heartbeat_writer",
-        "heartbeat_interval_seconds",
-        "slot",
-    },
+    "postgres": set(SPEC.section_keys),
     "secrets": {"package"},
     "preflight": {"tables", "create_objects"},
     "ingest": {"enabled"},
@@ -342,46 +330,8 @@ def load_source(path):
         pg_ca_file = ca_file(raw.get("pg_ca_file"), path)
         if pg_ca is not None and pg_ca_file is not None:
             raise SourceError("pg_ca and pg_ca_file are exclusive: name one CA")
-        pg = raw.get("postgres", {})
-        pg_secret = identifier(text(pg.get("secret"), "postgres.secret"))
-        pg_key = text(pg.get("key"), "postgres.key", "DSN")
-        dsn_env = f"{pg_secret}_{pg_key}"
-        if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,126}_DSN", dsn_env):
-            raise SourceError("postgres.key must end in DSN (the variable is <secret>_<key>)")
-        membership_secret = text(pg.get("membership_secret"), "postgres.membership_secret", "")
-        membership_key = text(pg.get("membership_key"), "postgres.membership_key", "DSN")
-        if membership_secret:
-            identifier(membership_secret)
-            if not re.fullmatch(
-                r"[A-Za-z][A-Za-z0-9_]{0,126}_DSN", f"{membership_secret}_{membership_key}"
-            ):
-                raise SourceError("postgres.membership_key must end in DSN")
-            if membership_secret == pg_secret:
-                raise SourceError("postgres.membership_secret is the replication secret: omit it")
-        elif "membership_key" in pg:
-            raise SourceError("postgres.membership_key needs postgres.membership_secret")
-        publication = text(pg.get("publication"), "postgres.publication", "")
-        slot = text(pg.get("slot"), "postgres.slot", "")
-        for name, value in (("postgres.publication", publication), ("postgres.slot", slot)):
-            if value:
-                identifier(value)
-        heartbeat = text(pg.get("heartbeat"), "postgres.heartbeat", "")
-        if heartbeat and not re.fullmatch(r"[a-z_][a-z0-9_]*\.[a-z_][a-z0-9_]*", heartbeat):
-            raise SourceError("postgres.heartbeat must be schema.table")
-        writer = text(pg.get("heartbeat_writer"), "postgres.heartbeat_writer", "self")
-        if writer not in ("self", "external"):
-            raise SourceError("postgres.heartbeat_writer must be self or external")
-        interval = pg.get("heartbeat_interval_seconds", 0)
-        if (
-            not isinstance(interval, int)
-            or isinstance(interval, bool)
-            or not (interval == 0 or 1 <= interval <= 86400)
-        ):
-            raise SourceError("postgres.heartbeat_interval_seconds must be 1..86400")
-        if interval and writer != "external":
-            raise SourceError(
-                "postgres.heartbeat_interval_seconds is for heartbeat_writer = external"
-            )
+        pg = SPEC.validate(raw.get("postgres", {}))
+        pg_secret, membership_secret = pg["pg_secret"], pg["membership_secret"]
         package_secret = text(raw.get("secrets", {}).get("package"), "secrets.package", "")
         if package_secret:
             identifier(package_secret)
@@ -451,17 +401,17 @@ def load_source(path):
         source=source,
         package=package,
         pg_ca=pg_ca,
-        pg_secret=pg_secret,
-        pg_key=pg_key,
-        membership_secret=membership_secret,
-        membership_key=membership_key,
+        pg_secret=pg["pg_secret"],
+        pg_key=pg["pg_key"],
+        membership_secret=pg["membership_secret"],
+        membership_key=pg["membership_key"],
         package_secret=package_secret,
-        publication=publication,
-        heartbeat=heartbeat,
-        slot=slot,
+        publication=pg["publication"],
+        heartbeat=pg["heartbeat"],
+        slot=pg["slot"],
         tables=tuple(tables),
-        heartbeat_writer=writer,
-        heartbeat_interval_seconds=interval,
+        heartbeat_writer=pg["heartbeat_writer"],
+        heartbeat_interval_seconds=pg["heartbeat_interval_seconds"],
         create_objects=flag(pre.get("create_objects"), "preflight.create_objects", True),
         ingest_enabled=flag(raw.get("ingest", {}).get("enabled"), "ingest.enabled", False),
         destructive=flag(raw.get("destructive", {}).get("enabled"), "destructive.enabled", True),
@@ -633,21 +583,7 @@ def config_values(src, command, ids):
     values = dict.fromkeys(FLIGHT_CONFIG[command], "")
     if command in build_flight.ACTION_COMMANDS:
         return values
-    sets = {"CDC_SOURCE_ID": src.source}
-    if command in build_flight.PG_COMMANDS:
-        sets["CDC_DSN_ENV"] = src.dsn_env_for(command)
-    for key, value in (
-        ("CDC_PUBLICATION", src.publication),
-        ("CDC_HEARTBEAT", src.heartbeat),
-        ("CDC_SLOT", src.slot),
-        ("CDC_HEARTBEAT_WRITER", "external" if src.heartbeat_writer == "external" else ""),
-        (
-            "CDC_HEARTBEAT_INTERVAL_SECONDS",
-            str(src.heartbeat_interval_seconds) if src.heartbeat_interval_seconds else "",
-        ),
-    ):
-        if value:
-            sets[key] = value
+    sets = {"CDC_SOURCE_ID": src.source, **SPEC.config_values(src, command)}
     if command == "preflight":
         sets["CDC_TABLES"] = json.dumps(list(src.tables))
         if src.create_objects:
@@ -672,11 +608,7 @@ def owner_values(src, command, ids):
         source_id=src.source,
         backfill_flight=ids.get("backfill", PLACEHOLDER),
         compact_flight=ids.get("compact", PLACEHOLDER),
-        dsn_env=src.dsn_env_for(command),
-        publication=src.publication,
-        heartbeat=src.heartbeat,
-        slot=src.slot,
-        heartbeat_writer="external" if src.heartbeat_writer == "external" else "",
+        **SPEC.owner_values(src, command),
         notify_flight=src.notify_flight,
     )
     return {k: v for k, v in candidates.items() if k in names and v != ""}
@@ -696,9 +628,10 @@ def depends(command):
 def desired(src, command, ids, version):
     """What the Flight should be, given the ids of the Flights it depends on."""
     s = src.flights[command]
-    pg_ca = src.pg_ca if command in build_flight.PG_COMMANDS else None
-    pg_ca_file = src.pg_ca_file if command in build_flight.PG_COMMANDS else None
-    ssh = src.ssh if command in build_flight.PG_COMMANDS else None
+    source_command = command in SPEC.source_commands
+    pg_ca = src.pg_ca if source_command else None
+    pg_ca_file = src.pg_ca_file if source_command else None
+    ssh = src.ssh if source_command else None
     token = src.package_secret or None
     code = build_flight.stub(
         command,
@@ -714,7 +647,7 @@ def desired(src, command, ids, version):
         pg_ca_file=pg_ca_file,
     )
     secrets = [token] if token else []
-    if command in build_flight.PG_COMMANDS:
+    if source_command:
         secrets.insert(0, src.secret_for(command))
     if ssh is not None:
         secrets.append(ssh["secret"])
