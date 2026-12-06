@@ -1008,7 +1008,7 @@ def test_each_drop_can_name_its_own_mode(tmp_path):
 
 
 def test_set_dropped_columns_refreshes_the_tables_status():
-    from cdc_flight.action_flight import REFRESHES
+    from cdc_flight.core.actions.action_flight import REFRESHES
 
     assert "set-dropped-columns" in REFRESHES
 
@@ -1028,7 +1028,7 @@ def test_an_actions_refresh_reports_the_stubs_dropped_columns_default(
     the Dive shows a just-set setting and its source); quarantine's stub has none."""
     from types import SimpleNamespace
 
-    from cdc_flight import action_flight as af
+    from cdc_flight.core.actions import action_flight as af
     from cdc_flight.core.apply import drop_mode
 
     calls = []

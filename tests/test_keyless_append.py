@@ -351,7 +351,7 @@ def test_epoch_key_changes_and_a_missing_pin_on_an_append_table(stores):
 def test_keyed_paths_refuse_an_append_table_and_resync_needs_the_snapshot_release(stores):
     """Every keyed path still refuses an append table. Its resync is an exact re-snapshot
     (keyless phase 2), refused until the backfill release stamps APPEND_SNAPSHOT."""
-    from cdc_flight import action_flight as af
+    from cdc_flight.core.actions import action_flight as af
     from cdc_flight.core.ops.releases import record_release
 
     env = append_env(stores)
@@ -636,7 +636,7 @@ def test_a_done_start_from_log_refreshes_apply_status(stores, tmp_path):
     next apply run: finish refreshes that table's apply_status row."""
     import uuid
 
-    from cdc_flight import action_flight as af
+    from cdc_flight.core.actions import action_flight as af
     from cdc_flight.core.runtime.flightlog import Run
 
     env = append_env(stores, start=False)

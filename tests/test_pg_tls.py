@@ -709,7 +709,7 @@ def test_the_tls_state_reaches_every_run_row_writer():
     for name in ("membership_flight", "epoch_flight", "delete_source_flight"):
         assert "tls=pg_ca.fields())" in (src / f"{name}.py").read_text(), name
     for name in ("action_flight", "quarantine_flight"):
-        text = (src / f"{name}.py").read_text()
+        text = (src / f"core/actions/{name}.py").read_text()
         assert not re.search(r"^from cdc_flight import .*\bpg_ca\b", text, re.M), name
         assert "pg_ca.fields()" not in text, name
     cli = (src / "cli.py").read_text()

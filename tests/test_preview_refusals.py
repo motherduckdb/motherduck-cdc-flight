@@ -10,8 +10,8 @@ from datetime import timedelta
 import duckdb
 import pytest
 
-from cdc_flight import action_base as base
-from cdc_flight import action_flight as af
+from cdc_flight.core.actions import action_base as base
+from cdc_flight.core.actions import action_flight as af
 from cdc_flight.core.actions.action_types import Refused
 
 FIELDS = {"pause": ("state", "epoch")}

@@ -42,9 +42,9 @@ ENTRY = {
 # Action Flights carry the owner's settings in the stub (OWNER), never in config.
 # Each action command's Owner class (module, class name): its settings are the flags.
 ACTION_COMMANDS = {
-    "table-action": "action_flight",
+    "table-action": "core.actions.action_flight",
     "table-membership": "membership_flight",
-    "quarantine": "quarantine_flight",
+    "quarantine": "core.actions.quarantine_flight",
     "epoch": "epoch_flight",
     "delete-source": "delete_source_flight",
 }
