@@ -43,6 +43,15 @@ SSL_OFF = {
     "ssl_verify_server_cert": ("0", "false"),
 }
 SSL_DISABLED_OPTIONS = ("ssl-disabled", "ssl_disabled")
+# The TLS version floor and cipher choice are the adapter's, never the DSN's (a DSN could downgrade).
+TLS_TUNING_OPTIONS = (
+    "tls-version",
+    "tls_version",
+    "tls-ciphersuites",
+    "tls_ciphersuites",
+    "ssl-cipher",
+    "ssl_cipher",
+)
 _HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\]")
 
 
@@ -70,6 +79,8 @@ def _refuse_options(options):
             raise ValueError(
                 "a mysql:// DSN takes no CA: the deploy file's [mysql] ca or ca_file names it"
             )
+        if name in TLS_TUNING_OPTIONS:
+            raise ValueError("a mysql:// DSN takes no TLS version or cipher: the adapter sets them")
         if value.lower() in SSL_OFF.get(name, ()) or name in SSL_DISABLED_OPTIONS:
             raise ValueError(f"a mysql:// DSN's TLS is {SSL_MODE}: it can't be turned off")
 

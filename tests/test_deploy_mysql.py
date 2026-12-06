@@ -365,6 +365,12 @@ def test_dsn_parts_never_raises(value):
         "ssl-verify-server-cert=false",
         "ssl-disabled=true",
         "ssl-disabled=",
+        "tls-version=TLSv1",
+        "TLS_VERSION=TLSv1.3",
+        "tls-ciphersuites=TLS_AES_128_GCM_SHA256",
+        "tls_ciphersuites=TLS_AES_128_GCM_SHA256",
+        "ssl-cipher=RC4-SHA",
+        "ssl_cipher=AES128-SHA",
     ],
 )
 def test_a_socket_or_weaker_tls_in_the_query_is_refused(query):
