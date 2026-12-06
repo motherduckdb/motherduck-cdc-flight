@@ -211,3 +211,72 @@ def test_apply_and_backfill_refuse_another_kind_before_any_write(mirror, command
     with pytest.raises(SourceMismatch, match="unsupported source kind 'mysql'"):
         cls(mirror, config_cls("rt", ("public.items",), database="rt")).initialize()
     assert mirror.take() == ["read:unit_position"]  # the gate's read, and nothing after it
+
+
+# The baked kind against the store's: every opener refuses a mismatch before any write ---------
+# (Backend2.setup_exclusions' check runs after IngestLog2.acquire's, which refuses first.)
+
+from kind_fixtures import MEMORY, second_kind  # noqa: E402, F401 (fixture)
+
+MISMATCH = "this Flight was deployed for a 'memory' source, but the store's kind is 'postgres'"
+
+
+@pytest.fixture(autouse=True)
+def _unbaked(monkeypatch):
+    """The baked kind is process state: no test's bake reaches the next (xdist reuses workers)."""
+    monkeypatch.setattr(kinds, "_baked", None)
+
+
+@pytest.mark.parametrize("opener", sorted(OPENERS))
+def test_each_opener_refuses_a_store_of_another_kind_than_the_baked_one(store, opener, second_kind):  # noqa: F811
+    con, config, _, _ = store
+    kinds.bake(MEMORY)
+    with pytest.raises(SourceMismatch, match=f"^{MISMATCH}$"):
+        OPENERS[opener](con, config)
+
+
+def test_ingest_refuses_the_mismatch_before_any_write(store, second_kind):  # noqa: F811
+    con, _, log, counting = store
+    kinds.bake(MEMORY)
+    before = con.execute('SELECT token,holder FROM "rt"."rt".source WHERE id=1').fetchone()
+    with pytest.raises(SourceMismatch, match=f"^{MISMATCH}$"):
+        log.acquire("run")
+    writes = [k for k in counting.take() if k.split(":")[0] in ("insert", "update", "alter")]
+    assert writes == []
+    assert con.execute('SELECT token,holder FROM "rt"."rt".source WHERE id=1').fetchone() == before
+
+
+@pytest.mark.parametrize("command", sorted(RUNNERS))
+def test_apply_and_backfill_refuse_the_mismatch_before_any_write(mirror, command, second_kind):  # noqa: F811
+    cls, config_cls, _ = RUNNERS[command]
+    kinds.bake(MEMORY)
+    mirror.take()
+    with pytest.raises(SourceMismatch, match=f"^{MISMATCH}$"):
+        cls(mirror, config_cls("rt", ("public.items",), database="rt")).initialize()
+    assert mirror.take() == ["read:unit_position"]
+
+
+def test_the_baked_kind_passes_the_check_on_a_store_of_its_kind(store, second_kind):  # noqa: F811
+    """A matching kind passes the kind check (its store then goes on to the format registry, which
+    has no format for the test-only kind: that refusal is the format layer's, after this check)."""
+    con, _, _, _ = store
+    set_kind(con, MEMORY)
+    kinds.bake(MEMORY)
+    assert kinds.check(MEMORY) == MEMORY and kinds.consistent(MEMORY)
+    assert not kinds.consistent(None)  # a postgres store, for a memory Flight
+
+
+def test_nothing_baked_is_todays_behaviour(store):
+    con, config, _, _ = store
+    for opener in OPENERS.values():
+        opener(con, config)
+
+
+def test_audits_are_inconclusive_on_a_mismatch(store, second_kind):  # noqa: F811
+    con, _, _, _ = store
+    kinds.bake(MEMORY)
+    value = audit_protocol(con)["source_kind"]
+    assert kinds.supported(value) and not kinds.consistent(value)
+    report, _ = audits.audit(con, "rt", "rt")
+    assert not report.ok
+    assert all(f.verdict == "inconclusive" for f in report.findings)

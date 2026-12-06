@@ -163,8 +163,27 @@ def supported(kind):
 
 
 def check(kind):
-    """The store's kind name, refused unless registered: SourceMismatch, as the reader gates."""
-    return of_store(kind).name
+    """The store's kind name, as every store opener reads it beside its min_reader gate: refused
+    unless registered (SourceMismatch, as the reader gates), then refused when this process's
+    Flight was baked for another kind. With nothing baked (a PostgreSQL stub, an owner CLI) only
+    the first check applies."""
+    stored = of_store(kind).name
+    if _baked is not None and _baked != stored:
+        raise SourceMismatch(
+            f"this Flight was deployed for a {_baked!r} source, but the store's kind is {stored!r}"
+        )
+    return stored
+
+
+def consistent(kind):
+    """Whether check(kind) would pass: registered, and the baked kind's if one is baked. For a
+    reader that reports instead of refusing (the invariant audits)."""
+    return supported(kind) and (_baked is None or _baked == of_store(kind).name)
+
+
+def resolved():
+    """This process's kind: the baked one, else postgres."""
+    return get(_baked or POSTGRES)
 
 
 def mapping(kind=None):

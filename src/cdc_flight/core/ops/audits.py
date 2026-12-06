@@ -299,7 +299,7 @@ def _audit(run, database, source_id, mirror, lease_seconds, previous, shape):
         protocol is None
         or protocol["format_version"] not in (2, 3)
         or protocol["min_reader"] > READER
-        or not kinds.supported(protocol["source_kind"])
+        or not kinds.consistent(protocol["source_kind"])
     ):
         run.inconclusive(
             log_audits + log_pairs + mirror_audits + mirror_pairs,
