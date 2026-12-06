@@ -1,0 +1,189 @@
+"""The source-kind registry (core/kinds.py): Kind, KINDS, the store's kind, the
+baked kind, and the test-only second kind (tests/kind_fixtures.py)."""
+
+import ast
+from pathlib import Path
+
+import pytest
+from kind_fixtures import MEMORY, second_kind  # noqa: F401 (fixture)
+from srcscan import SRC, dotted, is_shim, src_files
+
+from cdc_flight.core import adapter as core_adapter
+from cdc_flight.core import kinds
+from cdc_flight.core.errors import SourceMismatch
+from cdc_flight.sources.postgres import credentials
+from cdc_flight.sources.postgres.types import PostgresTypes
+
+
+@pytest.fixture(autouse=True)
+def _fresh(monkeypatch):
+    monkeypatch.setattr(kinds, "_baked", None)
+    monkeypatch.setattr(kinds, "_MAPPINGS", {})
+
+
+# --- the registry -------------------------------------------------------------------------
+
+
+def test_postgres_is_the_one_shipped_kind():
+    assert set(kinds.KINDS) == {kinds.POSTGRES}
+    pg = kinds.KINDS[kinds.POSTGRES]
+    assert pg.name == kinds.POSTGRES and pg.stored is None and pg.section == "postgres"
+    assert kinds.REQUIRED <= pg.capabilities <= kinds.CAPABILITIES
+    assert "resume_token" not in pg.capabilities  # PostgreSQL's stream returns None
+    assert {"capture_objects", "skip_to_position", "standby", "server_confirm"} <= pg.capabilities
+    assert pg.commands == kinds.COMMANDS
+
+
+def test_each_registered_name_is_its_kinds_name():
+    assert all(kind.name == name for name, kind in kinds.KINDS.items())
+
+
+def test_the_commands_are_build_flights_entry_points():
+    from cdc_flight.deploy import build_flight
+
+    assert kinds.COMMANDS == set(build_flight.ENTRY)
+
+
+def test_the_factories_build_the_kinds_parts():
+    pg = kinds.KINDS[kinds.POSTGRES]
+    assert isinstance(pg.types(), PostgresTypes)
+    assert pg.credentials() is credentials.dsn_parts
+
+
+@pytest.mark.parametrize(
+    "change, error",
+    [
+        (dict(capabilities=frozenset({"stream"})), "lacks"),
+        (dict(capabilities=kinds.REQUIRED | {"teleport"}), "unknown capabilities"),
+        (dict(commands=frozenset({"ingest", "fly"})), "unknown commands"),
+    ],
+)
+def test_a_kind_record_is_checked_when_built(change, error):
+    base = dict(
+        name="x",
+        stored="x",
+        section="x",
+        capabilities=kinds.REQUIRED,
+        commands=frozenset({"ingest"}),
+        types=object,
+        credentials=object,
+    )
+    with pytest.raises(ValueError, match=error):
+        kinds.Kind(**{**base, **change})
+
+
+# --- the store's kind -----------------------------------------------------------------------
+
+
+def test_null_or_postgres_is_postgres_and_anything_else_is_refused():
+    assert kinds.of_store(None).name == kinds.of_store("postgres").name == kinds.POSTGRES
+    assert kinds.check(None) == kinds.check("postgres") == kinds.POSTGRES
+    assert kinds.supported(None) and kinds.supported("postgres")
+    assert not kinds.supported("mysql")
+    with pytest.raises(
+        SourceMismatch, match="^unsupported source kind 'mysql': this build supports postgres$"
+    ):
+        kinds.of_store("mysql")
+    with pytest.raises(SourceMismatch, match="^unsupported source kind 'mysql'"):
+        kinds.get("mysql")
+
+
+def test_the_mapping_is_one_instance_per_kind_through_the_registry():
+    found = kinds.mapping()
+    assert isinstance(found, PostgresTypes)
+    assert kinds.mapping("postgres") is found is core_adapter.mapping(None)
+    with pytest.raises(ValueError, match="unknown source kind 'mysql'"):
+        kinds.mapping("mysql")
+    with pytest.raises(ValueError, match="unknown source kind 'mysql'"):
+        core_adapter.mapping("mysql")
+
+
+def test_credential_parsers_are_each_kinds():
+    assert kinds.credential_parsers() == (credentials.dsn_parts,)
+
+
+# --- the baked kind --------------------------------------------------------------------------
+
+
+def test_nothing_baked_is_postgres_and_a_bake_is_once():
+    assert kinds.baked() is None
+    kinds.bake("postgres")
+    kinds.bake("postgres")  # the same bake again is fine
+    assert kinds.baked() == "postgres"
+
+
+def test_an_unregistered_bake_is_refused_before_anything_runs():
+    with pytest.raises(SourceMismatch, match="unsupported source kind 'mysql'"):
+        kinds.bake("mysql")
+    assert kinds.baked() is None
+
+
+def test_a_second_different_bake_raises(second_kind):  # noqa: F811
+    kinds.bake("postgres")
+    with pytest.raises(SourceMismatch, match="already baked as 'postgres'"):
+        kinds.bake(MEMORY)
+
+
+# --- the test-only second kind -----------------------------------------------------------------
+
+
+def test_the_second_kind_registers_only_inside_its_fixture(second_kind):  # noqa: F811
+    assert set(kinds.KINDS) == {kinds.POSTGRES, MEMORY}
+    assert kinds.of_store(MEMORY) is second_kind
+    assert kinds.check(MEMORY) == MEMORY and kinds.supported(MEMORY)
+    assert "capture_objects" not in second_kind.capabilities
+    assert kinds.credential_parsers()[1]("mysql://u:p@h/db") == ((), (), ())
+    with pytest.raises(SourceMismatch, match="this build supports memory, postgres$"):
+        kinds.get("mysql")
+
+
+def test_the_second_kind_is_gone_after_its_fixture():
+    assert set(kinds.KINDS) == {kinds.POSTGRES}
+    assert not kinds.supported(MEMORY)
+
+
+# --- dispatch hygiene --------------------------------------------------------------
+
+
+def test_no_core_module_imports_a_sources_composite_adapter():
+    """No command reaches a composite adapter yet (test_authority pins it); the registry's
+    adapter factory arrives when commands are wired to adapters, with the scan's treatment
+    decided then."""
+    found = set()
+    for path in src_files():
+        name = dotted(path)
+        if not name.startswith("core.") or is_shim(path):
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.ImportFrom) and (node.module or "").endswith(".adapter"):
+                if (node.module or "").startswith("cdc_flight.sources."):
+                    found.add(name)
+    assert found == set()
+
+
+def test_no_core_module_compares_a_kinds_name():
+    """Capability flags, never `if kind ==` (R8's rule): core never compares a kind's
+    name with a literal, apart from the registry itself."""
+    offenders = []
+    for path in src_files():
+        name = dotted(path)
+        if not name.startswith("core.") or name == "core.kinds" or is_shim(path):
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Compare):
+                text = ast.unparse(node)
+                if "kind" in text and any(
+                    isinstance(c, ast.Constant) and c.value in ("postgres", "mysql", MEMORY)
+                    for c in ast.walk(node)
+                ):
+                    offenders.append(f"{name}: {text}")
+    assert offenders == []
+
+
+def test_the_sources_ddl_has_the_kind_column():
+    from cdc_flight import ops_schema
+
+    columns = [c.split()[0] for c in ops_schema.SOURCES["sources"].split(",")]
+    assert columns[-1] == "source_kind"
+    assert "source_kind VARCHAR" in ops_schema.SOURCES["sources"]
+    assert Path(SRC / "ops_schema.py").exists()

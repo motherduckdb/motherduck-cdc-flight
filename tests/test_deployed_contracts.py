@@ -8,6 +8,7 @@ deliberate deploy-visible change: its own PR, with the user told the digests cha
 
 import hashlib
 
+import pytest
 from test_package_stub import BACKFILL_FLIGHT
 
 from cdc_flight.deploy import build_flight, build_notifier
@@ -21,7 +22,9 @@ SSH = dict(
     host_key="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILK+PwXOJvhFSMkQ0wJu4YBXl0rNgi3mWQGzfFDe5t6x",
     secret="cdc_ssh",
 )
-NOTIFIER_SOURCE_SHA256 = "9e7b3c4bdc95876bf664c3977f30f4f3207cdd9b88a6f15231d435ff92c49074"
+# Changed when cdc_ops.sources gained source_kind (the source-kind registry): only the embedded
+# ops_schema differs; alert_rules, alert_view and notifier are byte-identical.
+NOTIFIER_SOURCE_SHA256 = "12ba3c97d5c79da3d8d469a15ce377fc237cbefdb817cf2249697eaf7c5fde80"
 STUBS_SHA256 = "32d349c5f552d0c1636d876f9831fdfd765beb4be02f7bf23d2790785d763c08"
 STUBS_BUILT = 37
 # Variants a command refuses (not its setting): pinned too, so acceptance can't drift.
@@ -86,3 +89,22 @@ def test_the_built_notifier_source_is_unchanged():
 def test_every_flight_stub_is_unchanged():
     digest, built, refused = _stubs()
     assert (digest, built, refused) == (STUBS_SHA256, STUBS_BUILT, STUBS_REFUSED)
+
+
+# A non-PostgreSQL stub's kind bake: these exact lines, after its SOURCE_KIND literal. The
+# import path cdc_flight.core.kinds and its bake/baked are a deployed contract: a stub deployed
+# with them must keep resolving. (build_flight emits them for a non-PostgreSQL kind only.)
+KIND_BAKE_LINES = "from cdc_flight.core import kinds\n\nkinds.bake(SOURCE_KIND)\n"
+
+
+def test_a_baked_source_kind_resolves_through_core_kinds(monkeypatch):
+    from cdc_flight.core import kinds
+
+    monkeypatch.setattr(kinds, "_baked", None)
+    assert callable(kinds.bake) and callable(kinds.baked)
+    namespace = {}
+    exec(compile("SOURCE_KIND = 'postgres'\n" + KIND_BAKE_LINES, "<stub>", "exec"), namespace)
+    assert kinds.baked() == "postgres"
+    monkeypatch.setitem(kinds.KINDS, "other", kinds.KINDS["postgres"])  # a registered second name
+    with pytest.raises(kinds.SourceMismatch, match="already baked as 'postgres'"):
+        exec(compile("SOURCE_KIND = 'other'\n" + KIND_BAKE_LINES, "<stub>", "exec"), {})

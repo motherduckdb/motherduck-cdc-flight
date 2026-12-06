@@ -376,18 +376,10 @@ class SourceAdapter(Protocol):
     def catalog_facts(self, session, relation_ids, *, keys_only: bool = False) -> dict: ...
 
 
-_MAPPINGS = {}
-
-
 def mapping(kind=None):
     """A source kind's TypeMapping. `None` is PostgreSQL, as a store's NULL
-    protocol_v2.source_kind is (core/kinds.py). One instance per kind."""
-    kind = kind or "postgres"
-    found = _MAPPINGS.get(kind)
-    if found is None:
-        if kind != "postgres":
-            raise ValueError(f"unknown source kind {kind!r}")
-        from cdc_flight.sources.postgres.types import PostgresTypes
+    protocol_v2.source_kind is (core/kinds.py). One instance per kind, from the kind
+    registry (core.kinds.mapping)."""
+    from cdc_flight.core import kinds
 
-        found = _MAPPINGS[kind] = PostgresTypes()
-    return found
+    return kinds.mapping(kind)
