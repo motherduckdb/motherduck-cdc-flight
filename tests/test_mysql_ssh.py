@@ -25,16 +25,6 @@ pytestmark = [pytest.mark.ssh, pytest.mark.mysql]
 DIR = os.environ.get("CDC_TEST_SSH_DIR")
 PROJECT = os.environ.get("CDC_TEST_SSH_PROJECT")
 PORT = int(os.environ.get("CDC_TEST_SSH_PORT", "55722"))
-if not (DIR and PROJECT):
-    # The ssh-tunnel CI job sets CDC_REQUIRE_SSH=1: missing settings fail there, never skip.
-    if os.environ.get("CDC_REQUIRE_SSH") == "1":
-        pytest.fail(
-            "CDC_REQUIRE_SSH=1 but CDC_TEST_SSH_DIR or CDC_TEST_SSH_PROJECT is unset", pytrace=False
-        )
-    pytest.skip(
-        "needs the ssh compose profile (CDC_TEST_SSH_DIR, CDC_TEST_SSH_PROJECT)",
-        allow_module_level=True,
-    )
 
 USER = "cdc_tunnel"
 ARGS = dict(user="root", password="phase0-local-only", database="cdc_phase0", port=3306)
@@ -58,7 +48,14 @@ def network_ip(service):
 
 @pytest.fixture(scope="module")
 def transport():
-    """An SSH session to the bastion as the tunnel user, its ed25519 host key pinned."""
+    """An SSH session to the bastion as the tunnel user, its ed25519 host key pinned. Skipped
+    here, not at module level: a module-level skip is reported even where the markers deselect
+    these tests, and the nightly and replica jobs fail on any unexpected skip."""
+    if not (DIR and PROJECT):
+        # The ssh-tunnel CI job sets CDC_REQUIRE_SSH=1: missing settings fail there, never skip.
+        if os.environ.get("CDC_REQUIRE_SSH") == "1":
+            pytest.fail("CDC_REQUIRE_SSH=1 but CDC_TEST_SSH_DIR or CDC_TEST_SSH_PROJECT is unset")
+        pytest.skip("needs the ssh compose profile (CDC_TEST_SSH_DIR, CDC_TEST_SSH_PROJECT)")
     import paramiko
 
     line = compose("exec", "-T", "ssh-bastion", "cat", "/etc/ssh/ssh_host_ed25519_key.pub")
