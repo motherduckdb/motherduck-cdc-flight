@@ -9,8 +9,8 @@ revision, each with its own cutover.
 ## The contract (draft)
 
 mysql format 1 is format 3 ([log-format.md](../../log-format.md)) with its own digest domain, binding, cell
-mapping and digest payload. Everything not stated here is format 3's: the frame schema, the EVENT and COMMIT
-headers, frame ordinals, chunk and unit rules, the transaction, chunk, chain and unit digests, TRUNCATE
+mapping and digest payload, and one more frame column. Everything not stated here is format 3's: the EVENT and
+COMMIT headers, frame ordinals, chunk and unit rules, the transaction, chunk, chain and unit digests, TRUNCATE
 frames, key projection, and column exclusion and redaction.
 
 - **Identity:** the store records `source_kind = 'mysql'` and `format_version = 1`. FORMAT_VERSION is 1 in
@@ -38,6 +38,15 @@ frames, key projection, and column exclusion and redaction.
 - **Positions** are an ordered uint64, `(binlog file index << 32) | offset`, for one server identity: an
   ordered position, not an offset. A transaction's commit position is its GTID event's position plus one; its
   end is the position after its XID event.
+- **Frames** are format 3's plus `source_txn` (VARCHAR, nullable): the transaction's GTID on every COMMIT frame,
+  NULL on EVENT frames. It is the GTID the commit record binds, so every digest is recomputable from the stored
+  frames and descriptors alone. A GTID is the server's identity and a sequence number, not row data: column
+  exclusion doesn't apply to it. Frame tables carry the schema metadata `format: mysql1`.
+- **The spool reads the neutral message** (`Spool.feed_message`) and encodes each record itself; PostgreSQL's
+  spool keeps reading the pgoutput-shaped dict (`Spool.feed_decoded`). Both share one event path.
+- **A rename** (`Rename`) produces no frame. It takes effect at its transaction's end: the Commit, which is
+  always written even with no row change, releases it as (relation id, namespace, name, from_end, seq), `seq`
+  ordering the pairs of a multi-pair rename. The name history is recorded with the unit that makes it durable.
 - **Descriptors** are `descriptor_json` of the neutral Relation (the format-2/3 shape, with `oid` the
   core-assigned relation id), and type ids are in MySQL's namespace.
 
