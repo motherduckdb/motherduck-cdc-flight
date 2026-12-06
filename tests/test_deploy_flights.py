@@ -43,6 +43,9 @@ class FakeMD:
         self.releases = "written"  # what record_releases() returns, or an exception
         self.deleted = False  # deleted_source(): in delete-source's tombstone, or an exception
         self.lifecycle = "absent"  # store_lifecycle(), or an exception
+        self.stored_kind = (
+            "absent"  # store_kind(): no store, a kind (None = postgres), or an exception
+        )
         self.reused = []  # register()'s reuse flags
 
     def user_info(self):
@@ -152,6 +155,11 @@ class FakeMD:
         if isinstance(self.lifecycle, Exception):
             raise self.lifecycle
         return self.lifecycle
+
+    def store_kind(self, source):
+        if isinstance(self.stored_kind, Exception):
+            raise self.stored_kind
+        return self.stored_kind
 
     def register(self, source, rows, package, version, user, alerts=(), reuse=False):
         self.registered.append((source, rows, package, version))
