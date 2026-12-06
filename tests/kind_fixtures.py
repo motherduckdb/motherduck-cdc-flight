@@ -30,6 +30,7 @@ def second_kind(monkeypatch):
     kind = kinds.Kind(
         name=MEMORY,
         stored=MEMORY,
+        label="Memory",
         section=MEMORY,
         capabilities=MEMORY_CAPABILITIES,
         commands=MEMORY_COMMANDS,

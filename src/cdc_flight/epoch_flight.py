@@ -48,7 +48,7 @@ from cdc_flight.core.actions.action_base import (
     whois,
 )
 from cdc_flight.core.actions.action_base import refusal as refusal_line
-from cdc_flight.core.actions.action_types import Refused, parse_lsn
+from cdc_flight.core.actions.action_types import Refused, parse_lsn, require
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.ops import ops
@@ -478,7 +478,9 @@ def main(owner, environ=None):
     run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/epoch.mmd
     try:
         inputs = parse(environ, EPOCH)
-    except InputError as exc:
+        if inputs.action == "skip-to-lsn":
+            require("skip_to_position", "skip-to-lsn")
+    except (InputError, Refused) as exc:
         run.step("validate", "ok", branch="refused")
         run.step("invalid", "ok")
         print(json.dumps(refusal_line(environ, EPOCH, str(exc))))

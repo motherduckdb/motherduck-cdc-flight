@@ -34,6 +34,7 @@ from dataclasses import asdict, dataclass, fields
 import duckdb
 
 from cdc_flight.core.actions import action_base as base
+from cdc_flight.core.actions import action_types
 from cdc_flight.core.actions.action_base import (  # noqa: F401 (re-exported)
     EXIT,
     FRAMEWORK,
@@ -808,7 +809,9 @@ def main(owner, environ=None, spec=None, *, fault=None, command="table-action"):
     run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/<command>.mmd
     try:
         inputs = parse(environ, spec or TABLE_ACTION)
-    except InputError as exc:
+        if inputs.action == "accept-types":
+            action_types.require("type_identity", "accept-types")
+    except (InputError, action_types.Refused) as exc:
         run.step("validate", "ok", branch="refused")
         run.step("invalid", "ok")
         print(json.dumps(base.refusal(environ, spec or TABLE_ACTION, str(exc))))

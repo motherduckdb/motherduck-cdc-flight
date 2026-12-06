@@ -32,6 +32,7 @@ def mysql(monkeypatch):
     kind = kinds.Kind(
         name="mysql",
         stored="mysql",
+        label="MySQL",  # its deploy spec's label
         section="mysql",
         capabilities=kinds.REQUIRED,
         commands=kinds.COMMANDS,

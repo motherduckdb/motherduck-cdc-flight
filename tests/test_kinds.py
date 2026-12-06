@@ -62,6 +62,7 @@ def test_a_kind_record_is_checked_when_built(change, error):
     base = dict(
         name="x",
         stored="x",
+        label="X",
         section="x",
         capabilities=kinds.REQUIRED,
         commands=frozenset({"ingest"}),
@@ -232,7 +233,7 @@ def test_cli_refuses_read_replica_mode_for_a_kind_without_standby(monkeypatch, s
     kinds.bake(MEMORY)
     monkeypatch.setenv("CDC_HEARTBEAT_WRITER", "external")
     with pytest.raises(
-        SourceMismatch, match="^read-replica mode isn't available for a memory source$"
+        SourceMismatch, match="^read-replica mode isn't available for a Memory source$"
     ):
         cli.resolve_kind(_args())
     monkeypatch.delenv("CDC_HEARTBEAT_WRITER")
@@ -251,3 +252,20 @@ def test_cli_resolves_the_kind_before_dispatch():
     source = inspect.getsource(cli.main)
     assert source.index("resolve_kind(args)") < source.index("table_action_main(args)")
     assert source.index("resolve_kind(args)") < source.index("IngestConfig.from_env()")
+
+
+def test_a_kinds_label_is_its_deploy_specs():
+    """One owner-facing name per kind: the registry's label is the deploy spec's (run-time code
+    words its refusals from the registry, without loading the deploy spec)."""
+    for kind in kinds.KINDS.values():
+        assert kind.label and kind.deploy is not None
+        assert kind.deploy().label == kind.label
+
+
+def test_the_capability_refusal_names_the_kind_by_its_label():
+    from cdc_flight.core.actions import action_types
+
+    text = action_types.CAPABILITY_ABSENT.format(
+        action="skip-to-lsn", kind=kinds.KINDS[kinds.POSTGRES].label
+    )
+    assert text == "skip-to-lsn isn't available for a PostgreSQL source"
