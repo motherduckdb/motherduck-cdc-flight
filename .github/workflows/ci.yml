@@ -86,11 +86,48 @@ jobs:
           python-version: "3.12"
       - run: uv sync --dev --locked
       - run: tests/ssh/make-keys.sh "$CDC_SSH_DIR"
-      - run: docker compose -p cdc-ssh --profile ssh up -d --wait ssh-pg ssh-bastion
+      - run: docker compose -p cdc-ssh --profile ssh up -d --wait ssh-pg ssh-bastion ssh-mysql
       - run: uv run pytest -q -rs -m ssh tests/test_ssh_sshd.py --durations=0
+      # MySQL through the bastion: TLS verifies the DSN's name, never the forward's address.
+      - run: uv run pytest -q -rs -m ssh tests/test_mysql_ssh.py
       - run: uv run pytest -q -rs tests/test_ssh_tunnel.py tests/test_ssh_deploy.py
       - if: failure()
-        run: docker compose -p cdc-ssh --profile ssh logs ssh-pg ssh-bastion
+        run: docker compose -p cdc-ssh --profile ssh logs ssh-pg ssh-bastion ssh-mysql
+
+  mysql:
+    # The MySQL source lane (compose profile `mysql`): MySQL 8.4 and 8.0, pinned, configured for
+    # binlog CDC with TLS required, and the MySQL tests (marker `mysql`). Fail-closed:
+    # CDC_REQUIRE_MYSQL makes a missing server an error, never a skip. Throwaway CA; no secrets.
+    name: MySQL ${{ matrix.version }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: "8.4"
+            service: mysql84
+          - version: "8.0"
+            service: mysql80
+    env:
+      CDC_MYSQL_DIR: ${{ github.workspace }}/tests/mysql/.run
+      CDC_TEST_MYSQL_CA: ${{ github.workspace }}/tests/mysql/.run/ca.crt
+      CDC_TEST_MYSQL_DSN: mysql://root:phase0-local-only@127.0.0.1:3306/cdc_phase0
+      CDC_MYSQL84_PORT: "3306"
+      CDC_MYSQL80_PORT: "3306"
+      CDC_REQUIRE_MYSQL: "1"
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --dev --locked
+      - run: tests/mysql/make-certs.sh "$CDC_MYSQL_DIR"
+      - run: docker compose -p cdc-mysql --profile mysql up -d --wait ${{ matrix.service }}
+      # The bastion case needs the ssh profile: it runs in the ssh-tunnel job.
+      - run: uv run pytest -q -rs -m "mysql and not ssh" --durations=0
+      - if: failure()
+        run: docker compose -p cdc-mysql --profile mysql logs ${{ matrix.service }}
 
   package:
     # The installed package that package Flights run (docs/flights.md, "Package install"):
@@ -137,7 +174,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [lint, postgres, ssh-tunnel, package, dive, nightly-plan, nightly-tier]
+    needs: [lint, postgres, ssh-tunnel, mysql, package, dive, nightly-plan, nightly-tier]
     runs-on: ubuntu-24.04
     env:
       CHECKS: ${{ toJSON(needs) }}

@@ -55,6 +55,8 @@ dev = [
     "basedpyright==1.40.2",
     "motherduck-cdc-flight[ssh]",
     "pyyaml>=6,<7",
+    # The MySQL test lane's client (tests/test_mysql_lane.py); not a package dependency.
+    "pymysql==1.2.4",
 ]
 
 [build-system]
@@ -94,6 +96,7 @@ markers = [
     "md_gate: heavy MotherDuck test; runs only with CDC_TEST_MD_GATE=1 or -m md_gate",
     "replica: needs a primary + standby pair (compose profile replica, CDC_TEST_REPLICA_DSNS)",
     "ssh: needs the SSH bastion pair (compose profile ssh, CDC_TEST_SSH_DIR)",
+    "mysql: needs a MySQL test server (compose profile mysql, CDC_TEST_MYSQL_DSN)",
 ]
 
 [tool.ruff]

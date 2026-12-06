@@ -12,7 +12,7 @@ ClientAliveCountMax 3
 
 Match User cdc_tunnel
     AllowTcpForwarding local
-    PermitOpen pg.test:5432 wrong.test:5432
+    PermitOpen pg.test:5432 wrong.test:5432 mysql.test:3306 wrong-mysql.test:3306
     PermitListen none
     X11Forwarding no
     AllowAgentForwarding no
