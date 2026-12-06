@@ -416,7 +416,8 @@ CORE_FILES = sorted(
 PG_MARKERS = re.compile(
     r"pg_class|pg_catalog|regclass|pg_replication|pg_publication|current_setting|"
     r"server_version|pg_attribute|pg_namespace|pg_current_wal|pg_stat_|pg_extension|"
-    r"pg_database|pg_roles|::pg_lsn"
+    r"pg_database|pg_roles|pg_logical_|pg_index|pg_constraint|pg_type\b|pg_get_|pg_proc|"
+    r"txid_|relreplident|pg_lsn\b"
 )
 
 
@@ -446,3 +447,7 @@ def test_a_core_file_with_postgresql_sql_is_pg_shaped():
 def test_an_unclassified_core_file_fails_closed():
     assert ci.path_kind(ci.CORE / "log" / "new_module.py", has_zones=True) == "full"
     assert ci.path_kind(ci.CORE / "runtime" / "explain.py", has_zones=True) == "full"
+    # A rename is a deletion plus an addition (changed_pr_paths, --no-renames): a neutral file's
+    # new name is in neither set until it's listed, so the PR runs the full tier.
+    assert ci.path_kind(ci.CORE / "ops" / "label_cli.py", has_zones=True) == "safe"
+    assert ci.path_kind(ci.CORE / "ops" / "label_tool.py", has_zones=True) == "full"

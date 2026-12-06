@@ -9,10 +9,11 @@ from test_format2_protocol import binding, config
 from test_format3_protocol import binding as binding3
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
-from cdc_flight import bootstrap as provisioning
+from cdc_flight.core.log import bootstrap as provisioning
 from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.core.log.ingest_log import SourceMismatch
 from cdc_flight.core.runtime import runtime
+from cdc_flight.sources.postgres import stream as pg_stream
 from cdc_flight.sources.postgres.preflight import SourceInfo, connection_options
 
 
@@ -115,7 +116,7 @@ def test_bootstrap_legacy_refusal_precedes_postgresql_io(database, monkeypatch):
     def forbidden(*args, **kwargs):
         pytest.fail("legacy bootstrap reached PostgreSQL")
 
-    monkeypatch.setattr(provisioning, "source_binding", forbidden)
+    monkeypatch.setattr(pg_stream, "source_binding", forbidden)
     with pytest.raises(SourceMismatch, match="fresh store"):
         provisioning.bootstrap_log(con, cfg, create_objects=True)
 
@@ -125,7 +126,7 @@ def test_bootstrap_records_the_preflight_slot_position_and_ownership(database, m
 
     con, cfg = database
     calls = []
-    monkeypatch.setattr(provisioning, "source_binding", lambda cfg: (binding3(), 13))
+    monkeypatch.setattr(pg_stream, "source_binding", lambda cfg: (binding3(), 13))
     info = SourceInfo(
         ("system", 1),
         98765,
@@ -172,7 +173,7 @@ def test_binding_is_observed_on_the_real_replication_session(pg_dsn, pg_version)
     from cdc_flight.sources.postgres.text_settings import DEFAULT_SETTINGS
 
     cfg = config(dsn=pg_dsn, allow_local=True)
-    observed, major = provisioning.source_binding(cfg)
+    observed, major = pg_stream.source_binding(cfg)
     assert major == pg_version // 10000
     assert dict(observed.settings) == dict(DEFAULT_SETTINGS)
     assert ("plpgsql", "1.0") in observed.extensions
@@ -186,7 +187,7 @@ def test_partial_bootstrap_never_silently_adopts_or_loses_ownership(database, mo
 
     con, cfg = database
     calls = []
-    monkeypatch.setattr(provisioning, "source_binding", lambda cfg: (binding3(), 16))
+    monkeypatch.setattr(pg_stream, "source_binding", lambda cfg: (binding3(), 16))
 
     def check(configured, **kwargs):
         if kwargs.get("rehearse"):
@@ -244,7 +245,7 @@ def test_concurrent_bootstrap_loser_never_provisions_or_claims_objects(tmp_path,
         calls.append("provision")
         return SourceInfo(("system", 1), 98765, [], 900, [], created={"slot": True})
 
-    monkeypatch.setattr(provisioning, "source_binding", capture)
+    monkeypatch.setattr(pg_stream, "source_binding", capture)
     monkeypatch.setattr(preflight, "check", check)
     connections = [duckdb.connect(str(path)), duckdb.connect(str(path))]
 
@@ -346,7 +347,7 @@ def test_missing_objects_probe_does_not_poison_the_following_explicit_bootstrap(
     from cdc_flight.sources.postgres import preflight
 
     con, cfg = database
-    monkeypatch.setattr(provisioning, "source_binding", lambda cfg: (binding3(), 16))
+    monkeypatch.setattr(pg_stream, "source_binding", lambda cfg: (binding3(), 16))
     calls = []
 
     def check(configured, **kwargs):

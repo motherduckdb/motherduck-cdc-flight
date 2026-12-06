@@ -306,8 +306,8 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
     """Static guard: in every module a PostgreSQL command can import, the only connection
     calls are sources.postgres.connect's two psycopg2.connect calls (fed by
     connection_options) and sources.postgres.replication's PGconn.connect (fed by its caller's
-    connection_options; bootstrap and the PostgreSQL adapter's stream, which ingest opens,
-    observe the stream session)."""
+    connection_options; the stream capability, for bootstrap's binding and for the stream ingest
+    opens, observes the stream session)."""
     from authority_scan import _path, reach
 
     modules = {m for c in build_flight.PG_COMMANDS for m in reach(c)}
@@ -328,12 +328,17 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
         for n in sorted(modules)
         if "ReplicationStream(" in _path(n).read_text() and n != "replication"
     ]
-    assert users == ["bootstrap", "sources.postgres.stream"]
+    assert users == ["sources.postgres.stream"]
     stream = (ROOT / "src/cdc_flight/sources/postgres/stream.py").read_text()
     assert "ReplicationStream(connection_options(config)" in stream
     assert "stream.open_stream(config" in (ROOT / "src/cdc_flight/core/log/ingest.py").read_text()
-    bootstrap = (ROOT / "src/cdc_flight/bootstrap.py").read_text()
-    assert "ReplicationStream(connection_options(config)" in bootstrap
+    # The binding's observation (stream.source_binding, moved from bootstrap in G2b) opens its
+    # own walsender session the same way; bootstrap reaches it through the capability.
+    assert "def source_binding(config)" in stream
+    assert (
+        "stream.source_binding(config)"
+        in (ROOT / "src/cdc_flight/core/log/bootstrap.py").read_text()
+    )
 
 
 def test_check_refuses_a_baked_flight_whose_options_are_not_verify_full(monkeypatch):

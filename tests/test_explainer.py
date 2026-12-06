@@ -26,7 +26,7 @@ from test_backfill import populated  # noqa: F401 (fixture)
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 from test_phase2 import ITEMS, OTHER, TABLES, Harness, relation_message
 
-from cdc_flight.bootstrap import bootstrap_log
+from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.runtime import explain, flightlog
 from cdc_flight.core.runtime.chain import ApplyChain, BackfillChain, after_backfill, after_ingest

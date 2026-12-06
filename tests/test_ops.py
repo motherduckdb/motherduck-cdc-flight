@@ -17,10 +17,10 @@ from test_expiry import vars_of
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 from test_phase2 import Harness, harness_binding
 
-from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.core.apply.apply import TableResult
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log import ingest as ingest_module
+from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import IngestLog

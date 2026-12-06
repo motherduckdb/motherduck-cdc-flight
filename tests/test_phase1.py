@@ -12,8 +12,8 @@ import conftest
 import pytest
 from wire_spool import WireSpool as Spool
 
-from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.format2 import EVENT, Chunk, UnitComplete, UnitConfig
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import LeaseBusy, SourceMismatch

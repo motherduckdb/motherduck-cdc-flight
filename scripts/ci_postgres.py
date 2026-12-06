@@ -28,6 +28,7 @@ CORE_PG_FILES = {
         "apply/sql_fold.py",
         "apply/sql_path.py",
         "backfill/table_actions.py",
+        "log/bootstrap.py",
         "log/format2.py",
         "log/format3.py",
         "log/formats.py",  # picks PostgreSQL's format modules by kind and revision

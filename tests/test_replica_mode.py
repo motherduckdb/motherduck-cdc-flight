@@ -270,7 +270,7 @@ class NoStore:
 def test_a_timed_out_standby_slot_wait_exits_3_as_waiting_for_primary(monkeypatch):
     """`waiting_for_primary` exits 3 (an action Flight's busy), so the run
     shows FAILED; the status row and the printed line say waiting_for_primary."""
-    from cdc_flight import bootstrap
+    from cdc_flight.core.log import bootstrap
     from cdc_flight.core.ops import ops_ingest
     from cdc_flight.sources.postgres.standby import WaitingForPrimary
 
