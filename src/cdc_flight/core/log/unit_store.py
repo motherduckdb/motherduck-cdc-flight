@@ -8,8 +8,8 @@ import json
 from dataclasses import dataclass
 
 from cdc_flight.core import kinds
-from cdc_flight.core.log import format3
-from cdc_flight.core.log.format2 import Binding, Descriptor, uint
+from cdc_flight.core.log import format3, formats
+from cdc_flight.core.log.format2 import uint
 from cdc_flight.core.log.format3 import READABLE, READER
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention_common import HistoryDropped, PinMissing
@@ -179,7 +179,7 @@ class Descriptors(dict):
 def descriptor_from_row(row, mapping_revision=1):
     """A stored descriptor; a format-3 unit's (cell mapping revision 2) as format 3's
     class, with no exclusions: their storage comes with column exclusion itself."""
-    kind = format3.Descriptor if mapping_revision == format3.CELL_MAPPING_REVISION else Descriptor
+    kind = formats.by_mapping(formats.POSTGRES, mapping_revision).Descriptor
     return kind(
         row["relation_id"],
         row["version"],
@@ -204,8 +204,8 @@ def stored_binding(payload, digest, source_id):
             "mapping_revision",
         }:
             raise ValueError("unknown stored binding fields")
-        # The binding's class follows its cell mapping revision: 1 is format 2's, 2 format 3's.
-        kind = {1: Binding, 2: format3.Binding}.get(value["mapping_revision"], Binding)
+        # The binding's class follows its cell mapping revision (formats.by_mapping).
+        kind = formats.by_mapping(formats.POSTGRES, value["mapping_revision"]).Binding
         binding = kind(
             value["source_id"],
             tuple(tuple(p) for p in value["settings"]),
