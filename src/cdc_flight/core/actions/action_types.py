@@ -24,6 +24,22 @@ class Refused(Exception):
     preview): roll back and report the message."""
 
 
+# The refusal of an action that needs a capability this Flight's source kind lacks (core/kinds.py:
+# the capability names). Frozen text (tests pin it): a reword is a deliberate change.
+CAPABILITY_ABSENT = "{action} isn't available for a {kind} source"
+
+
+def require(capability, action):
+    """Refuse `action` (Refused, the action Flights' exit 2) unless this Flight's source kind
+    has `capability`: at input validation, before any connection, write or preview. Only actions
+    refuse this way; a kind without an optional step skips it in its adapter instead."""
+    from cdc_flight.core import kinds
+
+    kind = kinds.resolved()
+    if capability not in kind.capabilities:
+        raise Refused(CAPABILITY_ABSENT.format(action=action, kind=kind.name))
+
+
 def lsn_or_none(lsn):
     return "none" if lsn is None else lsn_text(lsn)
 
