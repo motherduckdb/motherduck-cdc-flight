@@ -338,10 +338,88 @@ def test_other_spellings_are_refused(dsn):
 
 @pytest.mark.parametrize(
     "value",
-    [None, 3, b"mysql://u:p@h/d", "", "mysql://[", "plain text", "mysql://u:p@h:99999999/d"],
+    [None, 3, b"mysql://u:p@h/d", "", "mysql://[", "plain text"],
 )
 def test_dsn_parts_never_raises(value):
     assert credentials.dsn_parts(value) == ((), (), ())
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "socket=/tmp/m.sock",
+        "SOCKET=/tmp/m.sock",
+        "unix_socket=/tmp/m.sock",
+        "Unix_Socket=/tmp/m.sock",
+        "ssl-mode=DISABLED",
+        "ssl-mode=REQUIRED",
+        "ssl_mode=VERIFY_CA",
+        "sslmode=preferred",
+        "ssl-ca=/etc/ca.pem",
+        "ssl_ca=/etc/ca.pem",
+        "ssl-capath=/etc/certs",
+        "ssl=0",
+        "ssl=false",
+        "SSL=Disabled",
+        "ssl-verify-server-cert=0",
+        "ssl-verify-server-cert=false",
+        "ssl-disabled=true",
+        "ssl-disabled=",
+    ],
+)
+def test_a_socket_or_weaker_tls_in_the_query_is_refused(query):
+    with pytest.raises(ValueError):
+        credentials.parse(f"mysql://u:p@db.example.com/app?{query}")
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "ssl-mode=VERIFY_IDENTITY",
+        "ssl_mode=verify_identity",
+        "SSLMODE=Verify_Identity",
+        "connect_timeout=10",
+        "",
+    ],
+)
+def test_verify_identity_and_harmless_options_are_accepted(query):
+    assert credentials.parse(f"mysql://u:p@db.example.com/app?{query}")[0] == "db.example.com"
+
+
+@pytest.mark.parametrize("port", ["0", "65536", "99999999", "x"])
+def test_a_port_outside_1_to_65535_is_refused_never_defaulted(port):
+    with pytest.raises(ValueError, match="port"):
+        credentials.parse(f"mysql://u:p@db.example.com:{port}/app")
+
+
+@pytest.mark.parametrize(
+    "dsn",
+    [
+        "mysql://u:s3cr%40t@db.example.com/app?ssl-mode=REQUIRED",
+        "mysql://u:s3cr%40t@a.example.com,db.example.com/app",
+        "mysql://u:s3cr%40t@db.example.com:0/app",
+        "mysql://u:s3cr%40t@db.example.com/app?socket=/tmp/m.sock",
+    ],
+)
+def test_a_refused_dsn_is_still_redacted(dsn):
+    """parse refuses these, but their text can still reach a log: dsn_parts finds the parts anyway."""
+    with pytest.raises(ValueError):
+        credentials.parse(dsn)
+    passwords, hosts, users = credentials.dsn_parts(dsn)
+    assert {"s3cr@t", "s3cr%40t"} <= set(passwords)
+    assert "db.example.com" in hosts and users == ["u"]
+
+
+def test_a_query_password_is_redacted_though_refused():
+    passwords, _, _ = credentials.dsn_parts("mysql://u@db.example.com/app?PWD=hunter2")
+    assert passwords == ["hunter2"]
+
+
+def test_a_host_is_found_lowercased_and_as_spelled():
+    assert credentials.dsn_parts("mysql://u:p@DB.Example.com/app")[1] == [
+        "db.example.com",
+        "DB.Example.com",
+    ]
 
 
 def test_the_tunnel_target_is_one_host_and_a_port():
