@@ -6,7 +6,7 @@ apk add --no-cache -q openssh-server=9.9_p2-r1  # pinned: the tested OpenSSH
 adduser -D -s /sbin/nologin cdc_tunnel
 sed -i 's/^cdc_tunnel:!/cdc_tunnel:*/' /etc/shadow  # no password, but not locked
 mkdir -p /home/cdc_tunnel/.ssh
-printf 'restrict,port-forwarding,permitopen="pg.test:5432",permitopen="wrong.test:5432" %s\n' \
+printf 'restrict,port-forwarding,permitopen="pg.test:5432",permitopen="wrong.test:5432",permitopen="mysql.test:3306",permitopen="wrong-mysql.test:3306" %s\n' \
   "$(cat /keys/client.pub)" > /home/cdc_tunnel/.ssh/authorized_keys
 chown -R cdc_tunnel /home/cdc_tunnel/.ssh
 chmod 700 /home/cdc_tunnel/.ssh

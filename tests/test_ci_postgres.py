@@ -98,6 +98,10 @@ def test_a_missing_compatibility_family_fails_collection(missing):
         ("src/cdc_flight/core/runtime/runtime.py", "full"),
         ("src/cdc_flight/core/apply/stored.sql", "full"),
         ("src/cdc_flight/sources/postgres/catalog.py", "full"),
+        # The MySQL lane: its source modules and server config go full until a proven narrow rule.
+        ("src/cdc_flight/sources/mysql/adapter.py", "full"),
+        ("compose.yaml", "full"),
+        ("tests/mysql/mysqld.sh", "full"),
         ("src/cdc_flight/ingest.py", "full"),
         ("tests/test_example.py", "test"),
         ("tests/pgstream.py", "full"),

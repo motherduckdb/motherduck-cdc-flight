@@ -167,9 +167,28 @@ refusal, and recovery of a present but undecodable slot. Every family must
 collect and pass. The allowed skips cover version-specific publication features
 unavailable on PG13 and empty pgoutput transactions absent on PG18.
 The replica jobs also fail on unexpected skips. The required `CI gate` verifies
-the planned PostgreSQL jobs and the lint, SSH, package and Dive jobs. For PRs it
+the planned PostgreSQL jobs and the lint, SSH, MySQL, package and Dive jobs. For PRs it
 also requires a successful nightly plan and the expected result from that tier:
 success when selected and a skip when unselected.
+
+### The MySQL lane
+
+The `MySQL 8.4` and `MySQL 8.0` jobs run the tests marked `mysql` against the compose profile
+`mysql`. The servers are pinned by tag and digest and configured as MySQL sources require: FULL row
+images and metadata, no partial JSON, no binlog compression, GTIDs, and TLS required. The test CA
+from `tests/mysql/make-certs.sh` lets clients verify the server's name (VERIFY_IDENTITY). The jobs
+set `CDC_REQUIRE_MYSQL=1`, so a missing server fails instead of skipping; locally, MySQL tests skip
+without `CDC_TEST_MYSQL_DSN`. `tests/test_mysql_lane.py` checks the server's settings, TLS, the
+refusal of plaintext and a round trip. The SSH job also runs `tests/test_mysql_ssh.py`: through
+the bastion, TLS verifies the DSN's host name, never the forward's address.
+
+```sh
+tests/mysql/make-certs.sh tests/mysql/.run
+docker compose -p cdc-mysql --profile mysql up -d --wait mysql84
+CDC_TEST_MYSQL_CA=tests/mysql/.run/ca.crt \
+  CDC_TEST_MYSQL_DSN=mysql://root:phase0-local-only@127.0.0.1:33306/cdc_phase0 \
+  uv run pytest -q -m 'mysql and not ssh'
+```
 
 ```sh
 CDC_TEST_PG_MAJOR=16 CDC_TEST_SHARD=2/6 uv run pytest -q -k 'not benchmark' -m 'not nightly' -n 2

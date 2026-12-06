@@ -8,6 +8,22 @@
 # CDC_PG_PORT moves the PostgreSQL 16 host port, so that several servers, each under
 # its own project name (`docker compose -p <name>`), can run side by side:
 #   CDC_PG_PORT=55443 docker compose -p cdc-pg-mine up -d --wait postgres
+# MySQL 8.4 and 8.0 (the MySQL source lane) are behind the `mysql` profile, configured for binlog
+# CDC with TLS required. tests/mysql/make-certs.sh writes the throwaway test CA and certificate
+# first (CDC_MYSQL_DIR); CDC_MYSQL84_PORT and CDC_MYSQL80_PORT move the host ports:
+#   tests/mysql/make-certs.sh tests/mysql/.run && docker compose -p cdc-mysql --profile mysql up -d --wait
+# Images are pinned by exact tag and digest (tests/test_mysql_lane.py checks the form).
+x-mysql: &mysql
+  environment:
+    MYSQL_ROOT_PASSWORD: phase0-local-only
+    MYSQL_DATABASE: cdc_phase0
+  entrypoint: ["/mysql/mysqld.sh"]
+  healthcheck:
+    # TCP, not the socket: the entrypoint's init server has no network.
+    test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -pphase0-local-only --silent"]
+    interval: 2s
+    timeout: 5s
+    retries: 60
 x-postgres: &postgres
   environment:
     POSTGRES_PASSWORD: phase0-local-only
@@ -129,6 +145,24 @@ services:
       retries: 60
     ports:
       - "127.0.0.1:55628:5432"
+  mysql84:
+    <<: *mysql
+    image: mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364
+    profiles: [mysql]
+    volumes:
+      - ./tests/mysql/mysqld.sh:/mysql/mysqld.sh:ro
+      - ${CDC_MYSQL_DIR:-./tests/mysql/.run}:/certs:ro
+    ports:
+      - "127.0.0.1:${CDC_MYSQL84_PORT:-33306}:3306"
+  mysql80:
+    <<: *mysql
+    image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+    profiles: [mysql]
+    volumes:
+      - ./tests/mysql/mysqld.sh:/mysql/mysqld.sh:ro
+      - ${CDC_MYSQL_DIR:-./tests/mysql/.run}:/certs:ro
+    ports:
+      - "127.0.0.1:${CDC_MYSQL80_PORT:-33380}:3306"
   # SSH tunnel (src/cdc_flight/ssh_tunnel.py), behind the `ssh` profile: a bastion with the
   # documented sshd configuration in front of a PostgreSQL server that only the compose network
   # reaches (no published port), as pg.test and wrong.test (its certificate names pg.test only).
@@ -152,6 +186,19 @@ services:
       interval: 2s
       timeout: 5s
       retries: 30
+  # The MySQL lane's tunnel target: MySQL 8.4 with TLS, only the compose network reaches it, as
+  # mysql.test and wrong-mysql.test (its certificate names mysql.test only). Not a bastion
+  # dependency: bring it up by name (docker compose ... up -d --wait ssh-mysql).
+  ssh-mysql:
+    <<: *mysql
+    image: mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364
+    profiles: [ssh]
+    volumes:
+      - ./tests/mysql/mysqld.sh:/mysql/mysqld.sh:ro
+      - ${CDC_SSH_DIR:-./tests/ssh/.run}/mysql:/certs:ro
+    networks:
+      sshnet:
+        aliases: [mysql.test, wrong-mysql.test]
   ssh-bastion:
     image: alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
     profiles: [ssh]
