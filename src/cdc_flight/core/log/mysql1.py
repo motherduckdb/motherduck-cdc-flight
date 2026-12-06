@@ -42,6 +42,8 @@ SETTINGS = {
     "binlog_row_metadata": "FULL",
     "binlog_row_value_options": "",
     "binlog_transaction_compression": "OFF",
+    "gtid_mode": "ON",
+    "enforce_gtid_consistency": "ON",
     "time_zone": "+00:00",
     "zero_date_policy": "hold",
     "character_set_server": None,
@@ -90,6 +92,10 @@ class Binding(f2.Binding):
             raise ValueError("unsupported cell mapping revision")
 
 
+# A descriptor is format 3's (its exclusion set is part of its identity).
+Descriptor = f3.Descriptor
+
+
 @dataclass(frozen=True)
 class UnitConfig(f2.UnitConfig):
     mapping_revision: int = CELL_MAPPING_REVISION
@@ -113,15 +119,18 @@ def _tuple(cells):
 
 
 def encode_change(change: Change, identity: str) -> bytes:
-    """A row change's canonical record. `identity` is the relation's identity letter: an update
-    or delete of an `f` relation must carry its full old image (`O`), and under the FULL row image
-    no cell is `unchanged`."""
+    """A row change's canonical record. mysql format 1 is FULL row image only: the relation's
+    identity is `f`, an update or delete carries its full old image (`O`), and no cell is
+    `unchanged`. A MINIMAL row image (`d`, key-only old images, unchanged cells) would be its own
+    binding value, not this one."""
     if type(change) is not Change:
         raise ValueError("a change record encodes a Change")
-    if identity == "f" and change.op != "insert" and change.old_kind != "full":
-        raise ValueError("an update or delete of an f relation needs its full old image")
+    if identity != "f":
+        raise ValueError("mysql format 1 captures FULL row images only (identity f)")
+    if change.op != "insert" and change.old_kind != "full":
+        raise ValueError("an update or delete needs its full old image")
     for cells in (change.old, change.new):
-        if cells and any(c.kind == "unchanged" for c in cells) and identity == "f":
+        if cells and any(c.kind == "unchanged" for c in cells):
             raise ValueError("no unchanged cell under the FULL row image")
     out = _OP[change.op] + struct.pack("!I", change.relation_id)
     if change.old is not None:

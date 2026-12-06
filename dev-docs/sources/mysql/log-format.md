@@ -18,7 +18,8 @@ frames, key projection, and column exclusion and redaction.
   1, within the mysql line.
 - **The binding** (`core/log/mysql1.py`, `Binding`) records `binlog_format=ROW`, `binlog_row_image=FULL`,
   `binlog_row_metadata=FULL`, `binlog_row_value_options` empty, `binlog_transaction_compression=OFF`,
-  `time_zone=+00:00` and `zero_date_policy=hold`, which must hold exactly, and the observed
+  `gtid_mode=ON`, `enforce_gtid_consistency=ON`, `time_zone=+00:00` and `zero_date_policy=hold`, which must
+  hold exactly, and the observed
   `character_set_server` and `lower_case_table_names`. It has no extensions.
 - **The digest payload is a canonical record** that the core encodes from the neutral message
   (`core.adapter`). It's never the binlog event. It is a byte grammar borrowed from pgoutput v1, with no
@@ -27,8 +28,8 @@ frames, key projection, and column exclusion and redaction.
     uint32), then the old tuple (`K` or `O`, then TupleData) when there is one, and the new tuple (`N`, then
     TupleData). TupleData is an Int16 column count, then per cell `t` with an Int32 length and UTF-8 bytes,
     `n`, or `u`. No `b`.
-  - An update or delete of an `f` relation always carries its full old image (`O`), and under the FULL row
-    image no cell is `u`. The encoder refuses anything else, more than 32767 columns, and a value over
+  - FULL row images only: every relation's identity is `f`, an update or delete always carries its full old
+    image (`O`), and no cell is `u`. The encoder refuses anything else, more than 32767 columns, and a value over
     2^31−1 bytes.
   - Truncate: `T`, an Int32 count, an Int8 options (always 0), then each Int32 relation id.
   - Commit: `C`, flags 0, the Int64 commit and end positions, the Int64 commit time, then the transaction's

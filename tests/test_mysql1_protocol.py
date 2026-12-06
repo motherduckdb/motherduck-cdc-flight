@@ -7,8 +7,8 @@ with the spool's neutral path.
   relation's descriptor;
 - the record grammar is pgoutput v1's: pgoutput's own decoder reads every change and truncate
   record back to the same cells, and format 3's redaction parser and the spool's marker byte apply;
-- refusals: an update or delete of an `f` relation without its full old image, an unchanged cell
-  under FULL, too many columns or too long a value, a commit without its GTID, a wrong binding;
+- refusals: a relation that isn't `f` (FULL row images only), an update or delete without its full
+  old image, an unchanged cell, too many columns or too long a value, a commit without its GTID, a wrong binding;
 - the oracle and fuzz: seeded changes round-trip through the encoder and pgoutput's decoder, and
   redaction replaces exactly the excluded cells; a sentinel in an excluded column never survives;
 - format 2 and 3 are unchanged by mysql 1 (their goldens are re-checked here).
@@ -94,6 +94,9 @@ def records():
                 "full",
             ),
             "f",
+        ),
+        "insert_high_id": m1.encode_change(
+            a.Change("insert", 0x80000001, None, (V("1"),), "none"), "f"
         ),
         "truncate": m1.encode_truncate(a.Truncate((7, 9), 0)),
         "commit": m1.encode_commit(a.Commit(100, 4294967296 + 4, -4, GTID)),
@@ -213,6 +216,10 @@ def test_the_truncate_and_commit_records():
         lambda: m1.encode_change(
             a.Change("insert", 7, None, (V("1"),) * (m1.MAX_COLUMNS + 1), "none"), "f"
         ),
+        lambda: m1.encode_change(a.Change("insert", 7, None, (V("1"),), "none"), "d"),
+        lambda: m1.encode_change(a.Change("update", 7, (V("1"),), (V("1"),), "key"), "d"),
+        lambda: m1.encode_change(a.Change("insert", 7, None, (a.Cell("unchanged"),), "none"), "f"),
+        lambda: m1.encode_change(a.Change("delete", 7, (a.Cell("unchanged"),), None, "full"), "f"),
         lambda: m1.encode_commit(a.Commit(1, 2, 0)),
         lambda: m1.encode_change("not a change", "f"),
         lambda: m1.encode_truncate((7,)),
@@ -222,6 +229,13 @@ def test_the_truncate_and_commit_records():
 def test_the_encoder_refuses(make):
     with pytest.raises(ValueError):
         make()
+
+
+def test_a_redacted_delete_by_hand():
+    """One redaction written out byte by byte, apart from the oracle's own grammar."""
+    rec = m1.encode_change(a.Change("delete", 7, (V("1"), V("ab"), NULL), None, "full"), "f")
+    assert rec == bytes.fromhex("44000000074f0003740000000131740000000261626e")
+    assert f3.redact(rec, (1,)) == bytes.fromhex("44000000074f0003740000000131786e")
 
 
 def test_a_value_longer_than_an_int32_is_refused(monkeypatch):
@@ -240,6 +254,8 @@ def test_a_value_longer_than_an_int32_is_refused(monkeypatch):
         tuple((k, "MINIMAL" if k == "binlog_row_metadata" else v) for k, v in SETTINGS),
         tuple((k, "PARTIAL_JSON" if k == "binlog_row_value_options" else v) for k, v in SETTINGS),
         tuple((k, "null" if k == "zero_date_policy" else v) for k, v in SETTINGS),
+        tuple((k, "OFF_PERMISSIVE" if k == "gtid_mode" else v) for k, v in SETTINGS),
+        tuple((k, "WARN" if k == "enforce_gtid_consistency" else v) for k, v in SETTINGS),
         tuple(p for p in SETTINGS if p[0] != "lower_case_table_names"),
         SETTINGS + (("extra", "x"),),
     ],
@@ -284,14 +300,11 @@ def test_fuzz_records_round_trip_and_redact_exactly(seed):
     rng = random.Random(seed)
     width = rng.randrange(1, 9)
     op = rng.choice(["insert", "update", "delete"])
-    identity = rng.choice(["f", "d"])
-    old_kind = (
-        "none" if op == "insert" else ("full" if identity == "f" else rng.choice(["key", "full"]))
-    )
-    old = None if op == "insert" else random_cells(rng, width, identity != "f")
-    new = None if op == "delete" else random_cells(rng, width, identity != "f")
-    change = a.Change(op, rng.randrange(1, 1 << 32), old, new, old_kind)
-    rec = m1.encode_change(change, identity)
+    old_kind = "none" if op == "insert" else "full"
+    old = None if op == "insert" else random_cells(rng, width)
+    new = None if op == "delete" else random_cells(rng, width)
+    change = a.Change(op, rng.randrange(0, 1 << 32), old, new, old_kind)
+    rec = m1.encode_change(change, "f")
 
     decoded = decode(rec)
     assert decoded["oid"] == change.relation_id
