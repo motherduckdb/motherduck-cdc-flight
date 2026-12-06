@@ -122,7 +122,8 @@ enabled = false
 - **`wal_retained`, `wal_retained_bytes` and `slot_lost` are PostgreSQL rules**
   (`alert_rules.RULE_KIND`). They're evaluated only for PostgreSQL sources, and a deploy file whose
   `source_database_type` is another type refuses their tables. The organization's defaults
-  (`cdc-flight-deploy notifier`) may set any rule.
+  (`cdc-flight-deploy notifier`) may set any rule. A source's type is recorded at its first
+  ingest run; until then it's treated as PostgreSQL.
 - Each deploy replaces the source's rows: a rule left out of the file goes back to its
   default.
 - A global mute (`muted_until` with source `*` and rule `*`) silences every alert, the

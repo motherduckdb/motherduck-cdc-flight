@@ -342,6 +342,12 @@ scripts/deploy_flights.py ~/cdc/shop.toml`). The plan's first line says which co
   shows every key) names the organization, the source, the package commit, the CA and
   the Flights secrets. It holds names only; a value that looks like a credential is
   refused. Keep real files outside the repository: they name your organization.
+- **`source_database_type`** (a top-level key) is the source's database type. `"postgres"` is
+  the only type this release supports. Leave it out for PostgreSQL: an absent key means
+  `postgres`, so existing files work unchanged. The type sets the file's connection section
+  (`[postgres]` for PostgreSQL), and which Flights and alert rules the source has. A source's
+  type never changes: once its Flights are deployed, a file naming another type is refused.
+  To switch, deploy it under a new source id; delete-source removes the old one.
 - **The plan** lists each Flight as `create`, `update: <fields>`, `unchanged`, `opted out`
   or `REFUSE: <why>`, a schedule change as `old -> new`, then `plan digest: <digest>` and
   one JSON line. Nothing changes without `--apply --expect <digest>`: the plan is computed
