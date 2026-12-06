@@ -2,6 +2,7 @@ import ast
 import importlib.util
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -93,7 +94,7 @@ def test_a_missing_compatibility_family_fails_collection(missing):
         ("dive/runtime/main.tsx", "safe"),
         ("dive/gallery.html", "safe"),
         ("dive/package-lock.json", "full"),
-        ("src/cdc_flight/core/ops/alert.py", "safe"),
+        ("src/cdc_flight/core/ops/hold_codes.py", "safe"),
         ("src/cdc_flight/core/log/format2.py", "full"),
         ("src/cdc_flight/core/runtime/runtime.py", "full"),
         ("src/cdc_flight/core/apply/stored.sql", "full"),
@@ -102,7 +103,7 @@ def test_a_missing_compatibility_family_fails_collection(missing):
         ("src/cdc_flight/sources/mysql/adapter.py", "full"),
         ("compose.yaml", "full"),
         ("tests/mysql/mysqld.sh", "full"),
-        ("src/cdc_flight/ingest.py", "full"),
+        ("src/cdc_flight/core/log/ingest.py", "full"),
         ("tests/test_example.py", "test"),
         ("tests/pgstream.py", "full"),
         ("tests/conftest.py", "full"),
@@ -402,3 +403,46 @@ def test_partial_corpus_contains_the_static_docs_and_presentation_readers():
                 break
     assert readers
     assert readers <= set(ci.PARTIAL_PG16_FILES), sorted(readers - set(ci.PARTIAL_PG16_FILES))
+
+
+# --- the core zones (80's ruling, 2026-12-06): explicit, and checked against the content --------
+
+CORE_FILES = sorted(
+    path.relative_to(SCRIPT.parents[1])
+    for path in (SCRIPT.parents[1] / ci.CORE).rglob("*.py")
+    if "__pycache__" not in path.parts
+)
+# PostgreSQL catalog and SQL markers: a core module containing one has a PostgreSQL contract.
+PG_MARKERS = re.compile(
+    r"pg_class|pg_catalog|regclass|pg_replication|pg_publication|current_setting|"
+    r"server_version|pg_attribute|pg_namespace|pg_current_wal|pg_stat_|pg_extension|"
+    r"pg_database|pg_roles|::pg_lsn"
+)
+
+
+def test_every_core_file_is_in_exactly_one_zone():
+    """A core module is either PostgreSQL-shaped (the PostgreSQL tier runs) or neutral (it
+    doesn't), never neither: a new or moved core file must be classified, not defaulted."""
+    assert CORE_FILES
+    pg, neutral = set(ci.CORE_PG_FILES), set(ci.CORE_NEUTRAL_FILES)
+    assert not pg & neutral, sorted(pg & neutral)
+    assert set(CORE_FILES) == pg | neutral, {
+        "unclassified": sorted(p.as_posix() for p in set(CORE_FILES) - pg - neutral),
+        "missing": sorted(p.as_posix() for p in (pg | neutral) - set(CORE_FILES)),
+    }
+
+
+def test_a_core_file_with_postgresql_sql_is_pg_shaped():
+    found = {
+        path.as_posix(): sorted(set(PG_MARKERS.findall((SCRIPT.parents[1] / path).read_text())))
+        for path in CORE_FILES
+    }
+    wrong = {
+        name: hits for name, hits in found.items() if hits and Path(name) not in ci.CORE_PG_FILES
+    }
+    assert wrong == {}
+
+
+def test_an_unclassified_core_file_fails_closed():
+    assert ci.path_kind(ci.CORE / "log" / "new_module.py", has_zones=True) == "full"
+    assert ci.path_kind(ci.CORE / "runtime" / "explain.py", has_zones=True) == "full"

@@ -22,6 +22,7 @@ from test_ingest_batching import small_transactions
 from test_ingest_pipeline import prepared
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.ops import label_cli, ops_ingest, source_label
 from cdc_flight.core.ops.ops import Ops
 from cdc_flight.core.ops.source_label import (
@@ -33,7 +34,6 @@ from cdc_flight.core.ops.source_label import (
     validate,
 )
 from cdc_flight.core.runtime.config import ApplyConfig
-from cdc_flight.ingest import run_once
 from cdc_flight.sources.postgres.source_label import guard_from_connection
 
 SRC = pathlib.Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
@@ -381,7 +381,7 @@ def test_no_flight_reads_a_label_from_config():
                              ast.unparse(node.value)))  # fmt: skip
             elif isinstance(node, ast.Name) and node.id == "label_guard":
                 callers.add((".".join(path.relative_to(SRC).with_suffix("").parts), "<bare>"))
-    assert callers == {("ingest", "session")}, callers
+    assert callers == {("core.log.ingest", "session")}, callers
 
 
 @pytest.mark.parametrize(

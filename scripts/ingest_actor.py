@@ -8,9 +8,9 @@ from pathlib import Path
 
 import duckdb
 
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.runtime.runtime import open_log
-from cdc_flight.ingest import run_once
 
 settings = json.loads(Path(sys.argv[1]).read_text())
 config = replace(IngestConfig(**settings["config"]), dsn=os.environ["CDC_TEST_PG_DSN"])

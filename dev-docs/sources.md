@@ -330,6 +330,7 @@ conformance tests. It only delegates.
   - its binding (output settings) and cell mapping (text forms);
   - a golden like `tests/fixtures/format3-protocol.json`;
   - a frozen region with its pin.
+  MySQL's line, mysql format 1, is drafted in [sources/mysql/log-format.md](sources/mysql/log-format.md).
   Its first store also sets a `min_reader` that every build without source kinds refuses.
 - **The fold rules are shared** ([apply.md](apply.md)). A rule for one source only would be a protocol change.
 

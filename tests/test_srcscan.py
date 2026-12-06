@@ -29,7 +29,7 @@ def test_the_scanner_sees_a_module_planted_in_a_nested_subpackage(tmp_path):
 
 def test_the_scanner_covers_the_real_subpackages():
     names = {dotted(p) for p in src_files()}
-    assert {"ingest", "core.adapter", "sources.postgres.capture"} <= names
+    assert {"cli", "core.adapter", "sources.postgres.capture"} <= names
     assert any(n.startswith("deploy.") for n in names)
 
 

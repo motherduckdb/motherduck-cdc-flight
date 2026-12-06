@@ -24,7 +24,7 @@ from cdc_flight.core.backfill import generation_spec as spec
 from cdc_flight.core.backfill import generation_spec_text as text
 from cdc_flight.core.backfill import publication_commands as pub
 from cdc_flight.core.backfill.generation_spec import IllegalTransition, InvariantViolation
-from cdc_flight.ingest import run_once
+from cdc_flight.core.log.ingest import run_once
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))

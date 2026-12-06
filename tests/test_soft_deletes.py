@@ -265,7 +265,7 @@ def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold,
 
     from cdc_flight.core.apply.apply_run import ApplyRun
     from cdc_flight.core.backfill.backfill import Backfill
-    from cdc_flight.ingest import run_once
+    from cdc_flight.core.log.ingest import run_once
 
     source, _, ingest, log, fixture = populated
     stamp_soft(log)

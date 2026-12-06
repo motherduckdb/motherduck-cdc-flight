@@ -19,8 +19,8 @@ from test_backfill2_pg import populated2  # noqa: F401 (fixture)
 
 from cdc_flight.core.apply import exclusion as ex
 from cdc_flight.core.apply.mirror import FORMAT3
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.ops.releases import LOG_READERS
-from cdc_flight.ingest import run_once
 
 SECRET = "SECRET-91c4"
 

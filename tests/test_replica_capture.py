@@ -17,10 +17,10 @@ import psycopg2
 import pytest
 
 from cdc_flight.bootstrap import bootstrap_log
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.runtime.runtime import _catalog
 from cdc_flight.delete_source import preview_delete
-from cdc_flight.ingest import run_once
 from cdc_flight.sources.postgres.connect import PreflightError
 from cdc_flight.sources.postgres.positions import STANDBY
 from cdc_flight.sources.postgres.preflight import FAILOVER_EXTERNAL, FAILOVER_PRIMARY, check
