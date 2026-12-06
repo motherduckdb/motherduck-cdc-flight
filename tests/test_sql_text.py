@@ -815,9 +815,14 @@ def test_an_append_snapshots_order_across_connections_is_pinned(stores, schema_s
         pytest.skip("local store only, as the other live scenarios")
     source, ingest, log, snap, apply, table = _setup(schema_source, rows=("a", "b", "c"))
     snap = Backfill(snap.con, dataclasses.replace(snap.config, chunk_rows=2))
-    events, names = [], {}
+    events, names, kept = [], {}, []
 
     def name(con):
+        # Labelled by identity. Each labelled connection is kept referenced for the scenario, so a
+        # closed one that is garbage-collected can't hand its id(), and so its label, to the next
+        # connection opened (that made the labels depend on GC timing).
+        if id(con) not in names:
+            kept.append(con)
         return names.setdefault(id(con), f"c{len(names)}")
 
     def text(cur, statement):
