@@ -17,6 +17,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
+from cdc_flight.core.tunnel import ssh as engine
 from cdc_flight.sources.postgres import ca as pg_ca
 from cdc_flight.sources.postgres import connect as pg_connect
 from cdc_flight.sources.postgres import ssh_tunnel
@@ -419,7 +420,7 @@ def test_a_refused_forward_is_e4(monkeypatch):
     # A connection through the forward: libpq would see a closed socket; the refusal count
     # rose, so connect names the bastion.
     before = ssh_tunnel.refusals()
-    with socket.create_connection(("127.0.0.1", ssh_tunnel._tunnel.port), timeout=5) as sock:
+    with socket.create_connection(("127.0.0.1", engine._tunnel.port), timeout=5) as sock:
         assert sock.recv(10) == b""
     deadline = time.monotonic() + 5
     while ssh_tunnel.forward_refused(before) is None and time.monotonic() < deadline:
@@ -586,7 +587,7 @@ def test_postgres_through_the_tunnel(monkeypatch, pg_dsn):
         assert con.info.host == host
     finally:
         con.close()
-    assert ssh_tunnel._tunnel is not None and ssh_tunnel._tunnel.port is not None
+    assert engine._tunnel is not None and engine._tunnel.port is not None
 
 
 def test_a_failed_first_open_is_reported_again_not_as_a_missing_key(monkeypatch):
@@ -600,7 +601,7 @@ def test_a_failed_first_open_is_reported_again_not_as_a_missing_key(monkeypatch)
     with pytest.raises(ssh_tunnel.TunnelError) as first:
         ssh_tunnel.local_port("127.0.0.1", s.echo.port)
     attempts = []
-    monkeypatch.setattr(ssh_tunnel.Tunnel, "open", lambda self: attempts.append(1))
+    monkeypatch.setattr(engine.Tunnel, "open", lambda self: attempts.append(1))
     with pytest.raises(ssh_tunnel.TunnelError) as second:
         ssh_tunnel.local_port("127.0.0.1", s.echo.port)
     assert str(second.value) == str(first.value) == ssh_tunnel.E1.format(port=port)
@@ -611,12 +612,12 @@ def test_a_channel_on_a_dead_transport_is_a_drop_not_a_refusal(monkeypatch):
     s = setup()
     s.bake(monkeypatch)
     ssh_tunnel.local_port("127.0.0.1", s.echo.port)
-    tunnel = ssh_tunnel._tunnel
+    tunnel = engine._tunnel
     tunnel.transport.close()
     before = ssh_tunnel.refusals()
     assert tunnel.channel() is None
     assert ssh_tunnel.refusals() == before and tunnel.dead
-    with pytest.raises(ssh_tunnel.TunnelError) as exc:
+    with pytest.raises(engine.TunnelError) as exc:  # the engine's own Tunnel, not the facade
         tunnel.probe()
     assert str(exc.value) == ssh_tunnel.E7
 
@@ -681,7 +682,7 @@ def test_a_post_quantum_key_exchange_raises_no_warning(monkeypatch):
     s = setup()
     s.bake(monkeypatch)
     ssh_tunnel.local_port("127.0.0.1", s.echo.port)
-    assert ssh_tunnel._tunnel.kex == "mlkem768x25519-sha256"
+    assert engine._tunnel.kex == "mlkem768x25519-sha256"
     assert ssh_tunnel.kex_warning() is None
 
 
@@ -691,7 +692,7 @@ def test_a_classical_key_exchange_is_reported_and_warned(monkeypatch, capsys):
     s = setup(kex=("curve25519-sha256@libssh.org",))
     s.bake(monkeypatch)
     assert roundtrip(ssh_tunnel.local_port("127.0.0.1", s.echo.port)) == b"select 1"
-    assert ssh_tunnel._tunnel.kex == "curve25519-sha256@libssh.org"
+    assert engine._tunnel.kex == "curve25519-sha256@libssh.org"
     assert "kex=curve25519-sha256@libssh.org\n" in capsys.readouterr().err
     assert ssh_tunnel.kex_warning() == (
         "the SSH tunnel's key exchange (curve25519-sha256@libssh.org) isn't post-quantum: an "
@@ -722,7 +723,7 @@ def test_a_failing_kex_report_never_breaks_the_connection(monkeypatch):
     name stays unknown (which preflight warns about)."""
     s = setup()
     s.bake(monkeypatch)
-    real = ssh_tunnel._transport_class
+    real = engine._transport_class
 
     def failing(paramiko_module):
         class Failing(real(paramiko_module)):
@@ -734,7 +735,7 @@ def test_a_failing_kex_report_never_breaks_the_connection(monkeypatch):
 
         return Failing
 
-    monkeypatch.setattr(ssh_tunnel, "_transport_class", failing)
+    monkeypatch.setattr(engine, "_transport_class", failing)
     assert roundtrip(ssh_tunnel.local_port("127.0.0.1", s.echo.port)) == b"select 1"
-    assert ssh_tunnel._tunnel.kex == "unknown"
+    assert engine._tunnel.kex == "unknown"
     assert "(unknown) isn't post-quantum" in ssh_tunnel.kex_warning()

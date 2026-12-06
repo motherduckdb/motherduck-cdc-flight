@@ -48,6 +48,9 @@ CORE_PG_FILES = {
         "tls/__init__.py",
         "tls/cas.py",
         "tls/rds_global_ca.py",
+        # The SSH tunnel engine: every tunnelled PostgreSQL connection goes through it.
+        "tunnel/__init__.py",
+        "tunnel/ssh.py",
     )
 }
 # Core files with no PostgreSQL contract: a change to one skips the PostgreSQL tier. Every core
