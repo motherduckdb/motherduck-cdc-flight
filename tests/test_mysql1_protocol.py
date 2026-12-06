@@ -14,6 +14,7 @@ with the spool's neutral path.
 - format 2 and 3 are unchanged by mysql 1 (their goldens are re-checked here).
 """
 
+import hashlib
 import json
 import os
 import random
@@ -164,7 +165,9 @@ def golden_values():
 
 
 def test_the_mysql1_golden():
-    assert golden_values() == json.loads(GOLDEN.read_text())
+    expected = json.loads(GOLDEN.read_text())
+    expected.pop("pass2")
+    assert golden_values() == expected
 
 
 def test_formats_2_and_3_are_unchanged_by_mysql1():
@@ -353,3 +356,371 @@ def test_a_mysql_relation_has_the_frozen_descriptor_shape():
     value = json.loads(a.descriptor_json(REL))
     assert set(value) == {"columns", "identity", "name", "namespace", "oid"}
     assert value["oid"] == 7 and value["namespace"] == "shop" and value["identity"] == "f"
+
+
+# Golden pass 2: chunks and units from the spool ------------------------------------------
+
+from cdc_flight.core.log.spool2 import OP_TAG, TERMINAL_HEADER, Spool  # noqa: E402
+from cdc_flight.core.runtime.config import IngestConfig  # noqa: E402
+
+
+def config(source_id="mysql_src"):
+    return IngestConfig(source_id, "s", "p", ("shop.orders",), epoch=1)
+
+
+FILE = 1 << 32  # one binlog file index step
+REL2 = a.Relation(9, "shop", "items", "f", ((1, "id", 8, 0), (0, "v", 15, 1020)))
+REL2_RENAMED = a.Relation(9, "shop", "items2", "f", REL2.columns)
+GTIDS = [
+    "3e11fa47-71ca-11e1-9e33-c80aa9429562:24",
+    TAGGED_GTID,
+    "3e11fa47-71ca-11e1-9e33-c80aa9429562:25",
+    "3e11fa47-71ca-11e1-9e33-c80aa9429562:26",
+    "3e11fa47-71ca-11e1-9e33-c80aa9429562:27",
+]
+
+
+def neutral_stream():
+    """Five transactions: rows on two tables (one with exclusions), a key-changing update and a
+    delete under a tagged GTID, a rename with no row change, a binlog rotation, a truncate. Within
+    a file the next commit is the previous end + 1; across the rotation it is the next file's
+    first GTID event + 1."""
+    full = "full"
+    return [
+        REL,
+        REL2,
+        a.Begin(FILE + 101, -5, 24),
+        a.Change("insert", 7, None, (V("1"), V(SENTINEL), V("v1"), V(SENTINEL)), "none"),
+        a.Change("insert", 9, None, (V("10"), V("x")), "none"),
+        a.Commit(FILE + 101, FILE + 400, -4, GTIDS[0]),
+        a.Begin(FILE + 401, -3, 7),
+        a.Change(
+            "update",
+            7,
+            (V("1"), V(SENTINEL), V("v1"), V(SENTINEL)),
+            (V("2"), V(SENTINEL), V("v2"), NULL),
+            full,
+        ),
+        a.Change("delete", 9, (V("10"), V("x")), None, full),
+        a.Keepalive(FILE + 790),
+        a.Commit(FILE + 401, FILE + 800, -2, GTIDS[1]),
+        a.Begin(FILE + 801, -1, 25),
+        a.Rename(9, "shop", "items2"),
+        a.Commit(FILE + 801, FILE + 900, 0, GTIDS[2]),
+        REL2_RENAMED,
+        a.Begin(2 * FILE + 151, 1, 26),
+        a.Change("insert", 9, None, (V("11"), V("y")), "none"),
+        a.Commit(2 * FILE + 151, 2 * FILE + 500, 2, GTIDS[3]),
+        a.Begin(2 * FILE + 501, 3, 27),
+        a.Truncate((7, 9), 0),
+        a.Commit(2 * FILE + 501, 2 * FILE + 600, 4, GTIDS[4]),
+    ]
+
+
+ANCHOR = FILE + 100
+
+
+def spool_binding():
+    return m1.Binding("mysql_src", SETTINGS)
+
+
+def spool(**kwargs):
+    return Spool(
+        config(),
+        {7: ("id",), 9: ("id",)},
+        900,
+        "marker",
+        binding=spool_binding(),
+        start_lsn=ANCHOR,
+        unit_config=kwargs.pop("unit_config", m1.UnitConfig(max_commits=2, chunk_frames=3)),
+        clock=lambda: 0.0,
+        protocol=1,
+        kind="mysql",
+        exclusions={7: ("ssn", "note")},
+        **kwargs,
+    )
+
+
+def feed(s, messages, close=True):
+    out = []
+    for message in messages:
+        out.extend(s.feed_message(message))
+    if close:
+        out.extend(s.close())
+    return out
+
+
+def _tuple_bytes(image):
+    out = [struct.pack("!h", len(image["kinds"]))]
+    for value, kind in zip(image["values"], image["kinds"]):
+        if kind == f2.TEXT:
+            data = value.encode()
+            out += [b"t", struct.pack("!i", len(data)), data]
+        else:
+            out.append({f2.NULL: b"n", f2.UNCHANGED: b"u", f3.EXCLUDED: f3.REDACTED}[kind])
+    return b"".join(out)
+
+
+def rebuilt_record(row):
+    """The (redacted) canonical record, from the stored frame alone."""
+    if row["record_kind"] == f2.COMMIT:
+        gtid = row["source_txn"].encode()
+        return (
+            b"C"
+            + struct.pack("!BQQq", 0, row["commit_lsn"], row["end_lsn"], row["end_ts_us"])
+            + struct.pack("!i", len(gtid))
+            + gtid
+        )
+    if row["op"] == "truncate":
+        ids = row["truncate_oids"]
+        return b"T" + struct.pack(f"!iB{len(ids)}I", len(ids), row["truncate_options"], *ids)
+    out = {"insert": b"I", "update": b"U", "delete": b"D"}[row["op"]]
+    out += struct.pack("!I", row["relation_id"])
+    if row["old"] is not None:
+        out += {f2.OLD_KEY: b"K", f2.OLD_FULL: b"O"}[row["old_tuple_kind"]] + _tuple_bytes(
+            row["old"]
+        )
+    if row["new"] is not None:
+        out += b"N" + _tuple_bytes(row["new"])
+    return out
+
+
+def _txn_start(bind, row):
+    return hashlib.sha256(
+        m1.domain("transaction")
+        + struct.pack("!32sIQqI", bind, 1, row["commit_lsn"], row["commit_ts_us"], row["txid"])
+    )
+
+
+def check_oracle(out, unit_config):
+    """Every transaction, chunk, chain and unit digest recomputed from the stored frames alone."""
+    bind = spool_binding().digest
+    anchor, chunks = ANCHOR, []
+    for item in out:
+        if isinstance(item, f2.Chunk):
+            chunks.append(item)
+            continue
+        header = unit_config.header(bind, 1, anchor)
+        chain = hashlib.sha256(m1.domain("prefix") + header).digest()
+        txn, events, frames, total, members = None, 0, 0, 0, 0
+        for chunk in chunks:
+            h = hashlib.sha256(m1.domain("chunk") + header + f2.ORDINAL.pack(chunk.first_frame))
+            charged = 0
+            for row in chunk.table.to_pylist():
+                record = rebuilt_record(row)
+                assert len(record) == row["wire_length"]
+                if row["record_kind"] == f2.EVENT:
+                    assert row["source_txn"] is None
+                    txn = txn or _txn_start(bind, row)
+                    head = m1.EVENT_HEADER.pack(
+                        f2.EVENT,
+                        m1.FORMAT_VERSION,
+                        bind,
+                        1,
+                        row["commit_lsn"],
+                        row["commit_ts_us"],
+                        row["txid"],
+                        row["event_ordinal"],
+                        OP_TAG[row["op"]],
+                        row["relation_id"],
+                        bytes.fromhex(row["schema_version"])
+                        if row["schema_version"]
+                        else f2.ZERO_HASH,
+                        bytes.fromhex(row["key_layout_hash"])
+                        if row["key_layout_hash"]
+                        else f2.ZERO_HASH,
+                        bytes.fromhex(row["exclusion_hash"])
+                        if row["exclusion_hash"]
+                        else f2.ZERO_HASH,
+                        len(record),
+                    )
+                    txn.update(head + record)
+                    events += len(row["truncate_oids"]) if row["op"] == "truncate" else 1
+                else:
+                    assert row["source_txn"]
+                    txn = txn or _txn_start(bind, row)
+                    txn.update(
+                        TERMINAL_HEADER.pack(
+                            f2.COMMIT,
+                            m1.FORMAT_VERSION,
+                            bind,
+                            1,
+                            row["commit_lsn"],
+                            row["commit_ts_us"],
+                            row["txid"],
+                            row["event_ordinal"],
+                            len(record),
+                        )
+                        + record
+                    )
+                    assert txn.hexdigest() == row["transaction_digest"]
+                    txn, members = None, members + 1
+                    head = m1.COMMIT_HEADER.pack(
+                        f2.COMMIT,
+                        m1.FORMAT_VERSION,
+                        bind,
+                        1,
+                        row["commit_lsn"],
+                        row["commit_ts_us"],
+                        row["txid"],
+                        row["event_ordinal"],
+                        bytes.fromhex(row["transaction_digest"]),
+                        len(record),
+                    )
+                h.update(f2.ORDINAL.pack(row["frame_ordinal"]) + head + record)
+                charged += 8 + len(head) + len(record)
+                frames += 1
+                last_end = row["end_lsn"]
+            assert h.hexdigest() == chunk.digest and charged == chunk.bytes
+            total += charged
+            chain = hashlib.sha256(
+                m1.domain("chain")
+                + chain
+                + header
+                + struct.pack(
+                    "!5Q",
+                    chunk.first_frame,
+                    chunk.count,
+                    chunk.event_count,
+                    chunk.member_count,
+                    chunk.bytes,
+                )
+                + bytes.fromhex(chunk.digest)
+            ).digest()
+            assert chain.hex() == chunk.chain_digest
+        unit = hashlib.sha256(
+            m1.domain("terminal")
+            + header
+            + chain
+            + struct.pack("!5Q", last_end, members, events, frames, total)
+        ).hexdigest()
+        assert unit == item.digest and last_end == item.end_lsn
+        anchor, chunks = item.end_lsn, []
+
+
+def golden_values_pass2():
+    s = spool()
+    out = feed(s, neutral_stream())
+    chunks = [c for c in out if isinstance(c, f2.Chunk)]
+    units = [u for u in out if isinstance(u, f2.UnitComplete)]
+    return dict(
+        chunks=[[c.first_frame, c.count, c.bytes, c.digest, c.chain_digest] for c in chunks],
+        units=[[u.unit_start_lsn, u.end_lsn, u.frame_count, u.bytes, u.digest] for u in units],
+        commits=[
+            [r["commit_lsn"], r["end_lsn"], r["source_txn"]]
+            for c in chunks
+            for r in c.table.to_pylist()
+            if r["record_kind"] == f2.COMMIT
+        ],
+        renames=[list(e) for e in s.drain_rename_events()],
+    )
+
+
+def test_the_mysql1_golden_pass2():
+    assert golden_values_pass2() == json.loads(GOLDEN.read_text())["pass2"]
+
+
+def test_the_oracle_recomputes_every_digest_from_the_frames():
+    unit_config = m1.UnitConfig(max_commits=2, chunk_frames=3)
+    out = feed(spool(unit_config=unit_config), neutral_stream())
+    assert sum(isinstance(i, f2.UnitComplete) for i in out) == 3
+    check_oracle(out, unit_config)
+    never_stored(out)
+
+
+def test_frames_carry_the_gtid_on_commits_only_and_the_mysql1_schema():
+    out = feed(spool(), neutral_stream())
+    rows = [r for c in out if isinstance(c, f2.Chunk) for r in c.table.to_pylist()]
+    for c in out:
+        if isinstance(c, f2.Chunk):
+            assert c.table.schema.equals(m1.FRAME_SCHEMA, check_metadata=True)
+    assert [r["source_txn"] for r in rows if r["record_kind"] == f2.COMMIT] == GTIDS
+    assert all(r["source_txn"] is None for r in rows if r["record_kind"] == f2.EVENT)
+
+
+def test_a_rename_is_a_commit_with_no_row_and_its_end_is_from_end():
+    """The rename's transaction still writes its COMMIT frame, so from_end is a durable
+    position; the event is released only by that Commit."""
+    s = spool()
+    messages = neutral_stream()
+    i = messages.index(a.Rename(9, "shop", "items2"))
+    feed(s, messages[: i + 1], close=False)
+    assert s.drain_rename_events() == []
+    out = feed(s, messages[i + 1 :])
+    rows = [r for c in out if isinstance(c, f2.Chunk) for r in c.table.to_pylist()]
+    rename_commit = [
+        r for r in rows if r["record_kind"] == f2.COMMIT and r["end_lsn"] == FILE + 900
+    ]
+    assert len(rename_commit) == 1 and rename_commit[0]["event_ordinal"] == 0
+    s2 = spool()
+    feed(s2, messages)
+    assert s2.drain_rename_events() == [(9, "shop", "items2", FILE + 900, 0)]
+    assert s2.drain_rename_events() == []
+
+
+def test_a_multi_pair_rename_orders_its_pairs():
+    s = spool()
+    feed(
+        s,
+        [
+            REL,
+            REL2,
+            a.Begin(FILE + 101, 0, 1),
+            a.Rename(7, "shop", "tmp"),
+            a.Rename(9, "shop", "orders"),
+            a.Rename(7, "shop", "items"),
+            a.Commit(FILE + 101, FILE + 200, 0, GTIDS[0]),
+        ],
+    )
+    assert s.drain_rename_events() == [
+        (7, "shop", "tmp", FILE + 200, 0),
+        (9, "shop", "orders", FILE + 200, 1),
+        (7, "shop", "items", FILE + 200, 2),
+    ]
+
+
+def test_a_durable_prefix_replays_byte_identically_and_a_different_one_is_refused():
+    unit_config = m1.UnitConfig(max_commits=50, chunk_frames=3)
+    first = feed(spool(unit_config=unit_config), neutral_stream(), close=False)
+    prefix = tuple(c for c in first if isinstance(c, f2.Chunk))
+    assert prefix
+    replayed = feed(spool(unit_config=unit_config, replay=prefix), neutral_stream())
+    assert [c for c in replayed if isinstance(c, f2.UnitComplete)]
+    changed = neutral_stream()
+    changed[3] = a.Change("insert", 7, None, (V("9"), V("q"), V("v9"), V("z")), "none")
+    with pytest.raises(ValueError, match="durable prefix differs"):
+        feed(spool(unit_config=unit_config, replay=prefix), changed)
+
+
+def test_the_mysql_spool_refuses_pgoutput_and_mismatched_lines():
+    s = spool()
+    with pytest.raises(ValueError, match="reads the neutral message"):
+        s.feed_decoded({"kind": "begin"}, b"B")
+    with pytest.raises(ValueError, match="unsupported change-log format"):
+        Spool(
+            config(), {}, 900, "m", binding=spool_binding(), start_lsn=0, protocol=2, kind="mysql"
+        )
+    with pytest.raises(ValueError, match="another change-log format"):
+        Spool(
+            config(),
+            {},
+            900,
+            "m",
+            binding=f3.Binding("mysql_src", test_format2_protocol.SETTINGS),
+            start_lsn=0,
+            protocol=1,
+            kind="mysql",
+        )
+
+
+def never_stored(out):
+    import io
+
+    import pyarrow as pa
+
+    for item in out:
+        if isinstance(item, f2.Chunk):
+            sink = io.BytesIO()
+            with pa.ipc.new_stream(sink, item.table.schema) as writer:
+                writer.write_table(item.table)
+            assert SENTINEL.encode() not in sink.getvalue()

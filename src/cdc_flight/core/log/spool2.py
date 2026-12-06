@@ -13,8 +13,11 @@ from dataclasses import asdict
 
 import pyarrow as pa
 
+from cdc_flight.core import adapter as _a
 from cdc_flight.core.log import format2 as _f2
 from cdc_flight.core.log import format3 as _f3
+from cdc_flight.core.log import formats
+from cdc_flight.core.log import mysql1 as _m1
 from cdc_flight.core.log.format2 import (
     ABSENT,
     COMMIT,
@@ -32,7 +35,6 @@ from cdc_flight.core.log.format2 import (
     Chunk,
     Descriptor,
     UnitComplete,
-    UnitConfig,
     image,
     key_layout,
     project,
@@ -76,17 +78,18 @@ def _frame_table(rows):
     return pa.Table.from_pylist(rows, schema=FRAME_SCHEMA)
 
 
-_FRAME_ROW_TYPE3 = pa.struct(_f3.FRAME_SCHEMA)
+_ROW_TYPES = {id(m.FRAME_SCHEMA): pa.struct(m.FRAME_SCHEMA) for m in (_f3, _m1)}
 
 
-def _frame_table3(rows):
-    """Format 3's frames, with format 2's small-chunk path (one typed conversion)."""
+def _frame_table3(rows, schema=_f3.FRAME_SCHEMA):
+    """Format 3's frames (and mysql 1's), with format 2's small-chunk path (one typed
+    conversion)."""
     if len(rows) <= 2:
-        array = pa.array(rows, type=_FRAME_ROW_TYPE3, from_pandas=False)
+        array = pa.array(rows, type=_ROW_TYPES[id(schema)], from_pandas=False)
         if array.null_count:
             raise ValueError("null frame rows are invalid")
-        return pa.Table.from_struct_array(array).replace_schema_metadata(_f3.FRAME_SCHEMA.metadata)
-    return pa.Table.from_pylist(rows, schema=_f3.FRAME_SCHEMA)
+        return pa.Table.from_struct_array(array).replace_schema_metadata(schema.metadata)
+    return pa.Table.from_pylist(rows, schema=schema)
 
 
 class Spool:
@@ -109,13 +112,24 @@ class Spool:
         verify=None,
         recorded=None,
         configuring=None,
+        kind="postgres",
     ):
-        # `protocol`: the format written (PROTOCOLS). `exclusions` (format 3 only): {relation
-        # OID: column names} whose cells are EXCLUDED and redacted before any hash.
-        if protocol not in PROTOCOLS:
+        # `protocol`: the format written, within the source `kind`'s line (formats.FORMATS:
+        # PostgreSQL's 2 and 3, mysql's 1). `exclusions` (format 3's rules): {relation id: column
+        # names} whose cells are EXCLUDED and redacted before any hash.
+        found = formats.FORMATS.get((kind, protocol))  # the format registry, keyed by kind
+        if found is None:
             raise ValueError("unsupported change-log format")
-        self.f = PROTOCOLS[protocol]
-        if exclusions and protocol < 3:
+        self.f = found
+        # Format 3's frames, headers and column exclusion: format 3, and mysql 1 (its rules are
+        # format 3's). mysql 1 reads the neutral message (feed_message), PostgreSQL the
+        # pgoutput-shaped dict (feed_decoded).
+        self.v3 = self.f is not _f2
+        self.neutral = self.f is _m1
+        self.identities = {}  # mysql 1: relation id -> its identity letter (the encoder's)
+        self.txn_renames = []  # mysql 1: this transaction's renames, until its Commit
+        self.rename_events = []  # mysql 1: (relation id, namespace, name, from_end, seq)
+        if exclusions and not self.v3:
             raise ValueError("column exclusion needs format 3")
         self.exclusions = {oid: frozenset(names) for oid, names in (exclusions or {}).items()}
         # The catalog check at each Relation message of a table with exclusions (format 3;
@@ -135,9 +149,9 @@ class Spool:
         # unit start, frame ordinal of the relation's next frame, names, reason).
         self.exclusion_events = []
         self._events_lock = threading.Lock()  # the append worker drains them
-        if (verify or recorded) and protocol < 3:
+        if (verify or recorded) and not self.v3:
             raise ValueError("column exclusion needs format 3")
-        if type(binding) is not (_f3.Binding if protocol == 3 else _f2.Binding):
+        if type(binding) is not self.f.Binding:
             raise ValueError("the binding belongs to another change-log format")
         self.config = config
         self.epoch = uint(config.epoch, 32, "epoch")
@@ -145,8 +159,7 @@ class Spool:
         if binding.source_id != config.source_id:
             raise ValueError("source binding mismatch")
         self.binding_hash = binding.digest
-        unit_type = _f3.UnitConfig if protocol == 3 else UnitConfig
-        self.unit_config = unit_config or unit_type(chunk_bytes=config.chunk_bytes)
+        self.unit_config = unit_config or self.f.UnitConfig(chunk_bytes=config.chunk_bytes)
         if self.unit_config.mapping_revision != binding.mapping_revision:
             raise ValueError("unit cell mapping revision mismatch")
         self.key_columns = {oid: tuple(keys) for oid, keys in key_columns.items()}
@@ -199,7 +212,17 @@ class Spool:
         self.chunk_events = self.chunk_members = 0
 
     def _descriptor(self, relation):
-        oid = relation.oid
+        """A pgoutput Relation (formats 2 and 3): its descriptor JSON is the dataclass's."""
+        self._describe(
+            relation,
+            relation.oid,
+            lambda: relation.version,
+            lambda: json.dumps(asdict(relation), sort_keys=True),
+        )
+
+    def _describe(self, relation, oid, version, json_text):
+        """Cache a relation's descriptor. `version` and `json_text` are computed only once the
+        relation is known to be registered (the order of checks is the contract)."""
         if oid not in self.key_columns:
             raise ValueError("unregistered relation; run preflight before ingest")
         names = tuple(col[1] for col in relation.columns)
@@ -207,16 +230,16 @@ class Spool:
         indices = tuple(names.index(k) if k in names else -1 for k in keys)
         fields = (
             oid,
-            relation.version,
+            version(),
             names,
             keys,
-            json.dumps(asdict(relation), sort_keys=True),
+            json_text(),
             key_layout(keys),
             relation.namespace,
             relation.name,
             indices,
         )
-        if self.f is _f3:
+        if self.v3:
             self._exclusion_step(oid, relation)
             excluded = _f3.excluded_indices(names, self.exclusions.get(oid, ()), indices)
             gone = tuple(names[i] for i in excluded)
@@ -291,7 +314,7 @@ class Spool:
 
     def _key(self, desc):
         key = (desc.oid, desc.version, desc.key_hash)
-        return key + (desc.exclusion_hash,) if self.f is _f3 else key
+        return key + (desc.exclusion_hash,) if self.v3 else key
 
     def _keep_descriptor(self, entry):
         desc, _indices, size = entry
@@ -337,10 +360,13 @@ class Spool:
         return out
 
     def feed_decoded(self, msg, wire):
-        """One source message, already decoded (`msg`), with the bytes its format line
-        digests, stores the length of and redacts (`wire`: the pgoutput message, frozen in
-        formats 2 and 3). The caller has decoded `wire` into `msg`: the source's stream
-        (dev-docs/sources.md), or a test helper that decodes and calls this. The units and digests are the same either way."""
+        """One PostgreSQL message, already decoded (`msg`, the pgoutput-shaped dict), with the
+        bytes its format line digests, stores the length of and redacts (`wire`: the pgoutput
+        message, frozen in formats 2 and 3). The caller has decoded `wire` into `msg`: the
+        source's stream (dev-docs/sources.md), or a test helper that decodes and calls this.
+        The units and digests are the same either way."""
+        if self.neutral:
+            raise ValueError("mysql format 1 reads the neutral message (feed_message)")
         if len(wire) > self.config.max_event_bytes:
             raise ValueError("pgoutput message exceeds max_event_bytes")
         kind = msg["kind"]
@@ -350,62 +376,129 @@ class Spool:
         if kind in ("type", "origin"):
             return []
         if kind == "begin":
-            if self.active:
-                raise ValueError("nested transaction")
-            self.active = True
-            self.commit, self.timestamp, self.txid = msg["final_lsn"], msg["time"], msg["xid"]
-            if self.commit < self.anchor or (self.last_end and self.commit < self.last_end):
-                raise ValueError("source commit is behind complete boundary")
-            if self.unit_opened is None:
-                self.unit_opened = self.clock()
-            self.ordinal = self.transaction_bytes = 0
-            self.transaction_hash = hashlib.sha256(
-                self.f.domain("transaction")
-                + struct.pack(
-                    "!32sIQqI",
-                    self.binding_hash,
-                    self.epoch,
-                    self.commit,
-                    self.timestamp,
-                    self.txid,
-                )
-            )
-            return []
+            return self._begin(msg["final_lsn"], msg["time"], msg["xid"])
         if kind not in OP_TAG and kind != "commit":
             raise ValueError("unsupported source message")
         if not self.active:
             raise ValueError("change outside transaction")
         if kind == "commit":
-            return self._commit(msg, wire)
+            return self._commit(msg["lsn"], msg["end"], msg["time"], wire)
+        if kind == "truncate":
+            return self._event(kind, None, None, None, msg["relations"], msg["options"], wire)
+        return self._event(kind, msg["oid"], msg["old"], msg["new"], None, None, wire)
+
+    def feed_message(self, message):
+        """One neutral message (core.adapter; mysql format 1). Its digest payload is the canonical
+        record the core encodes from it (core/log/mysql1.py), never the source's bytes."""
+        if not self.neutral:
+            raise ValueError("the neutral message is mysql format 1's (PostgreSQL: feed_decoded)")
+        kind = type(message)
+        if kind is _a.Relation:
+            self._describe(
+                message,
+                message.relation_id,
+                lambda: _a.descriptor_version(message),
+                lambda: _a.descriptor_json(message),
+            )
+            self.identities[message.relation_id] = message.identity
+            return []
+        if kind is _a.Keepalive:
+            return []
+        if kind is _a.Begin:
+            return self._begin(message.commit, message.commit_ts_us, message.txid)
+        if kind not in (_a.Change, _a.Truncate, _a.Commit, _a.Rename):
+            raise ValueError("unsupported source message")
+        if not self.active:
+            raise ValueError("change outside transaction")
+        if kind is _a.Rename:
+            # Recorded at its transaction's end (from_end), when the Commit makes it a position.
+            self.txn_renames.append((message.relation_id, message.namespace, message.name))
+            return []
+        if kind is _a.Commit:
+            wire = self._record(_m1.encode_commit(message))
+            return self._commit(
+                message.commit, message.end, message.commit_ts_us, wire, message.source_txn
+            )
+        if kind is _a.Truncate:
+            wire = self._record(_m1.encode_truncate(message))
+            return self._event(
+                "truncate", None, None, None, message.relation_ids, message.options, wire
+            )
+        if message.relation_id not in self.relations:
+            raise ValueError("missing Relation descriptor")
+        wire = self._record(_m1.encode_change(message, self.identities[message.relation_id]))
+        return self._event(
+            message.op, message.relation_id, message.old, message.new, None, None, wire
+        )
+
+    def _record(self, wire):
+        if len(wire) > self.config.max_event_bytes:
+            raise ValueError("change record exceeds max_event_bytes")
+        return wire
+
+    def drain_rename_events(self):
+        """mysql 1's renames made durable-ready by their transaction's Commit: (relation id,
+        namespace, name, from_end, seq), for ingest to record with the unit that makes it durable."""
+        with self._events_lock:
+            out, self.rename_events = self.rename_events, []
+        return out
+
+    def _begin(self, commit, timestamp, txid):
+        if self.active:
+            raise ValueError("nested transaction")
+        self.active = True
+        self.commit, self.timestamp, self.txid = commit, timestamp, txid
+        if self.commit < self.anchor or (self.last_end and self.commit < self.last_end):
+            raise ValueError("source commit is behind complete boundary")
+        if self.unit_opened is None:
+            self.unit_opened = self.clock()
+        self.ordinal = self.transaction_bytes = 0
+        self.txn_renames = []
+        self.transaction_hash = hashlib.sha256(
+            self.f.domain("transaction")
+            + struct.pack(
+                "!32sIQqI",
+                self.binding_hash,
+                self.epoch,
+                self.commit,
+                self.timestamp,
+                self.txid,
+            )
+        )
+        return []
+
+    def _event(self, kind, oid, old_cells, new_cells, relations, options, wire):
+        """One INSERT/UPDATE/DELETE (`oid`, the old and new cells) or TRUNCATE (`relations`,
+        `options`) frame, with the bytes its format digests."""
         if kind == "truncate":
             old = new = old_key = new_key = None
             oid, version, khash, entry, old_kind = 0, None, ZERO_HASH, None, NO_OLD
-            oids, options = list(msg["relations"]), msg["options"]
+            oids = list(relations)
             logical_events = len(oids)
             if any(oid not in self.relations for oid in oids):
                 raise ValueError("missing Relation descriptor for TRUNCATE")
         else:
-            oid = msg["oid"]
             entry = self.relations.get(oid)
             if entry is None:
                 raise ValueError("missing Relation descriptor")
             desc, indices, _size = entry
-            for cells in (msg["old"], msg["new"]):
+            for cells in (old_cells, new_cells):
                 if cells is not None and len(cells) != len(desc.names):
                     raise ValueError("tuple/descriptor width mismatch")
-            if self.f is _f3:
-                # Redacted before anything is hashed, charged or stored (format 3).
-                old = _f3.image(msg["old"], desc.excluded)
-                new = _f3.image(msg["new"], desc.excluded)
+            if self.v3:
+                # Redacted before anything is hashed, charged or stored (format 3's rule).
+                old = _f3.image(old_cells, desc.excluded)
+                new = _f3.image(new_cells, desc.excluded)
                 wire = _f3.redact(wire, desc.excluded)
             else:
-                old, new = image(msg["old"]), image(msg["new"])
+                old, new = image(old_cells), image(new_cells)
             old_key, new_key = project(old, indices), project(new, indices)
-            # The caller decoded this wire (the source's stream, or a test helper), which validated this
-            # marker; keep K versus O without a second parser.
+            # The caller decoded this wire (the source's stream, or a test helper), or the core
+            # encoded it (mysql 1), which validated this marker; keep K versus O without a
+            # second parser.
             marker = wire[5]
             if marker not in (ord("K"), ord("O"), ord("N")) or (
-                (msg["old"] is None) != (marker == ord("N"))
+                (old_cells is None) != (marker == ord("N"))
             ):
                 raise ValueError("old tuple marker disagrees with decoded presence")
             old_kind = {ord("K"): OLD_KEY, ord("O"): OLD_FULL}.get(marker, NO_OLD)
@@ -436,7 +529,7 @@ class Spool:
             bytes.fromhex(version) if version else ZERO_HASH,
             khash,
         )
-        if self.f is _f3:
+        if self.v3:
             # Format 3 binds the relation's exclusion hash into the header (ZERO_HASH: none).
             gone = (entry[0].exclusion_hash if entry else None) or ZERO_HASH
             header = _f3.EVENT_HEADER.pack(*common, gone, len(wire))
@@ -461,7 +554,7 @@ class Spool:
             truncate_oids=oids,
             truncate_options=options,
         )
-        if self.f is _f3:
+        if self.v3:
             gone = entry[0].exclusion_hash if entry else None
             row["exclusion_hash"] = gone.hex() if gone else None
         out = self._add(row, header, wire, logical_events)
@@ -473,8 +566,8 @@ class Spool:
         self.ordinal += logical_events
         return out
 
-    def _commit(self, msg, wire):
-        if msg["lsn"] != self.commit or msg["end"] <= self.commit:
+    def _commit(self, lsn, end, time, wire, source_txn=None):
+        if lsn != self.commit or end <= self.commit:
             raise ValueError("invalid commit boundary")
         terminal = TERMINAL_HEADER.pack(
             COMMIT,
@@ -502,24 +595,29 @@ class Spool:
             digest,
             len(wire),
         )
-        out = self._add(
-            dict(
-                record_kind=COMMIT,
-                # On control rows this stored field is the transaction event count.
-                event_ordinal=self.ordinal,
-                op="commit",
-                old_tuple_kind=NO_OLD,
-                end_lsn=msg["end"],
-                end_ts_us=msg["time"],
-                transaction_digest=digest.hex(),
-            ),
-            header,
-            wire,
-            0,
+        row = dict(
+            record_kind=COMMIT,
+            # On control rows this stored field is the transaction event count.
+            event_ordinal=self.ordinal,
+            op="commit",
+            old_tuple_kind=NO_OLD,
+            end_lsn=end,
+            end_ts_us=time,
+            transaction_digest=digest.hex(),
         )
+        if self.neutral:
+            row["source_txn"] = source_txn  # mysql 1: the GTID the digest binds (on COMMIT only)
+        out = self._add(row, header, wire, 0)
         self.active = False
         self.members += 1
-        self.last_end = msg["end"]
+        self.last_end = end
+        if self.txn_renames:
+            with self._events_lock:
+                self.rename_events.extend(
+                    (rid, namespace, name, end, seq)
+                    for seq, (rid, namespace, name) in enumerate(self.txn_renames)
+                )
+            self.txn_renames = []
         due = (
             self.members >= self.unit_config.max_commits
             or self.unit_bytes >= self.unit_config.target_bytes
@@ -603,12 +701,12 @@ class Spool:
                     row["schema_version"],
                     bytes.fromhex(row["key_layout_hash"]),
                 )
-                if self.f is _f3:
+                if self.v3:
                     gone = row["exclusion_hash"]
                     key += (bytes.fromhex(gone) if gone else None,)
                 desc = self.descriptors[key]
                 for name in ("old", "new"):
-                    if self.f is _f3:
+                    if self.v3:
                         _f3.validate_image(row[name], len(desc.names), desc.excluded)
                     else:
                         validate_image(row[name], len(desc.names))
@@ -624,10 +722,15 @@ class Spool:
                     or ((row["old"] is None) != (row["old_tuple_kind"] == NO_OLD))
                 ):
                     raise ValueError("invalid K/O old tuple presence")
-        if self.f is _f3:
+        if self.v3:
             for row in self.rows:
                 row.setdefault("exclusion_hash", None)
-        table = _frame_table3(self.rows) if self.f is _f3 else _frame_table(self.rows)
+        if self.neutral:
+            for row in self.rows:
+                row.setdefault("source_txn", None)
+        table = (
+            _frame_table3(self.rows, self.f.FRAME_SCHEMA) if self.v3 else _frame_table(self.rows)
+        )
         digest = self.chunk_hash.digest()
         self.chain = hashlib.sha256(
             self.f.domain("chain")
