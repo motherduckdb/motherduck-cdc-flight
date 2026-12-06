@@ -28,7 +28,9 @@ every Flight back. After a clean read-back it replaces the source's rows in
   token (a private copy of the repository; never with a release).
 
 The source file (TOML) holds names, never secrets; docs/deploy_flights.example.toml shows
-every key.
+every key. Its top-level `source_database_type` (absent: postgres) is the source's database
+type: it sets the connection section and the source's Flights, and it never changes once the
+Flights are deployed.
 """
 
 import argparse
@@ -309,14 +311,14 @@ def other_kind_keys(raw, kind):
                 raise SourceError(NEEDS_TYPE.format(section=other.section, kind=other.name))
             raise SourceError(
                 SECTION_OF_OTHER.format(
-                    section=other.section, label=theirs.label, kind=kind.name, own=kind.section
+                    section=other.section, label=other.label, kind=kind.name, own=kind.section
                 )
             )
         for key in sorted(theirs.top_level_keys - spec.top_level_keys):
             if key in raw:
                 raise SourceError(
                     KEY_OF_OTHER.format(
-                        key=key, label=theirs.label, kind=kind.name, own=kind.section
+                        key=key, label=other.label, kind=kind.name, own=kind.section
                     )
                 )
 
@@ -338,7 +340,7 @@ def load_source(path):
     if isinstance(flights, dict):
         for command in flights:
             if command in ORDER and command not in kind.commands:
-                raise SourceError(FLIGHT_OF_OTHER.format(command=command, label=spec.label))
+                raise SourceError(FLIGHT_OF_OTHER.format(command=command, label=kind.label))
     _keys(flights, set(ORDER), "[flights]")
     for command, table in flights.items():
         _keys(table, SCHEMA["flight"], f"[flights.{command}]")
@@ -431,7 +433,7 @@ def load_source(path):
         if package_secret:
             identifier(package_secret)
             if package_secret in source_secrets:
-                raise SourceError(f"secrets.package must differ from the {spec.label} secrets")
+                raise SourceError(f"secrets.package must differ from the {kind.label} secrets")
             if build_flight.released(package):
                 raise SourceError(
                     "secrets.package is for a private copy on GitHub; a PyPI release "
@@ -570,7 +572,7 @@ def alert_settings(raw, kind=None):
                 f"unknown alert rule [alerts.{key}]: one of {sorted(alert_rules.RULES)}"
             )
         if kind is not None and not alert_rules.applies(key, kind):
-            label = kinds.get(kind).deploy().label
+            label = kinds.get(kind).label
             raise SourceError(RULE_OF_OTHER.format(rule=key, label=label))
         _keys(value, SCHEMA["alert"], f"[alerts.{key}]")
         threshold = value.get("threshold")
@@ -1647,7 +1649,12 @@ def connect():
 
 def main(argv=None, md=None, version=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("source_file", type=Path)
+    parser.add_argument(
+        "source_file",
+        type=Path,
+        help="the source file (TOML); its source_database_type is the source's database type "
+        "(absent: postgres)",
+    )
     parser.add_argument(
         "--apply", action="store_true", help="create and update (default: plan only)"
     )
