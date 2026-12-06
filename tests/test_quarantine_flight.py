@@ -25,7 +25,7 @@ from cdc_flight import quarantine_flight as qf
 from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import lsn_text
-from cdc_flight.flightlog import Run
+from cdc_flight.core.runtime.flightlog import Run
 
 
 def owner(h):

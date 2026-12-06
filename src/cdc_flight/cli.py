@@ -14,9 +14,9 @@ import duckdb
 import psycopg2
 from psycopg2.extensions import parse_dsn
 
-from cdc_flight import explain, flightlog, run_logs
 from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
 from cdc_flight.core.ops import ops
+from cdc_flight.core.runtime import explain, flightlog, run_logs
 from cdc_flight.core.runtime.chain import (
     ApplyChain,
     BackfillChain,
@@ -37,7 +37,7 @@ from cdc_flight.core.runtime.config import (
     quoted,
 )
 from cdc_flight.core.runtime.config import table_name as split_table
-from cdc_flight.flightlog import Run
+from cdc_flight.core.runtime.flightlog import Run
 
 
 def process_age():

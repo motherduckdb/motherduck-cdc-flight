@@ -11,7 +11,7 @@ from cdc_flight import delete_source_flight
 from cdc_flight.core.ops import ops_cleanup
 from cdc_flight.core.ops.ops import Ops
 from cdc_flight.core.runtime import flight_schedules
-from cdc_flight.flightlog import Run
+from cdc_flight.core.runtime.flightlog import Run
 
 SOURCE, OTHER = "gone", "kept"
 SELF = "00000000-0000-0000-0000-0000000000ff"

@@ -29,7 +29,7 @@ from cdc_flight import membership
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.log.ingest_log import IngestLog, LeaseBusy
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
-from cdc_flight.flightlog import Run
+from cdc_flight.core.runtime.flightlog import Run
 
 PG = pytest.mark.postgres
 

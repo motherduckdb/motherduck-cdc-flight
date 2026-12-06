@@ -15,9 +15,9 @@ from dataclasses import dataclass, field
 
 import duckdb
 
-from cdc_flight import run_logs
 from cdc_flight.core.actions.action_types import Refused, lsn_or_none
 from cdc_flight.core.ops import ops
+from cdc_flight.core.runtime import run_logs
 from cdc_flight.core.runtime.chain import ConfigError, flag
 from cdc_flight.core.runtime.config import quoted
 from cdc_flight.core.runtime.config import table_name as split_table

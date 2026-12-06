@@ -22,6 +22,15 @@ def supported(kind):
     return kind is None or kind == POSTGRES
 
 
+def credential_parsers():
+    """Each supported kind's credential parser, for the run-log redaction (logredact):
+    `dsn_parts(value) -> (passwords, hosts, users)`, never raising (the contract is in
+    sources/postgres/credentials.py). A static import, so the layout closure sees it."""
+    from cdc_flight.sources.postgres import credentials
+
+    return (credentials.dsn_parts,)
+
+
 def check(kind):
     """The store's kind, refused unless PostgreSQL: SourceMismatch, as the reader gates."""
     if not supported(kind):

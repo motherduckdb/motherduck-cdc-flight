@@ -34,7 +34,6 @@ from dataclasses import asdict, dataclass, fields
 import duckdb
 
 from cdc_flight import action_base as base
-from cdc_flight import explain
 from cdc_flight.action_base import (  # noqa: F401 (re-exported)
     EXIT,
     FRAMEWORK,
@@ -67,6 +66,7 @@ from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted, check_lifecycle
 from cdc_flight.core.ops import ops, ops_apply
 from cdc_flight.core.ops.releases import record_release
+from cdc_flight.core.runtime import explain
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, run_flight
 from cdc_flight.core.runtime.config import (
     ApplyConfig,
@@ -74,7 +74,7 @@ from cdc_flight.core.runtime.config import (
     identifier,
     quoted,
 )
-from cdc_flight.flightlog import Run
+from cdc_flight.core.runtime.flightlog import Run
 
 logger = logging.getLogger(__name__)
 

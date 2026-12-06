@@ -87,8 +87,8 @@ def test_failed_trigger_never_fails_ingest_and_hides_message(capsys):
 def test_failed_ingest_run_never_reaches_the_trigger(capsys):
     """An exception from run_once propagates before after_ingest is called: the CLI
     (explain.ingest) calls after_ingest only with a returned RunResult."""
-    from cdc_flight import explain
-    from cdc_flight.flightlog import Run
+    from cdc_flight.core.runtime import explain
+    from cdc_flight.core.runtime.flightlog import Run
 
     def run_once(config, log, *, info, fault):
         fault("after_lease")

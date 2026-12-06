@@ -1041,7 +1041,7 @@ def test_an_actions_refresh_reports_the_stubs_dropped_columns_default(
         action=action, table="public.t", dry_run=False, request_id=None, shown=lambda: {}
     )
     out = {"status": "done", "run_id": "r1"}
-    from cdc_flight.flightlog import Run
+    from cdc_flight.core.runtime.flightlog import Run
 
     af.finish(None, owner, inputs, out, Run(), audit=lambda *a, **kw: False)
     ((kw,),) = [calls]

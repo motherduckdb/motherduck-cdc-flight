@@ -1180,7 +1180,7 @@
     },
     {
       "kind": "env",
-      "module": "run_logs",
+      "module": "core.runtime.run_logs",
       "function": "flush",
       "token": "MOTHERDUCK_FLIGHT_ID",
       "slot": "flight_id",
@@ -1201,7 +1201,7 @@
     },
     {
       "kind": "env",
-      "module": "run_logs",
+      "module": "core.runtime.run_logs",
       "function": "flush",
       "token": "MOTHERDUCK_FLIGHT_RUN_ID",
       "slot": "run_id",

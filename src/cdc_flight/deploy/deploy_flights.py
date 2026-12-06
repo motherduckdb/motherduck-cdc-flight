@@ -45,10 +45,10 @@ import sys
 import tomllib
 from pathlib import Path
 
-from cdc_flight import alert_rules, delete_source_flight, run_logs
+from cdc_flight import alert_rules, delete_source_flight
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.ops import ops_cleanup
-from cdc_flight.core.runtime import flight_schedules
+from cdc_flight.core.runtime import flight_schedules, run_logs
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import DEFAULT_DATABASE, identifier
 from cdc_flight.deploy import build_flight, origin
