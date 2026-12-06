@@ -23,7 +23,7 @@ from authority_scan import (
     scan,
     scan_all,
 )
-from srcscan import dotted, is_shim, rel, src_files
+from srcscan import SRC, dotted, is_shim, rel, src_files
 
 AUTHORITY = json.loads((ROOT / "flights/authority.json").read_text())
 BUDGETS = json.loads((ROOT / "flights/budgets.json").read_text())
@@ -276,6 +276,46 @@ def test_pg_commands_are_the_commands_whose_imports_reach_pg_ca():
     assert set(build_flight.PG_COMMANDS) == {
         c for c in COMMANDS if "sources.postgres.ca" in REACH[c]
     }
+
+
+TLS_MODULES = ("core.tls", "sources.postgres.ca")
+DRIVERS = ("psycopg", "psycopg2", "pymysql")
+# The modules a non-source command reaches that import a database driver: the shared CLI entry
+# point (cli imports every command's driver-backed code) and the redaction chain's PostgreSQL DSN
+# parser (psycopg2's parse_dsn). Shrink-only: a third module bringing a driver into apply, compact
+# or an action Flight fails here; dropping one (a cli split, a pure DSN parser) needs only this edit.
+NON_SOURCE_DRIVER_MODULES = {"cli", "sources.postgres.credentials"}
+
+
+def driver_modules():
+    found = set()
+    for path in SRC.rglob("*.py"):
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                names = [node.module]
+            else:
+                continue
+            if any(n.split(".")[0] in DRIVERS for n in names):
+                found.add(".".join(path.relative_to(SRC).with_suffix("").parts))
+    return found
+
+
+def test_the_non_source_commands_reach_no_tls_module():
+    """Both directions (D4): a command that connects to the source reaches its kind's TLS module
+    (the test above), and one that doesn't (apply, compact, the action Flights without a source
+    secret) reaches no TLS module of any kind, nor the shared CA material."""
+    for command in set(COMMANDS) - set(build_flight.PG_COMMANDS):
+        tls = {m for m in REACH[command] if m.startswith(TLS_MODULES)}
+        assert tls == set(), (command, sorted(tls))
+
+
+def test_the_non_source_commands_reach_a_driver_only_through_the_pinned_modules():
+    drivers = driver_modules()
+    assert drivers  # the scan sees the PostgreSQL modules' imports
+    for command in set(COMMANDS) - set(build_flight.PG_COMMANDS):
+        assert REACH[command] & drivers <= NON_SOURCE_DRIVER_MODULES, command
 
 
 def test_trigger_targets_match_config_owner_settings_and_the_runtime_id():
