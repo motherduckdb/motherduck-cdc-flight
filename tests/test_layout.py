@@ -103,6 +103,9 @@ MOVED = {
     "unit_store": "core.log.unit_store",
     # The 0.5.0 module cleanup, group 1 (G1a-G1c).
     "quarantine_flight": "core.actions.quarantine_flight",
+    # Group 2 (G2a).
+    "ingest": "core.log.ingest",
+    "ingest_backend": "core.log.ingest_backend",
     "explain": "core.runtime.explain",
     "flightlog": "core.runtime.flightlog",
     "logredact": "core.runtime.logredact",
@@ -116,6 +119,8 @@ MOVED_IN = {
         "action_flight",
         "explain",
         "flightlog",
+        "ingest",
+        "ingest_backend",
         "label_cli",
         "logredact",
         "ops_ingest",
@@ -139,8 +144,6 @@ FLAT = {
     "delete_source_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "epoch_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "membership_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
-    "ingest_backend": "still calls preflight.query directly: a later seam",
-    "ingest": "ingest's run loop: moves with the ingest_backend seam",
     "backfill2": "a deprecated alias of backfill's names (not an R6 shim): removed later",
     "delete_source": "PostgreSQL and core in one module: a later split",
     "membership": "PostgreSQL and core in one module: a later split",
@@ -303,9 +306,7 @@ def test_a_source_package_imports_only_core_and_itself():
 
 def test_canary_a_source_reaching_past_its_zone_fails():
     assert source_violations("sources.postgres.epoch", "import duckdb\n") == {"external duckdb"}
-    assert source_violations("sources.postgres.epoch", "from cdc_flight import ingest\n") == {
-        "ingest"
-    }
+    assert source_violations("sources.postgres.epoch", "from cdc_flight import cli\n") == {"cli"}
     assert source_violations(
         "sources.postgres.epoch", "def f():\n    from cdc_flight.sources.mysql import x\n"
     ) == {"sources.mysql"}
