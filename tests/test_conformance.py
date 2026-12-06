@@ -485,10 +485,13 @@ def test_feed_decoded_reads_only_the_declared_keys_and_kinds():
     assert set(spool2.OP_TAG) <= set(spool2.DECODED_KINDS)
 
 
-def test_postgres_items_build_units_in_the_spool():
+def test_postgres_items_build_units_in_the_spool(private_pg_database):
     """The format-2/3 acceptance test: the PostgreSQL stream's items, fed as they are into the
     real Spool.feed_decoded, become units holding every transaction and change. A source with
-    another format line replaces this with its format's acceptance test."""
+    another format line replaces this with its format's acceptance test.
+
+    Isolate the slot's database because PG13/14 can deliver empty commits from other
+    sessions even for tables outside this test's publication."""
     import test_spool2 as s2
 
     from cdc_flight.core.log.format2 import UnitComplete

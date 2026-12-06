@@ -133,6 +133,19 @@ def pg_dsn():
 
 
 @pytest.fixture
+def mysql_dsn():
+    """The MySQL test server's DSN, mysql://user:password@host:port/database (the one form MySQL
+    sources accept). Local runs skip without it; the mysql CI job sets CDC_REQUIRE_MYSQL=1, so a
+    missing server fails there instead of turning every MySQL test into a skip."""
+    dsn = os.getenv("CDC_TEST_MYSQL_DSN")
+    if not dsn:
+        if os.getenv("CDC_REQUIRE_MYSQL") == "1":
+            pytest.fail("CDC_REQUIRE_MYSQL=1 but CDC_TEST_MYSQL_DSN is unset")
+        pytest.skip("set CDC_TEST_MYSQL_DSN for real MySQL probes")
+    return dsn
+
+
+@pytest.fixture
 def pg_version(pg_dsn):
     return server_version(pg_dsn)
 

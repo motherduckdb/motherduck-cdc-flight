@@ -26,3 +26,4 @@ artifacts/
 *.duckdb.wal
 .dive-preview/
 tests/ssh/.run/
+tests/mysql/.run/
