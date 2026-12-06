@@ -358,6 +358,7 @@ def stub(
     ssh=None,
     pg_ca_file=None,
     source_kind=None,
+    kind_lines=None,
 ):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
     `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
@@ -371,7 +372,9 @@ def stub(
     baked into a PostgreSQL command; None leaves the stub unchanged. `pg_ca_file`: a CA
     file's text, checked (pg_ca.check_file), normalized and baked with its sha256 in place
     of a named CA. `source_kind`: a non-PostgreSQL source database type, baked first
-    (`SOURCE_KIND`, core.kinds.bake); None, as for every PostgreSQL stub, leaves the stub unchanged."""
+    (`SOURCE_KIND`, core.kinds.bake); None, as for every PostgreSQL stub, leaves the stub unchanged.
+    `kind_lines`: the type's own (literal lines, bake code) (DeploySpec.bake_lines), right after
+    SOURCE_KIND and before SSH; it needs `source_kind`."""
     owner = _settings(command, owner, pg_ca, pg_ca_file)
     ssh = _ssh_settings(command, ssh, token)
     from cdc_flight.core.apply import deletes_mode, drop_mode
@@ -402,6 +405,11 @@ def stub(
             raise ValueError("a PostgreSQL stub bakes no source kind")
         pg_ca_line = f"SOURCE_KIND = {source_kind!r}\n"
         bake = "from cdc_flight.core import kinds\n\nkinds.bake(SOURCE_KIND)\n"
+    if kind_lines is not None and any(kind_lines):
+        if source_kind is None:
+            raise ValueError("a type's own stub lines need its SOURCE_KIND")
+        pg_ca_line += kind_lines[0]
+        bake += kind_lines[1]
     if ssh is not None:
         pg_ca_line += f"SSH = {json.dumps(ssh, sort_keys=True)}\n"
         bake += "from cdc_flight import ssh_tunnel\n\nssh_tunnel.bake(SSH)\n"

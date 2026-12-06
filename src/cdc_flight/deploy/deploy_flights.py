@@ -414,11 +414,17 @@ def load_source(path):
             if pg_ca not in cas.CAS:
                 raise SourceError(f"pg_ca: unknown CA {pg_ca!r}; known: {sorted(cas.CAS)}")
         pg_ca_file = (
-            ca_file(raw.get("pg_ca_file"), path) if "pg_ca_file" in spec.top_level_keys else None
+            ca_file(raw.get("pg_ca_file"), path)[0]
+            if "pg_ca_file" in spec.top_level_keys and raw.get("pg_ca_file") is not None
+            else None
         )
         if pg_ca is not None and pg_ca_file is not None:
             raise SourceError("pg_ca and pg_ca_file are exclusive: name one CA")
         fields = spec.validate(raw.get(kind.section, {}))
+        if spec.ca_file_key and fields.get(spec.ca_file_key) is not None:
+            fields["ca_pem"] = ca_file(
+                fields[spec.ca_file_key], path, f"{kind.section}.{spec.ca_file_key}"
+            )
         source_secrets = spec.secret_names(fields)
         package_secret = text(raw.get("secrets", {}).get("package"), "secrets.package", "")
         if package_secret:
@@ -516,26 +522,27 @@ def load_source(path):
     )
 
 
-def ca_file(value, source_path):
-    """The CA file a deploy file names (`pg_ca_file`, a path relative to the deploy file):
-    its normalized PEM (pg_ca.check_file), or None. Read here, never kept in the parsed
-    TOML, so the credential walk sees only the path."""
+def ca_file(value, source_path, key="pg_ca_file"):
+    """The CA file a deploy file names (`key`: pg_ca_file, or a type's DeploySpec.ca_file_key such
+    as mysql.ca_file; a path relative to the deploy file): (normalized PEM, its sha256)
+    (core.tls.cas.check_file), or None. Read here, never kept in the parsed TOML, so the
+    credential walk sees only the path."""
     if value is None:
         return None
     if not isinstance(value, str) or not value:
-        raise SourceError("pg_ca_file must be a path")
-    from cdc_flight.sources.postgres import ca as cas
+        raise SourceError(f"{key} must be a path")
+    from cdc_flight.core.tls import cas
 
     file = Path(source_path).parent / value
     try:
         text = file.read_text()
     except OSError as exc:
-        raise SourceError(f"pg_ca_file: {exc.strerror}") from None
+        raise SourceError(f"{key}: {exc.strerror}") from None
     try:
-        pem, _, _ = cas.check_file(text)
+        pem, sha, _ = cas.check_file(text)
     except cas.CAError as exc:
-        raise SourceError(f"pg_ca_file: {exc}") from None
-    return pem
+        raise SourceError(f"{key}: {exc}") from None
+    return pem, sha
 
 
 def _muted_until(value, where):
@@ -737,6 +744,7 @@ def desired(src, command, ids, version):
         ssh=ssh,
         pg_ca_file=pg_ca_file,
         source_kind=src.kind if spec.bake_kind else None,
+        kind_lines=spec.bake_lines(src, command) if spec.bake_lines else None,
     )
     secrets = [token] if token else []
     if source_command:
@@ -1306,6 +1314,39 @@ def deployed_kind(source_code):
     return found.group(1) if found else kinds.POSTGRES
 
 
+def replica_clash_check(md, src, listed):
+    """Refuse a replica id (DeploySpec.replica_literal, MySQL's server_id) that another of the
+    deployer's sources already bakes. A guard, not the authority: it reads only the deployer's own
+    Flights (`listed`, through md.state), so two people's sources in one organization aren't
+    compared, and it can't see which server a DSN names; the type's preflight checks the server."""
+    spec = src.spec
+    if not spec.replica_literal:
+        return
+    pattern = re.compile(rf"^{re.escape(spec.replica_literal)} = (\d+)$", re.M)
+    own = next(
+        (
+            m.group(1)
+            for command in spec.source_commands
+            if (m := pattern.search(spec.bake_lines(src, command)[0]))
+        ),
+        None,
+    )
+    if own is None:
+        return
+    names = {s.name for s in src.flights.values()}
+    for flight in listed:
+        if flight["flight_name"] in names:
+            continue
+        _, current = md.state(flight["flight_id"])
+        code = current.get("source_code") or ""
+        if not code.startswith("# cdc_flight Flight stub."):
+            continue
+        found = pattern.search(code)
+        if found and found.group(1) == own:
+            message = spec.replica_clash.format(value=own, flight=flight["flight_name"])
+            raise SystemExit(f"refused: {message}; nothing was changed")
+
+
 def store_kind_check(md, src):
     """Refuse a file whose type differs from the source's existing store (protocol_v2.source_kind,
     NULL meaning postgres). No store yet passes. Fails closed: an unreadable store refuses."""
@@ -1336,6 +1377,8 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
     mine = {f["flight_name"]: f for f in listed}
     everyone = everyone if everyone is not None else md.flights(False)
     others = {f["flight_name"]: f for f in everyone if f["flight_name"] not in mine}
+    if md is not None:
+        replica_clash_check(md, src, listed)
     ids = {c: mine[src.flights[c].name]["flight_id"] for c in ORDER if src.flights[c].name in mine}
     steps = []
     allowed = kinds.get(src.kind).commands
