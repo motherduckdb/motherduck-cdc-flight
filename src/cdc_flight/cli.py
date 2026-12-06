@@ -351,7 +351,7 @@ def table_action_main(args):
     """The table-action Flight. Owner settings come only from the
     stub's OWNER (--owner), never from config: a runner may override every key the
     Flight declares, and it declares only the action's inputs (action_flight.KEYS)."""
-    from cdc_flight import action_flight
+    from cdc_flight.core.actions import action_flight
 
     try:
         owner = action_flight.Owner.from_dict(json.loads(args.owner or "{}"))
@@ -377,7 +377,7 @@ def table_membership_main(args):
 
 def quarantine_main(args):
     """The quarantine Flight: owner settings from the stub's OWNER."""
-    from cdc_flight import quarantine_flight
+    from cdc_flight.core.actions import quarantine_flight
 
     try:
         owner = quarantine_flight.Owner.from_dict(json.loads(args.owner or "{}"))

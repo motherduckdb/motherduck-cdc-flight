@@ -15,9 +15,9 @@ import pytest
 from test_action_flight import Trigger
 from test_phase1 import pg_phase1  # noqa: F401 (fixture, for the real epoch core)
 
-from cdc_flight import action_base as base
-from cdc_flight import action_flight as af
-from cdc_flight import quarantine_flight as qf
+from cdc_flight.core.actions import action_base as base
+from cdc_flight.core.actions import action_flight as af
+from cdc_flight.core.actions import quarantine_flight as qf
 from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.backfill.table_actions import ActionResult, Refused, parse_lsn
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG

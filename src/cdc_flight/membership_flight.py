@@ -32,7 +32,7 @@ from dataclasses import asdict, dataclass, fields
 import duckdb
 
 from cdc_flight import membership
-from cdc_flight.action_base import (
+from cdc_flight.core.actions.action_base import (
     EXIT,
     InputError,
     Refused,
@@ -52,7 +52,7 @@ from cdc_flight.action_base import (
     spender,
     whois,
 )
-from cdc_flight.action_base import refusal as refusal_line
+from cdc_flight.core.actions.action_base import refusal as refusal_line
 from cdc_flight.core.apply.apply import Apply
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted

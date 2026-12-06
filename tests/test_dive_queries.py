@@ -1252,13 +1252,8 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
     run and the real run, before any connection. A typed-first action's confirmation is
     exactly its Flight's own confirmation(). The cost text and preview window the
     Dive shows are the Flight's."""
-    from cdc_flight import (
-        action_flight,
-        delete_source_flight,
-        epoch_flight,
-        membership_flight,
-        quarantine_flight,
-    )
+    from cdc_flight import delete_source_flight, epoch_flight, membership_flight
+    from cdc_flight.core.actions import action_flight, quarantine_flight
     from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 
     names = {

@@ -350,7 +350,7 @@ RECORDED_IN = {
     "delete-source": "delete_source_flight",
     "table-membership": "membership_flight",
 }
-SHARED_RUNNER = ("action_flight", ("table-action", "quarantine"))
+SHARED_RUNNER = ("core.actions.action_flight", ("table-action", "quarantine"))
 
 
 def _record_release_calls():
@@ -377,7 +377,7 @@ def test_every_log_reader_records_its_level_from_its_own_run():
     for command, where in RECORDED_IN.items():
         assert where in calls.get(command, set()), (command, calls)
     assert module in calls.get("<command>", set()), calls  # action_flight's runner
-    from cdc_flight import quarantine_flight
+    from cdc_flight.core.actions import quarantine_flight
 
     # quarantine runs action_flight's runner with its own command (a call, not a mention).
     assert 'action_flight.main(owner, environ, QUARANTINE, fault=fault, command="quarantine")' in (
