@@ -177,9 +177,7 @@ def test_the_check_names_the_kind_and_accepts_only_postgresql():
     assert kinds.check(None) == kinds.check("postgres") == "postgres"
     with pytest.raises(SourceMismatch) as raised:
         kinds.check("mysql")
-    assert str(raised.value) == (
-        "unsupported source kind 'mysql': this build reads PostgreSQL stores only"
-    )
+    assert str(raised.value) == "unsupported source kind 'mysql': this build supports postgres"
 
 
 # apply and backfill: their initialize reads the stored protocol before any mirror DDL ----------

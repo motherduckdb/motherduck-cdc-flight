@@ -1,12 +1,29 @@
-"""The store's source kind (R7 of the 0.4.0 refactor; dev-docs/sources.md): protocol_v2.source_kind.
+"""Source kinds: the registry and the store's kind (R7 of the 0.4.0 refactor; the kind dispatch).
 
-Every opener reads it beside its min_reader gate. NULL is PostgreSQL, and so is a store whose
-protocol_v2 doesn't have the column yet (one from before 0.4.0, until its ingest adds it; an apply
-or backfill can open it first), and a hand-written 'postgres'. 0.4.0 never writes a kind: a
-PostgreSQL store keeps NULL, so no store's bytes change. Any other kind is refused before anything
-is written: this build reads PostgreSQL stores only (a MySQL store, from 0.5.0, also raises its
-min_reader, which refuses it first).
+**The store's kind** is protocol_v2.source_kind. Every opener reads it beside its min_reader gate.
+NULL is PostgreSQL, and so is a store whose protocol_v2 doesn't have the column yet (one from
+before 0.4.0, until its ingest adds it; an apply or backfill can open it first), and a hand-written
+'postgres'. A PostgreSQL store keeps NULL, so no store's bytes change. A kind this build doesn't
+register is refused before anything is written.
+
+**The registry** (KINDS) has one `Kind` record per supported kind: what bootstrap stores, its
+deploy section, its capabilities (names a core check asks for, never `if kind ==`), the Flight
+commands a source of the kind may deploy, and factories for its type mapping and credential
+parser. (The adapter factory joins when commands are wired to adapters: a static import of a kind's composite
+adapter here would put the whole source closure, its TLS module included, in every command's reach
+for the authority scan, and no command builds an adapter yet.) Each factory imports its source package statically inside the function, so
+the layout closure and the authority scan see every edge (never importlib). Its formats come
+from the format registry (core/log/formats.py, FORMATS[(kind, version)]), not from here.
+
+**The baked kind** (`bake`, `baked`): a non-PostgreSQL stub carries `SOURCE_KIND = '<kind>'` and
+`from cdc_flight.core import kinds` / `kinds.bake(SOURCE_KIND)`, as pg_ca.bake bakes PG_CA. A
+PostgreSQL stub bakes nothing, so no PostgreSQL stub changes. That import path and `bake` are a
+deployed contract (tests/test_deployed_contracts.py). Commands read `baked()`, never the
+environment.
 """
+
+from dataclasses import dataclass
+from typing import Callable
 
 from cdc_flight.core.errors import SourceMismatch
 
@@ -17,24 +34,149 @@ SQL = "to_json(p)->>'source_kind'"
 # Whether the column exists (ingest adds it once, under its lease).
 PRESENT_SQL = "list_contains(json_keys(to_json(p)),'source_kind')"
 
+# The Flight commands (build_flight.ENTRY's keys; tests/test_kinds.py holds them equal).
+COMMANDS = frozenset(
+    {
+        "preflight",
+        "ingest",
+        "apply",
+        "backfill",
+        "compact",
+        "table-action",
+        "table-membership",
+        "quarantine",
+        "epoch",
+        "delete-source",
+    }
+)
+# The capability names. A core check asks `name in kind.capabilities`, never compares a kind's name.
+CAPABILITIES = frozenset(
+    {
+        "stream",
+        "snapshot",
+        "marker",
+        "catalog",
+        "retention",
+        "recover_epoch",
+        "credentials",
+        "capture_objects",
+        "skip_to_position",
+        "standby",
+        "toast_unchanged",
+        "append_snapshot",
+        "row_security",
+        "type_identity",
+        "resume_token",
+        "server_confirm",
+    }
+)
+# Every registered kind provides these (recover_epoch included: a lost position must have a way out).
+REQUIRED = frozenset(
+    {"stream", "snapshot", "marker", "catalog", "retention", "recover_epoch", "credentials"}
+)
 
-def supported(kind):
-    return kind is None or kind == POSTGRES
+
+@dataclass(frozen=True)
+class Kind:
+    name: str  # the value protocol_v2.source_kind holds; NULL means postgres
+    stored: str | None  # what bootstrap writes: None for postgres (no stored byte changes)
+    section: str  # the deploy file's section for this kind
+    capabilities: frozenset
+    commands: frozenset
+    types: Callable  # () -> TypeMapping, with no source connection (apply and compaction need it)
+    credentials: Callable  # () -> dsn_parts(value) -> (passwords, hosts, users), never raising
+
+    def __post_init__(self):
+        if not self.capabilities <= CAPABILITIES:
+            raise ValueError(f"unknown capabilities {sorted(self.capabilities - CAPABILITIES)}")
+        if not REQUIRED <= self.capabilities:
+            raise ValueError(f"kind {self.name!r} lacks {sorted(REQUIRED - self.capabilities)}")
+        if not self.commands <= COMMANDS:
+            raise ValueError(f"unknown commands {sorted(self.commands - COMMANDS)}")
 
 
-def credential_parsers():
-    """Each supported kind's credential parser, for the run-log redaction (logredact):
-    `dsn_parts(value) -> (passwords, hosts, users)`, never raising (the contract is in
-    sources/postgres/credentials.py). A static import, so the layout closure sees it."""
+def _postgres_types():
+    from cdc_flight.sources.postgres.types import PostgresTypes
+
+    return PostgresTypes()
+
+
+def _postgres_credentials():
     from cdc_flight.sources.postgres import credentials
 
-    return (credentials.dsn_parts,)
+    return credentials.dsn_parts
+
+
+KINDS = {
+    POSTGRES: Kind(
+        name=POSTGRES,
+        stored=None,
+        section="postgres",
+        capabilities=CAPABILITIES - {"resume_token"},
+        commands=COMMANDS,
+        types=_postgres_types,
+        credentials=_postgres_credentials,
+    ),
+}
+
+_MAPPINGS = {}
+_baked = None
+
+
+def get(name):
+    """The registered kind `name`; SourceMismatch for one this build doesn't register."""
+    found = KINDS.get(name)
+    if found is None:
+        raise SourceMismatch(
+            f"unsupported source kind {name!r}: this build supports {', '.join(sorted(KINDS))}"
+        )
+    return found
+
+
+def of_store(value):
+    """A store's kind from its protocol_v2.source_kind: NULL (or a missing column, which the
+    openers' SQL reads as NULL) is postgres. Refuses an unregistered kind."""
+    return get(POSTGRES if value is None else value)
+
+
+def supported(kind):
+    return kind is None or kind in KINDS
 
 
 def check(kind):
-    """The store's kind, refused unless PostgreSQL: SourceMismatch, as the reader gates."""
-    if not supported(kind):
-        raise SourceMismatch(
-            f"unsupported source kind {kind!r}: this build reads PostgreSQL stores only"
-        )
-    return POSTGRES
+    """The store's kind name, refused unless registered: SourceMismatch, as the reader gates."""
+    return of_store(kind).name
+
+
+def mapping(kind=None):
+    """A kind's TypeMapping (`None` is postgres), one instance per kind. ValueError for an
+    unregistered kind (core.adapter.mapping's contract)."""
+    name = kind or POSTGRES
+    found = _MAPPINGS.get(name)
+    if found is None:
+        if name not in KINDS:
+            raise ValueError(f"unknown source kind {name!r}")
+        found = _MAPPINGS[name] = KINDS[name].types()
+    return found
+
+
+def credential_parsers():
+    """Each registered kind's credential parser, for the run-log redaction (logredact):
+    `dsn_parts(value) -> (passwords, hosts, users)`, never raising (the contract is in
+    sources/postgres/credentials.py)."""
+    return tuple(kind.credentials() for kind in KINDS.values())
+
+
+def bake(name):
+    """The stub's baked kind, once per process: a non-PostgreSQL stub calls it after its
+    SOURCE_KIND literal. A second, different bake raises, as pg_ca.bake does."""
+    global _baked
+    get(name)  # an unregistered kind fails the stub before anything runs
+    if _baked is not None and _baked != name:
+        raise SourceMismatch(f"source kind already baked as {_baked!r}")
+    _baked = name
+
+
+def baked():
+    """The baked kind's name, or None (nothing baked: postgres)."""
+    return _baked

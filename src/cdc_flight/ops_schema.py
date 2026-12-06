@@ -193,7 +193,10 @@ COMPACTION_V2 = extended(
 # label (NULL when unset or withheld), why it is withheld, and the token's user.
 SOURCES = {
     "sources": "source_id VARCHAR PRIMARY KEY,written_at TIMESTAMPTZ,label VARCHAR,"
-    "description VARCHAR,label_revision BIGINT,label_withheld VARCHAR,owner_user VARCHAR"
+    "description VARCHAR,label_revision BIGINT,label_withheld VARCHAR,owner_user VARCHAR,"
+    # The source's kind (core/kinds.py): NULL is postgres, as protocol_v2's NULL
+    # source_kind is; readers (the Dive, alert rules) read a missing column as NULL.
+    "source_kind VARCHAR"
 }
 
 
