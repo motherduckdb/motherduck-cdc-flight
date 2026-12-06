@@ -9,7 +9,7 @@ import json
 from dataclasses import fields
 
 from cdc_flight.core import kinds
-from cdc_flight.core.log import format3 as f3
+from cdc_flight.core.log import formats
 from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.core.log.format3 import READABLE, READER
 from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp, bound
@@ -85,7 +85,7 @@ def open_log(con, config, *, create=False, binding=None, unit_config=None, serve
     ) = rows[0]
     if version not in READABLE or minimum is None or minimum > READER:
         raise SourceMismatch("unsupported source protocol")
-    kinds.check(source_kind)
+    kind = kinds.check(source_kind)
     if config_digest != digest or config_json is None:
         raise SourceMismatch("missing or inconsistent immutable unit configuration")
     recorded_binding = stored_binding(payload, digest, config.source_id)
@@ -93,9 +93,10 @@ def open_log(con, config, *, create=False, binding=None, unit_config=None, serve
         values = json.loads(config_json)
         if type(values) is not dict or set(values) != {f.name for f in fields(UnitConfig)}:
             raise ValueError("incomplete immutable unit configuration")
-        # Its class follows its cell mapping revision (format 2: 1; format 3: 2).
-        kind = f3.UnitConfig if values.get("mapping_revision") == 2 else UnitConfig
-        recorded_config = kind(**values)
+        # Its class follows its cell mapping revision within the store's kind (formats.by_mapping).
+        recorded_config = formats.by_mapping(kind, values.get("mapping_revision")).UnitConfig(
+            **values
+        )
         if recorded_config.revision != revision:
             raise ValueError("unit configuration revision differs")
         configured = _configured(config, recorded_binding, recorded_config, major)

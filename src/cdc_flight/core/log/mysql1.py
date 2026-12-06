@@ -127,6 +127,8 @@ def encode_change(change: Change, identity: str) -> bytes:
         raise ValueError("a change record encodes a Change")
     if identity != "f":
         raise ValueError("mysql format 1 captures FULL row images only (identity f)")
+    if change.relation_id == 0:
+        raise ValueError("relation id 0 is reserved (TRUNCATE frames); ids start at 1")
     if change.op != "insert" and change.old_kind != "full":
         raise ValueError("an update or delete needs its full old image")
     for cells in (change.old, change.new):

@@ -25,7 +25,7 @@ frames, key projection, and column exclusion and redaction.
   (`core.adapter`). It's never the binlog event. It is a byte grammar borrowed from pgoutput v1, with no
   pgoutput semantics:
   - Insert, Update and Delete: a tag `I`, `U` or `D`, the core-assigned relation id (Int32 on the wire, a
-    uint32), then the old tuple (`K` or `O`, then TupleData) when there is one, and the new tuple (`N`, then
+    uint32, never 0: TRUNCATE frames use 0), then the old tuple (`K` or `O`, then TupleData) when there is one, and the new tuple (`N`, then
     TupleData). TupleData is an Int16 column count, then per cell `t` with an Int32 length and UTF-8 bytes,
     `n`, or `u`. No `b`.
   - FULL row images only: every relation's identity is `f`, an update or delete always carries its full old
