@@ -280,9 +280,10 @@ def test_pg_commands_are_the_commands_whose_imports_reach_pg_ca():
 
 TLS_MODULES = ("core.tls", "sources.postgres.ca")
 DRIVERS = ("psycopg", "psycopg2", "pymysql")
-# The modules a non-source command reaches that import a database driver, pinned: the shared CLI
-# entry point and the redaction chain's PostgreSQL DSN parser (psycopg2's parse_dsn). Anything
-# else bringing a driver into apply, compact or an action Flight fails here.
+# The modules a non-source command reaches that import a database driver: the shared CLI entry
+# point (cli imports every command's driver-backed code) and the redaction chain's PostgreSQL DSN
+# parser (psycopg2's parse_dsn). Shrink-only: a third module bringing a driver into apply, compact
+# or an action Flight fails here; dropping one (a cli split, a pure DSN parser) needs only this edit.
 NON_SOURCE_DRIVER_MODULES = {"cli", "sources.postgres.credentials"}
 
 
@@ -314,7 +315,7 @@ def test_the_non_source_commands_reach_a_driver_only_through_the_pinned_modules(
     drivers = driver_modules()
     assert drivers  # the scan sees the PostgreSQL modules' imports
     for command in set(COMMANDS) - set(build_flight.PG_COMMANDS):
-        assert REACH[command] & drivers == NON_SOURCE_DRIVER_MODULES, command
+        assert REACH[command] & drivers <= NON_SOURCE_DRIVER_MODULES, command
 
 
 def test_trigger_targets_match_config_owner_settings_and_the_runtime_id():
