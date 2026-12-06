@@ -44,7 +44,7 @@ class SourceAdapter(Protocol):
     def preflight(self, config, **options)
     def ensure_capture(self, session, config, *, create: bool) -> CaptureState
     def drop_capture(self, session, config) -> DropResult
-    def open_stream(self, config, *, fence) -> ChangeStream
+    def open_stream(self, config, *, fence, relations=None) -> ChangeStream
     def retention(self, session, config, capture: str, confirmed: Position) -> RetentionStatus
     def current_position(self, session, config) -> Position
     def write_marker(self, session, config, key: str, token) -> None  # since R5
@@ -58,10 +58,11 @@ class ChangeStream(Protocol):                       # since R4
     def read(self, timeout: float) -> StreamItem | None
     def acknowledge(self, position: Position) -> None
     def close(self) -> None
+    def resume_token(self) -> str | None            # since 0.5.0's types
 
 class StreamItem:                                    # frozen dataclass
     message: LogicalMessage
-    payload: bytes
+    payload: bytes | None
 
 class ChunkReader(Protocol):                        # since B1 (backfill seam)
     def read(self, after, limit: int) -> Chunk
@@ -102,16 +103,33 @@ declared once, as `spool2.DECODED_KEYS` and `spool2.DECODED_KINDS`, and a test p
 no other key or kind. That shape is the format-2/3 stream contract. A new source's message and payload are
 defined with its own format version (MySQL: 0.5.0), not by emitting pgoutput.
 
-The neutral types below are the intended future message types. They're defined in `core/adapter.py`, but no
-stream produces them yet and the spool doesn't read them. **LogicalMessage** is one of:
-- Begin(txid, commit_ts_us);
-- Relation(relation_id, descriptor);
-- Change(op, relation_id, old, new, old_tuple_kind);
-- Truncate(relation_ids, options);
-- Commit(position, end_position, ts);
-- Keepalive(position).
+**The neutral message** (frozen for 0.5.0, defined in `core/adapter.py`). It's the message a format line other
+than PostgreSQL's 2 and 3 reads; no stream produces it yet, and the spool doesn't read it yet. **LogicalMessage**
+is one of:
+- `Begin(commit, commit_ts_us, txid)`: `commit` is known when Begin is emitted, orders the transaction, is never
+  reused, and is strictly greater than the previous transaction's `end`. A source that learns its order only at
+  commit buffers the transaction in its adapter.
+- `Relation(relation_id, namespace, name, identity, columns)`: `columns` are `(flags, name, type_id, typmod)`. The
+  descriptor JSON is `descriptor_json(relation)`, the format-2/3 shape with `oid` set to the relation id, and its
+  version is `descriptor_version(relation)`.
+- `Change(op, relation_id, old, new, old_kind)`: `old` and `new` are None or a tuple of `Cell(kind, value)`, with
+  kinds `value`, `null` and `unchanged`. `old_kind` is `none`, `key` or `full`.
+- `Truncate(relation_ids, options)`.
+- `Commit(commit, end, commit_ts_us, source_txn=None)`: `source_txn` is the source's transaction id (MySQL: the
+  GTID), None for PostgreSQL.
+- `Keepalive(position)`.
+- `Rename(relation_id, namespace, name)`: a captured table renamed in the stream keeps its id. The adapter maps the
+  new name itself and emits nothing for a table it doesn't map; the core records the name and holds the table
+  `renamed`. PostgreSQL never emits it.
 
-Cells arrive already encoded by the binding: (kind, text) pairs that the spool frames as they are. Each
+Positions are uint64s and times microseconds since 2000-01-01 UTC; the types refuse anything else.
+
+**For a kind whose relation ids the core assigns** (not PostgreSQL), `open_stream`'s `relations` is the map
+`{(namespace, name): relation_id}` valid at the run's start position. `ChangeStream.resume_token()` returns the
+source's resume token when the core closes a unit (MySQL: the executed GTID set), or None (PostgreSQL). A
+format whose payload the core encodes from the neutral message yields `StreamItem(message, None)`.
+
+Cells arrive already encoded by the binding, and the spool frames them as they are. Each
 message also carries **the bytes its format line digests**. For PostgreSQL that's the pgoutput message: formats
 2 and 3 hash it into the transaction digest, store its length, read the old-tuple marker from it, and redact
 excluded columns in it. A new format line defines its own digest payload. The spool's entry point is
