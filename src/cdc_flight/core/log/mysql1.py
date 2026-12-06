@@ -18,6 +18,8 @@ Commit, with no pgoutput semantics:
 import struct
 from dataclasses import dataclass
 
+import pyarrow as pa
+
 from cdc_flight.core.adapter import Change, Commit, Truncate
 from cdc_flight.core.log import format2 as f2
 from cdc_flight.core.log import format3 as f3
@@ -26,7 +28,10 @@ KIND = "mysql"
 FORMAT_VERSION = 1
 CELL_MAPPING_REVISION = 1
 DOMAIN = "cdc-flight:mysql1:"
-FRAME_SCHEMA = f3.FRAME_SCHEMA.with_metadata(
+# Format 3's frames plus `source_txn`: the transaction's GTID on COMMIT frames (NULL on EVENT
+# frames), so every digest is recomputable from the stored frames. A GTID is server identity and
+# sequence, not row data: column exclusion doesn't apply to it.
+FRAME_SCHEMA = f3.FRAME_SCHEMA.append(pa.field("source_txn", pa.string())).with_metadata(
     {**(f3.FRAME_SCHEMA.metadata or {}), b"format": b"mysql1"}
 )
 # Format 3's headers: the EVENT header binds the relation's exclusion hash.
