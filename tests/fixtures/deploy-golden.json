@@ -1,17 +1,5 @@
 {
  "alerts": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -74,22 +62,40 @@
     "source_code": "f3231686f3e708fdb0b2d657c024fd72346811e589c43b0092bd786320e8e099"
    }
   },
-  "digest": "1551983dbbd740bf",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "1551983dbbd740bf",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "c274b0b98a5440a1",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "ca_file": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -152,22 +158,40 @@
     "source_code": "27a08ff4813ff7e87ac4d46a172cf8f5dcb20a297e6684cc364699ab7276bb03"
    }
   },
-  "digest": "5273ef99da85d559",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "5273ef99da85d559",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "83f0f5c2d40ddde1",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "ca_rds_us_east_1": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -230,22 +254,40 @@
     "source_code": "aa76b2c0d65ebdad8431383d680eafdb99adffbb9aa8032ee7175a7182c1af98"
    }
   },
-  "digest": "ccc9ad5d2785d9cf",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "ccc9ad5d2785d9cf",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "ac789b5403cc2eb0",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "deletes_soft": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -308,22 +350,40 @@
     "source_code": "f3231686f3e708fdb0b2d657c024fd72346811e589c43b0092bd786320e8e099"
    }
   },
-  "digest": "5afcd24785e744d5",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "5afcd24785e744d5",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "c8ec5a4c0206d455",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "destructive_off": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "opted out",
-   "epoch": "opted out",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -374,22 +434,40 @@
     "source_code": "f3231686f3e708fdb0b2d657c024fd72346811e589c43b0092bd786320e8e099"
    }
   },
-  "digest": "f21055f36dab7ff1",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "opted out",
+    "epoch": "opted out",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "f21055f36dab7ff1",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "opted out",
+    "epoch": "opted out",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "d662292877f32bf1",
+   "md_state": "4313770538531eb6faa7e20f6531f7d48ed4a411a8524749308790b0c634c39e"
+  }
  },
  "dropped_remove": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -452,22 +530,40 @@
     "source_code": "f3231686f3e708fdb0b2d657c024fd72346811e589c43b0092bd786320e8e099"
    }
   },
-  "digest": "b5f9c7e4cf641389",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "b5f9c7e4cf641389",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "93c637080beb4a63",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "example": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -530,22 +626,40 @@
     "source_code": "f3231686f3e708fdb0b2d657c024fd72346811e589c43b0092bd786320e8e099"
    }
   },
-  "digest": "8ce364391af6a2c8",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "8ce364391af6a2c8",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "682a8f4f43599376",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "external_writer": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -608,22 +722,40 @@
     "source_code": "e928dec474ff70c72caae523f68d088718e6b7211b5acfa5aaba67dc699f900b"
    }
   },
-  "digest": "9525fc469877c39e",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "9525fc469877c39e",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "1f30575983f77075",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "flight_overrides": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -686,22 +818,40 @@
     "source_code": "f3231686f3e708fdb0b2d657c024fd72346811e589c43b0092bd786320e8e099"
    }
   },
-  "digest": "c96dceb030a515f3",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "c96dceb030a515f3",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "ee3bb974654d973d",
+   "md_state": "95cb81c7e29d1bcf941e37e3130f8760bdae24fc00613a07f4b48e3495bcfc3b"
+  }
  },
  "ingest_enabled": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -764,22 +914,40 @@
     "source_code": "f3231686f3e708fdb0b2d657c024fd72346811e589c43b0092bd786320e8e099"
    }
   },
-  "digest": "4d09c3659d86dd2a",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "4d09c3659d86dd2a",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "1528187c168c0185",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "logs_30_days": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -842,22 +1010,40 @@
     "source_code": "2d90895c157eab77fd146256437f98bafabf255e8c38fbe83cc04b836f912606"
    }
   },
-  "digest": "72e25b417ff82c26",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "72e25b417ff82c26",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "e1150db2bc8cdb9c",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "logs_off": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -920,22 +1106,40 @@
     "source_code": "259ceacd2aafbab71fc1be169ef7523a9a8dcf8a4ccaeabbd4ea16ff3ecbb12d"
    }
   },
-  "digest": "3346694b684d5515",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "3346694b684d5515",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "7d131160ef4ca1cb",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "membership_role": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -998,22 +1202,40 @@
     "source_code": "a07c90a81ae8c24b405e1cd592af07012c4744ece8c21e9c87c526167ae14234"
    }
   },
-  "digest": "60262dbea8d16794",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "60262dbea8d16794",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "f13efce9d5fdd301",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "named_objects": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -1076,22 +1298,40 @@
     "source_code": "dd34013b9afe12c95ce5fa4ea8ef7df8ef4dfc379515fe3210ed1b098fcc35d4"
    }
   },
-  "digest": "b424e34ad0836517",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "b424e34ad0836517",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "6dddffe76c3fcfac",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "no_ca": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -1154,22 +1394,40 @@
     "source_code": "faaffac25c9924e78657a64e9499be9136d8d5f1e5300c333d7670cc42bddf36"
    }
   },
-  "digest": "0986e2bcc7ab74ec",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "0986e2bcc7ab74ec",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "a326eb2e55688659",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "no_create_objects": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -1232,22 +1490,40 @@
     "source_code": "f3231686f3e708fdb0b2d657c024fd72346811e589c43b0092bd786320e8e099"
    }
   },
-  "digest": "440aa11bf4167d29",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "440aa11bf4167d29",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "6c8b14eec7aeb557",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "release": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -1310,22 +1586,40 @@
     "source_code": "ad2e59388c127bc6ad2409e676bb33f71037b3f4810a637230238783690da108"
    }
   },
-  "digest": "b4b287c7f5d338b4",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "b4b287c7f5d338b4",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "81c59eed0c3d9465",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "ssh": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -1388,22 +1682,40 @@
     "source_code": "55c9ce6565a834eda7c7c905cb72a491381248eac580c43236e3b9b41c96ea3c"
    }
   },
-  "digest": "18329cdd7e05e34c",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "18329cdd7e05e34c",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "a3e8c67a461a81d9",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "ssh_ca_file": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -1466,22 +1778,40 @@
     "source_code": "95ad739ca964c32de5e8663cdaef6689883b098ef49f3fb4e6b8abc7ba66ba7f"
    }
   },
-  "digest": "f0cd8d45db8718f6",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "f0cd8d45db8718f6",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "dd4d8cff3cf32a78",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  },
  "token": {
-  "actions": {
-   "apply": "create",
-   "backfill": "create",
-   "compact": "create",
-   "delete-source": "create",
-   "epoch": "create",
-   "ingest": "create",
-   "preflight": "create",
-   "quarantine": "create",
-   "table-action": "create",
-   "table-membership": "create"
-  },
   "desired": {
    "apply": {
     "config": "0366e7162a4e96ff7ed31e7922aaf0492e5f90fadf0b6e5c9a51de1fbd22082d",
@@ -1544,7 +1874,37 @@
     "source_code": "6d9a697ceaebc5cd2353012e4ccfc6a8bb9eb64495f92f65a40173f6db961dc9"
    }
   },
-  "digest": "ba7be3dfd4da603d",
-  "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  "fresh": {
+   "actions": {
+    "apply": "create",
+    "backfill": "create",
+    "compact": "create",
+    "delete-source": "create",
+    "epoch": "create",
+    "ingest": "create",
+    "preflight": "create",
+    "quarantine": "create",
+    "table-action": "create",
+    "table-membership": "create"
+   },
+   "digest": "ba7be3dfd4da603d",
+   "md_state": "2817990ca3422ecaf2c00938aa4b87a5c703252877b083130cdfd240c654ca1f"
+  },
+  "seeded": {
+   "actions": {
+    "apply": "unchanged",
+    "backfill": "unchanged",
+    "compact": "unchanged",
+    "delete-source": "unchanged",
+    "epoch": "unchanged",
+    "ingest": "unchanged",
+    "preflight": "unchanged",
+    "quarantine": "unchanged",
+    "table-action": "unchanged",
+    "table-membership": "unchanged"
+   },
+   "digest": "b309d2aedae4bd83",
+   "md_state": "2183f6030f55fbb5bed13bf0f6f7c39b41b7e0fd3f240e144bb35598f5e14fc5"
+  }
  }
 }

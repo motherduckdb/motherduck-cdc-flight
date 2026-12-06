@@ -1,13 +1,14 @@
 """The PostgreSQL deploy golden: every deploy fixture's plan, pinned byte for byte.
 
-For each variant in VARIANTS (the example deploy file plus one edit each), this plans the source's
-Flights for an empty organization and records:
-- the plan's digest (deploy_flights.digest) and each step's action;
-- per command, the sha256 of the Desired's source_code, requirements_txt, config and secrets.
-
-An empty organization is the whole input: `plan(md, src, version, mine=[], everyone=[])` reads
-nothing from MotherDuck, so no fake is needed. Its state (the two empty listings) is pinned too,
-as `md_state`.
+For each variant in VARIANTS (the example deploy file plus one edit each), this records:
+- **fresh:** the plan for an empty organization (`plan(md, src, version, mine=[], everyone=[])`
+  reads nothing from MotherDuck): its digest, each step's action, and per command the sha256 of the
+  Desired's source_code, requirements_txt, config and secrets;
+- **seeded:** an existing deployment re-planned. tests/test_deploy_flights.py's FakeMD (from the
+  same archive) applies the fresh plan, then the source is planned again. Its digest, actions
+  (expected: unchanged, except opted out) and the seeded listing's sha256 (`md_state`) are pinned,
+  so a change that makes a deployed PostgreSQL source plan anything but unchanged fails. Flight ids
+  come from a counter, not uuid4, so the rows are stable.
 
 Regeneration policy: tests/fixtures/deploy-golden.json is written ONLY by this script, run at a
 base commit:
@@ -150,8 +151,7 @@ def variant_text(root, name):
     return text, {path: contents[key] for path, key in files.items()}
 
 
-def plan_variant(root, name):
-    """The golden row of one variant."""
+def load_variant(root, name):
     from cdc_flight.deploy import deploy_flights as df
 
     text, files = variant_text(root, name)
@@ -161,14 +161,71 @@ def plan_variant(root, name):
         for relative, content in files.items():
             (Path(tmp) / relative).parent.mkdir(parents=True, exist_ok=True)
             (Path(tmp) / relative).write_text(content)
-        src = df.load_source(path)
+        return df.load_source(path)
+
+
+class _Ids:
+    """uuid4's stand-in for the fake's Flight ids: 00000000-...-000000000001, -2, ..."""
+
+    def __init__(self):
+        self.n = 0
+
+    def uuid4(self):
+        import uuid
+
+        self.n += 1
+        return uuid.UUID(int=self.n)
+
+
+def fake_md_module():
+    import test_deploy_flights
+
+    return test_deploy_flights
+
+
+def seeded(src):
+    """An organization holding this source's Flights as the fresh plan creates them: (md, the
+    re-plan's steps)."""
+    from cdc_flight.deploy import deploy_flights as df
+
+    fake = fake_md_module()
+    real, fake.uuid = fake.uuid, _Ids()
+    try:
+        md = fake.FakeMD(secrets=("cdc_pg", "cdc_pg_ro", "cdc_flight_pkg", "cdc_ssh"))
+        steps = df.plan(md, src, VERSION)
+        df.apply(md, src, VERSION, df.digest(src.org, steps, src.alerts))
+    finally:
+        fake.uuid = real
+    return md, df.plan(md, src, VERSION)
+
+
+def seeded_row(src, md, steps):
+    from cdc_flight.deploy import deploy_flights as df
+
+    listing = sorted(md.flights(True), key=lambda f: f["flight_name"])
+    return {
+        "md_state": _sha(listing),
+        "digest": df.digest(src.org, steps, src.alerts),
+        "actions": {s.command: s.action for s in steps},
+    }
+
+
+def plan_variant(root, name):
+    """The golden row of one variant."""
+    from cdc_flight.deploy import deploy_flights as df
+
+    src = load_variant(root, name)
     mine, everyone = [], []
     steps = df.plan(None, src, VERSION, mine=mine, everyone=everyone)
     desired = {c: df.desired(src, c, {}, VERSION) for c in df.ORDER if c in src.commands()}
+    md, again = seeded(src)
     return {
-        "md_state": _sha({"mine": mine, "everyone": everyone}),
-        "digest": df.digest(src.org, steps, src.alerts),
-        "actions": {s.command: s.action for s in steps},
+        "fresh": {
+            "md_state": _sha({"mine": mine, "everyone": everyone}),
+            "digest": df.digest(src.org, steps, src.alerts),
+            "actions": {s.command: s.action for s in steps},
+        },
+        "seeded": seeded_row(src, md, again),
         "desired": {
             c: {field: _sha(getattr(d, field)) for field in FIELDS} for c, d in desired.items()
         },
@@ -184,13 +241,14 @@ def main(argv=None):
     parser.add_argument("--root", required=True, type=Path, help="an archive of the base commit")
     args = parser.parse_args(argv)
     root = args.root.resolve()
-    sys.path.insert(0, str(root / "src"))
+    sys.path[:0] = [str(root / "src"), str(root / "tests")]
     import cdc_flight
 
-    imported = Path(cdc_flight.__file__).resolve()
-    if root not in imported.parents:
-        raise SystemExit(f"cdc_flight came from {imported}, not from {root}/src")
-    print(f"cdc_flight from {imported}", file=sys.stderr)
+    for label, module in (("cdc_flight", cdc_flight), ("the fake MD", fake_md_module())):
+        imported = Path(module.__file__).resolve()
+        if root not in imported.parents:
+            raise SystemExit(f"{label} came from {imported}, not from {root}")
+        print(f"{label} from {imported}", file=sys.stderr)
     json.dump(generate(root), sys.stdout, indent=1, sort_keys=True)
     sys.stdout.write("\n")
 
