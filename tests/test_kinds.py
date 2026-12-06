@@ -208,3 +208,46 @@ def test_the_sources_ddl_has_the_kind_column():
     assert columns[-1] == "source_kind"
     assert "source_kind VARCHAR" in ops_schema.SOURCES["sources"]
     assert Path(SRC / "ops_schema.py").exists()
+
+
+# --- cli resolves the kind before any connection -------------------------------------------------
+
+
+def _args(owner=None):
+    from types import SimpleNamespace
+
+    return SimpleNamespace(owner=owner)
+
+
+def test_cli_resolves_postgres_when_nothing_is_baked(monkeypatch):
+    from cdc_flight import cli
+
+    monkeypatch.setenv("CDC_HEARTBEAT_WRITER", "external")
+    assert cli.resolve_kind(_args()).name == kinds.POSTGRES  # postgres has standby
+
+
+def test_cli_refuses_read_replica_mode_for_a_kind_without_standby(monkeypatch, second_kind):  # noqa: F811
+    from cdc_flight import cli
+
+    kinds.bake(MEMORY)
+    monkeypatch.setenv("CDC_HEARTBEAT_WRITER", "external")
+    with pytest.raises(
+        SourceMismatch, match="^read-replica mode isn't available for a memory source$"
+    ):
+        cli.resolve_kind(_args())
+    monkeypatch.delenv("CDC_HEARTBEAT_WRITER")
+    with pytest.raises(SourceMismatch, match="read-replica mode isn't available"):
+        cli.resolve_kind(_args('{"source_id": "s", "heartbeat_writer": "external"}'))
+    assert cli.resolve_kind(_args('{"source_id": "s"}')).name == MEMORY  # self: fine
+    assert cli.resolve_kind(_args("not json")).name == MEMORY  # the action refuses it itself
+
+
+def test_cli_resolves_the_kind_before_dispatch():
+    """resolve_kind runs right after argument parsing, before any command's code."""
+    import inspect
+
+    from cdc_flight import cli
+
+    source = inspect.getsource(cli.main)
+    assert source.index("resolve_kind(args)") < source.index("table_action_main(args)")
+    assert source.index("resolve_kind(args)") < source.index("IngestConfig.from_env()")

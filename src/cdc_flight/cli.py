@@ -14,6 +14,7 @@ import duckdb
 import psycopg2
 from psycopg2.extensions import parse_dsn
 
+from cdc_flight.core import errors, kinds
 from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
 from cdc_flight.core.ops import ops
 from cdc_flight.core.runtime import explain, flightlog, run_logs
@@ -117,6 +118,7 @@ def main():
         "(a Flight's stub bakes the deploy file's instead)",
     )
     args = parser.parse_args()
+    resolve_kind(args)
     if args.deletes:
         from cdc_flight.core.apply import deletes_mode
 
@@ -310,6 +312,24 @@ def main():
 
 
 KICK_MARGIN_S = 15  # a kick is skipped with less of the run's budget left
+
+
+def resolve_kind(args):
+    """This Flight's source kind (core/kinds.py: the baked kind, else postgres), resolved once
+    before any connection; and the modes the kind can't run refused there. Read-replica mode
+    (heartbeat_writer external, from the action Flights' owner settings or the config) needs a
+    kind with `standby`."""
+    kind = kinds.resolved()
+    writer = None
+    if args.owner:
+        try:
+            writer = json.loads(args.owner).get("heartbeat_writer")
+        except (ValueError, AttributeError):
+            writer = None  # the action Flight refuses its malformed owner settings itself
+    writer = writer or os.getenv("CDC_HEARTBEAT_WRITER") or "self"
+    if writer == "external" and "standby" not in kind.capabilities:
+        raise errors.SourceMismatch(f"read-replica mode isn't available for a {kind.name} source")
+    return kind
 
 
 def kick(con, target, reason, remaining):
