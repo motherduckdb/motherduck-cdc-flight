@@ -135,8 +135,10 @@ MOVED_IN = {
 # lines); a stub already deployed must keep resolving, so their shims are permanent.
 STUB_PATHS = {"pg_ca", "ssh_tunnel", "drop_mode", "deletes_mode", "run_logs"}
 # The frozen references (tests/reference) import these flat names; they're never edited.
-REF_PATHS = {"config", "ingest_common", "pgoutput", "unit_store"}
-REFERENCE_SHA256 = "92663499309b32cc2397675664b6cb50752f9200327310d414378bd1749aadc8"
+REF_PATHS = {"config", "ingest_common", "pgoutput", "unit_store", "format2", "format3"}
+# Updated when tests/reference/spool2_ref.py was added (the spool before it read the neutral
+# message, for the PostgreSQL equivalence test); the copies already there are unchanged.
+REFERENCE_SHA256 = "504f3859c7e8f9af7b5898db5c6d180d311b4edd16f55fd4097dec811ddfef8d"
 
 # The modules still at cdc_flight/, each with why it isn't in core/ or sources/ yet.
 FLAT = {
