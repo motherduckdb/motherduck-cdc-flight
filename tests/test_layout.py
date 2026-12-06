@@ -402,6 +402,23 @@ def test_the_names_deployed_stubs_import_resolve_through_permanent_aliases():
     # A non-PostgreSQL stub's baked kind: `from cdc_flight.core import kinds` is itself the
     # deployed contract (core.kinds, pinned by tests/test_deployed_contracts.py), not an alias.
     assert core == {"kinds"}
+    # A type's own stub lines (DeploySpec.bake_lines) come from its spec module: exactly MySQL's
+    # bake module, the frozen bake API (bake.server_id, bake.ca, bake.ca_pem) the adapter provides.
+    kind_bakes = set()
+    spec_modules = [
+        p
+        for p in src_files(SRC / "sources")
+        if p.name == "deploy_spec.py" and p.parent.parent.name == "sources"
+    ]
+    assert spec_modules
+    for path in spec_modules:
+        for node in ast.walk(ast.parse(path.read_text())):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str):
+                kind_bakes |= set(
+                    re.findall(r"from (cdc_flight\.sources\.\w+) import (\w+)$", node.value, re.M)
+                )
+                assert not re.search(r"from cdc_flight import \w+$", node.value, re.M), path
+    assert kind_bakes == {("cdc_flight.sources.mysql", "bake")}
     assert STUB_PATHS <= set(MOVED)
     for name in named:
         importlib.import_module(f"cdc_flight.{name}")

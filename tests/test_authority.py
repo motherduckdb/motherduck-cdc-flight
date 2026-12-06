@@ -431,6 +431,11 @@ NOT_REACHED = {
     "sources.postgres.type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
     "store": "the executable protocol model, for tests",
+    # MySQL's deploy pieces, until the adapter registers the kind in core.kinds (which then reaches
+    # them from every command, and these entries go stale).
+    "sources.mysql": "MySQL's package, not registered in core.kinds yet",
+    "sources.mysql.deploy_spec": "MySQL's deploy spec, not registered in core.kinds yet",
+    "sources.mysql.credentials": "MySQL's DSN parser, not registered in core.kinds yet",
     "sources.postgres.adapter": "the composite SourceAdapter, for conformance tests: commands import "
     "the capability modules they use, never it (test_no_command_reaches_the_composite_adapter)",
 }

@@ -43,3 +43,17 @@ class DeploySpec:
     # Whether stubs bake `SOURCE_KIND = '<kind>'` (core.kinds.bake): False for PostgreSQL, whose
     # stubs never carried one, so none of them change.
     bake_kind: bool = False
+    # (src, command) -> (literal lines, bake code): the type's own stub lines, after the SOURCE_KIND
+    # bake and before SSH's (MySQL: its server id and CA). None: no lines (PostgreSQL, whose CA and
+    # SSH lines are deploy_flights' own).
+    bake_lines: Callable | None = None
+    # The stub literal holding the type's replica id (MySQL: MYSQL_SERVER_ID), for the plan's
+    # clash guard over the deployer's other sources. None: no replica id.
+    replica_literal: str | None = None
+    # The refusal when another of the deployer's sources bakes the same replica id: a template with
+    # {value} and {flight}. Set with replica_literal.
+    replica_clash: str | None = None
+    # The section key naming a CA file (a path relative to the deploy file), which the deploy tools
+    # read and check (core.tls.cas) into the settings' "ca_pem". The spec itself never reads it: a
+    # spec imports no TLS module (every command reaches it through core.kinds).
+    ca_file_key: str | None = None
