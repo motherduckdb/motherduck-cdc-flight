@@ -1,5 +1,5 @@
 # FROZEN reference copy of src/cdc_flight/core/log/spool2.py at dc5c5d0, before the spool read the neutral
-# message (C3 of 0.5.0's MySQL work). Never edit. Its imports name the flat aliases (tests/test_layout.py,
+# message (0.5.0's MySQL work). Never edit. Its imports name the flat aliases (tests/test_layout.py,
 # REF_PATHS). Test-only oracle for tests/test_spool_neutral_equivalence.py: the PostgreSQL path must build
 # the same chunks, digests, descriptors and unit ends as this copy.
 """Bounded format-2 spool, the active ingest path since the format-2 cutover.

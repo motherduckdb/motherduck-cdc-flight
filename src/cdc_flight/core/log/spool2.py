@@ -439,7 +439,7 @@ class Spool:
 
     def drain_rename_events(self):
         """mysql 1's renames made durable-ready by their transaction's Commit: (relation id,
-        namespace, name, from_end, seq), for ingest to record with the unit (C5)."""
+        namespace, name, from_end, seq), for ingest to record with the unit that makes it durable."""
         with self._events_lock:
             out, self.rename_events = self.rename_events, []
         return out

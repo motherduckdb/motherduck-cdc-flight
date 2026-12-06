@@ -1,4 +1,4 @@
-"""The spool's PostgreSQL path is unchanged by the neutral message (C3 of 0.5.0's MySQL work).
+"""The spool's PostgreSQL path is unchanged by the neutral message (0.5.0's MySQL work).
 
 tests/reference/spool2_ref.py is the spool as it was before it read the neutral message. Seeded
 pgoutput streams, valid and with structure-aware faults, go through it and through today's spool,
