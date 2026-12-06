@@ -26,7 +26,7 @@ CAS = ("rds-global", "rds-us-east-1")
 SERVER_ID_MAX = 4294967295
 REPLICA_LITERAL = "MYSQL_SERVER_ID"
 
-# Owner-facing strings (PENDING the user's approval of the wording; the deploy-by-kind P5 plan).
+# Owner-facing strings (their final wording is pending review).
 SECRET_REQUIRED = "mysql.secret is required"
 KEY_DSN = "mysql.key must end in DSN (the variable is <secret>_<key>)"
 SERVER_ID_REQUIRED = (
