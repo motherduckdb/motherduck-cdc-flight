@@ -30,11 +30,13 @@ CORE_PG_FILES = {
         "backfill/table_actions.py",
         "log/format2.py",
         "log/format3.py",
+        "log/formats.py",  # picks PostgreSQL's format modules by kind and revision
         "log/ingest.py",
         "log/ingest_backend.py",
         "log/ingest_common.py",
         "log/ingest_log.py",
         "log/ingest_log2.py",
+        "log/mysql1.py",  # pgoutput's byte grammar, and spooled beside formats 2 and 3
         "log/spool2.py",
         "log/unit_store.py",
         "ops/ops.py",
