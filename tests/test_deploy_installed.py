@@ -207,7 +207,7 @@ def test_the_installed_release_builds_what_the_checkout_builds(installed, tmp_pa
     assert found["description"] == (deploy_dive.description() if bundle.is_file() else None)
     assert set(found["plans"]) == {*files, "notifier"}
     for name, plan in found["plans"].items():
-        # A source's header (owner string #11) adds its source database type; the notifier's doesn't.
+        # A source's plan header names its source database type; the notifier's doesn't.
         tail = (
             "(installed package):"
             if name == "notifier"
