@@ -135,7 +135,12 @@ def owner_values(src, command):
     )
 
 
+def secret_names(fields):
+    return {fields["pg_secret"], fields["membership_secret"]} - {""}
+
+
 SPEC = DeploySpec(
+    label="PostgreSQL",
     section_keys=SECTION_KEYS,
     top_level_keys=TOP_LEVEL_KEYS,
     source_commands=SOURCE_COMMANDS,
@@ -145,4 +150,5 @@ SPEC = DeploySpec(
     owner_values=owner_values,
     secret_for=secret_for,
     dsn_env_for=dsn_env_for,
+    secret_names=secret_names,
 )

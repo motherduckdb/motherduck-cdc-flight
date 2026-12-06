@@ -13,6 +13,8 @@ from typing import Callable
 
 @dataclass(frozen=True)
 class DeploySpec:
+    # The source database type's name in owner-facing messages ("PostgreSQL", "MySQL").
+    label: str
     # The keys the kind's deploy-file section takes ([postgres], [mysql]); any other is refused.
     section_keys: frozenset
     # The kind's extra top-level keys (PostgreSQL: pg_ca, pg_ca_file).
@@ -33,6 +35,9 @@ class DeploySpec:
     secret_for: Callable
     # (src, command) -> the environment variable that DSN arrives in (<secret>_<key>).
     dsn_env_for: Callable
+    # (validated section fields) -> the Flights secret names they name: every other secret in the
+    # file (the package token's, the SSH key's) must differ from these.
+    secret_names: Callable
     # The package extra a source of this kind installs (MySQL: "mysql"), or None.
     extra: str | None = None
     # Whether stubs bake `SOURCE_KIND = '<kind>'` (core.kinds.bake): False for PostgreSQL, whose

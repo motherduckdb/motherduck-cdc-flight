@@ -389,13 +389,17 @@ def test_the_names_deployed_stubs_import_resolve_through_permanent_aliases():
 
     tree = ast.parse(Path(build_flight.__file__).read_text())
     texts = [n.value for n in ast.walk(tree) if isinstance(n, ast.Constant)]
-    named = set()
+    named, core = set(), set()
     for text in texts:
         if isinstance(text, str):
             # Not anchored at the line start: the template's BAKE placeholder precedes one.
             named |= set(re.findall(r"from cdc_flight import (\w+)$", text, re.M))
-            named |= set(re.findall(r"from cdc_flight\.(\w+) import \w+$", text, re.M))
+            named |= set(re.findall(r"from cdc_flight\.(?!core )(\w+) import \w+$", text, re.M))
+            core |= set(re.findall(r"from cdc_flight\.core import (\w+)$", text, re.M))
     assert named == STUB_PATHS | {"cli"}
+    # A non-PostgreSQL stub's baked kind: `from cdc_flight.core import kinds` is itself the
+    # deployed contract (core.kinds, pinned by tests/test_deployed_contracts.py), not an alias.
+    assert core == {"kinds"}
     assert STUB_PATHS <= set(MOVED)
     for name in named:
         importlib.import_module(f"cdc_flight.{name}")

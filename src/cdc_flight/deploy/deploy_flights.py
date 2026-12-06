@@ -70,9 +70,42 @@ ORDER = (
     "epoch",
     "delete-source",
 )
-# The kind's deploy spec (core.deploy_spec), from the registry: postgres, today's only kind.
+# PostgreSQL's deploy spec (core.deploy_spec), from the registry. A source's own spec is
+# Source.spec, chosen by its source_database_type.
 SPEC = kinds.get(kinds.POSTGRES).deploy()
 DESTRUCTIVE = SPEC.destructive
+# The deploy file's source database type key: absent means postgres. It's spelled differently from
+# the internal name (protocol_v2.source_kind, core.kinds) on purpose: it's the owner-facing name.
+KIND_KEY = "source_database_type"
+# Owner-facing strings (the deploy-by-kind design, frozen: the user approved them on 2026-12-06).
+# None names the internal "source_kind" (tests/test_deploy_kind.py checks every one).
+UNSUPPORTED_TYPE = (
+    "source_database_type: unsupported source database type {value!r}; this build supports: {known}"
+)
+TYPE_NOT_STRING = 'source_database_type must be a string, such as "postgres"'
+NEEDS_TYPE = '[{section}] needs source_database_type = "{kind}"'
+SECTION_OF_OTHER = (
+    '[{section}] is for {label} sources, but this file\'s source_database_type is "{kind}": move '
+    "the connection settings to [{own}]"
+)
+KEY_OF_OTHER = (
+    '{key} is a {label} setting, but this file\'s source_database_type is "{kind}": set [{own}] '
+    "ca or ca_file instead"
+)
+FLIGHT_OF_OTHER = "[flights.{command}]: {command} isn't a Flight for {label} sources"
+KIND_CHANGED = (
+    'this source\'s Flights were deployed for source_database_type "{deployed}", but the file says '
+    '"{new}": a source\'s database type never changes. To switch, deploy it under a new source '
+    "id; delete-source removes the old one."
+)
+STORE_KIND_CHANGED = (
+    'refused: source {source}\'s store holds a "{stored}" source, but the file says '
+    'source_database_type "{new}": a source\'s database type never changes; nothing was changed'
+)
+STORE_KIND_UNREADABLE = (
+    "refused: couldn't read the database type of source {source}'s store ({error}); retry"
+)
+HEADER_TYPE = ", source database type {kind}"
 INGEST_SCHEDULE = "*/3 * * * *"
 
 
@@ -173,6 +206,14 @@ class Source:
     # names, baked into the PostgreSQL commands in place of pg_ca; None = none. The deploy
     # file holds the path only.
     pg_ca_file: str | None = None
+    # The source database type (core.kinds' name; the deploy file's source_database_type), and
+    # its spec's validated section fields (for a type other than postgres, whose are the fields above).
+    kind: str = kinds.POSTGRES
+    settings: dict = dataclasses.field(default_factory=dict)
+
+    @property
+    def spec(self):
+        return kinds.get(self.kind).deploy()
 
     @property
     def baked_logs_days(self):
@@ -186,13 +227,17 @@ class Source:
     def secret_for(self, command):
         """The source secret a command reads (the kind's spec: PostgreSQL's table-membership
         may have its own read-only role)."""
-        return SPEC.secret_for(self, command)
+        return self.spec.secret_for(self, command)
 
     def dsn_env_for(self, command):
-        return SPEC.dsn_env_for(self, command)
+        return self.spec.dsn_env_for(self, command)
 
     def commands(self):
-        return [c for c in ORDER if self.destructive or c not in DESTRUCTIVE]
+        """The Flights this source deploys: its type's commands, less the destructive ones
+        when [destructive] enabled = false."""
+        allowed = kinds.get(self.kind).commands
+        destructive = self.spec.destructive
+        return [c for c in ORDER if c in allowed and (self.destructive or c not in destructive)]
 
 
 SCHEMA = {
@@ -200,8 +245,7 @@ SCHEMA = {
         "org",
         "source",
         "package",
-        *SPEC.top_level_keys,
-        "postgres",
+        KIND_KEY,
         "secrets",
         "preflight",
         "ingest",
@@ -212,7 +256,6 @@ SCHEMA = {
         "logs",
         "ssh",
     },  # fmt: skip
-    "postgres": set(SPEC.section_keys),
     "secrets": {"package"},
     "preflight": {"tables", "create_objects"},
     "ingest": {"enabled"},
@@ -240,18 +283,61 @@ def _no_secret(value, where):
             raise SourceError(f"{where} looks like a credential: the file holds names only")
 
 
+def source_kind(raw):
+    """The file's source database type (core.kinds.Kind): absent means postgres. Refused before
+    anything else is read when it isn't a string or this build can't deploy it."""
+    value = raw.get(KIND_KEY, kinds.POSTGRES)
+    if not isinstance(value, str):
+        raise SourceError(TYPE_NOT_STRING)
+    deployable = sorted(name for name, k in kinds.KINDS.items() if k.deploy is not None)
+    if value not in deployable:
+        raise SourceError(UNSUPPORTED_TYPE.format(value=value, known=", ".join(deployable)))
+    return kinds.KINDS[value]
+
+
+def other_kind_keys(raw, kind):
+    """Refuse another type's section or top-level key with a message that says what to change,
+    before the generic unknown-key check."""
+    spec = kind.deploy()
+    for other in kinds.KINDS.values():
+        if other.name == kind.name or other.deploy is None:
+            continue
+        theirs = other.deploy()
+        if other.section in raw:
+            if kind.name == kinds.POSTGRES:
+                raise SourceError(NEEDS_TYPE.format(section=other.section, kind=other.name))
+            raise SourceError(
+                SECTION_OF_OTHER.format(
+                    section=other.section, label=theirs.label, kind=kind.name, own=kind.section
+                )
+            )
+        for key in sorted(theirs.top_level_keys - spec.top_level_keys):
+            if key in raw:
+                raise SourceError(
+                    KEY_OF_OTHER.format(
+                        key=key, label=theirs.label, kind=kind.name, own=kind.section
+                    )
+                )
+
+
 def load_source(path):
     """The validated source file. Pure: no network, no checkout reads."""
     try:
         raw = tomllib.loads(Path(path).read_text())
     except tomllib.TOMLDecodeError as exc:
         raise SourceError(f"not valid TOML: {exc}") from None
-    _keys(raw, SCHEMA[""], "")
-    for section in (
-        "postgres", "secrets", "preflight", "ingest", "destructive", "apply", "logs", "ssh",
-    ):  # fmt: skip
+    kind = source_kind(raw)
+    spec = kind.deploy()
+    other_kind_keys(raw, kind)
+    _keys(raw, SCHEMA[""] | spec.top_level_keys | {kind.section}, "")
+    _keys(raw.get(kind.section, {}), spec.section_keys, f"[{kind.section}]")
+    for section in ("secrets", "preflight", "ingest", "destructive", "apply", "logs", "ssh"):
         _keys(raw.get(section, {}), SCHEMA[section], f"[{section}]")
     flights = raw.get("flights", {})
+    if isinstance(flights, dict):
+        for command in flights:
+            if command in ORDER and command not in kind.commands:
+                raise SourceError(FLIGHT_OF_OTHER.format(command=command, label=spec.label))
     _keys(flights, set(ORDER), "[flights]")
     for command, table in flights.items():
         _keys(table, SCHEMA["flight"], f"[flights.{command}]")
@@ -321,22 +407,24 @@ def load_source(path):
             raise SourceError(
                 "package must be a full 40-hex commit SHA merged to main, or a PyPI release X.Y.Z"
             )
-        pg_ca = raw.get("pg_ca")
+        pg_ca = raw.get("pg_ca") if "pg_ca" in spec.top_level_keys else None
         if pg_ca is not None:
             from cdc_flight.sources.postgres import ca as cas
 
             if pg_ca not in cas.CAS:
                 raise SourceError(f"pg_ca: unknown CA {pg_ca!r}; known: {sorted(cas.CAS)}")
-        pg_ca_file = ca_file(raw.get("pg_ca_file"), path)
+        pg_ca_file = (
+            ca_file(raw.get("pg_ca_file"), path) if "pg_ca_file" in spec.top_level_keys else None
+        )
         if pg_ca is not None and pg_ca_file is not None:
             raise SourceError("pg_ca and pg_ca_file are exclusive: name one CA")
-        pg = SPEC.validate(raw.get("postgres", {}))
-        pg_secret, membership_secret = pg["pg_secret"], pg["membership_secret"]
+        fields = spec.validate(raw.get(kind.section, {}))
+        source_secrets = spec.secret_names(fields)
         package_secret = text(raw.get("secrets", {}).get("package"), "secrets.package", "")
         if package_secret:
             identifier(package_secret)
-            if package_secret in (pg_secret, membership_secret):
-                raise SourceError("secrets.package must differ from the PostgreSQL secrets")
+            if package_secret in source_secrets:
+                raise SourceError(f"secrets.package must differ from the {spec.label} secrets")
             if build_flight.released(package):
                 raise SourceError(
                     "secrets.package is for a private copy on GitHub; a PyPI release "
@@ -353,7 +441,7 @@ def load_source(path):
                     secret=ssh.get("secret"),
                 )
             )
-            if ssh["secret"] in (pg_secret, membership_secret, package_secret):
+            if ssh["secret"] in source_secrets | {package_secret}:
                 raise SourceError("ssh.secret must be its own Flights secret")
         pre = raw.get("preflight", {})
         tables = pre.get("tables", [])
@@ -401,17 +489,17 @@ def load_source(path):
         source=source,
         package=package,
         pg_ca=pg_ca,
-        pg_secret=pg["pg_secret"],
-        pg_key=pg["pg_key"],
-        membership_secret=pg["membership_secret"],
-        membership_key=pg["membership_key"],
+        pg_secret=fields.get("pg_secret", ""),
+        pg_key=fields.get("pg_key", ""),
+        membership_secret=fields.get("membership_secret", ""),
+        membership_key=fields.get("membership_key", ""),
         package_secret=package_secret,
-        publication=pg["publication"],
-        heartbeat=pg["heartbeat"],
-        slot=pg["slot"],
+        publication=fields.get("publication", ""),
+        heartbeat=fields.get("heartbeat", ""),
+        slot=fields.get("slot", ""),
         tables=tuple(tables),
-        heartbeat_writer=pg["heartbeat_writer"],
-        heartbeat_interval_seconds=pg["heartbeat_interval_seconds"],
+        heartbeat_writer=fields.get("heartbeat_writer", "self"),
+        heartbeat_interval_seconds=fields.get("heartbeat_interval_seconds", 0),
         create_objects=flag(pre.get("create_objects"), "preflight.create_objects", True),
         ingest_enabled=flag(raw.get("ingest", {}).get("enabled"), "ingest.enabled", False),
         destructive=flag(raw.get("destructive", {}).get("enabled"), "destructive.enabled", True),
@@ -423,6 +511,8 @@ def load_source(path):
         pg_ca_file=pg_ca_file,
         logs_enabled=flag(raw.get("logs", {}).get("enabled"), "logs.enabled", True),
         logs_days=logs_days(raw.get("logs", {}).get("days")),
+        kind=kind.name,
+        settings=fields,
     )
 
 
@@ -583,7 +673,7 @@ def config_values(src, command, ids):
     values = dict.fromkeys(FLIGHT_CONFIG[command], "")
     if command in build_flight.ACTION_COMMANDS:
         return values
-    sets = {"CDC_SOURCE_ID": src.source, **SPEC.config_values(src, command)}
+    sets = {"CDC_SOURCE_ID": src.source, **src.spec.config_values(src, command)}
     if command == "preflight":
         sets["CDC_TABLES"] = json.dumps(list(src.tables))
         if src.create_objects:
@@ -608,7 +698,7 @@ def owner_values(src, command, ids):
         source_id=src.source,
         backfill_flight=ids.get("backfill", PLACEHOLDER),
         compact_flight=ids.get("compact", PLACEHOLDER),
-        **SPEC.owner_values(src, command),
+        **src.spec.owner_values(src, command),
         notify_flight=src.notify_flight,
     )
     return {k: v for k, v in candidates.items() if k in names and v != ""}
@@ -628,7 +718,8 @@ def depends(command):
 def desired(src, command, ids, version):
     """What the Flight should be, given the ids of the Flights it depends on."""
     s = src.flights[command]
-    source_command = command in SPEC.source_commands
+    spec = src.spec
+    source_command = command in spec.source_commands
     pg_ca = src.pg_ca if source_command else None
     pg_ca_file = src.pg_ca_file if source_command else None
     ssh = src.ssh if source_command else None
@@ -645,6 +736,7 @@ def desired(src, command, ids, version):
         logs_days=src.baked_logs_days,
         ssh=ssh,
         pg_ca_file=pg_ca_file,
+        source_kind=src.kind if spec.bake_kind else None,
     )
     secrets = [token] if token else []
     if source_command:
@@ -657,7 +749,9 @@ def desired(src, command, ids, version):
         command=command,
         name=s.name,
         source_code=code,
-        requirements_txt=build_flight.requirements(src.package, token=token, ssh=ssh is not None),
+        requirements_txt=build_flight.requirements(
+            src.package, token=token, ssh=ssh is not None, extra=spec.extra
+        ),
         config=config_values(src, command, ids),
         secrets=tuple(sorted(secrets)),
         instance=s.instance,
@@ -833,6 +927,29 @@ class MD:
             f"SELECT lifecycle FROM {quoted(database)}.{quoted(source)}.source WHERE id=1"
         )
         return rows[0]["lifecycle"] if rows else "absent"
+
+    def store_kind(self, source, database=DEFAULT_DATABASE):
+        """The source store's protocol_v2.source_kind (None meaning postgres), or "absent" when
+        the database, the source's schema or its protocol_v2 table isn't in the catalog. Fails
+        closed: any read error raises (the caller refuses)."""
+        from cdc_flight.core.runtime.config import quoted
+
+        listed = self._rows("SELECT 1 AS x FROM md_all_databases() WHERE alias=?", [database])
+        if not listed:
+            return "absent"
+        self.con.execute(f"ATTACH IF NOT EXISTS 'md:{database}' AS {quoted(database)}")
+        have = self._rows(
+            "SELECT 1 AS x FROM duckdb_tables() WHERE database_name=? AND schema_name=? "
+            "AND table_name='protocol_v2'",
+            [database, source],
+        )
+        if not have:
+            return "absent"
+        rows = self._rows(
+            f"SELECT {kinds.SQL} AS kind FROM {quoted(database)}.{quoted(source)}.protocol_v2 p "
+            "WHERE id=1"
+        )
+        return rows[0]["kind"] if rows else "absent"
 
     def install_alerts_view(self, database="cdc_ops"):
         """Create or upgrade `database`.main.alerts (alert_view.install), then snapshot it
@@ -1052,8 +1169,9 @@ def secret_change(src, command, now, d):
     """Why table-membership must not be re-pointed: its PostgreSQL secret differs from the
     file's. A hardened Flight (the read-only role's secret) is never moved to the
     replication secret by a run, with or without --adopt, nor the other way round: the
-    file must name the secret the Flight already uses."""
-    if command != "table-membership":
+    file must name the secret the Flight already uses. PostgreSQL's only: no other type has a
+    membership role."""
+    if command != "table-membership" or src.kind != kinds.POSTGRES:
         return None
     # The token's secret isn't a PostgreSQL secret. Anonymous, a Flight may still carry the
     # default-named one from a token install: that run drops it.
@@ -1162,7 +1280,7 @@ def alert_lines(alerts):
     return out
 
 
-def digest(org, steps, alerts=(), reuse=None):
+def digest(org, steps, alerts=(), reuse=None, kind=kinds.POSTGRES):
     """The approval handle: --apply --expect must match the printed plan's digest. The org
     is in it too: a plan of creates only has no Flight ids to tie it to one. The [alerts]
     rows are in it when the file has any, so a mute or a disabled rule is approved like a
@@ -1172,12 +1290,39 @@ def digest(org, steps, alerts=(), reuse=None):
         key.append(["alerts", [[r, repr(t), e, m and m.isoformat()] for r, t, e, m in alerts]])
     if reuse:  # --reuse-deleted-source: only then, so every other plan keeps its digest
         key.append(["reuse_deleted_source", reuse])
+    if kind != kinds.POSTGRES:  # a non-PostgreSQL type only, so no PostgreSQL digest moves
+        key.append(["source_kind", kind])
     text = json.dumps(key)
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
+def deployed_kind(source_code):
+    """The source database type a deployed stub bakes: its SOURCE_KIND, absent meaning postgres."""
+    found = re.search(r"^SOURCE_KIND = '([a-z0-9_]+)'$", source_code, re.M)
+    return found.group(1) if found else kinds.POSTGRES
+
+
+def store_kind_check(md, src):
+    """Refuse a file whose type differs from the source's existing store (protocol_v2.source_kind,
+    NULL meaning postgres). No store yet passes. Fails closed: an unreadable store refuses."""
+    try:
+        stored = md.store_kind(src.source)
+    except Exception as exc:
+        raise SystemExit(
+            STORE_KIND_UNREADABLE.format(source=src.source, error=type(exc).__name__)
+        ) from None
+    if stored == "absent":
+        return
+    stored = kinds.POSTGRES if stored is None else stored
+    if stored != src.kind:
+        raise SystemExit(STORE_KIND_CHANGED.format(source=src.source, stored=stored, new=src.kind))
+
+
 def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, everyone=None):
-    """One Step per Flight of the source, in ORDER. Reads only."""
+    """One Step per Flight of the source, in ORDER. Reads only. `md` None plans offline against
+    the given listings (an empty organization), without reading a store."""
+    if md is not None:
+        store_kind_check(md, src)
     listed = mine if mine is not None else md.flights(True)
     names = [f["flight_name"] for f in listed]
     twice = {n for n in names if names.count(n) > 1}
@@ -1186,7 +1331,10 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
     others = {f["flight_name"]: f for f in everyone if f["flight_name"] not in mine}
     ids = {c: mine[src.flights[c].name]["flight_id"] for c in ORDER if src.flights[c].name in mine}
     steps = []
+    allowed = kinds.get(src.kind).commands
     for command in ORDER:
+        if command not in allowed:
+            continue  # not a Flight of this source's type: no step at all
         name = src.flights[command].name
         if command not in src.commands():
             steps.append(
@@ -1214,6 +1362,18 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
         fid = ids[command]
         summary, current = md.state(fid)
         now = observed(summary, current)
+        code = now["source_code"]
+        if code.startswith("# cdc_flight Flight stub.") and deployed_kind(code) != src.kind:
+            steps.append(
+                Step(
+                    command,
+                    name,
+                    "REFUSE",
+                    flight_id=fid,
+                    reason=KIND_CHANGED.format(deployed=deployed_kind(code), new=src.kind),
+                )
+            )
+            continue
         if md.grantees(fid):
             steps.append(
                 Step(command, name, "REFUSE", reason="it has grantees (owner-only)", flight_id=fid)
@@ -1284,7 +1444,8 @@ def preconditions(md, src):
             f"refused: this token is signed in to the organization {org!r}, the file names "
             f"{src.org!r}; nothing was read or changed"
         )
-    need = {src.pg_secret} | ({src.package_secret} - {""})  # preflight always connects
+    # The source secret (preflight always connects), and the package token's.
+    need = {src.secret_for("preflight")} | ({src.package_secret} - {""})
     if src.ssh is not None:
         need.add(src.ssh["secret"])
     if "table-membership" in src.commands():
@@ -1342,7 +1503,7 @@ def apply(md, src, version, expect, *, adopt=False, disable_ingest=False, reuse=
     (actions, fields, Flight ids and the desired content) must hash to `expect`, the digest
     the approved plan printed, or nothing is changed."""
     again = plan(md, src, version, adopt=adopt, disable_ingest=disable_ingest)
-    if digest(src.org, again, src.alerts, reuse) != expect:
+    if digest(src.org, again, src.alerts, reuse, src.kind) != expect:
         raise SystemExit("refused: the plan differs from the approved one (digest); plan again")
     done = []
     for step in again:
@@ -1473,9 +1634,10 @@ def main(argv=None, md=None, version=None):
     src = dataclasses.replace(src, notify_flight=md.notify_flight_id())
     steps = plan(md, src, version, adopt=args.adopt, disable_ingest=args.disable_ingest)
     if origin.checkout_root() is None:
-        print(f"source {src.source} in {src.org}, release {version} (installed package):")
+        head = f"source {src.source} in {src.org}, release {version} (installed package)"
     else:
-        print(f"source {src.source} in {src.org} at {src.package[:12]} (version {version}):")
+        head = f"source {src.source} in {src.org} at {src.package[:12]} (version {version})"
+    print(head + HEADER_TYPE.format(kind=src.kind) + ":")
     if src.ssh is not None:
         s = src.ssh
         _, blob = ssh_tunnel.parse_host_key(s["host_key"])
@@ -1497,8 +1659,8 @@ def main(argv=None, md=None, version=None):
         print("  " + line)
     if reuse:
         print(f"  clear deleted-source record for {reuse}")
-    print(f"plan digest: {digest(src.org, steps, src.alerts, reuse)}")
-    summary = dict(source=src.source, org=src.org, package=src.package, digest=digest(src.org, steps, src.alerts, reuse),
+    print(f"plan digest: {digest(src.org, steps, src.alerts, reuse, src.kind)}")
+    summary = dict(source=src.source, org=src.org, package=src.package, digest=digest(src.org, steps, src.alerts, reuse, src.kind),
                    plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields) for s in steps],
                    alerts=alert_lines(src.alerts))  # fmt: skip
     if reuse:

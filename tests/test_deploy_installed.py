@@ -207,7 +207,13 @@ def test_the_installed_release_builds_what_the_checkout_builds(installed, tmp_pa
     assert found["description"] == (deploy_dive.description() if bundle.is_file() else None)
     assert set(found["plans"]) == {*files, "notifier"}
     for name, plan in found["plans"].items():
-        assert ", release" in plan and "(installed package):" in plan, (name, plan[:200])
+        # A source's header (owner string #11) adds its source database type; the notifier's doesn't.
+        tail = (
+            "(installed package):"
+            if name == "notifier"
+            else "(installed package), source database type "
+        )
+        assert ", release" in plan and tail in plan, (name, plan[:200])
     # The checkout's plans of the same release (pinned() would read the tag v<VERSION>).
     import contextlib
     import io

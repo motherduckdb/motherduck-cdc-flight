@@ -25,8 +25,7 @@ def test_postgres_reaches_its_spec_through_the_registry():
 
 def test_postgres_spec_is_todays_deploy_file_shape():
     assert pg.SPEC.top_level_keys == {"pg_ca", "pg_ca_file"}
-    assert pg.SPEC.section_keys == df.SCHEMA["postgres"]
-    assert pg.SPEC.top_level_keys <= df.SCHEMA[""]
+    assert df.KIND_KEY in df.SCHEMA[""] and "postgres" not in df.SCHEMA[""]  # chosen per type
     assert set(pg.SPEC.source_commands) | set(pg.SPEC.destructive) <= kinds.COMMANDS
 
 

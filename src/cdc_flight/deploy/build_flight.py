@@ -206,7 +206,7 @@ def on_pypi(version, fetch=_fetch):
         raise ValueError(f"--package {version}: it is yanked on PyPI")
 
 
-def requirements(sha, token=None, ssh=False):
+def requirements(sha, token=None, ssh=False, extra=None):
     """The package Flight's requirements_txt: one line, the same for every command.
 
     A release (X.Y.Z) installs `==X.Y.Z` from PyPI, anonymously: its dependencies are
@@ -214,8 +214,11 @@ def requirements(sha, token=None, ssh=False):
     `token` (the secret's name; any name gives the same line): the token is the password,
     under a fixed user name: when authentication fails, git prints the URL's user name
     (a token there would be in the run's log), never its password. `ssh`: the `[ssh]` extra
-    (the SSH tunnel's pinned dependencies), for a source with a tunnel."""
-    package = f"{PACKAGE}[ssh]" if ssh else PACKAGE
+    (the SSH tunnel's pinned dependencies), for a source with a tunnel. `extra`: the source
+    database type's extra (its deploy spec's, MySQL's "mysql"), sorted with ssh; None adds none,
+    so a PostgreSQL line is unchanged."""
+    extras = sorted({*(["ssh"] if ssh else []), *([extra] if extra else [])})
+    package = f"{PACKAGE}[{','.join(extras)}]" if extras else PACKAGE
     if released(sha):
         if token:
             raise ValueError("a PyPI release installs anonymously: no token secret")
@@ -354,6 +357,7 @@ def stub(
     deletes=None,
     ssh=None,
     pg_ca_file=None,
+    source_kind=None,
 ):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
     `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
@@ -366,7 +370,8 @@ def stub(
     off) leaves the stub unchanged. `ssh`: the SSH tunnel's settings (ssh_tunnel.SETTINGS),
     baked into a PostgreSQL command; None leaves the stub unchanged. `pg_ca_file`: a CA
     file's text, checked (pg_ca.check_file), normalized and baked with its sha256 in place
-    of a named CA."""
+    of a named CA. `source_kind`: a non-PostgreSQL source database type, baked first
+    (`SOURCE_KIND`, core.kinds.bake); None, as for every PostgreSQL stub, leaves the stub unchanged."""
     owner = _settings(command, owner, pg_ca, pg_ca_file)
     ssh = _ssh_settings(command, ssh, token)
     from cdc_flight.core.apply import deletes_mode, drop_mode
@@ -389,9 +394,17 @@ def stub(
         owner_line = f"OWNER = {values!r}\n"
         argv = ' + ["--owner", OWNER]'
     pg_ca_line, bake = "", ""
+    if source_kind is not None:
+        from cdc_flight.core import kinds
+
+        kinds.get(source_kind)  # an unregistered kind fails the build
+        if source_kind == kinds.POSTGRES:
+            raise ValueError("a PostgreSQL stub bakes no source kind")
+        pg_ca_line = f"SOURCE_KIND = {source_kind!r}\n"
+        bake = "from cdc_flight.core import kinds\n\nkinds.bake(SOURCE_KIND)\n"
     if ssh is not None:
-        pg_ca_line = f"SSH = {json.dumps(ssh, sort_keys=True)}\n"
-        bake = "from cdc_flight import ssh_tunnel\n\nssh_tunnel.bake(SSH)\n"
+        pg_ca_line += f"SSH = {json.dumps(ssh, sort_keys=True)}\n"
+        bake += "from cdc_flight import ssh_tunnel\n\nssh_tunnel.bake(SSH)\n"
     if pg_ca is not None:
         pg_ca_line += f"PG_CA = {pg_ca!r}\n"
         bake += "from cdc_flight import pg_ca\n\npg_ca.bake(PG_CA)\n"
