@@ -56,3 +56,7 @@ class PostgresStream:
 
     def close(self):
         self.replication.close()
+
+    def resume_token(self):
+        """PostgreSQL resumes from the slot at an LSN: no token."""
+        return None

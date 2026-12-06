@@ -130,6 +130,9 @@ class MemoryStream:
     def close(self):
         self.source.active.discard(self.slot)
 
+    def resume_token(self):
+        return None
+
 
 class MemoryAdapter:
     kind = "memory"
@@ -167,7 +170,7 @@ class MemoryAdapter:
         del session.captures[config.slot]
         return "dropped"
 
-    def open_stream(self, config, *, fence):
+    def open_stream(self, config, *, fence, relations=None):
         return MemoryStream(self.source, fence)
 
     def retention(self, session, config, capture, confirmed):

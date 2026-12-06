@@ -84,7 +84,8 @@ class PostgresAdapter:
         capture.drop_slot(session, config.slot)
         return "dropped"
 
-    def open_stream(self, config, *, fence):
+    def open_stream(self, config, *, fence, relations=None):
+        """`relations` is unused: PostgreSQL's relation ids are its OIDs."""
         from cdc_flight.sources.postgres.stream import open_stream
 
         return open_stream(config, fence=fence)
