@@ -58,6 +58,23 @@ def harness(request):
         made.close()
 
 
+@pytest.fixture(params=["memory", "memory_refuses_at_start", "postgres"])
+def private_harness(request):
+    """`harness`, with PostgreSQL's in a database of its own (private_pg_database): a test that
+    opens two streams from one position must not see another session's catalog activity.
+    Concurrent DDL in a shared database invalidates pgoutput's per-session relation cache,
+    which then sends a Relation again mid-stream."""
+    if request.param == "postgres":
+        request.getfixturevalue("private_pg_database")
+        made = pg_harness()
+    else:
+        made = MemoryHarness(refuses_at_start=request.param.endswith("at_start"))
+    try:
+        yield made
+    finally:
+        made.close()
+
+
 def needs(harness, capability):
     if capability not in harness.capabilities:
         pytest.skip(f"the {harness.kind} harness can't drive {capability}")
@@ -112,6 +129,26 @@ def transactions(items):
                 txns.append(current)
             current = None
     return txns, relations
+
+
+# The items that make frames: a transaction's boundaries and its changes. A Relation is session
+# state (the source may send one again at any point, as pgoutput does after a relation cache
+# invalidation), so a re-read compares each relation's latest descriptor, not where it was sent.
+FRAME_KINDS = (KIND["begin"], *CHANGES, KIND["truncate"], KIND["commit"])
+
+
+def frame_payloads(items):
+    return [item.payload for item in items if item.message[KEY["kind"]] in FRAME_KINDS]
+
+
+def latest_descriptors(items):
+    """{relation id: its last descriptor} over the items: what the core keeps per relation."""
+    found = {}
+    for item in items:
+        if item.message[KEY["kind"]] == KIND["relation"]:
+            relation = item.message[KEY["relation"]]
+            found[relation_oid(relation)] = repr(relation)
+    return found
 
 
 def relation_oid(relation):
@@ -181,7 +218,8 @@ def test_c2_a_relation_precedes_a_tables_first_change_and_each_schema_change(har
     assert between, "no relation after the schema change"
 
 
-def test_c2_the_same_table_gives_the_same_descriptor(harness):
+def test_c2_the_same_table_gives_the_same_descriptor(private_harness):
+    harness = private_harness
     harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
     start = started(harness)
     harness.commit(("insert", "a", {"id": 1, "v": "x"}))
@@ -189,10 +227,9 @@ def test_c2_the_same_table_gives_the_same_descriptor(harness):
     for _ in range(2):
         stream = harness.open(start)
         try:
-            _, relations = transactions(read(stream, 1))
+            descriptors.append(latest_descriptors(read(stream, 1)))
         finally:
             stream.close()
-        descriptors.append([repr(r) for _, r in relations])
     assert descriptors[0] == descriptors[1] and descriptors[0]
 
 
@@ -220,19 +257,42 @@ def test_c3_acknowledge_never_confirms_past_the_cores_checkpoint(harness):
 # C4: payload ------------------------------------------------------------------------------------
 
 
-def test_c4_rereading_a_position_yields_the_same_bytes(harness):
+def test_c4_rereading_a_position_yields_the_same_bytes(private_harness):
+    """The frames a re-read produces are byte-identical, and each relation's latest descriptor
+    is the same; where a source sends a Relation is session state, not part of the contract."""
+    harness = private_harness
     harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
     start = started(harness)
     harness.commit(("insert", "a", {"id": 1, "v": "x"}), ("insert", "a", {"id": 2, "v": "y"}))
     harness.commit(("update", "a", {"id": 1}, {"v": "z"}))
-    payloads = []
+    reads = []
     for _ in range(2):  # no acknowledgement between the two reads
         stream = harness.open(start)
         try:
-            payloads.append([item.payload for item in read(stream, 2)])
+            reads.append(read(stream, 2))
         finally:
             stream.close()
-    assert payloads[0] == payloads[1]
+    assert frame_payloads(reads[0]) == frame_payloads(reads[1])
+    assert frame_payloads(reads[0])
+    assert latest_descriptors(reads[0]) == latest_descriptors(reads[1])
+    assert latest_descriptors(reads[0])
+
+
+def test_the_reread_comparison_ignores_a_resent_relation_but_not_a_changed_frame():
+    def item(kind, payload, **fields):
+        message = {KEY["kind"]: kind, **{KEY[k]: v for k, v in fields.items()}}
+        return SimpleNamespace(message=message, payload=payload)
+
+    rel = SimpleNamespace(oid=7, descriptor="d")
+    first = [item("begin", b"B"), item("relation", b"R", relation=rel), item("insert", b"I1"),
+             item("commit", b"C")]  # fmt: skip
+    resent = first[:3] + [item("relation", b"R", relation=rel)] + first[3:]
+    assert frame_payloads(first) == frame_payloads(resent)
+    assert latest_descriptors(first) == latest_descriptors(resent)
+    changed = first[:2] + [item("insert", b"I2")] + first[3:]
+    assert frame_payloads(first) != frame_payloads(changed)
+    other = first[:1] + [item("relation", b"R", relation=SimpleNamespace(oid=7, descriptor="e"))]
+    assert latest_descriptors(first) != latest_descriptors(other + first[2:])
 
 
 # C5: chunks -------------------------------------------------------------------------------------
