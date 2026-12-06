@@ -229,7 +229,7 @@ def test_cross_day_recovery_reuses_every_old_placement(log2):
 def test_no_progress_uses_durable_frames_not_member_or_byte_counts(log2, partial_commit):
     items = build(log2)
     log2.append(items[:1], partition_day="20261106")
-    from cdc_flight.ingest_backend import Progress
+    from cdc_flight.core.log.ingest_backend import Progress
 
     progress = Progress(1, 90, partial_commit, items[0].count)
     assert log2.record_progress("capped", progress) is False
@@ -292,7 +292,7 @@ def test_recovery_mismatch_records_safe_needs_action_under_the_lease(log2, monke
 
 
 def test_spool_anchor_mismatch_is_rejected_before_a_stream_can_start(log2, monkeypatch):
-    from cdc_flight.ingest_backend import Backend2
+    from cdc_flight.core.log.ingest_backend import Backend2
 
     recovery = log2.recovery()
     monkeypatch.setattr(log2, "recovery", lambda: replace(recovery, confirmed_end=89))
@@ -301,7 +301,7 @@ def test_spool_anchor_mismatch_is_rejected_before_a_stream_can_start(log2, monke
 
 
 def test_two_capped_runs_without_even_one_durable_chunk_are_visible(log2):
-    from cdc_flight.ingest_backend import Progress
+    from cdc_flight.core.log.ingest_backend import Progress
 
     progress = Progress(1, 90, 100, 0)
     assert log2.record_progress("capped", progress) is False
@@ -436,14 +436,15 @@ def test_sql_unit_upsert_itself_cannot_overwrite_a_terminal(log2):
     ],
 )
 def test_each_replication_session_guc_is_bound_before_any_frame_write(log2, monkeypatch, setting):
-    import cdc_flight.ingest_backend as backend_module
-    from cdc_flight.ingest_backend import Backend2
+    from cdc_flight.core.log.ingest_backend import Backend2
 
     observed = dict(log2.config.text_binding.settings)
     observed[setting] = "different"
     observed["server_version_num"] = "160000"
+    from cdc_flight.sources.postgres import session as session_capability
+
     monkeypatch.setattr(
-        backend_module, "query", lambda *args: list(log2.config.text_binding.extensions)
+        session_capability, "extensions", lambda *args: list(log2.config.text_binding.extensions)
     )
     with pytest.raises(SourceMismatch, match="binding_changed"):
         Backend2(log2).verify_session(observed.__getitem__, object())
@@ -575,7 +576,7 @@ def test_the_full_text_binding_is_persisted_and_readable_without_runtime_setting
 def test_upload_budget_covers_arrow_payload_when_null_heavy_rows_outgrow_wire():
     import pgstream
 
-    from cdc_flight.ingest_backend import Backend2
+    from cdc_flight.core.log.ingest_backend import Backend2
 
     fields = tuple((int(i == 0), f"c{i}", 25, -1) for i in range(32))
     spool = Spool(

@@ -17,17 +17,17 @@ from test_expiry import vars_of
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 from test_phase2 import Harness, harness_binding
 
-from cdc_flight import ingest as ingest_module
 from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.core.apply.apply import TableResult
 from cdc_flight.core.backfill.backfill import Backfill
+from cdc_flight.core.log import ingest as ingest_module
 from cdc_flight.core.log.compact import run_compaction
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.ingest_log2 import IngestConfig2
 from cdc_flight.core.ops import ops_apply, ops_compact, ops_ingest
 from cdc_flight.core.ops.ops import write_audit
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
-from cdc_flight.ingest import run_once
 from cdc_flight.sources.postgres import slots as slot_obs
 from cdc_flight.sources.postgres.preflight import check, query
 
@@ -675,7 +675,7 @@ def test_a_failed_run_on_a_deleted_source_records_its_lifecycle(stores, tmp_path
     h = Harness(stores, tmp_path)
     cfg = ingest_config(h)
     failed = dict(run_id="f", status="failed", error="SourceDeleted", step="preflight")
-    from cdc_flight import ingest as ingest_module
+    from cdc_flight.core.log import ingest as ingest_module
 
     ingest_module.observe_after_failure(cfg, "deleted:phase2", failed)  # reads nothing
     assert failed["lifecycle"] == "deleting_or_deleted" and "slots" not in failed
