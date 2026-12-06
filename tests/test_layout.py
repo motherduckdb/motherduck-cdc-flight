@@ -162,12 +162,13 @@ FLAT = {
 # by core; the closure stops at them (their own imports are their package's business).
 CAPABILITIES = {
     f"sources.postgres.{name}"
-    for name in ("adapter", "capture", "catalog", "chunks", "credentials", "faults", "marker",
-                 "reads", "retention", "session", "slots", "snapshot", "stream", "types")
+    for name in ("adapter", "capture", "catalog", "chunks", "credentials", "deploy_spec", "faults",
+                 "marker", "reads", "retention", "session", "slots", "snapshot", "stream", "types")
 }  # fmt: skip
 # What a capability module may import besides its own package.
 CAPABILITY_IMPORTS = {
     "core.adapter",
+    "core.deploy_spec",
     "core.errors",
     "core.runtime.config",
     "core.log.format2",

@@ -85,6 +85,7 @@ CORE_NEUTRAL_FILES = {
         "backfill/publication_commands.py",
         "backfill/standby_backfill.py",
         "backfill/table_set.py",
+        "deploy_spec.py",
         "errors.py",
         "kinds.py",
         "log/__init__.py",
