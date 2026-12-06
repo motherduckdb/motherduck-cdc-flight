@@ -48,14 +48,13 @@ def _dsn_parts(value):
     except Exception:
         return passwords, hosts, users
     for parse in parsers:
-        try:
-            found = parse(value)
-            more = [list(part) for part in found]
+        try:  # the whole contract inside: a wrong-shape result is a failed parser, not a raise
+            found_passwords, found_hosts, found_users = (list(part) for part in parse(value))
         except Exception:
             continue
-        passwords += more[0]
-        hosts += more[1]
-        users += more[2]
+        passwords += found_passwords
+        hosts += found_hosts
+        users += found_users
     return passwords, hosts, users
 
 

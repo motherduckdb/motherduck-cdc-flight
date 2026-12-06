@@ -767,6 +767,25 @@ def test_each_kinds_credential_parser_is_guarded_on_its_own(monkeypatch):
     assert redactor.users == {"role_x"}
 
 
+@pytest.mark.parametrize(
+    "wrong", [((), ()), ((), (), (), ()), None, 42, ("ab", "cd", "ef"), (1, 2, 3)]
+)
+def test_a_wrong_shape_parser_beside_a_good_one_never_raises(monkeypatch, wrong):
+    """A non-conforming kind parser (the wrong arity, not iterable, not lists) is one failed
+    parser: the good one's findings stay, and building the redactor never raises (run_logs'
+    capture setup calls it unguarded)."""
+    from cdc_flight.core import kinds
+    from cdc_flight.sources.postgres import credentials
+
+    monkeypatch.setattr(
+        kinds, "credential_parsers", lambda: (lambda value: wrong, credentials.dsn_parts)
+    )
+    dsn = "host=db.example.internal user=role_x password=s3cret-pass dbname=app"
+    redactor = Redactor.from_environ({"X_DSN": dsn})
+    assert "s3cret-pass" in redactor.secrets
+    assert redactor.text("leaked s3cret-pass")[0] == f"leaked {REDACTED}"
+
+
 def test_a_failing_parser_list_still_redacts_the_known_values(monkeypatch):
     from cdc_flight.core import kinds
 
