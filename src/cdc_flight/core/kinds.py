@@ -90,6 +90,14 @@ class Kind:
     # isn't deployable (a test-only kind without one).
     deploy: Callable | None = None
 
+    @property
+    def formats(self):
+        """The format versions this kind's stores can record: derived from the format registry
+        (core/log/formats.py, the single source), never stated here."""
+        from cdc_flight.core.log import formats
+
+        return formats.versions(self.name)
+
     def __post_init__(self):
         if not self.capabilities <= CAPABILITIES:
             raise ValueError(f"unknown capabilities {sorted(self.capabilities - CAPABILITIES)}")
