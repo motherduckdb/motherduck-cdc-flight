@@ -72,6 +72,27 @@ def test_a_kind_record_is_checked_when_built(change, error):
         kinds.Kind(**{**base, **change})
 
 
+def test_a_kinds_formats_come_from_the_format_registry():
+    from cdc_flight.core.log import formats
+
+    assert kinds.KINDS[kinds.POSTGRES].formats == formats.versions(kinds.POSTGRES) == (2, 3)
+
+
+def test_the_kind_names_agree_with_the_format_registry():
+    """One spelling per kind across the two registries, and every registered kind has formats.
+    The format registry may name a kind not registered yet (mysql's formats land before its
+    adapter registers it), never the reverse."""
+    from cdc_flight.core.log import formats
+
+    assert formats.POSTGRES == kinds.POSTGRES
+    assert set(kinds.KINDS) <= set(formats.kinds())
+    assert all(kind.formats for kind in kinds.KINDS.values())
+
+
+def test_the_second_kind_has_no_formats_of_its_own(second_kind):  # noqa: F811
+    assert second_kind.formats == ()
+
+
 # --- the store's kind -----------------------------------------------------------------------
 
 

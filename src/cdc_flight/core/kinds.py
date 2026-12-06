@@ -86,6 +86,14 @@ class Kind:
     types: Callable  # () -> TypeMapping, with no source connection (apply and compaction need it)
     credentials: Callable  # () -> dsn_parts(value) -> (passwords, hosts, users), never raising
 
+    @property
+    def formats(self):
+        """The format versions this kind's stores can record: derived from the format registry
+        (core/log/formats.py, the single source), never stated here."""
+        from cdc_flight.core.log import formats
+
+        return formats.versions(self.name)
+
     def __post_init__(self):
         if not self.capabilities <= CAPABILITIES:
             raise ValueError(f"unknown capabilities {sorted(self.capabilities - CAPABILITIES)}")
