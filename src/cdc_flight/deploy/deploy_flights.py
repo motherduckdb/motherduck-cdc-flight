@@ -93,6 +93,7 @@ KEY_OF_OTHER = (
     "ca or ca_file instead"
 )
 FLIGHT_OF_OTHER = "[flights.{command}]: {command} isn't a Flight for {label} sources"
+RULE_OF_OTHER = "[alerts.{rule}]: {rule} isn't an alert rule for {label} sources"
 KIND_CHANGED = (
     'this source\'s Flights were deployed for source_database_type "{deployed}", but the file says '
     '"{new}": a source\'s database type never changes. To switch, deploy it under a new source '
@@ -512,7 +513,7 @@ def load_source(path):
         dropped_columns=dropped_columns(raw.get("apply", {}).get("dropped_columns")),
         deletes=deletes(raw.get("apply", {}).get("deletes")),
         flights=settings,
-        alerts=alert_settings(raw.get("alerts", {})),
+        alerts=alert_settings(raw.get("alerts", {}), kind.name),
         ssh=ssh,
         pg_ca_file=pg_ca_file,
         logs_enabled=flag(raw.get("logs", {}).get("enabled"), "logs.enabled", True),
@@ -553,8 +554,10 @@ def _muted_until(value, where):
     return value.astimezone(datetime.timezone.utc)
 
 
-def alert_settings(raw):
-    """[alerts] as cdc_ops.alert_settings rows: (rule, threshold, enabled, muted_until)."""
+def alert_settings(raw, kind=None):
+    """[alerts] as cdc_ops.alert_settings rows: (rule, threshold, enabled, muted_until). `kind`: the
+    source's type, whose rules only it may set (alert_rules.RULE_KIND); None for the organization's
+    defaults (deploy_notifier), which cover every type."""
     if not isinstance(raw, dict):
         raise SourceError("[alerts] must be a table")
     rows = []
@@ -566,6 +569,9 @@ def alert_settings(raw):
             raise SourceError(
                 f"unknown alert rule [alerts.{key}]: one of {sorted(alert_rules.RULES)}"
             )
+        if kind is not None and not alert_rules.applies(key, kind):
+            label = kinds.get(kind).deploy().label
+            raise SourceError(RULE_OF_OTHER.format(rule=key, label=label))
         _keys(value, SCHEMA["alert"], f"[alerts.{key}]")
         threshold = value.get("threshold")
         if threshold is not None:

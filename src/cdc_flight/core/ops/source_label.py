@@ -19,6 +19,7 @@ kind's connection, PostgreSQL's in sources/postgres/source_label.py.
 import logging
 import re
 
+from cdc_flight.core import kinds
 from cdc_flight.core.runtime.config import identifier, quoted
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
@@ -184,13 +185,17 @@ def _has_table(con, database):
     )
 
 
-SHOWN = ("label", "description", "label_revision", "label_withheld", "owner_user")
+# source_kind: the source's database type as stores record it (core.kinds' Kind.stored: NULL for
+# postgres, so a PostgreSQL source's row is unchanged), which the alerts view reads to skip
+# another type's rules (alert_rules.RULE_KIND).
+SHOWN = ("label", "description", "label_revision", "label_withheld", "owner_user", "source_kind")
 
 
 def publish(ops, database, source_id, guard):
     """Ingest's republish into `ops` (an attached ops.Ops): one read, and a write only
     when the published row differs (first run, a relabel, a withhold change, a new
-    owner or an edit in cdc_ops). `guard` None (no connection this run): nothing."""
+    owner, a source type not yet recorded, or an edit in cdc_ops). `guard` None (no connection this
+    run): nothing."""
     if guard is None:
         return "skipped"
     truth = (
@@ -215,6 +220,7 @@ def publish(ops, database, source_id, guard):
         label_revision=revision,
         label_withheld=withheld,
         owner_user=user,
+        source_kind=kinds.resolved().stored,
     )
     if have is not None and all(have[c] == want[c] for c in SHOWN):
         return "unchanged"

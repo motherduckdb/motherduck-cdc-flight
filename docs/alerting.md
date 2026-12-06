@@ -119,6 +119,10 @@ enabled = false
   `alerts: defaults` and keeps its earlier digest.
 - Rules without a threshold (`slot_lost`, `new_epoch`, `backfill_failed`,
   `flight_missing`) refuse one.
+- **`wal_retained`, `wal_retained_bytes` and `slot_lost` are PostgreSQL rules**
+  (`alert_rules.RULE_KIND`). They're evaluated only for PostgreSQL sources, and a deploy file whose
+  `source_database_type` is another type refuses their tables. The organization's defaults
+  (`cdc-flight-deploy notifier`) may set any rule.
 - Each deploy replaces the source's rows: a rule left out of the file goes back to its
   default.
 - A global mute (`muted_until` with source `*` and rule `*`) silences every alert, the

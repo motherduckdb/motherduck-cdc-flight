@@ -41,6 +41,25 @@ RULES = {
 }
 
 
+# rule -> the source database type it belongs to (core.kinds' names, spelled out: this module
+# imports nothing); a rule not listed is every type's. PostgreSQL's replication slot and its WAL
+# have no MySQL counterpart (MySQL's binlog retention rules are its adapter's). The alerts view
+# skips a rule for a source of another type (cdc_ops.sources.source_kind, NULL: postgres), and
+# the deploy file refuses [alerts.<rule>] for one.
+RULE_KIND = {
+    "wal_retained": "postgres",
+    "wal_retained_bytes": "postgres",
+    "slot_lost": "postgres",
+}
+# The type a source with no recorded kind is (cdc_ops.sources.source_kind NULL or missing).
+DEFAULT_KIND = "postgres"
+
+
+def applies(rule, kind):
+    """Whether `rule` is evaluated for a source of type `kind`."""
+    return RULE_KIND.get(rule, kind) == kind
+
+
 # hold_code -> the state kind it reads as in the Dive (queries.ts HOLD_CODE_KIND, same values).
 HOLD_KIND = {
     "append_update": "append_changed",

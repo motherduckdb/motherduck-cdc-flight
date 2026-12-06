@@ -8,6 +8,9 @@ deploy, never by a status report.
 - Stateless: `since` is derived from the stored rows; the notifier keeps its own state.
 - A rule's threshold is the source's alert_settings row, else the '*' row, else the default
   (alert_rules.RULES). A disabled or muted rule has no row. Deleted sources have none.
+- A rule belonging to one source database type (alert_rules.RULE_KIND) is evaluated only for
+  sources of that type: cdc_ops.sources.source_kind, NULL (no row, or a source from before the
+  column) read as alert_rules.DEFAULT_KIND.
 - Two rules share a key when one escalates the other (mirror_behind → mirror_behind_page,
   new_epoch → recovery_stuck); only the more severe row is returned.
 No runtime imports: the notifier's single-file build inlines this module."""
@@ -19,7 +22,9 @@ from cdc_flight import alert_rules, ops_schema
 VIEW = "alerts"
 # Bumped whenever the view's SQL changes: the notifier replaces the view only when its own
 # version is newer than the stored one, so a rolled-back notifier never downgrades it.
-VERSION = 2  # 2: a source in deleted_sources (delete-source's tombstone) has no alerts
+# 2: a source in deleted_sources (delete-source's tombstone) has no alerts.
+# 3: a rule of another source database type (alert_rules.RULE_KIND) isn't evaluated for a source.
+VERSION = 3
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
@@ -56,7 +61,13 @@ def items(column):
 def sql():
     """The view's SELECT (no CREATE): every column, every rule."""
     rules = _values(
-        (rule, sev, SEVERITY_RANK[sev], -1.0 if default is None else default)
+        (
+            rule,
+            sev,
+            SEVERITY_RANK[sev],
+            -1.0 if default is None else default,
+            alert_rules.RULE_KIND.get(rule),
+        )
         for rule, (sev, default, _) in alert_rules.RULES.items()
     )
     hold_next = _values(sorted(alert_rules.HOLD_NEXT.items()))
@@ -70,7 +81,7 @@ def sql():
     fresh = f"current_timestamp - INTERVAL {OBSERVATION_FRESH_MIN} MINUTE"
     return f"""
 WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version from here
-), rules(rule, severity, rank, default_threshold) AS (VALUES
+), rules(rule, severity, rank, default_threshold, kind) AS (VALUES
     {rules}
 ), hold_next(code, next_step) AS (VALUES
     {hold_next}
@@ -91,10 +102,13 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
              AND coalesce(greatest(o.muted_until, d.muted_until, oa.muted_until, da.muted_until)
                           <= current_timestamp, true) AS active
     FROM srcs s CROSS JOIN rules r
+    LEFT JOIN sources k ON k.source_id = s.source_id
     LEFT JOIN alert_settings o ON o.source_id = s.source_id AND o.rule = r.rule
     LEFT JOIN alert_settings d ON d.source_id = '*' AND d.rule = r.rule
     LEFT JOIN alert_settings oa ON oa.source_id = s.source_id AND oa.rule = '*'
     LEFT JOIN alert_settings da ON da.source_id = '*' AND da.rule = '*'
+    -- a type's own rule only for its sources (alert_rules.RULE_KIND); NULL source_kind: the default
+    WHERE r.kind IS NULL OR r.kind = coalesce(k.source_kind, {_q(alert_rules.DEFAULT_KIND)})
 ), ing AS (
     SELECT source_id, epoch, run_id, status_as_of, last_success_as_of / 1e6 AS ok_s,
            last_failure_at, last_failure_run_id, last_failure_step, last_failure_error,

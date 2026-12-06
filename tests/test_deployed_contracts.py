@@ -22,9 +22,10 @@ SSH = dict(
     host_key="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAILK+PwXOJvhFSMkQ0wJu4YBXl0rNgi3mWQGzfFDe5t6x",
     secret="cdc_ssh",
 )
-# Changed when cdc_ops.sources gained source_kind (the source-kind registry): only the embedded
-# ops_schema differs; alert_rules, alert_view and notifier are byte-identical.
-NOTIFIER_SOURCE_SHA256 = "12ba3c97d5c79da3d8d469a15ce377fc237cbefdb817cf2249697eaf7c5fde80"
+# Changed when alert rules became per source database type (alert_rules.RULE_KIND, the alerts
+# view's VERSION 3): the embedded alert_rules and alert_view differ; ops_schema and notifier are
+# byte-identical. Every organization redeploys its notifier after upgrading (the release notes say so).
+NOTIFIER_SOURCE_SHA256 = "2f7ff9a750e52159df499c645163a06267e846542fadf37f1b2902ca12d769a9"
 STUBS_SHA256 = "32d349c5f552d0c1636d876f9831fdfd765beb4be02f7bf23d2790785d763c08"
 STUBS_BUILT = 37
 # Variants a command refuses (not its setting): pinned too, so acceptance can't drift.
