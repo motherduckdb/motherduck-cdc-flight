@@ -1125,7 +1125,7 @@
     },
     {
       "kind": "env",
-      "module": "sources.postgres.ssh_tunnel",
+      "module": "core.tunnel.ssh",
       "function": "load_key",
       "token": "<key_variable(secret)>",
       "slot": "ssh_key",
