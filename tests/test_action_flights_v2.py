@@ -840,7 +840,7 @@ class RealAddCore:
         from test_ingest_batching import small_transactions
         from test_ingest_pipeline import prepared
 
-        from cdc_flight.ingest import run_once
+        from cdc_flight.core.log.ingest import run_once
         from cdc_flight.sources.postgres.preflight import connect
 
         # Units close only at a run's heartbeat marker (or its end), so every batch
@@ -1163,7 +1163,7 @@ class RealEpochCore:
         from test_ingest_batching import small_transactions
         from test_ingest_pipeline import prepared
 
-        from cdc_flight.ingest import run_once
+        from cdc_flight.core.log.ingest import run_once
         from cdc_flight.sources.postgres.preflight import query
 
         # Units close only at a run's heartbeat marker (or its end), so every batch

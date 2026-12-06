@@ -273,7 +273,7 @@ def test_retained_slot_bootstrap_records_actual_anchor_and_starts_explicitly(
     pg_phase1,  # noqa: F811
     monkeypatch,
 ):
-    from cdc_flight import ingest
+    from cdc_flight.core.log import ingest
     from cdc_flight.sources.postgres import preflight, replication
     from cdc_flight.sources.postgres.replication import ReplicationStream
 
@@ -311,7 +311,7 @@ def test_bootstrap_and_stream_override_noncanonical_dsn_output_options(
 ):
     from psycopg2.extensions import make_dsn, parse_dsn
 
-    from cdc_flight.ingest import run_once
+    from cdc_flight.core.log.ingest import run_once
 
     _, cfg = pg_phase1
     values = parse_dsn(cfg.dsn)
