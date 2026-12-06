@@ -73,7 +73,7 @@ def test_an_action_the_kind_cant_run_is_refused_before_connecting(
     result = json.loads(capsys.readouterr().out.splitlines()[-1])
     action = inputs["CDC_ACTION"]
     assert result["status"] == "refused"
-    assert result["detail"] == f"{action} isn't available for a memory source"
+    assert result["detail"] == f"{action} isn't available for a Memory source"
     assert not result.get("preview_id")
 
 

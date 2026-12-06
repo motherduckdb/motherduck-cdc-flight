@@ -328,7 +328,7 @@ def resolve_kind(args):
             writer = None  # the action Flight refuses its malformed owner settings itself
     writer = writer or os.getenv("CDC_HEARTBEAT_WRITER") or "self"
     if writer == "external" and "standby" not in kind.capabilities:
-        raise errors.SourceMismatch(f"read-replica mode isn't available for a {kind.name} source")
+        raise errors.SourceMismatch(f"read-replica mode isn't available for a {kind.label} source")
     return kind
 
 

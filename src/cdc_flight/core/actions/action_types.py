@@ -25,7 +25,8 @@ class Refused(Exception):
 
 
 # The refusal of an action that needs a capability this Flight's source kind lacks (core/kinds.py:
-# the capability names). Frozen text (tests pin it): a reword is a deliberate change.
+# the capability names), naming the kind by its label ("PostgreSQL"), as owner-facing text does.
+# Frozen text (tests pin it): a reword is a deliberate change.
 CAPABILITY_ABSENT = "{action} isn't available for a {kind} source"
 
 
@@ -37,7 +38,7 @@ def require(capability, action):
 
     kind = kinds.resolved()
     if capability not in kind.capabilities:
-        raise Refused(CAPABILITY_ABSENT.format(action=action, kind=kind.name))
+        raise Refused(CAPABILITY_ABSENT.format(action=action, kind=kind.label))
 
 
 def lsn_or_none(lsn):

@@ -81,6 +81,7 @@ REQUIRED = frozenset(
 class Kind:
     name: str  # the value protocol_v2.source_kind holds; NULL means postgres
     stored: str | None  # what bootstrap writes: None for postgres (no stored byte changes)
+    label: str  # the kind's name in owner-facing text ("PostgreSQL"); equal to its deploy spec's
     section: str  # the deploy file's section for this kind
     capabilities: frozenset
     commands: frozenset
@@ -129,6 +130,7 @@ KINDS = {
     POSTGRES: Kind(
         name=POSTGRES,
         stored=None,
+        label="PostgreSQL",
         section="postgres",
         capabilities=CAPABILITIES - {"resume_token"},
         commands=COMMANDS,
