@@ -29,6 +29,8 @@ REFERENCE = ROOT / "tests/reference"
 
 # Old flat module -> its module since R6. Each old path holds an alias shim.
 MOVED = {
+    "action_base": "core.actions.action_base",
+    "action_flight": "core.actions.action_flight",
     "action_types": "core.actions.action_types",
     "append_action": "core.actions.append_action",
     "append_apply": "core.apply.append_apply",
@@ -99,7 +101,8 @@ MOVED = {
     "type_identity": "sources.postgres.type_identity",
     "unit_progress": "core.log.unit_progress",
     "unit_store": "core.log.unit_store",
-    # The 0.5.0 module cleanup, group 1 (G1a: the redact seam).
+    # The 0.5.0 module cleanup, group 1 (G1a-G1c).
+    "quarantine_flight": "core.actions.quarantine_flight",
     "explain": "core.runtime.explain",
     "flightlog": "core.runtime.flightlog",
     "logredact": "core.runtime.logredact",
@@ -109,11 +112,14 @@ MOVED = {
 MOVED_IN = {
     name: "the 0.5.0 module cleanup"
     for name in (
+        "action_base",
+        "action_flight",
         "explain",
         "flightlog",
         "label_cli",
         "logredact",
         "ops_ingest",
+        "quarantine_flight",
         "run_logs",
         "source_label",
     )
@@ -130,12 +136,9 @@ REFERENCE_SHA256 = "92663499309b32cc2397675664b6cb50752f9200327310d414378bd1749a
 FLAT = {
     "__init__": "the package",
     "cli": "the Flight entry: deployed stubs import cdc_flight.cli",
-    "action_base": "an action Flight module: moves to core.actions in cleanup group 1 (G1c)",
-    "action_flight": "an action Flight module: moves to core.actions in cleanup group 1 (G1c)",
     "delete_source_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "epoch_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "membership_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
-    "quarantine_flight": "an action Flight module: moves to core.actions in cleanup group 1 (G1c)",
     "ingest_backend": "still calls preflight.query directly: a later seam",
     "ingest": "ingest's run loop: moves with the ingest_backend seam",
     "backfill2": "a deprecated alias of backfill's names (not an R6 shim): removed later",
@@ -410,6 +413,18 @@ def test_the_frozen_references_are_unchanged_and_their_imports_resolve():
     assert REF_PATHS <= set(MOVED)
     for name in named:
         importlib.import_module(f"cdc_flight.{name}")
+
+
+def test_the_action_command_modules_are_real_modules_never_aliases():
+    """build_flight and deploy_flights load ACTION_COMMANDS' values with importlib (an Owner
+    class each), which the static alias scan can't see: each value names a module itself,
+    not an old flat path."""
+    from cdc_flight.deploy import build_flight
+
+    for command, module in build_flight.ACTION_COMMANDS.items():
+        assert module not in MOVED, (command, module)
+        assert module in MODULES and not is_shim(MODULES[module]), (command, module)
+        assert importlib.import_module(f"cdc_flight.{module}").Owner
 
 
 def test_ops_schema_stays_stdlib_only():

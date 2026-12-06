@@ -13,12 +13,12 @@ from pathlib import Path
 
 import pytest
 
-from cdc_flight import action_base as base
-from cdc_flight import action_flight as af
 from cdc_flight import delete_source_flight as dsf
 from cdc_flight import epoch_flight as ef
 from cdc_flight import membership_flight as mf
-from cdc_flight import quarantine_flight as qf
+from cdc_flight.core.actions import action_base as base
+from cdc_flight.core.actions import action_flight as af
+from cdc_flight.core.actions import quarantine_flight as qf
 from cdc_flight.core.actions.action_types import parse_lsn
 from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG

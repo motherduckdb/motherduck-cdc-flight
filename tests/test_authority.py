@@ -454,7 +454,7 @@ def test_canary_a_budget_that_drifts_from_the_code_fails():
 def test_canary_a_hard_budget_without_its_evidence_test_fails():
     budget = {"id": "y", "scope": "run", "unit": "s", "target": None, "admission_cap": 15,
               "os_cap": None, "overshoot": "", "owner": "", "enforcer": "code", "hard": True,
-              "code": "const:action_base:PREVIEW_MINUTES", "exhaustion": "",
+              "code": "const:core.actions.action_base:PREVIEW_MINUTES", "exhaustion": "",
               "evidence": "tests/test_action_flight.py::test_does_not_exist",
               "evidence_kind": "test"}  # fmt: skip
     errors = check_budgets([budget])

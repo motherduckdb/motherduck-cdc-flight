@@ -20,8 +20,8 @@ from test_explainer import branches, drift
 from test_phase2 import Harness
 from test_table_actions import LOCAL, OTHER_T, caught_up_items, poisoned, row
 
-from cdc_flight import action_flight as af
-from cdc_flight import quarantine_flight as qf
+from cdc_flight.core.actions import action_flight as af
+from cdc_flight.core.actions import quarantine_flight as qf
 from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import lsn_text

@@ -630,7 +630,7 @@ def test_a_done_table_action_refreshes_only_that_tables_apply_status(stores, tmp
     without waiting for an apply run. A dry run, or any other status, changes nothing."""
     from test_table_actions import act, caught_up_items
 
-    from cdc_flight import action_flight as af
+    from cdc_flight.core.actions import action_flight as af
     from cdc_flight.core.runtime.flightlog import Run
 
     h = Harness(stores, tmp_path)

@@ -404,7 +404,7 @@
   "sites": [
     {
       "kind": "env",
-      "module": "action_base",
+      "module": "core.actions.action_base",
       "function": "parse",
       "token": "<key>",
       "slot": "config",
@@ -419,7 +419,7 @@
     },
     {
       "kind": "env",
-      "module": "action_base",
+      "module": "core.actions.action_base",
       "function": "run_id_from",
       "token": "MOTHERDUCK_FLIGHT_RUN_ID",
       "slot": "run_id",
@@ -434,7 +434,7 @@
     },
     {
       "kind": "env",
-      "module": "action_base",
+      "module": "core.actions.action_base",
       "function": "whois",
       "token": "MOTHERDUCK_FLIGHT_ID",
       "slot": "flight_id",
@@ -449,7 +449,7 @@
     },
     {
       "kind": "env",
-      "module": "action_base",
+      "module": "core.actions.action_base",
       "function": "whois",
       "token": "MOTHERDUCK_FLIGHT_RUN_ID",
       "slot": "run_id",

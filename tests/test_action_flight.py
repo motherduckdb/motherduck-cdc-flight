@@ -26,7 +26,7 @@ from test_explainer import branches, drift
 from test_phase2 import OTHER, Harness, relation_message
 from test_table_actions import LOCAL, OTHER_T, act, caught_up_items, poisoned, row
 
-from cdc_flight import action_flight as af
+from cdc_flight.core.actions import action_flight as af
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import lsn_text
 from cdc_flight.core.runtime.flightlog import Run
@@ -957,7 +957,7 @@ def _flight_requests():
     from cdc_flight import delete_source_flight as ds
     from cdc_flight import epoch_flight as ef
     from cdc_flight import membership_flight as mf
-    from cdc_flight import quarantine_flight as qf
+    from cdc_flight.core.actions import quarantine_flight as qf
 
     pid = str(uuid.uuid4())
     return [
@@ -1163,7 +1163,7 @@ def test_only_accept_types_leaves_the_confirmation_out_of_the_preview_hash():
     decided = dict(type_digest="abc")
     assert af.preview_hash(dry, decided) == af.preview_hash(real, decided)
     # The typed-first literals stay hashed: their real run repeats the dry run's text.
-    from cdc_flight.quarantine_flight import QUARANTINE
+    from cdc_flight.core.actions.quarantine_flight import QUARANTINE
 
     q = dict(CDC_ACTION="quarantine", CDC_TABLE=ITEMS_T, CDC_EXPECTED_EPOCH="1")
     one = af.base.parse({**q, "CDC_CONFIRM": "a", "CDC_DRY_RUN": "1"}, QUARANTINE)

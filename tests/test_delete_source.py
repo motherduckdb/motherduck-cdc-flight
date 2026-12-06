@@ -18,10 +18,10 @@ from test_epoch_pg import confirmed
 from test_explainer import branches, drift
 from test_phase2 import Harness
 
-from cdc_flight import action_flight as af
 from cdc_flight import delete_source as ds
 from cdc_flight import delete_source_flight as df
 from cdc_flight import membership_flight as mf
+from cdc_flight.core.actions import action_flight as af
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.compact import CompactConfig, run_compaction
 from cdc_flight.core.log.ingest_log import IngestLog
