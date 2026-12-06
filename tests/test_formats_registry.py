@@ -105,3 +105,26 @@ def test_a_postgres_format3_store_still_skips_the_cutover():
     )
     log = SimpleNamespace(config=SimpleNamespace(text_binding=binding, format_version=3))
     assert IngestLog2.cut_to_format3(log) is None
+
+
+# Sites that still choose the format as PostgreSQL's whatever the store's kind (41's F1 on #172).
+# Safe while every opener refuses a non-PostgreSQL store (core/kinds.py). C4, which lets a MySQL
+# store exist, must thread the store's kind into each and empty this list: MySQL's cell mapping
+# revision 1 is PostgreSQL format 2's number.
+POSTGRES_ONLY_SITES = {
+    "src/cdc_flight/core/log/ingest_log2.py": 3,
+    "src/cdc_flight/core/log/unit_store.py": 2,
+}
+
+
+def test_the_sites_that_assume_postgres_are_listed():
+    import re
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    found = {}
+    for path in sorted((root / "src").rglob("*.py")):
+        n = len(re.findall(r"by_mapping\(\s*formats\.POSTGRES", path.read_text()))
+        if n:
+            found[path.relative_to(root).as_posix()] = n
+    assert found == POSTGRES_ONLY_SITES

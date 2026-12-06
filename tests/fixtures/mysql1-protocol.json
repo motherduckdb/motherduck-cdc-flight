@@ -1,5 +1,5 @@
 {
- "arrow_schema": "record_kind: uint8\nunit_start_lsn: uint64\nframe_ordinal: uint64\nsource_epoch: uint32\ncommit_lsn: uint64\nevent_ordinal: uint64\ncommit_ts_us: int64\ntxid: uint32\nrelation_id: uint32\nschema_name: string\ntable_name: string\nschema_version: string\nkey_layout_hash: string\nop: string\nold: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nnew: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nold_key: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nnew_key: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nold_tuple_kind: uint8\ntruncate_oids: list<item: uint32>\n  child 0, item: uint32\ntruncate_options: uint8\nend_lsn: uint64\nend_ts_us: int64\ntransaction_digest: string\nwire_length: uint64\nexclusion_hash: string\n-- schema metadata --\nformat: 'mysql1'",
+ "arrow_schema": "record_kind: uint8\nunit_start_lsn: uint64\nframe_ordinal: uint64\nsource_epoch: uint32\ncommit_lsn: uint64\nevent_ordinal: uint64\ncommit_ts_us: int64\ntxid: uint32\nrelation_id: uint32\nschema_name: string\ntable_name: string\nschema_version: string\nkey_layout_hash: string\nop: string\nold: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nnew: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nold_key: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nnew_key: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nold_tuple_kind: uint8\ntruncate_oids: list<item: uint32>\n  child 0, item: uint32\ntruncate_options: uint8\nend_lsn: uint64\nend_ts_us: int64\ntransaction_digest: string\nwire_length: uint64\nexclusion_hash: string\nsource_txn: string\n-- schema metadata --\nformat: 'mysql1'",
  "binding": "b5a0c2ac1701627871d875a49f47e6ee130971e99fb85e07faf52cfb31153f01",
  "cell_tags": [
   0,
@@ -16,6 +16,97 @@
  "exclusion_hash": "f99867301f36957fcd47cab102f38534332e2a34c1b1f71828a601b271d8020f",
  "format_version": 1,
  "mapping_revision": 1,
+ "pass2": {
+  "chunks": [
+   [
+    0,
+    3,
+    596,
+    "fed71f87f79097438c5c1185f865a5f136fe626f352b124d8b0a39dcfdf2a729",
+    "0d702d4066b37024e7d0874c109ec7dd7f3cf7503382ce45ada2a31f8bb61ad9"
+   ],
+   [
+    3,
+    3,
+    621,
+    "332ad8c0122c45e672bdaff6d046652a88fbc49388dde62f067faa0c646e7fd7",
+    "e2f8c8b53a4551d4c6e179dd84c946d9ed36d517abc358de64186edc8ffce9a6"
+   ],
+   [
+    0,
+    3,
+    573,
+    "0b6a9fe220f8d5ddea28435fd6fb057bdc0af16f75b9f3bd56d0c46447f415a0",
+    "3be39e89075388c8dc44470c079932bdffe7a48cf8c82e6b97021888b9eeca4a"
+   ],
+   [
+    0,
+    2,
+    382,
+    "bd8d4747b1238ae2669c995ae78931a8f39d1a430f2c69969baf5d78de4a10c4",
+    "3c7d98b9e668cbe2ea6fdf8601004094d9ecf48f1ad708c89cbe1fbda23d430e"
+   ]
+  ],
+  "commits": [
+   [
+    4294967397,
+    4294967696,
+    "3e11fa47-71ca-11e1-9e33-c80aa9429562:24"
+   ],
+   [
+    4294967697,
+    4294968096,
+    "3e11fa47-71ca-11e1-9e33-c80aa9429562:billing:7"
+   ],
+   [
+    4294968097,
+    4294968196,
+    "3e11fa47-71ca-11e1-9e33-c80aa9429562:25"
+   ],
+   [
+    8589934743,
+    8589935092,
+    "3e11fa47-71ca-11e1-9e33-c80aa9429562:26"
+   ],
+   [
+    8589935093,
+    8589935192,
+    "3e11fa47-71ca-11e1-9e33-c80aa9429562:27"
+   ]
+  ],
+  "renames": [
+   [
+    9,
+    "shop",
+    "items2",
+    4294968196,
+    0
+   ]
+  ],
+  "units": [
+   [
+    4294967396,
+    4294968096,
+    6,
+    1217,
+    "363af4df1c0c9433bf296ffc3fb62d5294cabb2b117a47844035d79422a9ea58"
+   ],
+   [
+    4294968096,
+    8589935092,
+    3,
+    573,
+    "14131c111898d9e37a50dc0580bbb094480fcfe571b91b3c850ac8146b0541ce"
+   ],
+   [
+    8589935092,
+    8589935192,
+    2,
+    382,
+    "3164f2b7c0940305e225dbf75decbc38d18f54c2a76d2c4005364758c68ecc43"
+   ]
+  ]
+ },
  "projections": {
   "new": {
    "kinds": [
