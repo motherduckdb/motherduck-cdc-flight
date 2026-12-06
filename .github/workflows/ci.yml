@@ -78,6 +78,8 @@ jobs:
       CDC_SSH_DIR: ${{ github.workspace }}/tests/ssh/.run
       CDC_TEST_SSH_DIR: ${{ github.workspace }}/tests/ssh/.run
       CDC_TEST_SSH_PROJECT: cdc-ssh
+      # The bastion modules fail instead of skipping when their settings are missing.
+      CDC_REQUIRE_SSH: "1"
       CDC_REQUIRE_ONLINE: "1"
     steps:
       - uses: actions/checkout@v7.0.1
@@ -118,14 +120,22 @@ jobs:
       CDC_REQUIRE_MYSQL: "1"
     steps:
       - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v10.3.0
         with:
           python-version: "3.12"
       - run: uv sync --dev --locked
       - run: tests/mysql/make-certs.sh "$CDC_MYSQL_DIR"
       - run: docker compose -p cdc-mysql --profile mysql up -d --wait ${{ matrix.service }}
-      # The bastion case needs the ssh profile: it runs in the ssh-tunnel job.
-      - run: uv run pytest -q -rs -m "mysql and not ssh" --durations=0
+      # The bastion cases need the ssh profile: they run in the ssh-tunnel job. A skipped or
+      # missing MySQL test fails here too (scripts/ci_mysql.py), not just a missing server.
+      - name: Run and verify the MySQL lane
+        run: |
+          uv run pytest -q -rs -m "mysql and not ssh" --durations=0 \
+            --ignore=tests/test_mysql_ssh.py --ignore=tests/test_ssh_sshd.py \
+            -o junit_family=xunit1 --junitxml="$RUNNER_TEMP/mysql.xml"
+          python3 scripts/ci_mysql.py verify "$RUNNER_TEMP/mysql.xml"
       - if: failure()
         run: docker compose -p cdc-mysql --profile mysql logs ${{ matrix.service }}
 

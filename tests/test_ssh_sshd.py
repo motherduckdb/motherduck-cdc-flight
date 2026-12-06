@@ -28,6 +28,11 @@ DIR = os.environ.get("CDC_TEST_SSH_DIR")
 PROJECT = os.environ.get("CDC_TEST_SSH_PROJECT")
 PORT = int(os.environ.get("CDC_TEST_SSH_PORT", "55722"))
 if not (DIR and PROJECT):
+    # The ssh-tunnel CI job sets CDC_REQUIRE_SSH=1: missing settings fail there, never skip.
+    if os.environ.get("CDC_REQUIRE_SSH") == "1":
+        pytest.fail(
+            "CDC_REQUIRE_SSH=1 but CDC_TEST_SSH_DIR or CDC_TEST_SSH_PROJECT is unset", pytrace=False
+        )
     pytest.skip(
         "needs the ssh compose profile (CDC_TEST_SSH_DIR, CDC_TEST_SSH_PROJECT)",
         allow_module_level=True,
