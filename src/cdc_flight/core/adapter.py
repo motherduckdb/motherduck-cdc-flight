@@ -43,7 +43,10 @@ class Position:
 # them as they are. PostgreSQL's formats 2 and 3 keep their pgoutput-shaped dict (StreamItem's
 # message, through Spool.feed_decoded); no stream produces these yet.
 
-CELL_KINDS = ("value", "null", "unchanged")
+CELL_KINDS = ("value", "null", "unchanged", "invalid")
+# An `invalid` cell's code: the hold a value the source can't represent exactly raises, unless its
+# column is excluded (dev-docs/sources.md). The closed set; the cell never carries source bytes.
+INVALID_CODES = ("zero_date", "undecodable_text")
 OLD_KINDS = ("none", "key", "full")
 OPS = ("insert", "update", "delete")
 IDENTITIES = ("f", "d", "i", "n")
@@ -69,8 +72,11 @@ def _text(value, name):
 
 @dataclass(frozen=True)
 class Cell:
-    """One column's cell: `value` (text), `null` or `unchanged` (a value the source didn't
-    send), never a guess. Excluded cells are the spool's to make, never a source's."""
+    """One column's cell: `value` (text), `null`, `unchanged` (a value the source didn't
+    send), or `invalid` (a value the source can't represent exactly; its `value` is the hold
+    code from INVALID_CODES, never the source's bytes): never a guess. The spool holds the
+    table on an `invalid` cell unless its column is excluded. Excluded cells are the spool's to
+    make, never a source's."""
 
     kind: str
     value: str | None = None
@@ -78,8 +84,10 @@ class Cell:
     def __post_init__(self):
         if self.kind not in CELL_KINDS:
             raise ValueError(f"a cell kind is one of {CELL_KINDS}")
-        if (self.kind == "value") != (type(self.value) is str):
-            raise ValueError("a value cell has text; null and unchanged cells have none")
+        if (self.kind in ("value", "invalid")) != (type(self.value) is str):
+            raise ValueError("value and invalid cells carry text; null and unchanged cells none")
+        if self.kind == "invalid" and self.value not in INVALID_CODES:
+            raise ValueError(f"an invalid cell's code is one of {INVALID_CODES}")
 
 
 def _cells(cells, name):

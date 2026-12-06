@@ -14,6 +14,7 @@ from dataclasses import asdict
 import pyarrow as pa
 
 from cdc_flight.core import adapter as _a
+from cdc_flight.core.errors import InvalidCell
 from cdc_flight.core.log import format2 as _f2
 from cdc_flight.core.log import format3 as _f3
 from cdc_flight.core.log import formats
@@ -60,6 +61,7 @@ _FRAME_ROW_TYPE = pa.struct(FRAME_SCHEMA)
 # The protocol modules a spool can write: format 2 (production) and format 3 (column
 # exclusion; dev-docs/log-format.md, format 3), which no production entry point selects yet.
 PROTOCOLS = {2: _f2, 3: _f3}
+_NULL = _a.Cell("null")  # an excluded invalid cell's placeholder: EXCLUDED and redacted next
 
 
 def _small_frame_table(rows):
@@ -424,12 +426,32 @@ class Spool:
             return self._event(
                 "truncate", None, None, None, message.relation_ids, message.options, wire
             )
-        if message.relation_id not in self.relations:
+        entry = self.relations.get(message.relation_id)
+        if entry is None:
             raise ValueError("missing Relation descriptor")
-        wire = self._record(_m1.encode_change(message, self.identities[message.relation_id]))
-        return self._event(
-            message.op, message.relation_id, message.old, message.new, None, None, wire
+        old, new = (
+            self._settle(entry[0], c, message.relation_id) for c in (message.old, message.new)
         )
+        if (old, new) != (message.old, message.new):
+            message = _a.Change(message.op, message.relation_id, old, new, message.old_kind)
+        wire = self._record(_m1.encode_change(message, self.identities[message.relation_id]))
+        return self._event(message.op, message.relation_id, old, new, None, None, wire)
+
+    @staticmethod
+    def _settle(desc, cells, relation_id):
+        """A change's `invalid` cells, decided under the relation's current exclusion set and
+        before anything is hashed, charged or stored: in an excluded column a placeholder (its
+        cell is EXCLUDED and its bytes redacted, so the frame and digests are those of any
+        value there); in any other column, keys and old images included, the hold."""
+        if cells is None or not any(c.kind == "invalid" for c in cells):
+            return cells
+        if len(cells) != len(desc.names):
+            raise ValueError("tuple/descriptor width mismatch")
+        excluded = set(desc.excluded)
+        for i, cell in enumerate(cells):
+            if cell.kind == "invalid" and i not in excluded:
+                raise InvalidCell(relation_id, desc.names[i], cell.value)
+        return tuple(_NULL if c.kind == "invalid" else c for c in cells)
 
     def _record(self, wire):
         if len(wire) > self.config.max_event_bytes:

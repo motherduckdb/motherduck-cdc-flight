@@ -111,6 +111,8 @@ HOLD_NEXT = {
     "retention_expired": 'the "Resync" action',
     "truncate": 'the "Resync" action',
     "column_unexcluded": 'the "Resync" action',
+    "zero_date": 'replace the value at the source (a valid date or NULL; the NO_ZERO_DATE and NO_ZERO_IN_DATE SQL modes prevent new ones), then the "Resync" action',
+    "undecodable_text": 'fix the value at the source (or store it in a BINARY or BLOB column), then the "Resync" action',
     "pk_replaced": 'the "Resync" action, or the "Start from log" action for an insert-only table',
     "partitions_changed": 'the "Resync" action, or the "Start from log" action for an insert-only table',
     "column_default_fill": 'the "Resync" action, or the "Start from log" action for an insert-only table',
