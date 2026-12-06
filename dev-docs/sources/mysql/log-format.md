@@ -1,0 +1,43 @@
+# MySQL's change-log format: mysql format 1
+
+**Status: draft, not yet frozen.** No MySQL store exists and no entry point selects this format. The
+region below freezes, with a pin in `tests/test_docs.py`, when the golden is complete: the records (now), the
+chunks and units from the spool, and the cell text forms and type ids. After the first MySQL store exists,
+any change to it is a new format version, and any change to a cell's text form is a new cell mapping
+revision, each with its own cutover.
+
+## The contract (draft)
+
+mysql format 1 is format 3 ([log-format.md](../../log-format.md)) with its own digest domain, binding, cell
+mapping and digest payload. Everything not stated here is format 3's: the frame schema, the EVENT and COMMIT
+headers, frame ordinals, chunk and unit rules, the transaction, chunk, chain and unit digests, TRUNCATE
+frames, key projection, and column exclusion and redaction.
+
+- **Identity:** the store records `source_kind = 'mysql'` and `format_version = 1`. FORMAT_VERSION is 1 in
+  every EVENT and COMMIT header, and every digest domain is `cdc-flight:mysql1:`. The cell mapping revision is
+  1, within the mysql line.
+- **The binding** (`core/log/mysql1.py`, `Binding`) records `binlog_format=ROW`, `binlog_row_image=FULL`,
+  `binlog_row_metadata=FULL`, `binlog_row_value_options` empty, `binlog_transaction_compression=OFF`,
+  `time_zone=+00:00` and `zero_date_policy=hold`, which must hold exactly, and the observed
+  `character_set_server` and `lower_case_table_names`. It has no extensions.
+- **The digest payload is a canonical record** that the core encodes from the neutral message
+  (`core.adapter`). It's never the binlog event. It is a byte grammar borrowed from pgoutput v1, with no
+  pgoutput semantics:
+  - Insert, Update and Delete: a tag `I`, `U` or `D`, the core-assigned relation id (Int32 on the wire, a
+    uint32), then the old tuple (`K` or `O`, then TupleData) when there is one, and the new tuple (`N`, then
+    TupleData). TupleData is an Int16 column count, then per cell `t` with an Int32 length and UTF-8 bytes,
+    `n`, or `u`. No `b`.
+  - An update or delete of an `f` relation always carries its full old image (`O`), and under the FULL row
+    image no cell is `u`. The encoder refuses anything else, more than 32767 columns, and a value over
+    2^31−1 bytes.
+  - Truncate: `T`, an Int32 count, an Int8 options (always 0), then each Int32 relation id.
+  - Commit: `C`, flags 0, the Int64 commit and end positions, the Int64 commit time, then the transaction's
+    GTID as an Int32 length and its UTF-8 bytes (`uuid:gno`, or `uuid:tag:gno`).
+  - No streaming, Type or Origin records.
+- **Positions** are an ordered uint64, `(binlog file index << 32) | offset`, for one server identity: an
+  ordered position, not an offset. A transaction's commit position is its GTID event's position plus one; its
+  end is the position after its XID event.
+- **Descriptors** are `descriptor_json` of the neutral Relation (the format-2/3 shape, with `oid` the
+  core-assigned relation id), and type ids are in MySQL's namespace.
+
+The golden is `tests/fixtures/mysql1-protocol.json` (`tests/test_mysql1_protocol.py`).

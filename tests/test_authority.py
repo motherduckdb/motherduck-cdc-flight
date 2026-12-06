@@ -391,6 +391,7 @@ NOT_REACHED = {
     "sources.postgres.type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
     "store": "the executable protocol model, for tests",
+    "core.log.mysql1": "mysql format 1's primitives: no entry point selects the format yet",
     "sources.postgres.adapter": "the composite SourceAdapter, for conformance tests: commands import "
     "the capability modules they use, never it (test_no_command_reaches_the_composite_adapter)",
 }

@@ -1,0 +1,76 @@
+{
+ "arrow_schema": "record_kind: uint8\nunit_start_lsn: uint64\nframe_ordinal: uint64\nsource_epoch: uint32\ncommit_lsn: uint64\nevent_ordinal: uint64\ncommit_ts_us: int64\ntxid: uint32\nrelation_id: uint32\nschema_name: string\ntable_name: string\nschema_version: string\nkey_layout_hash: string\nop: string\nold: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nnew: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nold_key: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nnew_key: struct<values: list<item: string> not null, kinds: list<item: uint8 not null> not null>\n  child 0, values: list<item: string> not null\n      child 0, item: string\n  child 1, kinds: list<item: uint8 not null> not null\n      child 0, item: uint8 not null\nold_tuple_kind: uint8\ntruncate_oids: list<item: uint32>\n  child 0, item: uint32\ntruncate_options: uint8\nend_lsn: uint64\nend_ts_us: int64\ntransaction_digest: string\nwire_length: uint64\nexclusion_hash: string\n-- schema metadata --\nformat: 'mysql1'",
+ "binding": "79eae2fee1836e5e1fede55dbc3239ae073693770b6662e16880ded3d5af617f",
+ "cell_tags": [
+  0,
+  1,
+  2,
+  3,
+  4
+ ],
+ "commit_header": "02000179eae2fee1836e5e1fede55dbc3239ae073693770b6662e16880ded3d5af617f000000010000000000000064fffffffffffffffb00000017000000000000000334343434343434343434343434343434343434343434343434343434343434340000000000000045",
+ "descriptor": "{\"columns\": [[1, \"id\", 8, 0], [0, \"ssn\", 15, 1020], [0, \"v\", 15, 1020], [0, \"note\", 252, 0]], \"identity\": \"f\", \"name\": \"orders\", \"namespace\": \"shop\", \"oid\": 7}",
+ "descriptor_version": "1f3ab0a13dd78f8f9f6b7655ff585358a6359d5233d317feeb059154097331cf",
+ "domain": "cdc-flight:mysql1:",
+ "event_header": "01000179eae2fee1836e5e1fede55dbc3239ae073693770b6662e16880ded3d5af617f000000010000000000000064fffffffffffffffb00000017000000000000000055000000071f3ab0a13dd78f8f9f6b7655ff585358a6359d5233d317feeb059154097331cfb4b8d147b276f2bb1c220adedf02861d89426af1a474b53b95f00095e9e5737df99867301f36957fcd47cab102f38534332e2a34c1b1f71828a601b271d8020f0000000000000029",
+ "exclusion_hash": "f99867301f36957fcd47cab102f38534332e2a34c1b1f71828a601b271d8020f",
+ "format_version": 1,
+ "mapping_revision": 1,
+ "projections": {
+  "new": {
+   "kinds": [
+    3,
+    4,
+    3,
+    4
+   ],
+   "values": [
+    "1",
+    null,
+    "v1",
+    null
+   ]
+  },
+  "new_key": {
+   "kinds": [
+    3
+   ],
+   "values": [
+    "1"
+   ]
+  },
+  "old": {
+   "kinds": [
+    3,
+    4,
+    3,
+    4
+   ],
+   "values": [
+    "1",
+    null,
+    "v0",
+    null
+   ]
+  },
+  "old_key": {
+   "kinds": [
+    3
+   ],
+   "values": [
+    "1"
+   ]
+  }
+ },
+ "records": {
+  "commit": "430000000000000000640000000100000004fffffffffffffffc0000002733653131666134372d373163612d313165312d396533332d6338306161393432393536323a3233",
+  "commit_tagged": "43000000000100000005000000010000007800000000000000000000002e33653131666134372d373163612d313165312d396533332d6338306161393432393536323a62696c6c696e673a37",
+  "delete": "44000000074f00047400000001316e740000000276316e",
+  "insert": "49000000074e0004740000000131740000000b5345435245542d3963343174000000006e",
+  "truncate": "5400000002000000000700000009",
+  "update": "55000000074f0004740000000131740000000b5345435245542d3963343174000000027630740000000af09d849e20c3bc6ec3af4e0004740000000131740000000b5345435245542d39633431740000000276316e",
+  "update_key_change": "55000000074f00047400000001317400000001617400000001627400000001634e0004740000000132740000000161740000000162740000000163"
+ },
+ "redacted_update": "55000000074f00047400000001317874000000027630784e0004740000000131787400000002763178",
+ "unit_header": "00000000000000166364632d666c696768743a6d7973716c313a756e697479eae2fee1836e5e1fede55dbc3239ae073693770b6662e16880ded3d5af617f00000001000000000000005a00000000000000010000000000000064000000000040000000000000000000fa0000000000a0000000000000000013880000000000000001"
+}
