@@ -251,16 +251,34 @@ _LIVE = [
     (re.compile(r"frames_v2_[0-9]{8}"), "frames_v2_<day>"),
     # The stream's start position (a code constant such as '0/0' stays literal).
     (re.compile(r"(LOGICAL )[0-9A-F]{1,8}/[0-9A-F]{1,8}\b"), r"\1<lsn>"),
+]
+# Positions, masked before normalize(): a decimal LSN from 1e11 (a long-lived server's WAL) up to
+# 1e12 has 12 digits, and normalize()'s <hex12> rule would mask it first.
+_POSITIONS = [
     # Only the page's unit bounds: code constants (PG_EPOCH_US, the ordinal multiplier) stay literal.
     (re.compile(r"(unit_start_lsn\s*(?:>=|<=|<|>|=)\s*)[0-9]+"), r"\1<lsn>"),
 ]
 
 
 def live(text):
+    for pattern, token in _POSITIONS:
+        text = pattern.sub(token, text)
     text = normalize(text)
     for pattern, token in _LIVE:
         text = pattern.sub(token, text)
     return text
+
+
+def test_a_twelve_digit_position_is_a_position():
+    """A unit bound past 1e11 is still <lsn>, never <hex12> (a server whose WAL passed ~93 GiB)."""
+    bounds = "WHERE unit_start_lsn>=100290481944 AND unit_start_lsn<99999999"
+    assert live(bounds) == "WHERE unit_start_lsn>=<lsn> AND unit_start_lsn<<lsn>"
+    # Outside a position, an all-digit 12-hex id (a store's random suffix, ~0.4% of them) is
+    # still <hex12>.
+    assert (
+        live('FROM "cdc_p0_123456789012"."sqltext".source')
+        == 'FROM "cdc_p0_<hex12>"."sqltext".source'
+    )
 
 
 def recorded_per_connection(name, sequences):
