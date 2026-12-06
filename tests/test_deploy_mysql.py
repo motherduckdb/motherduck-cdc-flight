@@ -458,3 +458,27 @@ def test_the_redactor_hides_a_mysql_dsn_in_both_spellings(mysql):
 def test_the_package_marker_is_import_free():
     init = Path(credentials.__file__).with_name("__init__.py").read_text()
     assert not [n for n in ast.walk(ast.parse(init)) if isinstance(n, (ast.Import, ast.ImportFrom))]
+
+
+# --- alerts ------------------------------------------------------------------------------------
+
+
+def test_a_postgresql_alert_rule_is_refused_for_a_mysql_source(tmp_path, mysql):
+    for rule in ("slot_lost", "wal_retained", "wal_retained_bytes"):
+        path = file(tmp_path, extra=f"[alerts.{rule}]\nenabled = false\n")
+        assert refused(path) == df.RULE_OF_OTHER.format(rule=rule, label="MySQL")
+    assert refused(file(tmp_path, extra="[alerts.slot_lost]\nenabled = false\n")) == (
+        "[alerts.slot_lost]: slot_lost isn't an alert rule for MySQL sources"
+    )
+    src = df.load_source(
+        file(
+            tmp_path,
+            extra="[alerts]\nmuted_until = 2026-12-01T06:00:00Z\n[alerts.mirror_behind]\nthreshold = 30\n",
+        )
+    )
+    assert [row[0] for row in src.alerts] == ["*", "mirror_behind"]
+
+
+def test_the_organizations_defaults_may_set_any_rule():
+    rows = df.alert_settings({"slot_lost": {"enabled": False}, "mirror_behind": {"threshold": 30}})
+    assert {row[0] for row in rows} == {"slot_lost", "mirror_behind"}

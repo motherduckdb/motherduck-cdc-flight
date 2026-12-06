@@ -71,3 +71,24 @@ def test_the_docs_list_every_rule_with_its_severity():
 def test_not_started_names_the_start_first_copy_action():
     """A not-started table is already enabled: its first copy is what's missing."""
     assert '"Start first copy" action' in alert_rules.HOLD_NEXT["not_started"]
+
+
+def test_per_type_rules_name_real_rules_and_registered_type_names():
+    """RULE_KIND spells the type names out (this module imports nothing): they must be the
+    registries' spellings, and DEFAULT_KIND is what a NULL source_kind means everywhere."""
+    from cdc_flight.core import kinds
+    from cdc_flight.core.log import formats
+
+    assert set(alert_rules.RULE_KIND) <= set(alert_rules.RULES)
+    assert set(alert_rules.RULE_KIND.values()) <= set(formats.kinds())
+    assert alert_rules.DEFAULT_KIND == kinds.POSTGRES == kinds.of_store(None).name
+    assert set(alert_rules.RULE_KIND) == {"wal_retained", "wal_retained_bytes", "slot_lost"}
+
+
+def test_a_rule_applies_to_its_own_type_and_a_neutral_rule_to_every_type():
+    assert alert_rules.applies("slot_lost", "postgres")
+    assert not alert_rules.applies("slot_lost", "mysql")
+    assert alert_rules.applies("new_epoch", "mysql") and alert_rules.applies(
+        "recovery_stuck", "mysql"
+    )
+    assert all(alert_rules.applies(r, "postgres") for r in alert_rules.RULES)

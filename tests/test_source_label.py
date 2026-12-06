@@ -17,6 +17,7 @@ from types import SimpleNamespace
 import duckdb
 import psycopg2
 import pytest
+from kind_fixtures import MEMORY, second_kind  # noqa: F401 (fixture)
 from srcscan import is_shim
 from test_ingest_batching import small_transactions
 from test_ingest_pipeline import prepared
@@ -312,6 +313,33 @@ def test_an_unchanged_label_is_one_read(local, monkeypatch):
     local.execute("UPDATE cdc_ops.main.sources SET label='edited'")
     assert source_label.publish(ops, "cdc_internal", "src", guard) == "written"
     assert local.execute("SELECT label FROM cdc_ops.main.sources").fetchone() == ("billing",)
+
+
+def test_a_postgresql_source_records_no_kind_and_stays_unchanged(local):
+    """Kind.stored is None for postgres: the row's source_kind stays NULL, and a row published
+    before the column (NULL there too) needs no new write."""
+    label_cli.run(local, "cdc_internal", "src", "billing")
+    guard = guard_from_connection(fake())
+    report(local, guard)
+    assert local.execute("SELECT source_kind FROM cdc_ops.main.sources").fetchone() == (None,)
+    ops = Ops(local, "cdc_internal", "src", "cdc_ops")
+    assert source_label.publish(ops, "cdc_internal", "src", guard) == "unchanged"
+
+
+def test_a_baked_non_postgresql_kind_is_recorded_once(local, second_kind):  # noqa: F811
+    """A stub that baked another kind publishes it (the alerts view skips PostgreSQL's rules for
+    it); the next run with the same kind writes nothing."""
+    from cdc_flight.core import kinds
+
+    label_cli.run(local, "cdc_internal", "src", "billing")
+    guard = guard_from_connection(fake())
+    report(local, guard)  # first published as postgres (nothing baked yet)
+    kinds.bake(MEMORY)
+    ops = Ops(local, "cdc_internal", "src", "cdc_ops")
+    assert source_label.publish(ops, "cdc_internal", "src", guard) == "written"
+    row = local.execute("SELECT label, source_kind FROM cdc_ops.main.sources").fetchone()
+    assert row == ("billing", MEMORY)
+    assert source_label.publish(ops, "cdc_internal", "src", guard) == "unchanged"
 
 
 def test_no_truth_row_publishes_no_label(local):

@@ -197,6 +197,28 @@ def test_slot_lost(db, bad):
     assert a["action"] == 'use the "Recover slot" action'
 
 
+def _lost_slot_and_wal(db, source):
+    ingest(db, source=source, ok=ago(hours=2), epoch=3,
+           slots=[slot(wal_status="lost", retained_bytes=60, safe_wal_size=40)])  # fmt: skip
+    deploy(db, source=source)
+
+
+def test_postgresql_rules_skip_a_source_of_another_type(db):
+    """wal_retained, wal_retained_bytes and slot_lost are PostgreSQL's (alert_rules.RULE_KIND): a
+    mysql source's slot data, however it got there, never raises them; neutral rules still do."""
+    _lost_slot_and_wal(db, "my")
+    db.add("sources", source_id="my", written_at=NOW, source_kind="mysql")
+    assert db.rules("my") == ["ingest_absent"]
+
+
+@pytest.mark.parametrize("kind", ["postgres", None, "no row"])
+def test_a_postgres_null_or_unrecorded_kind_keeps_the_postgresql_rules(db, kind):
+    _lost_slot_and_wal(db, "pg")
+    if kind != "no row":
+        db.add("sources", source_id="pg", written_at=NOW, source_kind=kind)
+    assert {"slot_lost", "ingest_absent"} <= set(db.rules("pg"))
+
+
 def test_a_slot_that_cant_decode_pages_for_recover_slot_and_a_resync(db):
     """PostgreSQL's decoding race at slot creation (sources/postgres/capture.py): ingest marks the
     current slot unusable; the slot looks healthy to the catalog."""
@@ -552,7 +574,8 @@ def test_install_on_an_older_releases_cdc_ops(tmp_path):
     con = duckdb.connect()
     con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
     newer = {"standby", "hold_code", "applied_through_commit_ts", "applied_through_epoch",
-             "applied_through_lsn", "limits", "schedule", "interval_s", "schedule_since"}  # fmt: skip
+             "applied_through_lsn", "limits", "schedule", "interval_s", "schedule_since",
+             "source_kind"}  # fmt: skip
     for table, ddl in TABLES_V2.items():
         if table in ("alert_observations", "alert_settings"):
             continue
