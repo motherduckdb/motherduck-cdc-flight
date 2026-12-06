@@ -16,6 +16,7 @@ import pyarrow as pa
 from cdc_flight.core import adapter as _a
 from cdc_flight.core.log import format2 as _f2
 from cdc_flight.core.log import format3 as _f3
+from cdc_flight.core.log import formats
 from cdc_flight.core.log import mysql1 as _m1
 from cdc_flight.core.log.format2 import (
     ABSENT,
@@ -113,15 +114,13 @@ class Spool:
         configuring=None,
         kind="postgres",
     ):
-        # `protocol`: the format written, within the source `kind`'s line (PROTOCOLS for
-        # PostgreSQL; mysql format 1). `exclusions` (format 3's rules): {relation id: column
+        # `protocol`: the format written, within the source `kind`'s line (formats.FORMATS:
+        # PostgreSQL's 2 and 3, mysql's 1). `exclusions` (format 3's rules): {relation id: column
         # names} whose cells are EXCLUDED and redacted before any hash.
-        if kind == _m1.KIND and protocol == _m1.FORMAT_VERSION:
-            self.f = _m1
-        elif kind != "postgres" or protocol not in PROTOCOLS:
+        found = formats.FORMATS.get((kind, protocol))  # the format registry, keyed by kind
+        if found is None:
             raise ValueError("unsupported change-log format")
-        else:
-            self.f = PROTOCOLS[protocol]
+        self.f = found
         # Format 3's frames, headers and column exclusion: format 3, and mysql 1 (its rules are
         # format 3's). mysql 1 reads the neutral message (feed_message), PostgreSQL the
         # pgoutput-shaped dict (feed_decoded).
