@@ -931,7 +931,9 @@ class MD:
     def store_kind(self, source, database=DEFAULT_DATABASE):
         """The source store's protocol_v2.source_kind (None meaning postgres), or "absent" when
         the database, the source's schema or its protocol_v2 table isn't in the catalog. Fails
-        closed: any read error raises (the caller refuses)."""
+        closed: any read error raises, and so does a protocol_v2 without its row (a broken store
+        is never taken for no store); the caller refuses. Like store_lifecycle, it reads
+        DEFAULT_DATABASE: keep the two in step if the store database ever becomes configurable."""
         from cdc_flight.core.runtime.config import quoted
 
         listed = self._rows("SELECT 1 AS x FROM md_all_databases() WHERE alias=?", [database])
@@ -949,7 +951,9 @@ class MD:
             f"SELECT {kinds.SQL} AS kind FROM {quoted(database)}.{quoted(source)}.protocol_v2 p "
             "WHERE id=1"
         )
-        return rows[0]["kind"] if rows else "absent"
+        if not rows:
+            raise LookupError("the store's protocol_v2 has no row")
+        return rows[0]["kind"]
 
     def install_alerts_view(self, database="cdc_ops"):
         """Create or upgrade `database`.main.alerts (alert_view.install), then snapshot it
@@ -1320,7 +1324,10 @@ def store_kind_check(md, src):
 
 def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, everyone=None):
     """One Step per Flight of the source, in ORDER. Reads only. `md` None plans offline against
-    the given listings (an empty organization), without reading a store."""
+    the given listings (an empty organization), without reading a store.
+
+    A store of another source database type stops the whole plan (SystemExit: nothing can be
+    deployed for that source); a deployed Flight of another type refuses its own step."""
     if md is not None:
         store_kind_check(md, src)
     listed = mine if mine is not None else md.flights(True)

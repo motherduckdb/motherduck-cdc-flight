@@ -209,3 +209,41 @@ def test_no_owner_facing_text_names_the_internal_source_kind(tmp_path, memory, c
     assert "source database type memory:" in out
     assert "source_kind" not in out
     assert re.search(r"^plan digest: \w+$", out, re.M)
+
+
+class _Cursor:
+    def __init__(self, rows, names):
+        self._rows, self.description = rows, [(n,) for n in names]
+
+    def fetchall(self):
+        return self._rows
+
+
+class _Con:
+    """md_all_databases lists the store, duckdb_tables has its protocol_v2, and protocol_v2 has
+    `rows` (a broken store when empty)."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def execute(self, sql, params=()):
+        if "md_all_databases" in sql or "duckdb_tables" in sql:
+            return _Cursor([(1,)], ["x"])
+        if "protocol_v2" in sql:
+            return _Cursor(self.rows, ["kind"])
+        return _Cursor([], [])
+
+
+def test_a_store_without_its_protocol_row_fails_closed_not_open(tmp_path, memory):
+    """A protocol_v2 table without its row is a broken store, never "no store": the plan refuses."""
+    assert df.MD(_Con([(None,)])).store_kind("shop") is None  # a PostgreSQL store
+    with pytest.raises(LookupError):
+        df.MD(_Con([])).store_kind("shop")
+    src = df.load_source(file(tmp_path, MEM))
+    md = t.FakeMD()
+    md.store_kind = df.MD(_Con([])).store_kind
+    with pytest.raises(SystemExit) as exc:
+        df.plan(md, src, deploy_golden.VERSION)
+    assert str(exc.value) == (
+        "refused: couldn't read the database type of source shop's store (LookupError); retry"
+    )
