@@ -22,12 +22,9 @@ from test_ingest_batching import small_transactions
 from test_ingest_pipeline import prepared
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
-from cdc_flight import label_cli, ops_ingest
+from cdc_flight.core.ops import label_cli, ops_ingest, source_label
 from cdc_flight.core.ops.ops import Ops
-from cdc_flight.core.runtime.config import ApplyConfig
-from cdc_flight.ingest import run_once
-from cdc_flight.sources.postgres import source_label
-from cdc_flight.sources.postgres.source_label import (
+from cdc_flight.core.ops.source_label import (
     WITHHELD_MATCH,
     WITHHELD_UNREADABLE,
     Guard,
@@ -35,6 +32,9 @@ from cdc_flight.sources.postgres.source_label import (
     mirror_suggestion,
     validate,
 )
+from cdc_flight.core.runtime.config import ApplyConfig
+from cdc_flight.ingest import run_once
+from cdc_flight.sources.postgres.source_label import guard_from_connection
 
 SRC = pathlib.Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
 
@@ -135,7 +135,7 @@ def fake(host="db.abc123xyz.us-east-1.rds.amazonaws.com", **kw):
     ],
 )
 def test_guard_matches(text, withheld):
-    guard = Guard.from_connection(fake())
+    guard = guard_from_connection(fake())
     assert (guard.withheld(text) == WITHHELD_MATCH) is withheld
     assert (guard.withheld("fine", text) == WITHHELD_MATCH) is withheld  # description too
 
@@ -145,7 +145,7 @@ def test_guard_matches(text, withheld):
 )
 def test_tokens_split_on_any_punctuation(text):
     """The description allows ( ) , ; [ ], so they separate words too."""
-    assert Guard.from_connection(fake()).withheld("fine", text) == WITHHELD_MATCH
+    assert guard_from_connection(fake()).withheld("fine", text) == WITHHELD_MATCH
 
 
 def test_concurrent_sets_cannot_share_a_revision(local):
@@ -158,7 +158,7 @@ def test_concurrent_sets_cannot_share_a_revision(local):
 
 
 def test_short_user_and_dbname_are_not_tokens():
-    guard = Guard.from_connection(fake(user="cdc", dbname="app"))
+    guard = guard_from_connection(fake(user="cdc", dbname="app"))
     assert guard.withheld("cdc-orders") is None
     assert guard.withheld("app team") is None
 
@@ -167,13 +167,13 @@ def test_every_listed_host_not_only_the_connected_one():
     con = fake(
         host="primary-node.example.net", listed="primary-node.example.net,standby7.example.net"
     )
-    guard = Guard.from_connection(con)
+    guard = guard_from_connection(con)
     assert guard.withheld("standby7 replica") == WITHHELD_MATCH
     assert guard.withheld("primary-node") == WITHHELD_MATCH
 
 
 def test_hostaddr_is_checked():
-    guard = Guard.from_connection(fake(host="db.local.lan", hostaddr="10.20.30.40"))
+    guard = guard_from_connection(fake(host="db.local.lan", hostaddr="10.20.30.40"))
     assert guard.withheld("x 10.20.30.40") == WITHHELD_MATCH
 
 
@@ -189,12 +189,12 @@ def test_hostaddr_is_checked():
 def test_unreadable_values_withhold(broken):
     con = fake()
     broken(con)
-    guard = Guard.from_connection(con)
+    guard = guard_from_connection(con)
     assert guard.failed and guard.withheld("anything") == WITHHELD_UNREADABLE
 
 
 def test_guard_never_shows_its_values():
-    guard = Guard.from_connection(fake())
+    guard = guard_from_connection(fake())
     assert "s3cret" not in repr(guard) and "abc123" not in repr(guard)
     assert not hasattr(guard, "__dict__")
 
@@ -208,7 +208,7 @@ def test_libpq_resolved_values(pg_dsn, monkeypatch):
     monkeypatch.setenv("PGHOST", host)  # the DSN itself names no host
     con = psycopg2.connect(**options)
     try:
-        guard = Guard.from_connection(con)
+        guard = guard_from_connection(con)
         assert not guard.failed
         assert guard.withheld(f"x {host}") == WITHHELD_MATCH
         assert guard.withheld(f"{options['password']}") == WITHHELD_MATCH
@@ -225,7 +225,7 @@ def test_libpq_resolved_values(pg_dsn, monkeypatch):
         )
     )
     try:
-        guard = Guard.from_connection(con)
+        guard = guard_from_connection(con)
         assert guard.withheld("unreachable-standby") == WITHHELD_MATCH
     finally:
         con.close()
@@ -260,7 +260,7 @@ def report(con, guard, run=[0]):  # noqa: B006 (a run counter)
 
 
 def test_unset_then_set_then_relabel_without_a_rebuild(local):
-    clear = Guard.from_connection(fake())
+    clear = guard_from_connection(fake())
     # Unset: the Dive shows source_id.
     assert report(local, clear) == [
         ("src", "src", True, None, None, local.execute("SELECT current_user").fetchone()[0])
@@ -283,7 +283,7 @@ def test_unset_then_set_then_relabel_without_a_rebuild(local):
 
 def test_withheld_label_is_never_published(local):
     label_cli.run(local, "cdc_internal", "src", "orders main", "abc123xyz cluster")
-    rows = report(local, Guard.from_connection(fake()))
+    rows = report(local, guard_from_connection(fake()))
     assert rows[0][1:5] == ("src", True, WITHHELD_MATCH, None)
     # Unreadable values: withheld too (fail closed).
     rows = report(local, Guard(failed=True))
@@ -294,13 +294,13 @@ def test_withheld_label_is_never_published(local):
 
 def test_no_connection_keeps_the_published_row(local):
     label_cli.run(local, "cdc_internal", "src", "billing")
-    report(local, Guard.from_connection(fake()))
+    report(local, guard_from_connection(fake()))
     assert report(local, None)[0][1] == "billing"  # S4: a run without a guard writes nothing
 
 
 def test_an_unchanged_label_is_one_read(local, monkeypatch):
     label_cli.run(local, "cdc_internal", "src", "billing")
-    guard = Guard.from_connection(fake())
+    guard = guard_from_connection(fake())
     report(local, guard)
     ops = Ops(local, "cdc_internal", "src", "cdc_ops")
     seen = []
@@ -317,9 +317,9 @@ def test_an_unchanged_label_is_one_read(local, monkeypatch):
 def test_no_truth_row_publishes_no_label(local):
     """N2: a row in cdc_ops but none in the change log (a deleted source's label)."""
     label_cli.run(local, "cdc_internal", "src", "billing")
-    report(local, Guard.from_connection(fake()))
+    report(local, guard_from_connection(fake()))
     local.execute("DELETE FROM cdc_internal.main.source_label")
-    assert report(local, Guard.from_connection(fake()))[0][1:4] == ("src", True, None)
+    assert report(local, guard_from_connection(fake()))[0][1:4] == ("src", True, None)
 
 
 def test_a_failed_publish_never_fails_the_status_write(local, monkeypatch):
@@ -329,7 +329,7 @@ def test_a_failed_publish_never_fails_the_status_write(local, monkeypatch):
         raise duckdb.IOException("boom")
 
     monkeypatch.setattr(source_label, "publish", broken)
-    report(local, Guard.from_connection(fake()))
+    report(local, guard_from_connection(fake()))
     assert local.execute("SELECT run_id FROM cdc_ops.main.ingest_status").fetchone() is not None
 
 
@@ -361,10 +361,15 @@ def test_no_flight_reads_a_label_from_config():
             if any(n.endswith("source_label") for n in names):
                 importers.add(".".join(path.relative_to(SRC).with_suffix("").parts))
         assert "CDC_LABEL" not in path.read_text() and "SOURCE_LABEL" not in path.read_text()
-    assert importers == {"sources.postgres.session", "ops_ingest", "label_cli"}
+    assert importers == {
+        "sources.postgres.session",
+        "sources.postgres.source_label",  # PostgreSQL's guard builds the core Guard
+        "core.ops.ops_ingest",
+        "core.ops.label_cli",
+    }
     # The session reaches the label only through the guard, as ingest did before R5d.
     session = (SRC / "sources/postgres/session.py").read_text()
-    assert set(re.findall(r"source_label\.(\w+)", session)) == {"Guard"}
+    assert set(re.findall(r"source_label\.(\w+)", session)) == {"guard_from_connection"}
     # And only ingest calls that guard, as session.label_guard.
     callers = set()
     for path in SRC.rglob("*.py"):

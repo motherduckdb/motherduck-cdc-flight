@@ -11,7 +11,7 @@ from test_compaction import Statements
 from test_ops import ingest_config, observed, ops_db, row  # noqa: F401 (fixture)
 from test_ops_v2 import POSITION, columns, v2_harness
 
-from cdc_flight import ops_ingest
+from cdc_flight.core.ops import ops_ingest
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.sources.postgres.slots import STANDBY_READ, standby_diagnostics
 

@@ -84,7 +84,9 @@ MOVED = {
     "retention_common": "core.log.retention_common",
     "row_security": "sources.postgres.row_security",
     "runtime": "core.runtime.runtime",
-    "source_label": "sources.postgres.source_label",
+    "label_cli": "core.ops.label_cli",
+    "ops_ingest": "core.ops.ops_ingest",
+    "source_label": "core.ops.source_label",
     "spool2": "core.log.spool2",
     "sql_fold": "core.apply.sql_fold",
     "sql_path": "core.apply.sql_path",
@@ -105,7 +107,16 @@ MOVED = {
 }
 # Where a move happened, for its alias text; every other MOVED entry moved in R6.
 MOVED_IN = {
-    name: "the 0.5.0 module cleanup" for name in ("explain", "flightlog", "logredact", "run_logs")
+    name: "the 0.5.0 module cleanup"
+    for name in (
+        "explain",
+        "flightlog",
+        "label_cli",
+        "logredact",
+        "ops_ingest",
+        "run_logs",
+        "source_label",
+    )
 }
 
 # Deployed Flight stubs import these by their flat names (build_flight.STUB and the bake
@@ -125,8 +136,6 @@ FLAT = {
     "epoch_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "membership_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "quarantine_flight": "an action Flight module: moves to core.actions in cleanup group 1 (G1c)",
-    "ops_ingest": "imports sources.postgres.source_label: the source_label split (G1b)",
-    "label_cli": "imports sources.postgres.source_label: the source_label split (G1b)",
     "ingest_backend": "still calls preflight.query directly: a later seam",
     "ingest": "ingest's run loop: moves with the ingest_backend seam",
     "backfill2": "a deprecated alias of backfill's names (not an R6 shim): removed later",

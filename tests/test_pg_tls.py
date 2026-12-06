@@ -21,9 +21,8 @@ import psycopg2
 import pytest
 from test_format2_protocol import binding
 
-from cdc_flight import ops_ingest
 from cdc_flight.core.log.format2 import UnitConfig
-from cdc_flight.core.ops import ops_apply
+from cdc_flight.core.ops import ops_apply, ops_ingest
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.runtime.runtime import open_log
