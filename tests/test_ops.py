@@ -632,7 +632,7 @@ def test_a_done_table_action_refreshes_only_that_tables_apply_status(stores, tmp
     from test_table_actions import act, caught_up_items
 
     from cdc_flight import action_flight as af
-    from cdc_flight.flightlog import Run
+    from cdc_flight.core.runtime.flightlog import Run
 
     h = Harness(stores, tmp_path)
     caught_up_items(h)

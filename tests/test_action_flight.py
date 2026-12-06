@@ -29,7 +29,7 @@ from test_table_actions import LOCAL, OTHER_T, act, caught_up_items, poisoned, r
 from cdc_flight import action_flight as af
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import lsn_text
-from cdc_flight.flightlog import Run
+from cdc_flight.core.runtime.flightlog import Run
 
 ITEMS_T = "public.items"
 # Settings only the owner may set: never declared by an action Flight, never passed

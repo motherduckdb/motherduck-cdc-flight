@@ -23,12 +23,13 @@ import pytest
 from flight_stub import SHA, VERSION, build_flight
 from srcscan import rel, src_files
 
-from cdc_flight import cli, epoch_flight, explain, flightlog, run_logs
+from cdc_flight import cli, epoch_flight
 from cdc_flight.core.backfill.generation_spec import InvariantViolation
 from cdc_flight.core.log import expiry
 from cdc_flight.core.log.ingest_log import SourceMismatch
 from cdc_flight.core.ops import ops
-from cdc_flight.logredact import REDACTED, Redactor
+from cdc_flight.core.runtime import explain, flightlog, run_logs
+from cdc_flight.core.runtime.logredact import REDACTED, Redactor
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -744,3 +745,54 @@ def test_a_failing_logs_write_leaves_the_action_runs_exit_and_audit(
     audit = ops_con.execute("SELECT action, dry_run FROM cdc_ops.main.audit").fetchall()
     assert audit == [("recover-slot", True)]
     assert not ops_con.execute("SELECT count(*) FROM cdc_ops.main.run_logs").fetchone()[0]
+
+
+# --- the redact seam (cleanup G1a): DSN parsing per source kind --------------------------------
+
+
+def test_each_kinds_credential_parser_is_guarded_on_its_own(monkeypatch):
+    """The redactor unions every kind's parser (core.kinds.credential_parsers); one parser
+    failing (a value of another kind) must not drop another's findings, and nothing raises."""
+    from cdc_flight.core import kinds
+    from cdc_flight.sources.postgres import credentials
+
+    def broken(value):
+        raise RuntimeError("a parser that fails")
+
+    monkeypatch.setattr(kinds, "credential_parsers", lambda: (broken, credentials.dsn_parts))
+    dsn = "host=db.example.internal user=role_x password=s3cret-pass dbname=app"
+    redactor = Redactor.from_environ({"CDC_DSN_ENV": "X_DSN", "X_DSN": dsn})
+    assert "s3cret-pass" in redactor.secrets
+    assert redactor.hosts == ["db.example.internal"]
+    assert redactor.users == {"role_x"}
+
+
+def test_a_failing_parser_list_still_redacts_the_known_values(monkeypatch):
+    from cdc_flight.core import kinds
+
+    def no_parsers():
+        raise RuntimeError("no registry")
+
+    monkeypatch.setattr(kinds, "credential_parsers", no_parsers)
+    dsn = "host=db.example.internal password=s3cret-pass"
+    redactor = Redactor.from_environ({"X_DSN": dsn})
+    assert redactor.text(f"saw {dsn}")[0] == f"saw {REDACTED}"
+
+
+@pytest.mark.parametrize(
+    "value", ["mysql://u:pw@h:3306/db", "not a dsn at all ='", "", "host='unclosed"]
+)
+def test_postgres_credentials_never_raise_and_return_empty_for_a_foreign_value(value):
+    """The capability's contract: (passwords, hosts, users), never raising; a value libpq
+    can't parse comes back empty (the redactor tries every kind's parser on every DSN)."""
+    from cdc_flight.sources.postgres import credentials
+
+    found = credentials.dsn_parts(value)
+    assert len(found) == 3 and not any(found)
+
+
+def test_the_registry_offers_postgres_credentials():
+    from cdc_flight.core import kinds
+    from cdc_flight.sources.postgres import credentials
+
+    assert kinds.credential_parsers() == (credentials.dsn_parts,)

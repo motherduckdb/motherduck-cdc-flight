@@ -368,8 +368,8 @@ def stub(
     of a named CA."""
     owner = _settings(command, owner, pg_ca, pg_ca_file)
     ssh = _ssh_settings(command, ssh, token)
-    from cdc_flight import run_logs
     from cdc_flight.core.apply import deletes_mode, drop_mode
+    from cdc_flight.core.runtime import run_logs
 
     if logs_days is not None:
         run_logs.check(logs_days)

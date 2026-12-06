@@ -25,7 +25,6 @@ from dataclasses import asdict, dataclass, fields
 
 import duckdb
 
-from cdc_flight import explain
 from cdc_flight.action_base import (
     EXIT,
     InputError,
@@ -47,13 +46,13 @@ from cdc_flight.action_base import refusal as refusal_line
 from cdc_flight.core.actions.action_types import Refused
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.ops import ops, ops_cleanup
-from cdc_flight.core.runtime import flight_schedules
+from cdc_flight.core.runtime import explain, flight_schedules
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import IngestConfig, heartbeat_writer, identifier
 from cdc_flight.core.runtime.config import table_name as split_table
+from cdc_flight.core.runtime.flightlog import Run
 from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.delete_source import delete_source, preview_delete, source_row
-from cdc_flight.flightlog import Run
 from cdc_flight.sources.postgres import ca as pg_ca
 
 KEYS = FLIGHT_CONFIG["delete-source"]

@@ -637,7 +637,7 @@ def test_a_done_start_from_log_refreshes_apply_status(stores, tmp_path):
     import uuid
 
     from cdc_flight import action_flight as af
-    from cdc_flight.flightlog import Run
+    from cdc_flight.core.runtime.flightlog import Run
 
     env = append_env(stores, start=False)
     con = env.store.con

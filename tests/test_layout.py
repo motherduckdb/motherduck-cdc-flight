@@ -17,6 +17,7 @@ import ast
 import hashlib
 import importlib
 import re
+import sys
 from pathlib import Path
 
 import pytest
@@ -96,11 +97,20 @@ MOVED = {
     "type_identity": "sources.postgres.type_identity",
     "unit_progress": "core.log.unit_progress",
     "unit_store": "core.log.unit_store",
+    # The 0.5.0 module cleanup, group 1 (G1a: the redact seam).
+    "explain": "core.runtime.explain",
+    "flightlog": "core.runtime.flightlog",
+    "logredact": "core.runtime.logredact",
+    "run_logs": "core.runtime.run_logs",
+}
+# Where a move happened, for its alias text; every other MOVED entry moved in R6.
+MOVED_IN = {
+    name: "the 0.5.0 module cleanup" for name in ("explain", "flightlog", "logredact", "run_logs")
 }
 
 # Deployed Flight stubs import these by their flat names (build_flight.STUB and the bake
 # lines); a stub already deployed must keep resolving, so their shims are permanent.
-STUB_PATHS = {"pg_ca", "ssh_tunnel", "drop_mode", "deletes_mode"}
+STUB_PATHS = {"pg_ca", "ssh_tunnel", "drop_mode", "deletes_mode", "run_logs"}
 # The frozen references (tests/reference) import these flat names; they're never edited.
 REF_PATHS = {"config", "ingest_common", "pgoutput", "unit_store"}
 REFERENCE_SHA256 = "92663499309b32cc2397675664b6cb50752f9200327310d414378bd1749aadc8"
@@ -109,18 +119,14 @@ REFERENCE_SHA256 = "92663499309b32cc2397675664b6cb50752f9200327310d414378bd1749a
 FLAT = {
     "__init__": "the package",
     "cli": "the Flight entry: deployed stubs import cdc_flight.cli",
-    "run_logs": "deployed stubs import it by name (logs bake); waits on the logredact split",
-    "logredact": "the redaction chain (run_logs, flightlog, explain): a later redact seam",
-    "flightlog": "logredact chain",
-    "explain": "logredact chain",
-    "action_base": "logredact chain (action Flights)",
-    "action_flight": "logredact chain (action Flights)",
-    "delete_source_flight": "logredact chain (action Flights)",
-    "epoch_flight": "logredact chain (action Flights)",
-    "membership_flight": "logredact chain (action Flights)",
-    "quarantine_flight": "logredact chain (action Flights)",
-    "ops_ingest": "logredact chain",
-    "label_cli": "logredact chain (owner CLI)",
+    "action_base": "an action Flight module: moves to core.actions in cleanup group 1 (G1c)",
+    "action_flight": "an action Flight module: moves to core.actions in cleanup group 1 (G1c)",
+    "delete_source_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
+    "epoch_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
+    "membership_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
+    "quarantine_flight": "an action Flight module: moves to core.actions in cleanup group 1 (G1c)",
+    "ops_ingest": "imports sources.postgres.source_label: the source_label split (G1b)",
+    "label_cli": "imports sources.postgres.source_label: the source_label split (G1b)",
     "ingest_backend": "still calls preflight.query directly: a later seam",
     "ingest": "ingest's run loop: moves with the ingest_backend seam",
     "backfill2": "a deprecated alias of backfill's names (not an R6 shim): removed later",
@@ -140,8 +146,8 @@ FLAT = {
 # by core; the closure stops at them (their own imports are their package's business).
 CAPABILITIES = {
     f"sources.postgres.{name}"
-    for name in ("adapter", "capture", "catalog", "chunks", "faults", "marker", "reads",
-                 "retention", "session", "slots", "snapshot", "stream", "types")
+    for name in ("adapter", "capture", "catalog", "chunks", "credentials", "faults", "marker",
+                 "reads", "retention", "session", "slots", "snapshot", "stream", "types")
 }  # fmt: skip
 # What a capability module may import besides its own package.
 CAPABILITY_IMPORTS = {
@@ -153,7 +159,7 @@ CAPABILITY_IMPORTS = {
 }
 PG_DRIVERS = {"psycopg", "psycopg2"}
 
-SHIM = '''"""Alias: `cdc_flight.{old}` is `cdc_flight.{new}` (moved in R6 of the 0.4.0 refactor).
+SHIM = '''"""Alias: `cdc_flight.{old}` is `cdc_flight.{new}` (moved in {when}).
 Importing either name gives the same module object, so patches and attributes are shared."""
 
 import sys
@@ -311,7 +317,8 @@ def test_each_moved_module_left_one_exact_alias():
     assert shims == set(MOVED)
     for old, new in MOVED.items():
         package, _, name = new.rpartition(".")
-        expected = SHIM.format(old=old, new=new, package=package, name=name)
+        when = MOVED_IN.get(old, "R6 of the 0.4.0 refactor")
+        expected = SHIM.format(old=old, new=new, package=package, name=name, when=when)
         assert (SRC / f"{old}.py").read_text() == expected, old
         assert MODULES[new] and not is_shim(MODULES[new]), new
 
@@ -373,7 +380,7 @@ def test_the_names_deployed_stubs_import_resolve_through_permanent_aliases():
             # Not anchored at the line start: the template's BAKE placeholder precedes one.
             named |= set(re.findall(r"from cdc_flight import (\w+)$", text, re.M))
             named |= set(re.findall(r"from cdc_flight\.(\w+) import \w+$", text, re.M))
-    assert named == STUB_PATHS | {"cli", "run_logs"}
+    assert named == STUB_PATHS | {"cli"}
     assert STUB_PATHS <= set(MOVED)
     for name in named:
         importlib.import_module(f"cdc_flight.{name}")
@@ -394,6 +401,14 @@ def test_the_frozen_references_are_unchanged_and_their_imports_resolve():
     assert REF_PATHS <= set(MOVED)
     for name in named:
         importlib.import_module(f"cdc_flight.{name}")
+
+
+def test_ops_schema_stays_stdlib_only():
+    """The notifier build embeds ops_schema verbatim (build_notifier.MODULES), and core's run_logs
+    imports its RUN_LOGS DDL from the flat module: it must import nothing of the package."""
+    ours, external = imports(MODULES["ops_schema"].read_text())
+    assert ours == set()
+    assert external <= set(sys.stdlib_module_names)
 
 
 def test_no_flat_module_shadows_a_package_module_name_by_accident():

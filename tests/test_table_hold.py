@@ -15,11 +15,11 @@ from test_backfill import drive
 from test_phase2 import assert_mirror_equals_source
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
-from cdc_flight import explain
 from cdc_flight.cli import apply_failed
 from cdc_flight.core.apply.apply import ApplyError, TableResult
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import TableHeld, table_owner
+from cdc_flight.core.runtime import explain
 from cdc_flight.ingest import run_once
 from cdc_flight.membership import add_table, remove_table
 from cdc_flight.sources.postgres.preflight import PreflightError, query
@@ -399,7 +399,7 @@ def test_a_binding_registered_with_a_table_list_still_matches(stores, tmp_path):
 def test_held_tables_are_reported_in_the_ingest_chart(capsys):
     from types import SimpleNamespace
 
-    from cdc_flight.flightlog import Run
+    from cdc_flight.core.runtime.flightlog import Run
 
     log = SimpleNamespace(registry=lambda: [dict(relation_id=9, schema_name="s", table_name="t")])
     explain.tables_held(Run(), log, SimpleNamespace(held={9: ("dropped", "s.t was dropped")}))

@@ -13,11 +13,12 @@ from test_compaction import config as compact_config
 from test_compaction import days_log
 from test_phase2 import Harness
 
-from cdc_flight import delete_source_flight, flightlog, notifier, ops_ingest, ops_schema, run_logs
+from cdc_flight import delete_source_flight, notifier, ops_ingest, ops_schema
 from cdc_flight.core.apply.apply import TableResult
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.ops import ops_apply, ops_cleanup, ops_compact
 from cdc_flight.core.ops.ops import Ops, write_audit
+from cdc_flight.core.runtime import flightlog, run_logs
 
 SOURCE, OTHER = "gone", "kept"
 

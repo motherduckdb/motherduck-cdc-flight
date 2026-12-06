@@ -869,7 +869,7 @@ def _log_run(con, monkeypatch, command, run_id, flight, emit, result):
     from contextlib import redirect_stdout
     from io import StringIO
 
-    from cdc_flight import run_logs
+    from cdc_flight.core.runtime import run_logs
 
     monkeypatch.setenv("MOTHERDUCK_FLIGHT_ID", flight)
     monkeypatch.setenv("MOTHERDUCK_FLIGHT_RUN_ID", f"{flight}-run-0001")
@@ -889,7 +889,7 @@ def logged(tmp_path, monkeypatch):
     one that dropped lines, and another source's run."""
     import logging
 
-    from cdc_flight import flightlog, run_logs
+    from cdc_flight.core.runtime import flightlog, run_logs
 
     path = tmp_path / "cdc_ops.duckdb"
     run_logs._reset()
