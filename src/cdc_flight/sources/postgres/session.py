@@ -27,3 +27,10 @@ def label_guard(con):
 def role(config):
     """PRIMARY, or STANDBY when an external job writes the heartbeat."""
     return positions.role_of(config.heartbeat_writer)
+
+
+def extensions(con):
+    """The database's extension inventory, [(name, version)] by name: database metadata,
+    not session state, read on a regular connection (the binding's verify). Moved
+    verbatim from ingest_backend (the 0.5.0 module cleanup, G2a)."""
+    return pg_connect.query(con, "SELECT extname,extversion FROM pg_extension ORDER BY extname")

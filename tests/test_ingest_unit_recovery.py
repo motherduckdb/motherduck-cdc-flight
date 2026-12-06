@@ -8,7 +8,7 @@ from test_ingest_batching import small_transactions
 from test_ingest_pipeline import prepared, stored_ids, stored_once_any
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
-from cdc_flight.ingest import run_once
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.sources.postgres.preflight import query
 from cdc_flight.sources.postgres.replication import ReplicationStream
 

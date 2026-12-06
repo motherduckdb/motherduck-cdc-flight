@@ -23,9 +23,9 @@ from wire_spool import WireSpool as Spool
 
 from cdc_flight.core.apply.mirror import FORMAT3
 from cdc_flight.core.log import format3 as f3
+from cdc_flight.core.log.ingest_backend import Backend2
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.ops.releases import LOG_READERS
-from cdc_flight.ingest_backend import Backend2
 
 LAYOUT = FIXED[sorted(FIXED)[0]][0]
 
@@ -264,7 +264,7 @@ def test_an_ingest_run_cuts_on_a_format2_day_and_the_mirror_equals_the_source(
     from test_phase2 import assert_mirror_equals_source
 
     from cdc_flight.core.apply.apply2 import Apply2
-    from cdc_flight.ingest import run_once
+    from cdc_flight.core.log.ingest import run_once
 
     source, other, ingest, log, backfill, retention = populated2
     big = f"{source.schema}.big"

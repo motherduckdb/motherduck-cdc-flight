@@ -17,10 +17,10 @@ from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
 from cdc_flight.cli import apply_failed
 from cdc_flight.core.apply.apply import ApplyError, TableResult
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import TableHeld, table_owner
 from cdc_flight.core.runtime import explain
-from cdc_flight.ingest import run_once
 from cdc_flight.membership import add_table, remove_table
 from cdc_flight.sources.postgres.preflight import PreflightError, query
 

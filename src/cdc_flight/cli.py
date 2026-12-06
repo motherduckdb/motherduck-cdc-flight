@@ -148,9 +148,9 @@ def main():
     # Each command imports its own modules, before any I/O (tests/authority_scan.py
     # follows these imports for each command's authority).
     from cdc_flight.bootstrap import bootstrap_log
+    from cdc_flight.core.log.ingest import observe_after_failure, run_once
     from cdc_flight.core.ops import ops_ingest
     from cdc_flight.core.runtime.runtime import open_log
-    from cdc_flight.ingest import observe_after_failure, run_once
     from cdc_flight.sources.postgres import ca as pg_ca
     from cdc_flight.sources.postgres import epoch
     from cdc_flight.sources.postgres.standby import WaitingForPrimary

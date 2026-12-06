@@ -19,8 +19,8 @@ from test_exclusion_ingest import stamp
 from test_exclusion_md import mirror_columns, publish
 
 from cdc_flight.core.apply.exclusion import EXCLUSION
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.ops.releases import IDENTITY_DEFAULT, STAMP
-from cdc_flight.ingest import run_once
 
 DEFAULT_REL = pgstream.relation(OID, "public", "items", "d", COLUMNS)
 

@@ -156,7 +156,7 @@ def test_real_pg_advance_records_requested_and_actual_then_retries_without_advan
     assert repeated.status == "already" and repeated.start_lsn == actual
     assert len(advances) == count
     if offset > 0:
-        from cdc_flight.ingest import run_once
+        from cdc_flight.core.log.ingest import run_once
 
         small_transactions(source, 2, start=100)
         captured = run_once(config, log)

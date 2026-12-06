@@ -72,7 +72,7 @@ def test_reconcile_holds_a_value_changing_retype_and_keeps_a_widening():
 from test_backfill import drive  # noqa: E402
 from test_schema_cases import schema_source  # noqa: E402,F401
 
-from cdc_flight.ingest import run_once  # noqa: E402
+from cdc_flight.core.log.ingest import run_once  # noqa: E402
 from cdc_flight.sources.postgres import type_identity  # noqa: E402
 
 

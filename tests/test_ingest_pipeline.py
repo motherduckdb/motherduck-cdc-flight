@@ -25,11 +25,11 @@ import pytest
 from test_ingest_batching import small_transactions, stored_once
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
-import cdc_flight.ingest as ingest_module
+import cdc_flight.core.log.ingest as ingest_module
 from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.core.log.spool2 import Spool as Spool2
-from cdc_flight.ingest import run_once
 from cdc_flight.sources.postgres.pgoutput import decode
 from cdc_flight.sources.postgres.preflight import check, connect, connection_options, query
 from cdc_flight.sources.postgres.replication import ReplicationStream
@@ -538,7 +538,7 @@ def test_the_loop_waits_rather_than_spins_while_an_append_is_in_flight(
     fmt,
 ):
     """With no WAL arriving during a held append, reads wait (bounded), never spin."""
-    from cdc_flight.ingest_backend import Backend2
+    from cdc_flight.core.log.ingest_backend import Backend2
 
     source, config, log, h = prepared(stores, pg_phase1, monkeypatch, fmt, batch_bytes=1024 * 1024)
     small_transactions(source, 50)
@@ -679,7 +679,7 @@ def test_a_capped_run_closes_its_short_unit_at_the_boundary(
         if stage == "after_start":  # the marker was written before the stream started
             small_transactions(source, 5, start=21)  # the short tail, after the marker
 
-    from cdc_flight.ingest_backend import Backend2
+    from cdc_flight.core.log.ingest_backend import Backend2
 
     backend = Backend2
     monkeypatch.setattr(backend, "drained", lambda self, items: False)  # never drains
@@ -702,7 +702,7 @@ def test_an_open_unit_between_source_commits_is_partial():
     from test_format2_protocol import config as f2_config
     from wire_spool import WireSpool  # this spool is fed wires
 
-    from cdc_flight.ingest_backend import Backend2
+    from cdc_flight.core.log.ingest_backend import Backend2
 
     spool = WireSpool(
         f2_config(),
@@ -787,7 +787,7 @@ def test_the_arrow_budget_moves_batch_cuts_only(stores, pg_phase1, tmp_path, mon
     unit with no terminal yet is exercised, not only cuts between units. At
     chunk_bytes=2048 a 10-commit unit spans two chunks; at 8192 every cut falls between
     units and this fails."""
-    from cdc_flight.ingest_backend import Backend2
+    from cdc_flight.core.log.ingest_backend import Backend2
     from cdc_flight.store import Store
 
     if stores[0].remote:

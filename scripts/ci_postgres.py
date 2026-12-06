@@ -30,6 +30,8 @@ CORE_PG_FILES = {
         "backfill/table_actions.py",
         "log/format2.py",
         "log/format3.py",
+        "log/ingest.py",
+        "log/ingest_backend.py",
         "log/ingest_common.py",
         "log/ingest_log.py",
         "log/ingest_log2.py",
@@ -38,7 +40,68 @@ CORE_PG_FILES = {
         "ops/ops.py",
         "ops/releases.py",
         "runtime/config.py",
+        "runtime/explain.py",  # reads pg_class.reltuples on the source connection (80, 2026-12-06)
         "runtime/runtime.py",
+    )
+}
+# Core files with no PostgreSQL contract: a change to one skips the PostgreSQL tier. Every core
+# file is in exactly one of the two sets (tests/test_ci_postgres.py); one in neither is "full".
+CORE_NEUTRAL_FILES = {
+    CORE / name
+    for name in (
+        "__init__.py",
+        "actions/__init__.py",
+        "actions/action_base.py",
+        "actions/action_flight.py",
+        "actions/action_types.py",
+        "actions/append_action.py",
+        "actions/quarantine_flight.py",
+        "apply/__init__.py",
+        "apply/apply2.py",
+        "apply/apply_run.py",
+        "apply/attach.py",
+        "apply/deletes_mode.py",
+        "apply/drop_mode.py",
+        "apply/exclusion.py",
+        "backfill/__init__.py",
+        "backfill/append_backfill.py",
+        "backfill/backfill.py",
+        "backfill/generation_commands.py",
+        "backfill/generation_spec.py",
+        "backfill/generation_spec_text.py",
+        "backfill/generations.py",
+        "backfill/lifecycle_commands.py",
+        "backfill/lifecycle_spec.py",
+        "backfill/lifecycle_spec_text.py",
+        "backfill/publication_commands.py",
+        "backfill/standby_backfill.py",
+        "backfill/table_set.py",
+        "errors.py",
+        "kinds.py",
+        "log/__init__.py",
+        "log/compact.py",
+        "log/expiry.py",
+        "log/retention.py",
+        "log/retention2.py",
+        "log/retention_common.py",
+        "log/unit_progress.py",
+        "ops/__init__.py",
+        "ops/audits.py",
+        "ops/hold_codes.py",
+        "ops/label_cli.py",
+        "ops/ops_apply.py",
+        "ops/ops_cleanup.py",
+        "ops/ops_compact.py",
+        "ops/ops_ingest.py",
+        "ops/ops_init.py",
+        "ops/source_label.py",
+        "runtime/__init__.py",
+        "runtime/chain.py",
+        "runtime/distribution.py",
+        "runtime/flight_schedules.py",
+        "runtime/flightlog.py",
+        "runtime/logredact.py",
+        "runtime/run_logs.py",
     )
 }
 DIVE_FILES = {"dive/index.html", "dive/gallery.html", "dive/queries.snapshot.json"}
@@ -141,7 +204,7 @@ def path_kind(path, *, has_zones):
         ".html",
     }:
         return "safe"
-    if CORE in path.parents and has_zones and path.suffix == ".py" and path not in CORE_PG_FILES:
+    if has_zones and path in CORE_NEUTRAL_FILES:
         return "safe"
     if (
         path.parent == Path("tests")
