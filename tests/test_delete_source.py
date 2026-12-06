@@ -24,11 +24,11 @@ from cdc_flight import membership_flight as mf
 from cdc_flight.core.actions import action_flight as af
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.compact import CompactConfig, run_compaction
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.flightlog import Run
-from cdc_flight.ingest import run_once
 from cdc_flight.sources.postgres.epoch import begin_epoch
 from cdc_flight.sources.postgres.preflight import query
 
@@ -485,7 +485,7 @@ def test_delete_lines_match_the_chart(stores, populated, capsys):  # noqa: F811
 
 def test_the_failure_path_never_reads_a_tombstoned_slot(monkeypatch):
     """`observe_after_failure` skips a deleting source's slot."""
-    from cdc_flight import ingest
+    from cdc_flight.core.log import ingest
     from cdc_flight.sources.postgres import session
 
     # Ingest connects through the session capability (R5d): the hook goes there.

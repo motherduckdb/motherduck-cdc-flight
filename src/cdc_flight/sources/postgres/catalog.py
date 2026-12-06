@@ -20,3 +20,17 @@ def current_position(session, config):
     """The source's current position for the run's role (a standby's replay position)."""
     # A pg_lsn difference is numeric: psycopg2 returns a Decimal, as today's callers int().
     return Position(int(query(session, current_sql(role_of(config.heartbeat_writer)))[0][0]))
+
+
+def live_columns(session, relation_id):
+    """A table's live columns (pgoutput's filter) and relnatts, in one statement:
+    [(attnum, name, type OID, relnatts)] in attnum order; one row of NULL columns when the
+    table has none, and no row when the OID is gone. Moved verbatim from ingest_backend
+    (the 0.5.0 module cleanup, G2a); the column exclusion's verify reads it."""
+    return query(
+        session,
+        "SELECT a.attnum,a.attname,a.atttypid,c.relnatts FROM pg_class c "
+        "LEFT JOIN pg_attribute a ON a.attrelid=c.oid AND a.attnum>0 AND NOT "
+        "a.attisdropped AND a.attgenerated='' WHERE c.oid=%s ORDER BY a.attnum",
+        [relation_id],
+    )

@@ -169,8 +169,7 @@ def test_a_list_changed_inside_an_open_unit_replays_and_activates_past_the_prefi
     replay as differing, which never completed the unit."""
     from test_exclusion_ingest import stored_anywhere
 
-    from cdc_flight import ingest_backend
-    from cdc_flight.ingest_backend import Backend2
+    from cdc_flight.core.log.ingest_backend import Backend2
 
     side = Side(tmp_path, "c1", "sql", LAYOUT, max_commits=3, apply_options={})
     try:
@@ -189,7 +188,9 @@ def test_a_list_changed_inside_an_open_unit_replays_and_activates_past_the_prefi
         side.log.execute("UPDATE {s}protocol_v2 SET min_reader=?", [ex.EXCLUSION_READER])
         side.log.forget()
         catalog = [(i + 1, c[1], c[2], 3) for i, c in enumerate(columns)]
-        monkeypatch.setattr(ingest_backend, "query", lambda regular, sql, params: catalog)
+        from cdc_flight.sources.postgres import catalog as catalog_capability
+
+        monkeypatch.setattr(catalog_capability, "live_columns", lambda regular, oid: catalog)
         side.log.acquire("writer")
         try:
             recovery = side.log.recovery()

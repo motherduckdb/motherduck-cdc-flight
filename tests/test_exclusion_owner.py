@@ -19,7 +19,7 @@ from cdc_flight import membership
 from cdc_flight.core.actions.action_base import InputError, parse
 from cdc_flight.core.apply import exclusion as ex
 from cdc_flight.core.apply.apply import ApplyError
-from cdc_flight.ingest import run_once
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.membership_flight import MEMBERSHIP
 
 T = "public.items"

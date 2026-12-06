@@ -21,12 +21,12 @@ from test_ingest_batching import small_transactions
 from test_ingest_pipeline import prepared
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
-from cdc_flight import ingest as ingest_module
 from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log import ingest as ingest_module
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import GuardedIngestConflict
 from cdc_flight.core.log.retention2 import Retention2
 from cdc_flight.core.ops import ops_ingest
-from cdc_flight.ingest import run_once
 from cdc_flight.sources.postgres.preflight import query
 
 OLD_DAY = "20000101"

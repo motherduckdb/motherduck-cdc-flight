@@ -27,9 +27,9 @@ from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.backfill.backfill import Backfill
+from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.retention import generation_owner, table_owner
 from cdc_flight.core.runtime.config import BackfillConfig
-from cdc_flight.ingest import run_once
 
 
 def key_value(table, value):

@@ -331,7 +331,7 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
     assert users == ["bootstrap", "sources.postgres.stream"]
     stream = (ROOT / "src/cdc_flight/sources/postgres/stream.py").read_text()
     assert "ReplicationStream(connection_options(config)" in stream
-    assert "stream.open_stream(config" in (ROOT / "src/cdc_flight/ingest.py").read_text()
+    assert "stream.open_stream(config" in (ROOT / "src/cdc_flight/core/log/ingest.py").read_text()
     bootstrap = (ROOT / "src/cdc_flight/bootstrap.py").read_text()
     assert "ReplicationStream(connection_options(config)" in bootstrap
 
@@ -718,7 +718,7 @@ def test_the_tls_state_reaches_every_run_row_writer():
     assert "observed.update(pg_ca.fields())" in cli
     stream = (src / "sources/postgres/stream.py").read_text()  # ingest's stream (R4)
     assert "pg_ca.note_in_use(self.replication.conn.ssl_in_use)" in stream
-    assert "replication.check(backend.verify_session" in (src / "ingest.py").read_text()
+    assert "replication.check(backend.verify_session" in (src / "core/log/ingest.py").read_text()
 
 
 @pytest.mark.postgres
