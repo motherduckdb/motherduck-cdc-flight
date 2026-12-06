@@ -4,8 +4,10 @@ The fast path may only skip the exact validator's cost for a chunk it proves val
 other chunk goes to the exact validator. So for any chunk, valid or corrupted:
 - if the exact validator raises, validate_chunk raises the identical error;
 - if it accepts, validate_chunk returns the same rows on the fields `append` reads.
-Chunks come from the real spool over varied wire; each mutation class targets one
-invariant the fast path re-checks. CDC_TEST_VALIDATE_FUZZ=<n> runs n mutants (default 600).
+Chunks come from the real spool over varied wire, in format 2 and in format 3 with a
+column exclusion (EXCLUDED cells, the exclusion hash in the descriptor identity); each
+mutation class targets one invariant the fast path re-checks. CDC_TEST_VALIDATE_FUZZ=<n>
+runs n mutants per format (default 600).
 """
 
 import os
@@ -16,10 +18,12 @@ import pgstream
 import pyarrow as pa
 import pytest
 from test_format2_protocol import binding, config
+from test_format3_protocol import binding as binding3
 from test_spool2 import relation_for
 from wire_spool import WireSpool as Spool
 
 from cdc_flight.core.log import format2 as f2
+from cdc_flight.core.log import format3 as f3
 from cdc_flight.core.log import ingest_log2 as L
 
 N = int(os.getenv("CDC_TEST_VALIDATE_FUZZ", "600"))
@@ -56,17 +60,21 @@ def _wire(rng):
     return messages
 
 
-def _chunks(seed):
+def _chunks(seed, protocol=2):
+    """Spooled chunks; format 3 excludes relation 101's "v" (102 and 103 have no exclusion,
+    so a chunk mixes descriptors with and without an exclusion hash)."""
     rng = random.Random(seed)
+    v3 = dict(protocol=3, exclusions={101: {"v"}}) if protocol == 3 else {}
     spool = Spool(
         config(),
         {101: ("id",), 102: ("id",), 103: ("id",)},
         900,
         "marker",
-        binding=binding(),
+        binding=binding3() if protocol == 3 else binding(),
         start_lsn=900,
-        unit_config=f2.UnitConfig(max_commits=6, chunk_frames=24),
+        unit_config=(f3 if protocol == 3 else f2).UnitConfig(max_commits=6, chunk_frames=24),
         clock=lambda: 0,
+        **v3,
     )
     out = []
     for wire in _wire(rng):
@@ -87,7 +95,7 @@ def _set(chunk, index, name, value):
     rows = chunk.table.to_pylist()
     rows[index][name] = value
     try:
-        table = pa.Table.from_pylist(rows, schema=f2.FRAME_SCHEMA)
+        table = pa.Table.from_pylist(rows, schema=chunk.table.schema)
     except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError, TypeError):
         return None
     return replace(chunk, table=table)
@@ -97,7 +105,7 @@ def _set_many(chunk, index, changes):
     rows = chunk.table.to_pylist()
     rows[index].update(changes)
     try:
-        table = pa.Table.from_pylist(rows, schema=f2.FRAME_SCHEMA)
+        table = pa.Table.from_pylist(rows, schema=chunk.table.schema)
     except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError, TypeError):
         return None
     return replace(chunk, table=table)
@@ -115,7 +123,7 @@ def _values_shift(rng, chunk):
     rows[a][column] = dict(rows[a][column], values=rows[a][column]["values"] + ["x"])
     rows[b][column] = dict(rows[b][column], values=rows[b][column]["values"][:-1])
     try:
-        return replace(chunk, table=pa.Table.from_pylist(rows, schema=f2.FRAME_SCHEMA))
+        return replace(chunk, table=pa.Table.from_pylist(rows, schema=chunk.table.schema))
     except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError, TypeError):
         return None
 
@@ -158,7 +166,7 @@ def _wire_overflow(rng, chunk):
     for i in rng.sample(picks, 2):
         rows[i]["wire_length"] += 1 << 63
     try:
-        return replace(chunk, table=pa.Table.from_pylist(rows, schema=f2.FRAME_SCHEMA))
+        return replace(chunk, table=pa.Table.from_pylist(rows, schema=chunk.table.schema))
     except (pa.ArrowInvalid, pa.ArrowTypeError, OverflowError, TypeError):
         return None
 
@@ -300,11 +308,71 @@ MUTATIONS = {
 }
 
 
-@pytest.fixture(scope="module")
-def chunks():
-    out = _chunks(7) + _chunks(8)
+def _excluded_cell(rng, chunk):
+    """Format 3: an image's cells against its descriptor's exclusion set. EXCLUDED off the
+    set (at the key, or at a column of a relation without exclusions), a set cell with any
+    other kind, or EXCLUDED carrying a value."""
+    column = rng.choice(["old", "new"])
+    picks = _rows_where(chunk, lambda r: _event(r) and r[column] is not None)
+    if not picks:
+        return None
+    i = rng.choice(picks)
+    image = chunk.table.to_pylist()[i][column]
+    kinds, values = list(image["kinds"]), list(image["values"])
+    j = rng.randrange(len(kinds))
+    kinds[j], values[j] = rng.choice([(4, None), (4, "x"), (1, None), (3, "x"), (2, None)])
+    return _set(chunk, i, column, {"values": values, "kinds": kinds})
+
+
+def _exclusion_identity(rng, chunk):
+    """Format 3: an event's exclusion hash, or a descriptor's exclusion set or hash, no longer
+    matching (the identity is (relation, version, key layout, exclusion hash))."""
+    descs = chunk.descriptors
+    if rng.random() < 0.5 or not descs:
+        picks = _rows_where(chunk, _event)
+        if not picks:
+            return None
+        hashed = [d.exclusion_hash.hex() for d in descs if d.exclusion_hash]
+        value = rng.choice([None, "0" * 64, "wrong", *hashed])
+        return _set(chunk, rng.choice(picks), "exclusion_hash", value)
+    k = rng.randrange(len(descs))
+    d = descs[k]
+    other = f3.exclusion_hash(["id"])
+    changed = rng.choice(
+        [
+            dict(excluded=()),
+            dict(excluded=(0,)),
+            dict(exclusion_hash=None),
+            dict(exclusion_hash=other),
+            dict(excluded=(0,), exclusion_hash=other),  # a consistent set, but on the key
+        ]
+    )
+    return replace(chunk, descriptors=descs[:k] + (replace(d, **changed),) + descs[k + 1 :])
+
+
+MUTATIONS_V3 = {"excluded_cell": _excluded_cell, "exclusion_identity": _exclusion_identity}
+
+
+@pytest.fixture(scope="module", params=[2, 3], ids=["format2", "format3"])
+def chunks(request):
+    out = _chunks(7, request.param) + _chunks(8, request.param)
     assert any(r["op"] == "truncate" for c in out for r in c.table.to_pylist())
+    if request.param == 3:
+        assert all(c.mapping_revision == f3.CELL_MAPPING_REVISION for c in out)
+        # Chunks mixing descriptors with and without an exclusion, and EXCLUDED cells.
+        assert any({bool(d.excluded) for d in c.descriptors} == {True, False} for c in out)
+        assert any(
+            f3.EXCLUDED in (r["new"] or r["old"])["kinds"]
+            for c in out
+            for r in c.table.to_pylist()
+            if _event(r)
+        )
     return out
+
+
+def _mutations(chunks):
+    v3 = chunks[0].mapping_revision == f3.CELL_MAPPING_REVISION
+    return {**MUTATIONS, **MUTATIONS_V3} if v3 else MUTATIONS
 
 
 def test_the_fast_path_takes_valid_chunks_and_matches_the_exact_validator(chunks):
@@ -341,11 +409,12 @@ def test_golden_and_builder_chunks_take_the_fast_path():
 
 def test_mutated_chunks_get_the_exact_validators_outcome(chunks):
     rng = random.Random(20261108)
-    hits = {name: 0 for name in MUTATIONS}  # rejections the exact validator made, per class
+    mutations = _mutations(chunks)
+    hits = {name: 0 for name in mutations}  # rejections the exact validator made, per class
     fast_accepts = 0
     for _ in range(N):
-        name = rng.choice(list(MUTATIONS))
-        mutant = MUTATIONS[name](rng, rng.choice(chunks))
+        name = rng.choice(list(mutations))
+        mutant = mutations[name](rng, rng.choice(chunks))
         if mutant is None:
             continue
         exact = _outcome(L._validate_chunk_rows, mutant)
