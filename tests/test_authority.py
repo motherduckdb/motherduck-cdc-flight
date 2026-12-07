@@ -426,9 +426,9 @@ NOT_REACHED = {
     "alert_view": "the alerts view's SQL, installed by the deploy script (the notifier inlines it)",
     "notifier": "the notifier Flight, built self-contained by scripts/build_notifier.py (no package install)",
     "core.ops.label_cli": "the cdc-flight-label CLI, run outside a Flight",
-    "tables_cli": "the cdc-flight-tables CLI, run outside a Flight",
+    "core.ops.tables_cli": "the cdc-flight-tables CLI, run outside a Flight",
     "core.ops.ops_init": "explicit ops schema initialization, run by an operator",
-    "sources.postgres.type_identity": "the pre-deploy type identity report, run by an operator",
+    "core.apply.type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
     "store": "the executable protocol model, for tests",
     # MySQL's deploy pieces, until the adapter registers the kind in core.kinds (which then reaches

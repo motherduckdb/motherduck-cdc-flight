@@ -212,12 +212,12 @@ measured envelope is in [docs/performance.md](docs/performance.md).
 
 Paths are relative to `src/cdc_flight/`. Each module's docstring describes its role.
 
-- **Entry points and configuration.** `cli.py`, `tables_cli.py`, `label_cli.py`,
+- **Entry points and configuration.** `cli.py`, `core/ops/tables_cli.py`, `core/ops/label_cli.py`,
   and `core/runtime/config.py`.
 - **Source side.** In `sources/postgres/`: `preflight.py`, `connect.py`, `ca.py` and
   `rds_global_ca.py` (TLS roots), `replication.py` (the stream and its feedback),
-  `pgoutput.py` (decoder), `text_settings.py`, `standby.py`, `positions.py`, and
-  `type_identity.py`.
+  `pgoutput.py` (decoder), `text_settings.py`, `standby.py`, and `positions.py`. The type
+  identity report is `core/apply/type_identity.py`; its source read is `catalog.source_types`.
 - **Ingest and the change log.** In `core/log/`: `ingest.py` (the run loop), `ingest_backend.py`,
   `bootstrap.py` (a new store's setup), `ingest_common.py`, `ingest_log.py`, `ingest_log2.py`,
   `spool2.py`, `format2.py`, `unit_store.py`, and `unit_progress.py`. The store opener

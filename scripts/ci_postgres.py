@@ -29,6 +29,7 @@ CORE_PG_FILES = {
         "apply/mirror2.py",
         "apply/sql_fold.py",
         "apply/sql_path.py",
+        "apply/type_identity.py",  # the type identity report reads the source catalog
         "backfill/table_actions.py",
         "log/bootstrap.py",
         "log/format2.py",
@@ -44,6 +45,7 @@ CORE_PG_FILES = {
         "log/unit_store.py",
         "ops/ops.py",
         "ops/releases.py",
+        "ops/tables_cli.py",  # connects to the source: type identity and add/remove
         "runtime/config.py",
         "runtime/explain.py",  # reads pg_class.reltuples on the source connection (80, 2026-12-06)
         "runtime/runtime.py",
