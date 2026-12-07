@@ -96,9 +96,10 @@ def unblock(pair, *transactions):
     query(pair["primary"], "SELECT pg_log_standby_snapshot()")
 
 
-def replayed(pair):
-    """Wait until the standby has replayed everything the primary wrote so far."""
-    (lsn,) = query(pair["primary"], "SELECT pg_current_wal_lsn()")[0]
+def replayed(pair, lsn=None):
+    """Wait until the standby has replayed the given LSN or the primary's current WAL."""
+    if lsn is None:
+        (lsn,) = query(pair["primary"], "SELECT pg_current_wal_lsn()")[0]
     for _ in range(200):
         if query(pair["standby"], "SELECT pg_last_wal_replay_lsn() >= %s::pg_lsn", [lsn])[0][0]:
             return
@@ -152,21 +153,40 @@ def test_a_long_primary_transaction_holds_standby_slot_creation_until_it_ends(pa
     table = name(pair, "t")
     query(pair["primary"], f"CREATE TABLE {table} (id int)")
     long = psycopg2.connect(pair["dsns"]["primary"])
-    creation = Creation(pair, name(pair, "slot"))
+    slot = name(pair, "slot")
+    creation = Creation(pair, slot)
     try:
         query(long, f"INSERT INTO {table} VALUES (1)")  # open, uncommitted
         creation.start()
-        time.sleep(1.0)
-        query(pair["primary"], "SELECT pg_log_standby_snapshot()")
-        time.sleep(3.0)
+        deadline = time.monotonic() + PROMPT + 5
+        while not query(
+            pair["standby"], "SELECT 1 FROM pg_replication_slots WHERE slot_name=%s AND active",
+            [slot],
+        ):  # fmt: skip
+            assert creation.error is None, creation.error
+            assert creation.is_alive(), "creation finished while a primary transaction was open"
+            assert time.monotonic() < deadline, "creation didn't acquire its standby slot"
+            creation.join(0.05)
+
+        (lsn,) = query(pair["primary"], "SELECT pg_log_standby_snapshot()")[0]
+        replayed(pair, lsn)
+        creation.join(3.0)
+        assert creation.error is None, creation.error
         assert creation.is_alive(), "creation finished while a primary transaction was open"
+
         long.commit()
-        query(pair["primary"], "SELECT pg_log_standby_snapshot()")
-        creation.join(PROMPT + 5)
-        assert creation.error is None and not creation.is_alive()
+        # The standby can still be catching up. Supply fresh running-xacts records
+        # until it reaches a consistent point, within the worker's 60 s SQL timeout.
+        deadline = time.monotonic() + 45
+        while creation.is_alive() and (remaining := deadline - time.monotonic()) > 0:
+            query(pair["primary"], "SELECT pg_log_standby_snapshot()")
+            creation.join(min(1.0, remaining))
+        assert creation.error is None, creation.error
+        assert not creation.is_alive(), "creation didn't complete after the primary committed"
     finally:
         unblock(pair, long)
-        creation.join(PROMPT + 5)
+        if creation.ident is not None:
+            creation.join(PROMPT + 5)
 
 
 # Item 2: EXPORT_SNAPSHOT on a standby, imported in a second session -------------------------
