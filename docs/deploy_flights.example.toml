@@ -32,7 +32,8 @@ tables = ["public.orders", "public.customers"]   # keyed tables only; append tab
 create_objects = true          # preflight creates only what's missing (the slot, per the DBA script)
 
 [ingest]
-enabled = false                # true turns on ingest's */3 schedule (setup.md: after approval)
+enabled = false                # true turns on the ingest Flight's schedule (setup.md: after approval)
+# schedule = "*/3 * * * *"   # used once enabled = true; every 2 min to hourly
 
 [destructive]
 enabled = true                 # the epoch and delete-source Flights (the Dive's Danger zone)
