@@ -176,3 +176,42 @@ def test_apply_holds_the_keyed_table_needs_resync_at_the_cut(tmp_path):
         "1",
         "2",
     ]  # nothing at or after the cut (the unit start) is applied
+
+
+def _generation_pin(side, lsn, add=True):
+    if add:
+        side.log.execute(
+            "INSERT INTO {s}retention_pins (owner,kind,relation_id,generation_id,source_epoch,"
+            "pinned_lsn,created_at,updated_at) VALUES (?,'generation',?,?,1,?,"
+            "current_timestamp,current_timestamp)",
+            ["generation:g1", OID, "g1", lsn],
+        )
+    else:
+        side.log.execute("DELETE FROM {s}retention_pins WHERE owner='generation:g1'")
+
+
+def test_a_running_resync_makes_each_invalid_change_a_new_row(tmp_path):
+    """B1: while a generation is registered the table pin is still the old generation's
+    (it moves only at publication), so an invalid change after the resync's snapshot writes a
+    row and bumps the key version, holding the generation, instead of being absorbed by the
+    hold before it. With no generation pin, it's absorbed again (R3a)."""
+    side = _side(tmp_path)
+    _append(side, _txn(side, 100, "1", hold="zero_date") + _txn(side, 110, "2"))
+    ((first, *_),) = _rows(side)
+    _generation_pin(side, 150)  # the resync's snapshot, past the hold; the table pin is at S
+    _append(side, _txn(side, 200, "3", hold="zero_date") + _txn(side, 210, "4"))
+    assert [(r[0], r[3]) for r in _rows(side)] == [(first, 100), (first + 1, 200)]
+    assert _key_version(side) == first + 1
+    _generation_pin(side, None, add=False)
+    _append(side, _txn(side, 300, "5", hold="zero_date") + _txn(side, 310, "6"))
+    assert len(_rows(side)) == 2  # no generation and the table pin before it: absorbed
+
+
+def test_with_no_pin_at_all_and_no_generation_it_is_absorbed(tmp_path):
+    """3e's question (41's answer): a missing table pin (compaction expiry, removal) with no
+    generation running skips; a generation registered later snapshots after the change."""
+    side = _side(tmp_path)
+    _append(side, _txn(side, 100, "1", hold="zero_date") + _txn(side, 110, "2"))
+    side.log.execute("DELETE FROM {s}retention_pins WHERE owner=?", [f"table:{OID}"])
+    _append(side, _txn(side, 200, "3", hold="zero_date") + _txn(side, 210, "4"))
+    assert len(_rows(side)) == 1

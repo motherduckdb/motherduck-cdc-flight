@@ -1791,8 +1791,15 @@ class IngestLog2(LogBase):
         - none while a key change is queued (pending_keys_v2) or a validation hold is in
           force: that one ends in a resync, which covers the omitted change;
         - none while the newest row is already an invalid hold that no generation has passed
-          (the table pin before its new_from_lsn, or no pin): one row per hold, and a new one
-          for an invalid change after the resync's snapshot."""
+          and no generation is running: one row per hold while the table waits. Passed: the
+          table pin at or after the row's (epoch, new_from_lsn). Running: any
+          generation:<id> pin for the relation. While a resync runs, the table pin is still
+          the old generation's (it moves only at publication), so each invalid change then
+          writes a row: keyed, the key version bump holds the generation; append, its
+          HOLD_POSITION falls in (pin, high] and catalog_change fails it. Skipping with no
+          generation pin is safe: register_generation commits before the generation takes
+          its snapshot, and ingest decodes the change before this append transaction, so a
+          generation registered after this read snapshots after the change."""
         if self._spool is not None:
             self.invalid_pending += tuple(self._spool.drain_invalid_holds())
         reach = {}
@@ -1821,12 +1828,15 @@ class IngestLog2(LogBase):
                 [oid],
             ).fetchone()
             if newest is not None and newest[1] in INVALID_CODES:
-                pin = self.execute(
-                    "SELECT source_epoch,pinned_lsn FROM {s}retention_pins WHERE owner=?",
-                    [f"table:{oid}"],
+                pin, running = self.execute(
+                    "SELECT (SELECT {'epoch':source_epoch,'lsn':pinned_lsn} FROM "
+                    "{s}retention_pins WHERE owner=?),(SELECT count(*)>0 FROM "
+                    "{s}retention_pins WHERE kind='generation' AND relation_id=?)",
+                    [f"table:{oid}", oid],
                 ).fetchone()
-                if pin is None or (pin[0], pin[1]) < (newest[3], newest[2]):
-                    continue  # still held by an invalid hold no generation has passed
+                passed = pin is not None and (pin["epoch"], pin["lsn"]) >= (newest[3], newest[2])
+                if not running and not passed:
+                    continue  # still held by an invalid hold, and no resync is running
             version = max(key_version, newest[0] if newest else 0) + 1
             self.execute(
                 "INSERT INTO {s}key_changes (relation_id,version,key_columns,cut_lsn,"

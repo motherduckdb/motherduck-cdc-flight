@@ -104,3 +104,38 @@ def test_a_new_snapshot_clears_an_insert_only_tables_hold(schema_source):  # noq
     ingest_once(ingest, log)
     assert apply.apply_table(table, "a2").status == "caught_up"
     assert _mirror_rows(apply, table) == _source_rows(source, name)
+
+
+@PG
+def test_an_invalid_change_during_a_resync_never_publishes_a_clean_mirror(schema_source):  # noqa: F811
+    """B1: an invalid change after the resync's snapshot and before its publication. The table
+    pin is still the old generation's, so only the running generation's pin makes ingest write
+    the hold; the resync then fails, or publishes into a table that's still held. Never a
+    mirror that silently lacks the change."""
+    source, ingest, log, backfill, apply = schema_source
+    name = "t_default"
+    table = f"{source.schema}.{name}"
+    assert drive(backfill, table, ingest, log).status == "published"
+    ingest_once(ingest, log)
+    assert apply.apply_table(table, "a0").status == "caught_up"
+    relation_id = apply.registered(table)[0]
+    unit, commit = insert_then_ingest(source, ingest, log, name, (100, "x", 1))
+    write_hold(log, relation_id, "a", unit, commit)
+    assert apply.apply_table(table, "a1").status == "needs_resync"
+    placed = []
+
+    def mid_resync(result):
+        running = log.execute(
+            "SELECT count(*) FROM {s}retention_pins WHERE kind='generation' AND relation_id=?",
+            [relation_id],
+        ).fetchone()[0]
+        if not placed and running:  # registered: its snapshot predates what commits now
+            placed.append(insert_then_ingest(source, ingest, log, name, (101, "y", 2)))
+            write_hold(log, relation_id, "a", *placed[0])
+
+    result = drive(backfill, table, ingest, log, between=mid_resync)
+    assert placed, "the test needs a running generation to place the change in"
+    assert len(holds(log, relation_id)) == 2
+    ingest_once(ingest, log)
+    after = apply.apply_table(table, "a2")
+    assert result.status == "failed" or after.status == "needs_resync", (result, after)

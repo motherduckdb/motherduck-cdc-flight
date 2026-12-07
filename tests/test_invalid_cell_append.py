@@ -131,3 +131,27 @@ def test_other_catalog_holds_keep_their_cut(stores):
     reasoned(env, 1, "partitions_changed")
     assert passed_catalog_version(env.apply, OTHER, 1, CUT) == 1
     catalog_change(env.apply, dict(relation_id=OTHER, epoch=1, pin_lsn=CUT), COMMIT + 100)
+
+
+@LOCAL
+def test_a_running_append_resync_gets_a_new_row_and_catalog_change_fails_it(stores):
+    """B1, insert-only: during a resync (a generation pin registered, the table pin still the
+    old one) an invalid change writes a new row, and the generation's catalog check fails on
+    it: its HOLD_POSITION (the change's commit) is in (pin, high]."""
+    env = append_env(stores)
+    env.commit(ins("1", "a"))
+    held(env, ins("2", "b"))
+    ((_, _, first_commit, _, _),) = holds(env)
+    snapshot = env.lsn + 5  # the resync's snapshot, past the first hold
+    env.store.con.execute(
+        f"INSERT INTO {env.log.prefix}retention_pins (owner,kind,relation_id,generation_id,"
+        "source_epoch,pinned_lsn,created_at,updated_at) VALUES ('generation:g1','generation',"
+        "?,'g1',1,?,current_timestamp,current_timestamp)",
+        [OTHER, snapshot],
+    )
+    env.lsn = snapshot + 10
+    second = held(env, ins("3", "c"))
+    assert [h[2] for h in holds(env)] == [first_commit, second]
+    gen = dict(relation_id=OTHER, epoch=1, pin_lsn=snapshot)
+    with pytest.raises(GenerationFailed, match="zero_date"):
+        catalog_change(env.apply, gen, second + 100)
