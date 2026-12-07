@@ -218,7 +218,7 @@ def drain_only_units(monkeypatch):
     PostgreSQL 13/14 pgoutput sends other sessions' transactions as empty members, so
     under parallel tests on a slow runner those limits fall at arbitrary points. A test
     that asserts where units start or end pins them out of reach."""
-    from cdc_flight import bootstrap
+    from cdc_flight.core.log import bootstrap
     from cdc_flight.core.log.format3 import UnitConfig  # bootstrap's (a new store is format 3)
 
     monkeypatch.setattr(

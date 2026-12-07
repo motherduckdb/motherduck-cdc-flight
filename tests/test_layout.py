@@ -110,6 +110,8 @@ MOVED = {
     "flightlog": "core.runtime.flightlog",
     "logredact": "core.runtime.logredact",
     "run_logs": "core.runtime.run_logs",
+    # G2b.
+    "bootstrap": "core.log.bootstrap",
 }
 # Where a move happened, for its alias text; every other MOVED entry moved in R6.
 MOVED_IN = {
@@ -117,6 +119,7 @@ MOVED_IN = {
     for name in (
         "action_base",
         "action_flight",
+        "bootstrap",
         "explain",
         "flightlog",
         "ingest",
@@ -153,7 +156,6 @@ FLAT = {
     "tables_cli": "PostgreSQL and core in one module: a later split",
     "store": "the store's kind dispatch (R7)",
     "source": "the source's kind dispatch (R7)",
-    "bootstrap": "PostgreSQL and core in one module: the bootstrap split",
     "ops_schema": "the notifier build embeds it by flat name (build_notifier.MODULES)",
     "alert_rules": "the notifier build embeds it by flat name (build_notifier.MODULES)",
     "alert_view": "the notifier build embeds it by flat name (build_notifier.MODULES)",

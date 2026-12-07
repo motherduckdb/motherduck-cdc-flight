@@ -17,6 +17,7 @@ from cdc_flight.sources.postgres.positions import (
     slots_now,
 )
 from cdc_flight.sources.postgres.preflight import qualified
+from cdc_flight.sources.postgres.standby import adopted_slot_warning  # noqa: F401  (bootstrap's warning)
 
 # Replica capture: B (the replay position) and the standby's diagnostics, one read.
 # pg_stat_wal_receiver's status and contact columns are NULL without pg_read_all_stats,

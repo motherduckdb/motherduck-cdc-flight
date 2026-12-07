@@ -17,6 +17,31 @@ def open_stream(config, *, fence):
     return PostgresStream(stream, config.max_event_bytes)
 
 
+def source_binding(config):
+    """Observe the actual replication session, before streaming or provisioning: the output
+    settings on a walsender session, the extension inventory and the server's major version.
+    Moved verbatim from bootstrap (the 0.5.0 module cleanup, G2b); the extension read is
+    session.extensions."""
+    from cdc_flight.core.log.format2 import OUTPUT_SETTINGS
+    from cdc_flight.core.log.format3 import Binding
+    from cdc_flight.sources.postgres import session
+    from cdc_flight.sources.postgres.preflight import connect
+    from cdc_flight.sources.postgres.replication import ReplicationStream
+
+    regular = connect(config)
+    replication = None
+    try:
+        replication = ReplicationStream(connection_options(config))
+        settings = tuple((name, replication.show(name)) for name in OUTPUT_SETTINGS)
+        extensions = tuple(session.extensions(regular))
+        major = int(replication.show("server_version_num")) // 10000
+        return Binding(config.source_id, settings, extensions), major
+    finally:
+        if replication is not None:
+            replication.close()
+        regular.close()
+
+
 class PostgresStream:
     def __init__(self, replication, max_event_bytes):
         self.replication = replication

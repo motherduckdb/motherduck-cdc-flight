@@ -512,7 +512,7 @@ def test_append_guard_detects_a_concurrent_writer(tmp_path):
 @pytest.mark.postgres
 @pytest.mark.parametrize("stores", ["local"], indirect=True)
 def test_run_once_counts(stores, pg_phase1, drain_only_units):  # noqa: F811
-    from cdc_flight.bootstrap import bootstrap_log
+    from cdc_flight.core.log.bootstrap import bootstrap_log
 
     source, base = pg_phase1
     # One append, at the drain: no flush on time or bytes (on PostgreSQL 13 other
@@ -597,7 +597,7 @@ def test_run_once_counts(stores, pg_phase1, drain_only_units):  # noqa: F811
 @pytest.mark.postgres
 @pytest.mark.parametrize("stores", ["local"], indirect=True)
 def test_key_projection_is_read_once_even_when_a_run_flushes_many_batches(stores, pg_phase1):  # noqa: F811
-    from cdc_flight.bootstrap import bootstrap_log
+    from cdc_flight.core.log.bootstrap import bootstrap_log
 
     source, base = pg_phase1
     counting = Counting(stores[0].con, f'"{base.database}"."{base.source_id}".')
@@ -622,7 +622,7 @@ def test_key_projection_is_read_once_even_when_a_run_flushes_many_batches(stores
 
 @pytest.mark.parametrize("stores", ["local"], indirect=True)
 def test_cli_shaped_run_limits_registration_reads_to_setup_and_registry_refresh(stores, pg_phase1):  # noqa: F811
-    from cdc_flight.bootstrap import bootstrap_log
+    from cdc_flight.core.log.bootstrap import bootstrap_log
     from cdc_flight.core.runtime.runtime import open_log
 
     _, base = pg_phase1

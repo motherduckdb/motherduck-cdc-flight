@@ -18,7 +18,6 @@ from psycopg2 import sql
 from psycopg2.extras import Json
 from wire_spool import WireSpool as Spool2
 
-from cdc_flight.bootstrap import bootstrap_log
 from cdc_flight.core.apply.apply import ApplyError, FenceLost
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.apply.mirror import (
@@ -30,6 +29,7 @@ from cdc_flight.core.apply.mirror import (
     fold,
     reconcile,
 )
+from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.format2 import Binding, UnitConfig
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2

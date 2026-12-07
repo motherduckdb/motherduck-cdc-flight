@@ -218,8 +218,8 @@ Paths are relative to `src/cdc_flight/`. Each module's docstring describes its r
   `rds_global_ca.py` (TLS roots), `replication.py` (the stream and its feedback),
   `pgoutput.py` (decoder), `text_settings.py`, `standby.py`, `positions.py`, and
   `type_identity.py`.
-- **Ingest and the change log.** The flat entry modules are `ingest.py`, `ingest_backend.py`,
-  and `bootstrap.py`. In `core/log/`: `ingest_common.py`, `ingest_log.py`, `ingest_log2.py`,
+- **Ingest and the change log.** In `core/log/`: `ingest.py` (the run loop), `ingest_backend.py`,
+  `bootstrap.py` (a new store's setup), `ingest_common.py`, `ingest_log.py`, `ingest_log2.py`,
   `spool2.py`, `format2.py`, `unit_store.py`, and `unit_progress.py`. The store opener
   is `core/runtime/runtime.py`. See [the log contract](dev-docs/log-format.md).
 - **Apply.** In `core/apply/`: `apply.py`, `apply_run.py`, `mirror.py`, `mirror2.py`,

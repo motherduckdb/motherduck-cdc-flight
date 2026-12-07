@@ -16,7 +16,7 @@ from dataclasses import replace
 import psycopg2
 import pytest
 
-from cdc_flight.bootstrap import bootstrap_log
+from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.runtime.runtime import _catalog
