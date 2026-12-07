@@ -9,8 +9,7 @@ import duckdb
 import psycopg2
 import pytest
 
-from cdc_flight import membership
-from cdc_flight.core.actions import action_flight
+from cdc_flight.core.actions import action_flight, membership
 from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.backfill import append_backfill
 from cdc_flight.core.backfill import standby_backfill as sb

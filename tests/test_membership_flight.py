@@ -24,9 +24,9 @@ from test_schema_cases import CASES, schema_source  # noqa: F401 (fixture)
 from test_table_actions import LOCAL, caught_up_items
 from test_table_hold import add_to_publication, ingest_once, recreate
 
-from cdc_flight import membership
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.actions import action_flight as af
+from cdc_flight.core.actions import membership
 from cdc_flight.core.log.ingest_log import IngestLog, LeaseBusy
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.flightlog import Run
@@ -778,7 +778,7 @@ def test_membership_main_records_who_started_the_run(stores, tmp_path, monkeypat
 def test_a_started_append_add_drops_its_start_from_log_step():
     """Once an add's backfill starts, its "run backfill" step goes, and for an append add
     the start-from-log step too (the snapshot starts its first generation)."""
-    from cdc_flight import membership
+    from cdc_flight.core.actions import membership
     from cdc_flight.membership_flight import started_steps
 
     table = "public.t"

@@ -34,3 +34,37 @@ def live_columns(session, relation_id):
         "a.attisdropped AND a.attgenerated='' WHERE c.oid=%s ORDER BY a.attnum",
         [relation_id],
     )
+
+
+# Table resolution and validation (membership's add-table and column exclusion). preflight owns
+# the bodies, which its own check also runs; these are the capability's names for them (the 0.5.0
+# module cleanup, G2c).
+def resolve(session, schema, table):
+    """The table's (oid, relkind, replica identity, ...) or None (preflight.resolve)."""
+    return preflight.resolve(session, schema, table)
+
+
+def validate_table(session, name, found, **options):
+    """A keyed or keyless table's capture checks (preflight.validate_table); raises
+    PreflightError with the owner's remedy."""
+    return preflight.validate_table(session, name, found, **options)
+
+
+def validate_append(session, name, found, **options):
+    """An append-mode table's capture checks (preflight.validate_append)."""
+    return preflight.validate_append(session, name, found, **options)
+
+
+def qualifying_unique_indexes(session, oid):
+    """The unique indexes a keyless table could use as its replica identity."""
+    return preflight.qualifying_unique_indexes(session, oid)
+
+
+def identity_statements(name, indexes):
+    """The owner's REPLICA IDENTITY USING INDEX statements (preflight.identity_statements)."""
+    return preflight.identity_statements(name, indexes)
+
+
+def full_statement(name):
+    """The owner's REPLICA IDENTITY FULL statement (preflight.full_statement)."""
+    return preflight.full_statement(name)

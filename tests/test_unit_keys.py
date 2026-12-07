@@ -162,7 +162,8 @@ def test_partial_membership_refuses_before_apply_fence_or_preview_spend(
     dry_run,
     monkeypatch,
 ):
-    from cdc_flight import membership
+    from cdc_flight.core.actions import membership
+    from cdc_flight.sources.postgres import catalog as pg_catalog
 
     log2.append(build(log2)[:1], partition_day="20261106")
     log2.release()
@@ -170,7 +171,7 @@ def test_partial_membership_refuses_before_apply_fence_or_preview_spend(
     def forbidden(*args, **kwargs):
         pytest.fail("a partial membership action reached an external read/fence/spend")
 
-    monkeypatch.setattr(membership, "resolve", forbidden)
+    monkeypatch.setattr(pg_catalog, "resolve", forbidden)
     apply = SimpleNamespace(active_generation=forbidden, state=forbidden)
     options = dict(dry_run=dry_run, check=forbidden, consume=forbidden)
     if action == "remove":

@@ -112,6 +112,8 @@ MOVED = {
     "run_logs": "core.runtime.run_logs",
     # G2b.
     "bootstrap": "core.log.bootstrap",
+    # G2c.
+    "membership": "core.actions.membership",
 }
 # Where a move happened, for its alias text; every other MOVED entry moved in R6.
 MOVED_IN = {
@@ -125,6 +127,7 @@ MOVED_IN = {
         "ingest",
         "ingest_backend",
         "label_cli",
+        "membership",
         "logredact",
         "ops_ingest",
         "quarantine_flight",
@@ -152,7 +155,6 @@ FLAT = {
     "membership_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "backfill2": "a deprecated alias of backfill's names (not an R6 shim): removed later",
     "delete_source": "PostgreSQL and core in one module: a later split",
-    "membership": "PostgreSQL and core in one module: a later split",
     "tables_cli": "PostgreSQL and core in one module: a later split",
     "store": "the store's kind dispatch (R7)",
     "source": "the source's kind dispatch (R7)",
