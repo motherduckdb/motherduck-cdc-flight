@@ -242,8 +242,9 @@ An adapter is a set of capability modules, one per thing a command asks of the s
 PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
 - `stream.py`: open, check, start, read and acknowledge the change stream;
 - `retention.py`: the capture's health against the checkpoint;
-- `catalog.py`: catalog facts, the current position, a table's live columns, and add-table's table
-  resolution and validation (with the owner's REPLICA IDENTITY remedies);
+- `catalog.py`: catalog facts, the current position, a table's live columns, add-table's table
+  resolution and validation (with the owner's REPLICA IDENTITY remedies), and the columns' source
+  types for the type identity report (`source_types`);
 - `marker.py`: the change marker: backfill's generation marker and ingest's heartbeat (the same upsert);
 - `slots.py`: slot and standby observation for the operations Dive, and a standby run's B read;
 - `session.py`: a run's regular connection, the source's preflight, the source label's guard, and the
@@ -300,8 +301,8 @@ conformance tests. It only delegates.
   - A computed import (`importlib`) in core is a test failure, because the closure can't follow it.
 - **`cdc_flight/sources/postgres/`:** the capability modules, and the PostgreSQL modules moved whole:
   - `epoch`, `ca` (was `pg_ca`), `connect` (was `pg_connect`), `pgoutput`, `positions`, `preflight`,
-    `rds_global_ca`, `replication`, `row_security`, `source_label`, `standby`, `text_settings` and
-    `type_identity`;
+    `rds_global_ca`, `replication`, `row_security`, `source_label`, `standby` and `text_settings`
+    (`type_identity` moved to `core/apply/` in the 0.5.0 module cleanup; its old path is an alias);
   - `ssh_tunnel`, which is PostgreSQL transport: it imports `psycopg2` and the CA module.
 - **Flat (`cdc_flight/*.py`):** a pinned set, each with its reason in `tests/test_layout.py`:
   - `cli` and `run_logs`, which deployed stubs import by name;

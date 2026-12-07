@@ -66,7 +66,7 @@ def test_the_flight_checks_mode_and_ignore_deletes_before_connecting():
 
 
 def test_the_cli_checks_mode_and_ignore_deletes_before_connecting(monkeypatch):
-    from cdc_flight import tables_cli
+    from cdc_flight.core.ops import tables_cli
 
     for argv, message in (
         (["remove", "--table", "s.t", "--mode", "append"], "only for add"),
@@ -106,7 +106,7 @@ def test_release_status_and_the_not_deployed_declaration(stores):
 
 
 def test_the_releases_cli_checks_its_inputs_before_connecting(monkeypatch):
-    from cdc_flight import tables_cli
+    from cdc_flight.core.ops import tables_cli
 
     for argv, message in (
         (["releases", "--table", "s.t"], "not used by releases"),

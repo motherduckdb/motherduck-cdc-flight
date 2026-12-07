@@ -68,3 +68,19 @@ def identity_statements(name, indexes):
 def full_statement(name):
     """The owner's REPLICA IDENTITY FULL statement (preflight.full_statement)."""
     return preflight.full_statement(name)
+
+
+def source_types(pg, relation_ids):
+    """Each table's live columns' (type OID, typmod), {relation_id: {name: (oid, typmod)}}: the
+    type identity report's source side. Moved verbatim from type_identity (the 0.5.0 module
+    cleanup, G2e)."""
+    rows = query(
+        pg,
+        "SELECT attrelid::bigint,attname::text,atttypid::bigint,atttypmod FROM pg_attribute "
+        "WHERE attrelid=ANY(%s::oid[]) AND attnum>0 AND NOT attisdropped",
+        [sorted(relation_ids)],
+    )
+    found = {}
+    for relation_id, name, type_oid, typmod in rows:
+        found.setdefault(int(relation_id), {})[name] = (int(type_oid), int(typmod))
+    return found

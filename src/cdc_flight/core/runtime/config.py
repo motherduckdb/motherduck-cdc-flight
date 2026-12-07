@@ -288,3 +288,27 @@ class BackfillConfig(ApplyConfig):
             heartbeat_writer=os.getenv("CDC_HEARTBEAT_WRITER") or "self",
             slot_wait_seconds=float(os.getenv("CDC_SLOT_WAIT_SECONDS") or "90"),
         )
+
+
+def required():
+    """Config is run-overridable input (the run CLIs call it first; moved from cli in the 0.5.0
+    module cleanup, G2e, so a core CLI needn't import cli): check required keys and the table list's shape
+    here, with a message naming the key, before config.py parses them. CDC_TABLES is
+    optional (unset, the registry is the table set), but never an explicit []."""
+    if not os.getenv("CDC_SOURCE_ID"):
+        raise SystemExit("CDC_SOURCE_ID is required")
+    try:
+        tables = json.loads(os.getenv("CDC_TABLES") or '["unset"]')
+    except ValueError:
+        tables = None
+    if not tables or not isinstance(tables, list) or not all(isinstance(t, str) for t in tables):
+        raise SystemExit('CDC_TABLES must be a non-empty JSON list of "schema.table" strings')
+    # CDC_DSN_ENV names the variable holding the DSN. It is run-overridable, and a
+    # DSN parse error echoes the variable's value, so it may only name a *_DSN
+    # variable, never a runtime one such as MOTHERDUCK_TOKEN.
+    dsn_env = os.getenv("CDC_DSN_ENV", "")
+    if dsn_env and (
+        not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,126}_DSN", dsn_env)
+        or dsn_env.upper().startswith("MOTHERDUCK_")
+    ):
+        raise SystemExit("CDC_DSN_ENV must name a variable ending in _DSN")

@@ -98,7 +98,8 @@ MOVED = {
     "table_actions": "core.backfill.table_actions",
     "table_set": "core.backfill.table_set",
     "text_settings": "sources.postgres.text_settings",
-    "type_identity": "sources.postgres.type_identity",
+    # Moved again in G2e: the PostgreSQL path is an alias too.
+    "type_identity": "core.apply.type_identity",
     "unit_progress": "core.log.unit_progress",
     "unit_store": "core.log.unit_store",
     # The 0.5.0 module cleanup, group 1 (G1a-G1c).
@@ -116,6 +117,8 @@ MOVED = {
     "membership": "core.actions.membership",
     # G2d.
     "delete_source": "core.actions.delete_source",
+    # G2e.
+    "tables_cli": "core.ops.tables_cli",
 }
 # Where a move happened, for its alias text; every other MOVED entry moved in R6.
 MOVED_IN = {
@@ -130,13 +133,15 @@ MOVED_IN = {
         "ingest",
         "ingest_backend",
         "label_cli",
-        "membership",
         "logredact",
+        "membership",
         "ops_ingest",
         "quarantine_flight",
         "rds_global_ca",
         "run_logs",
         "source_label",
+        "tables_cli",
+        "type_identity",
     )
 }
 
@@ -157,7 +162,6 @@ FLAT = {
     "epoch_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "membership_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "backfill2": "a deprecated alias of backfill's names (not an R6 shim): removed later",
-    "tables_cli": "PostgreSQL and core in one module: a later split",
     "store": "the store's kind dispatch (R7)",
     "source": "the source's kind dispatch (R7)",
     "ops_schema": "the notifier build embeds it by flat name (build_notifier.MODULES)",

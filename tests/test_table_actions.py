@@ -542,7 +542,7 @@ def test_the_cli_refuses_bad_action_inputs_before_connecting(tmp_path, args, mes
 
 def test_the_cli_acts_on_the_configured_mirror_without_postgres(monkeypatch):
     """No DSN is needed, and CDC_MIRROR_DATABASE names the mirror it connects to."""
-    from cdc_flight import tables_cli
+    from cdc_flight.core.ops import tables_cli
 
     seen = []
 
@@ -663,7 +663,7 @@ def test_the_schema_hold_list_is_exactly_reconciles_messages():
 
 
 def test_the_cli_takes_none_as_a_missing_blocked_commit(monkeypatch):
-    from cdc_flight import tables_cli
+    from cdc_flight.core.ops import tables_cli
 
     class Stop(Exception):
         pass
