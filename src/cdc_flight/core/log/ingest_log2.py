@@ -22,7 +22,6 @@ from cdc_flight.core.log.format2 import (
     COMMIT,
     COMMIT_HEADER,
     EVENT,
-    EVENT_HEADER,
     FRAME_SCHEMA,
     NO_OLD,
     OLD_FULL,
@@ -380,6 +379,11 @@ _SOURCE_CELL_KINDS = pa.array([1, 2, 3], pa.uint8())  # no ABSENT in a source tu
 _TEXT = pa.scalar(3, pa.uint8())
 _GROUP = ("relation_id", "schema_version", "key_layout_hash", "schema_name", "table_name")
 _GROUP_TYPES = (pa.uint32(), pa.string(), pa.string(), pa.string(), pa.string())
+# Format 3: the exclusion hash is part of an event's descriptor identity (NULL: none).
+_GROUP_V3 = _GROUP + ("exclusion_hash",)
+_GROUP_TYPES_V3 = _GROUP_TYPES + (pa.string(),)
+_EXCLUDED = pa.scalar(f3.EXCLUDED, pa.uint8())
+_SOURCE_CELL_KINDS_V3 = pa.array([1, 2, 3, f3.EXCLUDED], pa.uint8())
 
 
 def _all(mask):
@@ -387,8 +391,10 @@ def _all(mask):
     return mask.null_count == 0 and pc.all(mask).as_py() is True
 
 
-def _images_ok(image, width, kinds_allowed):
-    """validate_image (plus the old/new ABSENT rule through kinds_allowed) over a column."""
+def _images_ok(image, width, kinds_allowed, excluded=None):
+    """validate_image (plus the old/new ABSENT rule through kinds_allowed) over a column.
+    With `excluded` (format 3's old/new images: the descriptor's excluded indices), a cell is
+    EXCLUDED exactly at those indices, as format3.validate_image requires."""
     present = image.filter(image.is_valid())
     if len(present) == 0:
         return True
@@ -403,6 +409,13 @@ def _images_ok(image, width, kinds_allowed):
     flat_kinds, flat_values = pc.list_flatten(kinds), pc.list_flatten(values)
     if flat_kinds.null_count or not _all(pc.is_in(flat_kinds, value_set=kinds_allowed)):
         return False
+    if excluded is not None:
+        # Every image is `width` cells (checked above), so cell i of each row sits at
+        # i, i + width, ...: the expected EXCLUDED pattern is one row's, repeated.
+        gone = set(excluded)
+        pattern = pa.array([i in gone for i in range(width)] * len(present), pa.bool_())
+        if not _all(pc.equal(pc.equal(flat_kinds, _EXCLUDED), pattern)):
+            return False
     # TEXT carries a value; every other kind carries none.
     return _all(pc.equal(pc.equal(flat_kinds, _TEXT), flat_values.is_valid()))
 
@@ -443,17 +456,31 @@ def _fast_rows(chunk):
             return None
         _hash(chunk.digest, "chunk digest")
         _hash(chunk.chain_digest, "chunk chain")
+        # Format 3 (cell mapping revision 2), as the exact validator resolves it: its schema
+        # and header size, the exclusion hash in each descriptor's identity and EXCLUDED
+        # cells at the excluded indices.
+        protocol = formats.by_mapping(formats.POSTGRES, chunk.mapping_revision)
+        v3 = protocol is f3
         descriptors = {}
         for desc in chunk.descriptors:
             _validate_descriptor(desc)
             identity = (desc.oid, desc.version, desc.key_hash.hex())
+            if v3:
+                if not isinstance(desc, f3.Descriptor):
+                    return None
+                identity += (desc.exclusion_hash.hex() if desc.exclusion_hash else None,)
+                gone = tuple(desc.names[i] for i in desc.excluded)
+                if f3.exclusion_hash(gone) != desc.exclusion_hash:
+                    return None
             if identity in descriptors:
                 return None
             descriptors[identity] = desc
     except ValueError:
         return None
     t = chunk.table
-    if not isinstance(t, pa.Table) or not t.schema.equals(FRAME_SCHEMA, check_metadata=True):
+    if not isinstance(t, pa.Table) or not t.schema.equals(
+        protocol.FRAME_SCHEMA, check_metadata=True
+    ):
         return None
     if t.num_rows != chunk.count:
         return None
@@ -514,33 +541,49 @@ def _fast_rows(chunk):
         if pc.any(bad).as_py():
             return None
         # Per descriptor identity (a few per chunk): names, widths, kinds, projections.
-        for g in events.select(_GROUP).group_by(list(_GROUP)).aggregate([]).to_pylist():
-            desc = descriptors.get((g["relation_id"], g["schema_version"], g["key_layout_hash"]))
+        group, types = (_GROUP_V3, _GROUP_TYPES_V3) if v3 else (_GROUP, _GROUP_TYPES)
+        source_kinds = _SOURCE_CELL_KINDS_V3 if v3 else _SOURCE_CELL_KINDS
+        covered = 0
+        for g in events.select(group).group_by(list(group)).aggregate([]).to_pylist():
+            identity = (g["relation_id"], g["schema_version"], g["key_layout_hash"])
+            if v3:
+                identity += (g["exclusion_hash"],)
+            desc = descriptors.get(identity)
             if desc is None or (g["schema_name"], g["table_name"]) != (
                 desc.namespace,
                 desc.table_name,
             ):
                 return None
             mask = None
-            for name, typ in zip(_GROUP, _GROUP_TYPES):
-                m = pc.equal(e(name), pa.scalar(g[name], typ))
+            for name, typ in zip(group, types):
+                # A NULL group value (format 3's no-exclusion hash) selects its NULL rows.
+                if g[name] is None:
+                    m = e(name).is_null()
+                else:
+                    m = pc.fill_null(pc.equal(e(name), pa.scalar(g[name], typ)), _FALSE)
                 mask = m if mask is None else pc.and_(mask, m)
-            s = events.filter(pc.fill_null(mask, _FALSE)).column
+            selected = events.filter(mask)
+            covered += selected.num_rows
+            s = selected.column
             width, keys = len(desc.names), len(desc.keys)
+            excluded = desc.excluded if v3 else None
             if not (
-                _images_ok(s("old"), width, _SOURCE_CELL_KINDS)
-                and _images_ok(s("new"), width, _SOURCE_CELL_KINDS)
+                _images_ok(s("old"), width, source_kinds, excluded)
+                and _images_ok(s("new"), width, source_kinds, excluded)
                 and _images_ok(s("old_key"), keys, _CELL_KINDS)
                 and _images_ok(s("new_key"), keys, _CELL_KINDS)
                 and _projection_ok(s("old"), s("old_key"), desc.key_indices)
                 and _projection_ok(s("new"), s("new_key"), desc.key_indices)
             ):
                 return None
+        if covered != len(events):
+            return None  # every event checked against exactly one descriptor
     size = (8 + COMMIT_HEADER.size + 26) * len(commits)
     if len(events):
         if pc.max(events.column("wire_length")).as_py() >= _WIRE_LENGTH_LIMIT:
             return None  # the sum below could wrap
-        size += (8 + EVENT_HEADER.size) * len(events) + pc.sum(events.column("wire_length")).as_py()
+        header = protocol.EVENT_HEADER.size
+        size += (8 + header) * len(events) + pc.sum(events.column("wire_length")).as_py()
     if (len(events), len(commits), size) != (chunk.event_count, chunk.member_count, chunk.bytes):
         return None
     return t.select(list(_ROW_FIELDS)).to_pylist()

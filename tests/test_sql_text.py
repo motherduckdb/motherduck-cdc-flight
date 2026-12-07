@@ -281,6 +281,27 @@ def test_a_twelve_digit_position_is_a_position():
     )
 
 
+def oid_masker(named):
+    """Mask each source table's OID (`named`: {oid text: relname}) as <oid:relname>, only where
+    it stands alone: never inside an identifier, such as a store's random hex suffix whose digit
+    run equals an OID (cdc_p0_c16413f31dba)."""
+    pattern = re.compile(
+        r"(?<![0-9A-Za-z_])(" + "|".join(map(re.escape, named)) + r")(?![0-9A-Za-z_])"
+    )
+    return lambda text: pattern.sub(lambda m: f"<oid:{named[m.group(1)]}>", text)
+
+
+def test_an_oid_inside_an_identifier_is_not_masked():
+    oids = oid_masker({"16413": "pulse_pkey"})
+    assert oids("relation_id=16413 AND rel IN (16413::UINTEGER)") == (
+        "relation_id=<oid:pulse_pkey> AND rel IN (<oid:pulse_pkey>::UINTEGER)"
+    )
+    # A store suffix (12 hex) whose digit run is the OID stays whole, so <hex12> masks it.
+    assert live(oids('FROM "cdc_p0_c16413f31dba"."sqltext".source')) == (
+        'FROM "cdc_p0_<hex12>"."sqltext".source'
+    )
+
+
 def recorded_per_connection(name, sequences):
     sequences = [[live(s) for s in seq] for seq in sequences if seq]
     texts = sorted({s for seq in sequences for s in seq})
@@ -567,11 +588,7 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
                 source.con,
                 sql.SQL("DROP PUBLICATION IF EXISTS {}").format(sql.Identifier(ingest.publication)),
             )
-    pattern = re.compile(r"(?<![0-9])(" + "|".join(map(re.escape, named)) + r")(?![0-9])")
-
-    def oids(text):
-        return pattern.sub(lambda m: f"<oid:{named[m.group(1)]}>", text)
-
+    oids = oid_masker(named)
     sequences = [[oids(t.replace(schema, "<schema>")) for t in seq] for seq in connections.lists]
     recorded_per_connection(f"ingest_backfill_epoch_{deletes}_{major}", sequences)
 
