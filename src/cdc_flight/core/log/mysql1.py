@@ -139,6 +139,10 @@ def encode_change(change: Change, identity: str) -> bytes:
     for cells in (change.old, change.new):
         if cells and any(c.kind == "unchanged" for c in cells):
             raise ValueError("no unchanged cell under the FULL row image")
+        if cells and any(c.kind == "invalid" for c in cells):
+            # The spool decides an invalid cell (excluded: a placeholder; else a hold) before
+            # encoding: no invalid value is ever encoded, so none can be stored as a guess.
+            raise ValueError("an invalid cell is never encoded")
     out = _OP[change.op] + struct.pack("!I", change.relation_id)
     if change.old is not None:
         out += _OLD[change.old_kind] + _tuple(change.old)

@@ -37,6 +37,9 @@ def _codes_of(file, node):
         # apply_run's catalog holds: a catalog_checks.REASONS / APPEND_REASONS key, or the
         # next_step hold's own code.
         return set(catalog_checks.REASONS) | set(catalog_checks.APPEND_REASONS) | {"key_changed"}
+    if isinstance(code, ast.Name) and code.id == "invalid_code":
+        # apply_run's invalid-cell hold: a catalog_checks.INVALID_REASONS key.
+        return set(catalog_checks.INVALID_REASONS)
     raise AssertionError(f"{file}:{node.lineno}: unrecognised code= {ast.unparse(code)}")
 
 

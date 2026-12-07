@@ -29,6 +29,10 @@ HOLD_CODES = frozenset(
         "retention_expired",
         "truncate",
         "column_unexcluded",  # column exclusion: an excluded column back with values
+        # a captured value the source can't represent exactly (core.adapter's invalid cell; the
+        # change isn't logged, so resync-only)
+        "zero_date",
+        "undecodable_text",
         # catalog checks (catalog_checks.REASONS): needs_resync, or needs_action (append)
         "pk_replaced",
         "partitions_changed",

@@ -47,6 +47,14 @@ frames, key projection, and column exclusion and redaction.
 - **A rename** (`Rename`) produces no frame. It takes effect at its transaction's end: the Commit, which is
   always written even with no row change, releases it as (relation id, namespace, name, from_end, seq), `seq`
   ordering the pairs of a multi-pair rename. The name history is recorded with the unit that makes it durable.
+- **An `invalid` cell** (`zero_date`, `undecodable_text`: a value the source can't represent exactly) is never
+  encoded. In an excluded column it's stored as EXCLUDED, like any excluded value. In any other column, keys and
+  old images included, the change is omitted: the log is the wire with that change deleted, and the spool
+  records a hold event past the durable prefix only. Ingest writes it as the table's hold in the append whose
+  chunks reach past the change's ordinal: a `key_changes` row with the code as `reason`, the first invalid
+  column's name as `detail`, `cut_lsn` the unit start and `new_from_lsn` the change's commit (keyed tables: the
+  next key version, with the current key). Apply holds the table `needs_resync`; a resync clears it, and so
+  does start-from-log on an insert-only table (accepting the missing change).
 - **Descriptors** are `descriptor_json` of the neutral Relation (the format-2/3 shape, with `oid` the
   core-assigned relation id), and type ids are in MySQL's namespace.
 

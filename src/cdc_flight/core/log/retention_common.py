@@ -215,6 +215,13 @@ class RetentionBase:
         ):
             # A catalog hold's reason, read by apply's head with the next key change.
             missing.append("ALTER TABLE {s}key_changes ADD COLUMN IF NOT EXISTS reason VARCHAR")
+        if (
+            "key_changes" in catalog
+            and "detail" not in catalog["key_changes"]
+            and not altering_tables
+        ):
+            # An invalid-cell hold's column name, read by apply's head with its reason.
+            missing.append("ALTER TABLE {s}key_changes ADD COLUMN IF NOT EXISTS detail VARCHAR")
         if "releases" in catalog and "not_deployed_by" not in catalog["releases"]:
             # A store the guard release created: the not-deployed declaration's columns.
             missing.append(

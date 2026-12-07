@@ -495,6 +495,31 @@ def test_an_unsent_value_is_unchanged_never_a_guess(harness):
     assert cell_kinds(new) == ["value", "unchanged", "value"]
 
 
+def test_a_format_2_3_source_never_yields_an_invalid_cell(harness):
+    """The `invalid` cell kind (core.adapter INVALID_CODES) is a neutral-message source's
+    (MySQL's): a format-2/3 stream's cells are values, nulls or unchanged, whatever the value,
+    so its spool never omits a change for one."""
+    harness.create_table("a", [("id", "int"), ("d", "date"), ("v", "text")], ["id"])
+    start = started(harness)
+    harness.commit(("insert", "a", {"id": 1, "d": "infinity", "v": None}))
+    harness.commit(("update", "a", {"id": 1}, {"d": "0001-01-01", "v": "é"}))
+    harness.commit(("delete", "a", {"id": 1}))
+    stream = harness.open(start)
+    try:
+        txns, _ = transactions(read(stream, 3))
+    finally:
+        stream.close()
+    kinds = {
+        c.kind
+        for t in txns
+        for (_, _, old, new, _) in t["changes"]
+        for cells in (old, new)
+        if cells is not None
+        for c in cells
+    }
+    assert kinds <= {"value", "null", "unchanged"} and "value" in kinds
+
+
 # The capture ------------------------------------------------------------------------------------
 
 
