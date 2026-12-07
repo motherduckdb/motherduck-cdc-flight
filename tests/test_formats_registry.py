@@ -111,7 +111,7 @@ def test_a_postgres_format3_store_still_skips_the_cutover():
 # opener refuses a non-PostgreSQL store (core/kinds.py). The change that lets a MySQL store exist must thread the store's kind into each and empty this list: MySQL's cell mapping
 # revision 1 is PostgreSQL format 2's number.
 POSTGRES_ONLY_SITES = {
-    "src/cdc_flight/core/log/ingest_log2.py": 3,
+    "src/cdc_flight/core/log/ingest_log2.py": 4,  # the exact and fast chunk validators each resolve one
     "src/cdc_flight/core/log/unit_store.py": 2,
 }
 
