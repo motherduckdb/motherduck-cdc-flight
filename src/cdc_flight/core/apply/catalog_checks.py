@@ -107,17 +107,18 @@ def pending_reason(stored):
 
 # The invalid-cell holds (core.adapter INVALID_CODES): a captured value the source can't
 # represent exactly; the change isn't logged (spool2._omit), so the table needs a resync. The
-# texts are the user-approved hold messages (2026-12-06). Pending the user (T1, the charset
-# wording and where {column} comes from): until then the column isn't named.
+# texts are the user-approved hold messages (2026-12-06, the last sentence 2026-12-07);
+# {column} is key_changes.detail, the first invalid column's name ("a column" if a row has none).
 INVALID_REASONS = {
     "zero_date": (
         "A zero or incomplete date: {column} holds a zero or incomplete date (for example "
         "0000-00-00 or 2024-00-10), which MySQL allows under some SQL modes and which can't be "
-        "stored exactly"
+        "stored exactly. Fix the value at the source first: a resync fails while it's still there."
     ),
     "undecodable_text": (
         "Text that isn't valid in its column's character set: {column} holds bytes that don't "
-        "decode, so the value can't be stored exactly"
+        "decode, so the value can't be stored exactly. Fix the value at the source first: a "
+        "resync fails while it's still there."
     ),
 }
 

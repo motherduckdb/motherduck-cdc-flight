@@ -43,8 +43,10 @@ ADDED_COLUMNS = {
         # The last clean catalog read's facts (catalog_checks): written on change only.
         ("catalog_state", "VARCHAR"),
     ),
-    # A catalog hold's reason (catalog_checks.REASONS); NULL for a key change.
-    "key_changes": (("epoch", "INTEGER DEFAULT 1"), ("reason", "VARCHAR")),
+    # A catalog hold's reason (catalog_checks.REASONS); NULL for a key change. detail: an
+    # invalid-cell hold's column name (the first invalid column in descriptor order), never a
+    # value; NULL for every other row.
+    "key_changes": (("epoch", "INTEGER DEFAULT 1"), ("reason", "VARCHAR"), ("detail", "VARCHAR")),
     "source": (
         ("slot_name", "VARCHAR"),
         ("lifecycle", "VARCHAR"),

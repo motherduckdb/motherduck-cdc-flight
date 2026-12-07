@@ -1803,7 +1803,7 @@ class IngestLog2(LogBase):
         for hold in self.invalid_pending:  # (oid, column, code, unit, ordinal, commit)
             (written if hold[3] in reach and hold[4] < reach[hold[3]] else kept).append(hold)
         self.invalid_pending = tuple(kept)
-        for oid, _column, code, unit, _ordinal, commit in written:
+        for oid, column, code, unit, _ordinal, commit in written:
             table = self.execute(
                 "SELECT capture_mode='append',coalesce(key_version,0),"
                 "coalesce(catalog_key,key_columns),pending_keys_v2,held_reason "
@@ -1830,8 +1830,8 @@ class IngestLog2(LogBase):
             version = max(key_version, newest[0] if newest else 0) + 1
             self.execute(
                 "INSERT INTO {s}key_changes (relation_id,version,key_columns,cut_lsn,"
-                "new_from_lsn,epoch,reason) VALUES (?,?,?,?,?,?,?)",
-                [oid, version, None if append else keys, unit, commit, self.epoch, code],
+                "new_from_lsn,epoch,reason,detail) VALUES (?,?,?,?,?,?,?,?)",
+                [oid, version, None if append else keys, unit, commit, self.epoch, code, column],
             )
             if not append:
                 self.execute(
