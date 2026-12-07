@@ -218,7 +218,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
        in-memory reference adapter as a model of every method.
 
      The modules still flat wait for seams that come after 0.4.0, each with its reason
-     (`tests/test_layout.py`): 12 after the 0.5.0 module cleanup below.
+     (`tests/test_layout.py`): 12 after the module cleanup below.
    - **Next:** the remaining seams, planned with the MySQL adapter's needs in mind, then 0.5.0 (below and the
      0.5.0 list above).
    - **Safety:** PostgreSQL's change-log formats 2 and 3, their goldens and the fold rules don't change,
@@ -234,14 +234,15 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      - the one `mysql://` acceptance gate, which refuses any TLS weaker than VERIFY_IDENTITY;
      - per-type alert rules, with ingest recording each source's type in `cdc_ops.sources`.
      MySQL isn't registered yet: its adapter is next.
-   - **0.5.0 module cleanup** (no behaviour change): modules that mixed PostgreSQL and core code are split
-     along the capability modules and moved into `core/`, each with an alias at its old path. Every v0.4.0
-     import path and public name still resolves (`tests/test_v040_names.py`). In order:
-     - ingest and its backend, then bootstrap (merged);
-     - membership, then delete_source (the slot, publication and heartbeat drops are
-       `sources/postgres/capture_objects.py`);
-     - tables_cli. The type identity report moves to `core/apply/type_identity.py`, and its one source read
-       is `catalog.source_types`, so accept-types reaches the source through the catalog capability.
+   - **Module cleanup after 0.4.0** (no behaviour change): modules that mixed PostgreSQL and core code are
+     split along the capability modules and moved into `core/`, each with an alias at its old path. Every
+     v0.4.0 import path and public name still resolves (`tests/test_v040_names.py`).
+     - **In 0.4.1:** the logging chain, the source label and the action modules, then ingest and its
+       backend, then bootstrap.
+     - **In 0.5.0:** membership, then delete_source (the slot, publication and heartbeat drops are
+       `sources/postgres/capture_objects.py`), then tables_cli. The type identity report moves to
+       `core/apply/type_identity.py`, and its one source read is `catalog.source_types`, so accept-types
+       reaches the source through the catalog capability.
 
 ## Constraints
 
