@@ -20,6 +20,10 @@ Never raises: a failure returns FAILED.
 
 import re
 
+# v0.4.0's name here, before the DSN parsing moved to PostgreSQL's credentials capability
+# (tests/test_v040_names.py). credentials imports nothing, so this adds no reach.
+from cdc_flight.sources.postgres.credentials import PASSWORD_KEYS  # noqa: F401
+
 REDACTED = "[redacted]"
 FAILED = "[redaction failed]"
 MIN_LENGTH = 4
