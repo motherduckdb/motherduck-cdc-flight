@@ -29,6 +29,7 @@ from cdc_flight.core.ops import ops as flight_ops
 from cdc_flight.core.ops import ops_apply, ops_compact, ops_ingest
 from cdc_flight.core.ops.ops import write_audit
 from cdc_flight.core.runtime.config import BackfillConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 SNAPSHOT = json.loads((ROOT / "dive" / "queries.snapshot.json").read_text())
@@ -222,7 +223,7 @@ def test_each_runbook_step_reads_its_screen(scenario):
     # Apply: a run that stopped on held tables (needs_operator).
     ops_apply.report_apply(con, h.config, "a1", [], status="needs_operator")
     # Backfill: the log-only generations, and a failed run.
-    Backfill(con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()).initialize()
     ops_apply.report_backfill(
         con,
         h.config,
@@ -1679,7 +1680,9 @@ def ingest_tls(con, h, run_id=None, **tls):
 
 
 def backfill_tls(con, h, run_id, **tls):
-    Backfill(con, BackfillConfig(**vars_of(h.config))).initialize()  # report_backfill reads it
+    Backfill(
+        con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()  # report_backfill reads it
     ops_apply.report_backfill(con, h.config, run_id, table="public.third", tls=tls or None)
 
 

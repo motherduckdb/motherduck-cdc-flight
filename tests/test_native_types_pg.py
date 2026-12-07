@@ -21,6 +21,7 @@ from cdc_flight.core.actions.membership import add_table
 from cdc_flight.core.apply.mirror import NATIVE, NATIVE_TYPES, TEXT_TYPES
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.ops.releases import RELEASE_STAMPED
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 PG = pytest.mark.postgres
 NATIVE_COLUMNS = {"u": "UUID", "iv": "INTERVAL", "tags": "VARCHAR[]", "ns": "BIGINT[]"}
@@ -63,7 +64,7 @@ def setup(schema_source, name, *, keyed):  # noqa: F811
     added = add_table(log, apply, source.con, ingest.publication, table, **mode)
     assert added.status in ("added", "adopted"), added
     config = dataclasses.replace(backfill.config, publication=ingest.publication)
-    snap = Backfill(backfill.con, config)
+    snap = Backfill(backfill.con, config, adapter=PostgresAdapter())
     snap.initialize()
     return source, ingest, log, snap, apply, table
 

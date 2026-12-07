@@ -19,6 +19,7 @@ from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.retention import generation_owner, table_owner
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import query
 
 
@@ -97,7 +98,7 @@ def populated(stores, request):
         try:
             log, info = bootstrap_log(s.con, ingest, create_objects=True)
             ingest = log.config  # the IngestConfig2 recorded at bootstrap (binding, units)
-            backfill = Backfill(s.con, config)
+            backfill = Backfill(s.con, config, adapter=PostgresAdapter())
             backfill.initialize()
             backfills.append(backfill)
             yield source, other, ingest, log, backfill
@@ -744,7 +745,7 @@ def test_publish_never_replaces_a_table_without_apply_state(stores, populated, s
     other.execute(f"CREATE TABLE {target} (mine VARCHAR)")
     other.execute(f"INSERT INTO {target} VALUES ('keep me')")
     if stale:
-        backfill = Backfill(StaleCatalog(stores[0].con), backfill.config)
+        backfill = Backfill(StaleCatalog(stores[0].con), backfill.config, adapter=PostgresAdapter())
     result = drive(backfill, pairs, ingest, log)
     assert result.status == "failed" and "refusing to replace" in result.detail
     assert other.execute(f"SELECT * FROM {target}").fetchall() == [("keep me",)]

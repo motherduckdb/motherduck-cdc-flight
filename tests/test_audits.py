@@ -25,6 +25,7 @@ from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.core.log.retention2 import Retention2
 from cdc_flight.core.ops import audits
 from cdc_flight.core.runtime.config import ApplyConfig, BackfillConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.store import Store
 
 DAYS = ["20260101", "20260102", "20260103"]
@@ -80,7 +81,9 @@ def add_generation(h, generation_id, state, *, expires_after=None, catchup=0):
 def seed_store(stores, tmp_path):
     """Three days applied and pinned, with the backfill's generation columns."""
     h = Harness(stores, tmp_path)
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     days_log(h, DAYS)
     return h
 

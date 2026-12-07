@@ -26,6 +26,8 @@ from pathlib import Path
 import pytest
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
+
 FIXTURE = Path(__file__).parent / "fixtures/sql-text.json"
 UPDATE = os.getenv("CDC_SQL_TEXT_UPDATE") == "1"
 
@@ -544,7 +546,7 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
             if deletes == "soft":
                 stamp_soft(log)
                 monkeypatch.setattr(deletes_mode, "_baked", "soft")
-            backfill = Backfill(con, config)
+            backfill = Backfill(con, config, adapter=PostgresAdapter())
             backfill.initialize()
             connections.reset()  # the bootstrap is the postgres scenario's
 
@@ -621,7 +623,7 @@ def test_a_keyed_chunk_reads_text_is_pinned(stores, schema_source, monkeypatch, 
         if path == "capped":  # two rows pass 1 KiB of text: the chunk stops there
             source.execute("UPDATE t_default SET a = repeat('x', 600)")
             config = dataclasses.replace(config, max_chunk_bytes=1024)
-        reader = Backfill(backfill.con, config)
+        reader = Backfill(backfill.con, config, adapter=PostgresAdapter())
         if path == "policy":
             role.rls("t_default")
             reader = role.backfill(backfill)
@@ -740,6 +742,7 @@ def test_a_standby_chunks_text_is_pinned(monkeypatch, path, standby, before, aft
 
     monkeypatch.setattr(row_security, "guarded_read", guarded)
     backfill = Backfill.__new__(Backfill)
+    backfill.adapter = PostgresAdapter()
     backfill.config = SimpleNamespace(chunk_timeout_seconds=600, max_chunk_bytes=64 << 20)
     backfill._snapshot_pg = _Standby(sink, standby, before, after)
     gen = dict(
@@ -798,7 +801,9 @@ def test_an_append_snapshots_text_is_pinned(stores, schema_source, monkeypatch, 
         "limit": dict(append_snapshot_max_bytes=1),
         "publication": dict(publication="nope"),
     }[path]
-    snap = Backfill(snap.con, dataclasses.replace(snap.config, **changes))
+    snap = Backfill(
+        snap.con, dataclasses.replace(snap.config, **changes), adapter=PostgresAdapter()
+    )
 
     def fault(point):
         if path == "changed" and point == "after_pin":
@@ -849,7 +854,9 @@ def test_an_append_snapshots_order_across_connections_is_pinned(stores, schema_s
     if stores[0].remote:
         pytest.skip("local store only, as the other live scenarios")
     source, ingest, log, snap, apply, table = _setup(schema_source, rows=("a", "b", "c"))
-    snap = Backfill(snap.con, dataclasses.replace(snap.config, chunk_rows=2))
+    snap = Backfill(
+        snap.con, dataclasses.replace(snap.config, chunk_rows=2), adapter=PostgresAdapter()
+    )
     events, names, kept = [], {}, []
 
     def name(con):
@@ -1025,6 +1032,7 @@ def test_a_standby_append_copys_order_is_pinned(monkeypatch):
     monkeypatch.setattr(psycopg2, "connect", connect)
     monkeypatch.setattr(row_security, "guarded_read", guarded)
     backfill = Backfill.__new__(Backfill)
+    backfill.adapter = PostgresAdapter()
     backfill.config = BackfillConfig(
         "s", ("public.t",), dsn="host=h dbname=d", allow_local=True, chunk_rows=2
     )

@@ -102,11 +102,11 @@ class Chunk:                                         # frozen dataclass
 session it was given. The reader owns that transaction (its settings come first); the caller owns the
 session's lifetime. `table` is (relation id, schema, name); `options` carry the statement timeout, the byte
 cap and, on a standby, the generation's persisted replay bound and pin, which the reader checks before the read.
-Backfill builds the reader (`chunks.KeyedChunks`) directly, as commands import the capability modules they use;
-the adapter's `chunk_reader` delegates to the same class and has no caller until the source kind dispatch.
+Backfill builds the reader through the adapter's `chunk_reader` (since D2 step 4a), which delegates to
+`chunks.KeyedChunks`.
 
-**Backfill's reads and the append snapshot** (since D2 step 4; no caller until backfill moves onto the
-adapter). Each PostgreSQL member delegates to the function backfill calls today (`reads`, `snapshot`), so the
+**Backfill's reads and the append snapshot** (since D2 step 4; backfill, the append copy and the standby
+copy call them since 4a, through the adapter cli's backfill entry builds). Each PostgreSQL member delegates to the function backfill calls today (`reads`, `snapshot`), so the
 SQL text stays byte-identical. `connect`'s purposes are "read" (value formats checked), "chunks" (each read
 in its own transaction under its own statement timeout) and "plain" (no checks); any other raises. `columns`' type_id and type_modifier are the kind's
 own, read only by its TypeMapping. `primary_position` is the writer's position; `current_position` is the
@@ -323,14 +323,15 @@ PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
   commands never reach these drops;
 - and the type mapping, `types.py`.
 
-The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol, for
-conformance tests. It only delegates.
+The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol. It only
+delegates. Core moves onto it one capability at a time (D2 step 4): backfill since 4a, the other commands
+still import the capability modules they use.
 
-- **A command imports only the capability modules it uses, never the composite.** The authority scan
-  follows imports, including function-level ones, so a command that imported the composite would reach
-  every capability's writes. For example, backfill would reach slot creation.
-- A test pins that no command reaches the composite, and the authority registry pins each command's
-  reach and write sites.
+- **A command never imports the composite.** The authority scan follows imports, including function-level
+  ones, so an import of the composite would put every capability's writes in the command's reach (backfill
+  would reach slot creation). A command reaches it only through the adapter factory, by member (below).
+- A test pins which commands reach the adapter module (backfill, which builds one), and the authority
+  registry pins each command's reach and write sites.
 - A new source keeps the same split. Any future dispatch between source kinds must keep
   its imports visible to the authority scan, which rejects computed imports.
 

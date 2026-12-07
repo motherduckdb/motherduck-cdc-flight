@@ -5,6 +5,7 @@ tests hold it to the existing behaviour, so routing a caller through it later ch
 import os
 from decimal import Decimal
 
+import psycopg2
 import pytest
 
 from cdc_flight.core import adapter as core
@@ -201,12 +202,14 @@ def test_the_marker_is_todays_upsert(monkeypatch):
 
 def test_backfill_writes_its_marker_through_the_capability(monkeypatch):
     from cdc_flight.core.backfill import backfill
+    from cdc_flight.sources.postgres import marker
 
     seen = []
-    monkeypatch.setattr(backfill.marker, "write_marker", lambda *a: seen.append(a))
+    monkeypatch.setattr(marker, "write_marker", lambda *a: seen.append(a))
 
     class Fake:
         pg = "pg"
+        adapter = PostgresAdapter()
 
         class config:
             heartbeat = "ops.heartbeat"
@@ -424,3 +427,56 @@ def test_connect_names_its_purposes(monkeypatch):
     assert PostgresAdapter().connect("cfg", purpose="plain") == ("plain", "cfg")
     with pytest.raises(ValueError, match="unknown connect purpose 'ingest'"):
         PostgresAdapter().connect("cfg", purpose="ingest")
+
+
+# SourceSnapshot.guarded classifies a row-security stop (41's ruling, round 4) -------------------
+
+
+def _guarded_outcome(monkeypatch, raise_inside, *, filtered):
+    """What escapes PostgresSnapshot.guarded and chunks.refused (core's old rls_failures
+    wrapper) for the same error raised inside the copy."""
+    from contextlib import contextmanager
+
+    from cdc_flight.sources.postgres import chunks, row_security, snapshot
+
+    @contextmanager
+    def guarded_read(con, check, oid, schema, name):
+        yield
+
+    monkeypatch.setattr(row_security, "guarded_read", guarded_read)
+    monkeypatch.setattr(row_security, "filtered", lambda exc, check, oid: filtered)
+    relation = (7, "public", "t")
+    outcomes = []
+    snap = snapshot.PostgresSnapshot("cfg", None, snapshot.Export(1, "s"))
+    for wrapper in (lambda: snap.guarded("check", relation), lambda: chunks.refused(relation, "c")):
+        try:
+            with wrapper():
+                raise_inside()
+        except Exception as exc:
+            outcomes.append((type(exc), str(exc)))
+    return outcomes
+
+
+def test_guarded_refuses_a_row_security_stop_with_chunks_refuseds_text(monkeypatch):
+    from cdc_flight.core.errors import ReadRefused
+    from cdc_flight.sources.postgres import row_security
+
+    def refused():
+        raise row_security.Refused("has row-level security the role can't bypass")
+
+    mine, today = _guarded_outcome(monkeypatch, refused, filtered=False)
+    assert mine == today and mine[0] is ReadRefused
+
+    def off():
+        raise psycopg2.errors.InsufficientPrivilege("query would be affected by row-level security")
+
+    mine, today = _guarded_outcome(monkeypatch, off, filtered=True)
+    assert mine == today and mine[0] is ReadRefused
+
+
+def test_guarded_lets_another_privilege_error_through_as_itself(monkeypatch):
+    def denied():
+        raise psycopg2.errors.InsufficientPrivilege("permission denied for table t")
+
+    mine, today = _guarded_outcome(monkeypatch, denied, filtered=False)
+    assert mine == today and mine[0] is psycopg2.errors.InsufficientPrivilege

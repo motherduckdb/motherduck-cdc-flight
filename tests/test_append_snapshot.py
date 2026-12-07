@@ -33,6 +33,7 @@ from cdc_flight.core.ops.releases import (
 )
 from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.sources.postgres import snapshot
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import query
 
 PG = pytest.mark.postgres
@@ -113,7 +114,7 @@ def _setup(schema_source, name="t_app", *, rows=("a", "a", None, "b"), ignore_de
     )
     assert added.status in ("added", "adopted"), added
     config = dataclasses.replace(backfill.config, publication=ingest.publication)
-    snap = Backfill(backfill.con, config)
+    snap = Backfill(backfill.con, config, adapter=PostgresAdapter())
     snap.initialize()
     return source, ingest, log, snap, apply, table
 
@@ -311,10 +312,12 @@ def test_interrupted_copy_fails_and_restarts(schema_source):  # noqa: F811
 def test_refusals_write_nothing(schema_source):  # noqa: F811
     source, ingest, log, snap, apply, table = _setup(schema_source)
     limited = dataclasses.replace(snap.config, append_snapshot_max_bytes=1)
-    refused = Backfill(snap.con, limited).run_table(table)
+    refused = Backfill(snap.con, limited, adapter=PostgresAdapter()).run_table(table)
     assert refused.status == "refused" and "over the append snapshot limit" in refused.detail
     assert "start-from-log" in refused.detail
-    wrong = Backfill(snap.con, dataclasses.replace(snap.config, publication="nope"))
+    wrong = Backfill(
+        snap.con, dataclasses.replace(snap.config, publication="nope"), adapter=PostgresAdapter()
+    )
     assert "not in the publication" in wrong.run_table(table).detail
     assert snap.execute("SELECT count(*) FROM {m}generations").fetchone()[0] == 0
     assert not _slots(source, snap)

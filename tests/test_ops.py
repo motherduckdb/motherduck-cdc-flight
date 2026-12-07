@@ -29,6 +29,7 @@ from cdc_flight.core.ops import ops_apply, ops_compact, ops_ingest
 from cdc_flight.core.ops.ops import write_audit
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.sources.postgres import slots as slot_obs
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import check, query
 
 
@@ -295,7 +296,9 @@ def test_apply_backfill_and_compaction_snapshots(stores, tmp_path, ops_db):
     assert third["state"] == "needs_action" and third["held_since"] is not None
     # Backfill: every generation of the mirror (the log-only starts here), as the
     # backfill Flight leaves the mirror after its initialize.
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     assert ops_apply.report_backfill(ops_db, h.config, "b1") == "written"
     assert len(row(ops_db, "backfill_status")) == 4
     # A run that knows a generation's chunk estimate records it; a later run of the
@@ -421,7 +424,9 @@ def test_failed_apply_and_backfill_runs_are_recorded(stores, tmp_path, ops_db):
     assert [(r["run_id"], r["table_name"], r["status"], r["error"], r["step"]) for r in runs] == [
         ("run-x", None, "failed", "CatalogException", "attach")
     ]
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     ops_apply.report_backfill(
         ops_db, h.config, "run-b", table="public.items", status="failed", error="OperationalError"
     )

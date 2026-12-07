@@ -13,8 +13,6 @@ from cdc_flight.core.backfill.backfill import GenerationFailed, rls_failures
 from cdc_flight.core.errors import ExportWaiting, ReadFailed, ReplayBehind
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import HistoryDropped, PinMissing
-from cdc_flight.sources.postgres import faults, reads, snapshot
-from cdc_flight.sources.postgres.faults import recovery_conflict  # noqa: F401 (its callers' name)
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
 logger = logging.getLogger("cdc_flight.standby_backfill")
@@ -69,7 +67,7 @@ def check_identity(backfill):
     registered = backfill.execute(
         "SELECT system_id,(to_json(src)->>'timeline_id')::BIGINT FROM {s}source src WHERE id=1"
     ).fetchone()
-    system_id, timeline = reads.identify(backfill.config)
+    system_id, timeline = backfill.adapter.standby.identify(backfill.config)
     if registered is None or (str(system_id), int(timeline)) != (
         str(registered[0]),
         registered[1],
@@ -86,11 +84,12 @@ def retry_conflict(backfill, exc, con):
     cursor at the persisted resume key), the chunk limit halves, and the caller retries
     until CONFLICT_RETRIES. 57P04 (database dropped) fails the generation. False for any
     other error."""
+    faults = backfill.adapter.faults
     if faults.database_dropped(exc):  # 57P04, never retryable
         raise GenerationFailed(
             "the source database was dropped (a recovery conflict that can't be retried)"
         ) from exc
-    if not recovery_conflict(exc, con):
+    if not faults.recovery_conflict(exc, con):
         return False
     backfill._conflicts += 1
     backfill.close()
@@ -112,7 +111,7 @@ def after_error(backfill, exc, con, table, generation_id):
     retry, or the error re-raised (a GenerationFailed reaches run_table's handler)."""
     if isinstance(exc, ReplayBehind):
         return backfill.result(table, generation_id, "waiting_for_replay")
-    if isinstance(exc, faults.DRIVER_ERROR) and retry_conflict(backfill, exc, con):
+    if isinstance(exc, backfill.adapter.faults.DRIVER_ERROR) and retry_conflict(backfill, exc, con):
         if backfill._conflicts > CONFLICT_RETRIES:
             result = backfill.result(
                 table, generation_id, backfill.generation(generation_id)["state"]
@@ -152,51 +151,47 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
         wait = min(wait, deadline - time.monotonic())
     if wait <= 0:
         return backfill.result(table, generation_id, "snapshotting")
-    repl = imp = None
+    steps, faults = backfill.adapter.standby, backfill.adapter.faults
+    snap = None
     copying = False  # copy_started is durable: from here a lost snapshot fails
     try:
         try:
-            repl = snapshot.replication(config)
+            snap = steps.open(config)  # the export's replication connection
         except ReadFailed as exc:
             raise GenerationFailed(str(exc)) from exc
         try:
-            export = snapshot.export_standby(
-                config, repl, ab.SLOT_PREFIX + generation_id[:12], wait
-            )
+            steps.export(snap, label=ab.SLOT_PREFIX + generation_id[:12], wait=wait)
         except ReadFailed as exc:
             raise GenerationFailed(str(exc)) from exc
         except ExportWaiting:
             result = backfill.result(table, generation_id, "waiting_for_primary")
             return replace(result, detail=WAITING_DETAIL.format(seconds=wait))
-        snapshot_lsn = export.lsn
+        snapshot_lsn = snap.position.lsn
         if fault:
             fault("after_slot")
         if snapshot_lsn < gen["pin_lsn"]:
             raise GenerationFailed("the snapshot's consistent point is below the pin")
-        imp = snapshot.connect_import(config)
-        # REPEATABLE READ (SERIALIZABLE is refused on a standby), no transaction before it.
-        cur = snapshot.import_snapshot(imp, export.name)
-        standby, bound = snapshot.replay(cur)
+        # REPEATABLE READ (SERIALIZABLE is refused on a standby), no transaction before it;
+        # the export stays held until the replay position is read inside the snapshot.
+        snap.import_snapshot()
+        standby, bound = steps.replay(snap)
         if not standby:
             raise GenerationFailed("the source is no longer a standby; resync")
         bound = int(bound)
         if bound < snapshot_lsn:
             raise GenerationFailed(f"the standby's replay position {bound} is below C")
-        repl.close()  # F2: the export dies with it; the import keeps the snapshot
-        repl = None
+        snap.release()  # F2: the export dies with it; the import keeps the snapshot
         if fault:
             fault("after_import")
         with backfill.held(generation_id, token) as lease:
             lease.progress_scan(gen, copy_started=True)
         copying = True
         gen = backfill.generation(generation_id)
-        why = snapshot.source_refusal(
-            imp, config, gen["relation_id"], gen["columns"], ab.generation_excluded(gen)
-        )
+        why = snap.refusal(gen["relation_id"], gen["columns"], ab.generation_excluded(gen))
         if why:
             raise GenerationFailed(f"before the snapshot, the source table {why}")
         if deadline is not None:
-            size = snapshot.table_size(imp, gen["relation_id"])
+            size = snap.size(gen["relation_id"])
             if time.monotonic() + size / ab.COPY_RATE > deadline:
                 raise GenerationFailed("the copy can't finish in this run: use start-from-log")
         # Row-level security (row_security.py): the checks run on backfill.pg (the same
@@ -207,33 +202,30 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
         # The checks run on backfill.pg, a connection of its own: with a DSN that reaches
         # more than one standby it must be the server the copy reads, or they'd describe
         # another server's replay.
-        if snapshot.server(imp) != snapshot.server(backfill.pg):
+        if steps.server(snap.session) != steps.server(backfill.pg):
             raise GenerationFailed(
                 "the backfill's connections reached different standbys (the DSN resolves to "
                 "more than one server); use an endpoint that reaches one standby"
             )
-        with (
-            rls_failures(relation, backfill.pg),
-            snapshot.guarded(imp, backfill.pg, relation),
-        ):
-            gen = ab._copy_rows(backfill, imp, cur, table, gen, token, deadline, fault)
+        with rls_failures(), snap.guarded(backfill.pg, relation):
+            gen = ab._copy_rows(backfill, snap, table, gen, token, deadline, fault)
         with backfill.held(generation_id, token) as lease:
             lease.finish_scan(
                 gen, scan_done=True, snapshot_lsn=snapshot_lsn, wal_before_marker=bound
             )
-        imp.commit()
+        snap.commit()
         if fault:
             fault("after_scan_done")
     except faults.DRIVER_ERROR as exc:
         if faults.database_dropped(exc):
             raise GenerationFailed("the source database was dropped") from exc
-        session = imp if imp is not None else repl
-        if not copying and recovery_conflict(exc, session):
+        session = steps.session_of(snap) if snap is not None else None
+        if not copying and faults.recovery_conflict(exc, session):
             # Before copy_started nothing was copied, so it is retryable: the
             # generation stays snapshotting and the next run takes a new slot.
             result = backfill.result(table, generation_id, "snapshotting")
             return replace(result, detail=IMPORT_RETRY_DETAIL)
-        if recovery_conflict(exc, imp):
+        if faults.recovery_conflict(exc, snap.session if snap is not None else None):
             raise GenerationFailed(
                 "the snapshot copy was cancelled by a recovery conflict or a lost connection "
                 "on the standby; resync, or raise max_standby_streaming_delay"
@@ -242,10 +234,6 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
     except ab.DATA_ERRORS as exc:
         raise GenerationFailed(f"{type(exc).__name__} in the snapshot copy") from exc
     finally:
-        for con in (repl, imp):
-            if con is not None:
-                try:
-                    con.close()
-                except Exception:
-                    pass
+        if snap is not None:
+            snap.close()  # each of its connections, errors ignored
     return None
