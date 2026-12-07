@@ -286,13 +286,18 @@ class PostgresSnapshot:
     on an import session in one REPEATABLE READ transaction. Each step is this module's
     function, in the order the append and standby backfills always ran them."""
 
-    def __init__(self, config, repl, export):
+    def __init__(self, config, repl, export=None):
         self.config = config
         self.repl = repl  # holds the export until release()
-        self.export = export
-        self.position = Position(export.lsn)
         self.session = None  # the import, once attached
         self.cursor = None  # its transaction's cursor
+        self.export = self.position = None
+        if export is not None:
+            self.exported(export)
+
+    def exported(self, export):
+        self.export = export
+        self.position = Position(export.lsn)
 
     def import_snapshot(self):
         """Open the import session at the export, keeping the export held (the standby path
@@ -350,7 +355,10 @@ def begin_primary(config, label, wait):
 
 class Standby:
     """Read-replica mode's snapshot steps (adapter.standby; PostgreSQL only). The standby
-    backfill imports before it releases, to read the replay position inside the snapshot."""
+    backfill opens the replication connection and exports in two steps, so an export that fails
+    leaves the handle (and its connection) to the core: its recovery-conflict check asks
+    session_of(snap), and its `finally` closes the handle. It imports before it releases, to
+    read the replay position inside the snapshot."""
 
     @staticmethod
     def identify(config):
@@ -359,15 +367,15 @@ class Standby:
         return identify(config)
 
     @staticmethod
-    def begin_snapshot(config, *, label, wait):
-        """replication, then export_standby: a PostgresSnapshot, or ExportWaiting (bounded)."""
-        repl = replication(config)
-        try:
-            export = export_standby(config, repl, label, wait)
-        except BaseException:
-            repl.close()
-            raise
-        return PostgresSnapshot(config, repl, export)
+    def open(config):
+        """The handle, holding the export's replication connection (replication())."""
+        return PostgresSnapshot(config, replication(config))
+
+    @staticmethod
+    def export(snap, *, label, wait):
+        """export_standby on the handle's connection: sets its position, or raises (ExportWaiting
+        when bounded) and leaves the connection open for the core's check and close."""
+        snap.exported(export_standby(snap.config, snap.repl, label, wait))
 
     @staticmethod
     def replay(snap):

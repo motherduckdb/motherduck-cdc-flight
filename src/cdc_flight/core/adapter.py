@@ -402,7 +402,7 @@ class SourceAdapter(Protocol):
     def connect(self, config, *, purpose: str):
         """A session. `purpose` "read": catalog and position reads, with the kind's value
         formats checked. "chunks": chunk reads, each in one transaction under its own statement
-        timeout (PostgreSQL: autocommit off). Any other purpose: a plain session."""
+        timeout (PostgreSQL: autocommit off). "plain": a session with no checks."""
         ...
 
     def identity(self, config) -> tuple: ...  # (system_id, database_id, extra)
@@ -479,8 +479,9 @@ class SourceAdapter(Protocol):
 
     @property
     def faults(self):
-        """The driver's error classes and predicates (K2): STOPPED and DRIVER_ERROR (tuples of
-        exception classes), recovery_conflict(exc, session) and database_dropped(exc)."""
+        """The driver's error classes and predicates (K2): STOPPED and DRIVER_ERROR (each an
+        exception class or a tuple of classes: what `except` takes), recovery_conflict(exc,
+        session) and database_dropped(exc)."""
         ...
 
     @property

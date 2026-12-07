@@ -25,7 +25,7 @@ class PostgresAdapter:
 
     def connect(self, config, *, purpose):
         """ "read": reads.connect_checked; "chunks": reads.connect_snapshot (autocommit off);
-        any other purpose: a plain connection."""
+        "plain": connect.connect, unchecked. Any other purpose raises ValueError."""
         from cdc_flight.sources.postgres import reads
         from cdc_flight.sources.postgres.connect import connect
 
@@ -33,7 +33,9 @@ class PostgresAdapter:
             return reads.connect_checked(config)
         if purpose == "chunks":
             return reads.connect_snapshot(config)
-        return connect(config)
+        if purpose == "plain":
+            return connect(config)
+        raise ValueError(f"unknown connect purpose {purpose!r}")
 
     def identity(self, config):
         """(system_id, database_id, extra), as the core's identity check compares the source

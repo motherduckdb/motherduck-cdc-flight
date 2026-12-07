@@ -386,3 +386,41 @@ def test_faults_and_standby_are_the_postgres_modules():
 
     assert PostgresAdapter().faults is faults
     assert PostgresAdapter().standby is Standby
+
+
+def test_a_failed_standby_export_leaves_its_connection_to_the_core(monkeypatch):
+    """S1 (41, round-d2-step4-protocol-203): the standby backfill's recovery-conflict check asks
+    the export's connection whether a FATAL closed it, so a failing export must not close or drop
+    it; the core's `finally` closes the handle."""
+    from cdc_flight.sources.postgres import faults, snapshot
+
+    class Repl:
+        closed = 0
+
+        def close(self):
+            self.closed = 2
+
+    repl = Repl()
+    monkeypatch.setattr(snapshot, "replication", lambda config: repl)
+
+    def export_standby(config, con, slot, wait):
+        con.closed = 2  # a recovery-conflict FATAL arrives as a closed connection
+        raise snapshot.psycopg2.OperationalError("terminating connection")
+
+    monkeypatch.setattr(snapshot, "export_standby", export_standby)
+    standby = PostgresAdapter().standby
+    snap = standby.open("cfg")
+    with pytest.raises(snapshot.psycopg2.OperationalError) as caught:
+        standby.export(snap, label="cdc_gen_1", wait=5)
+    assert standby.session_of(snap) is repl and snap.position is None
+    assert faults.recovery_conflict(caught.value, standby.session_of(snap))
+    snap.close()  # the core's finally
+
+
+def test_connect_names_its_purposes(monkeypatch):
+    from cdc_flight.sources.postgres import connect
+
+    monkeypatch.setattr(connect, "connect", lambda config: ("plain", config))
+    assert PostgresAdapter().connect("cfg", purpose="plain") == ("plain", "cfg")
+    with pytest.raises(ValueError, match="unknown connect purpose 'ingest'"):
+        PostgresAdapter().connect("cfg", purpose="ingest")

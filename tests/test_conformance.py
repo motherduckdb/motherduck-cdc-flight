@@ -667,7 +667,7 @@ def test_an_append_snapshot_reads_the_rows_committed_before_its_position(harness
 
 def test_read_replica_steps_are_offered_only_by_a_kind_with_standby(harness):
     if "standby" in harness.capabilities:
-        for step in ("identify", "begin_snapshot", "replay", "server", "session_of"):
+        for step in ("identify", "open", "export", "replay", "server", "session_of"):
             assert callable(getattr(harness.adapter.standby, step))
     else:
         with pytest.raises(SourceMismatch, match="read-replica mode isn't available"):

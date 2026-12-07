@@ -107,16 +107,18 @@ the adapter's `chunk_reader` delegates to the same class and has no caller until
 
 **Backfill's reads and the append snapshot** (since D2 step 4; no caller until backfill moves onto the
 adapter). Each PostgreSQL member delegates to the function backfill calls today (`reads`, `snapshot`), so the
-SQL text stays byte-identical. `connect`'s purposes are "read" (value formats checked) and "chunks" (each read
-in its own transaction under its own statement timeout). `columns`' type_id and type_modifier are the kind's
+SQL text stays byte-identical. `connect`'s purposes are "read" (value formats checked), "chunks" (each read
+in its own transaction under its own statement timeout) and "plain" (no checks); any other raises. `columns`' type_id and type_modifier are the kind's
 own, read only by its TypeMapping. `primary_position` is the writer's position; `current_position` is the
 position for the run's role, which a kind without `standby` may return from both. The snapshot handle has no
 slot, snapshot name or transaction id. `begin_snapshot` takes the cut and holds it (PostgreSQL: a temporary
 slot with EXPORT_SNAPSHOT), `attach` opens the read and then releases the hold, and `commit` ends the read.
 Its `rows` cells are in the text form the kind's TypeMapping casts from. A kind without `append_snapshot`
 returns the capability text from the two refusals, and `begin_snapshot` raises SnapshotRefused.
-`adapter.standby` is PostgreSQL's read-replica path (export on the standby, then read the replay position
-inside the snapshot before releasing), outside the frozen surface.
+`adapter.standby` is PostgreSQL's read-replica path, outside the frozen surface: `open` (the replication
+connection) and `export` are separate steps, so an export that fails leaves the handle for the core's
+recovery-conflict check (`session_of`) and its `close`; the replay position is read inside the snapshot
+before the export is released.
 
 **The stream** (since R4): ingest's loop drives it. `open_stream` connects without starting; `fence(lsn)`
 runs before every status value the stream sends. `check` runs the session checks before streaming: the core's
