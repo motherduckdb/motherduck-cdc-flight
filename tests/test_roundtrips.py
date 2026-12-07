@@ -40,6 +40,7 @@ from cdc_flight.core.log.ingest_log import (
 from cdc_flight.core.log.ingest_log2 import IngestConfig2
 from cdc_flight.core.log.unit_progress import Progress
 from cdc_flight.core.runtime.config import ApplyConfig, BackfillConfig, IngestConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 LOCAL = (
     re.compile(r"^BEGIN$"),
@@ -967,7 +968,9 @@ def test_mirror_initialize_upgrades_an_older_store(mirror):
     con.execute('CREATE SCHEMA "rt_mirror"._cdc')
     for statement in Apply.MIRROR_TABLES.values():
         con.execute(statement.replace("{m}", '"rt_mirror"._cdc.'))
-    backfill = Backfill(mirror, BackfillConfig("rt", ("public.items",), database="rt"))
+    backfill = Backfill(
+        mirror, BackfillConfig("rt", ("public.items",), database="rt"), adapter=PostgresAdapter()
+    )
     backfill.initialize()
     from cdc_flight.core.backfill.backfill import GENERATION_COLUMNS
 
@@ -1104,7 +1107,9 @@ def test_apply_acquire_with_a_token_keeps_every_lease_predicate(applied):
 
 
 def test_backfill_generation_lease_counts(mirror):
-    backfill = Backfill(mirror, BackfillConfig("rt", ("public.items",), database="rt"))
+    backfill = Backfill(
+        mirror, BackfillConfig("rt", ("public.items",), database="rt"), adapter=PostgresAdapter()
+    )
     backfill.initialize()
     mirror.con.execute(
         'INSERT INTO "rt_mirror"._cdc.generations (generation_id,relation_id,mode,epoch,'

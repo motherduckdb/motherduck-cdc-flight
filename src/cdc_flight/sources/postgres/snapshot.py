@@ -321,8 +321,14 @@ class PostgresSnapshot:
     def size(self, relation_id):
         return table_size(self.session, relation_id)
 
+    @contextmanager
     def guarded(self, check_session, relation):
-        return guarded(self.session, check_session, relation)
+        """chunks.refused outside row_security.guarded_read (the copy's nesting): a read
+        row-level security stopped raises ReadRefused; any other privilege error propagates."""
+        from cdc_flight.sources.postgres.chunks import refused
+
+        with refused(relation, check_session), guarded(self.session, check_session, relation):
+            yield
 
     def rows(self, columns, namespace, name):
         return open_rows(self.session, columns, namespace, name)

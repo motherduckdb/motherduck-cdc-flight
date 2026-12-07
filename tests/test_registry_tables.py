@@ -27,6 +27,7 @@ from cdc_flight.core.backfill import table_set
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig, configured_tables
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import (
     PreflightError,
     check,
@@ -257,7 +258,7 @@ def test_an_added_table_is_backfilled_and_applied_without_editing_cdc_tables(
     s = source.schema
     free_ingest = unset(ingest)
     free_log = IngestLog(log.con, free_ingest)
-    free_backfill = Backfill(log.con, unset(backfill.config))
+    free_backfill = Backfill(log.con, unset(backfill.config), adapter=PostgresAdapter())
     free_backfill.initialize()
     free_apply = ApplyRun(log.con, unset(apply.config))
     try:

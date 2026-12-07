@@ -708,6 +708,7 @@ def backfill_main(args):
     from cdc_flight.sources.postgres.connect import query
 
     config = BackfillConfig.from_env()
+    adapter = kinds.resolved().adapter()  # the source kind's adapter: backfill's source reads
     table = args.table or os.getenv("CDC_BACKFILL_TABLE", "")
     member(table, config, "--table" if args.table else "CDC_BACKFILL_TABLE", "backfill table")
     try:
@@ -725,7 +726,7 @@ def backfill_main(args):
         try:
             con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
             con.execute("SET TimeZone='UTC'")
-            backfill = Backfill(con, config)
+            backfill = Backfill(con, config, adapter=adapter)
             # A new generation's types: "text" from the "Resync" action's CDC_TYPES.
             backfill.requested_types = os.getenv("CDC_BACKFILL_TYPES", "") or None
             if backfill.requested_types not in (None, "native", "text"):

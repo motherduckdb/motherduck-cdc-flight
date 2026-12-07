@@ -19,6 +19,7 @@ from cdc_flight.core.apply import deletes_mode
 from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.log.format3 import READER
 from cdc_flight.core.ops.releases import LOG_READERS, SOFT_DELETES
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 LAYOUT = text_layout("f")
 
@@ -273,7 +274,7 @@ def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold,
     monkeypatch.setattr(deletes_mode, "_baked", "soft")  # the stub's deletes_mode.bake
     config = replace(fixture.config, tables=(pairs,))
     assert config.deletes == ""
-    backfill = Backfill(stores[0].con, config, fold=fold)
+    backfill = Backfill(stores[0].con, config, fold=fold, adapter=PostgresAdapter())
     con, m = stores[0].con, backfill.mirror
 
     def mirror():
@@ -326,7 +327,7 @@ def test_backfill_resolves_the_baked_default(source, monkeypatch):
     from cdc_flight.core.runtime.config import ApplyConfig, BackfillConfig
 
     shared = {f.name: getattr(s.side.config, f.name) for f in fields(ApplyConfig)}
-    backfill = Backfill(s.side.con, BackfillConfig(**shared))
+    backfill = Backfill(s.side.con, BackfillConfig(**shared), adapter=PostgresAdapter())
     assert backfill.config.deletes == ""
     assert backfill.soft_wanted(OID, "public", "items") is False
     monkeypatch.setattr(deletes_mode, "_baked", "soft")

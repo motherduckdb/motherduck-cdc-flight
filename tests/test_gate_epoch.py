@@ -30,6 +30,7 @@ from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.retention import table_owner
 from cdc_flight.core.runtime.config import BackfillConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.epoch import begin_epoch
 from cdc_flight.sources.postgres.preflight import PreflightError, query
 
@@ -112,7 +113,7 @@ def test_phase2_gate_resync_after_slot_loss_under_seeded_workload(stores, pg_pha
         allow_local=True,
         dsn=ingest_config.dsn,
     )
-    backfill = Backfill(s.con, config)
+    backfill = Backfill(s.con, config, adapter=PostgresAdapter())
     backfill.initialize()
     request.addfinalizer(backfill.close)
     apply = ApplyRun(s.con, apply_config)
@@ -130,7 +131,7 @@ def test_phase2_gate_resync_after_slot_loss_under_seeded_workload(stores, pg_pha
 
     # Epoch 1: mirrors built by backfill (large chunks: only the resync below is held
     # to 3 chunks), then one live round.
-    initial = Backfill(s.con, replace(config, chunk_rows=1000))
+    initial = Backfill(s.con, replace(config, chunk_rows=1000), adapter=PostgresAdapter())
     request.addfinalizer(initial.close)
     backfill_all(
         Driver(stores, source, workload, ingest_config, log, initial, apply),

@@ -25,6 +25,7 @@ from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.core.log.retention2 import Retention2
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import check, query
 
 
@@ -90,7 +91,7 @@ def populated2(stores):
             def retention():
                 return Retention2(s.con, config.database, config.source_id, config.lease_seconds)
 
-            backfill = Backfill2(s.con, config, retention=retention())
+            backfill = Backfill2(s.con, config, retention=retention(), adapter=PostgresAdapter())
             backfill.initialize()
             backfills.append(backfill)
             yield source, other, ingest2, log, backfill, retention

@@ -16,6 +16,7 @@ from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.ops import ops_apply, ops_compact, ops_ingest
 from cdc_flight.core.ops.ops import Ops
 from cdc_flight.core.runtime.config import BackfillConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 POSITION = dict(
     format_version=2,
@@ -195,7 +196,9 @@ def test_format2_apply_backfill_and_compaction_fields(stores, tmp_path, ops_db):
         third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
         got = third["schema_diff"]
         assert (json.loads(got) if got else None) == expected, state
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     assert ops_apply.report_backfill(ops_db, h.config, "b2", format_version=2, units=9) == "written"
     fold = {"sql": 3, "fallback:truncate": 1, "fallback:layouts": 2, "redo:ConversionException": 1}
     assert ops_apply.report_backfill(ops_db, h.config, "b3", format_version=2, fold=fold)

@@ -369,8 +369,11 @@ class SourceSnapshot(Protocol):
 
     def guarded(self, check_session, relation):
         """A context manager over the copy: the row-security checks run on `check_session`
-        (current catalogs), not on the snapshot's older ones. `relation` is (relation_id,
-        namespace, name). A null context for a kind without `row_security`."""
+        (current catalogs), not on the snapshot's older ones; it must be usable after the
+        copy's transaction failed (autocommit). `relation` is (relation_id, namespace, name).
+        A copy that row-level security stopped raises core.errors.ReadRefused, carrying the
+        text the generation fails with; any other privilege error propagates unchanged. A null
+        context for a kind without `row_security`."""
         ...
 
     def rows(self, columns, namespace: str, name: str):

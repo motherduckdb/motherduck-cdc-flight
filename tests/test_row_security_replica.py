@@ -29,6 +29,7 @@ from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.backfill import append_backfill as ab
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.sources.postgres import chunks
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 pytestmark = pytest.mark.replica
 
@@ -63,7 +64,7 @@ class Role:
         config = replace(
             backfill.config, dsn=make_dsn(backfill.config.dsn, options=f"-c role={self.name}")
         )
-        snap = Backfill(backfill.con, config)
+        snap = Backfill(backfill.con, config, adapter=PostgresAdapter())
         snap.initialize()
         return snap
 

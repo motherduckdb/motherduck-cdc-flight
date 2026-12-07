@@ -12,6 +12,7 @@ from cdc_flight.backfill2 import Backfill2, backfill_for
 from cdc_flight.core.backfill.backfill import GenerationFailed
 from cdc_flight.core.log.ingest_log import SourceMismatch
 from cdc_flight.core.runtime.config import BackfillConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 
 def marker(generation, row_id="backfill:101"):
@@ -32,7 +33,9 @@ class BEnv(Env):
             max_batch_events=c.max_batch_events,
             allow_local=True,
         )
-        self.backfill = Backfill2(self.store.con, self.bconfig, retention=self.retention())
+        self.backfill = Backfill2(
+            self.store.con, self.bconfig, retention=self.retention(), adapter=PostgresAdapter()
+        )
         self.backfill.initialize()
 
     def gen(self, generation="g1", bound=0, low=START):
@@ -132,16 +135,22 @@ def test_catch_up_fails_the_generation_on_a_block_a_key_change_or_a_binding_refu
 @pytest.mark.parametrize("stores", ["local"], indirect=True)
 def test_backfill_for_dispatches_on_the_stored_format(stores):
     env = BEnv(stores)
-    got = backfill_for(env.store.con, env.bconfig, retention_v2=env.retention)
+    got = backfill_for(
+        env.store.con, env.bconfig, retention_v2=env.retention, adapter=PostgresAdapter()
+    )
     assert type(got) is Backfill2 and got.format_version == 2
     other = replace(env.bconfig, source_id="absent_v1", mirror_database="absent_v1_m")
     calls = []
     with pytest.raises(SourceMismatch, match="isn't set up yet: run the preflight Flight"):
-        backfill_for(env.store.con, other, retention_v2=lambda: calls.append(1))
+        backfill_for(
+            env.store.con, other, retention_v2=lambda: calls.append(1), adapter=PostgresAdapter()
+        )
     env.store.con.execute(
         f"CREATE SCHEMA {other.database}.absent_v1; "
         f"CREATE TABLE {other.database}.absent_v1.source (id INTEGER)"
     )  # a legacy layout
     with pytest.raises(SourceMismatch, match="unsupported source protocol"):
-        backfill_for(env.store.con, other, retention_v2=lambda: calls.append(1))
+        backfill_for(
+            env.store.con, other, retention_v2=lambda: calls.append(1), adapter=PostgresAdapter()
+        )
     assert calls == []

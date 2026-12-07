@@ -27,6 +27,7 @@ from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.sources.postgres import chunks
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 pytestmark = pytest.mark.replica
 
@@ -87,7 +88,7 @@ def standby_backfill(pair, stores):
         allow_local=True,
         dsn=cfg.dsn,
     )
-    backfill = Backfill(stores[0].con, bcfg)
+    backfill = Backfill(stores[0].con, bcfg, adapter=PostgresAdapter())
     backfill.initialize()
     try:
         yield cfg, log, backfill
@@ -164,7 +165,9 @@ def test_a_recovery_conflict_between_fetches_is_retried_on_a_new_session(
     reopens it, resumes at the persisted key with half the rows, and completes."""
     cfg, log, first = standby_backfill
     table = pair["table"]
-    backfill = Backfill(stores[0].con, replace(first.config, chunk_rows=200))
+    backfill = Backfill(
+        stores[0].con, replace(first.config, chunk_rows=200), adapter=PostgresAdapter()
+    )
     query(pair["standby"], "ALTER SYSTEM SET max_standby_streaming_delay='100ms'")
     query(pair["standby"], "SELECT pg_reload_conf()")
     try:
@@ -214,7 +217,9 @@ def test_a_backfill_config_that_disagrees_with_the_recorded_mode_is_refused(
     pair, stores, standby_backfill
 ):
     cfg, log, backfill = standby_backfill
-    wrong = Backfill(stores[0].con, replace(backfill.config, heartbeat_writer="self"))
+    wrong = Backfill(
+        stores[0].con, replace(backfill.config, heartbeat_writer="self"), adapter=PostgresAdapter()
+    )
     try:
         with pytest.raises(ApplyError, match="registered as external"):
             wrong.run_table(pair["table"])
@@ -253,6 +258,7 @@ def append_table(pair, stores, cfg, log, standby_backfill_, *, rows=6, **config)
     snap = Backfill(
         stores[0].con,
         replace(backfill.config, publication=pair["publication"], **config),
+        adapter=PostgresAdapter(),
     )
     snap.initialize()
     return table, snap, apply

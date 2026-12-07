@@ -30,6 +30,7 @@ from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.retention import generation_owner, table_owner
 from cdc_flight.core.runtime.config import BackfillConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 
 def key_value(table, value):
@@ -156,7 +157,7 @@ def test_phase2_gate_backfill_every_table_under_seeded_workload(stores, pg_phase
         allow_local=True,
         dsn=ingest_config.dsn,
     )
-    backfill = Backfill(s.con, config)
+    backfill = Backfill(s.con, config, adapter=PostgresAdapter())
     backfill.initialize()
     request.addfinalizer(backfill.close)
     apply = ApplyRun(s.con, apply_config)
@@ -296,7 +297,7 @@ def test_multi_chunk_backfill_catches_changes_behind_the_scan(stores, pg_phase2,
         allow_local=True,
         dsn=ingest.dsn,
     )
-    backfill = Backfill(stores[0].con, config)
+    backfill = Backfill(stores[0].con, config, adapter=PostgresAdapter())
     backfill.initialize()
     request.addfinalizer(backfill.close)
 
@@ -357,7 +358,7 @@ def test_catch_up_folds_the_unit_starting_at_each_batch_boundary(
         allow_local=True,
         dsn=ingest_config.dsn,
     )
-    backfill = Backfill(s.con, config, fold=fold)
+    backfill = Backfill(s.con, config, fold=fold, adapter=PostgresAdapter())
     backfill.initialize()
     request.addfinalizer(backfill.close)
     apply = ApplyRun(s.con, apply_config)
