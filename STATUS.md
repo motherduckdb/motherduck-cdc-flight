@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.4.0, released 2026-12-05 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.4.1, released 2026-12-07 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -52,7 +52,7 @@ experimental release without official support. How to work in the repository is 
   ([docs/read-replica.md](docs/read-replica.md)).
 - **Performance**: measured on F16 in us-east-1 ([docs/performance.md](docs/performance.md)). TPC-C on
   format 2 sustains 4,500 tpmC on a 2-minute schedule, and 5,000 with little margin. The default ingest
-  schedule is `*/3`.
+  schedule is `*/3`, and `[ingest] schedule` changes it.
 - **Guards**: authority and budget registries checked against the code
   ([dev-docs/authority.md](dev-docs/authority.md)); typed state transitions with checked row counts; bounded
   invariant audits; `tests/test_docs.py` for links, doc paths cited from code and the frozen pins.
@@ -76,6 +76,16 @@ change-log formats, fold rules and Flights' behaviour stay exactly as in 0.3.0, 
 create a replication slot that fails its first decode when another session creates and alters tables at that
 moment. Each new slot is now test-decoded and recreated if needed, and a slot that still can't decode pages for
 the "Recover slot" action and a resync of every table ([docs/limits.md](docs/limits.md)).
+
+**0.4.1, released 2026-12-07:** a performance fix, a configurable ingest schedule and groundwork for MySQL
+([CHANGELOG.md](CHANGELOG.md)):
+
+- ingest checks each format-3 chunk on the fast columnar path, as format 2 does, so the ingest Flight uses about
+  40% less CPU per transaction;
+- `[ingest] schedule` sets the ingest Flight's cron, from every 2 minutes to hourly (default `*/3`);
+- the deploy file names the source's database type (`source_database_type`, absent: `postgres`), the alerts view
+  is per database type (version 3), and `cdc_ops.sources` records each source's type;
+- a Flight whose cron runs unevenly records its longest gap as `interval_s`, so absence alerts wait for it.
 
 **Planned for 0.5.0** (roadmap only: each needs a design first):
 
@@ -228,7 +238,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      - binlog capture with `binlog_row_image=FULL` and GTIDs first;
      - MySQL 8.0 and 8.4.
      A MySQL store sets a `min_reader` that every build without source kinds refuses.
-   - **Done for 0.5.0: deploy by source database type.** The deploy file's top-level
+   - **Released in 0.4.1: deploy by source database type.** The deploy file's top-level
      `source_database_type` (absent: postgres) picks a per-type deploy spec. Done so far:
      - MySQL's `[mysql]` section, with a required, baked `server_id`;
      - the one `mysql://` acceptance gate, which refuses any TLS weaker than VERIFY_IDENTITY;
