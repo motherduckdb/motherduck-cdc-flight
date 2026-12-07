@@ -7,8 +7,11 @@ spool: ingest's write is the same for every kind.
   commit; keyed, the table's next key version with its current key and tables.key_version moved
   to it (R1);
 - the write gate: only in the append whose chunks reach past the event's ordinal (H1);
-- one row per hold, however many invalid changes follow, while no generation has passed it (R3a);
-- apply holds the table needs_resync with the code, past nothing at or after the cut (R4).
+- one row per hold, however many invalid changes follow, while no generation has passed it (R3a),
+  and a new row for an invalid change once a generation's pin is at or past it (R3b);
+- a crash before the append that reaches the change, then a restart, writes exactly one row;
+- apply holds the table needs_resync with the code and the column, past nothing at or after the
+  cut (R4).
 """
 
 import json
@@ -16,6 +19,8 @@ import json
 import pgstream
 from test_format3_cut import LAYOUT
 from test_sql_fold_e2e import OID, START, Side
+
+from cdc_flight.core.log.ingest_log2 import IngestLog2
 
 
 def _side(tmp_path):
@@ -53,7 +58,7 @@ def _append(side, items):
 
 def _rows(side):
     return side.log.execute(
-        "SELECT version,key_columns,cut_lsn,new_from_lsn,reason FROM {s}key_changes "
+        "SELECT version,key_columns,cut_lsn,new_from_lsn,reason,detail FROM {s}key_changes "
         "WHERE relation_id=? AND reason IS NOT NULL ORDER BY version",
         [OID],
     ).fetchall()
@@ -65,10 +70,10 @@ def _key_version(side):
     ).fetchone()[0]
 
 
-def _apply_state(side):
+def _apply_state(side, columns="state,hold_code"):
     m = side.apply.mirror
     return side.con.execute(
-        f"SELECT state,hold_code FROM {m}._cdc.apply_state WHERE relation_id=?", [OID]
+        f"SELECT {columns} FROM {m}._cdc.apply_state WHERE relation_id=?", [OID]
     ).fetchone()
 
 
@@ -78,8 +83,8 @@ def test_a_keyed_hold_is_the_next_key_version_at_the_unit_start(tmp_path):
     _append(
         side, _txn(side, 100, "1") + _txn(side, 200, "2", hold="zero_date") + _txn(side, 300, "3")
     )
-    ((version, keys, cut, new_from, reason),) = _rows(side)
-    assert reason == "zero_date" and new_from == 200
+    ((version, keys, cut, new_from, reason, detail),) = _rows(side)
+    assert (reason, detail, new_from) == ("zero_date", "v", 200)  # the column's name (Q1)
     assert cut == START  # the unit's start: before both transactions
     assert json.loads(keys) == list(LAYOUT["keys"])  # the current key, never NULL (R1)
     assert version == _key_version(side) == before + 1
@@ -105,6 +110,48 @@ def test_one_row_per_hold_while_no_generation_passes_it(tmp_path):
     assert len(_rows(side)) == 1  # R3(a)
 
 
+def test_a_new_row_once_a_generations_pin_is_at_or_past_the_hold(tmp_path):
+    """R3(b): the table pin is the signal. Before it (the pin start_from_log left at S) no
+    second row; once a generation's pin is at the hold's new_from_lsn, an invalid change after
+    it is a new hold."""
+    side = _side(tmp_path)
+    _append(side, _txn(side, 100, "1", hold="zero_date"))
+    _append(side, _txn(side, 200, "2", hold="zero_date"))
+    _append(side, _txn(side, 210, "5", hold="zero_date") + _txn(side, 220, "6"))
+    ((version, *_),) = _rows(side)  # the pin at S, before the hold: still one row
+    side.log.execute(
+        "UPDATE {s}retention_pins SET pinned_lsn=? WHERE owner=?", [100, f"table:{OID}"]
+    )
+    _append(side, _txn(side, 300, "3", hold="undecodable_text") + _txn(side, 400, "4"))
+    rows = _rows(side)
+    assert [(r[0], r[3], r[4]) for r in rows] == [
+        (version, 100, "zero_date"),
+        (version + 1, 300, "undecodable_text"),
+    ]
+    assert _key_version(side) == version + 1
+
+
+def test_a_crash_before_the_append_then_a_restart_writes_one_row(tmp_path):
+    """3e's round-2 repro, on the store: the chunks before the omitted change are durable, the
+    event is pending, the run crashes (the pending event is lost with the process), a restart
+    re-emits it (its ordinal is past the durable prefix: spool2._omit, test_invalid_cell), and
+    the append reaching it writes one row; a later run that re-emits it again writes none."""
+    side = _side(tmp_path)
+    first = _txn(side, 100, "1") + _txn(side, 200, "2", hold="zero_date")
+    (event,) = side.spool.invalid_holds
+    chunks = [i for i in first if hasattr(i, "first_frame")]
+    short = [c for c in chunks if c.first_frame + c.count <= event[4]]
+    _append(side, short)
+    assert _rows(side) == [] and side.log.invalid_pending == (event,)
+    side.log = IngestLog2(side.con, side.log_config)  # the crash: a new process
+    side.spool.invalid_holds.append(event)  # the restart's spool records it again
+    _append(side, [i for i in first if i not in short])
+    assert len(_rows(side)) == 1
+    side.spool.invalid_holds.append(event)  # a wrongly re-emitted event: deduped (R3a)
+    _append(side, _txn(side, 300, "3"))
+    assert len(_rows(side)) == 1
+
+
 def test_apply_holds_the_keyed_table_needs_resync_at_the_cut(tmp_path):
     side = _side(tmp_path)
     _append(side, _txn(side, 100, "1") + _txn(side, 150, "2"))  # one complete unit
@@ -112,10 +159,15 @@ def test_apply_holds_the_keyed_table_needs_resync_at_the_cut(tmp_path):
     assert _apply_state(side)[0] != "needs_resync"
     unit = side.spool.anchor  # the next unit: the held change's
     _append(side, _txn(side, 200, "3", hold="zero_date") + _txn(side, 300, "4"))
-    ((_, _, cut, new_from, _),) = _rows(side)
+    ((_, _, cut, new_from, _, _),) = _rows(side)
     assert (cut, new_from) == (unit, 200)
     side.apply.run()
     assert _apply_state(side) == ("needs_resync", "zero_date")
+    (detail,) = _apply_state(side, "detail")
+    assert detail.startswith("A zero or incomplete date: v holds a zero or incomplete date")
+    assert detail.endswith(
+        "Fix the value at the source first: a resync fails while it's still there."
+    )
     m = side.apply.mirror
     keys = [
         r[0] for r in side.con.execute(f'SELECT "id" FROM {m}.public.items ORDER BY 1').fetchall()

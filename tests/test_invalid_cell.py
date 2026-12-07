@@ -8,7 +8,9 @@
 - in a captured column (keys and old images included) the change is omitted: the log is the wire
   with that change deleted (mid-transaction, first or sole change), the spool never raises, and
   it records one hold event (the first invalid column in descriptor order, the unit, the
-  ordinal the change would have had, its commit), past the durable prefix only.
+  ordinal the change would have had, its commit), past the durable prefix only;
+- PostgreSQL's decoder never makes one (I5; the conformance suite checks every format-2/3
+  harness's stream too).
 """
 
 from dataclasses import asdict
@@ -215,3 +217,20 @@ def test_a_replayed_prefix_never_records_the_hold_again():
     resumed = spool(unit_config=unit_config, replay=short)
     feed(resumed, changed)
     assert [e[4] for e in resumed.drain_invalid_holds()] == [ordinal]
+
+
+# I5: PostgreSQL never produces an invalid cell --------------------------------------------------
+
+
+def test_pgoutput_cells_are_values_nulls_or_unchanged_and_bad_bytes_refuse():
+    """pgoutput's decoder makes only value, null and unchanged cells; text that isn't UTF-8 (which
+    the server never sends: the slot's client encoding is UTF8) refuses the run, never an
+    `invalid` cell. Only feed_message (a neutral-message source) settles invalid cells."""
+    import pgstream
+
+    from cdc_flight.sources.postgres.pgoutput import decode
+
+    message = decode(pgstream.insert(5, ("1", None, pgstream.UNCHANGED, "é")))
+    assert [c.kind for c in message["new"]] == ["value", "null", "unchanged", "value"]
+    with pytest.raises(UnicodeDecodeError):
+        decode(pgstream.insert(5, ("1", b"\xff\xfe")))
