@@ -48,6 +48,10 @@ def test_the_factories_build_the_kinds_parts():
     pg = kinds.KINDS[kinds.POSTGRES]
     assert isinstance(pg.types(), PostgresTypes)
     assert pg.credentials() is credentials.dsn_parts
+    from cdc_flight.sources.postgres.adapter import PostgresAdapter
+
+    assert type(pg.adapter()) is PostgresAdapter
+    assert pg.adapter() is not pg.adapter()  # a new adapter per call: a run builds one
 
 
 @pytest.mark.parametrize(
@@ -167,10 +171,9 @@ def test_the_second_kind_is_gone_after_its_fixture():
 # --- dispatch hygiene --------------------------------------------------------------
 
 
-def test_no_core_module_imports_a_sources_composite_adapter():
-    """No command reaches a composite adapter yet (test_authority pins it); the registry's
-    adapter factory arrives when commands are wired to adapters, with the scan's treatment
-    decided then."""
+def test_only_the_registry_imports_a_sources_composite_adapter():
+    """core/kinds.py's adapter factory is the one core import of a source's adapter module
+    (test_authority's adapter_moves pins the rest of src, and how the scan counts its reach)."""
     found = set()
     for path in src_files():
         name = dotted(path)
@@ -180,7 +183,7 @@ def test_no_core_module_imports_a_sources_composite_adapter():
             if isinstance(node, ast.ImportFrom) and (node.module or "").endswith(".adapter"):
                 if (node.module or "").startswith("cdc_flight.sources."):
                     found.add(name)
-    assert found == set()
+    assert found == {"core.kinds"}
 
 
 def test_no_core_module_compares_a_kinds_name():

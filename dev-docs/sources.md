@@ -292,6 +292,31 @@ conformance tests. It only delegates.
 - A new source keeps the same split. Any future dispatch between source kinds must keep
   its imports visible to the authority scan, which rejects computed imports.
 
+**The adapter factory** (`Kind.adapter` in `core/kinds.py`) is the one path to a kind's adapter. Core
+moves onto it one capability at a time. The authority scan (`tests/authority_scan.py`) counts its
+reach by the members a command uses, never by the whole class:
+- **The factory's import is no edge from kinds.py.** A factory is a bare import and `return Class()`.
+- **Building an adapter** (`adapter = kind.adapter()`, only in a cli ENTRY function) reaches the
+  adapter module's module-level imports. That's every import outside a member's body.
+- **Each use of `adapter.X` or `<expr>.adapter.X`** reaches member X's imports in every registered
+  kind's class, with `self.Y` inside a member counting as Y. An adapter class has no base.
+- **An adapter travels only as `adapter`:** a parameter `adapter`, a keyword `adapter=adapter`, or
+  `<obj>.adapter = adapter`. Any other move fails the scan:
+  - another name;
+  - a positional argument;
+  - `return` or `yield`;
+  - `getattr`, `setattr` or `vars`;
+  - a container.
+
+  Only kinds.py names an adapter module or class.
+- **Nothing outside the registry names a registry factory** (`_postgres_adapter`), and no code
+  spells `'adapter'` as a string (docstrings aside). A string would let `getattr`, `vars`,
+  `operator.attrgetter` or a subscript build an adapter the scan can't see.
+- **kinds.py itself is held to these rules,** except for the `Kind.adapter` field,
+  `Kind(adapter=<factory>)` and the factories' bodies.
+- **Every member core uses is defined on every registered class.** A kind without the capability
+  refuses, or returns None, through the member.
+
 ## The layout
 
 - **`cdc_flight/core/`:** `log`, `apply`, `backfill`, `actions`, `ops` and `runtime`, plus

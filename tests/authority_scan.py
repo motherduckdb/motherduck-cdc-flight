@@ -113,19 +113,333 @@ def _cli_roots(command, cli=None):
     return [*module_level, entry]
 
 
+# --- the adapter: member-level reach (D2 step 4) ---------------------------------------------------
+#
+# A kind's adapter is built only by core/kinds.py's registry factory (`Kind(adapter=...)`), called as
+# `kind.adapter()` in a cli ENTRY function. Following the factory's import as a plain edge would put
+# every member's imports (every capability's writes) in every command's reach, so the closure counts
+# the adapter by what a command uses:
+# - the factory's import is no edge from kinds.py;
+# - a `<expr>.adapter()` call adds the adapter module's module-level imports: every import outside a
+#   member's body (module level, module-level functions, decorators, defaults, the class body);
+# - each use of `adapter.X` or `<expr>.adapter.X` adds member X's imports, for every registered
+#   kind's class, `self.Y` inside a member counting as Y.
+# `adapter_moves` keeps that sound: an adapter travels only under the name `adapter`.
+
+KINDS_MODULE = "core.kinds"
+
+
+def _module_name(dotted_name):
+    return dotted_name.split(".", 1)[1] if dotted_name.startswith("cdc_flight.") else dotted_name
+
+
+def adapter_registry(source=_source):
+    """{factory name: (adapter module, class name)} for each `Kind(adapter=<name>)` in kinds.py.
+    A factory is a bare `from cdc_flight.<module> import <Class>` and `return <Class>()`;
+    anything else raises, since the closure couldn't see what it builds."""
+    tree = ast.parse(source(KINDS_MODULE))
+    named = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) == "Kind":
+            for kw in node.keywords:
+                if kw.arg == "adapter":
+                    if not isinstance(kw.value, ast.Name):
+                        raise ValueError("Kind(adapter=...) names a module-level factory")
+                    named.add(kw.value.id)
+    registry = {}
+    for node in tree.body:
+        if isinstance(node, ast.FunctionDef) and node.name in named:
+            body = [b for b in node.body if not (isinstance(b, ast.Expr) and _key(b.value))]
+            ok = (
+                len(body) == 2
+                and isinstance(body[0], ast.ImportFrom)
+                and (body[0].module or "").startswith("cdc_flight.")
+                and len(body[0].names) == 1
+                and body[0].names[0].asname is None
+                and isinstance(body[1], ast.Return)
+                and isinstance(body[1].value, ast.Call)
+                and getattr(body[1].value.func, "id", None) == body[0].names[0].name
+                and not body[1].value.args
+                and not body[1].value.keywords
+            )
+            if not ok:
+                raise ValueError(f"{node.name}: a factory is a bare import and `return Class()`")
+            registry[node.name] = (_module_name(body[0].module), body[0].names[0].name)
+    if named - set(registry):
+        raise ValueError(f"no module-level factory {sorted(named - set(registry))}")
+    return registry
+
+
+def _module_of(nodes):
+    return ast.Module(body=list(nodes), type_ignores=[])
+
+
+def adapter_class(module, name, source=_source):
+    """(module-level imports, {member: its imports, closed over self.Y}) of one adapter class."""
+    tree = ast.parse(source(module))
+    found = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == name]
+    if len(found) != 1:
+        raise ValueError(f"{module}: no single class {name}")
+    cls = found[0]
+    if cls.bases or cls.keywords:
+        raise ValueError(f"{module}.{name}: an adapter class has no base (members resolve here)")
+    members, bodies = {}, {}
+    for stmt in cls.body:
+        if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            members[stmt.name] = set(_imports(_module_of(stmt.body)))
+            bodies[stmt.name] = stmt
+        elif isinstance(stmt, ast.Assign):
+            for target in stmt.targets:
+                if isinstance(target, ast.Name):
+                    members[target.id] = set()
+        elif isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name):
+            members[stmt.target.id] = set()
+    # Module level: everything outside a member's body (its decorators and defaults included).
+    outside = []
+    for node in tree.body:
+        if node is not cls:
+            outside.append(node)
+            continue
+        for stmt in cls.body:
+            if stmt.__class__ in (ast.FunctionDef, ast.AsyncFunctionDef):
+                outside.extend(stmt.decorator_list)
+                outside.extend(stmt.args.defaults)
+                outside.extend(d for d in stmt.args.kw_defaults if d is not None)
+            else:
+                outside.append(stmt)
+    module_level = set()
+    for node in outside:
+        module_level |= set(_imports(node if isinstance(node, ast.stmt) else ast.Expr(node)))
+    # self.Y counts as member Y, transitively.
+    calls = {
+        m: {
+            n.attr
+            for n in ast.walk(body)
+            if isinstance(n, ast.Attribute)
+            and isinstance(n.value, ast.Name)
+            and n.value.id == "self"
+            and n.attr in members
+        }
+        for m, body in bodies.items()
+    }
+    closed = {}
+    for m in members:
+        seen, todo, imports = set(), [m], set()
+        while todo:
+            y = todo.pop()
+            if y in seen:
+                continue
+            seen.add(y)
+            imports |= members[y]
+            todo.extend(calls.get(y, ()))
+        closed[m] = imports
+    return module_level, closed
+
+
+def adapter_uses(tree):
+    """(whether the tree builds an adapter, {member X used as adapter.X or <expr>.adapter.X})."""
+    builds = any(
+        isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "adapter"
+        for n in ast.walk(tree)
+    )
+    used = set()
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Attribute):
+            v = n.value
+            if (isinstance(v, ast.Name) and v.id == "adapter") or (
+                isinstance(v, ast.Attribute) and v.attr == "adapter"
+            ):
+                used.add(n.attr)
+    return builds, used
+
+
+def _kinds_imports(tree, factories):
+    """kinds.py's imports, its registry factories' bodies left out."""
+    nodes = [n for n in tree.body if not (isinstance(n, ast.FunctionDef) and n.name in factories)]
+    return set(_imports(_module_of(nodes)))
+
+
+def closure(roots, source=_source, *, given=(), entry=()):
+    """Every module reachable from the `roots` modules and the `entry` nodes (a cli ENTRY
+    function and cli's module-level imports): imports anywhere in a module (function bodies
+    included), at any depth, with the adapter counted by member (above). `given` modules are
+    reached but not followed (cli, whose other ENTRY functions aren't this command's)."""
+    registry = adapter_registry(source)
+    classes = {(m, c): adapter_class(m, c, source) for m, c in registry.values()}
+    adapter_modules = {m for m, _ in registry.values()}
+    pending, reached = set(roots), set(given)
+    for node in entry:
+        pending |= set(_imports(node))
+    trees = [(None, _module_of(entry))] if entry else []
+    while pending or trees:
+        if trees:
+            name, tree = trees.pop()
+        else:
+            name = pending.pop()
+            if name in reached:
+                continue
+            if name in adapter_modules:
+                raise ValueError(f"{name} is imported outside kinds.py's factory")
+            reached.add(name)
+            tree = ast.parse(source(name))
+            if name == KINDS_MODULE:
+                pending |= _kinds_imports(tree, set(registry))
+            else:
+                pending |= set(_imports(tree))
+        builds, used = adapter_uses(tree)
+        if builds and registry:
+            for (module, _), (module_level, _) in classes.items():
+                reached.add(module)
+                pending |= module_level
+        for member in used:
+            for (module, cls), (_, members) in classes.items():
+                if member not in members:
+                    raise ValueError(f"{module}.{cls} has no member {member!r}")
+                pending |= members[member]
+    return frozenset(reached)
+
+
 @functools.cache
 def reach(command):
     """Every module a command's run can import: cli's module-level imports, every import
-    in its entry function, and everything those modules import anywhere (function-level
-    imports included), at any depth."""
-    pending = {name for node in _cli_roots(command) for name in _imports(node)}
-    reached = {"__init__", "cli"}
-    while pending:
-        name = pending.pop()
-        if name not in reached:
-            reached.add(name)
-            pending |= set(_imports(ast.parse(_source(name))))
-    return frozenset(reached)
+    in its entry function, and their closure (above)."""
+    return closure((), given={"__init__", "cli"}, entry=_cli_roots(command))
+
+
+# The adapter's moves -----------------------------------------------------------------------------
+
+BUILDERS = frozenset(build_flight.ENTRY.values())
+FORBIDDEN_CALLS = frozenset({"getattr", "setattr", "hasattr", "delattr", "vars", "partial", "dict"})
+
+
+def _is_adapter(node):
+    return (isinstance(node, ast.Name) and node.id == "adapter") or (
+        isinstance(node, ast.Attribute) and node.attr == "adapter"
+    )
+
+
+def adapter_moves(module, text, registry=None):
+    """Where `module` handles an adapter other than as `adapter.X`, `adapter=adapter`,
+    `<obj>.adapter = adapter`, a parameter named `adapter`, or `adapter = kind.adapter()`
+    in a cli ENTRY function; any naming of an adapter class, module or registry factory, and any
+    'adapter' string (docstrings aside), which getattr, vars, attrgetter or a subscript could build
+    one from. kinds.py is held to the same rules except for the registry itself: the `adapter` field
+    of Kind, `Kind(adapter=<factory>)`, and the factories' bodies."""
+    registry = adapter_registry() if registry is None else registry
+    adapter_modules = {m for m, _ in registry.values()}
+    class_names = {c for _, c in registry.values()}
+    factories = set(registry)
+    tree = ast.parse(text)
+    docs = _docstrings(tree)
+    parent = {}
+    function = {}
+    for node in ast.walk(tree):
+        for child in ast.iter_child_nodes(node):
+            parent[child] = node
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            for child in ast.walk(node):
+                function.setdefault(child, node.name)
+    registry_nodes = set()
+    if module == KINDS_MODULE:
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in factories:
+                registry_nodes |= set(ast.walk(node))  # a factory's import and `return Class()`
+            if isinstance(node, ast.ClassDef) and node.name == "Kind":
+                registry_nodes |= {
+                    n
+                    for stmt in node.body
+                    if isinstance(stmt, ast.AnnAssign)
+                    and isinstance(stmt.target, ast.Name)
+                    and stmt.target.id == "adapter"
+                    for n in ast.walk(stmt)
+                }  # the field
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.keyword)
+                and node.arg == "adapter"
+                and isinstance(parent.get(node), ast.Call)
+                and getattr(parent[node].func, "id", None) == "Kind"
+                and isinstance(node.value, ast.Name)
+                and node.value.id in factories
+            ):
+                registry_nodes |= set(ast.walk(node))  # Kind(adapter=<factory>)
+    errors = []
+
+    def fail(node, why):
+        errors.append(f"{module}:{node.lineno}: {why}")
+
+    for node in ast.walk(tree):
+        if node in registry_nodes:
+            continue
+        if isinstance(node, ast.Constant) and node.value == "adapter" and id(node) not in docs:
+            fail(node, "spells 'adapter' as a string (getattr, vars, attrgetter, a subscript)")
+        if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if isinstance(node, ast.ImportFrom) and any(a.name in factories for a in node.names):
+                fail(node, "imports a registry factory (build adapters with kind.adapter())")
+            if isinstance(node, ast.Import):
+                names = [a.name for a in node.names]
+            else:
+                names = [node.module or ""] + [f"{node.module}.{a.name}" for a in node.names]
+            if any(_module_name(n) in adapter_modules for n in names):
+                fail(node, "imports an adapter module (only kinds.py's factory does)")
+            if any((a.asname or a.name.split(".")[-1]) == "adapter" for a in node.names):
+                fail(node, "binds the name `adapter` to an import")
+            continue
+        if isinstance(node, ast.Name) and node.id in class_names | factories:
+            fail(node, f"names {node.id} (build adapters with kind.adapter())")
+        if isinstance(node, ast.Attribute) and node.attr in class_names | factories:
+            fail(node, f"names {node.attr} (build adapters with kind.adapter())")
+        if isinstance(node, ast.Call) and getattr(node.func, "id", None) in FORBIDDEN_CALLS:
+            if any(_is_adapter(a) for a in node.args) or any(
+                kw.arg == "adapter" or (isinstance(kw.value, ast.Name) and kw.value.id == "adapter")
+                for kw in node.keywords
+            ):
+                fail(node, f"passes an adapter through {node.func.id}()")
+        if not _is_adapter(node):
+            continue
+        up = parent.get(node)
+        if isinstance(node.ctx, ast.Store):
+            ok = (
+                isinstance(up, ast.Assign)
+                and len(up.targets) == 1
+                and (
+                    (isinstance(node, ast.Attribute) and isinstance(up.value, ast.Name)
+                     and up.value.id == "adapter")
+                    or (isinstance(node, ast.Name) and isinstance(up.value, ast.Call)
+                        and isinstance(up.value.func, ast.Attribute)
+                        and up.value.func.attr == "adapter"
+                        and module == "cli" and function.get(up) in BUILDERS)
+                )
+            )  # fmt: skip
+            if not ok:
+                fail(node, "binds `adapter` other than from kind.adapter() in a cli ENTRY function")
+            continue
+        if isinstance(up, ast.Attribute) and up.value is node:
+            if up.attr.startswith("__"):
+                fail(node, f"reaches the adapter's {up.attr}")
+            continue
+        if isinstance(up, ast.keyword) and up.arg == "adapter" and isinstance(node, ast.Name):
+            continue
+        if (
+            isinstance(up, ast.Assign)
+            and up.value is node
+            and isinstance(node, ast.Name)
+            and all(isinstance(t, ast.Attribute) and t.attr == "adapter" for t in up.targets)
+        ):
+            continue
+        if (
+            isinstance(up, ast.Call)
+            and up.func is node
+            and module == "cli"
+            and function.get(up) in BUILDERS
+            and isinstance(parent.get(up), ast.Assign)
+        ):
+            continue  # adapter = kind.adapter(), checked as a Store above
+        fail(
+            node, f"moves an adapter as {type(up).__name__} (only adapter.X, adapter=, .adapter =)"
+        )
+    return errors
 
 
 def _key(node):
