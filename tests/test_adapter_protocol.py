@@ -327,3 +327,62 @@ def test_the_chunk_reader_is_wired_to_the_keyed_reader():
     assert isinstance(reader, KeyedChunks) and isinstance(reader, core.ChunkReader)
     assert (reader.session, reader.relation, reader.keys) == ("session", relation, ["id"])
     assert (reader.timeout_seconds, reader.max_bytes, reader.standby) == (30, 1024, False)
+
+
+# D2 step 4: backfill's reads and the append snapshot delegate to today's functions -------------
+
+DELEGATES = [
+    ("relation_name", ("s", 7), {}, "reads", "relation", ("s", 7), {}),
+    ("columns", ("s", 7), {}, "reads", "columns", ("s", 7), {}),
+    ("key", ("s", 7), {}, "reads", "key", ("s", 7), {}),
+    ("row_security_refusal", ("s", "t", 7), {"named": False}, "reads",
+     "row_security_refusal", ("s", "t", 7), {"named": False}),
+    ("primary_position", ("s",), {}, "reads", "primary_position", ("s",), {}),
+    ("append_refusal", ("s", "c", 7), {}, "snapshot", "refusal", ("s", "c", 7), {}),
+    ("table_refusal", ("s", "c", 7, ["x"], ("y",)), {}, "snapshot", "source_refusal",
+     ("s", "c", 7, ["x"], ("y",)), {}),
+]  # fmt: skip
+
+
+@pytest.mark.parametrize("member, args, kwargs, module, function, want, want_kw", DELEGATES)
+def test_each_backfill_member_is_todays_function(monkeypatch, member, args, kwargs, module,
+                                                 function, want, want_kw):  # fmt: skip
+    import importlib
+
+    target = importlib.import_module(f"cdc_flight.sources.postgres.{module}")
+    seen = []
+    monkeypatch.setattr(target, function, lambda *a, **k: seen.append((a, k)) or "result")
+    assert getattr(PostgresAdapter(), member)(*args, **kwargs) == "result"
+    assert seen == [(want, want_kw)]
+
+
+@pytest.mark.parametrize("purpose, function", [("read", "connect_checked"),
+                                               ("chunks", "connect_snapshot")])  # fmt: skip
+def test_connect_purposes_are_todays_checked_connections(monkeypatch, purpose, function):
+    from cdc_flight.sources.postgres import reads
+
+    monkeypatch.setattr(reads, function, lambda config: ("session", config))
+    assert PostgresAdapter().connect("cfg", purpose=purpose) == ("session", "cfg")
+
+
+def test_begin_snapshot_is_replication_then_export_primary(monkeypatch):
+    from cdc_flight.sources.postgres import snapshot
+
+    calls = []
+    monkeypatch.setattr(snapshot, "replication", lambda config: calls.append("repl") or "repl")
+    monkeypatch.setattr(
+        snapshot,
+        "export_primary",
+        lambda repl, slot, wait: calls.append((repl, slot, wait)) or snapshot.Export(42, "snap"),
+    )
+    snap = PostgresAdapter().begin_snapshot("cfg", label="cdc_gen_1", wait=5)
+    assert calls == ["repl", ("repl", "cdc_gen_1", 5)]
+    assert snap.position == core.Position(42) and snap.repl == "repl" and snap.session is None
+
+
+def test_faults_and_standby_are_the_postgres_modules():
+    from cdc_flight.sources.postgres import faults
+    from cdc_flight.sources.postgres.snapshot import Standby
+
+    assert PostgresAdapter().faults is faults
+    assert PostgresAdapter().standby is Standby

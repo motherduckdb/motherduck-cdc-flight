@@ -24,8 +24,15 @@ class PostgresAdapter:
     types = PostgresTypes()
 
     def connect(self, config, *, purpose):
+        """ "read": reads.connect_checked; "chunks": reads.connect_snapshot (autocommit off);
+        any other purpose: a plain connection."""
+        from cdc_flight.sources.postgres import reads
         from cdc_flight.sources.postgres.connect import connect
 
+        if purpose == "read":
+            return reads.connect_checked(config)
+        if purpose == "chunks":
+            return reads.connect_snapshot(config)
         return connect(config)
 
     def identity(self, config):
@@ -129,3 +136,63 @@ class PostgresAdapter:
         from cdc_flight.sources.postgres.catalog import catalog_facts
 
         return catalog_facts(session, relation_ids, keys_only=keys_only)
+
+    # Backfill's reads: each today's function, so the SQL text stays byte-identical ----------
+
+    def relation_name(self, session, relation_id):
+        from cdc_flight.sources.postgres.reads import relation
+
+        return relation(session, relation_id)
+
+    def columns(self, session, relation_id):
+        from cdc_flight.sources.postgres.reads import columns
+
+        return columns(session, relation_id)
+
+    def key(self, session, relation_id):
+        from cdc_flight.sources.postgres.reads import key
+
+        return key(session, relation_id)
+
+    def row_security_refusal(self, session, table, relation_id, *, named=True):
+        from cdc_flight.sources.postgres.reads import row_security_refusal
+
+        return row_security_refusal(session, table, relation_id, named=named)
+
+    def primary_position(self, session):
+        from cdc_flight.sources.postgres.reads import primary_position
+
+        return primary_position(session)
+
+    # The append snapshot -----------------------------------------------------------------------
+
+    def append_refusal(self, session, config, relation_id):
+        from cdc_flight.sources.postgres.snapshot import refusal
+
+        return refusal(session, config, relation_id)
+
+    def table_refusal(self, session, config, relation_id, columns=None, excluded=()):
+        from cdc_flight.sources.postgres.snapshot import source_refusal
+
+        return source_refusal(session, config, relation_id, columns, excluded)
+
+    def begin_snapshot(self, config, *, label, wait):
+        """A temporary slot with EXPORT_SNAPSHOT on its replication connection
+        (snapshot.begin_primary): a PostgresSnapshot."""
+        from cdc_flight.sources.postgres.snapshot import begin_primary
+
+        return begin_primary(config, label, wait)
+
+    # Namespaces --------------------------------------------------------------------------------
+
+    @property
+    def faults(self):
+        from cdc_flight.sources.postgres import faults
+
+        return faults
+
+    @property
+    def standby(self):
+        from cdc_flight.sources.postgres.snapshot import Standby
+
+        return Standby

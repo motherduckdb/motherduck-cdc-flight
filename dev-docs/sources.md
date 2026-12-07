@@ -51,6 +51,29 @@ class SourceAdapter(Protocol):
     def chunk_reader(self, session, table, columns, keys, types, **options) -> ChunkReader  # since B1
     def describe(self, session, tables) -> dict     # table -> TableFacts (stable relation id, key, columns)
     def catalog_facts(self, session, relation_ids, *, keys_only=False) -> dict  # since R5
+    # Since D2 step 4: backfill's reads, every kind.
+    def relation_name(self, session, relation_id) -> list   # at most one (namespace, name); [] once gone
+    def columns(self, session, relation_id) -> list         # (name, type_id, type_modifier, type_text)
+    def key(self, session, relation_id) -> list | None
+    def row_security_refusal(self, session, table, relation_id, *, named=True) -> str | None
+    def primary_position(self, session) -> Position         # backfill's B, before its marker
+    # Since D2 step 4: the append snapshot, every kind (one without append_snapshot refuses).
+    def append_refusal(self, session, config, relation_id) -> str | None
+    def table_refusal(self, session, config, relation_id, columns=None, excluded=()) -> str | None
+    def begin_snapshot(self, config, *, label, wait) -> SourceSnapshot
+    faults      # property (K2): STOPPED, DRIVER_ERROR, recovery_conflict(exc, session), database_dropped(exc)
+    standby     # property: read-replica mode's steps, PostgreSQL only; SourceMismatch without `standby`
+
+class SourceSnapshot(Protocol):                      # since D2 step 4
+    position: Position                               # the exact cut C
+    def attach(self) -> None                         # open the read at the snapshot, then release the hold
+    def refusal(self, relation_id, columns=None, excluded=()) -> str | None
+    def size(self, relation_id) -> int               # bytes
+    def guarded(self, check_session, relation)       # context manager; null without row_security
+    def rows(self, columns, namespace, name)         # context manager: a cursor, fetchmany gives text cells
+    def batch_timeout(self, seconds) -> None
+    def commit(self) -> None
+    def close(self) -> None
 
 class ChangeStream(Protocol):                       # since R4
     def check(self, verify, regular) -> None
@@ -81,6 +104,19 @@ session's lifetime. `table` is (relation id, schema, name); `options` carry the 
 cap and, on a standby, the generation's persisted replay bound and pin, which the reader checks before the read.
 Backfill builds the reader (`chunks.KeyedChunks`) directly, as commands import the capability modules they use;
 the adapter's `chunk_reader` delegates to the same class and has no caller until the source kind dispatch.
+
+**Backfill's reads and the append snapshot** (since D2 step 4; no caller until backfill moves onto the
+adapter). Each PostgreSQL member delegates to the function backfill calls today (`reads`, `snapshot`), so the
+SQL text stays byte-identical. `connect`'s purposes are "read" (value formats checked) and "chunks" (each read
+in its own transaction under its own statement timeout). `columns`' type_id and type_modifier are the kind's
+own, read only by its TypeMapping. `primary_position` is the writer's position; `current_position` is the
+position for the run's role, which a kind without `standby` may return from both. The snapshot handle has no
+slot, snapshot name or transaction id. `begin_snapshot` takes the cut and holds it (PostgreSQL: a temporary
+slot with EXPORT_SNAPSHOT), `attach` opens the read and then releases the hold, and `commit` ends the read.
+Its `rows` cells are in the text form the kind's TypeMapping casts from. A kind without `append_snapshot`
+returns the capability text from the two refusals, and `begin_snapshot` raises SnapshotRefused.
+`adapter.standby` is PostgreSQL's read-replica path (export on the standby, then read the replay position
+inside the snapshot before releasing), outside the frozen surface.
 
 **The stream** (since R4): ingest's loop drives it. `open_stream` connects without starting; `fence(lsn)`
 runs before every status value the stream sends. `check` runs the session checks before streaming: the core's
@@ -202,6 +238,10 @@ that also serves as a model of every method).
   PostgreSQL resumes silently from a slot's confirmed point when asked to start earlier, so its refusal is
   `retention`'s.
 - A different server has a different identity (the core's identity check raises `SourceMismatch`).
+- Backfill's reads name a table by its relation id until it's dropped, list its columns in order and its
+  key, and `primary_position` moves past each commit.
+- An append snapshot reads exactly the rows committed before its position, as text cells.
+- `standby` is offered only by a kind with the capability; `faults` has K2's shape.
 
 ## Errors
 

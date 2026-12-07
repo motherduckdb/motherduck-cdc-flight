@@ -347,6 +347,50 @@ class ChunkReader(Protocol):
 
 
 @runtime_checkable
+class SourceSnapshot(Protocol):
+    """An append snapshot (D2 step 4): a consistent cut of the source, held from
+    `begin_snapshot` until `attach` opens a read at it, then read in batches. Opaque to the core:
+    no slot, snapshot name or transaction id appears here. Each method raises the driver's errors
+    (the kind's `faults` classify them)."""
+
+    position: Position  # the exact cut C: commits before it are in the snapshot
+
+    def attach(self) -> None:
+        """Open the read session at the snapshot, then release what held it."""
+        ...
+
+    def refusal(self, relation_id, columns=None, excluded=()) -> str | None:
+        """Why the table can't be snapshotted (`table_refusal`, on the snapshot's session)."""
+        ...
+
+    def size(self, relation_id) -> int:
+        """The table's size in bytes, for the time estimate."""
+        ...
+
+    def guarded(self, check_session, relation):
+        """A context manager over the copy: the row-security checks run on `check_session`
+        (current catalogs), not on the snapshot's older ones. `relation` is (relation_id,
+        namespace, name). A null context for a kind without `row_security`."""
+        ...
+
+    def rows(self, columns, namespace: str, name: str):
+        """A context manager over a cursor whose `fetchmany` gives each row's cells as text, in
+        the text form the kind's TypeMapping casts from (None for NULL). Reads only each
+        column's `.name`."""
+        ...
+
+    def batch_timeout(self, seconds: float) -> None:
+        """The time limit for the next reads."""
+        ...
+
+    def commit(self) -> None:
+        """End the read and release the snapshot."""
+        ...
+
+    def close(self) -> None: ...
+
+
+@runtime_checkable
 class SourceAdapter(Protocol):
     """What the core asks of a source. An adapter returns data: it never writes MotherDuck
     and never reads the store or the mirror."""
@@ -355,7 +399,11 @@ class SourceAdapter(Protocol):
     log_format: LogFormat
     types: TypeMapping
 
-    def connect(self, config, *, purpose: str): ...
+    def connect(self, config, *, purpose: str):
+        """A session. `purpose` "read": catalog and position reads, with the kind's value
+        formats checked. "chunks": chunk reads, each in one transaction under its own statement
+        timeout (PostgreSQL: autocommit off). Any other purpose: a plain session."""
+        ...
 
     def identity(self, config) -> tuple: ...  # (system_id, database_id, extra)
 
@@ -382,6 +430,65 @@ class SourceAdapter(Protocol):
     def describe(self, session, tables) -> dict: ...
 
     def catalog_facts(self, session, relation_ids, *, keys_only: bool = False) -> dict: ...
+
+    # Backfill's reads (D2 step 4: every kind) ------------------------------------------------
+
+    def relation_name(self, session, relation_id) -> list:
+        """At most one (namespace, name) for the relation id; [] once the table is gone."""
+        ...
+
+    def columns(self, session, relation_id) -> list:
+        """The published columns in order: (name, type_id, type_modifier, type_text). type_id
+        and type_modifier are the kind's own: only its TypeMapping reads them."""
+        ...
+
+    def key(self, session, relation_id) -> list | None:
+        """The key columns (the replica identity, else the primary key), or None."""
+        ...
+
+    def row_security_refusal(self, session, table, relation_id, *, named: bool = True):
+        """Why row-level security keeps the role from reading the whole table, or None. A kind
+        without `row_security` returns None."""
+        ...
+
+    def primary_position(self, session) -> Position:
+        """The source's position as a writer sees it: backfill's B, before its marker. It's
+        `current_position` for a run whose role is the primary; a kind without `standby` may
+        return the same value from both."""
+        ...
+
+    # The append snapshot (D2 step 4: every kind; one without `append_snapshot` refuses) -------
+
+    def append_refusal(self, session, config, relation_id) -> str | None:
+        """The start's source checks: why an append snapshot can't start, or None. A kind
+        without `append_snapshot` returns the capability text."""
+        ...
+
+    def table_refusal(self, session, config, relation_id, columns=None, excluded=()):
+        """Why the table can't be snapshotted, or None (also rerun after the copy, on a session
+        of its own). A kind without `append_snapshot` returns the capability text."""
+        ...
+
+    def begin_snapshot(self, config, *, label: str, wait: float) -> SourceSnapshot:
+        """Take a consistent cut and hold it. `label` is an opaque name, unique per generation
+        (PostgreSQL: the temporary slot's), which a kind may ignore. Raises SnapshotRefused,
+        always for a kind without `append_snapshot`."""
+        ...
+
+    # Namespaces -----------------------------------------------------------------------------
+
+    @property
+    def faults(self):
+        """The driver's error classes and predicates (K2): STOPPED and DRIVER_ERROR (tuples of
+        exception classes), recovery_conflict(exc, session) and database_dropped(exc)."""
+        ...
+
+    @property
+    def standby(self):
+        """Read-replica mode's snapshot steps (PostgreSQL only, behind the `standby` capability;
+        outside this protocol's frozen surface). A kind without `standby` raises
+        SourceMismatch."""
+        ...
 
 
 def mapping(kind=None):

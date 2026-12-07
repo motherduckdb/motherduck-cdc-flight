@@ -609,6 +609,79 @@ def test_postgres_items_build_units_in_the_spool(private_pg_database):
     assert units[-1].end_lsn == txns[-1]["end"]
 
 
+# Backfill's reads and the append snapshot (D2 step 4) ---------------------------------------------
+
+
+def test_backfill_reads_name_a_table_by_id_until_it_is_gone(harness):
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    (found,) = harness.adapter.relation_name(harness.session, rid)
+    assert ".".join(found) == harness.qualified("a")
+    columns = harness.adapter.columns(harness.session, rid)
+    assert [c[0] for c in columns] == ["id", "v"]
+    assert all(len(c) == 4 and isinstance(c[3], str) for c in columns)
+    assert harness.adapter.key(harness.session, rid) == ["id"]
+    assert (
+        harness.adapter.row_security_refusal(harness.session, harness.qualified("a"), rid) is None
+    )
+    harness.drop_table("a")
+    assert harness.adapter.relation_name(harness.session, rid) == []
+
+
+def test_the_primary_position_moves_past_each_commit(harness):
+    harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    before = harness.adapter.primary_position(harness.session)
+    assert isinstance(before, core.Position)
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}))
+    assert harness.adapter.primary_position(harness.session).lsn > before.lsn
+
+
+def test_an_append_snapshot_reads_the_rows_committed_before_its_position(harness):
+    needs(harness, "identity_full")  # an append table (PostgreSQL: REPLICA IDENTITY FULL)
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"], identity="full")
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}), ("insert", "a", {"id": 2, "v": None}))
+    config = harness.config()
+    # The append start reads backfill's size limit (CDC_APPEND_SNAPSHOT_MAX_BYTES).
+    config = SimpleNamespace(**vars(config), append_snapshot_max_bytes=1 << 30)
+    assert harness.adapter.append_refusal(harness.session, config, rid) is None
+    assert harness.adapter.table_refusal(harness.session, config, rid) is None
+    before = harness.adapter.primary_position(harness.session)
+    snap = harness.adapter.begin_snapshot(config, label=f"{harness.tag}_snap", wait=10)
+    try:
+        assert isinstance(snap, core.SourceSnapshot)
+        assert snap.position.lsn >= before.lsn
+        harness.commit(("insert", "a", {"id": 3, "v": "after"}))  # after the cut: not read
+        snap.attach()
+        assert snap.refusal(rid) is None
+        assert snap.size(rid) >= 0
+        columns = [SimpleNamespace(name="id"), SimpleNamespace(name="v")]
+        namespace, name = harness.qualified("a").split(".")
+        with snap.guarded(harness.session, (rid, namespace, name)):
+            with snap.rows(columns, namespace, name) as cursor:
+                snap.batch_timeout(10)
+                rows = sorted(cursor.fetchmany(100))
+        assert rows == [("1", "x"), ("2", None)]
+        snap.commit()
+    finally:
+        snap.close()
+
+
+def test_read_replica_steps_are_offered_only_by_a_kind_with_standby(harness):
+    if "standby" in harness.capabilities:
+        for step in ("identify", "begin_snapshot", "replay", "server", "session_of"):
+            assert callable(getattr(harness.adapter.standby, step))
+    else:
+        with pytest.raises(SourceMismatch, match="read-replica mode isn't available"):
+            harness.adapter.standby
+
+
+def test_faults_have_k2s_shape(harness):
+    faults = harness.adapter.faults
+    for caught in (faults.STOPPED, faults.DRIVER_ERROR):  # what an `except` clause takes
+        assert isinstance(caught, type) or all(isinstance(c, type) for c in caught)
+    assert faults.recovery_conflict(ValueError(), None) is False
+    assert faults.database_dropped(ValueError()) is False
+
+
 # No production caller --------------------------------------------------------------------------
 
 

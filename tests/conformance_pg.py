@@ -24,7 +24,7 @@ class PostgresHarness:
     kind = "postgres"
     # Capability flags: what this source can be made to do (a test the harness can't drive
     # is skipped by flag, never by kind).
-    capabilities = frozenset({"rename", "lose_history", "toast", "identity_full"})
+    capabilities = frozenset({"rename", "lose_history", "toast", "identity_full", "standby"})
 
     def __init__(self, dsn):
         self.dsn = dsn
@@ -100,6 +100,13 @@ class PostgresHarness:
                 sql.Identifier(self.tag), sql.Identifier(self.tag), sql.Identifier(name)
             ),
         )
+
+    def drop_table(self, name):
+        query(
+            self.session,
+            sql.SQL("DROP TABLE {}.{}").format(sql.Identifier(self.tag), sql.Identifier(name)),
+        )
+        self.tables.remove(name)
 
     def relation_id(self, name):
         return int(query(self.session, "SELECT %s::regclass::oid", [self.qualified(name)])[0][0])

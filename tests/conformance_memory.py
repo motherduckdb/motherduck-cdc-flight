@@ -17,7 +17,9 @@ stream knows its history is gone does (MySQL's purged binlog): the contract acce
 """
 
 import json
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 
 from cdc_flight.core.adapter import Chunk, Position, StreamItem
 from cdc_flight.core.errors import HistoryDropped, SourceMismatch
@@ -42,6 +44,7 @@ class Table:
     key: list
     identity: str  # "default" (old image: the key) or "full" (old image: every column)
     rows: dict = field(default_factory=dict)  # key tuple -> {column: text}
+    dtypes: dict = field(default_factory=dict)  # column -> its type's text
 
 
 class Source:
@@ -203,6 +206,100 @@ class MemoryAdapter:
             t.oid: dict(key=list(t.key)) for t in session.tables.values() if t.oid in relation_ids
         }
 
+    # Backfill's reads ----------------------------------------------------------------------------
+
+    @staticmethod
+    def _table(session, relation_id):
+        return next((t for t in session.tables.values() if t.oid == relation_id), None)
+
+    def relation_name(self, session, relation_id):
+        table = self._table(session, relation_id)
+        return [] if table is None else [("memory", table.name)]
+
+    def columns(self, session, relation_id):
+        """type_id 0 and type_modifier -1: this source has no type ids (its mapping is none)."""
+        table = self._table(session, relation_id)
+        return [(c, 0, -1, table.dtypes.get(c, "text")) for c in table.columns] if table else []
+
+    def key(self, session, relation_id):
+        table = self._table(session, relation_id)
+        return list(table.key) if table is not None and table.key else None
+
+    def row_security_refusal(self, session, table, relation_id, *, named=True):
+        return None  # no row-level security
+
+    def primary_position(self, session):
+        return Position(session.position())
+
+    # The append snapshot: a copy of every table's rows at a position -----------------------------
+
+    def append_refusal(self, session, config, relation_id):
+        return self.table_refusal(session, config, relation_id)
+
+    def table_refusal(self, session, config, relation_id, columns=None, excluded=()):
+        return None if self._table(session, relation_id) is not None else "no longer exists"
+
+    def begin_snapshot(self, config, *, label, wait):
+        return MemorySnapshot(self.source)
+
+    @property
+    def faults(self):
+        return SimpleNamespace(
+            STOPPED=(),
+            DRIVER_ERROR=(),
+            recovery_conflict=lambda exc, session: False,
+            database_dropped=lambda exc: False,
+        )
+
+    @property
+    def standby(self):
+        raise SourceMismatch("read-replica mode isn't available for a memory source")
+
+
+class MemorySnapshot:
+    """The cut: every table's rows as they were at `position`, read after attach()."""
+
+    def __init__(self, source):
+        self.source = source
+        self.position = Position(source.position())
+        self.held = {t.oid: (t.name, [dict(r) for _, r in sorted(t.rows.items())])
+                     for t in source.tables.values()}  # fmt: skip
+        self.session = None
+
+    def attach(self):
+        self.session = self.source
+
+    def refusal(self, relation_id, columns=None, excluded=()):
+        return None if relation_id in self.held else "no longer exists"
+
+    def size(self, relation_id):
+        _, rows = self.held[relation_id]
+        return sum(len(v.encode()) for row in rows for v in row.values() if v is not None)
+
+    def guarded(self, check_session, relation):
+        return nullcontext()
+
+    @contextmanager
+    def rows(self, columns, namespace, name):
+        (rows,) = [rows for held, rows in self.held.values() if held == name]
+        picked = iter([tuple(row.get(c.name) for c in columns) for row in rows])
+
+        class Cursor:
+            @staticmethod
+            def fetchmany(n):
+                return [r for _, r in zip(range(n), picked)]
+
+        yield Cursor()
+
+    def batch_timeout(self, seconds):
+        pass
+
+    def commit(self):
+        self.held = {}
+
+    def close(self):
+        pass
+
 
 class MemoryChunks:
     def __init__(self, source, relation, columns, keys):
@@ -247,8 +344,13 @@ class MemoryHarness:
     def create_table(self, name, columns, key, *, identity="default"):
         self.source.next_oid += 1
         names = [c for c, _ in columns]
-        self.source.tables[name] = Table(self.source.next_oid, name, names, list(key), identity)
+        self.source.tables[name] = Table(
+            self.source.next_oid, name, names, list(key), identity, dtypes=dict(columns)
+        )
         return self.source.next_oid
+
+    def drop_table(self, name):
+        del self.source.tables[name]
 
     def relation_id(self, name):
         return self.source.tables[name].oid
@@ -285,6 +387,7 @@ class MemoryHarness:
     def add_column(self, table, name, dtype):
         target = self.source.tables[table]
         target.columns.append(name)
+        target.dtypes[name] = dtype
         for row in target.rows.values():
             row[name] = None
 
