@@ -107,7 +107,8 @@ def pending_reason(stored):
 
 # The invalid-cell holds (core.adapter INVALID_CODES): a captured value the source can't
 # represent exactly; the change isn't logged (spool2._omit), so the table needs a resync. The
-# texts are the hold messages as approved; {column} is key_changes.detail, the first invalid column's name ("a column" if a row has none).
+# texts are the hold messages as approved; {column} is key_changes.detail, the first invalid
+# column's name ("a column" if a row has none).
 INVALID_REASONS = {
     "zero_date": (
         "A zero or incomplete date: {column} holds a zero or incomplete date (for example "

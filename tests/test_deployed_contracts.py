@@ -25,7 +25,9 @@ SSH = dict(
 # Changed when alert rules became per source database type (alert_rules.RULE_KIND, the alerts
 # view's VERSION 3): the embedded alert_rules and alert_view differ; ops_schema and notifier are
 # byte-identical. Every organization redeploys its notifier after upgrading (the release notes say so).
-NOTIFIER_SOURCE_SHA256 = "2f7ff9a750e52159df499c645163a06267e846542fadf37f1b2902ca12d769a9"
+# Changed again after 0.4.1 when the invalid-cell hold codes (zero_date, undecodable_text) joined
+# alert_rules.HOLD_KIND as needs_resync: only the embedded alert_rules differs.
+NOTIFIER_SOURCE_SHA256 = "23167f32d24d9f10a51251b132c8c71d6067cf5229da0c8201b318dd1e25f590"
 STUBS_SHA256 = "32d349c5f552d0c1636d876f9831fdfd765beb4be02f7bf23d2790785d763c08"
 STUBS_BUILT = 37
 # Variants a command refuses (not its setting): pinned too, so acceptance can't drift.
