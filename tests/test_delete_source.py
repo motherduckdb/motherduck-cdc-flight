@@ -18,10 +18,10 @@ from test_epoch_pg import confirmed
 from test_explainer import branches, drift
 from test_phase2 import Harness
 
-from cdc_flight import delete_source as ds
 from cdc_flight import delete_source_flight as df
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.actions import action_flight as af
+from cdc_flight.core.actions import delete_source as ds
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.compact import CompactConfig, run_compaction
 from cdc_flight.core.log.ingest import run_once
@@ -29,6 +29,7 @@ from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.flightlog import Run
+from cdc_flight.sources.postgres import capture_objects
 from cdc_flight.sources.postgres.epoch import begin_epoch
 from cdc_flight.sources.postgres.preflight import query
 
@@ -248,6 +249,42 @@ def test_an_attached_reader_is_waiting_and_the_rerun_finishes(stores, populated,
 
 @LOCAL
 @PG
+def test_an_object_in_use_at_its_drop_is_waiting_and_the_rerun_finishes(
+    stores,
+    populated,  # noqa: F811
+    monkeypatch,
+):
+    """A drop that PostgreSQL refuses as in use (a reader attached between the observe and the
+    drop) stops the run as waiting, keeping what it dropped; a re-run finishes."""
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log).status == "drained"
+    ours(log)
+    real = capture_objects.drop_object
+
+    def busy(pg, item):
+        if item["kind"] == "publication":
+            raise psycopg2.errors.ObjectInUse(f"{item['name']} is in use")
+        return real(pg, item)
+
+    monkeypatch.setattr(capture_objects, "drop_object", busy)
+    preview = go(populated, dry_run="1", **delete(ingest))["preview_id"]
+    out = go(populated, preview_id=preview, **delete(ingest))
+    assert out["status"] == "waiting" and out["lifecycle"] == "deleting", out
+    assert lifecycle(log)[0] == "deleting" and publication(source, ingest)
+    monkeypatch.undo()
+    done = go(populated, preview_id=str(uuid.uuid4()), **delete(ingest))
+    assert done["status"] == "done" and lifecycle(log)[0] == "deleted", done
+    assert not publication(source, ingest)
+
+
+def test_in_use_is_only_object_in_use():
+    assert capture_objects.in_use(psycopg2.errors.ObjectInUse("busy"))
+    assert not capture_objects.in_use(psycopg2.errors.InsufficientPrivilege("no"))
+    assert not capture_objects.in_use(RuntimeError("other"))
+
+
+@LOCAL
+@PG
 def test_every_entry_point_refuses_a_deleting_or_deleted_source(stores, populated):  # noqa: F811
     source, _, ingest, log, backfill = populated
     assert run_once(ingest, log).status == "drained"
@@ -437,14 +474,14 @@ def test_a_role_that_cant_drop_an_object_leaves_it_to_the_dba(stores, populated,
     source, _, ingest, log, _ = populated
     assert run_once(ingest, log).status == "drained"
     ours(log)
-    real = ds.query
+    real = capture_objects.query
 
     def not_owner(con, statement, args=None):
         if "FROM pg_publication WHERE pubname" in statement:
             return [(False,)]
         return real(con, statement, args) if args is not None else real(con, statement)
 
-    monkeypatch.setattr(ds, "query", not_owner)
+    monkeypatch.setattr(capture_objects, "query", not_owner)
     preview = go(populated, dry_run="1", **delete(ingest))
     assert [d for d in preview["dba"] if "PUBLICATION" in d], preview
     done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
@@ -592,7 +629,7 @@ def test_an_rds_replication_member_can_drop_the_slot(pg_dsn):
 
         def can(role=None):
             cur.execute("RESET ROLE" if role is None else f'SET ROLE "{role}"')
-            cur.execute(ds.CAN_REPLICATE)
+            cur.execute(capture_objects.CAN_REPLICATE)
             return cur.fetchone()[0]
 
         cur.execute("SELECT rolsuper FROM pg_roles WHERE rolname=current_user")

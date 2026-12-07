@@ -242,7 +242,8 @@ An adapter is a set of capability modules, one per thing a command asks of the s
 PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
 - `stream.py`: open, check, start, read and acknowledge the change stream;
 - `retention.py`: the capture's health against the checkpoint;
-- `catalog.py`: catalog facts and the current position;
+- `catalog.py`: catalog facts, the current position, a table's live columns, and add-table's table
+  resolution and validation (with the owner's REPLICA IDENTITY remedies);
 - `marker.py`: the change marker: backfill's generation marker and ingest's heartbeat (the same upsert);
 - `slots.py`: slot and standby observation for the operations Dive, and a standby run's B read;
 - `session.py`: a run's regular connection, the source's preflight, the source label's guard, and the
@@ -270,7 +271,13 @@ PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
   with up to three attempts total. The classifier requires SQLSTATE `XX000` and the matching
   catalog error text. PG13 uses `for relid`; PG14–18 use `for relation OID`. Other errors
   propagate. `tests/test_capture_paths.py` and `tests/test_decode_wedge.py` pin these paths
-  and the error handling;
+  and the error handling. It also reads whether a table is in the publication, and writes the owner's
+  ALTER PUBLICATION statement, for add-table;
+- `capture_objects.py`: delete-source's reads of the capture objects (the slots, the publication
+  and the heartbeat table, and whether this role may drop them) and their drops. Core
+  `delete_source` decides what is ours to drop and is the only caller of `drop_object`. It is kept
+  apart from `capture.py`, which preflight, ingest, epoch and table-membership import, so those
+  commands never reach these drops;
 - and the type mapping, `types.py`.
 
 The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol, for

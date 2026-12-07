@@ -1405,7 +1405,7 @@ def test_epoch_decision_fields_are_pinned():
 # Delete source (the core; its drop list stays PostgreSQL objects only). -----------
 
 from cdc_flight import delete_source_flight as df  # noqa: E402
-from cdc_flight.delete_source import DeleteResult  # noqa: E402
+from cdc_flight.core.actions.delete_source import DeleteResult  # noqa: E402
 
 DELETE_OWNER = df.Owner("src", slot="s", publication="p", heartbeat="public.pulse")
 PG_KINDS = {"slot", "publication", "heartbeat"}
