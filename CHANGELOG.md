@@ -3,6 +3,37 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## 0.4.1
+
+A performance fix for every PostgreSQL source, and a configurable ingest Flight schedule. It also carries groundwork
+for MySQL sources (planned for 0.5.0), which changes nothing for a PostgreSQL source apart from what's listed below.
+**After upgrading, redeploy the notifier.**
+
+- **The ingest Flight uses about half the CPU per transaction.** Before uploading, ingest checks each change-log
+  chunk it writes. For the format-3 change log, which every source writes once all its Flights run 0.2.0 or later,
+  that check took a slow row-by-row path, about 6 times the CPU of the format-2 check. It now takes the fast
+  columnar path, as format 2 does. On the same changes, ingest's CPU per transaction is about half of 0.4.0's.
+  Nothing stored changes, and a chunk the check rejects is rejected with the same error as before. A TPC-C drain
+  on a Flight went from 147 to 203 transactions a second.
+- **The ingest Flight's schedule can be set.** `[ingest] schedule` in the source file sets the ingest Flight's
+  cron, from every 2 minutes to hourly; the default stays `*/3 * * * *`, and it applies only while
+  `[ingest] enabled = true`. `[flights.ingest] schedule` is still refused, and says to use the new key. A file
+  without it deploys exactly as before.
+- **The deploy file names the source's database type.** `source_database_type` (absent: `postgres`, the only type
+  in this release) prepares for MySQL sources in 0.5.0. Existing files need no change. Each plan's first line now
+  ends with `, source database type postgres`, and a deployed source's type can't change
+  ([docs/flights.md](docs/flights.md#deploy-a-sources-flights)).
+- **Redeploy the notifier after upgrading.** The alerts view's rules are now per source database type (view
+  version 3). After upgrading, redeploy the notifier: `cdc-flight-deploy notifier … --apply`. Until then, the old
+  notifier keeps the old view, which is correct for PostgreSQL-only organizations.
+- **`cdc_ops.sources` records each source's database type** (`source_kind`). Ingest writes it, NULL for
+  PostgreSQL, so existing rows don't change; the alerts view reads it.
+- **Code that imports `cdc_flight` itself:** more modules moved into `cdc_flight.core`. Every 0.4.0 import path
+  and name still works. A test that patches `cdc_flight.bootstrap.source_binding` should patch
+  `cdc_flight.sources.postgres.stream.source_binding` instead.
+- **Upgrading:** plan, check the ingest Flight's schedule line (a cron set in the MotherDuck UI shows as a change;
+  keep it with `[ingest] schedule`), apply, then redeploy the notifier.
+
 ## 0.4.0
 
 The code is restructured into a source-neutral core and a PostgreSQL adapter, the groundwork for more sources
