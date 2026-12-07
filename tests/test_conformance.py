@@ -589,8 +589,9 @@ def test_postgres_items_build_units_in_the_spool(private_pg_database):
 
 def test_the_adapter_methods_wired_in_r8_have_no_production_caller():
     """ensure_capture, drop_capture and describe exist only on the composite PostgresAdapter,
-    which no module under src imports (commands import the capability modules they use;
-    test_authority pins that no command reaches it): this suite is their only caller."""
+    which only core/kinds.py's registry factory imports, and nothing under src builds one yet
+    (commands import the capability modules they use; test_authority pins that no command
+    reaches it): this suite is their only caller."""
     importers = []
     for path in (ROOT / "src/cdc_flight").rglob("*.py"):
         if path.parts[-3:] == ("sources", "postgres", "adapter.py"):
@@ -603,4 +604,4 @@ def test_the_adapter_methods_wired_in_r8_have_no_production_caller():
                 names = [a.name for a in node.names]
             if any(n.startswith("cdc_flight.sources.postgres.adapter") for n in names):
                 importers.append(str(path.relative_to(ROOT)))
-    assert importers == []
+    assert importers == ["src/cdc_flight/core/kinds.py"]
