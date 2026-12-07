@@ -187,6 +187,8 @@ TABLES: Mapping[str, tuple[str, int]] = {
     "core.log.ingest_log2:IngestLog2._record_keys": ("out_of_scope", 4),
     # Column exclusion's registry state, with its recorded change (exclusion.py).
     "core.log.ingest_log2:IngestLog2._write_exclusion_changes": ("out_of_scope", 1),
+    # An invalid cell's hold: a key cut, as _record_keys writes one (MySQL).
+    "core.log.ingest_log2:IngestLog2._write_invalid_holds": ("out_of_scope", 1),
     "core.log.ingest_log2:IngestLog2.activate_member": ("out_of_scope", 2),
     "core.log.ingest_log2:IngestLog2.append": ("out_of_scope", 1),
     "core.actions.membership:_add": ("out_of_scope", 1),

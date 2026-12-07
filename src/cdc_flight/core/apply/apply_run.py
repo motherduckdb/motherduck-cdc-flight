@@ -330,7 +330,8 @@ class ApplyRun(SqlWrite, Apply):
         if invalid:
             # An invalid-cell hold (append or keyed): the omitted change is missing from the
             # log, so only a resync's generation passes it.
-            value = Blocked("needs_resync", invalid, code=hold["reason"])
+            invalid_code = hold["reason"]
+            value = Blocked("needs_resync", invalid, code=invalid_code)
         elif step == "hold" and changed and current["capture_mode"] == "append":
             # An append table's catalog hold: needs_action, left by start-from-log.
             reason = head["append_hold"]["reason"]
