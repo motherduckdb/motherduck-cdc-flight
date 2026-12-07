@@ -114,6 +114,8 @@ MOVED = {
     "bootstrap": "core.log.bootstrap",
     # G2c.
     "membership": "core.actions.membership",
+    # G2d.
+    "delete_source": "core.actions.delete_source",
 }
 # Where a move happened, for its alias text; every other MOVED entry moved in R6.
 MOVED_IN = {
@@ -122,6 +124,7 @@ MOVED_IN = {
         "action_base",
         "action_flight",
         "bootstrap",
+        "delete_source",
         "explain",
         "flightlog",
         "ingest",
@@ -154,7 +157,6 @@ FLAT = {
     "epoch_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "membership_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "backfill2": "a deprecated alias of backfill's names (not an R6 shim): removed later",
-    "delete_source": "PostgreSQL and core in one module: a later split",
     "tables_cli": "PostgreSQL and core in one module: a later split",
     "store": "the store's kind dispatch (R7)",
     "source": "the source's kind dispatch (R7)",
@@ -168,7 +170,7 @@ FLAT = {
 # by core; the closure stops at them (their own imports are their package's business).
 CAPABILITIES = {
     f"sources.postgres.{name}"
-    for name in ("adapter", "capture", "catalog", "chunks", "credentials", "deploy_spec", "faults",
+    for name in ("adapter", "capture", "capture_objects", "catalog", "chunks", "credentials", "deploy_spec", "faults",
                  "marker", "reads", "retention", "session", "slots", "snapshot", "stream", "types")
 }  # fmt: skip
 # What a capability module may import besides its own package.

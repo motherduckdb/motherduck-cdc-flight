@@ -925,8 +925,8 @@
     },
     {
       "kind": "pg_write",
-      "module": "delete_source",
-      "function": "_drop",
+      "module": "sources.postgres.capture_objects",
+      "function": "drop_object",
       "token": "DROP",
       "effect": "executes",
       "commands": [
@@ -936,8 +936,8 @@
     },
     {
       "kind": "pg_write",
-      "module": "delete_source",
-      "function": "_drop",
+      "module": "sources.postgres.capture_objects",
+      "function": "drop_object",
       "token": "drop_publication",
       "effect": "executes",
       "commands": [
@@ -946,8 +946,8 @@
     },
     {
       "kind": "pg_write",
-      "module": "delete_source",
-      "function": "_drop",
+      "module": "sources.postgres.capture_objects",
+      "function": "drop_object",
       "token": "drop_slot",
       "effect": "executes",
       "commands": [
@@ -956,7 +956,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "delete_source",
+      "module": "core.actions.delete_source",
       "function": "observe",
       "token": "drop_publication",
       "effect": "message",
@@ -965,7 +965,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "delete_source",
+      "module": "core.actions.delete_source",
       "function": "observe",
       "token": "drop_slot",
       "effect": "message",

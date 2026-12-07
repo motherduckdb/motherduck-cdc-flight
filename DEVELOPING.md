@@ -233,7 +233,7 @@ Paths are relative to `src/cdc_flight/`. Each module's docstring describes its r
   `compact.py`, and `expiry.py` live in `core/log/`. The lifecycle specs and commands
   (`lifecycle_spec.py`, `lifecycle_spec_text.py`, `lifecycle_commands.py`) live in
   `core/backfill/`. See also `sources/postgres/epoch.py`, `core/ops/releases.py`,
-  `delete_source.py`, and [retention and epochs](dev-docs/retention.md).
+  `core/actions/delete_source.py`, and [retention and epochs](dev-docs/retention.md).
 - **Operator actions.** In `core/actions/`: `action_base.py`, `action_flight.py`,
   `quarantine_flight.py`, `membership.py` (add-table, remove-table and column exclusion),
   `action_types.py`, and `append_action.py`; see also `core/backfill/table_actions.py`. The

@@ -19,6 +19,7 @@ CORE = Path("src/cdc_flight/core")
 CORE_PG_FILES = {
     CORE / name
     for name in (
+        "actions/delete_source.py",  # decides what to drop from the source objects it reads
         "actions/membership.py",  # add-table and column exclusion read the source catalog
         "adapter.py",
         "apply/append_apply.py",
