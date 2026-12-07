@@ -47,6 +47,7 @@ from cdc_flight.core.tunnel.ssh import (  # noqa: F401
     POST_QUANTUM_KEX,
     SETTINGS,
     TIMEOUT,
+    Tunnel,  # v0.4.0's name here, before the engine moved to core (tests/test_v040_names.py)
     check_settings,
     fingerprint,
     key_variable,
