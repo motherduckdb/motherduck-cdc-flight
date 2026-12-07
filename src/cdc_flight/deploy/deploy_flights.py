@@ -110,6 +110,23 @@ STORE_KIND_UNREADABLE = (
 )
 HEADER_TYPE = ", source database type {kind}"
 INGEST_SCHEDULE = "*/3 * * * *"
+# [ingest] schedule: the bounds on the gap between ingest runs, in minutes. Faster, runs overlap
+# (the lease makes the later one busy, still billed); slower, the source keeps its WAL (or
+# binlog) between runs that long.
+INGEST_GAP_MIN, INGEST_GAP_MAX = 2, 60
+INGEST_SCHEDULE_FLIGHTS_KEY = (
+    "[flights.ingest] schedule: the ingest schedule is [ingest] schedule (used while [ingest] "
+    "enabled = true)"
+)
+INGEST_SCHEDULE_CRON = 'ingest.schedule must be a 5-field cron, such as "*/3 * * * *"'
+INGEST_SCHEDULE_FAST = (
+    "ingest.schedule runs ingest more often than every 2 minutes: runs would overlap and each is "
+    "billed"
+)
+INGEST_SCHEDULE_SLOW = (
+    "ingest.schedule leaves more than 60 minutes between runs: the source keeps its WAL (or "
+    "binlog) that long; use a shorter interval"
+)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -126,7 +143,7 @@ DELETE_SOURCE_MIN_RUNTIME = 300
 
 DEFAULTS = {
     "preflight": Defaults(None, 600, None),
-    "ingest": Defaults(None, 900, "F16"),  # INGEST_SCHEDULE only when enabled
+    "ingest": Defaults(None, 900, "F16"),  # [ingest] schedule (INGEST_SCHEDULE) only when enabled
     "apply": Defaults("*/10 * * * *", 900, "F16"),
     "backfill": Defaults(None, 1800, None),
     "compact": Defaults("0 3 * * *", 900, None),
@@ -209,6 +226,8 @@ class Source:
     # names, baked into the PostgreSQL commands in place of pg_ca; None = none. The deploy
     # file holds the path only.
     pg_ca_file: str | None = None
+    # [ingest] schedule: ingest's cron while [ingest] enabled = true (ingest_schedule()).
+    ingest_schedule: str = INGEST_SCHEDULE
     # The source database type (core.kinds' name; the deploy file's source_database_type), and
     # its spec's validated section fields (for a type other than postgres, whose are the fields above).
     kind: str = kinds.POSTGRES
@@ -261,7 +280,7 @@ SCHEMA = {
     },  # fmt: skip
     "secrets": {"package"},
     "preflight": {"tables", "create_objects"},
-    "ingest": {"enabled"},
+    "ingest": {"enabled", "schedule"},
     "destructive": {"enabled"},
     "apply": {"dropped_columns", "deletes"},
     "logs": {"enabled", "days"},
@@ -470,7 +489,7 @@ def load_source(path):
             raise SourceError(f"flights.{command}.name: letters, digits, '-', '_', '.'")
         schedule = table.get("schedule", d.schedule)
         if command == "ingest" and "schedule" in table:
-            raise SourceError("the ingest schedule is [ingest] enabled, not a flights key")
+            raise SourceError(INGEST_SCHEDULE_FLIGHTS_KEY)
         if schedule == "":
             schedule = None
         if schedule is not None and (not isinstance(schedule, str) or not CRON.fullmatch(schedule)):
@@ -511,6 +530,7 @@ def load_source(path):
         heartbeat_interval_seconds=fields.get("heartbeat_interval_seconds", 0),
         create_objects=flag(pre.get("create_objects"), "preflight.create_objects", True),
         ingest_enabled=flag(raw.get("ingest", {}).get("enabled"), "ingest.enabled", False),
+        ingest_schedule=ingest_schedule(raw.get("ingest", {}).get("schedule")),
         destructive=flag(raw.get("destructive", {}).get("enabled"), "destructive.enabled", True),
         dropped_columns=dropped_columns(raw.get("apply", {}).get("dropped_columns")),
         deletes=deletes(raw.get("apply", {}).get("deletes")),
@@ -653,11 +673,46 @@ def cron_interval(cron):
     return gaps.pop() * 60 if len(gaps) == 1 else None
 
 
+def cron_gaps(cron):
+    """(smallest, largest) minutes between a cron's runs over a UTC day, or None when its minute
+    or hour field isn't parsed. A day-of-month, month or weekday field leaves days without runs:
+    its largest gap is a day or more (1440)."""
+    fields = cron.split()
+    if len(fields) != 5:
+        return None
+    minutes, hours = _cron_field(fields[0], 0, 59), _cron_field(fields[1], 0, 23)
+    if not minutes or not hours:
+        return None
+    times = sorted(h * 60 + m for h in hours for m in minutes)
+    gaps = [b - a for a, b in zip(times, times[1:])] + [times[0] + 1440 - times[-1]]
+    largest = max(gaps) if fields[2:] == ["*", "*", "*"] else max(max(gaps), 1440)
+    return min(gaps), largest
+
+
+def ingest_schedule(value):
+    """[ingest] schedule: a 5-field cron whose runs are INGEST_GAP_MIN to INGEST_GAP_MAX minutes
+    apart (an irregular cron by its largest gap), or the default INGEST_SCHEDULE when absent."""
+    if value is None:
+        return INGEST_SCHEDULE
+    if not isinstance(value, str) or not CRON.fullmatch(value.strip()):
+        raise SourceError(INGEST_SCHEDULE_CRON)
+    value = " ".join(value.split())
+    gaps = cron_gaps(value)
+    if gaps is None:
+        raise SourceError(INGEST_SCHEDULE_CRON)
+    if gaps[0] < INGEST_GAP_MIN:
+        raise SourceError(INGEST_SCHEDULE_FAST)
+    if gaps[1] > INGEST_GAP_MAX:
+        raise SourceError(INGEST_SCHEDULE_SLOW)
+    return value
+
+
 def schedule_of(src, command):
     """The deployed schedule of `command`, as cdc_ops.flights.schedule records it: its cron,
-    or 'none' when unscheduled (ingest until [ingest] enabled; an action Flight)."""
+    or 'none' when unscheduled (ingest until [ingest] enabled; an action Flight). Ingest's cron is
+    [ingest] schedule, the default INGEST_SCHEDULE."""
     if command == "ingest":
-        return INGEST_SCHEDULE if src.ingest_enabled else "none"
+        return src.ingest_schedule if src.ingest_enabled else "none"
     return src.flights[command].schedule or "none"
 
 

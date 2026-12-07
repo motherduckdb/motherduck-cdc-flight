@@ -474,6 +474,16 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    creates the store, their runs finish idle: `{"status": "idle", "detail": "this source isn't
    set up yet: run the preflight Flight, ..."}`, exit 0, no `cdc_ops` row. After that they
    find nothing to do until ingest runs. Ingest has no schedule yet. Wait for approval.
+   - **Never reset a schedule someone chose.** On every plan before an `--apply` (here, at
+     upgrades and at any later redeploy), read the ingest Flight's line.
+     `update: schedule (schedule A -> B)` with A a cron (not `none`) means the ingest Flight's
+     live schedule in MotherDuck differs from the source file's: `[ingest] schedule`, or
+     `*/3 * * * *` when it isn't set. Someone may have changed it in the MotherDuck UI. STOP:
+     show the human both crons and ask which to keep. To keep the live one, set
+     `[ingest] schedule` to it and plan again. To keep the file's, apply the plan as shown. If
+     the live cron isn't between every 2 minutes and hourly, the file can't keep it: say so,
+     and let the human choose one in that range. Never apply a schedule change the human
+     didn't choose.
 5. **Apply exactly the approved plan:**
    the same command with `--apply --expect <digest>`. If
    anything changed since the plan, its digest differs and nothing is changed: show the new
@@ -549,9 +559,10 @@ human approved, ask again: don't leave a new slot unread.
      Then `DROP SCHEMA <CDC_DATABASE>.<source> CASCADE` (only that schema: the database may
      hold other sources), fix the cause, and run preflight again.
    - Report every warning, `max_slot_wal_keep_size` included.
-2. **Turn on ingest's `*/3` schedule** right after preflight is `ready`: set
+2. **Turn on the ingest Flight's schedule** right after preflight is `ready`: set
    `[ingest] enabled = true` in the source file and run the plan again. It shows only
-   `schedule none -> */3 * * * *` for ingest; then `--apply --expect <digest>` (this step's
+   `schedule none -> <cron>` for ingest (`*/3 * * * *`, unless `[ingest] schedule` sets
+   another); then `--apply --expect <digest>` (this step's
    approval covers it). After two runs, check:
    - each ingest run reports `drained` (or `capped`: more to read, the next run continues),
      and apply runs follow it;

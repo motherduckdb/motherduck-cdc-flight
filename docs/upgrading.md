@@ -18,7 +18,10 @@ source file). To move a source to a new release:
    `cdc-flight-deploy flights <source>.toml` prints the change for each Flight and a digest; then
    `cdc-flight-deploy flights <source>.toml --apply --expect <digest>`. The deploy refuses a release PyPI
    doesn't serve, reads every Flight back, and records each Flight's release, so a feature that needs
-   every Flight updated is active once the apply finishes.
+   every Flight updated is active once the apply finishes. Before applying, check the ingest
+   Flight's line: if the plan changes its schedule from a live cron, someone may have set that
+   cron in the MotherDuck UI. Ask the human which to keep, never reset it silently
+   ([setup.md](setup.md#7-the-flights), step 7).
 5. **Redeploy the operations Dive** if the release changed it, after the Flights:
    `cdc-flight-deploy dive --share md:_share/cdc_ops/<id> --expect-user <owner> --apply`
    ([dive.md](dive.md)). The notifier, if the release changed it: `cdc-flight-deploy notifier`

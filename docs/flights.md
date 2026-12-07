@@ -387,8 +387,11 @@ scripts/deploy_flights.py ~/cdc/shop.toml`). The plan's first line says which co
 - **Never:** a grant, a run, a deleted Flight, or a change to another source's Flights or
   `cdc_ops.flights` rows.
   Updates send only the changed fields; the chart goes with every source change.
-- **Ingest's schedule** (`*/3 * * * *`) is set only with `[ingest] enabled = true`, after
-  the approval in setup.md. A file with `enabled = false` refuses to clear a live
+- **The ingest Flight's schedule** is `*/3 * * * *` unless `[ingest] schedule` sets another cron, from
+  every 2 minutes to hourly. It's set only with `[ingest] enabled = true`. A slower schedule
+  costs less, but data is staler and the source keeps more WAL between runs. A faster one
+  costs more, and each ingest run also starts apply. Ingest is enabled after the approval in
+  setup.md. A file with `enabled = false` refuses to clear a live
   schedule unless `--disable-ingest` is passed. Clearing sends `schedule_cron := ''`,
   which MotherDuck applies by disabling the schedule (`schedule_status` `DISABLED`; the
   cron stays): the script reads only an `ACTIVE` schedule as one. So a schedule someone
