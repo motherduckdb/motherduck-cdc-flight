@@ -238,7 +238,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      - binlog capture with `binlog_row_image=FULL` and GTIDs first;
      - MySQL 8.0 and 8.4.
      A MySQL store sets a `min_reader` that every build without source kinds refuses.
-   - **Done for 0.5.0, released in 0.4.1: deploy by source database type.** The deploy file's top-level
+   - **Released in 0.4.1: deploy by source database type.** The deploy file's top-level
      `source_database_type` (absent: postgres) picks a per-type deploy spec. Done so far:
      - MySQL's `[mysql]` section, with a required, baked `server_id`;
      - the one `mysql://` acceptance gate, which refuses any TLS weaker than VERIFY_IDENTITY;
