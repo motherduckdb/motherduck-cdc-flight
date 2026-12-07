@@ -2,7 +2,7 @@
 
 The DDL matrix rows (docs/tables.md, "Source DDL") for RENAME TABLE and DROP TABLE, end to end on real PostgreSQL:
 the rest of the source keeps running (the slot keeps advancing), the missing table holds
-with a durable reason, and `cdc-flight-tables` (membership.py) removes it, relabels a
+with a durable reason, and `cdc-flight-tables` (core/actions/membership.py) removes it, relabels a
 rename, or adopts a recreated table whose new generation replaces the old mirror.
 """
 
@@ -16,12 +16,12 @@ from test_phase2 import assert_mirror_equals_source
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
 from cdc_flight.cli import apply_failed
+from cdc_flight.core.actions.membership import add_table, remove_table
 from cdc_flight.core.apply.apply import ApplyError, TableResult
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import TableHeld, table_owner
 from cdc_flight.core.runtime import explain
-from cdc_flight.membership import add_table, remove_table
 from cdc_flight.sources.postgres.preflight import PreflightError, query
 
 

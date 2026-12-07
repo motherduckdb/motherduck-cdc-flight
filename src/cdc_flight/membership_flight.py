@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass, fields
 
 import duckdb
 
-from cdc_flight import membership
+from cdc_flight.core.actions import membership
 from cdc_flight.core.actions.action_base import (
     EXIT,
     InputError,

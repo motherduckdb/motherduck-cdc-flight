@@ -7,8 +7,8 @@ import uuid
 
 import duckdb
 
+from cdc_flight.core.actions.membership import add_table, remove_table
 from cdc_flight.core.runtime.config import quoted, table_name
-from cdc_flight.membership import add_table, remove_table
 
 
 def main():

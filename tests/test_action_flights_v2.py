@@ -544,8 +544,8 @@ def test_specs_keys_and_decision_fields_are_pinned():
 # observation carries the unit position, and drain_required returns before any fence,
 # consume or registry change). ----------------------------------------------------------
 
-from cdc_flight import membership  # noqa: E402
 from cdc_flight import membership_flight as mf  # noqa: E402
+from cdc_flight.core.actions import membership  # noqa: E402
 
 MEMBER_OWNER = mf.Owner(
     "src",

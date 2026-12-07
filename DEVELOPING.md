@@ -234,10 +234,11 @@ Paths are relative to `src/cdc_flight/`. Each module's docstring describes its r
   (`lifecycle_spec.py`, `lifecycle_spec_text.py`, `lifecycle_commands.py`) live in
   `core/backfill/`. See also `sources/postgres/epoch.py`, `core/ops/releases.py`,
   `delete_source.py`, and [retention and epochs](dev-docs/retention.md).
-- **Operator actions.** The flat Flight modules are `action_base.py`, `action_flight.py`,
-  `membership.py`, `membership_flight.py`, `quarantine_flight.py`, `epoch_flight.py`, and
-  `delete_source_flight.py`. Helpers live in `core/actions/action_types.py`,
-  `core/actions/append_action.py`, and `core/backfill/table_actions.py`.
+- **Operator actions.** In `core/actions/`: `action_base.py`, `action_flight.py`,
+  `quarantine_flight.py`, `membership.py` (add-table, remove-table and column exclusion),
+  `action_types.py`, and `append_action.py`; see also `core/backfill/table_actions.py`. The
+  flat Flight modules are `membership_flight.py`, `epoch_flight.py`, and
+  `delete_source_flight.py`.
 - **Operations status.** In `core/ops/`: `ops.py`, `ops_init.py`, `ops_apply.py`,
   `ops_compact.py`, `hold_codes.py`, and `audits.py`. The flat modules are
   `ops_schema.py` and `ops_ingest.py`. See also `sources/postgres/source_label.py`

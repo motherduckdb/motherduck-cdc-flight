@@ -189,14 +189,14 @@ TABLES: Mapping[str, tuple[str, int]] = {
     "core.log.ingest_log2:IngestLog2._write_exclusion_changes": ("out_of_scope", 1),
     "core.log.ingest_log2:IngestLog2.activate_member": ("out_of_scope", 2),
     "core.log.ingest_log2:IngestLog2.append": ("out_of_scope", 1),
-    "membership:_add": ("out_of_scope", 1),
-    "membership:_add_append": ("out_of_scope", 1),
-    "membership:_relabel": ("out_of_scope", 1),
-    "membership:remove_table.action": ("out_of_scope", 1),
+    "core.actions.membership:_add": ("out_of_scope", 1),
+    "core.actions.membership:_add_append": ("out_of_scope", 1),
+    "core.actions.membership:_relabel": ("out_of_scope", 1),
+    "core.actions.membership:remove_table.action": ("out_of_scope", 1),
     # Column exclusion's list: with the registration ("Enable"), and the "Change excluded
     # columns" action (exclusion.py).
-    "membership:add_table.action": ("out_of_scope", 1),
-    "membership:exclude_columns.action": ("out_of_scope", 1),
+    "core.actions.membership:add_table.action": ("out_of_scope", 1),
+    "core.actions.membership:exclude_columns.action": ("out_of_scope", 1),
     "core.log.retention_common:RetentionBase.statements": ("out_of_scope", 1),  # upgrade DDL
 }
 PINS: Mapping[str, tuple[str, int]] = {
@@ -207,7 +207,7 @@ PINS: Mapping[str, tuple[str, int]] = {
     "core.log.retention_common:RetentionBase.advance": ("spec", 1),
     "core.log.retention2:Retention2.advance": ("spec", 1),
     "core.log.retention_common:RetentionBase._release": ("spec", 2),
-    "membership:_release_pins": ("spec", 1),
+    "core.actions.membership:_release_pins": ("spec", 1),
 }
 # The only statements that may assign these {s}source columns (INSERT or SET):
 SOURCE_COLUMN_WRITERS: Mapping[str, Mapping[str, int]] = {

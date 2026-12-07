@@ -231,7 +231,7 @@ def append_table(pair, stores, cfg, log, standby_backfill_, *, rows=6, **config)
     through the standby; a Backfill for it. Returns (table, snap, apply)."""
     from test_keyless_add import declare_all
 
-    from cdc_flight.membership import add_table
+    from cdc_flight.core.actions.membership import add_table
 
     _, _, backfill = standby_backfill_
     schema = pair["schema"]

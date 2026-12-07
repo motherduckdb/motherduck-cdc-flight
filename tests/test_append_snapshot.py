@@ -16,6 +16,7 @@ from test_keyless_add import declare_all
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, ingest_once
 
+from cdc_flight.core.actions.membership import add_table
 from cdc_flight.core.apply.append_apply import kept_aside
 from cdc_flight.core.backfill import append_backfill as ab
 from cdc_flight.core.backfill.backfill import Backfill
@@ -31,7 +32,6 @@ from cdc_flight.core.ops.releases import (
     STAMP,
 )
 from cdc_flight.core.runtime.config import BackfillConfig
-from cdc_flight.membership import add_table
 from cdc_flight.sources.postgres import snapshot
 from cdc_flight.sources.postgres.preflight import query
 
@@ -589,8 +589,8 @@ def test_a_unit_spanning_c_across_a_resumed_catch_up(schema_source):  # noqa: F8
 def test_the_kept_aside_bound_covers_a_retired_mirror(schema_source):  # noqa: F811
     """A recreated table (a new OID) publishes over the retired
     relation's mirror, keeping it aside, so an older kept table refuses it too."""
+    from cdc_flight.core.actions.membership import remove_table
     from cdc_flight.core.backfill import table_actions as ta
-    from cdc_flight.membership import remove_table
 
     source, ingest, log, snap, apply, table = _setup(schema_source, name="t_ret")
     schema, name = table.split(".")

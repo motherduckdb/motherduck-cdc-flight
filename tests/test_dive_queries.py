@@ -2502,7 +2502,7 @@ def test_the_enable_previews_exclusion_sentence_is_found_whole():
     import inspect
     import re
 
-    from cdc_flight import membership
+    from cdc_flight.core.actions import membership
     from cdc_flight.core.apply import exclusion
 
     tail = ", then start its backfill"

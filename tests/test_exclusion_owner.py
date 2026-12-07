@@ -15,7 +15,7 @@ import pytest
 from test_backfill2_pg import populated2  # noqa: F401 (fixture)
 from test_exclusion_ingest import SECRET, changes, stamp, stored_anywhere
 
-from cdc_flight import membership
+from cdc_flight.core.actions import membership
 from cdc_flight.core.actions.action_base import InputError, parse
 from cdc_flight.core.apply import exclusion as ex
 from cdc_flight.core.apply.apply import ApplyError

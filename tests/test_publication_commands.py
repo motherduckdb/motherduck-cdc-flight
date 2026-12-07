@@ -379,7 +379,7 @@ class Retired:
     def __init__(self, stores, schema_source):  # noqa: F811
         from test_table_hold import add_to_publication, ingest_once, recreate
 
-        from cdc_flight.membership import add_table
+        from cdc_flight.core.actions.membership import add_table
 
         source, ingest, log, backfill, apply = schema_source
         self.stores, self.backfill = stores, backfill

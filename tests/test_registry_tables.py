@@ -21,12 +21,12 @@ from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, ingest_once, recreate
 
 from cdc_flight import cli
+from cdc_flight.core.actions.membership import add_table, remove_table
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.backfill import table_set
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig, configured_tables
-from cdc_flight.membership import add_table, remove_table
 from cdc_flight.sources.postgres.preflight import (
     PreflightError,
     check,

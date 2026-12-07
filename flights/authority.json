@@ -1022,8 +1022,8 @@
     },
     {
       "kind": "pg_write",
-      "module": "membership",
-      "function": "_publish_statement",
+      "module": "sources.postgres.capture",
+      "function": "publish_statement",
       "token": "alter_publication",
       "effect": "message",
       "commands": [],
@@ -1031,7 +1031,7 @@
     },
     {
       "kind": "pg_write",
-      "module": "membership",
+      "module": "core.actions.membership",
       "function": "add_table.action",
       "token": "alter_publication",
       "effect": "message",
