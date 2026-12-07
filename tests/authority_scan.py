@@ -321,13 +321,16 @@ def _is_adapter(node):
 def adapter_moves(module, text, registry=None):
     """Where `module` handles an adapter other than as `adapter.X`, `adapter=adapter`,
     `<obj>.adapter = adapter`, a parameter named `adapter`, or `adapter = kind.adapter()`
-    in a cli ENTRY function; and any naming of an adapter class or module outside kinds.py."""
-    if module == KINDS_MODULE:
-        return []
+    in a cli ENTRY function; any naming of an adapter class, module or registry factory, and any
+    'adapter' string (docstrings aside), which getattr, vars, attrgetter or a subscript could build
+    one from. kinds.py is held to the same rules except for the registry itself: the `adapter` field
+    of Kind, `Kind(adapter=<factory>)`, and the factories' bodies."""
     registry = adapter_registry() if registry is None else registry
     adapter_modules = {m for m, _ in registry.values()}
     class_names = {c for _, c in registry.values()}
+    factories = set(registry)
     tree = ast.parse(text)
+    docs = _docstrings(tree)
     parent = {}
     function = {}
     for node in ast.walk(tree):
@@ -337,13 +340,43 @@ def adapter_moves(module, text, registry=None):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             for child in ast.walk(node):
                 function.setdefault(child, node.name)
+    registry_nodes = set()
+    if module == KINDS_MODULE:
+        for node in tree.body:
+            if isinstance(node, ast.FunctionDef) and node.name in factories:
+                registry_nodes |= set(ast.walk(node))  # a factory's import and `return Class()`
+            if isinstance(node, ast.ClassDef) and node.name == "Kind":
+                registry_nodes |= {
+                    n
+                    for stmt in node.body
+                    if isinstance(stmt, ast.AnnAssign)
+                    and isinstance(stmt.target, ast.Name)
+                    and stmt.target.id == "adapter"
+                    for n in ast.walk(stmt)
+                }  # the field
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.keyword)
+                and node.arg == "adapter"
+                and isinstance(parent.get(node), ast.Call)
+                and getattr(parent[node].func, "id", None) == "Kind"
+                and isinstance(node.value, ast.Name)
+                and node.value.id in factories
+            ):
+                registry_nodes |= set(ast.walk(node))  # Kind(adapter=<factory>)
     errors = []
 
     def fail(node, why):
         errors.append(f"{module}:{node.lineno}: {why}")
 
     for node in ast.walk(tree):
+        if node in registry_nodes:
+            continue
+        if isinstance(node, ast.Constant) and node.value == "adapter" and id(node) not in docs:
+            fail(node, "spells 'adapter' as a string (getattr, vars, attrgetter, a subscript)")
         if isinstance(node, (ast.Import, ast.ImportFrom)):
+            if isinstance(node, ast.ImportFrom) and any(a.name in factories for a in node.names):
+                fail(node, "imports a registry factory (build adapters with kind.adapter())")
             if isinstance(node, ast.Import):
                 names = [a.name for a in node.names]
             else:
@@ -353,17 +386,14 @@ def adapter_moves(module, text, registry=None):
             if any((a.asname or a.name.split(".")[-1]) == "adapter" for a in node.names):
                 fail(node, "binds the name `adapter` to an import")
             continue
-        if isinstance(node, ast.Name) and node.id in class_names:
+        if isinstance(node, ast.Name) and node.id in class_names | factories:
             fail(node, f"names {node.id} (build adapters with kind.adapter())")
+        if isinstance(node, ast.Attribute) and node.attr in class_names | factories:
+            fail(node, f"names {node.attr} (build adapters with kind.adapter())")
         if isinstance(node, ast.Call) and getattr(node.func, "id", None) in FORBIDDEN_CALLS:
-            if (
-                any(_is_adapter(a) for a in node.args)
-                or any(
-                    kw.arg == "adapter"
-                    or (isinstance(kw.value, ast.Name) and kw.value.id == "adapter")
-                    for kw in node.keywords
-                )
-                or any(isinstance(a, ast.Constant) and a.value == "adapter" for a in node.args)
+            if any(_is_adapter(a) for a in node.args) or any(
+                kw.arg == "adapter" or (isinstance(kw.value, ast.Name) and kw.value.id == "adapter")
+                for kw in node.keywords
             ):
                 fail(node, f"passes an adapter through {node.func.id}()")
         if not _is_adapter(node):

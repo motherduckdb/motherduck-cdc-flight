@@ -542,10 +542,39 @@ def test_canary_a_factory_that_does_more_than_import_and_return_fails():
         "def f(adapter):\n    adapter.__dict__\n",
         "def f(self):\n    a = self.adapter\n",
         "from cdc_flight.core import adapter\n",
+        # A registry factory named or reached by a string (41, round-d2-step40-202 F1):
+        "from cdc_flight.core.kinds import _canary_adapter\nx = _canary_adapter()\n",
+        "def f(kinds):\n    x = kinds._canary_adapter()\n",
+        "def f(kind):\n    x = vars(kind)['adapter']()\n",
+        "def f(kind):\n    x = kind.__dict__['adapter']()\n",
+        "def f(kind):\n    x = operator.attrgetter('adapter')(kind)()\n",
     ],
 )
 def test_canary_each_other_move_of_an_adapter_fails(text):
     assert adapter_moves("canary_mod", text, CANARY_REGISTRY) != []
+
+
+def test_canary_kinds_py_may_hold_the_registry_but_not_hand_out_adapters():
+    """F2: kinds.py is exempt only for the Kind.adapter field, Kind(adapter=<factory>) and
+    the factories' bodies; a helper there that builds an adapter fails like anywhere else."""
+    registry = """
+class Kind:
+    adapter: object = None
+
+
+def _canary_adapter():
+    from cdc_flight.canary_adapter import CanaryAdapter
+
+    return CanaryAdapter()
+
+
+KINDS = {"canary": Kind(adapter=_canary_adapter)}
+"""
+    assert adapter_moves("core.kinds", registry, CANARY_REGISTRY) == []
+    helper = registry + "\n\ndef make(kind):\n    return kind.adapter()\n"
+    assert adapter_moves("core.kinds", helper, CANARY_REGISTRY) != []
+    direct = registry + "\n\ndef make():\n    return _canary_adapter()\n"
+    assert adapter_moves("core.kinds", direct, CANARY_REGISTRY) != []
 
 
 @pytest.mark.parametrize(

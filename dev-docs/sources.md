@@ -309,6 +309,11 @@ reach by the members a command uses, never by the whole class:
   - a container.
 
   Only kinds.py names an adapter module or class.
+- **Nothing outside the registry names a registry factory** (`_postgres_adapter`), and no code
+  spells `'adapter'` as a string (docstrings aside). A string would let `getattr`, `vars`,
+  `operator.attrgetter` or a subscript build an adapter the scan can't see.
+- **kinds.py itself is held to these rules,** except for the `Kind.adapter` field,
+  `Kind(adapter=<factory>)` and the factories' bodies.
 - **Every member core uses is defined on every registered class.** A kind without the capability
   refuses, or returns None, through the member.
 
