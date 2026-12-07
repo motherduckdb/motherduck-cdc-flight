@@ -84,7 +84,7 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
   40% less CPU per transaction;
 - `[ingest] schedule` sets the ingest Flight's cron, from every 2 minutes to hourly (default `*/3`);
 - the deploy file names the source's database type (`source_database_type`, absent: `postgres`), the alerts view
-  is per database type (version 3), and `cdc_ops.sources` records each source's type.
+  is per database type (version 3), and `cdc_ops.sources` records each source's type;
 - a Flight whose cron runs unevenly records its longest gap as `interval_s`, so absence alerts wait for it.
 
 **Planned for 0.5.0** (roadmap only: each needs a design first):
