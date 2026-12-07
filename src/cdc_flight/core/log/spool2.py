@@ -14,7 +14,6 @@ from dataclasses import asdict
 import pyarrow as pa
 
 from cdc_flight.core import adapter as _a
-from cdc_flight.core.errors import InvalidCell
 from cdc_flight.core.log import format2 as _f2
 from cdc_flight.core.log import format3 as _f3
 from cdc_flight.core.log import formats
@@ -150,6 +149,7 @@ class Spool:
         # Changes made in this run, for ingest to record durably (exclusion_changes): (oid,
         # unit start, frame ordinal of the relation's next frame, names, reason).
         self.exclusion_events = []
+        self.invalid_holds = []  # (oid, column, code, unit start, ordinal, commit): drain_invalid_holds
         self._events_lock = threading.Lock()  # the append worker drains them
         if (verify or recorded) and not self.v3:
             raise ValueError("column exclusion needs format 3")
@@ -429,29 +429,58 @@ class Spool:
         entry = self.relations.get(message.relation_id)
         if entry is None:
             raise ValueError("missing Relation descriptor")
-        old, new = (
-            self._settle(entry[0], c, message.relation_id) for c in (message.old, message.new)
+        (old, bad_old), (new, bad_new) = (
+            self._settle(entry[0], c) for c in (message.old, message.new)
         )
+        if bad_old or bad_new:
+            column, code = min(bad_old + bad_new)[1:]
+            self._omit(message.relation_id, column, code)
+            return []
         if (old, new) != (message.old, message.new):
             message = _a.Change(message.op, message.relation_id, old, new, message.old_kind)
         wire = self._record(_m1.encode_change(message, self.identities[message.relation_id]))
         return self._event(message.op, message.relation_id, old, new, None, None, wire)
 
     @staticmethod
-    def _settle(desc, cells, relation_id):
+    def _settle(desc, cells):
         """A change's `invalid` cells, decided under the relation's current exclusion set and
-        before anything is hashed, charged or stored: in an excluded column a placeholder (its
-        cell is EXCLUDED and its bytes redacted, so the frame and digests are those of any
-        value there); in any other column, keys and old images included, the hold."""
+        before anything is hashed, charged or stored: (cells, bad). In an excluded column a
+        placeholder (its cell is EXCLUDED and its bytes redacted, so the frame and digests are
+        those of any value there); in any other column, keys and old images included, `bad`
+        lists (index, column, code) and the change is omitted (_omit)."""
         if cells is None or not any(c.kind == "invalid" for c in cells):
-            return cells
+            return cells, []
         if len(cells) != len(desc.names):
             raise ValueError("tuple/descriptor width mismatch")
         excluded = set(desc.excluded)
-        for i, cell in enumerate(cells):
-            if cell.kind == "invalid" and i not in excluded:
-                raise InvalidCell(relation_id, desc.names[i], cell.value)
-        return tuple(_NULL if c.kind == "invalid" else c for c in cells)
+        bad = [
+            (i, desc.names[i], c.value)
+            for i, c in enumerate(cells)
+            if c.kind == "invalid" and i not in excluded
+        ]
+        return tuple(_NULL if c.kind == "invalid" else c for c in cells), bad
+
+    def _omit(self, oid, column, code):
+        """A change with an `invalid` cell in a captured column: nothing of it is recorded,
+        hashed, charged or framed, so the log is the wire with that change deleted, and the
+        hold row ingest writes from this event is the only evidence of the omission (no digest
+        binds it). `column` is the first invalid column in descriptor order, so a replay
+        records the same. Past the durable prefix only (`frame_count >= replay_end`, as
+        _exclusion_step): a replayed prefix never records it again. `ordinal` is the position
+        the change would have had; ingest writes the row in the append whose chunks reach past
+        it (`ordinal < reach`), the same strict test, so the two agree on every crash."""
+        if self.frame_count < self.replay_end:
+            return
+        event = (oid, column, code, self.anchor, self.frame_count, self.commit)
+        with self._events_lock:
+            self.invalid_holds.append(event)
+
+    def drain_invalid_holds(self):
+        """The omitted changes' hold events (_omit), oldest first: their own list, never
+        exclusion_events (whose per-position dedupe a widening at the same place would use)."""
+        with self._events_lock:
+            out, self.invalid_holds = self.invalid_holds, []
+        return out
 
     def _record(self, wire):
         if len(wire) > self.config.max_event_bytes:

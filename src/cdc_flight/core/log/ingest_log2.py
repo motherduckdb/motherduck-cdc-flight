@@ -13,6 +13,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from cdc_flight.core import kinds
+from cdc_flight.core.adapter import INVALID_CODES
 from cdc_flight.core.apply import catalog_checks
 from cdc_flight.core.backfill import lifecycle_commands as lc
 from cdc_flight.core.log import format3 as f3
@@ -1771,6 +1772,74 @@ class IngestLog2(LogBase):
     # Exclusion changes the run made (spool events, with the registry state to record), each
     # written in the append transaction whose frames reach its position (exclusion.py).
     exclusion_pending = ()
+    # The spool's invalid-cell hold events (drain_invalid_holds) not yet written: each is
+    # written in the append transaction whose chunks reach past its ordinal.
+    invalid_pending = ()
+
+    def _write_invalid_holds(self, fresh):
+        """The hold of each change the spool omitted for an `invalid` cell in a captured column
+        (spool2._omit), written once these fresh chunks reach past its position: `ordinal <
+        reach[unit]`, the strict test _write_exclusion_changes uses, so a replay that
+        re-emits it never finds a row already written. The row is the only evidence of the
+        omission. For each hold:
+        - cut_lsn = the unit start (deterministic, before the whole transaction);
+          new_from_lsn = the omitted change's commit (a resync's snapshot must not predate it);
+        - keyed: the table's next key version, with its current key, and tables.key_version
+          set to it (a key cut, as _key_cuts writes one), so apply stops at the cut and a
+          resync's generation takes it; append: a reasoned row with no key, as
+          _append_exclusion_hold;
+        - none while a key change is queued (pending_keys_v2) or a validation hold is in
+          force: that one ends in a resync, which covers the omitted change;
+        - none while the newest row is already an invalid hold that no generation has passed
+          (the table pin before its new_from_lsn, or no pin): one row per hold, and a new one
+          for an invalid change after the resync's snapshot."""
+        if self._spool is not None:
+            self.invalid_pending += tuple(self._spool.drain_invalid_holds())
+        reach = {}
+        for chunk in fresh:
+            end = chunk.first_frame + chunk.count
+            reach[chunk.unit_start_lsn] = max(reach.get(chunk.unit_start_lsn, 0), end)
+        written, kept = [], []
+        for hold in self.invalid_pending:  # (oid, column, code, unit, ordinal, commit)
+            (written if hold[3] in reach and hold[4] < reach[hold[3]] else kept).append(hold)
+        self.invalid_pending = tuple(kept)
+        for oid, _column, code, unit, _ordinal, commit in written:
+            table = self.execute(
+                "SELECT capture_mode='append',coalesce(key_version,0),"
+                "coalesce(catalog_key,key_columns),pending_keys_v2,held_reason "
+                "FROM {s}tables WHERE relation_id=?",
+                [oid],
+            ).fetchone()
+            if table is None:
+                continue  # not a registered table: nothing to hold
+            append, key_version, keys, queued, held = table
+            if queued is not None or held in VALIDATION_HOLDS:
+                continue
+            newest = self.execute(
+                "SELECT version,reason,new_from_lsn,epoch FROM {s}key_changes "
+                "WHERE relation_id=? ORDER BY version DESC LIMIT 1",
+                [oid],
+            ).fetchone()
+            if newest is not None and newest[1] in INVALID_CODES:
+                pin = self.execute(
+                    "SELECT source_epoch,pinned_lsn FROM {s}retention_pins WHERE owner=?",
+                    [f"table:{oid}"],
+                ).fetchone()
+                if pin is None or (pin[0], pin[1]) < (newest[3], newest[2]):
+                    continue  # still held by an invalid hold no generation has passed
+            version = max(key_version, newest[0] if newest else 0) + 1
+            self.execute(
+                "INSERT INTO {s}key_changes (relation_id,version,key_columns,cut_lsn,"
+                "new_from_lsn,epoch,reason) VALUES (?,?,?,?,?,?,?)",
+                [oid, version, None if append else keys, unit, commit, self.epoch, code],
+            )
+            if not append:
+                self.execute(
+                    "UPDATE {s}tables SET key_version=?,key_epoch=?,key_checked_lsn=?,"
+                    "state='needs_resync' WHERE relation_id=?",
+                    [version, self.epoch, unit, oid],
+                )
+
     # Relations whose exclusion check failed in this run: the end read holds them.
     exclusion_holds = frozenset()
 
@@ -2169,6 +2238,7 @@ class IngestLog2(LogBase):
                             [self.epoch, oid, version, key_hash, digest, json.dumps(names)],
                         )
                     self._write_exclusion_changes(fresh)
+                    self._write_invalid_holds(fresh)
                 if fault:
                     fault("after_payload")
                 self._insert(

@@ -13,7 +13,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from cdc_flight.core.adapter import mapping
+from cdc_flight.core.adapter import INVALID_CODES, mapping
 from cdc_flight.core.apply.apply import (
     PG_EPOCH_US,
     RELEASES_SQL,
@@ -270,6 +270,18 @@ def _pinned(apply, relation_id, current, *, repair=True):
     return True
 
 
+# Where an append generation judges a catalog hold: its cut, except an invalid-cell hold
+# (core.adapter INVALID_CODES), whose omitted change commits after its unit-start cut: a
+# snapshot between the two would predate the change, so that hold counts from the later of
+# the two. Other reasoned rows are judged by their cut, unchanged (a catalog append hold's
+# new_from_lsn is a later observation, not its position).
+HOLD_POSITION = (
+    "(CASE WHEN reason IN ("
+    + ",".join(f"'{c}'" for c in INVALID_CODES)
+    + ") THEN greatest(cut_lsn,new_from_lsn) ELSE cut_lsn END)"
+)
+
+
 def passed_catalog_version(apply, relation_id, epoch, lsn):
     """The key version an append generation starting at (epoch, lsn) records: past every
     catalog hold (catalog_checks) cut at or before it, whatever its version number (a
@@ -277,7 +289,7 @@ def passed_catalog_version(apply, relation_id, epoch, lsn):
     generation. A snapshot publication passes its own position."""
     (version,) = apply.execute(
         "SELECT coalesce(max(version),0) FROM {s}key_changes WHERE relation_id=? "
-        "AND reason IS NOT NULL AND (epoch<? OR (epoch=? AND cut_lsn<=?))",
+        f"AND reason IS NOT NULL AND (epoch<? OR (epoch=? AND {HOLD_POSITION}<=?))",
         [relation_id, epoch, epoch, lsn],
     ).fetchone()
     return version

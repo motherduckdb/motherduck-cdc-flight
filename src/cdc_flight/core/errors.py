@@ -32,17 +32,6 @@ class Blocked(Exception):
         self.state, self.reason, self.commit_lsn, self.code = state, reason, commit_lsn, code
 
 
-class InvalidCell(Blocked):
-    """A captured column's value the source can't represent exactly (core.adapter's `invalid`
-    cell): the change isn't logged, so the table's log has a gap from here and the hold is
-    resync-only. Raised by the spool before anything of the change is hashed, charged or
-    stored; it names the relation, the column and the code, never the value."""
-
-    def __init__(self, relation_id, column, code):
-        super().__init__("needs_resync", f"{code}: column {column}", code=code)
-        self.relation_id, self.column = relation_id, column
-
-
 class ReadFailed(RuntimeError):
     """A snapshot read the source can't complete: the generation fails with this exact text
     (backfill maps it to GenerationFailed). Raised by a chunk reader for these cases only;

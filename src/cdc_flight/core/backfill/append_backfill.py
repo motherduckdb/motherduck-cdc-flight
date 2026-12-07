@@ -22,6 +22,7 @@ import pyarrow.parquet as pq
 
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply.append_apply import (
+    HOLD_POSITION,
     _keep_mirror,
     backfill_running,
     kept_refusal,
@@ -476,7 +477,7 @@ def catalog_change(backfill, gen, high):
     ingest's finish, after its cut is durable)."""
     row = backfill.execute(
         "SELECT reason FROM {s}key_changes WHERE relation_id=? AND reason IS NOT NULL "
-        "AND epoch=? AND cut_lsn>? AND cut_lsn<=? ORDER BY version LIMIT 1",
+        f"AND epoch=? AND {HOLD_POSITION}>? AND {HOLD_POSITION}<=? ORDER BY version LIMIT 1",
         [gen["relation_id"], gen["epoch"], gen["pin_lsn"], high],
     ).fetchone()
     if row:
