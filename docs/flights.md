@@ -390,7 +390,9 @@ scripts/deploy_flights.py ~/cdc/shop.toml`). The plan's first line says which co
 - **The ingest Flight's schedule** is `*/3 * * * *` unless `[ingest] schedule` sets another cron, from
   every 2 minutes to hourly. It's set only with `[ingest] enabled = true`. A slower schedule
   costs less, but data is staler and the source keeps more WAL between runs. A faster one
-  costs more, and each ingest run also starts apply. Ingest is enabled after the approval in
+  costs more, and each ingest run also starts apply. An evenly spaced cron (`*/5`, `0 *`) is
+  best: alerting reads its interval directly. For an uneven one, it infers the interval from the
+  runs, so its first few runs can raise an early "absent" alert. Ingest is enabled after the approval in
   setup.md. A file with `enabled = false` refuses to clear a live
   schedule unless `--disable-ingest` is passed. Clearing sends `schedule_cron := ''`,
   which MotherDuck applies by disabling the schedule (`schedule_status` `DISABLED`; the
