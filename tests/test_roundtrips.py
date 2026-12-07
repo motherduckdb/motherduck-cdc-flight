@@ -219,8 +219,9 @@ def test_initialize_creates_all_in_one_transaction_and_nothing_when_present(coun
     # + tables.capture_mode, ignore_deletes and releases (keyless); + tables.catalog_state
     # and key_changes.reason (catalog checks); + source.heartbeat_writer and timeline_id
     # (replica capture: a fresh store only, in this one transaction; an existing store
-    # reads them through to_json, with no ALTER)
-    assert len(kinds) == 59
+    # reads them through to_json, with no ALTER); + key_changes.detail (an invalid-cell
+    # hold's column)
+    assert len(kinds) == 60
     assert set(log.catalog()) >= {
         "protocol_v2",
         "units_v2",

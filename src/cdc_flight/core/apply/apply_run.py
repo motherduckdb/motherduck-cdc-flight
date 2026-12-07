@@ -317,7 +317,22 @@ class ApplyRun(SqlWrite, Apply):
         round_high = confirmed if round_high is None else min(round_high, confirmed)
         changed, limit = self._limit(head, current, confirmed)
         step, value = next_step(current, epoch, confirmed, changed, limit)
-        if step == "hold" and changed and current["capture_mode"] == "append":
+        hold = (
+            (head.get("append_hold") or {})
+            if current["capture_mode"] == "append"
+            else {"reason": head.get("cut_reason"), "detail": head.get("cut_detail")}
+        )
+        invalid = (
+            catalog_checks.invalid_detail(hold.get("reason"), hold.get("detail"))
+            if step == "hold" and changed
+            else None
+        )
+        if invalid:
+            # An invalid-cell hold (append or keyed): the omitted change is missing from the
+            # log, so only a resync's generation passes it.
+            invalid_code = hold["reason"]
+            value = Blocked("needs_resync", invalid, code=invalid_code)
+        elif step == "hold" and changed and current["capture_mode"] == "append":
             # An append table's catalog hold: needs_action, left by start-from-log.
             reason = head["append_hold"]["reason"]
             value = Blocked(
