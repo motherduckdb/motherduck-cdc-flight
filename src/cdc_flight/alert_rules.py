@@ -76,7 +76,7 @@ HOLD_KIND = {
         "unsupported_change", "key_cell", "key_change_ambiguous", "pin_invariant", "drop_failed")},
     **{c: "needs_resync" for c in (
         "key_changed", "epoch_changed", "history_lost", "retention_expired", "truncate",
-        "column_unexcluded")},
+        "column_unexcluded", "zero_date", "undecodable_text")},
     "paused": "paused",
     "not_started": "not_started",
     "removed": "removed",
