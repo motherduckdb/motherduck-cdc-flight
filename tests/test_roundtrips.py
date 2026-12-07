@@ -912,7 +912,7 @@ RUNNERS = {
         ],
     ),
     "backfill": (
-        Backfill,
+        lambda con, config: Backfill(con, config, adapter=PostgresAdapter()),
         BackfillConfig,
         [
             "create:apply_state",
