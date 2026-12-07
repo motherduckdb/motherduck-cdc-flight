@@ -150,7 +150,18 @@ def test_the_plan_shows_the_change_and_apply_sets_the_cron(tmp_path, capsys):
 
 def test_the_registry_records_the_custom_cron_and_its_interval(tmp_path):
     rows = [dict(command=c, name=c, id="x", version=1) for c in t.ALL]
-    for cron, interval in (('"*/5 * * * *"', 300), ('"0,50 * * * *"', None)):
+    for cron, interval in (('"*/5 * * * *"', 300), ('"0,50 * * * *"', 3000)):
         src = df.load_source(with_schedule(tmp_path, cron, name=f"r{interval}.toml"))
         got = {r["command"]: (r["schedule"], r["interval_s"]) for r in df.registry_rows(src, rows)}
-        assert got["ingest"] == (cron.strip('"'), interval)  # irregular: alerting infers it
+        assert got["ingest"] == (cron.strip('"'), interval)  # uneven: its largest gap
+
+
+def test_a_skewed_cron_is_judged_by_its_longest_gap_not_inferred(tmp_path):
+    """Eight runs two minutes apart, then a 46-minute wait: interval_s is the 46 minutes (2760 s),
+    so ingest_absent waits 5 x 46 min. Inferred from the runs, the 75th-percentile gap (2 min)
+    would page on every hour's long wait."""
+    cron = '"0,2,4,6,8,10,12,14 * * * *"'
+    src = df.load_source(with_schedule(tmp_path, cron))
+    rows = [dict(command="ingest", name="ingest", id="x", version=1)]
+    [row] = df.registry_rows(src, rows)
+    assert (row["schedule"], row["interval_s"]) == ("0,2,4,6,8,10,12,14 * * * *", 2760)

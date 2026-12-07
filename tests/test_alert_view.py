@@ -97,6 +97,40 @@ def test_ingest_absent_after_five_intervals(db):
     assert a["since"] == pytest.approx(ago(minutes=5).timestamp(), abs=5)
 
 
+def _skewed_runs(db, last):
+    """20 ingest runs on the skewed cron's pattern, the newest at `last`: mostly 2 min apart, so
+    the inferred interval (the 75th percentile gap) is 2 min."""
+    t, gaps = last, [2] * 7 + [46]
+    for k in range(20):
+        db.add(
+            "ingest_runs",
+            source_id="s",
+            run_id=f"r{k}",
+            written_at=t,
+            status="drained",
+            as_of=us(t),
+        )
+        t -= dt.timedelta(minutes=gaps[k % 8])
+
+
+@pytest.mark.parametrize("interval_s, absent", [(46 * 60, False), (None, True)])
+def test_a_skewed_cron_waits_for_its_longest_gap(db, interval_s, absent):
+    """Deploy records an uneven cron's largest gap as interval_s: 46 min for eight runs two
+    minutes apart, then a 46-minute wait. The hourly long wait isn't an absence. Without it
+    (NULL, inferred), the 2-minute 75th-percentile gap pages on every hour's long wait."""
+    deploy(db, schedule="0,2,4,6,8,10,12,14 * * * *", interval_s=interval_s)
+    _skewed_runs(db, ago(minutes=40))
+    ingest(db, ok=ago(minutes=40))
+    assert ("ingest_absent" in db.rules()) is absent
+
+
+def test_a_skewed_cron_is_absent_after_five_longest_gaps(db):
+    deploy(db, schedule="0,2,4,6,8,10,12,14 * * * *", interval_s=46 * 60)
+    _skewed_runs(db, ago(minutes=5 * 46 + 5))
+    ingest(db, ok=ago(minutes=5 * 46 + 5))
+    assert "ingest_absent" in db.rules()
+
+
 def test_ingest_within_five_intervals_is_fine(db):
     deploy(db)
     ingest(db, ok=ago(minutes=10))

@@ -135,9 +135,9 @@ enabled = false
 Alerting reads only what `cdc_ops` already records ([operations.md](operations.md)), plus:
 - **`flights.schedule` and `flights.interval_s`:** the deployed schedule. `none` means
   unscheduled, so a source whose ingest is deployed disabled (setup step 7) or turned off is
-  never alerted as absent. NULL means the interval is unknown: a row written before these
-  columns existed, or an unevenly spaced schedule. The interval is then inferred from the runs,
-  as the Dive does.
+  never alerted as absent. `interval_s` is the longest wait between runs: the interval, or an
+  uneven cron's largest gap. NULL means a row written before these columns existed; the
+  interval is then inferred from the runs, as the Dive does.
 - **The hold-code map** (`alert_rules.HOLD_NEXT`): each hold code's next step. It names
   actions by their Dive label (the "Resync" action). Tests hold it equal to
   `hold_codes.HOLD_CODES` and to the Dive's own maps.

@@ -658,19 +658,18 @@ def _cron_field(field, low, high):
 
 
 def cron_interval(cron):
-    """The interval in seconds between a cron's runs when they're evenly spaced over a day
-    (MotherDuck reads crons in UTC; a UTC day has no DST gaps), else None (irregular, or a day-of-month, month or weekday field: alerting infers it)."""
+    """The longest wait in seconds between a cron's runs over a day: its interval when they're
+    evenly spaced, else its largest gap, so alerting judges an absence against the longest
+    legitimate wait from the first run (MotherDuck reads crons in UTC; a UTC day has no DST gaps).
+    None for a day-of-month, month or weekday field (alerting infers it from the runs), or an
+    unparsed cron."""
     if cron is None:
         return None
     fields = cron.split()
     if len(fields) != 5 or fields[2:] != ["*", "*", "*"]:
         return None
-    minutes, hours = _cron_field(fields[0], 0, 59), _cron_field(fields[1], 0, 23)
-    if not minutes or not hours:
-        return None
-    times = sorted(h * 60 + m for h in hours for m in minutes)
-    gaps = {b - a for a, b in zip(times, times[1:])} | {times[0] + 1440 - times[-1]}
-    return gaps.pop() * 60 if len(gaps) == 1 else None
+    gaps = cron_gaps(cron)
+    return None if gaps is None else gaps[1] * 60
 
 
 def cron_gaps(cron):

@@ -1050,9 +1050,9 @@ def test_a_release_record_failure_fails_the_deploy_by_type_only(tmp_path, capsys
         ("0 */6 * * *", 21600),
         ("5,35 * * * *", 1800),
         ("0-59/15 * * * *", 900),
-        ("*/7 * * * *", None),  # 56 -> 0 is a 4 min gap
-        ("0,10 * * * *", None),
-        ("0 9-17 * * *", None),
+        ("*/7 * * * *", 420),  # uneven (56 -> 0 is a 4 min gap): its largest gap, 7 min
+        ("0,10 * * * *", 3000),  # 10 then 50 min
+        ("0 9-17 * * *", 57600),  # hourly 9-17, then 16 h overnight
         ("0 3 * * 1", None),  # a weekday field: inferred
         ("0 3 1 * *", None),
         ("x * * * *", None),
