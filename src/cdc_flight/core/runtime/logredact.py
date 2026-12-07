@@ -20,10 +20,6 @@ Never raises: a failure returns FAILED.
 
 import re
 
-# v0.4.0's name here, before the DSN parsing moved to PostgreSQL's credentials capability
-# (tests/test_v040_names.py). credentials imports nothing, so this adds no reach.
-from cdc_flight.sources.postgres.credentials import PASSWORD_KEYS  # noqa: F401
-
 REDACTED = "[redacted]"
 FAILED = "[redaction failed]"
 MIN_LENGTH = 4
@@ -124,3 +120,14 @@ class Redactor:
             return text, secret_hits, name_hits
         except Exception:
             return FAILED, 1, 0
+
+
+def __getattr__(name):
+    """v0.4.0's PASSWORD_KEYS, read here before the DSN parsing moved to PostgreSQL's credentials
+    capability (tests/test_v040_names.py): imported on first access, so loading this module still
+    loads no source package (the redact seam is core.kinds.credential_parsers)."""
+    if name == "PASSWORD_KEYS":
+        from cdc_flight.sources.postgres.credentials import PASSWORD_KEYS
+
+        return PASSWORD_KEYS
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

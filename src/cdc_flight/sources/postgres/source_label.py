@@ -11,9 +11,11 @@ import logging
 # path, before the label's core moved to core.ops.source_label (tests/test_v040_names.py).
 from cdc_flight.core.ops.source_label import (  # noqa: F401
     DDL,
+    DESCRIPTION_MAX,
     DESCRIPTION_RE,
     DOTTED_RE,
     IPV4_RE,
+    LABEL_MAX,
     LABEL_RE,
     MIN_DNS_LABEL,
     MIN_TOKEN_VALUE,
