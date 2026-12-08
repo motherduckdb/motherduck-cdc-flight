@@ -405,7 +405,7 @@ def test_partial_corpus_contains_the_static_docs_and_presentation_readers():
     assert readers <= set(ci.PARTIAL_PG16_FILES), sorted(readers - set(ci.PARTIAL_PG16_FILES))
 
 
-# --- the core zones (80's ruling, 2026-12-06): explicit, and checked against the content --------
+# --- the core zones: explicit, and checked against the content ---------------------------------
 
 CORE_FILES = sorted(
     path.relative_to(SCRIPT.parents[1])
