@@ -36,8 +36,6 @@ from cdc_flight.core.log.ingest_log import LeaseBusy
 from cdc_flight.core.log.ingest_log import leased as _leased
 from cdc_flight.core.ops.releases import release_status
 from cdc_flight.core.runtime.config import quoted, table_name
-from cdc_flight.sources.postgres import capture, reads
-from cdc_flight.sources.postgres import catalog as pg_catalog
 
 
 @dataclass(frozen=True)
@@ -238,6 +236,7 @@ def add_table(
     consume=None,
     wait=0,
     exclude=(),
+    adapter,
 ):
     """As remove_table: `check` before any write (the relabel's mirror rename included),
     `consume` inside the registry transaction. PostgreSQL is only read.
@@ -262,7 +261,7 @@ def add_table(
         position, drain = _unit_observation(log, table)
         if drain is not None:
             return drain
-        found = pg_catalog.resolve(pg, schema, name)
+        found = adapter.resolve(pg, schema, name)
         if found is None:
             return MembershipResult("refused", table, "no such table in PostgreSQL")
         if mode == "append":
@@ -278,11 +277,12 @@ def add_table(
                 dry_run=dry_run,
                 check=check,
                 consume=consume,
+                adapter=adapter,
             )
         try:
             from cdc_flight.core.ops.releases import identity_default_from
 
-            info = pg_catalog.validate_table(
+            info = adapter.validate_table(
                 pg, table, found, identity_default=identity_default_from(log.execute)
             )
         except PreflightError as exc:
@@ -292,12 +292,12 @@ def add_table(
         if exclude:
             from cdc_flight.core.apply import exclusion as ex
 
-            live, relnatts = exclusion_catalog(pg, relation_id)
+            live, relnatts = exclusion_catalog(pg, relation_id, adapter=adapter)
             why = ex.refusal(table, exclude, live, info["keys"], log.config.heartbeat)
             if why:
                 return MembershipResult("refused", table, why)
             exclusion = ex.configured(frozenset(exclude), live, relnatts)
-        published = capture.published(pg, publication, relation_id)
+        published = adapter.captured(pg, publication, relation_id)
         if not published:
             return MembershipResult(
                 "refused",
@@ -423,41 +423,15 @@ def on_primary(log):
     return " on the primary" if log.config.heartbeat_writer == "external" else ""
 
 
-def _append_refusal(log, pg, publication, table, found):
+def _append_refusal(log, pg, publication, table, found, *, adapter):
     """add-table in append mode: the first check that fails, in the order the owner fixes
-    them. The key is read live from PostgreSQL (the registry's catalog_key is '[]' for an
-    unmanaged row and stale for a removed one). Every check passing still refuses here."""
-    schema, name = table_name(table)
+    them. The source's checks are the adapter's (append_add_refusal: the key, read live, since
+    the registry's catalog_key is '[]' for an unmanaged row and stale for a removed one), then
+    the registry's here. Every check passing still refuses here."""
     oid = found[0]
-    if reads.key(pg, oid):
-        return (
-            f"{table} has a primary key or replica identity index: add it keyed, not in append mode"
-        )
-    indexes = pg_catalog.qualifying_unique_indexes(pg, oid)
-    if indexes:
-        return (
-            f"{table} has a unique index that can be its key: capture it keyed instead. Run "
-            + " or ".join(pg_catalog.identity_statements(table, indexes))
-            + " then add it keyed"
-        )
-    published = capture.published(pg, publication, oid)
-    try:
-        pg_catalog.validate_append(pg, table, found)
-    except PreflightError as exc:
-        if getattr(exc, "reason", None) != "append_identity":
-            return str(exc)
-        if published:
-            # Already published without FULL: its UPDATE and DELETE fail on the source now.
-            return f"{exc}. Run {pg_catalog.full_statement(table)}"
-        return (
-            f"{exc}. Run, in this order: {pg_catalog.full_statement(table)} then "
-            + capture.publish_statement(publication, schema, name)
-        )
-    if not published:
-        return (
-            f"not in the publication; ask the DBA to run{on_primary(log)}: "
-            + capture.publish_statement(publication, schema, name)
-        )
+    refusal = adapter.append_add_refusal(pg, publication, table, found, where=on_primary(log))
+    if refusal:
+        return refusal
     row = _row(log, relation_id=oid)
     if row is not None and row["held_reason"] not in ("unmanaged", "removed"):
         reason = row["held_reason"]
@@ -496,6 +470,7 @@ def _add_append(
     dry_run,
     check,
     consume,
+    adapter,
 ):
     """add-table in append mode, after the drain check: refusals (_append_refusal), then
     one guarded registry write. Nothing is backfilled: the next step is start-from-log."""
@@ -509,7 +484,7 @@ def _add_append(
     )
     if position is not None:
         observed["unit_position"] = position
-    refusal = _append_refusal(log, pg, publication, table, found)
+    refusal = _append_refusal(log, pg, publication, table, found, adapter=adapter)
     if refusal:
         return MembershipResult("refused", table, refusal, [], observed)
     current = row["held_reason"] if row else None
@@ -633,10 +608,10 @@ def _relabel(log, apply, run_id, row, schema, name, consume=None):
     )
 
 
-def exclusion_catalog(pg, relation_id):
+def exclusion_catalog(pg, relation_id, *, adapter):
     """The source table's live columns (pgoutput's set), [(attnum, name, type OID)] in
     attnum order, and relnatts: what a configured list's baseline records."""
-    rows = pg_catalog.live_columns(pg, relation_id)
+    rows = adapter.live_columns(pg, relation_id)
     live = [(int(a), n, int(t)) for a, n, t, _ in rows if a is not None]
     return live, int(rows[0][3]) if rows else 0
 
@@ -656,6 +631,7 @@ def exclude_columns(
     check=None,
     consume=None,
     wait=0,
+    adapter,
 ):
     """Set a table's excluded columns in the registry, under the ingest lease at a unit
     boundary (ingest activates a list only at a unit start). The baseline is the source's
@@ -683,9 +659,9 @@ def exclude_columns(
             )
         row = rows[0]
         relation_id = row["relation_id"]
-        if pg_catalog.resolve(pg, *table_name(table)) is None:
+        if adapter.resolve(pg, *table_name(table)) is None:
             return MembershipResult("refused", table, "no such table in PostgreSQL")
-        live, relnatts = exclusion_catalog(pg, relation_id)
+        live, relnatts = exclusion_catalog(pg, relation_id, adapter=adapter)
         (catalog,) = log.execute(
             "SELECT coalesce(catalog_key,key_columns) FROM {s}tables WHERE relation_id=?",
             [relation_id],

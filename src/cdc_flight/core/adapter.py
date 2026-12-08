@@ -487,6 +487,36 @@ class SourceAdapter(Protocol):
         delete-source calls it, after its guard."""
         ...
 
+    # Table membership's reads (D2 step 4e: every kind) ------------------------------------------
+
+    def resolve(self, session, namespace: str, name: str):
+        """The table, or None when no such table: an opaque `found` whose `found[0]` is its
+        relation id. Core reads only `found[0]` and passes `found` back to this adapter."""
+        ...
+
+    def validate_table(self, session, name: str, found, **options) -> dict:
+        """A keyed or keyless table's capture checks: {oid, keys, ...}, or PreflightError
+        carrying the owner's remedy."""
+        ...
+
+    def captured(self, session, capture_set: str, relation_id) -> bool:
+        """Whether the table is in the capture set (PostgreSQL: the publication). A kind that
+        captures every table returns True."""
+        ...
+
+    def append_add_refusal(self, session, capture_set, table, found, *, where: str):
+        """Append add-table's source checks, in the order the owner fixes them: the first that
+        fails, as the owner's remedy text, or None (core's registry checks follow). `where` is
+        core's text for where the DBA runs a remedy (" on the primary" for replica capture). A
+        kind without `append_snapshot` returns the capability text."""
+        ...
+
+    def source_types(self, session, relation_ids) -> dict:
+        """Each table's live columns' (type_id, type_modifier), {relation_id: {name: (type_id,
+        type_modifier)}}: the type identity report's source side. Both are the kind's own, as in
+        `columns`."""
+        ...
+
     # Backfill's reads (D2 step 4: every kind) ------------------------------------------------
 
     def relation_name(self, session, relation_id) -> list:

@@ -10,6 +10,7 @@ from wire_spool import WireSpool as Spool
 
 from cdc_flight.core.log.format2 import Chunk
 from cdc_flight.core.log.ingest_log import SourceMismatch
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 
 def row(log):
@@ -177,7 +178,9 @@ def test_partial_membership_refuses_before_apply_fence_or_preview_spend(
     if action == "remove":
         result = membership.remove_table(log2, apply, "public.items", force=True, **options)
     else:
-        result = membership.add_table(log2, apply, None, "pub", "public.items", **options)
+        result = membership.add_table(
+            log2, apply, None, "pub", "public.items", adapter=PostgresAdapter(), **options
+        )
     assert result.status == "drain_required"
     assert result.observed["unit_position"]["open_unit_anchor"] == 90
     assert log2.token is None and row(log2)["held_reason"] is None

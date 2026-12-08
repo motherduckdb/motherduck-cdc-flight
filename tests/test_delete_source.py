@@ -337,6 +337,7 @@ def test_every_entry_point_refuses_a_deleting_or_deleted_source(stores, populate
             actor="flight:test",
             owner=mf.Owner(ingest.source_id, str(uuid.uuid4()), database=ingest.database),
             trigger=None,
+            adapter=PostgresAdapter(),
         )
         assert membership["status"] == "refused" and "source" in membership["detail"]
         assert previews(log, ingest) == []

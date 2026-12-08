@@ -61,7 +61,9 @@ def setup(schema_source, name, *, keyed):  # noqa: F811
     stamp(log)
     log.forget()
     mode = {} if keyed else {"mode": "append"}
-    added = add_table(log, apply, source.con, ingest.publication, table, **mode)
+    added = add_table(
+        log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter(), **mode
+    )
     assert added.status in ("added", "adopted"), added
     config = dataclasses.replace(backfill.config, publication=ingest.publication)
     snap = Backfill(backfill.con, config, adapter=PostgresAdapter())

@@ -309,6 +309,9 @@ def reach(command):
 # The adapter's moves -----------------------------------------------------------------------------
 
 BUILDERS = frozenset(build_flight.ENTRY.values())
+# Where `adapter = kind.adapter()` may stand: cli's ENTRY functions, and the one operator console
+# script outside a Flight whose commands take an adapter (cdc-flight-tables; D2 step 4e).
+BUILDER_SITES = frozenset({("cli", f) for f in BUILDERS} | {("core.ops.tables_cli", "main")})
 FORBIDDEN_CALLS = frozenset({"getattr", "setattr", "hasattr", "delattr", "vars", "partial", "dict"})
 
 
@@ -409,7 +412,7 @@ def adapter_moves(module, text, registry=None):
                     or (isinstance(node, ast.Name) and isinstance(up.value, ast.Call)
                         and isinstance(up.value.func, ast.Attribute)
                         and up.value.func.attr == "adapter"
-                        and module == "cli" and function.get(up) in BUILDERS)
+                        and (module, function.get(up)) in BUILDER_SITES)
                 )
             )  # fmt: skip
             if not ok:
@@ -431,8 +434,7 @@ def adapter_moves(module, text, registry=None):
         if (
             isinstance(up, ast.Call)
             and up.func is node
-            and module == "cli"
-            and function.get(up) in BUILDERS
+            and (module, function.get(up)) in BUILDER_SITES
             and isinstance(parent.get(up), ast.Assign)
         ):
             continue  # adapter = kind.adapter(), checked as a Store above

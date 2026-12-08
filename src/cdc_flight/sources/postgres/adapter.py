@@ -174,6 +174,34 @@ class PostgresAdapter:
 
         drop_object(session, item)
 
+    # Table membership's reads (D2 step 4e) ----------------------------------------------------
+
+    def resolve(self, session, namespace, name):
+        from cdc_flight.sources.postgres.catalog import resolve
+
+        return resolve(session, namespace, name)
+
+    def validate_table(self, session, name, found, **options):
+        from cdc_flight.sources.postgres.catalog import validate_table
+
+        return validate_table(session, name, found, **options)
+
+    def captured(self, session, capture_set, relation_id):
+        """capture.published: whether the table is in the publication `capture_set`."""
+        from cdc_flight.sources.postgres.capture import published
+
+        return published(session, capture_set, relation_id)
+
+    def append_add_refusal(self, session, capture_set, table, found, *, where):
+        from cdc_flight.sources.postgres.append_add import append_add_refusal
+
+        return append_add_refusal(session, capture_set, table, found, where)
+
+    def source_types(self, session, relation_ids):
+        from cdc_flight.sources.postgres.catalog import source_types
+
+        return source_types(session, relation_ids)
+
     # Backfill's reads: each today's function, so the SQL text stays byte-identical ----------
 
     def relation_name(self, session, relation_id):

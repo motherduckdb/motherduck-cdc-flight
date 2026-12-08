@@ -174,8 +174,8 @@ FLAT = {
 # by core; the closure stops at them (their own imports are their package's business).
 CAPABILITIES = {
     f"sources.postgres.{name}"
-    for name in ("adapter", "capture", "catalog", "chunks", "credentials", "deploy_spec", "faults",
-                 "reads", "session", "snapshot", "stream", "types")
+    for name in ("adapter", "chunks", "credentials", "deploy_spec", "faults", "snapshot", "stream",
+                 "types")
 }  # fmt: skip
 # What a capability module may import besides its own package.
 CAPABILITY_IMPORTS = {
@@ -283,7 +283,7 @@ def test_canary_core_reaching_postgresql_fails():
         "core.a": "def f():\n    from cdc_flight import pg_connect\n",
         "core.b": "from cdc_flight.core.c import x\n",
         "core.c": "import psycopg2\n",
-        "core.d": "from cdc_flight.sources.postgres import catalog\n",  # a capability: fine
+        "core.d": "from cdc_flight.sources.postgres import stream\n",  # a capability: fine
     }
 
     def imports_of(name):
@@ -326,7 +326,7 @@ def test_canary_a_source_reaching_past_its_zone_fails():
     ) == {"sources.mysql"}
     assert source_violations("sources.postgres.epoch", "from cdc_flight import config\n") == set()
     assert source_violations(
-        "sources.postgres.catalog", "from cdc_flight.core.apply import apply\n"
+        "sources.postgres.stream", "from cdc_flight.core.apply import apply\n"
     ) == {"core.apply.apply"}
 
 

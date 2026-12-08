@@ -145,15 +145,21 @@ def test_the_action_sets_a_list_and_ingest_excludes_it(stores, populated2):  # n
     stamp(log, ex.EXCLUSION)
     assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     pg = source.con
-    dry = membership.exclude_columns(log, backfill, pg, big, ("v",), dry_run=True)
+    dry = membership.exclude_columns(
+        log, backfill, pg, big, ("v",), dry_run=True, adapter=PostgresAdapter()
+    )
     assert dry.status == "would", dry
     literal = ex.confirmation(big, ("v",))
     assert dry.next_steps == [f"type exactly: {literal}"] and dry.observed["confirm"] == literal
     assert dry.detail.startswith(f"{big}: column 'v' will be excluded from the \"Ingest\"")
     assert "this is one-way for the source" in dry.detail  # nothing active yet
-    wrong = membership.exclude_columns(log, backfill, pg, big, ("v",), confirm="EXCLUDE")
+    wrong = membership.exclude_columns(
+        log, backfill, pg, big, ("v",), confirm="EXCLUDE", adapter=PostgresAdapter()
+    )
     assert (wrong.status, wrong.detail) == ("refused", f"type exactly: {literal}")
-    done = membership.exclude_columns(log, backfill, pg, big, ("v",), confirm=literal)
+    done = membership.exclude_columns(
+        log, backfill, pg, big, ("v",), confirm=literal, adapter=PostgresAdapter()
+    )
     assert (done.status, done.detail) == (
         "excluded",
         f"{big}: column 'v' is excluded from the \"Ingest\" Flight's next run onward",
@@ -162,10 +168,14 @@ def test_the_action_sets_a_list_and_ingest_excludes_it(stores, populated2):  # n
     listed, baseline, widened = registry(log, oid)
     assert listed["names"] == ["v"] and len(listed["attnums"]) == 1 and widened is False
     assert json.loads(baseline)["names"] == ["id", "v", "note"]
-    again = membership.exclude_columns(log, backfill, pg, big, ("v",), dry_run=True)
+    again = membership.exclude_columns(
+        log, backfill, pg, big, ("v",), dry_run=True, adapter=PostgresAdapter()
+    )
     assert (again.status, again.detail) == ("already", f"{big}'s excluded columns are already 'v'")
     for names, why in ((("id",), "is a key column"), (("nope",), "has no column 'nope'")):
-        refused = membership.exclude_columns(log, backfill, pg, big, names, dry_run=True)
+        refused = membership.exclude_columns(
+            log, backfill, pg, big, names, dry_run=True, adapter=PostgresAdapter()
+        )
         assert refused.status == "refused" and why in refused.detail
     source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
     assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
@@ -185,9 +195,9 @@ def test_confirming_after_an_unverified_widening_clears_it(stores, populated2, m
     assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     pg = source.con
     literal = ex.confirmation(big, ("v",))
-    oid = membership.exclude_columns(log, backfill, pg, big, ("v",), confirm=literal).observed[
-        "oid"
-    ]
+    oid = membership.exclude_columns(
+        log, backfill, pg, big, ("v",), confirm=literal, adapter=PostgresAdapter()
+    ).observed["oid"]
     source.execute("ALTER TABLE big RENAME COLUMN v TO v_old")
     source.execute("INSERT INTO big VALUES (900002, %s, %s)", [SECRET, SECRET + "-n"])
     assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
@@ -200,13 +210,17 @@ def test_confirming_after_an_unverified_widening_clears_it(stores, populated2, m
         backfill, "state", lambda r: {"generation": "g"} if r == oid else real_state(r)
     )
     literal = ex.confirmation(big, ("v_old",))
-    dry = membership.exclude_columns(log, backfill, pg, big, ("v_old",), dry_run=True)
+    dry = membership.exclude_columns(
+        log, backfill, pg, big, ("v_old",), dry_run=True, adapter=PostgresAdapter()
+    )
     assert dry.status == "would" and dry.observed["resync"] is True
     assert dry.detail.endswith(
         "this confirms the excluded columns after a column change that couldn't be matched, "
         "and resyncs the table"
     )
-    done = membership.exclude_columns(log, backfill, pg, big, ("v_old",), confirm=literal)
+    done = membership.exclude_columns(
+        log, backfill, pg, big, ("v_old",), confirm=literal, adapter=PostgresAdapter()
+    )
     assert done.status == "excluded_resync" and done.detail.endswith("; a resync started")
     listed, baseline, widened = registry(log, oid)
     assert widened is False and listed["names"] == ["v_old"]
@@ -242,13 +256,27 @@ def test_enable_with_a_list_registers_it(stores, populated2):  # noqa: F811
     table = f"{schema}.fresh"
     pg = source.con
     refused = membership.add_table(
-        log, backfill, pg, ingest.publication, table, exclude=("id",), dry_run=True
+        log,
+        backfill,
+        pg,
+        ingest.publication,
+        table,
+        exclude=("id",),
+        dry_run=True,
+        adapter=PostgresAdapter(),
     )
     assert refused.status == "refused" and "is a key column" in refused.detail
     # Below the release level, nothing active: ingest still captures it, and says so.
     stamp(log, 5)
     dry = membership.add_table(
-        log, backfill, pg, ingest.publication, table, exclude=("secret",), dry_run=True
+        log,
+        backfill,
+        pg,
+        ingest.publication,
+        table,
+        exclude=("secret",),
+        dry_run=True,
+        adapter=PostgresAdapter(),
     )
     assert dry.status == "would" and dry.detail.endswith(
         "; column 'secret' is excluded from the start; "
@@ -257,13 +285,22 @@ def test_enable_with_a_list_registers_it(stores, populated2):  # noqa: F811
     )
     stamp(log, ex.EXCLUSION)
     dry = membership.add_table(
-        log, backfill, pg, ingest.publication, table, exclude=("secret",), dry_run=True
+        log,
+        backfill,
+        pg,
+        ingest.publication,
+        table,
+        exclude=("secret",),
+        dry_run=True,
+        adapter=PostgresAdapter(),
     )
     assert dry.status == "would" and dry.detail.endswith(
         "; column 'secret' is excluded from the start, so its values are never captured, "
         "then start its backfill"
     )
-    added = membership.add_table(log, backfill, pg, ingest.publication, table, exclude=("secret",))
+    added = membership.add_table(
+        log, backfill, pg, ingest.publication, table, exclude=("secret",), adapter=PostgresAdapter()
+    )
     assert added.status == "added", added
     oid = added.observed["oid"]
     listed, baseline, widened = registry(log, oid)

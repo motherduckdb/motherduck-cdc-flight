@@ -69,6 +69,12 @@ class SourceAdapter(Protocol):
     # Since D2 step 4d: delete-source's reads and drops, every kind.
     def capture_objects(self, session, config) -> dict      # what delete-source decides from (read only)
     def drop_capture_object(self, session, item) -> None    # only delete-source, after its guard
+    # Since D2 step 4e: table membership's reads and the type identity report's, every kind.
+    def resolve(self, session, namespace, name)             # None, or `found`: core reads only found[0]
+    def validate_table(self, session, name, found, **options) -> dict  # or PreflightError with the remedy
+    def captured(self, session, capture_set, relation_id) -> bool      # in the capture set (the publication)
+    def append_add_refusal(self, session, capture_set, table, found, *, where) -> str | None
+    def source_types(self, session, relation_ids) -> dict  # {relation_id: {name: (type_id, type_modifier)}}
     faults      # property (K2): STOPPED, DRIVER_ERROR, recovery_conflict(exc, session), database_dropped(exc),
                 # in_use(exc) (since 4d: a drop refused while a reader holds the object)
     standby     # property: read-replica mode's steps, PostgreSQL only; SourceMismatch without `standby`
@@ -328,6 +334,10 @@ PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
   propagate. `tests/test_capture_paths.py` and `tests/test_decode_wedge.py` pin these paths
   and the error handling. It also reads whether a table is in the publication, and writes the owner's
   ALTER PUBLICATION statement, for add-table;
+- `append_add.py`: append add-table's source checks (the protocol's `append_add_refusal`, since 4e): a key,
+  a unique index that can be one, the append checks with the REPLICA IDENTITY FULL and publication
+  remedies, then the publication. Core keeps the registry's checks. It is a module of its own so only
+  table-membership and `cdc-flight-tables` reach it;
 - `capture_objects.py`: delete-source's reads of the capture objects (the slots, the publication
   and the heartbeat table, and whether this role may drop them) and their drops. Core
   `delete_source` decides what is ours to drop and is the only caller of the adapter's
@@ -338,8 +348,8 @@ PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
 
 The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol. It only
 delegates. Core moves onto it one capability at a time (D2 step 4): backfill since 4a, ingest's retention
-check since 4b, ingest, its backend and bootstrap (preflight's and ingest's entry) since 4c, and
-delete-source since 4d; the other
+check since 4b, ingest, its backend and bootstrap (preflight's and ingest's entry) since 4c,
+delete-source since 4d, and table-membership and `cdc-flight-tables` since 4e; the other
 commands still import the capability modules they use. `PostgresAdapter.pgoutput` (the format-2 binding
 verify's extension inventory) is PostgreSQL only and outside the protocol. A run's role (`role_of`, from the
 configured heartbeat writer) is core's, in `core/adapter.py`.

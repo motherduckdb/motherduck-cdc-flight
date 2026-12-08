@@ -352,6 +352,14 @@ DELEGATES = [
      "observed_slots", ("s", "b", "cur", 3), {"extra": ("x",), "role": "standby"}),
     # D2 step 4d: delete-source's reads and drops.
     ("capture_objects", ("s", "c"), {}, "capture_objects", "observe_objects", ("s", "c"), {}),
+    # D2 step 4e: table membership's reads and the type identity report's source side.
+    ("resolve", ("s", "ns", "t"), {}, "catalog", "resolve", ("s", "ns", "t"), {}),
+    ("validate_table", ("s", "ns.t", (7,)), {"identity_default": "x"}, "catalog",
+     "validate_table", ("s", "ns.t", (7,)), {"identity_default": "x"}),
+    ("captured", ("s", "pub", 7), {}, "capture", "published", ("s", "pub", 7), {}),
+    ("append_add_refusal", ("s", "pub", "ns.t", (7,)), {"where": " on the primary"}, "append_add",
+     "append_add_refusal", ("s", "pub", "ns.t", (7,), " on the primary"), {}),
+    ("source_types", ("s", [7]), {}, "catalog", "source_types", ("s", [7]), {}),
 ]  # fmt: skip
 
 

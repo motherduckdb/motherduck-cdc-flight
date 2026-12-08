@@ -162,7 +162,7 @@ OWNERS = {
 MAINS = {
     "table-action": af.main,
     "quarantine": qf.main,
-    "table-membership": mf.main,
+    "table-membership": lambda owner, environ: mf.main(owner, environ, adapter=PostgresAdapter()),
     "epoch": ef.main,
     # delete-source takes its kind's adapter from cli (D2 step 4d); a refusal never uses it.
     "delete-source": lambda owner, environ: dsf.main(owner, environ, adapter=PostgresAdapter()),
