@@ -28,6 +28,7 @@ from cdc_flight.core.apply.apply import Apply
 from cdc_flight.core.apply.mirror import Blocked, descriptor_columns, reconcile
 from cdc_flight.core.apply.mirror2 import to_v1
 from cdc_flight.core.log.format2 import FRAME_SCHEMA, NO_OLD, OLD_FULL, OLD_KEY, project
+from cdc_flight.sources.postgres import types as pg_types
 
 NULL, UNCH, TEXT = 1, 2, 3
 REL, OTHER = 101, 202
@@ -230,7 +231,7 @@ def oracle(g, desc, columns, logical, soft=False):
         events,
         g.keys,
         [c.name for c in columns],
-        float_keys=mirror.float_keys(columns, g.keys),
+        float_keys=pg_types.float_keys(columns, g.keys),
         soft=soft,
     )
 

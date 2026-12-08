@@ -18,6 +18,15 @@ from cdc_flight.core.errors import Blocked, HistoryDropped, PreflightError, Sour
 
 ERRORS = (SourceMismatch, HistoryDropped, PreflightError, Blocked)
 
+# The type mapping's revisions (dev-docs/design.md, type mapping). A mirror keeps the
+# revision its generation was built with (apply_state.type_mapping; NULL is 1), so a new
+# release never retypes an existing mirror: only a new generation (a new table, a resync,
+# start-from-log) takes revision 2, once every stamped Flight runs NATIVE_TYPES. Core names the
+# numbers; each kind's TypeMapping.revisions declares which it supports. Moved byte-identical
+# from sources/postgres/types.py in D2 step 4g, which re-imports them.
+TEXT_TYPES, NATIVE = 1, 2
+TYPE_MAPPINGS = (TEXT_TYPES, NATIVE)
+
 # A run's role, from the configured heartbeat writer alone: an external writer means a read
 # replica (cli refuses `external` for a kind without the `standby` capability). Moved from
 # sources/postgres/positions.py byte-identical in D2 step 4c, which re-imports these names.
@@ -296,6 +305,10 @@ class TypeMapping(Protocol):
     """A source's types in the mirror (dev-docs/sources.md, "The interface")."""
 
     revisions: tuple
+    # The kind's text for float -0 as its stream sends it: both folds group a float key's -0
+    # as 0 (canonical_key, and sql_fold's CASE). None: the kind never sends -0's own text, so
+    # nothing is normalized and the SQL fold omits the CASE (D2 step 4g).
+    negative_zero: str | None
 
     def duck_type(self, type_id: int, typmod: int, revision: int, key: bool = False) -> str: ...
 

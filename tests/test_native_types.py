@@ -25,11 +25,10 @@ from cdc_flight.core.apply.mirror import (
     TEXT_TYPES,
     Blocked,
     Column,
-    cast_sql,
-    duck_type,
     reconcile,
 )
 from cdc_flight.core.ops.releases import RELEASE_STAMPED
+from cdc_flight.sources.postgres.types import cast_sql, duck_type
 
 NUMERIC_5_2 = ((5 << 16) | 2) + 4
 # (type OID, typmod, a PostgreSQL value expression, its text form, the mirror value as

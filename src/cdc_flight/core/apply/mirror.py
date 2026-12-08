@@ -8,29 +8,7 @@ inside the database transaction instead of corrupting a row.
 import json
 from dataclasses import dataclass, field
 
-from cdc_flight.sources.postgres.types import (  # noqa: F401 (re-exported; dev-docs/sources.md)
-    _FLOAT,
-    _INT_WIDTH,
-    _INTEGER,
-    _INTERVAL,
-    _NATIVE_ARRAYS,
-    _PG_ARRAYS,
-    _PG_NAMES,
-    _PRECISION_TIMES,
-    _TEXT,
-    _TEXT_EXACT,
-    _UUID,
-    _VARCHAR,
-    NATIVE,
-    NEGATIVE_ZERO,
-    TEXT_TYPES,
-    TYPE_MAPPINGS,
-    cast_sql,
-    duck_type,
-    float_keys,
-    source_type_text,
-    type_kept,
-)
+from cdc_flight.core.adapter import NATIVE, TEXT_TYPES, TYPE_MAPPINGS  # noqa: F401 (core's revision numbers, here for mirror's importers)
 
 
 def canonical_key(name, value, float_names):
@@ -533,7 +511,7 @@ class Image:
     commit_ts_us: int = 0
 
 
-def fold(state, events, keys, mirror_names, *, float_keys, soft=False):  # noqa: F811 (a parameter)
+def fold(state, events, keys, mirror_names, *, float_keys, soft=False):
     """Fold events (already in commit/ordinal order) into per-key images.
 
     Each event is a dict with commit_lsn, commit_ts_us, op, full_old (the event's

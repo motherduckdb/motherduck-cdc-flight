@@ -20,15 +20,7 @@ from wire_spool import WireSpool as Spool2
 
 from cdc_flight.core.apply.apply import ApplyError, FenceLost
 from cdc_flight.core.apply.apply_run import ApplyRun
-from cdc_flight.core.apply.mirror import (
-    Blocked,
-    Column,
-    cast_sql,
-    descriptor_columns,
-    duck_type,
-    fold,
-    reconcile,
-)
+from cdc_flight.core.apply.mirror import Blocked, Column, descriptor_columns, fold, reconcile
 from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.format2 import Binding, UnitConfig
 from cdc_flight.core.log.ingest import run_once
@@ -45,6 +37,7 @@ from cdc_flight.sources.postgres.preflight import (
     check,
     query,
 )
+from cdc_flight.sources.postgres.types import cast_sql, duck_type
 
 UNCHANGED = object()
 TEXT, INT4, BOOL = 25, 23, 16

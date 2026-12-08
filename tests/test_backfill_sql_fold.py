@@ -17,12 +17,13 @@ from test_sql_fold_apply import fresh  # noqa: F401 (fixture)
 
 from cdc_flight.core.apply import sql_path
 from cdc_flight.core.apply.apply import Apply, FenceLost
-from cdc_flight.core.apply.mirror import Column, duck_type
+from cdc_flight.core.apply.mirror import Column
 from cdc_flight.core.apply.sql_path import SqlWrite
 from cdc_flight.core.backfill.backfill import CATCHUP_OOM, Backfill, GenerationFailed
 from cdc_flight.core.log.unit_store import UnitReader
 from cdc_flight.core.runtime.config import quoted
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
+from cdc_flight.sources.postgres.types import duck_type
 
 GEN = "g1"
 STAGING = "items__gen_g1"
