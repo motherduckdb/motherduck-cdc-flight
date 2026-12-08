@@ -1029,15 +1029,6 @@
     },
     {
       "kind": "pg_write",
-      "module": "core.actions.membership",
-      "function": "add_table.action",
-      "token": "alter_publication",
-      "effect": "message",
-      "commands": [],
-      "note": "the DBA's statement, in a refusal"
-    },
-    {
-      "kind": "pg_write",
       "module": "sources.postgres.preflight",
       "function": "add_tables",
       "token": "alter_publication",

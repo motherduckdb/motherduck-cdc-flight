@@ -197,6 +197,17 @@ class PostgresAdapter:
 
         return append_add_refusal(session, capture_set, table, found, where)
 
+    def capture_add_remedy(self, capture_set, table, *, where):
+        """The publication's ALTER PUBLICATION ... ADD TABLE (capture.publish_statement), as
+        keyed add-table has always worded it (D2 step 4f)."""
+        from cdc_flight.core.runtime.config import table_name
+        from cdc_flight.sources.postgres.capture import publish_statement
+
+        schema, name = table_name(table)
+        return f"not in the publication; ask the DBA to run{where}: " + publish_statement(
+            capture_set, schema, name
+        )
+
     def source_types(self, session, relation_ids):
         from cdc_flight.sources.postgres.catalog import source_types
 
