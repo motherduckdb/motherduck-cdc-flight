@@ -1,8 +1,13 @@
 """PostgreSQL's type mapping (dev-docs/sources.md, "The interface", TypeMapping): its type OIDs and their
 DuckDB mirror types, its text forms and the casts that parse them, the widenings the mirror
 keeps, and its float-key canonicalization. Moved from mirror.py in R3 of the 0.4.0 refactor,
-unchanged; mirror re-exports these names.
+unchanged. Core reaches it only through the kind registry's TypeMapping (since D2 step 4g, which
+dropped mirror's re-export of these names).
 """
+
+# The type mapping's revisions are core's numbers (core/adapter.py, since D2 step 4g); this
+# mapping supports both (PostgresTypes.revisions).
+from cdc_flight.core.adapter import NATIVE, TEXT_TYPES, TYPE_MAPPINGS  # noqa: F401
 
 # Built-in type OIDs. Anything else (enums, domains, arrays, ranges, extension
 # types) is kept as its exact text form.
@@ -56,12 +61,6 @@ def source_type_text(type_oid, typmod):
     return name
 
 
-# The type mapping's revisions (dev-docs/design.md, type mapping). A mirror keeps the
-# revision its generation was built with (apply_state.type_mapping; NULL is 1), so a new
-# release never retypes an existing mirror: only a new generation (a new table, a resync,
-# start-from-log) takes revision 2, once every stamped Flight runs NATIVE_TYPES.
-TEXT_TYPES, NATIVE = 1, 2
-TYPE_MAPPINGS = (TEXT_TYPES, NATIVE)
 _UUID, _INTERVAL = 2950, 1186
 # Revision 2: one-dimensional arrays of these element types become LISTs. Others (enum,
 # domain, range, inet, json, interval, bytea, user types) keep their text form.
@@ -230,6 +229,7 @@ class PostgresTypes:
     """PostgreSQL's type mapping (sources/postgres/types.py, moved from mirror unchanged)."""
 
     revisions = TYPE_MAPPINGS
+    negative_zero = NEGATIVE_ZERO  # the one source: canonical_key reads the same constant
 
     def duck_type(self, type_id, typmod, revision, key=False):
         return duck_type(type_id, typmod, types=revision, key=key)

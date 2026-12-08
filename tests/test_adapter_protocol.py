@@ -12,6 +12,7 @@ from cdc_flight.core import adapter as core
 from cdc_flight.core.apply import mirror
 from cdc_flight.core.log import format3
 from cdc_flight.sources.postgres import replication
+from cdc_flight.sources.postgres import types as pg_types
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.positions import current_sql, role_of
 
@@ -35,7 +36,7 @@ def test_the_errors_are_todays_classes():
 
 
 def _oids():
-    known = set(mirror._PG_NAMES) | set(mirror._PG_ARRAYS) | set(mirror._NATIVE_ARRAYS)
+    known = set(pg_types._PG_NAMES) | set(pg_types._PG_ARRAYS) | set(pg_types._NATIVE_ARRAYS)
     return sorted(
         known | {16, 17, 20, 21, 23, 25, 26, 114, 700, 701, 1043, 1082, 1700, 3802, 99999}
     )
@@ -49,28 +50,28 @@ def test_the_type_mapping_is_mirrors_exactly():
     assert types.revisions == mirror.TYPE_MAPPINGS
     for oid in _oids():
         for typmod in TYPMODS:
-            assert types.source_type_text(oid, typmod) == mirror.source_type_text(oid, typmod)
+            assert types.source_type_text(oid, typmod) == pg_types.source_type_text(oid, typmod)
             for revision in mirror.TYPE_MAPPINGS:
                 for key in (False, True):
-                    want = mirror.duck_type(oid, typmod, types=revision, key=key)
+                    want = pg_types.duck_type(oid, typmod, types=revision, key=key)
                     assert types.duck_type(oid, typmod, revision, key) == want, (oid, typmod)
 
 
 def test_the_casts_and_keys_are_mirrors_exactly():
     types = PostgresAdapter().types
-    dtypes = {mirror.duck_type(o, t, types=r) for o in _oids() for t in TYPMODS for r in (1, 2)}
+    dtypes = {pg_types.duck_type(o, t, types=r) for o in _oids() for t in TYPMODS for r in (1, 2)}
     for dtype in sorted(dtypes):
         for revision in mirror.TYPE_MAPPINGS:
-            assert types.cast_sql("c0", dtype, revision) == mirror.cast_sql("c0", dtype)
+            assert types.cast_sql("c0", dtype, revision) == pg_types.cast_sql("c0", dtype)
     pairs = [(23, -1, 20, -1), (20, -1, 23, -1), (1043, 14, 1043, 24), (1043, 14, 25, -1),
              (1042, 14, 1042, 24), (1700, -1, 1700, -1)]  # fmt: skip
     for old_oid, old_mod, new_oid, new_mod in pairs:
         old = mirror.Column("c", "VARCHAR", old_oid, old_mod)
         new = mirror.Column("c", "VARCHAR", new_oid, new_mod)
-        assert types.kept(old, new) == mirror.type_kept(old, new)
+        assert types.kept(old, new) == pg_types.type_kept(old, new)
     columns = [mirror.Column("k", "DOUBLE", 701, -1), mirror.Column("v", "VARCHAR", 25, -1)]
-    assert types.float_keys(columns, ("k",)) == mirror.float_keys(columns, ("k",))
-    floats = mirror.float_keys(columns, ("k",))
+    assert types.float_keys(columns, ("k",)) == pg_types.float_keys(columns, ("k",))
+    floats = pg_types.float_keys(columns, ("k",))
     for value in ("-0", "0", "1.5", "NaN"):
         assert types.canonical_key("k", value, floats) == mirror.canonical_key("k", value, floats)
 

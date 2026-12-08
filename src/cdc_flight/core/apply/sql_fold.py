@@ -29,7 +29,6 @@ fold for that batch, which raises or holds exactly as before.
 from dataclasses import dataclass
 
 from cdc_flight.core.adapter import mapping
-from cdc_flight.core.apply.mirror import NEGATIVE_ZERO
 from cdc_flight.core.runtime.config import quoted
 
 ABSENT, NULL, UNCHANGED, TEXT = range(4)  # format2's persisted cell tags
@@ -101,9 +100,10 @@ def _key_value(layout, name, p):
     """A key cell's value as the fold groups and writes it: a float key's -0 is 0
     (mirror.canonical_key, the same rule on the Python fold)."""
     value = key_cell(p)[1]
-    if name not in float_keys(layout.columns, layout.keys):
+    negative_zero = mapping().negative_zero  # the kind's -0 text (TypeMapping; None: no CASE)
+    if negative_zero is None or name not in float_keys(layout.columns, layout.keys):
         return value
-    return f"CASE WHEN ({value})={literal(NEGATIVE_ZERO)} THEN '0' ELSE ({value}) END"
+    return f"CASE WHEN ({value})={literal(negative_zero)} THEN '0' ELSE ({value}) END"
 
 
 @dataclass(frozen=True)

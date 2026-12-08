@@ -173,7 +173,7 @@ FLAT = {
 # A command's view of PostgreSQL from core: exactly the modules (sources.postgres) core imports
 # (pinned both ways below, so a stale entry fails); the closure stops at them. Since D2 step 4f:
 # the adapter (kinds.py's factory), credentials (kinds.py, logredact), deploy_spec (kinds.py),
-# stream (bootstrap's frozen 0.4.0 re-export, until 0.5.0) and types (kinds.py; mirror until 4g).
+# stream (bootstrap's frozen 0.4.0 re-export, until 0.5.0) and types (kinds.py only, since 4g).
 CAPABILITIES = {
     f"sources.postgres.{name}"
     for name in ("adapter", "credentials", "deploy_spec", "stream", "types")
@@ -350,9 +350,22 @@ def test_capabilities_are_exactly_what_core_imports():
     assert core_postgresql_imports() == CAPABILITIES
 
 
+def test_only_the_kind_registry_imports_the_postgresql_type_mapping():
+    """D2 step 4g: mirror and sql_fold take the mapping from the registry (kinds.mapping)."""
+    importers = {
+        name
+        for name, path in MODULES.items()
+        if name.startswith("core.")
+        and not is_shim(path)
+        and "sources.postgres.types" in imports(path.read_text())[0]
+    }
+    assert importers == {"core.kinds"}
+
+
 def test_member_targets_are_exactly_what_the_adapters_members_import():
     assert adapter_member_imports() == MEMBER_TARGETS
-    assert set(MEMBER_TARGET_EXCEPTIONS) <= MEMBER_TARGETS
+    # Exactly one exception (41, #210): a second needs this line edited too.
+    assert set(MEMBER_TARGET_EXCEPTIONS) == {"sources.postgres.epoch"}
 
 
 def test_canary_a_member_target_importing_core_past_the_allowed_set_fails():

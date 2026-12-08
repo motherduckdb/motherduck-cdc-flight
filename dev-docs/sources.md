@@ -206,7 +206,14 @@ imports nothing else of the source's code):
 - `cast_sql(expr, dtype, revision)`;
 - `kept(old, new)`: the widenings the mirror keeps;
 - key canonicalization (for example, a float key's `-0` is `0`);
-- its type-mapping revisions.
+- `negative_zero` (since D2 step 4g): the kind's text for float -0, or None. Both folds read it: the Python
+  fold's `canonical_key` and the SQL fold's float-key CASE, which None omits. PostgreSQL's is `"-0"`;
+- its type-mapping revisions, from the numbers core names (`core/adapter.py`: `TEXT_TYPES`, `NATIVE`,
+  `TYPE_MAPPINGS`, since 4g).
+
+Mirror and the SQL fold take the mapping from the registry, and core imports `sources/postgres/types.py` only
+through kinds.py's factory. Until D2 step 4h threads the store's recorded kind, the folds look it up with no
+kind, so a test (`test_type_mapping_fold`) allows PostgreSQL's as the only registered TypeMapping.
 
 ## Conventions every adapter maps into
 
