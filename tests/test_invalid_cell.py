@@ -72,10 +72,11 @@ def _with_invalid(messages, code):
 
 
 def _chunks(messages):
+    """The spool's output: every chunk, and every unit record (its boundary and unit digest)."""
     return [
-        (asdict(c) | {"table": c.table.to_pylist()})
+        (asdict(c) | {"table": c.table.to_pylist()}) if isinstance(c, f2.Chunk) else asdict(c)
         for c in feed(spool(), messages)
-        if isinstance(c, f2.Chunk)
+        if isinstance(c, (f2.Chunk, f2.UnitComplete))
     ]
 
 

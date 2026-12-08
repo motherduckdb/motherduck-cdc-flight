@@ -606,6 +606,15 @@ def validate_chunk(chunk):
     return _validate_chunk_rows(chunk)
 
 
+def _reach(chunks):
+    """{(epoch, unit start): the exclusive frame ordinal these chunks reach in that unit}."""
+    reach = {}
+    for chunk in chunks:
+        position = chunk.epoch, chunk.unit_start_lsn
+        reach[position] = max(reach.get(position, 0), chunk.first_frame + chunk.count)
+    return reach
+
+
 class IngestLog2(LogBase):
     format_version = 2
 
@@ -661,6 +670,9 @@ class IngestLog2(LogBase):
         super().forget()
         self._days = self._spool = None
         self._valid_again = set()
+        # Events the run's spool emitted that no durable chunk reached: the next run's spool
+        # replays from the durable position and emits them again (each is past its prefix).
+        self.exclusion_pending = self.invalid_pending = ()
 
     def _record_initial_epoch(self, initial_lsn):
         uint(initial_lsn, 64, "initial epoch start")
@@ -1772,8 +1784,9 @@ class IngestLog2(LogBase):
     # Exclusion changes the run made (spool events, with the registry state to record), each
     # written in the append transaction whose frames reach its position (exclusion.py).
     exclusion_pending = ()
-    # The spool's invalid-cell hold events (drain_invalid_holds) not yet written: each is
-    # written in the append transaction whose chunks reach past its ordinal.
+    # The spool's invalid-cell hold events (drain_invalid_holds) not yet written, each with
+    # the epoch it was drained in: written in the append transaction whose chunks reach past
+    # its ordinal.
     invalid_pending = ()
 
     def _write_invalid_holds(self, fresh):
@@ -1801,16 +1814,16 @@ class IngestLog2(LogBase):
           its snapshot, and ingest decodes the change before this append transaction, so a
           generation registered after this read snapshots after the change."""
         if self._spool is not None:
-            self.invalid_pending += tuple(self._spool.drain_invalid_holds())
-        reach = {}
-        for chunk in fresh:
-            end = chunk.first_frame + chunk.count
-            reach[chunk.unit_start_lsn] = max(reach.get(chunk.unit_start_lsn, 0), end)
+            self.invalid_pending += tuple(
+                (self.epoch, *hold) for hold in self._spool.drain_invalid_holds()
+            )
+        reach = _reach(fresh)
         written, kept = [], []
-        for hold in self.invalid_pending:  # (oid, column, code, unit, ordinal, commit)
-            (written if hold[3] in reach and hold[4] < reach[hold[3]] else kept).append(hold)
+        for hold in self.invalid_pending:  # (epoch, oid, column, code, unit, ordinal, commit)
+            position = hold[0], hold[4]
+            (written if position in reach and hold[5] < reach[position] else kept).append(hold)
         self.invalid_pending = tuple(kept)
-        for oid, column, code, unit, _ordinal, commit in written:
+        for epoch, oid, column, code, unit, _ordinal, commit in written:
             table = self.execute(
                 "SELECT capture_mode='append',coalesce(key_version,0),"
                 "coalesce(catalog_key,key_columns),pending_keys_v2,held_reason "
@@ -1841,13 +1854,13 @@ class IngestLog2(LogBase):
             self.execute(
                 "INSERT INTO {s}key_changes (relation_id,version,key_columns,cut_lsn,"
                 "new_from_lsn,epoch,reason,detail) VALUES (?,?,?,?,?,?,?,?)",
-                [oid, version, None if append else keys, unit, commit, self.epoch, code, column],
+                [oid, version, None if append else keys, unit, commit, epoch, code, column],
             )
             if not append:
                 self.execute(
                     "UPDATE {s}tables SET key_version=?,key_epoch=?,key_checked_lsn=?,"
                     "state='needs_resync' WHERE relation_id=?",
-                    [version, self.epoch, unit, oid],
+                    [version, epoch, unit, oid],
                 )
 
     # Relations whose exclusion check failed in this run: the end read holds them.
@@ -1869,14 +1882,11 @@ class IngestLog2(LogBase):
             for oid, unit, ordinal, names, reason, registry in self._spool.drain_exclusion_events():
                 row = changes_row(oid, self.epoch, unit, ordinal, names, reason)
                 self.exclusion_pending += (dict(row=row, registry=registry),)
-        reach = {}
-        for chunk in fresh:
-            end = chunk.first_frame + chunk.count
-            reach[chunk.unit_start_lsn] = max(reach.get(chunk.unit_start_lsn, 0), end)
+        reach = _reach(fresh)
         written, kept = [], []
         for change in self.exclusion_pending:
             row = change["row"]  # relation, epoch, unit start, ordinal, hash, names, reason
-            if row[2] in reach and row[3] < reach[row[2]]:
+            if (row[1], row[2]) in reach and row[3] < reach[row[1], row[2]]:
                 written.append(change)
             else:
                 kept.append(change)
