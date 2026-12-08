@@ -290,7 +290,7 @@ def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold,
         assert drive(backfill, pairs, ingest, log).status == "published"
         apply = ApplyRun(con, config, fold=fold)
         source.execute("DELETE FROM pairs WHERE v <= 3")  # three tombstones
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         list(apply.run(tables=(pairs,), run_id="soft1"))
         before = mirror()
         assert sum(1 for r in before if r[3]) == 3
@@ -302,7 +302,7 @@ def test_a_soft_tables_resync_starts_without_tombstones(stores, populated, fold,
 
         backfill.requested_types = None
         assert drive(backfill, pairs, ingest, log, between=delete_during).status == "published"
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         list(apply.run(tables=(pairs,), run_id="soft2"))
         after = mirror()
         assert not any(r[2] <= 3 for r in after)  # the old tombstones are gone

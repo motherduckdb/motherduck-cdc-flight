@@ -156,7 +156,7 @@ def test_phase2_gate_resync_after_slot_loss_under_seeded_workload(stores, pg_pha
     gap = change_every_table(workload, source.execute)
     workload.transactions(4)
     with pytest.raises(PreflightError, match="missing"):
-        run_once(ingest_config, log)
+        run_once(ingest_config, log, adapter=PostgresAdapter())
 
     # new-epoch waits for the open transaction: slot creation needs a consistent point.
     outcome = {}
@@ -218,7 +218,7 @@ def test_phase2_gate_resync_after_slot_loss_under_seeded_workload(stores, pg_pha
     # Quiescent marker: workload stopped (no open B or C), ingest drained to its
     # marker, apply caught up; then source EXCEPT ALL mirror is empty everywhere.
     assert workload.b_claims is None and workload.c_claims is None and not workload.claimed
-    result = run_once(ingest_config, log)
+    result = run_once(ingest_config, log, adapter=PostgresAdapter())
     assert result.status == "drained"
     final = apply.run()
     assert [r.status for r in final] == ["caught_up"] * 3

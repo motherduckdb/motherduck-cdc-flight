@@ -551,7 +551,7 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
             connections.reset()  # the bootstrap is the postgres scenario's
 
             source.execute("UPDATE pairs SET v = v + 1000 WHERE a = 0")
-            assert run_once(ingest, log).status == "drained"
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
             deleted = []
 
             def between(result):
@@ -562,7 +562,7 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
             assert drive(backfill, pairs, ingest, log, between=between).status == "published"
             apply = ApplyRun(con, replace(config, tables=(pairs,)))
             source.execute("DELETE FROM pairs WHERE a = 1 AND v < 20")
-            assert run_once(ingest, log).status == "drained"
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
             assert apply.apply_table(pairs, "run").status == "caught_up"
             conftest.wait_slot_released(source.con, ingest.slot)
             query(source.con, "SELECT pg_drop_replication_slot(%s)", [ingest.slot])

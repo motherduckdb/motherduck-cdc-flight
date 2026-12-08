@@ -24,6 +24,7 @@ from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import lsn_text
 from cdc_flight.core.runtime.flightlog import Run
 from cdc_flight.sources.postgres import epoch
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
 PG = pytest.mark.postgres
@@ -89,7 +90,7 @@ def previews(log, ingest):
 def lost(fixture):
     """Ingest once, then lose the slot (dropped): a recover is now allowed."""
     source, _, ingest, log, _ = fixture
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     drop_slot(source, ingest.slot)
     return ingest.slot + "_e2"
 
@@ -232,7 +233,7 @@ def test_a_stale_epoch_or_wrong_literal_is_refused_and_changes_nothing(
 def test_skip_abandons_the_range_and_records_it(stores, populated):  # noqa: F811
     source, _, ingest, log, _ = populated
     try:
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         source.execute("UPDATE pairs SET v=v+1 WHERE a=0")
         target = wal_lsn(source)
         checkpoint = log.position()[2]
@@ -363,7 +364,7 @@ def test_a_leftover_old_slot_is_reported_then_dropped_by_the_repeat(
     source, _, ingest, log, _ = populated
     new_slot = ingest.slot + "_e2"
     try:
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         # The old slot moved ahead of the durable checkpoint: recover is allowed, and the
         # old slot still exists (it holds WAL).
         source.execute("UPDATE pairs SET v=v+1 WHERE a=0")
@@ -380,7 +381,9 @@ def test_a_leftover_old_slot_is_reported_then_dropped_by_the_repeat(
         assert confirmed(source, ingest.slot) is not None
         # The next ingest reports it for the Dive, by exact name, as `leftover`.
         observed = {}
-        assert run_once(ingest, log, observe=observed).status == "drained"
+        assert (
+            run_once(ingest, log, observe=observed, adapter=PostgresAdapter()).status == "drained"
+        )
         roles = {s["name"]: s.get("role") for s in observed["slots"]}
         assert roles == {new_slot: None, ingest.slot: "leftover"}, observed["slots"]
         monkeypatch.setattr(epoch, "_drop_quietly", real)
@@ -480,7 +483,7 @@ def test_a_crash_at_every_fault_point_leaves_a_state_the_retry_completes(
             lost(populated)
             target = None
         else:
-            assert run_once(ingest, log).status == "drained"
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
             source.execute("UPDATE pairs SET v=v+1 WHERE a=0")
             target = wal_lsn(source)
         with pytest.raises(RuntimeError, match=stage):
@@ -596,7 +599,7 @@ def test_the_old_slot_survives_a_crash_before_the_new_epoch_is_recorded(
     source, _, ingest, log, _ = populated
     new_slot = ingest.slot + "_e2"
     try:
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         source.execute("UPDATE pairs SET v=v+1 WHERE a=0")
         with source.con.cursor() as cur:  # ahead of the checkpoint: recover allowed
             cur.execute(
@@ -621,7 +624,7 @@ def test_a_same_named_slot_that_isnt_ours_is_never_dropped(stores, populated, mo
     source, _, ingest, log, _ = populated
     new_slot = ingest.slot + "_e2"
     try:
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         source.execute("UPDATE pairs SET v=v+1 WHERE a=0")
         with source.con.cursor() as cur:
             cur.execute(
@@ -652,7 +655,7 @@ def test_a_skip_target_beyond_the_flushed_wal_is_clamped(stores, populated):  # 
     exists at the click, never past it (the clamp's report and
     CAS: test_action_flights_v2). The dry run moves nothing."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     before, slot_at = log.position(), confirmed(source, ingest.slot)
     target = wal_lsn(source) + 2**30
     out = go(populated, dry_run="1", **skip(ingest, target))
@@ -687,7 +690,7 @@ def test_a_skip_advances_in_steps_whose_progress_persists(stores, populated, mon
     steps. A multi-MB range finishes over several steps; decoding afterwards starts
     exactly past the target."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     bulk(source)
     target = wal_lsn(source)
     checkpoint = log.position()[2]
@@ -708,7 +711,7 @@ def test_a_skip_advances_in_steps_whose_progress_persists(stores, populated, mon
     assert confirmed(source, ingest.slot) == target
     monkeypatch.undo()
     source.execute("INSERT INTO pairs VALUES (77,'after-skip',1)")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert logged(log, 2, "after-skip") and not logged(log, 2, "qqqqqqqq")
 
 
@@ -716,7 +719,7 @@ def test_a_skip_advances_in_steps_whose_progress_persists(stores, populated, mon
 @PG
 def test_an_exhausted_budget_is_waiting_with_the_progress_kept(stores, populated, monkeypatch):  # noqa: F811
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     bulk(source)
     target = wal_lsn(source)
     checkpoint = log.position()[2]
@@ -742,7 +745,7 @@ def test_a_step_that_would_overrun_the_runs_deadline_is_not_started(stores, popu
     + max_runtime - margin), so the run returns `waiting` and releases the lease instead
     of being killed with it held."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     bulk(source)
     target = wal_lsn(source)
     monkeypatch.setattr(epoch, "ADVANCE_STEP_BYTES", 256 * 1024)
@@ -811,7 +814,7 @@ def test_a_repeat_with_a_wrong_literal_is_refused_and_keeps_the_old_slot(
     source, _, ingest, log, _ = populated
     new_slot = ingest.slot + "_e2"
     try:
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         source.execute("UPDATE pairs SET v=v+1 WHERE a=0")
         with source.con.cursor() as cur:
             cur.execute(

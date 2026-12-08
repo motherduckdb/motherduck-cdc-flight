@@ -22,6 +22,7 @@ from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import TableHeld, table_owner
 from cdc_flight.core.runtime import explain
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import PreflightError, query
 
 
@@ -46,7 +47,7 @@ def held_row(log, relation_id):
 
 
 def ingest_once(ingest, log):
-    result = run_once(ingest, log)
+    result = run_once(ingest, log, adapter=PostgresAdapter())
     assert result.status == "drained", result
     return result
 
@@ -113,7 +114,10 @@ def test_a_dropped_table_holds_alone_and_remove_table_releases_it(stores, schema
     third = ingest_once(ingest, log)
     assert third.stale == [gone] and third.held == []
     without = replace(ingest, tables=tuple(t for t in ingest.tables if t != gone))
-    assert run_once(without, IngestLog(log.con, without)).status == "drained"
+    assert (
+        run_once(without, IngestLog(log.con, without), adapter=PostgresAdapter()).status
+        == "drained"
+    )
 
 
 @pytest.mark.postgres
@@ -330,7 +334,7 @@ def test_a_new_table_is_added_and_an_unregistered_one_is_refused(stores, schema_
     # Declared in CDC_TABLES before anyone added it: refused, pointing at add-table.
     declared = replace(ingest, tables=(*ingest.tables, table))
     with pytest.raises(PreflightError, match="run add-table"):
-        run_once(declared, IngestLog(log.con, declared))
+        run_once(declared, IngestLog(log.con, declared), adapter=PostgresAdapter())
     add_to_publication(source, ingest, "t_new")
     assert ingest_once(ingest, log).unmanaged == [table]
     assert add_table(log, apply, source.con, ingest.publication, table).status == "adopted"
@@ -360,7 +364,7 @@ def test_a_table_dropped_during_a_run_is_not_a_key_change(stores, schema_source)
 
     dropped = []
     source.execute("INSERT INTO t_default VALUES (800,'a batch',800)")
-    assert run_once(ingest, log, fault=drop).status == "drained"
+    assert run_once(ingest, log, fault=drop, adapter=PostgresAdapter()).status == "drained"
     assert dropped
     assert (
         log.execute(
@@ -520,5 +524,5 @@ def test_a_stale_classification_does_not_re_hold_a_relabelled_table(stores, sche
     # ...an operator relabels meanwhile...
     assert add_table(log, apply, source.con, ingest.publication, new).status == "relabelled"
     # ...and the run's hold write doesn't match the renamed row.
-    assert run_once(ingest, log, info=stale).status == "drained"
+    assert run_once(ingest, log, info=stale, adapter=PostgresAdapter()).status == "drained"
     assert apply.apply_table(new, "run").status == "caught_up"

@@ -25,6 +25,7 @@ from cdc_flight.core.backfill import generation_spec_text as text
 from cdc_flight.core.backfill import publication_commands as pub
 from cdc_flight.core.backfill.generation_spec import IllegalTransition, InvariantViolation
 from cdc_flight.core.log.ingest import run_once
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -58,7 +59,7 @@ class Ready:
             self.apply.start_from_log(self.table, accept_incomplete=True)
         drive(backfill, self.table, ingest, log, until="waiting_for_marker")
         for _ in range(50):
-            assert run_once(ingest, log).status == "drained"
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
             try:
                 result = backfill.run_table(self.table, fault=at("after_catch_up"))
             except Stop:

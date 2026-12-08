@@ -133,7 +133,8 @@ stream from against the durable checkpoint `confirmed`. The adapter returns the 
 or raises `SourceMismatch` when its history is gone, it was invalidated, or it's ahead of the checkpoint
 (resync required), and `LeaseBusy` when another reader holds it (the run reports busy). PostgreSQL: the slot
 (`sources/postgres/retention.py`), reading a standby's recovery-conflict columns when the heartbeat writer is
-external.
+external. Ingest calls it as `adapter.retention` (since D2 step 4b), through the adapter cli's ingest entry
+builds and passes to `run_once`.
 
 **The message a stream yields.** For formats 2 and 3, `StreamItem.message` is the pgoutput-shaped dict that
 `Spool.feed_decoded` reads, and `StreamItem.payload` is the pgoutput bytes. The dict's keys and kinds are
@@ -324,13 +325,14 @@ PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
 - and the type mapping, `types.py`.
 
 The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol. It only
-delegates. Core moves onto it one capability at a time (D2 step 4): backfill since 4a, the other commands
-still import the capability modules they use.
+delegates. Core moves onto it one capability at a time (D2 step 4): backfill since 4a, ingest's retention
+check since 4b; the other commands still import the capability modules they use.
 
 - **A command never imports the composite.** The authority scan follows imports, including function-level
   ones, so an import of the composite would put every capability's writes in the command's reach (backfill
   would reach slot creation). A command reaches it only through the adapter factory, by member (below).
-- A test pins which commands reach the adapter module (backfill, which builds one), and the authority
+- A test pins which commands reach the adapter module (backfill and ingest, which build one, and preflight,
+  which shares ingest's entry function), and the authority
   registry pins each command's reach and write sites.
 - A new source keeps the same split. Any future dispatch between source kinds must keep
   its imports visible to the authority scan, which rejects computed imports.

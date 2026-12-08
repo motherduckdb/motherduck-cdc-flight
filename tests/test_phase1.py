@@ -21,6 +21,7 @@ from cdc_flight.core.log.ingest_log2 import IngestConfig2
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import (
     PreflightError,
     TableInvalid,
@@ -310,9 +311,9 @@ def test_real_ingest_restart_feedback_idle_and_schema(stores, pg_phase1):
             raise RuntimeError("lost response")
 
     with pytest.raises(RuntimeError, match="lost response"):
-        run_once(config, log, info=info, fault=kill)
+        run_once(config, log, info=info, fault=kill, adapter=PostgresAdapter())
     before = log.checkpoint()
-    result = run_once(config, log)
+    result = run_once(config, log, adapter=PostgresAdapter())
     # The restart resumes at the last complete unit END and stores every frame once.
     assert result.status == "drained" and result.boundary > before
     stored_exactly_once(log)
@@ -326,10 +327,10 @@ def test_real_ingest_restart_feedback_idle_and_schema(stores, pg_phase1):
     assert events(log, oid, "insert") == [(i, 1) for i in range(1, 21)]
     assert op_count(log, oid, "update") == 1
     # Idle: heartbeats still advance the source position.
-    idle = run_once(config, log)
+    idle = run_once(config, log, adapter=PostgresAdapter())
     assert idle.boundary > result.boundary
     source.execute("TRUNCATE items")
-    run_once(config, log)
+    run_once(config, log, adapter=PostgresAdapter())
     assert log.execute("SELECT state FROM {s}tables WHERE relation_id=?", [oid]).fetchone() == (
         "needs_resync",
     )
@@ -345,7 +346,7 @@ def test_real_ingest_restart_feedback_idle_and_schema(stores, pg_phase1):
     conftest.wait_slot_released(source.con, config.slot)
     query(source.con, "SELECT pg_replication_slot_advance(%s,pg_current_wal_lsn())", [config.slot])
     with pytest.raises(SourceMismatch, match="ahead"):
-        run_once(config, log)
+        run_once(config, log, adapter=PostgresAdapter())
 
 
 @pytest.mark.postgres
@@ -430,7 +431,7 @@ def test_repeated_process_death(stores, pg_phase1, tmp_path):
         # would then correctly report busy.
         conftest.wait_slot_released(source.con, config.slot)
         before_recovery = stage_batches()
-        result = run_once(config, log)
+        result = run_once(config, log, adapter=PostgresAdapter())
         assert result.status == "drained"
         after_recovery = stage_batches()
         seen |= set(after_recovery)
@@ -521,7 +522,7 @@ def test_keepalives_during_slow_upload(stores, pg_phase1):
             assert int(confirmed) <= limit
             called.append(stage)
 
-    result = run_once(config, log, fault=delay)
+    result = run_once(config, log, fault=delay, adapter=PostgresAdapter())
     assert called and result.status == "drained"
     # A successful send alone is insufficient: observe the source's slot acknowledgment.
     # The stream's close waits until the server has finished the copy, so the final
@@ -711,7 +712,7 @@ def test_idle_capture_with_unpublished_writes_advances_slot(stores, pg_phase1):
     source, base = pg_phase1
     log, info = bootstrap_log(stores[0].con, base, create_objects=True)
     config = log.config
-    run_once(config, log, info=info)
+    run_once(config, log, info=info, adapter=PostgresAdapter())
     initial_restart = query(
         source.con,
         "SELECT restart_lsn-'0/0'::pg_lsn FROM pg_replication_slots WHERE slot_name=%s",
@@ -725,7 +726,7 @@ def test_idle_capture_with_unpublished_writes_advances_slot(stores, pg_phase1):
     # Restart horizons are promoted after a subsequent decoding cycle/checkpoint.
     for _ in range(3):
         query(source.con, "CHECKPOINT")
-        result = run_once(config, log)
+        result = run_once(config, log, adapter=PostgresAdapter())
         deadline = time.monotonic() + 3
         while time.monotonic() < deadline:
             confirmed, restart = query(
@@ -1262,7 +1263,7 @@ def test_lingering_source_reader_is_busy(stores, pg_phase1):
             slot_name=config.slot,
             options={"proto_version": "1", "publication_names": config.publication},
         )
-        result = run_once(config, log, info=info)
+        result = run_once(config, log, info=info, adapter=PostgresAdapter())
         assert result.status == "busy"
         assert log.execute("SELECT holder FROM {s}source").fetchone() == (None,)
         assert log.execute("SELECT status FROM {s}runs").fetchone() == ("busy",)
@@ -1283,7 +1284,9 @@ def test_acquire_write_conflict_returns_busy(config, log, stores):
         # Verify that this setup exercises a conflict, not merely an unexpired lease.
         with pytest.raises(duckdb.TransactionException, match="[Cc]onflict"):
             log.acquire("direct")
-        result = run_once(config, log, info=SourceInfo(("system", 1), 0, [], 2, []))
+        result = run_once(
+            config, log, info=SourceInfo(("system", 1), 0, [], 2, []), adapter=PostgresAdapter()
+        )
         assert result.status == "busy" and result.boundary == 0
         assert log.token is None
     finally:

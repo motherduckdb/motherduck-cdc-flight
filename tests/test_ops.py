@@ -194,7 +194,7 @@ def test_a_real_ingest_run_and_a_lost_slot_both_reach_cdc_ops(stores, pg_phase1,
     config = log.config  # the IngestConfig2 recorded at bootstrap
     source.execute("INSERT INTO items VALUES (424242,'needle-value','note')")
     seen, before = {}, log.checkpoint()
-    result = run_once(config, log, observe=seen)
+    result = run_once(config, log, observe=seen, adapter=PostgresAdapter())
     seen.update(status=result.status, transactions=result.transactions, chunks=result.chunks)
     assert ops_ingest.report_ingest(ops_db, config, seen) == "written"
     status = row(ops_db, "ingest_status")[0]
@@ -228,13 +228,13 @@ def test_a_real_ingest_run_and_a_lost_slot_both_reach_cdc_ops(stores, pg_phase1,
             raise RuntimeError("injected")
 
     with pytest.raises(RuntimeError):
-        run_once(config, log, observe=seen, fault=crash)
+        run_once(config, log, observe=seen, fault=crash, adapter=PostgresAdapter())
     assert seen["checkpoint"] == log.checkpoint() > before
     # The slot is lost: the run fails in slot_health, and the Dive still sees it.
     query(source.con, "SELECT pg_drop_replication_slot(%s)", [config.slot])
     seen = {}
     with pytest.raises(Exception) as raised:
-        run_once(config, log, observe=seen)
+        run_once(config, log, observe=seen, adapter=PostgresAdapter())
     seen.update(status="failed", error=type(raised.value).__name__, step="preflight")
     ingest_module.observe_after_failure(config, config.slot, seen)  # as the CLI does
     ops_ingest.report_ingest(ops_db, config, seen)

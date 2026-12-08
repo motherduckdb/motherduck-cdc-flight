@@ -32,6 +32,7 @@ from cdc_flight.core.runtime import explain, flightlog
 from cdc_flight.core.runtime.chain import ApplyChain, BackfillChain, after_backfill, after_ingest
 from cdc_flight.core.runtime.flightlog import Run, Stages
 from cdc_flight.core.runtime.runtime import open_log
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import PreflightError, connect, query
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -364,7 +365,15 @@ def test_preflight_and_ingest_lines_match_their_charts(stores, pg_phase1, capsys
         info2 = explain.step(run, "preflight", lambda: prepare(None))
         log = state["log"]
         return explain.ingest(
-            run, log.config, log, info2, run_once, chain, trigger, after_ingest, log.checkpoint()
+            run,
+            log.config,
+            log,
+            info2,
+            lambda config, log, **kw: run_once(config, log, adapter=PostgresAdapter(), **kw),
+            chain,
+            trigger,
+            after_ingest,
+            log.checkpoint(),
         )
 
     source.execute("INSERT INTO items VALUES (1,'a','b')")
@@ -567,7 +576,7 @@ def test_backfill_lines_match_the_chart(stores, populated, capsys):  # noqa: F81
         if result.status == "published":
             break
         if result.status in ("waiting_for_marker", "waiting_for_ingest"):
-            assert run_once(ingest_config, log).status == "drained"
+            assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
         # A run that finds the marker stops at once in catch-up (an expired deadline),
         # so the next one resumes there.
         expired = result.status == "waiting_for_marker"

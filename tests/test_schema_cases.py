@@ -113,10 +113,10 @@ def resync(source, ingest, log, backfill, apply, table):
     retention pin belongs to it."""
     # A catalog hold's change is observed at ingest's end read, so a resync waits for
     # the next ingest run to pass it (as production's schedule does).
-    run_once(ingest, log)
+    run_once(ingest, log, adapter=PostgresAdapter())
     result = drive(backfill, table, ingest, log)
     assert result.status == "published", result
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.apply_table(table, "after-resync").status == "caught_up"
     assert_mirror_equals_source(apply, source, table)
     current, relation_id = state(apply, table)
@@ -179,7 +179,7 @@ def test_schema_cases_hold_where_designed_and_resync_restores_equality(stores, s
     x("TRUNCATE t_trunc")
     x("INSERT INTO t_trunc VALUES (100,'after',100)")
 
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     statuses = {name: apply.apply_table(t, "ddl").status for name, t in tables.items()}
     assert statuses == {
         "t_default": "needs_resync",

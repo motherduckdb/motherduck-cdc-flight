@@ -18,6 +18,7 @@ from cdc_flight.core.errors import SlotUnusable, SourceMismatch
 from cdc_flight.core.log import ingest
 from cdc_flight.core.ops.ops_ingest import slot_bad
 from cdc_flight.sources.postgres import capture, epoch, replication
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.positions import STANDBY
 
 RACE = "pg_attribute catalog is missing 3 attribute(s) for relation OID 16999"
@@ -326,7 +327,7 @@ def test_recover_slot_takes_a_slot_that_cant_decode_and_nothing_restarts_from_th
     source, _, config, log, backfill = populated
     new_slot = config.slot + "_e2"
     try:
-        assert run_once(config, log).status == "drained"
+        assert run_once(config, log, adapter=PostgresAdapter()).status == "drained"
 
         # The stream fails with PostgreSQL's race (forced: the race itself is timing-dependent).
         real_read = replication.ReplicationStream.read
@@ -338,7 +339,7 @@ def test_recover_slot_takes_a_slot_that_cant_decode_and_nothing_restarts_from_th
         source.execute("INSERT INTO pairs VALUES (9,'during',1)")
         observe = {}
         with pytest.raises(BaseException) as raised:
-            run_once(config, log, observe=observe)
+            run_once(config, log, observe=observe, adapter=PostgresAdapter())
         assert ingest._unusable(raised.value)
         assert slot_bad(observe["slots"])
         monkeypatch.setattr(replication.ReplicationStream, "read", real_read)

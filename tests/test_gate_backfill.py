@@ -74,7 +74,7 @@ class Driver:
         return self.backfill.active(self.backfill.registered(table)[0])
 
     def ingest(self):
-        assert run_once(self.ingest_config, self.log).status == "drained"
+        assert run_once(self.ingest_config, self.log, adapter=PostgresAdapter()).status == "drained"
 
     def touch_scanned(self, table):
         """Update, delete and insert keys this table's generation has already read."""
@@ -310,7 +310,7 @@ def test_multi_chunk_backfill_catches_changes_behind_the_scan(stores, pg_phase2,
     result = drive_backfill(backfill, table, ingest, log)
     assert result.status == "published" and result.chunks >= 3
     apply = ApplyRun(stores[0].con, apply_config)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.apply_table(table, "compact-gate").status == "caught_up"
     assert_mirror_equals_source(apply, source, table)
 
@@ -369,7 +369,7 @@ def test_catch_up_folds_the_unit_starting_at_each_batch_boundary(
     # Keys 1..4 are scanned (chunk_rows=4): only catch-up can deliver these updates.
     for key in (1, 2, 3, 1, 3):
         source.execute("UPDATE plain SET qty=qty+1 WHERE id=%s", [key])
-        assert run_once(ingest_config, log).status == "drained"
+        assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
     units = log.execute(
         "SELECT unit_start_lsn,end_lsn FROM {s}units_v2 WHERE complete AND unit_start_lsn>=? "
         "ORDER BY unit_start_lsn",
@@ -400,7 +400,7 @@ def test_catch_up_folds_the_unit_starting_at_each_batch_boundary(
         if result.status == "published":
             break
         if result.status in ("waiting_for_marker", "waiting_for_ingest", "catching_up"):
-            assert run_once(ingest_config, log).status == "drained"
+            assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
     assert result.status == "published"
     ends = {
         end
@@ -415,6 +415,6 @@ def test_catch_up_folds_the_unit_starting_at_each_batch_boundary(
     assert {start for start, _ in units} <= {b[0] for b in batches}, (units, batches)
     # Every catch-up batch took the chosen fold (none fell back).
     assert backfill.fold_stats == ({"sql": len(batches)} if fold == "sql" else {})
-    assert run_once(ingest_config, log).status == "drained"
+    assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.apply_table(plain, "check").status == "caught_up"
     assert_mirror_equals_source(apply, source, plain)

@@ -7,6 +7,7 @@ import json
 import pytest
 
 from cdc_flight.core.apply.mirror import Blocked, Column, reconcile, type_kept
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 VARCHAR, TEXT, BPCHAR, INT2, INT4, INT8 = 1043, 25, 1042, 21, 23, 20
 
@@ -107,7 +108,7 @@ def test_the_report_lists_a_retype_and_accept_rewrites_only_after_its_dry_run(
     assert audit == would["confirm"]
     # The accepted type applies: no hold at the next event.
     source.execute("INSERT INTO t_type VALUES (100,'after',100)")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.apply_table(table, "after").status == "caught_up"
     # A later widening is reported as kept, never as a hold.
     source.execute("ALTER TABLE t_type ALTER COLUMN a TYPE varchar(40)")

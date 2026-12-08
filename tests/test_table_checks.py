@@ -17,6 +17,7 @@ from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.sources.postgres import preflight
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import PreflightError, TableInvalid, query
 
 
@@ -31,7 +32,7 @@ def slot_position(source, ingest):
 
 
 def ingest_once(ingest, log, **options):
-    result = run_once(ingest, log, **options)
+    result = run_once(ingest, log, adapter=PostgresAdapter(), **options)
     assert result.status == "drained", result
     return result
 
@@ -141,7 +142,7 @@ def test_source_wide_refusals_still_stop_the_source(stores, schema_source):  # n
     pulse = sql.Identifier(*ingest.heartbeat.split("."))
     source.execute(sql.SQL("ALTER PUBLICATION {} DROP TABLE {}").format(publication, pulse))
     with pytest.raises(PreflightError, match="heartbeat"):
-        run_once(ingest, log)
+        run_once(ingest, log, adapter=PostgresAdapter())
     source.execute(sql.SQL("ALTER PUBLICATION {} ADD TABLE {}").format(publication, pulse))
     ingest_once(ingest, log)
 

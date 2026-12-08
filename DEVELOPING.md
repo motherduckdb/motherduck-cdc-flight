@@ -29,9 +29,9 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
 
 ## Source adapters (0.4.0)
 
-The package has a source-neutral core and a PostgreSQL adapter. Backfill calls the source through
-the adapter (built by its cli entry from the source kind); the other commands still call
-PostgreSQL capability modules directly, until each moves. The conformance suite exercises the
+The package has a source-neutral core and a PostgreSQL adapter. Backfill, and ingest's retention
+check, call the source through the adapter (built by the command's cli entry from the source kind);
+the rest still calls PostgreSQL capability modules directly, until each moves. The conformance suite exercises the
 shared interface on every adapter. The nullable source-kind column extends store metadata while preserving
 the PostgreSQL format-2 and format-3 encodings. See the [adapter contract](dev-docs/sources.md).
 The SQL-text recorder (`tests/test_sql_text.py`) pins the generated statements for changes

@@ -21,6 +21,7 @@ from cdc_flight.core.apply import exclusion as ex
 from cdc_flight.core.apply.mirror import FORMAT3
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.ops.releases import LOG_READERS
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 SECRET = "SECRET-91c4"
 
@@ -100,11 +101,11 @@ def test_an_exclusion_activates_redacts_and_widens_on_a_rename(stores, populated
     big = f"{source.schema}.big"
     stamp(log, ex.EXCLUSION)
     source.execute("INSERT INTO big VALUES (900001, 'before', NULL)")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert log.config.format_version == 3  # cut over (levels >= 5)
     oid = configure(log, source, big, {"v"})
     source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert stored_anywhere(log, SECRET) == 0
     assert changes(log, oid) == [('["v"]', "configured")]
     assert min_reader(log) == ex.EXCLUSION_READER
@@ -112,12 +113,12 @@ def test_an_exclusion_activates_redacts_and_widens_on_a_rename(stores, populated
     # The levels fall back: an active exclusion still applies.
     stamp(log, FORMAT3)
     source.execute("INSERT INTO big VALUES (900003, %s, 'n')", [SECRET + "-2"])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert stored_anywhere(log, SECRET) == 0
     # A rename of the excluded column: every non-key column hidden, the table held.
     source.execute("ALTER TABLE big RENAME COLUMN v TO v_old")
     source.execute("INSERT INTO big VALUES (900004, %s, %s)", [SECRET + "-3", SECRET + "-4"])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert stored_anywhere(log, SECRET) == 0
     last = changes(log, oid)[-1]
     assert last[1] == ex.UNVERIFIED and set(json.loads(last[0])) >= {"v_old", "note"}
@@ -138,10 +139,10 @@ def test_below_the_level_nothing_activates(stores, populated2):  # noqa: F811
     big = f"{source.schema}.big"
     stamp(log, FORMAT3)  # cut over, but not EXCLUSION
     source.execute("INSERT INTO big VALUES (900001, 'before', NULL)")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     oid = configure(log, source, big, {"v"})
     source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert stored_anywhere(log, SECRET) > 0  # the control: not excluded
     assert changes(log, oid) == [] and min_reader(log) == 3
 
@@ -151,10 +152,10 @@ def test_an_older_build_refuses_a_store_with_an_active_exclusion(stores, populat
     source, other, ingest, log, backfill, retention = populated2
     stamp(log, ex.EXCLUSION)
     source.execute("INSERT INTO big VALUES (900001, 'before', NULL)")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     configure(log, source, f"{source.schema}.big", {"v"})
     source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert min_reader(log) == 4
     from cdc_flight.core.log.ingest_common import SourceMismatch
     from cdc_flight.core.runtime import runtime
@@ -173,15 +174,15 @@ def test_an_active_exclusion_applies_in_a_new_epoch_with_the_gate_down(stores, p
     big = f"{source.schema}.big"
     stamp(log, ex.EXCLUSION)
     source.execute("INSERT INTO big VALUES (900001, 'before', NULL)")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     configure(log, source, big, {"v"})
     source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert min_reader(log) == ex.EXCLUSION_READER
     log.execute("DELETE FROM {s}exclusion_changes")  # no history in this epoch
     stamp(log, FORMAT3)  # and the gate down (a rolled-back Flight)
     source.execute("INSERT INTO big VALUES (900003, %s, 'n')", [SECRET + "-2"])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert stored_anywhere(log, SECRET) == 0
 
 
@@ -191,18 +192,18 @@ def test_an_unverified_widening_stays_and_holds_in_the_next_run(stores, populate
     big = f"{source.schema}.big"
     stamp(log, ex.EXCLUSION)
     source.execute("INSERT INTO big VALUES (900001, 'before', NULL)")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     oid = configure(log, source, big, {"v"})
     source.execute("ALTER TABLE big RENAME COLUMN v TO v_old")
     source.execute("INSERT INTO big VALUES (900002, %s, %s)", [SECRET, SECRET + "-n"])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     rows = len(changes(log, oid))
     assert changes(log, oid)[-1][1] == ex.UNVERIFIED
     # The next run: the same list in the registry, so it starts widened, records nothing
     # new (no "configured" row narrowing it back) and holds again.
     log.exclusion_holds = frozenset()
     source.execute("INSERT INTO big VALUES (900003, %s, %s)", [SECRET + "-2", SECRET + "-3"])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert stored_anywhere(log, SECRET) == 0
     assert len(changes(log, oid)) == rows
     assert oid in log.exclusion_holds
@@ -237,10 +238,10 @@ def test_a_resync_under_a_list_never_reads_the_column(stores, populated2):  # no
     source, other, ingest, log, backfill, retention = populated2
     big = f"{source.schema}.big"
     stamp(log, ex.EXCLUSION)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     oid = configure(log, source, big, {"v"})
     source.execute("UPDATE big SET v=%s WHERE id %% 5 = 0", [SECRET])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     statuses, snapshot_columns = [], None
     for i in range(200):
         result = backfill.run_table(big, max_chunks=4)
@@ -251,7 +252,7 @@ def test_a_resync_under_a_list_never_reads_the_column(stores, populated2):  # no
         if result.status in ("published", "failed", "refused"):
             break
         source.execute("INSERT INTO big VALUES (%s, %s, 'n')", [800000 + i, SECRET + "-c"])
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert result.status == "published", (result, statuses[-3:])
     # The snapshot's own columns (its SELECT list) never had it: a later DROP isn't enough.
     assert snapshot_columns == ["id", "note"]
@@ -259,7 +260,7 @@ def test_a_resync_under_a_list_never_reads_the_column(stores, populated2):  # no
     assert json.loads(published["excluded_columns"])["names"] == ["v"]
     apply = Apply2(stores[0].con, replace(backfill.config, tables=(big,)), retention=retention())
     source.execute("INSERT INTO big VALUES (900009, %s, 'after')", [SECRET + "-a"])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     [outcome] = apply.run()
     assert outcome.status == "caught_up", outcome
     current = apply.state(oid)
@@ -276,10 +277,10 @@ def test_a_resync_waits_for_ingest_to_stop_excluding_a_removed_column(stores, po
     source, other, ingest, log, backfill, retention = populated2
     big = f"{source.schema}.big"
     stamp(log, ex.EXCLUSION)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     oid = configure(log, source, big, {"v"})
     source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert changes(log, oid)[-1][0] == '["v"]'
     # The list loses v; ingest hasn't run since, so its last recorded set still has it.
     log.execute(
@@ -296,7 +297,7 @@ def test_a_resync_waits_for_ingest_to_stop_excluding_a_removed_column(stores, po
     assert backfill.active(oid) is None
     # The next ingest run records the shorter set; the re-triggered start then snapshots,
     # with the column (no longer excluded).
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert changes(log, oid)[-1] == ("[]", "configured")
     result = backfill.run_table(big, max_chunks=1)
     assert result.status == "snapshotting", result

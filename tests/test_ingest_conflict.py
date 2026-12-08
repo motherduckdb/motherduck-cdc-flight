@@ -7,6 +7,7 @@ from test_ingest_log2 import log2  # noqa: F401 (fixture)
 from cdc_flight.core.log import ingest
 from cdc_flight.core.log.ingest_log import FenceLost, GuardedIngestConflict, SourceMismatch
 from cdc_flight.core.runtime.chain import ApplyChain, after_ingest
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 
 class Log:
@@ -32,7 +33,7 @@ class Log:
 def conflict_loop(monkeypatch, own=102, initial=90, error=None, released=True):
     error = error or GuardedIngestConflict("format-2 guard conflict")
 
-    def loop(config, log, *, info, fault, observe):
+    def loop(config, log, *, adapter, info, fault, observe):
         observe.update(
             run_id="run",
             checkpoint=own,
@@ -55,7 +56,7 @@ def conflict_loop(monkeypatch, own=102, initial=90, error=None, released=True):
 def test_retryable_outcome_keeps_own_progress_after_cleanup(monkeypatch, own, status):
     conflict_loop(monkeypatch, own=own)
     log, observe = Log(fresh=999), {}
-    result = ingest.run_once(None, log, observe=observe)
+    result = ingest.run_once(None, log, observe=observe, adapter=PostgresAdapter())
     assert (result.status, result.boundary, result.chunks, result.transactions) == (
         status,
         own,
@@ -87,7 +88,7 @@ def test_untagged_errors_still_raise(monkeypatch, error, v2):
     conflict_loop(monkeypatch, error=error)
     log = Log(v2=v2)
     with pytest.raises(type(error)) as caught:
-        ingest.run_once(None, log)
+        ingest.run_once(None, log, adapter=PostgresAdapter())
     assert caught.value is error
     assert log.calls == ["settled"]
 
@@ -103,7 +104,7 @@ def test_failed_cleanup_or_consistency_read_preserves_original_conflict(monkeypa
 
         log.checkpoint = fail
     with pytest.raises(GuardedIngestConflict) as caught:
-        ingest.run_once(None, log)
+        ingest.run_once(None, log, adapter=PostgresAdapter())
     assert caught.value is error
     assert not any(isinstance(c, tuple) for c in log.calls)
     if reason == "release":
@@ -178,7 +179,7 @@ def test_legacy_log_is_refused_before_the_loop(monkeypatch):
     conflict_loop(monkeypatch)
     log = Log(v2=False)
     with pytest.raises(SourceMismatch, match="unsupported source protocol"):
-        ingest.run_once(None, log)
+        ingest.run_once(None, log, adapter=PostgresAdapter())
     assert log.calls == []
 
 
@@ -211,13 +212,15 @@ def test_run_observes_cleanup_release_even_when_it_raises(log2, monkeypatch, fai
         observed = {}
         if unrelated:
             with pytest.raises(duckdb.TransactionException) as caught:
-                ingest.run_once(None, log2, observe=observed)
+                ingest.run_once(None, log2, observe=observed, adapter=PostgresAdapter())
             assert caught.value is nonconflict
         elif failures == 4:
             with pytest.raises(GuardedIngestConflict, match="after 4 attempts"):
-                ingest.run_once(None, log2, observe=observed)
+                ingest.run_once(None, log2, observe=observed, adapter=PostgresAdapter())
         else:
-            assert ingest.run_once(None, log2, observe=observed) is result
+            assert (
+                ingest.run_once(None, log2, observe=observed, adapter=PostgresAdapter()) is result
+            )
         assert (
             observed["cleanup_release_attempts"]
             == len(attempts)
@@ -248,7 +251,7 @@ def test_cleanup_observation_does_not_reuse_a_previous_runs_count(log2, monkeypa
         monkeypatch.setattr(log2, "execute", contested)
         monkeypatch.setattr(ingest, "_run_once", released)
         observed = {}
-        assert ingest.run_once(None, log2, observe=observed) is result
+        assert ingest.run_once(None, log2, observe=observed, adapter=PostgresAdapter()) is result
         assert observed["cleanup_release_attempts"] == len(attempts) == 2
     finally:
         monkeypatch.setattr(log2, "execute", execute)
@@ -256,7 +259,7 @@ def test_cleanup_observation_does_not_reuse_a_previous_runs_count(log2, monkeypa
     # Reuse both objects on a subsequent acquisition-busy path that never cleans up.
     busy = ingest.RunResult("busy", "busy", 900, 0, 0, False)
     monkeypatch.setattr(ingest, "_run_once", lambda *args, **kwargs: busy)
-    assert ingest.run_once(None, log2, observe=observed) is busy
+    assert ingest.run_once(None, log2, observe=observed, adapter=PostgresAdapter()) is busy
     assert observed["cleanup_release_attempts"] is None
 
     # A pre-acquisition refusal or BaseException before release also overwrites stale data.
@@ -268,6 +271,6 @@ def test_cleanup_observation_does_not_reuse_a_previous_runs_count(log2, monkeypa
 
         monkeypatch.setattr(ingest, "_run_once", refused)
         with pytest.raises(type(error)) as caught:
-            ingest.run_once(None, log2, observe=observed)
+            ingest.run_once(None, log2, observe=observed, adapter=PostgresAdapter())
         assert caught.value is error
         assert observed["cleanup_release_attempts"] is None

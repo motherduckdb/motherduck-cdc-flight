@@ -22,7 +22,7 @@ from cdc_flight.core.log.ingest_log import (
     SourceMismatch,
 )
 from cdc_flight.core.log.retention import is_conflict
-from cdc_flight.sources.postgres import catalog, retention, session, slots, stream
+from cdc_flight.sources.postgres import catalog, session, slots, stream
 from cdc_flight.sources.postgres import marker as marker_capability
 
 logger = logging.getLogger(
@@ -171,9 +171,9 @@ def _unusable(exc):
     return False
 
 
-def _run_once_marked(config, log, *, info, fault, observe):
+def _run_once_marked(config, log, *, adapter, info, fault, observe):
     try:
-        return _run_once(config, log, info=info, fault=fault, observe=observe)
+        return _run_once(config, log, adapter=adapter, info=info, fault=fault, observe=observe)
     except BaseException as exc:
         if _unusable(exc):
             mark_unusable(observe)
@@ -188,8 +188,10 @@ def mark_unusable(observe):
             slot["unusable"] = True
 
 
-def run_once(config, log, *, info=None, fault=None, observe=None):
-    """The single loop, with only rolled-back v2 guard conflicts made retryable.
+def run_once(config, log, *, adapter, info=None, fault=None, observe=None):
+    """The single loop, with only rolled-back v2 guard conflicts made retryable. `adapter` is
+    the source kind's adapter (core/adapter.py), built by the ingest entry: the capture's
+    health check (`retention`) goes through it.
 
     The inner finally must finish first: no read or status write can race its
     worker, and release failures must still propagate. Only format 2 is supported.
@@ -199,7 +201,9 @@ def run_once(config, log, *, info=None, fault=None, observe=None):
         raise SourceMismatch("unsupported source protocol; recreate and re-backfill")
     log.release_attempts = None  # This invocation must not inherit a previous cleanup count.
     try:
-        return _run_once_marked(config, log, info=info, fault=fault, observe=observe)
+        return _run_once_marked(
+            config, log, adapter=adapter, info=info, fault=fault, observe=observe
+        )
     except GuardedIngestConflict as exc:
         if not is_conflict(exc) or log.token is not None:
             raise
@@ -227,7 +231,7 @@ def run_once(config, log, *, info=None, fault=None, observe=None):
         observe["cleanup_release_attempts"] = getattr(log, "release_attempts", None)
 
 
-def _run_once(config, log, *, info=None, fault=None, observe=None):
+def _run_once(config, log, *, adapter, info=None, fault=None, observe=None):
     """`observe`: a dict this run fills for the operations status (ops.report_ingest):
     run id, lease time, epoch, checkpoint, counts and the slots it read."""
     observe = {} if observe is None else observe
@@ -302,7 +306,7 @@ def _run_once(config, log, *, info=None, fault=None, observe=None):
         except Exception as exc:  # observation never fails a run
             logger.warning("slot observation failed (%s)", type(exc).__name__)
         try:
-            retention.check(regular, config, log.slot_name, Position(boundary))
+            adapter.retention(regular, config, log.slot_name, Position(boundary))
             if fault:
                 fault("after_slot_check")
         except LeaseBusy:
