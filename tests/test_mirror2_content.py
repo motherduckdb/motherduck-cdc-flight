@@ -149,7 +149,9 @@ class Mirrors:
         """Apply._write's stage and MERGE for these images (no lease, guard or state)."""
         if not images:
             return
-        owner = SimpleNamespace(con=self.con)
+        owner = SimpleNamespace(
+            con=self.con, reader=SimpleNamespace(kind="postgres")
+        )  # a postgres store
         with tempfile.TemporaryDirectory(prefix="cdc_g2_") as directory:
             staged = Apply.stage(owner, directory, self.keys, self.columns, images)
             partial = any(i.op == "upsert" and not i.complete for i in images.values())

@@ -598,10 +598,25 @@ class SourceAdapter(Protocol):
         ...
 
 
+class _Legacy:
+    """LEGACY: the `kind` an outside caller of a frozen 0.4.0 function gets by omitting it."""
+
+    def __repr__(self):
+        return "LEGACY"
+
+
+# The default `kind` of the frozen 0.4.0 functions that look a TypeMapping up (D2 step 4h):
+# an outside caller that omits it gets PostgreSQL's mapping, as in 0.4.0. Core always passes
+# the store's kind (tests/test_type_mapping_fold.py). It resolves only in `mapping` below, and
+# retires with that shim at 0.5.0.
+LEGACY = _Legacy()
+
+
 def mapping(kind=None):
-    """A source kind's TypeMapping. `None` is PostgreSQL, as a store's NULL
-    protocol_v2.source_kind is (core/kinds.py). One instance per kind, from the kind
-    registry (core.kinds.mapping)."""
+    """A source kind's TypeMapping, one instance per kind, from the kind registry
+    (core.kinds.mapping). The frozen 0.4.0 contract: `None` (and LEGACY, its D2 step 4h stand-in
+    for an omitted kind) is PostgreSQL, as a store's NULL protocol_v2.source_kind is. Core never
+    calls this with neither: it passes the store's kind."""
     from cdc_flight.core import kinds
 
-    return kinds.mapping(kind)
+    return kinds.mapping(kinds.POSTGRES if kind is None or kind is LEGACY else kind)

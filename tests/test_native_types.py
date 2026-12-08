@@ -348,9 +348,11 @@ def test_the_types_report_keeps_a_stored_text_type_on_a_native_mirror():
     from cdc_flight.core.apply.type_identity import MirrorTypes, _compare
 
     stored = MirrorTypes([Column("u", "VARCHAR", 25, -1)], types=NATIVE, keys=("id",))
-    assert _compare(stored, {"u": (2950, -1)}) == [("u", [25, -1], [2950, -1], "holds")]
+    assert _compare(stored, {"u": (2950, -1)}, kind="postgres") == [
+        ("u", [25, -1], [2950, -1], "holds")
+    ]
     native = MirrorTypes([Column("u", "UUID", 2950, -1)], types=NATIVE, keys=("id",))
-    assert _compare(native, {"u": (2950, -1)}) == []
+    assert _compare(native, {"u": (2950, -1)}, kind="postgres") == []
 
 
 def test_the_confirm_type_trial_keeps_a_stored_text_type_on_a_native_mirror():
@@ -365,6 +367,7 @@ def test_the_confirm_type_trial_keeps_a_stored_text_type_on_a_native_mirror():
         json=desc([("id", 20, -1), ("u", 2950, -1)]),
     )
     reader = SimpleNamespace(
+        kind="postgres",  # a postgres store's reader
         units=lambda epoch, start, end: ["page"],
         events=lambda page, relation_id, high: [
             dict(commit_lsn=7, schema_version=version, key_layout_hash=key_hash, op="update")

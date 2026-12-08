@@ -11,6 +11,8 @@ from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 
 class Log:
+    kind = "postgres"  # the store's kind, as IngestLog2 reads it
+
     def __init__(self, fresh=102, v2=True):
         self.fresh, self.v2, self.token = fresh, v2, None
         self.format_version = 2 if v2 else 1

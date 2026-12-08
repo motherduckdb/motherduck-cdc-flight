@@ -8,21 +8,19 @@ inside the database transaction instead of corrupting a row.
 import json
 from dataclasses import dataclass, field
 
-from cdc_flight.core.adapter import NATIVE, TEXT_TYPES, TYPE_MAPPINGS  # noqa: F401 (core's revision numbers, here for mirror's importers)
+from cdc_flight.core.adapter import LEGACY, NATIVE, TEXT_TYPES, TYPE_MAPPINGS  # noqa: F401 (core's revision numbers, here for mirror's importers)
 
 
-def canonical_key(name, value, float_names):
+def canonical_key(name, value, float_names, *, kind=LEGACY):
     """A key cell's text as the fold groups it (the source kind's TypeMapping.canonical_key;
-    PostgreSQL: a float key's -0 is 0)."""
-    return _types().canonical_key(name, value, float_names)
+    PostgreSQL: a float key's -0 is 0). `kind`: the store's (core passes it; LEGACY, for an
+    outside caller, is PostgreSQL's, as in 0.4.0)."""
+    return _types(kind).canonical_key(name, value, float_names)
 
 
-_CANONICAL_KEY = canonical_key  # the fold binds the mapping's own function unless replaced
-
-
-def _types(kind=None):
-    """The source kind's type mapping (core.adapter.mapping; PostgreSQL until stores record a
-    kind, R7). Imported here, not at the top: core.adapter imports this module."""
+def _types(kind):
+    """The store's kind's type mapping (core.adapter.mapping, the one place LEGACY resolves).
+    `kind` is required (D2 step 4h)."""
     from cdc_flight.core.adapter import mapping
 
     return mapping(kind)
@@ -39,23 +37,23 @@ class Column:
     typmod: int
 
 
-def descriptor_columns(descriptor, types=TEXT_TYPES, keys=()):
+def descriptor_columns(descriptor, types=TEXT_TYPES, keys=(), *, kind=LEGACY):
     """Columns of a stored Relation descriptor (Phase 1 schema_versions JSON), under the
-    mirror's type mapping revision; `keys`: the registered key columns."""
+    mirror's type mapping revision; `keys`: the registered key columns; `kind`: the store's."""
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
-    mapping = _types()
+    mapping = _types(kind)
     return [
         Column(name, mapping.duck_type(type_oid, typmod, types, name in keys), type_oid, typmod)
         for _flags, name, type_oid, typmod in value["columns"]
     ]
 
 
-def kept_dtype(stored, incoming):
+def kept_dtype(stored, incoming, *, kind=LEGACY):
     """A mirror column keeps its stored mirror type when that is its source type's
     revision-1 (text) type: a column added by an older build to a revision-2 mirror stays
     VARCHAR, rather than holding as retyped at the next schema step (so does a source
     retype to a natively mapped type, which goes through type_kept as in revision 1)."""
-    if stored.dtype != incoming.dtype and stored.dtype == _types().duck_type(
+    if stored.dtype != incoming.dtype and stored.dtype == _types(kind).duck_type(
         incoming.type_oid, incoming.typmod, TEXT_TYPES
     ):
         return Column(incoming.name, stored.dtype, incoming.type_oid, incoming.typmod)
@@ -293,6 +291,7 @@ def reconcile(
     closed=False,
     types=TEXT_TYPES,
     hidden=frozenset(),
+    kind=LEGACY,
 ):
     """Return the mirror columns after accepting descriptor, or raise Blocked.
 
@@ -320,10 +319,14 @@ def reconcile(
     out of the step's columns before anything else compares them.
     """
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
-    incoming = [c for c in descriptor_columns(value, types, keys) if c.name not in hidden]
+    incoming = [
+        c for c in descriptor_columns(value, types, keys, kind=kind) if c.name not in hidden
+    ]
     if columns is not None and types != TEXT_TYPES:
         stored = {c.name: c for c in columns}
-        incoming = [kept_dtype(stored[c.name], c) if c.name in stored else c for c in incoming]
+        incoming = [
+            kept_dtype(stored[c.name], c, kind=kind) if c.name in stored else c for c in incoming
+        ]
     names = [column.name for column in incoming]
     if len(set(names)) != len(names):
         raise Blocked(
@@ -397,10 +400,10 @@ def reconcile(
             # [name, mirror type, PostgreSQL type]: a rename keeps the mirror type and a
             # source type that keeps every value (type_kept).
             missing=[
-                [c.name, c.dtype, _types().source_type_text(c.type_oid, c.typmod)] for c in lost
+                [c.name, c.dtype, _types(kind).source_type_text(c.type_oid, c.typmod)] for c in lost
             ],
             added=[
-                [c.name, c.dtype, _types().source_type_text(c.type_oid, c.typmod)]
+                [c.name, c.dtype, _types(kind).source_type_text(c.type_oid, c.typmod)]
                 for c in incoming
                 if c.name not in known
             ],
@@ -410,7 +413,7 @@ def reconcile(
     for column in columns:
         if column.name in renames:
             other = by_name[renames[column.name]]
-            if other.dtype != column.dtype or not _types().kept(column, other):
+            if other.dtype != column.dtype or not _types(kind).kept(column, other):
                 raise Blocked(
                     "needs_action",
                     f"the column mapping doesn't fit: renaming {column.name!r} to "
@@ -426,14 +429,14 @@ def reconcile(
             raise Blocked(
                 "needs_action", f"column {column.name!r} changed type", code=SCHEMA_CHANGED
             )
-        if not _types().kept(column, other):
+        if not _types(kind).kept(column, other):
             retyped.append((column, other))
         # A widening is kept as the column's current source type (later checks use it).
         kept.append(other)
     if retyped:
         column, other = retyped[0]
-        old = _types().source_type_text(column.type_oid, column.typmod)
-        new = _types().source_type_text(other.type_oid, other.typmod)
+        old = _types(kind).source_type_text(column.type_oid, column.typmod)
+        new = _types(kind).source_type_text(other.type_oid, other.typmod)
         way_out = (
             'use the "Resync" action (an exact re-snapshot) or the "Start from log" action'
             if append
@@ -454,8 +457,8 @@ def reconcile(
             changed=[
                 dict(
                     column=c.name,
-                    old=_types().source_type_text(c.type_oid, c.typmod),
-                    new=_types().source_type_text(o.type_oid, o.typmod),
+                    old=_types(kind).source_type_text(c.type_oid, c.typmod),
+                    new=_types(kind).source_type_text(o.type_oid, o.typmod),
                     mirror_type=c.dtype,
                 )
                 for c, o in retyped
@@ -511,7 +514,7 @@ class Image:
     commit_ts_us: int = 0
 
 
-def fold(state, events, keys, mirror_names, *, float_keys, soft=False):
+def fold(state, events, keys, mirror_names, *, float_keys, soft=False, kind=LEGACY):
     """Fold events (already in commit/ordinal order) into per-key images.
 
     Each event is a dict with commit_lsn, commit_ts_us, op, full_old (the event's
@@ -530,9 +533,8 @@ def fold(state, events, keys, mirror_names, *, float_keys, soft=False):
     it (its key always);
     a key change's old key is such a delete image carrying the pre-change values.
     """
-    # Once per call (the fold is the hot path): the mapping's function directly, unless
-    # mirror.canonical_key was replaced (a test turning the rule off).
-    canonical = canonical_key if canonical_key is not _CANONICAL_KEY else _types().canonical_key
+    # Once per call (the fold is the hot path): the store's kind's own function.
+    canonical = _types(kind).canonical_key
     for event in events:
         op = event["op"]
         payload = event["payload"]

@@ -14,7 +14,8 @@ import pytest
 from srcscan import rel, src_files
 from test_sql_fold_e2e import DEL, UPD, I, O, run_pair
 
-from cdc_flight.core.apply import mirror, sql_fold
+from cdc_flight.core import kinds
+from cdc_flight.core.apply import mirror
 
 FLOAT8, FLOAT4, INT8, TEXT = 701, 700, 20, 25
 
@@ -156,8 +157,11 @@ def test_a_non_key_float_keeps_its_sign(tmp_path):
 def test_without_the_canonical_rule_the_review_repro_diverges(tmp_path, monkeypatch):
     """The cases above catch the bug: with the rule off on both folds, the review's
     repro leaves the mirror empty (the delete of 0 wins over the insert of -0)."""
-    monkeypatch.setattr(mirror, "canonical_key", lambda name, value, names: value)
-    monkeypatch.setattr(sql_fold, "float_keys", lambda columns, keys: frozenset())
+    # Both folds take the rule from the store's kind's TypeMapping (D2 step 4h): switch it off
+    # there, on PostgreSQL's mapping instance.
+    types = kinds.mapping("postgres")
+    monkeypatch.setattr(types, "canonical_key", lambda name, value, names: value)
+    monkeypatch.setattr(types, "float_keys", lambda columns, keys: frozenset())
     spec, script, _ = CASES["delete_0_insert_minus0"]
     (oracle, sql), _ = run_pair(tmp_path, spec, script + CLOSE, max_commits=1)
     assert rows(oracle, 2) == [] and rows(sql, 2) == []

@@ -1381,6 +1381,7 @@ class Apply:
                             if retire
                             else None,
                             hidden=exclusion.names,
+                            kind=self.reader.kind,
                         )
                         if not retire:
                             _back_below_the_level(columns, current)
@@ -1408,8 +1409,9 @@ class Apply:
                     usable,
                     current["keys"],
                     names,
-                    float_keys=mapping().float_keys(columns, current["keys"]),
+                    float_keys=mapping(self.reader.kind).float_keys(columns, current["keys"]),
                     soft=current.get("soft", False),
+                    kind=self.reader.kind,
                 )
                 return usable, columns, images, blocked
             except Blocked as exc:
@@ -1648,18 +1650,17 @@ class Apply:
         retired = _retired_in_batch(columns)
         columns = list(columns) + retired
         position = {c.name: i for i, c in enumerate(columns)}
+        cast_sql = mapping(self.reader.kind).cast_sql
         source = (
             "(SELECT "
-            + ",".join(
-                f"{mapping().cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(columns)
-            )
+            + ",".join(f"{cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(columns))
             + ",_s_op,_s_known,_s_complete,_s_lsn,_s_ts FROM read_parquet(?))"
         )
         on = " AND ".join(f"m.{quoted(k)}=s.c{position[k]}" for k in keys)
         live = f" AND {deletes_mode.LIVE}" if soft else ""
         if precheck and defer is not None:
             raw_on = " AND ".join(
-                f"m.{quoted(k)}={mapping().cast_sql(f'r.c{position[k]}', columns[position[k]].dtype)}"
+                f"m.{quoted(k)}={cast_sql(f'r.c{position[k]}', columns[position[k]].dtype)}"
                 for k in keys
             )
             # The staged key cells are the fold's canonical text, as the images' keys.

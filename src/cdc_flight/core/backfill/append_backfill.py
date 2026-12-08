@@ -238,7 +238,8 @@ def _copy_rows(backfill, snap, table, gen, token, deadline, fault):
     config, columns = backfill.config, gen["columns"]
     staging = backfill.staging_current(gen, table_name(table)[0])["target"]
     names = ",".join(quoted(c.name) for c in columns)
-    casts = ",".join(mapping().cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns))
+    cast_sql = mapping(backfill.reader.kind).cast_sql
+    casts = ",".join(cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns))
     with snap.rows(columns, *table_name(table)) as rows_cur:
         done = False
         while not done:
@@ -444,7 +445,11 @@ def verify_source(backfill, table, gen):
     for column in gen["columns"]:
         other = current.get(column.name)
         # The source type itself, not only the mirror's (type_kept).
-        if other is None or other.dtype != column.dtype or not mapping().kept(column, other):
+        if (
+            other is None
+            or other.dtype != column.dtype
+            or not mapping(backfill.reader.kind).kept(column, other)
+        ):
             raise GenerationFailed(f"source schema changed during backfill: column {column.name!r}")
     why = backfill.adapter.table_refusal(backfill.pg, backfill.config, gen["relation_id"])
     if why:

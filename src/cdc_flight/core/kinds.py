@@ -197,15 +197,39 @@ def consistent(kind):
     return supported(kind) and (_baked is None or _baked == of_store(kind).name)
 
 
+def carry(holder, kind, attr="kind"):
+    """Keep a store's kind on the object that read it (D2 step 4h): the reader, the log. Set
+    once from `check`'s normalized name, never a default; a later read that names another kind
+    refuses (the store changed under an open object). Returns the kind."""
+    held = holder.__dict__.get(attr)
+    if held is not None and held != kind:
+        raise SourceMismatch(f"the store's kind changed from {held!r} to {kind!r}")
+    holder.__dict__[attr] = kind
+    return kind
+
+
+def same(adapter_kind, store_kind):
+    """A source adapter may serve only a store of its own kind (D2 step 4h): SourceMismatch
+    otherwise, before any source read or store write."""
+    if adapter_kind != store_kind:
+        raise SourceMismatch(
+            f"this source's adapter is {adapter_kind!r}, but the store's kind is {store_kind!r}"
+        )
+
+
 def resolved():
     """This process's kind: the baked one, else postgres."""
     return get(_baked or POSTGRES)
 
 
-def mapping(kind=None):
-    """A kind's TypeMapping (`None` is postgres), one instance per kind. ValueError for an
-    unregistered kind (core.adapter.mapping's contract)."""
-    name = kind or POSTGRES
+def mapping(kind):
+    """A kind's TypeMapping, one instance per kind. `kind` is required (D2 step 4h): the
+    store's recorded kind, as its opener normalized it (`check`); None raises, so a lookup that
+    lost the store's kind fails instead of using PostgreSQL's. ValueError for an unregistered
+    kind. core.adapter.mapping keeps 0.4.0's None-is-PostgreSQL for outside callers."""
+    if kind is None:
+        raise ValueError("a TypeMapping lookup needs the store's kind")
+    name = kind
     found = _MAPPINGS.get(name)
     if found is None:
         if name not in KINDS:

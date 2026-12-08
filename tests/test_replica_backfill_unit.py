@@ -40,6 +40,7 @@ UUID = "00000000-0000-0000-0000-000000000001"
 def bare(**config):
     backfill = Backfill.__new__(Backfill)
     backfill.adapter = PostgresAdapter()
+    backfill.reader = SimpleNamespace(kind="postgres")  # a postgres store's reader
     defaults = dict(epoch=None, source_id="s", heartbeat_writer="self", chunk_rows=40)
     backfill.config = SimpleNamespace(**{**defaults, **config})
     return backfill
