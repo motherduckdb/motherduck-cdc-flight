@@ -14,6 +14,7 @@ from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.core.log.ingest_log import SourceMismatch
 from cdc_flight.core.runtime import runtime
 from cdc_flight.sources.postgres import stream as pg_stream
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import SourceInfo, connection_options
 
 
@@ -301,7 +302,7 @@ def test_retained_slot_bootstrap_records_actual_anchor_and_starts_explicitly(
 
     # The PostgreSQL adapter opens the stream (R4), resolving the class at each open.
     monkeypatch.setattr(replication, "ReplicationStream", Tracked)
-    assert ingest.run_once(log.config, log).status == "drained"
+    assert ingest.run_once(log.config, log, adapter=PostgresAdapter()).status == "drained"
     assert starts == [actual]
 
 
@@ -322,7 +323,7 @@ def test_bootstrap_and_stream_override_noncanonical_dsn_output_options(
     settings = dict(log.config.text_binding.settings)
     assert settings["TimeZone"] == "UTC"
     assert settings["extra_float_digits"] == "3"
-    result = run_once(log.config, log)
+    result = run_once(log.config, log, adapter=PostgresAdapter())
     assert result.status == "drained" and result.boundary > log.epoch_record(1)["start"]
 
 

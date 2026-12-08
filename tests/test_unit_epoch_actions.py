@@ -9,6 +9,7 @@ from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
 from cdc_flight.core.log.ingest_log import SourceMismatch
 from cdc_flight.sources.postgres import epoch
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 
 def fake_pg(monkeypatch, actual):
@@ -159,7 +160,7 @@ def test_real_pg_advance_records_requested_and_actual_then_retries_without_advan
         from cdc_flight.core.log.ingest import run_once
 
         small_transactions(source, 2, start=100)
-        captured = run_once(config, log)
+        captured = run_once(config, log, adapter=PostgresAdapter())
         assert captured.status == "drained" and actual < captured.boundary < requested
         ((oid,),) = query(source.con, "SELECT %s::regclass::oid", [source.schema + ".items"])
         reader = log.reader()

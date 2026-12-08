@@ -30,6 +30,7 @@ from cdc_flight.core.log import format2 as f2
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.core.log.spool2 import Spool as Spool2
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.pgoutput import decode
 from cdc_flight.sources.postgres.preflight import check, connect, connection_options, query
 from cdc_flight.sources.postgres.replication import ReplicationStream
@@ -412,7 +413,7 @@ def test_the_next_batch_spools_while_an_append_is_in_flight(stores, pg_phase1, m
     and memory holds at most two batches."""
     source, config, log, h = prepared(stores, pg_phase1, monkeypatch, fmt)
     small_transactions(source, 300)
-    result = run_once(config, log)
+    result = run_once(config, log, adapter=PostgresAdapter())
     assert result.status == "drained" and result.transactions >= 300
     assert h.appends >= 3 and h.overlapped >= 2, (h.appends, h.overlapped)
     h.assert_invariants()
@@ -433,7 +434,7 @@ def test_a_drained_run_knows_the_commit_time_at_its_checkpoint(stores, pg_phase1
     source, config, log, _ = prepared(stores, pg_phase1, monkeypatch)
     small_transactions(source, 20)
     observed = {}
-    result = run_once(config, log, observe=observed)
+    result = run_once(config, log, observe=observed, adapter=PostgresAdapter())
     assert result.status == "drained"
     epoch, lsn, ts = observed["durable_through"]
     assert (epoch, lsn) == (observed["epoch"], result.boundary)
@@ -477,7 +478,13 @@ def test_a_crash_with_the_next_batch_pending_replays_once(
     observe = {}
     h.crash_feed_when_busy = stage == "feed"
     with pytest.raises(RuntimeError, match="crash|main thread failed"):
-        run_once(config, log, fault=None if stage == "feed" else crash, observe=observe)
+        run_once(
+            config,
+            log,
+            fault=None if stage == "feed" else crash,
+            observe=observe,
+            adapter=PostgresAdapter(),
+        )
     h.assert_invariants()
     # The status shows the checkpoint the run durably reached. An append that raised
     # after its commit never returned its boundary (as before the pipeline).
@@ -487,7 +494,7 @@ def test_a_crash_with_the_next_batch_pending_replays_once(
         assert observe["checkpoint"] == h.durable.checkpoint()
     assert log.execute("SELECT holder FROM {s}source").fetchone() == (None,)
     conftest.wait_slot_released(source.con, config.slot)
-    result = run_once(config, log)
+    result = run_once(config, log, adapter=PostgresAdapter())
     assert result.status == "drained"
     h.assert_invariants()
     stored_once_any(log)
@@ -520,7 +527,7 @@ def test_a_long_append_neither_renews_nor_fences_until_collected(
             if len(submitted) == 2:
                 h.quiet_until = time.monotonic() + 0.6
 
-    result = run_once(config, log, fault=quiet_from_the_second_submit)
+    result = run_once(config, log, fault=quiet_from_the_second_submit, adapter=PostgresAdapter())
     assert result.status == "drained"
     h.assert_invariants()
     assert any(busy for _, _, busy in h.statuses), "no status was sent during an upload"
@@ -602,7 +609,7 @@ def test_the_loop_waits_rather_than_spins_while_an_append_is_in_flight(
     monkeypatch.setattr(h, "emitted", record_emission)
     monkeypatch.setattr(ReplicationStream, "read", controlled_idle_read)
     try:
-        result = run_once(config, log, fault=arm_first_submit)
+        result = run_once(config, log, fault=arm_first_submit, adapter=PostgresAdapter())
     finally:
         release.set()
     assert result.status == "drained"
@@ -644,7 +651,7 @@ def test_a_main_thread_failure_bounds_the_wait_for_the_append(
     raised = None
     with caplog.at_level(logging.ERROR, logger="cdc_flight.ingest"):
         try:
-            run_once(config, log)
+            run_once(config, log, adapter=PostgresAdapter())
         except RuntimeError as exc:
             raised = exc
     assert h.crashed == 1, "no main-thread poll landed while the append was held"
@@ -683,7 +690,7 @@ def test_a_capped_run_closes_its_short_unit_at_the_boundary(
 
     backend = Backend2
     monkeypatch.setattr(backend, "drained", lambda self, items: False)  # never drains
-    result = run_once(config, log, fault=after_the_marker)
+    result = run_once(config, log, fault=after_the_marker, adapter=PostgresAdapter())
     assert result.status == "capped", result
     assert not result.partial_transaction
     h.assert_invariants()
@@ -833,7 +840,7 @@ def test_the_arrow_budget_moves_batch_cuts_only(stores, pg_phase1, tmp_path, mon
                 return _append(items, **options)
 
             monkeypatch.setattr(log, "append", recorded)
-            result = run_once(config, log)
+            result = run_once(config, log, adapter=PostgresAdapter())
             assert result.status == "drained" and result.transactions >= 200
             cuts.append(batches)
         old, new = (durable_state(log, int(end)) for log in logs)

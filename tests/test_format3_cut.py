@@ -26,6 +26,7 @@ from cdc_flight.core.log import format3 as f3
 from cdc_flight.core.log.ingest_backend import Backend2
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.ops.releases import LOG_READERS
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 LAYOUT = FIXED[sorted(FIXED)[0]][0]
 
@@ -271,13 +272,13 @@ def test_an_ingest_run_cuts_on_a_format2_day_and_the_mirror_equals_the_source(
     workload = BigWorkload(source, seed=31, rows=big_rows(stores))
     for _ in range(3):
         workload.transaction(source.execute)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert log.config.format_version == 2  # no release level recorded: no cut
     day = log.execute("SELECT max(partition_day) FROM {s}frame_partitions_v2").fetchone()[0]
     stamp(log)
     for _ in range(3):
         workload.transaction(source.execute)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert log.config.format_version == 3 and protocol(log)[0] == 3
     # The cut landed on the day begun in format 2: it gained format 3's column.
     columns = {
@@ -290,17 +291,17 @@ def test_an_ingest_run_cuts_on_a_format2_day_and_the_mirror_equals_the_source(
     assert "exclusion_hash" in columns, (day, columns)
     for _ in range(3):
         workload.transaction(source.execute)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     # A resync's backfill over the cut, then apply on the chain: the mirror equals the source.
     for _ in range(200):
         result = backfill.run_table(big, max_chunks=1)
         if result.status in ("published", "failed"):
             break
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert result.status == "published", result
     apply = Apply2(stores[0].con, replace(backfill.config, tables=(big,)), retention=retention())
     workload.transaction(source.execute)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     [outcome] = apply.run()
     assert outcome.status == "caught_up", outcome
     assert_mirror_equals_source(apply, source, big)

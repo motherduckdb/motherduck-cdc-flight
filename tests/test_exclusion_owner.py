@@ -21,6 +21,7 @@ from cdc_flight.core.apply import exclusion as ex
 from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.membership_flight import MEMBERSHIP
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 T = "public.items"
 
@@ -142,7 +143,7 @@ def test_the_action_sets_a_list_and_ingest_excludes_it(stores, populated2):  # n
     source, other, ingest, log, backfill, retention = populated2
     big = f"{source.schema}.big"
     stamp(log, ex.EXCLUSION)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     pg = source.con
     dry = membership.exclude_columns(log, backfill, pg, big, ("v",), dry_run=True)
     assert dry.status == "would", dry
@@ -167,7 +168,7 @@ def test_the_action_sets_a_list_and_ingest_excludes_it(stores, populated2):  # n
         refused = membership.exclude_columns(log, backfill, pg, big, names, dry_run=True)
         assert refused.status == "refused" and why in refused.detail
     source.execute("INSERT INTO big VALUES (900002, %s, 'n')", [SECRET])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert stored_anywhere(log, SECRET) == 0
     assert changes(log, oid)[-1] == ('["v"]', "configured")
 
@@ -181,7 +182,7 @@ def test_confirming_after_an_unverified_widening_clears_it(stores, populated2, m
     source, other, ingest, log, backfill, retention = populated2
     big = f"{source.schema}.big"
     stamp(log, ex.EXCLUSION)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     pg = source.con
     literal = ex.confirmation(big, ("v",))
     oid = membership.exclude_columns(log, backfill, pg, big, ("v",), confirm=literal).observed[
@@ -189,7 +190,7 @@ def test_confirming_after_an_unverified_widening_clears_it(stores, populated2, m
     ]
     source.execute("ALTER TABLE big RENAME COLUMN v TO v_old")
     source.execute("INSERT INTO big VALUES (900002, %s, %s)", [SECRET, SECRET + "-n"])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert registry(log, oid)[2] is True
     with pytest.raises(ApplyError, match='"Change excluded columns" action'):
         backfill.run_table(big, max_chunks=1)
@@ -211,7 +212,7 @@ def test_confirming_after_an_unverified_widening_clears_it(stores, populated2, m
     assert widened is False and listed["names"] == ["v_old"]
     monkeypatch.setattr(backfill, "state", real_state)
     # The next ingest run records the confirmed list; then a resync starts.
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert changes(log, oid)[-1] == ('["v_old"]', "configured")
     # The unverified hold queued a key change; a resync starts once ingest has passed it
     # (as after any catalog hold): a unit past its cut closes after a few commits.
@@ -226,7 +227,7 @@ def test_confirming_after_an_unverified_widening_clears_it(stores, populated2, m
             "resync starts after its next run",
         )
         source.execute("INSERT INTO big VALUES (%s, 'x', 'y')", [900010 + i])
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert result.status == "snapshotting", result
     assert [c.name for c in backfill.active(oid)["columns"]] == ["id", "note"]
 

@@ -30,6 +30,7 @@ from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.flightlog import Run
 from cdc_flight.sources.postgres import capture_objects
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.epoch import begin_epoch
 from cdc_flight.sources.postgres.preflight import query
 
@@ -163,7 +164,7 @@ def test_a_pre_p5b_source_drops_nothing_and_prints_the_ddl(stores, populated):  
         "UPDATE {s}source SET created_slot=false,created_publication=false,"
         "created_heartbeat=false WHERE id=1"
     )
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     would = go(populated, dry_run="1", **delete(ingest))
     assert would["status"] == "would" and would["drop"] == [] and len(would["dba"]) == 3, would
     # The common fields (an empty observed: the lists stay top-level) and the literal.
@@ -183,7 +184,7 @@ def test_a_pre_p5b_source_drops_nothing_and_prints_the_ddl(stores, populated):  
 @PG
 def test_a_created_source_drops_exactly_its_slot_publication_and_heartbeat(stores, populated):  # noqa: F811
     source, _, ingest, log, backfill = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert drive(backfill, f"{source.schema}.pairs", ingest, log).status == "published"
     mirror_rows = log.con.execute(
         f'SELECT count(*) FROM "{backfill.config.mirror_database}"."{source.schema}".pairs'
@@ -219,7 +220,7 @@ def test_a_created_source_drops_exactly_its_slot_publication_and_heartbeat(store
 @PG
 def test_an_attached_reader_is_waiting_and_the_rerun_finishes(stores, populated, monkeypatch):  # noqa: F811
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
     real = ds.observe
 
@@ -257,7 +258,7 @@ def test_an_object_in_use_at_its_drop_is_waiting_and_the_rerun_finishes(
     """A drop that PostgreSQL refuses as in use (a reader attached between the observe and the
     drop) stops the run as waiting, keeping what it dropped; a re-run finishes."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
     real = capture_objects.drop_object
 
@@ -287,7 +288,7 @@ def test_in_use_is_only_object_in_use():
 @PG
 def test_every_entry_point_refuses_a_deleting_or_deleted_source(stores, populated):  # noqa: F811
     source, _, ingest, log, backfill = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     log.execute(
         "UPDATE {s}source SET lifecycle='deleting',deleted_slot_name=slot_name,"
         "slot_name='deleted:'||? WHERE id=1",
@@ -298,7 +299,9 @@ def test_every_entry_point_refuses_a_deleting_or_deleted_source(stores, populate
         with pytest.raises(
             SourceDeleted, match="being deleted" if state == "deleting" else "final"
         ):
-            run_once(ingest, IngestLog(log.con, ingest))  # ingest and preflight's registered_slot
+            run_once(
+                ingest, IngestLog(log.con, ingest), adapter=PostgresAdapter()
+            )  # ingest and preflight's registered_slot
         with pytest.raises(SourceDeleted):
             IngestLog(log.con, ingest).acquire("x")  # membership, epoch
         with pytest.raises(SourceDeleted):
@@ -372,7 +375,7 @@ def test_only_this_sources_slots_are_dropped(stores, populated):  # noqa: F811
     """The "only ours" predicate. A pending slot is exactly `<slot>_e<n>`,
     pgoutput, this database and inactive; neighbours that miss any one are kept."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
     base = ingest.slot
     pending, kept = base + "_e7", [base + "2", base + "_e7x", base + "_e8", base + "_e9"]
@@ -412,7 +415,7 @@ def test_a_same_named_slot_in_another_database_is_not_dropped(stores, populated)
     cluster, isn't this source's slot even with the created flag set. Nor is a pending
     `<slot>_e<n>` there."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
     drop_slots(source.con, [ingest.slot])
     elsewhere = [ingest.slot, ingest.slot + "_e9"]
@@ -441,7 +444,7 @@ def test_a_recovers_leftover_slot_is_left_to_the_dba(stores, populated):  # noqa
     drop is best effort). Delete reports it on the DBA list with its retained WAL, rather
     than leaving it unreported; the recover's own slot is dropped."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
     base, new = ingest.slot, ingest.slot + "_e2"
     create_slot(source.con, new)
@@ -472,7 +475,7 @@ def test_a_role_that_cant_drop_an_object_leaves_it_to_the_dba(stores, populated,
     """Privileges are checked read only, in the dry run; the real run drops
     only the rest."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
     real = capture_objects.query
 
@@ -494,7 +497,7 @@ def test_a_role_that_cant_drop_an_object_leaves_it_to_the_dba(stores, populated,
 @PG
 def test_delete_lines_match_the_chart(stores, populated, capsys):  # noqa: F811
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     capsys.readouterr()
     taken = set()
 

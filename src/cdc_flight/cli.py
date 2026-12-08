@@ -1,7 +1,6 @@
 """CLI and Flight entrypoint. Secrets come from environment, never command arguments."""
 
 import argparse
-import functools
 import json
 import logging
 import os
@@ -219,12 +218,17 @@ def main():
             print(json.dumps(dict(status="ready", source=config.source_id, warnings=info.warnings)))
         else:
             before = log.checkpoint()
+            adapter = kinds.resolved().adapter()  # the source kind's adapter: the slot check
+
+            def ingest_once(config, log, **kw):
+                return run_once(config, log, adapter=adapter, observe=observed, **kw)
+
             result, _ = explain.ingest(
                 run,
                 config,
                 log,
                 info,
-                functools.partial(run_once, observe=observed),
+                ingest_once,
                 chain,
                 lambda target, o: run_flight(con, target, o),
                 after_ingest,

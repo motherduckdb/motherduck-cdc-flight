@@ -21,6 +21,7 @@ from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.runtime.runtime import _catalog
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.connect import PreflightError
 from cdc_flight.sources.postgres.positions import STANDBY
 from cdc_flight.sources.postgres.preflight import FAILOVER_EXTERNAL, FAILOVER_PRIMARY, check
@@ -335,7 +336,7 @@ def test_an_external_run_drains_at_the_first_unit_ending_after_B(pair, stores):
 
     heartbeats = query(pair["primary"], f"SELECT count(*) FROM {pair['heartbeat']}")[0][0]
     started = time.monotonic()
-    result = run_once(cfg, log, info=info, fault=beat)
+    result = run_once(cfg, log, info=info, fault=beat, adapter=PostgresAdapter())
     assert result.status == "drained", result
     assert result.boundary > before
     assert time.monotonic() - started < 30  # drained, not capped at 60 s
@@ -343,7 +344,7 @@ def test_an_external_run_drains_at_the_first_unit_ending_after_B(pair, stores):
     rows = query(pair["primary"], f"SELECT id FROM {pair['heartbeat']}")
     assert rows == [(f"external:{pair['source']}",)] and heartbeats == 0
     # A second run re-checks the registration (mode, timeline) and drains again.
-    again = run_once(cfg, log, fault=beat)
+    again = run_once(cfg, log, fault=beat, adapter=PostgresAdapter())
     assert again.status == "drained" and again.boundary > result.boundary
 
 
@@ -355,9 +356,13 @@ def test_an_external_run_with_nothing_past_B_caps_with_the_checkpoint_unmoved(pa
         if stage == "after_start":
             heartbeat_job(pair)
 
-    run_once(cfg, log, info=info, fault=beat)  # consume anything from setup
+    run_once(
+        cfg, log, info=info, fault=beat, adapter=PostgresAdapter()
+    )  # consume anything from setup
     before = log.checkpoint()
-    result = run_once(cfg, log)  # the job is "dead": nothing on the primary
+    result = run_once(
+        cfg, log, adapter=PostgresAdapter()
+    )  # the job is "dead": nothing on the primary
     assert result.status == "capped", result
     assert log.checkpoint() == before
 
@@ -410,14 +415,19 @@ def test_diagnostics_from_an_unprivileged_role_say_unknown_and_survive_a_garbage
                 heartbeat_job(pair)
 
         observe = {}
-        result = run_once(unprivileged, log, info=info, fault=beat, observe=observe)
+        result = run_once(
+            unprivileged, log, info=info, fault=beat, observe=observe, adapter=PostgresAdapter()
+        )
         assert result.status == "drained", result
         seen = observe["standby"]
         assert seen["receiver_status"] == "unknown" and seen["upstream_contact_ts"] is None
         assert seen["heartbeat_marker"] == "garbage" and seen["heartbeat_ts"] is None
         assert seen["replay_lsn"] is not None and seen["replay_lag_bytes"] is not None
         observe = {}
-        assert run_once(log.config, log, fault=beat, observe=observe).status == "drained"
+        assert (
+            run_once(log.config, log, fault=beat, observe=observe, adapter=PostgresAdapter()).status
+            == "drained"
+        )
         assert observe["standby"]["receiver_status"] == "streaming"  # superuser: visible
         assert observe["standby"]["upstream_contact_ts"] is not None
         assert observe["standby"]["heartbeat_ts"] is not None  # the job's real marker

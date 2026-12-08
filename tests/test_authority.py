@@ -259,9 +259,14 @@ REACH = {command: reach(command) for command in COMMANDS}
 
 def test_a_command_reaches_the_adapter_module_only_where_it_builds_one():
     """The composite adapter's module joins a command's reach only where its cli entry builds
-    one (backfill since D2 step 4a), and then only with its module-level imports: each member's
-    imports count where a member is used (authority_scan, member-level reach)."""
-    assert {c for c in COMMANDS if "sources.postgres.adapter" in REACH[c]} == {"backfill"}
+    one (backfill since D2 step 4a; ingest since 4b, whose entry `main` preflight shares), and then
+    only with its module-level imports: each member's imports count where a member is used
+    (authority_scan, member-level reach)."""
+    assert {c for c in COMMANDS if "sources.postgres.adapter" in REACH[c]} == {
+        "backfill",
+        "ingest",
+        "preflight",
+    }
 
 
 def test_every_site_is_listed_and_reachable():

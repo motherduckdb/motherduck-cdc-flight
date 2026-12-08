@@ -35,6 +35,7 @@ from cdc_flight.core.ops.source_label import (
     validate,
 )
 from cdc_flight.core.runtime.config import ApplyConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.source_label import guard_from_connection
 
 SRC = pathlib.Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
@@ -454,6 +455,6 @@ def test_an_ingest_run_builds_the_guard(stores, pg_phase1, monkeypatch):  # noqa
     source, config, log, _ = prepared(stores, pg_phase1, monkeypatch)
     small_transactions(source, 3)
     observed = {}
-    assert run_once(config, log, observe=observed).status == "drained"
+    assert run_once(config, log, observe=observed, adapter=PostgresAdapter()).status == "drained"
     guard = observed["label_guard"]
     assert isinstance(guard, Guard) and not guard.failed

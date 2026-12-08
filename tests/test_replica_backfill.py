@@ -57,7 +57,7 @@ def beat(pair):
 
 def ingest_once(pair, cfg, log):
     replayed(pair)
-    return run_once(cfg, log, fault=beat(pair))
+    return run_once(cfg, log, fault=beat(pair), adapter=PostgresAdapter())
 
 
 @pytest.fixture

@@ -27,6 +27,7 @@ from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import GuardedIngestConflict
 from cdc_flight.core.log.retention2 import Retention2
 from cdc_flight.core.ops import ops_ingest
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import query
 
 OLD_DAY = "20000101"
@@ -150,7 +151,7 @@ class World:
 
         monkeypatch.setattr(self.log, "run_status", run_status)
         self.commit(60)
-        seeded = run_once(self.config, self.log)
+        seeded = run_once(self.config, self.log, adapter=PostgresAdapter())
         assert seeded.status == "drained", seeded
         parts = self.log.execute(
             "SELECT status FROM {s}frame_partitions_v2 WHERE partition_day=?", [OLD_DAY]
@@ -203,7 +204,9 @@ class World:
         """One run with `hook(stage)` as its fault injector; returns (result, observe)."""
         observe = {} if observe is None else observe
         threads = set(threading.enumerate())
-        result = run_once(self.config, self.log, fault=hook, observe=observe)
+        result = run_once(
+            self.config, self.log, fault=hook, observe=observe, adapter=PostgresAdapter()
+        )
         workers = [t for t in threading.enumerate() if t not in threads and t.is_alive()]
         workers = [t for t in workers if not isinstance(t, Drop)]
         assert workers == [], f"threads left by the run: {workers}"
@@ -274,7 +277,7 @@ class World:
         assert f"frames_v2_{OLD_DAY}" not in self.log.catalog()
         assert self.retention.floor() is not None
         self.commit(5)
-        after = run_once(self.config, self.log)
+        after = run_once(self.config, self.log, adapter=PostgresAdapter())
         assert after.status == "drained" and after.boundary > own, after
         assert_exactly_once(self.log, self.source, self.old_ids)
 
@@ -532,7 +535,7 @@ def test_b2_a_drop_holding_past_every_retry_leaves_the_lease_held(short_lease):
     world = short_lease
     hold_past_release_retries(world)
     before = world.source_row()
-    retry = run_once(world.config, world.log)
+    retry = run_once(world.config, world.log, adapter=PostgresAdapter())
     assert retry.status == "busy", retry
     assert world.source_row() == before
 
@@ -557,7 +560,7 @@ def test_a_fresh_log_ingests_after_a_drop(world, pruned):
         world.retention.prune(world.token)
     fresh = IngestLog2(world.stores[0].con, world.config)
     world.commit(10)
-    result = run_once(world.config, fresh)
+    result = run_once(world.config, fresh, adapter=PostgresAdapter())
     assert result.status == "drained", result
     assert_exactly_once(fresh, world.source, world.old_ids)
 

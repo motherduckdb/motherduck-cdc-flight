@@ -22,6 +22,7 @@ from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.backfill.table_actions import ActionResult, Refused, parse_lsn
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import ApplyConfig, lsn_text
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 TABLE = "public.orders"
 OWNER = af.Owner(
@@ -890,11 +891,11 @@ class RealAddCore:
                 raise RuntimeError("crashed with a durable open prefix")
 
         with pytest.raises(RuntimeError, match="durable open prefix"):
-            self.run_once(self.config, self.log, fault=crash)
+            self.run_once(self.config, self.log, fault=crash, adapter=PostgresAdapter())
         assert self.log.unit_position()["partial"]
 
     def drain(self):
-        assert self.run_once(self.config, self.log).status == "drained"
+        assert self.run_once(self.config, self.log, adapter=PostgresAdapter()).status == "drained"
         assert not self.log.unit_position()["partial"]
 
     def complete_unit(self):
@@ -1181,7 +1182,7 @@ class RealEpochCore:
                 raise RuntimeError("crashed with a durable open prefix")
 
         with pytest.raises(RuntimeError, match="durable open prefix"):
-            run_once(self.config, self.log, fault=crash)
+            run_once(self.config, self.log, fault=crash, adapter=PostgresAdapter())
         self.position = self.log.unit_position()
         assert self.position["partial"] and self.position["open_chunks"] > 0, self.position
         assert af.ensure_previews(self.log)

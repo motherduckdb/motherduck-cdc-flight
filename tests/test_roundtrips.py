@@ -524,7 +524,7 @@ def test_run_once_counts(stores, pg_phase1, drain_only_units):  # noqa: F811
     log, info = bootstrap_log(counting, base, create_objects=True)
     source.execute("INSERT INTO items SELECT i,'x','y' FROM generate_series(1,5) i")
     counting.take()
-    result = run_once(log.config, log, info=info)
+    result = run_once(log.config, log, info=info, adapter=PostgresAdapter())
     assert result.status == "drained" and result.transactions >= 2
     kinds = counting.take()
     flush = kinds.index("read:snapshot") - 1
@@ -590,7 +590,7 @@ def test_run_once_counts(stores, pg_phase1, drain_only_units):  # noqa: F811
     for n in (100, 200):
         source.execute(f"INSERT INTO items SELECT i,'x','y' FROM generate_series({n},{n + 1}) i")
         counting.take()
-        assert run_once(log.config, log, info=info).status == "drained"
+        assert run_once(log.config, log, info=info, adapter=PostgresAdapter()).status == "drained"
         kinds = counting.take()
         end = kinds.index("COMMIT", kinds.index("read:snapshot")) + 1
         assert kinds[end:] == finish
@@ -614,7 +614,7 @@ def test_key_projection_is_read_once_even_when_a_run_flushes_many_batches(stores
     for i in range(5):
         source.execute("INSERT INTO items VALUES (%s,'x','y')", [i])
     counting.take()
-    result = run_once(log.config, log, info=info)
+    result = run_once(log.config, log, info=info, adapter=PostgresAdapter())
     assert result.status == "drained"
     kinds = counting.take()
     assert kinds.count("read:snapshot") >= 3  # actual multiple payload appends
@@ -634,7 +634,7 @@ def test_cli_shaped_run_limits_registration_reads_to_setup_and_registry_refresh(
     assert log.registered_slot() == base.slot
     log.register(info.identity, info.initial_lsn, info.tables)
     assert counting.take().count("read:registration") == 1
-    assert run_once(log.config, log, info=info).status == "drained"
+    assert run_once(log.config, log, info=info, adapter=PostgresAdapter()).status == "drained"
     kinds = counting.take()
     assert kinds.count("read:registration") == 1  # fresh table-registry/hold snapshot
     log.register(info.identity, info.initial_lsn, info.tables)
@@ -675,7 +675,7 @@ def test_a_busy_run_checks_its_registration_again(counted, con):
     info = type(
         "Info", (), dict(identity=("system", 1), initial_lsn=0, tables=tables, timeline=None)
     )
-    assert run_once(config, other, info=info).status == "busy"
+    assert run_once(config, other, info=info, adapter=PostgresAdapter()).status == "busy"
     con.execute('UPDATE "rt"."rt".source SET system_id=\'another\'')
     with pytest.raises(SourceMismatch):
         other.register(("system", 1), 0, tables)
