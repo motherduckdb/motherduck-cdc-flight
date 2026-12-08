@@ -30,6 +30,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from cdc_flight.core import kinds
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply import deletes_mode, sql_fold, sql_path
 from cdc_flight.core.apply.apply import (
@@ -283,7 +284,7 @@ class Backfill(SqlWrite, Apply):
             raise ApplyError(f"{table} no longer matches its registered relation")
         rows = self.adapter.columns(self.pg, relation_id)
         columns = [
-            Column(n, mapping().duck_type(oid, mod, types, n in keys), oid, mod)
+            Column(n, mapping(self.reader.kind).duck_type(oid, mod, types, n in keys), oid, mod)
             for n, oid, mod, _ in rows
         ]
         return columns, {n: fmt for n, _, _, fmt in rows}
@@ -312,7 +313,11 @@ class Backfill(SqlWrite, Apply):
         current = {c.name: c for c in columns}
         for column in gen["columns"]:
             other = current.get(column.name)
-            if other is None or other.dtype != column.dtype or not mapping().kept(column, other):
+            if (
+                other is None
+                or other.dtype != column.dtype
+                or not mapping(self.reader.kind).kept(column, other)
+            ):
                 raise GenerationFailed(
                     f"source schema changed during backfill: column {column.name!r}"
                 )
@@ -730,7 +735,8 @@ class Backfill(SqlWrite, Apply):
                 if rows:
                     names = ",".join(quoted(c.name) for c in columns)
                     casts = ",".join(
-                        mapping().cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns)
+                        mapping(self.reader.kind).cast_sql(f"c{i}", c.dtype)
+                        for i, c in enumerate(columns)
                     )
                     self.con.execute(
                         f"INSERT INTO {current['target']} ({names},_cdc_commit_lsn,"
@@ -975,6 +981,7 @@ class Backfill(SqlWrite, Apply):
             current["keys"],
             types=current.get("types", TEXT_TYPES),
             exclusion=current.get("exclusion"),
+            kind=self.reader.kind,
         )
         if reason is not None:
             return self._fallback(reason, read)
@@ -995,7 +1002,7 @@ class Backfill(SqlWrite, Apply):
             self._write(
                 current,
                 columns,
-                SqlImages(batch, gen["relation_id"]),
+                SqlImages(batch, gen["relation_id"], kind=self.reader.kind),
                 guard=lease.guard,
                 commit_state=lambda: lease.progress_catchup(
                     gen,
@@ -1320,6 +1327,7 @@ class Backfill(SqlWrite, Apply):
         start=False (a retry or self-re-trigger) it only resumes, so a retry after
         an ambiguous publication never begins another generation."""
         run_id = run_id or uuid.uuid4().hex
+        kinds.same(self.adapter.kind, self.reader.kind)  # the adapter serves its own kind's store
         # External mode's retry state is per run, however long the instance.
         self._conflicts, self._chunk_rows = 0, self.config.chunk_rows
         relation_id, mode = self.registered(table, append_ok=True)

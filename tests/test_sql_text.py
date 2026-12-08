@@ -22,6 +22,7 @@ import json
 import os
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
@@ -1037,6 +1038,7 @@ def test_a_standby_append_copys_order_is_pinned(monkeypatch):
     monkeypatch.setattr(row_security, "guarded_read", guarded)
     backfill = Backfill.__new__(Backfill)
     backfill.adapter = PostgresAdapter()
+    backfill.reader = SimpleNamespace(kind="postgres")  # a postgres store's reader
     backfill.config = BackfillConfig(
         "s", ("public.t",), dsn="host=h dbname=d", allow_local=True, chunk_rows=2
     )

@@ -550,6 +550,7 @@ class ApplyRun(SqlWrite, Apply):
             {r.column.name for r in current.get("retired", ())},
             current.get("types", 1),
             current.get("exclusion"),
+            kind=self.reader.kind,
         )
         if reason is not None:
             return self._fallback(reason)
@@ -718,7 +719,7 @@ class ApplyRun(SqlWrite, Apply):
         self._unit_ends.update(u.end for u in page)
         if isinstance(batch, SqlBatch):
             self._sql_batch = batch
-            images = SqlImages(batch, relation_id)
+            images = SqlImages(batch, relation_id, kind=self.reader.kind)
             return Counted(batch.events, batch.commits), batch.columns, images, page[-1].end, None
         cut = None  # (unit start, Blocked): hold before this whole unit
         keyed = self._key_blocked_unit(current, batch, relation_id)

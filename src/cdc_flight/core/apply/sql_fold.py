@@ -28,7 +28,7 @@ fold for that batch, which raises or holds exactly as before.
 
 from dataclasses import dataclass
 
-from cdc_flight.core.adapter import mapping
+from cdc_flight.core.adapter import LEGACY, mapping
 from cdc_flight.core.runtime.config import quoted
 
 ABSENT, NULL, UNCHANGED, TEXT = range(4)  # format2's persisted cell tags
@@ -42,9 +42,9 @@ BASELINE_ERROR = "cdc apply: update of a row absent from the mirror lacks a full
 ORD = "(f.unit_start_lsn::HUGEINT*18446744073709551616+f.frame_ordinal)"
 
 
-def float_keys(columns, keys):
-    """The source kind's float key columns (TypeMapping.float_keys), grouped by canonical value."""
-    return mapping().float_keys(columns, keys)
+def float_keys(columns, keys, *, kind=LEGACY):
+    """The store's kind's float key columns (TypeMapping.float_keys), grouped by canonical value."""
+    return mapping(kind).float_keys(columns, keys)
 
 
 def literal(text):
@@ -96,12 +96,12 @@ def key_cell(p):
     return kind, value
 
 
-def _key_value(layout, name, p):
+def _key_value(layout, name, p, *, kind):
     """A key cell's value as the fold groups and writes it: a float key's -0 is 0
     (mirror.canonical_key, the same rule on the Python fold)."""
     value = key_cell(p)[1]
-    negative_zero = mapping().negative_zero  # the kind's -0 text (TypeMapping; None: no CASE)
-    if negative_zero is None or name not in float_keys(layout.columns, layout.keys):
+    negative_zero = mapping(kind).negative_zero  # the kind's -0 text (TypeMapping; None: no CASE)
+    if negative_zero is None or name not in float_keys(layout.columns, layout.keys, kind=kind):
         return value
     return f"CASE WHEN ({value})={literal(negative_zero)} THEN '0' ELSE ({value}) END"
 
@@ -120,7 +120,7 @@ class Layout:
         return self.names.index(name) + 1 if name in self.names else None
 
 
-def fold_sql(layout, relation_id, soft=False):
+def fold_sql(layout, relation_id, soft=False, *, kind=LEGACY):
     """SELECT over the CTE `frames` yielding Apply.stage's rows: c0..cN as PostgreSQL text
     plus _s_op, _s_known, _s_complete, _s_lsn, _s_ts.
 
@@ -158,7 +158,10 @@ def fold_sql(layout, relation_id, soft=False):
     events = (
         f"SELECT {ORD} AS ord,f.op,f.commit_lsn,f.commit_ts_us,"
         + ",".join(
-            [_key_value(layout, k, p) + f" AS k{j}" for j, (k, p) in enumerate(zip(keys, key_pos))]
+            [
+                _key_value(layout, k, p, kind=kind) + f" AS k{j}"
+                for j, (k, p) in enumerate(zip(keys, key_pos))
+            ]
             + per_event
         )
         + f" FROM frames f WHERE f.record_kind=1 AND f.relation_id={relation_id} "
@@ -446,13 +449,13 @@ def page_plan_sql(frames, relations, only=None):
     )
 
 
-def source_sql(layout, relation_id, frames, soft=False):
+def source_sql(layout, relation_id, frames, soft=False, *, kind=LEGACY):
     """The MERGE source: the fold, cast to the mirror types as Apply._merge casts."""
-    cast_sql = mapping().cast_sql
+    cast_sql = mapping(kind).cast_sql
     casts = ",".join(f"{cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(layout.columns))
     return (
         f"(WITH frames AS ({frames}) SELECT {casts},_s_op,_s_known,_s_complete,_s_lsn,_s_ts "
-        f"FROM ({fold_sql(layout, relation_id, soft)}))"
+        f"FROM ({fold_sql(layout, relation_id, soft, kind=kind)}))"
     )
 
 

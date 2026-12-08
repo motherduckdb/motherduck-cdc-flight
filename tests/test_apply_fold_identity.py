@@ -3,6 +3,7 @@ also when versions with different identities interleave in one batch (the per-ca
 identity memo must key on the version, and never outlive the call)."""
 
 import json
+from types import SimpleNamespace
 
 from cdc_flight.core.apply.apply import Apply
 
@@ -28,7 +29,11 @@ def test_full_old_follows_each_events_own_version():
     events = [event(1, "vi"), event(2, "vf"), event(3, "vi"), event(4, "vf")]
     current = {"columns": None, "keys": ["id"], "epoch": 1}
     usable, _, images, blocked = Apply.fold_batch(
-        object(), 101, current, events, descriptors=DESCRIPTORS
+        SimpleNamespace(reader=SimpleNamespace(kind="postgres")),
+        101,
+        current,
+        events,
+        descriptors=DESCRIPTORS,
     )
     assert blocked is None and usable is events and len(images) == 4
     assert [e["full_old"] for e in events] == [False, True, False, True]
@@ -38,7 +43,11 @@ def test_a_truncate_is_never_full_old_and_blocks():
     events = [event(1, "vf"), event(2, None, op="truncate")]
     current = {"columns": None, "keys": ["id"], "epoch": 1}
     usable, _, _, blocked = Apply.fold_batch(
-        object(), 101, current, events, descriptors=DESCRIPTORS
+        SimpleNamespace(reader=SimpleNamespace(kind="postgres")),
+        101,
+        current,
+        events,
+        descriptors=DESCRIPTORS,
     )
     assert blocked is not None and [e["commit_lsn"] for e in usable] == [1]
     assert events[0]["full_old"] is True

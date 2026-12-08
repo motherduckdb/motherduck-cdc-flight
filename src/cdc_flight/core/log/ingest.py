@@ -12,6 +12,7 @@ from time import perf_counter, thread_time  # timing lines only (tests fake `tim
 
 import duckdb
 
+from cdc_flight.core import kinds
 from cdc_flight.core.adapter import Position, role_of
 from cdc_flight.core.errors import SlotUnusable
 from cdc_flight.core.log.ingest_backend import Backend2
@@ -198,6 +199,7 @@ def run_once(config, log, *, adapter, info=None, fault=None, observe=None):
     observe = {} if observe is None else observe
     if getattr(log, "format_version", None) != 2:
         raise SourceMismatch("unsupported source protocol; recreate and re-backfill")
+    kinds.same(adapter.kind, log.kind)  # the adapter serves only a store of its own kind
     log.release_attempts = None  # This invocation must not inherit a previous cleanup count.
     try:
         return _run_once_marked(

@@ -256,6 +256,15 @@ FETCH_ROWS = 8192  # frame rows per fetchmany
 
 
 class UnitReader:
+    @property
+    def kind(self):
+        """The store's recorded kind (protocol_v2.source_kind, normalized by kinds.check), read
+        with the head on first use; never a default (D2 step 4h). Every TypeMapping lookup on
+        apply's and backfill's paths takes it."""
+        if "_kind" not in self.__dict__:
+            self.head()
+        return self.__dict__["_kind"]
+
     def __init__(self, con, config):
         self.con, self.config = con, config
         self.prefix = f"{quoted(config.database)}.{quoted(config.source_id)}."
@@ -279,7 +288,7 @@ class UnitReader:
             or json.loads(row[7]).get("format_version") != row[4]
         ):
             raise SourceMismatch("unsupported or unregistered source format")
-        kinds.check(row[9])
+        kinds.carry(self, kinds.check(row[9]), "_kind")  # the store's kind (`kind`)
         self._binding = stored_binding(row[8], row[6], self.config.source_id)
         binding = getattr(self.config, "text_binding", None)
         if binding is not None and row[6] != binding.digest.hex():

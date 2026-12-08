@@ -105,6 +105,7 @@ def append_batch(apply, relation_id, current, events, descriptors):
                     append=True,
                     types=current.get("types", 1),
                     hidden=exclusion.names,
+                    kind=apply.reader.kind,
                 )
             except Blocked as exc:
                 exc.commit_lsn = commit
@@ -206,7 +207,8 @@ def write_append(
             if path:
                 names = ",".join(quoted(c.name) for c in columns)
                 casts = ",".join(
-                    mapping().cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns)
+                    mapping(apply.reader.kind).cast_sql(f"c{i}", c.dtype)
+                    for i, c in enumerate(columns)
                 )
                 apply.con.execute(
                     f"INSERT INTO {target} ({names},_cdc_commit_lsn,_cdc_event_ordinal,"

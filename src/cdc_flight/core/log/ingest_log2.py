@@ -616,6 +616,14 @@ def _reach(chunks):
 
 
 class IngestLog2(LogBase):
+    @property
+    def kind(self):
+        """The store's recorded kind (protocol_v2.source_kind, normalized by kinds.check), read
+        with the protocol row on first use; never a default (D2 step 4h)."""
+        if "_kind" not in self.__dict__:
+            self._protocol()
+        return self.__dict__["_kind"]
+
     format_version = 2
 
     def __init__(self, con, config):
@@ -702,7 +710,7 @@ class IngestLog2(LogBase):
         ).fetchone()
         if row is None or row[10] != self.config.format_version or row[11] > READER:
             raise SourceMismatch("unsupported or unregistered source format")
-        kinds.check(row[12])
+        kinds.carry(self, kinds.check(row[12]), "_kind")  # the store's kind (`kind`)
         epoch, confirmed, anchor, revision, binding = row[:5]
         if binding != self.config.text_binding.digest.hex():
             raise SourceMismatch("source binding mismatch")
@@ -802,7 +810,7 @@ class IngestLog2(LogBase):
         ).fetchone()
         if row is None or row[0] not in READABLE or row[1] > READER:
             raise SourceMismatch("protocol binding or reader capability mismatch")
-        kinds.check(row[7])
+        kinds.carry(self, kinds.check(row[7]), "_kind")
         return row
 
     def protocol_changed(self, reason, recorded, observed, anchor, protocol=None):
@@ -2379,4 +2387,11 @@ class IngestLog2(LogBase):
         return stalled
 
     def reader(self):
-        return UnitReader(self.con, self.config)
+        """A UnitReader on this log's store. Both carry the store's kind; when this log has
+        read it, the reader's must agree (D2 step 4h)."""
+        reader = UnitReader(self.con, self.config)
+        if "_kind" in self.__dict__ and reader.kind != self.kind:
+            raise SourceMismatch(
+                f"the reader's store kind {reader.kind!r} isn't the log's {self.kind!r}"
+            )
+        return reader

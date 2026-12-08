@@ -49,8 +49,9 @@ class MirrorTypes(list):
         self.types, self.keys = types, keys
 
 
-def _compare(columns, source):
-    """[(column name, stored (oid, typmod), current (oid, typmod), verdict)]."""
+def _compare(columns, source, *, kind):
+    """[(column name, stored (oid, typmod), current (oid, typmod), verdict)]; `kind`: the
+    store's (apply's reader)."""
     out = []
     for column in columns:
         current = source.get(column.name)
@@ -58,13 +59,13 @@ def _compare(columns, source):
             continue  # dropped or renamed: reconcile holds that already, unchanged
         types, keys = getattr(columns, "types", TEXT_TYPES), getattr(columns, "keys", ())
         other = Column(
-            column.name, mapping().duck_type(*current, types, column.name in keys), *current
+            column.name, mapping(kind).duck_type(*current, types, column.name in keys), *current
         )
         if types != TEXT_TYPES:
-            other = kept_dtype(column, other)  # as reconcile: a stored text type is kept
+            other = kept_dtype(column, other, kind=kind)  # as reconcile: a stored text type is kept
         if other.dtype != column.dtype or (column.type_oid, column.typmod) == current:
             continue  # a mirror type change holds already; equal needs nothing
-        verdict = "widened" if mapping().kept(column, other) else "holds"
+        verdict = "widened" if mapping(kind).kept(column, other) else "holds"
         out.append((column.name, [column.type_oid, column.typmod], list(current), verdict))
     return out
 
@@ -76,7 +77,7 @@ def report(apply, pg, *, adapter):
     source = adapter.source_types(pg, [rid for rid, _, _ in mirrors])
     out = {}
     for relation_id, table, columns in mirrors:
-        found = _compare(columns, source.get(relation_id, {}))
+        found = _compare(columns, source.get(relation_id, {}), kind=apply.reader.kind)
         if found:
             out[table] = [dict(column=n, stored=s, current=c, verdict=v) for n, s, c, v in found]
     return out
@@ -101,7 +102,11 @@ def accept(apply, pg, table, *, adapter, confirm=None, dry_run=False, run_id="ac
     relation_id, columns = mirrors[table]
     found = [
         f
-        for f in _compare(columns, adapter.source_types(pg, [relation_id]).get(relation_id, {}))
+        for f in _compare(
+            columns,
+            adapter.source_types(pg, [relation_id]).get(relation_id, {}),
+            kind=apply.reader.kind,
+        )
         if f[3] == "holds"
     ]
     if not found:

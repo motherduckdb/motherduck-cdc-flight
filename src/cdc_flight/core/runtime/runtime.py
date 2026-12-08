@@ -111,7 +111,9 @@ def open_log(con, config, *, create=False, binding=None, unit_config=None, serve
             raise ValueError("registered source identity differs")
     except (ValueError, TypeError) as exc:
         raise SourceMismatch("registered source identity/config mismatch") from exc
-    return IngestLog2(con, configured)
+    log = IngestLog2(con, configured)
+    kinds.carry(log, kind, "_kind")  # the store's kind, read above (D2 step 4h)
+    return log
 
 
 def incomplete_bootstrap(config):
