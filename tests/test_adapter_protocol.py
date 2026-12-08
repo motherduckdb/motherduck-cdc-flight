@@ -426,7 +426,7 @@ def test_each_namespace_step_is_todays_function(monkeypatch, namespace, step, ar
 
 
 def test_the_role_is_cores_and_positions_names_are_the_same_objects():
-    """C1 (41, round-d2-step4c-plan): the role reads only the configured heartbeat writer."""
+    """D2 step 4c: the role is core's; it reads only the configured heartbeat writer."""
     from cdc_flight.sources.postgres import positions
 
     assert positions.role_of is core.role_of
@@ -467,7 +467,7 @@ def test_faults_and_standby_are_the_postgres_modules():
 
 
 def test_a_failed_standby_export_leaves_its_connection_to_the_core(monkeypatch):
-    """S1 (41, round-d2-step4-protocol-203): the standby backfill's recovery-conflict check asks
+    """D2 step 4: the standby backfill's recovery-conflict check asks
     the export's connection whether a FATAL closed it, so a failing export must not close or drop
     it; the core's `finally` closes the handle."""
     from cdc_flight.sources.postgres import faults, snapshot
@@ -504,7 +504,7 @@ def test_connect_names_its_purposes(monkeypatch):
         PostgresAdapter().connect("cfg", purpose="ingest")
 
 
-# SourceSnapshot.guarded classifies a row-security stop (41's ruling, round 4) -------------------
+# SourceSnapshot.guarded classifies a row-security stop (D2 step 4a) -------------------------------
 
 
 def _guarded_outcome(monkeypatch, raise_inside, *, filtered):

@@ -179,7 +179,7 @@ CAPABILITIES = {
     for name in ("adapter", "credentials", "deploy_spec", "stream", "types")
 }  # fmt: skip
 # What PostgresAdapter's members import (pinned exactly below): each is held to
-# CAPABILITY_IMPORTS too, since the core reaches them through the adapter (D2 step 4f, 41's Q1).
+# CAPABILITY_IMPORTS too, since the core reaches them through the adapter (D2 step 4f).
 MEMBER_TARGETS = {
     f"sources.postgres.{name}"
     for name in ("append_add", "capture", "capture_objects", "catalog", "chunks", "connect",
@@ -364,7 +364,7 @@ def test_only_the_kind_registry_imports_the_postgresql_type_mapping():
 
 def test_member_targets_are_exactly_what_the_adapters_members_import():
     assert adapter_member_imports() == MEMBER_TARGETS
-    # Exactly one exception (41, #210): a second needs this line edited too.
+    # Exactly one exception: a second needs this line edited too.
     assert set(MEMBER_TARGET_EXCEPTIONS) == {"sources.postgres.epoch"}
 
 

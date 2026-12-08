@@ -3,7 +3,7 @@
 - Every registered TypeMapping's float -0 rule agrees with its own canonical_key, and both folds
   read the one `negative_zero` (None: no normalization, the SQL fold omits its CASE).
 - No "-0" literal or NEGATIVE_ZERO is left in core: the folds take it from the mapping.
-- The tripwire (41): while sql_fold or mirror look a mapping up with no kind, the only registered
+- The tripwire: while sql_fold or mirror look a mapping up with no kind, the only registered
   TypeMapping is PostgreSQL's. D2 step 4h threads the store's recorded kind first; registering
   another kind's mapping before it fails here.
 """
@@ -55,7 +55,7 @@ def test_the_sql_folds_case_uses_the_mappings_text_and_none_omits_it(monkeypatch
 
 
 def test_no_negative_zero_literal_or_constant_is_left_in_core():
-    """3e's point 2: the differentials prove the two folds agree, not that both moved."""
+    """The differentials prove the two folds agree, not that both moved: so no -0 is left."""
     found = []
     for path in sorted((SRC / "core").rglob("*.py")):
         text = path.read_text()
@@ -89,7 +89,7 @@ def _kindless_lookups():
 
 
 def test_tripwire_kindless_fold_lookups_need_postgresql_to_be_the_only_mapping():
-    """41 (round 2 of round-d2-step4f-types-plan): until D2 step 4h threads the store's recorded
+    """Until D2 step 4h threads the store's recorded
     kind through sql_fold and mirror, a kindless lookup is PostgreSQL's, so no other kind may
     register a TypeMapping. When 4h removes the kindless lookups, this relaxes by itself."""
     if _kindless_lookups():

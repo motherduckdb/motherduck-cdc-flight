@@ -510,7 +510,7 @@ def test_canary_a_member_brings_only_its_own_imports():
 
 
 def test_canary_a_namespace_members_whole_module_closure_counts():
-    """41, round-d2-step4c-plan round 2: a namespace property (adapter.replica: slots.Replica)
+    """D2 step 4c: a namespace property (adapter.replica: slots.Replica)
     brings its module's whole closure, so a write imported by any step of the namespace's
     module, or anything it imports, is in the reach of a command that uses the namespace."""
     adapter = CANARY_ADAPTER + (
@@ -573,7 +573,7 @@ def test_canary_a_factory_that_does_more_than_import_and_return_fails():
         "def f(adapter):\n    adapter.__dict__\n",
         "def f(self):\n    a = self.adapter\n",
         "from cdc_flight.core import adapter\n",
-        # A registry factory named or reached by a string (41, round-d2-step40-202 F1):
+        # A registry factory named or reached by a string (D2 step 4):
         "from cdc_flight.core.kinds import _canary_adapter\nx = _canary_adapter()\n",
         "def f(kinds):\n    x = kinds._canary_adapter()\n",
         "def f(kind):\n    x = vars(kind)['adapter']()\n",
