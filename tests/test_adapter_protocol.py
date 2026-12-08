@@ -363,6 +363,17 @@ DELEGATES = [
 ]  # fmt: skip
 
 
+def test_capture_add_remedy_is_publish_statement_in_keyed_add_tables_words(monkeypatch):
+    """D2 step 4f: the member wraps capture.publish_statement (looked up at call time)."""
+    from cdc_flight.sources.postgres import capture
+
+    seen = []
+    monkeypatch.setattr(capture, "publish_statement", lambda *a: seen.append(a) or "STMT;")
+    text = PostgresAdapter().capture_add_remedy("pub", "shop.t", where=" on the primary")
+    assert text == "not in the publication; ask the DBA to run on the primary: STMT;"
+    assert seen == [("pub", "shop", "t")]
+
+
 def test_drop_capture_object_is_todays_drop(monkeypatch):
     """drop_object returns nothing; the member passes the call through unchanged."""
     from cdc_flight.sources.postgres import capture_objects

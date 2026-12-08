@@ -511,6 +511,12 @@ class SourceAdapter(Protocol):
         kind without `append_snapshot` returns the capability text."""
         ...
 
+    def capture_add_remedy(self, capture_set, table: str, *, where: str) -> str:
+        """The owner's text when a keyed add-table finds the table outside the capture set:
+        what to run, and `where` (core's " on the primary" for replica capture, else ""). Pure:
+        no session. A kind whose `captured` is always True never reaches it."""
+        ...
+
     def source_types(self, session, relation_ids) -> dict:
         """Each table's live columns' (type_id, type_modifier), {relation_id: {name: (type_id,
         type_modifier)}}: the type identity report's source side. Both are the kind's own, as in

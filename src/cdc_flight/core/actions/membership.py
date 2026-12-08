@@ -302,8 +302,7 @@ def add_table(
             return MembershipResult(
                 "refused",
                 table,
-                f"not in the publication; ask the DBA to run{on_primary(log)}: "
-                f"ALTER PUBLICATION {quoted(publication)} ADD TABLE {quoted(schema)}.{quoted(name)};",
+                adapter.capture_add_remedy(publication, table, where=on_primary(log)),
             )
         row = _row(log, relation_id=relation_id)
         current = row["held_reason"] if row else None

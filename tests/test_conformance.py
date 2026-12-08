@@ -760,6 +760,19 @@ def test_a_keyed_table_is_refused_for_append_add_whatever_the_capture_set(harnes
                       bool)  # fmt: skip
 
 
+def test_a_table_outside_the_capture_set_gets_the_owners_remedy(harness):
+    """D2 step 4f: keyed add-table's text when `captured` is False. A kind that captures every
+    table never reaches it."""
+    rid = harness.create_table("a", [("id", "int"), ("n", "int")], ["id"])
+    capture_set = harness.config().publication
+    if harness.adapter.kind == "memory":  # captures every table: the remedy is never reached
+        assert harness.adapter.captured(harness.session, capture_set, rid) is True
+        return
+    # Pure (no session): the harness's own tables are in its publication, so ask directly.
+    text = harness.adapter.capture_add_remedy(capture_set, harness.qualified("a"), where="")
+    assert text.startswith("not in the publication; ask the DBA to run: ")
+
+
 def test_capture_objects_have_delete_sources_shape(harness):
     found = harness.adapter.capture_objects(harness.session, harness.config())
     assert {"database", "can_replicate", "slots", "publication", "heartbeat"} <= set(found)

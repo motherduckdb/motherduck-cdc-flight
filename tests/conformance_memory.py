@@ -257,6 +257,10 @@ class MemoryAdapter:
         keyed = self._table(session, found[0]).key
         return f"{table} has a key: add it keyed, not in append mode" if keyed else None
 
+    def capture_add_remedy(self, capture_set, table, *, where):
+        """Never reached: every table is captured."""
+        raise AssertionError("a memory source captures every table")
+
     def source_types(self, session, relation_ids):
         """type_id 0 and type_modifier -1, as in `columns`."""
         return {

@@ -75,6 +75,7 @@ class SourceAdapter(Protocol):
     def captured(self, session, capture_set, relation_id) -> bool      # in the capture set (the publication)
     def append_add_refusal(self, session, capture_set, table, found, *, where) -> str | None
     def source_types(self, session, relation_ids) -> dict  # {relation_id: {name: (type_id, type_modifier)}}
+    def capture_add_remedy(self, capture_set, table, *, where) -> str  # since 4f: keyed add's "not captured" text
     faults      # property (K2): STOPPED, DRIVER_ERROR, recovery_conflict(exc, session), database_dropped(exc),
                 # in_use(exc) (since 4d: a drop refused while a reader holds the object)
     standby     # property: read-replica mode's steps, PostgreSQL only; SourceMismatch without `standby`
