@@ -167,7 +167,9 @@ def _out(inputs, status, detail, *, run_id, **extra):
     )
 
 
-def perform(log, config, inputs, *, run_id, actor, owner, run=None, started_by=None, wait=WAIT):
+def perform(
+    log, config, inputs, *, adapter, run_id, actor, owner, run=None, started_by=None, wait=WAIT
+):
     run = run or Run()
     values = inputs.values
     epoch, _, lifecycle, *_ = source_row(log)
@@ -187,7 +189,7 @@ def perform(log, config, inputs, *, run_id, actor, owner, run=None, started_by=N
         return stop("already", f"source {owner.source_id} was deleted")
     if inputs.dry_run:
         try:
-            observed = with_position(log, preview_delete(config, log))
+            observed = with_position(log, preview_delete(config, log, adapter=adapter))
         except Refused as exc:  # a conflicting observation key: no write
             return stop("refused", str(exc))
         lists = dict(
@@ -234,7 +236,13 @@ def perform(log, config, inputs, *, run_id, actor, owner, run=None, started_by=N
     run.step("act", "running", effect=f"table:{owner.database}.{owner.source_id}.source")
     try:
         result = delete_source(
-            config, log, run_id=run_id, claim=claim, wait=wait, started_by=started_by
+            config,
+            log,
+            adapter=adapter,
+            run_id=run_id,
+            claim=claim,
+            wait=wait,
+            started_by=started_by,
         )
     except Refused as exc:
         run.step("act", "ok")
@@ -355,8 +363,9 @@ def cleanup_ops(con, owner, inputs, out, run):
     return out
 
 
-def main(owner, environ=None):
-    """Exit codes: 0 done, already, would or waiting; 2 refused; 1 failed."""
+def main(owner, environ=None, *, adapter):
+    """Exit codes: 0 done, already, would or waiting; 2 refused; 1 failed. `adapter` is the
+    source kind's adapter, built by cli's delete-source entry (D2 step 4d)."""
     environ = os.environ if environ is None else environ
     run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/delete-source.mmd
     try:
@@ -405,6 +414,7 @@ def main(owner, environ=None):
                     log,
                     log.config,  # the recorded binding/unit config, plus this run's DSN
                     inputs,
+                    adapter=adapter,
                     run_id=run_id,
                     actor=actor,
                     owner=owner,

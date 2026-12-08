@@ -6,11 +6,11 @@ is decided in core (core/actions/delete_source.py), the only caller of drop_obje
 capture (preflight, ingest, epoch, table-membership) never reach these drops.
 """
 
-import psycopg2.errors
 from psycopg2 import sql
 
 from cdc_flight.core.runtime.config import table_name
 from cdc_flight.sources.postgres.connect import query
+from cdc_flight.sources.postgres.faults import in_use  # noqa: F401 (moved to faults in D2 step 4d)
 from cdc_flight.sources.postgres.positions import current_lsn, role_of
 
 CAN_REPLICATE = (
@@ -72,8 +72,3 @@ def drop_object(pg, item):
             pg,
             sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(*table_name(item["name"]))),
         )
-
-
-def in_use(exc):
-    """Whether a drop failed because the object is in use (a reader attached): retry later."""
-    return isinstance(exc, psycopg2.errors.ObjectInUse)

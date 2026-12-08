@@ -32,7 +32,10 @@ CALLERS = {
     "drop_slot": {("sources.postgres.epoch", "_drop_quietly")},  # the new-epoch path's cleanup
 }
 # delete-source's drops of the slots, publication and heartbeat table (capture_objects, G2d).
+# Since D2 step 4d core drops through the adapter: delete_source calls the member, and only the
+# member names capture_objects.drop_object.
 DROP_OBJECT_CALLERS = {("core.actions.delete_source", "delete_source")}
+DROP_OBJECT_NAMERS = {"sources.postgres.adapter"}
 
 
 def _module(path):
@@ -64,13 +67,24 @@ def test_only_the_known_paths_call_the_capture_writes(name):
 
 
 def test_only_delete_source_calls_drop_object():
-    found = set()
+    """Two layers: only the adapter's member names drop_object (as an import, a bare call or an
+    attribute) outside capture_objects.py, and only core delete_source calls the member."""
+    namers, callers = set(), set()
     for path in SRC.rglob("*.py"):
         if path.name == "capture_objects.py" or is_shim(path):
             continue
         tree = ast.parse(path.read_text())
-        found |= {(_module(path), fn) for fn, _ in _calls(tree, "drop_object", "capture_objects")}
-    assert found == DROP_OBJECT_CALLERS
+        for node in ast.walk(tree):
+            named = (
+                (isinstance(node, ast.Name) and node.id == "drop_object")
+                or (isinstance(node, ast.Attribute) and node.attr == "drop_object")
+                or (isinstance(node, ast.alias) and node.name == "drop_object")
+            )
+            if named:
+                namers.add(_module(path))
+        callers |= {(_module(path), fn) for fn, _ in _calls(tree, "drop_capture_object", "adapter")}
+    assert namers == DROP_OBJECT_NAMERS
+    assert callers == DROP_OBJECT_CALLERS
 
 
 def test_delete_source_drops_only_what_its_guard_decided():
@@ -85,7 +99,7 @@ def test_delete_source_drops_only_what_its_guard_decided():
     ]
     (loop,) = loops
     module = ast.Module(body=[fn], type_ignores=[])
-    calls = [line for _, line in _calls(module, "drop_object", "capture_objects")]
+    calls = [line for _, line in _calls(module, "drop_capture_object", "adapter")]
     assert calls and all(loop.lineno < line <= loop.end_lineno for line in calls)
     checks = [
         n.lineno

@@ -1542,6 +1542,7 @@ def delete(core, *, dry_run, preview=None):
         actor="flight:test",
         owner=core.owner,
         wait=0,
+        adapter=PostgresAdapter(),
     )
 
 

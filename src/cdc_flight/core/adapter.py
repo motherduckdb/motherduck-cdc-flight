@@ -473,6 +473,20 @@ class SourceAdapter(Protocol):
         a decision. A kind may return []. PostgreSQL: its replication slots."""
         ...
 
+    # Delete-source's reads and drops (D2 step 4d: every kind) ----------------------------------
+
+    def capture_objects(self, session, config) -> dict:
+        """Read only: what delete-source decides from. {database, can_replicate, slots:
+        {name: (plugin, database, active, retained bytes)}, publication, heartbeat}, the last
+        two this role's USAGE on each object's owner ([] when the object is absent). A kind with
+        no capture objects reports none, and then `drop_capture_object` is never called."""
+        ...
+
+    def drop_capture_object(self, session, item) -> None:
+        """Drop one capture object core delete_source decided is ours: {kind, name}. Only
+        delete-source calls it, after its guard."""
+        ...
+
     # Backfill's reads (D2 step 4: every kind) ------------------------------------------------
 
     def relation_name(self, session, relation_id) -> list:
@@ -523,7 +537,8 @@ class SourceAdapter(Protocol):
     def faults(self):
         """The driver's error classes and predicates (K2): STOPPED and DRIVER_ERROR (each an
         exception class or a tuple of classes: what `except` takes), recovery_conflict(exc,
-        session) and database_dropped(exc)."""
+        session), database_dropped(exc) and in_use(exc): a drop refused because a reader
+        holds the object (retry later; since 4d)."""
         ...
 
     @property
