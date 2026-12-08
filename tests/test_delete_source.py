@@ -526,10 +526,11 @@ def test_delete_lines_match_the_chart(stores, populated, capsys):  # noqa: F811
 def test_the_failure_path_never_reads_a_tombstoned_slot(monkeypatch):
     """`observe_after_failure` skips a deleting source's slot."""
     from cdc_flight.core.log import ingest
-    from cdc_flight.sources.postgres import session
+    from cdc_flight.sources.postgres import connect
 
-    # Ingest connects through the session capability (R5d): the hook goes there.
-    monkeypatch.setattr(session, "connect", lambda *a, **k: pytest.fail("connected"))
+    # Ingest connects through the adapter's "plain" purpose, connect.connect (D2 step 4c): the
+    # hook goes there.
+    monkeypatch.setattr(connect, "connect", lambda *a, **k: pytest.fail("connected"))
     observe = {}
     ingest.observe_after_failure(None, "deleted:shop", observe, adapter=PostgresAdapter())
     assert observe == {"lifecycle": "deleting_or_deleted"}
