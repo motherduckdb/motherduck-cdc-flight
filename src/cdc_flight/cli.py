@@ -400,7 +400,8 @@ def table_membership_main(args):
     except (TypeError, ValueError):
         raise SystemExit("table-membership needs valid owner settings (--owner)") from None
     require_token()
-    raise SystemExit(membership_flight.main(owner))
+    adapter = kinds.resolved().adapter()  # the source kind's adapter: the table's source reads
+    raise SystemExit(membership_flight.main(owner, adapter=adapter))
 
 
 def quarantine_main(args):

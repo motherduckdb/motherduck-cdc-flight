@@ -256,7 +256,15 @@ def append_table(pair, stores, cfg, log, standby_backfill_, *, rows=6, **config)
     declare_all(log)
     log.forget()
     apply = ApplyRun(stores[0].con, replace(backfill.config, tables=(table,)))
-    added = add_table(log, apply, pair["standby"], pair["publication"], table, mode="append")
+    added = add_table(
+        log,
+        apply,
+        pair["standby"],
+        pair["publication"],
+        table,
+        mode="append",
+        adapter=PostgresAdapter(),
+    )
     assert added.status in ("added", "adopted"), added
     snap = Backfill(
         stores[0].con,

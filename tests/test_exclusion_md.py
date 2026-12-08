@@ -59,11 +59,15 @@ def test_column_exclusion_end_to_end(stores, populated2, monkeypatch):  # noqa: 
     assert "v" in mirror_columns(apply, oid)
 
     # 1. The "Change excluded columns" action: a dry run, then the real run.
-    dry = membership.exclude_columns(log, backfill, pg, big, ("v",), dry_run=True)
+    dry = membership.exclude_columns(
+        log, backfill, pg, big, ("v",), dry_run=True, adapter=PostgresAdapter()
+    )
     assert dry.status == "would" and dry.observed["resync"] is False, dry
     literal = dry.observed["confirm"]
     assert dry.next_steps == [f"type exactly: {literal}"]
-    done = membership.exclude_columns(log, backfill, pg, big, ("v",), confirm=literal)
+    done = membership.exclude_columns(
+        log, backfill, pg, big, ("v",), confirm=literal, adapter=PostgresAdapter()
+    )
     assert done.status == "excluded", done
 
     # 2. A write with the sentinel: excluded at ingest, the mirror column dropped.
@@ -107,9 +111,13 @@ def test_column_exclusion_end_to_end(stores, populated2, monkeypatch):  # noqa: 
     # 5. The action removes the exclusion: the resync waits for ingest, then publishes
     # a mirror with the column.
     literal = ex.confirmation(big, ())
-    dry = membership.exclude_columns(log, backfill, pg, big, (), dry_run=True)
+    dry = membership.exclude_columns(
+        log, backfill, pg, big, (), dry_run=True, adapter=PostgresAdapter()
+    )
     assert dry.status == "would" and dry.observed["resync"] is True, dry
-    done = membership.exclude_columns(log, backfill, pg, big, (), confirm=literal)
+    done = membership.exclude_columns(
+        log, backfill, pg, big, (), confirm=literal, adapter=PostgresAdapter()
+    )
     assert done.status == "excluded_resync", done
     waiting = backfill.run_table(big, max_chunks=1)
     assert (waiting.status, waiting.generation) == ("waiting_for_ingest", ""), waiting

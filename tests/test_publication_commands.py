@@ -391,7 +391,12 @@ class Retired:
         recreate(source, "t_type")
         add_to_publication(source, ingest, "t_type")
         ingest_once(ingest, log)
-        assert add_table(log, apply, source.con, ingest.publication, self.table).status == "adopted"
+        assert (
+            add_table(
+                log, apply, source.con, ingest.publication, self.table, adapter=PostgresAdapter()
+            ).status
+            == "adopted"
+        )
         self.relation_id, _ = backfill.registered(self.table)
         assert self.relation_id != self.old_id
         drive(backfill, self.table, ingest, log, until="waiting_for_marker")

@@ -13,6 +13,7 @@ import pytest
 from cdc_flight.core.actions import membership
 from cdc_flight.core.errors import PreflightError
 from cdc_flight.sources.postgres import capture, catalog, reads
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 TABLE, OID, PUB = "shop.t", 4242, "cdc_pub"
 FOUND = (OID, "r", "d", True)
@@ -58,7 +59,7 @@ def source(monkeypatch):
 
 
 def refusal(log):
-    return membership._append_refusal(log, "pg", PUB, TABLE, FOUND)
+    return membership._append_refusal(log, "pg", PUB, TABLE, FOUND, adapter=PostgresAdapter())
 
 
 def test_a_key_means_add_it_keyed(source):

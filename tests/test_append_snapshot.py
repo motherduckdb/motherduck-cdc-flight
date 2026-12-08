@@ -111,6 +111,7 @@ def _setup(schema_source, name="t_app", *, rows=("a", "a", None, "b"), ignore_de
         table,
         mode="append",
         ignore_deletes=ignore_deletes,
+        adapter=PostgresAdapter(),
     )
     assert added.status in ("added", "adopted"), added
     config = dataclasses.replace(backfill.config, publication=ingest.publication)
@@ -609,7 +610,9 @@ def test_the_kept_aside_bound_covers_a_retired_mirror(schema_source):  # noqa: F
     add_to_publication(source, ingest, name)
     ingest_once(ingest, log)
     log.forget()
-    added = add_table(log, apply, source.con, ingest.publication, table, mode="append")
+    added = add_table(
+        log, apply, source.con, ingest.publication, table, mode="append", adapter=PostgresAdapter()
+    )
     assert added.status in ("added", "adopted", "reactivated"), added
     stale = f"{name}__gen_deadbeef"
     apply.con.execute(f'CREATE TABLE {apply.mirror}."{schema}"."{stale}" (v int)')

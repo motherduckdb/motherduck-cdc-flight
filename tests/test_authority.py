@@ -260,7 +260,7 @@ REACH = {command: reach(command) for command in COMMANDS}
 def test_a_command_reaches_the_adapter_module_only_where_it_builds_one():
     """The composite adapter's module joins a command's reach only where its cli entry builds
     one (backfill since D2 step 4a; ingest since 4b, whose entry `main` preflight shares;
-    delete-source since 4d), and then
+    delete-source since 4d; table-membership since 4e), and then
     only with its module-level imports: each member's imports count where a member is used
     (authority_scan, member-level reach)."""
     assert {c for c in COMMANDS if "sources.postgres.adapter" in REACH[c]} == {
@@ -268,6 +268,7 @@ def test_a_command_reaches_the_adapter_module_only_where_it_builds_one():
         "delete-source",
         "ingest",
         "preflight",
+        "table-membership",
     }
 
 
@@ -615,10 +616,27 @@ KINDS = {"canary": Kind(adapter=_canary_adapter)}
         ("canary_mod", "def f(self, adapter):\n    self.adapter = adapter\n"),
         ("canary_mod", "def f(self):\n    self.adapter.read(1)\n"),
         ("cli", "def backfill_main(args):\n    adapter = kind.adapter()\n"),
+        ("core.ops.tables_cli", "def main():\n    adapter = kind.adapter()\n"),  # 4e
     ],
 )
 def test_canary_the_allowed_moves_pass(module, text):
     assert adapter_moves(module, text, CANARY_REGISTRY) == []
+
+
+@pytest.mark.parametrize(
+    "module, text",
+    [
+        ("core.ops.tables_cli", "def _types(args):\n    adapter = kind.adapter()\n"),
+        ("core.ops.label_cli", "def main():\n    adapter = kind.adapter()\n"),
+        ("core.actions.membership", "def add_table():\n    adapter = kind.adapter()\n"),
+        ("cli", "def helper(args):\n    adapter = kind.adapter()\n"),
+    ],
+)
+def test_canary_a_build_outside_the_builder_sites_fails(module, text):
+    """D2 step 4e: the one builder outside cli's ENTRY functions is core.ops.tables_cli:main.
+    Another function there, a `main` elsewhere, a non-cli module and a non-ENTRY cli function
+    all fail."""
+    assert adapter_moves(module, text, CANARY_REGISTRY) != []
 
 
 # Modules no Flight command imports, each with its reason. A stale entry (a module that

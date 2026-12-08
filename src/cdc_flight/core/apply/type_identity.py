@@ -19,7 +19,6 @@ import json
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply.apply import ApplyError, LeaseBusy, table_name
 from cdc_flight.core.apply.mirror import TEXT_TYPES, Column, kept_dtype
-from cdc_flight.sources.postgres import catalog as pg_catalog
 
 
 def _mirrors(apply):
@@ -70,11 +69,11 @@ def _compare(columns, source):
     return out
 
 
-def report(apply, pg):
+def report(apply, pg, *, adapter):
     """{table: [{column, stored, current, verdict}]} for every mirror table with a
     difference. Read-only."""
     mirrors = _mirrors(apply)
-    source = pg_catalog.source_types(pg, [rid for rid, _, _ in mirrors])
+    source = adapter.source_types(pg, [rid for rid, _, _ in mirrors])
     out = {}
     for relation_id, table, columns in mirrors:
         found = _compare(columns, source.get(relation_id, {}))
@@ -91,7 +90,7 @@ def confirmation(table, found):
     return f"ACCEPT TYPES {table} {_digest(found)}"
 
 
-def accept(apply, pg, table, *, confirm=None, dry_run=False, run_id="accept-types"):
+def accept(apply, pg, table, *, adapter, confirm=None, dry_run=False, run_id="accept-types"):
     """Rewrite the stored source type of `table`'s `holds` columns to the current one.
     A dry run returns the change and the confirmation text; a real run needs exactly
     that text (so it acts only on the change the dry run showed)."""
@@ -102,7 +101,7 @@ def accept(apply, pg, table, *, confirm=None, dry_run=False, run_id="accept-type
     relation_id, columns = mirrors[table]
     found = [
         f
-        for f in _compare(columns, pg_catalog.source_types(pg, [relation_id]).get(relation_id, {}))
+        for f in _compare(columns, adapter.source_types(pg, [relation_id]).get(relation_id, {}))
         if f[3] == "holds"
     ]
     if not found:

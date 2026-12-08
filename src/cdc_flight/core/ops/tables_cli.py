@@ -22,11 +22,11 @@ def main():
     import os
     from dataclasses import asdict
 
+    from cdc_flight.core import kinds
     from cdc_flight.core.apply.apply import Apply
     from cdc_flight.core.runtime.chain import blank_to_unset
     from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig, required
     from cdc_flight.core.runtime.runtime import open_log
-    from cdc_flight.sources.postgres import session
 
     parser = argparse.ArgumentParser(prog="cdc-flight-tables")
     parser.add_argument(
@@ -93,8 +93,11 @@ def main():
         raise SystemExit("MOTHERDUCK_TOKEN is required; browser login is disabled")
     if args.action == "releases":
         return _releases(args)
+    # The source kind's adapter: add's and the type report's source reads. This `main` is the
+    # one builder outside cli's ENTRY functions (tests/authority_scan.py, D2 step 4e).
+    adapter = kinds.resolved().adapter()
     if args.action in ("types", "accept-types"):
-        return _types(args)
+        return _types(args, adapter=adapter)
     table_name(args.table)
     if args.action not in ("add", "remove"):
         return _table_action(args)
@@ -110,7 +113,7 @@ def main():
         if args.action == "remove":
             result = remove_table(log, apply, args.table, force=args.force)
         else:
-            pg = session.connect(config)
+            pg = adapter.connect(config, purpose="plain")
             result = add_table(
                 log,
                 apply,
@@ -119,6 +122,7 @@ def main():
                 args.table,
                 mode=args.mode,
                 ignore_deletes=args.ignore_deletes,
+                adapter=adapter,
             )
     finally:
         if pg is not None:
@@ -156,14 +160,13 @@ def _releases(args):
         con.close()
 
 
-def _types(args):
+def _types(args, *, adapter):
     """`types`: the pre-deploy type identity report (read-only, every mirror table).
     `accept-types --table T [--dry-run] [--confirm TEXT]`: accept one table's source
     retype (type_identity.accept). The source's catalog is read with the DSN secret."""
     from cdc_flight.core.apply import type_identity
     from cdc_flight.core.apply.apply import Apply
     from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
-    from cdc_flight.sources.postgres import session
 
     config, apply_config = IngestConfig.from_env(), ApplyConfig.from_env()
     con = duckdb.connect(f"md:{apply_config.mirror_database}?attach_mode=single")
@@ -172,12 +175,12 @@ def _types(args):
         con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
         con.execute("SET TimeZone='UTC'")
         apply = Apply(con, apply_config)
-        pg = session.connect(config)
+        pg = adapter.connect(config, purpose="plain")
         if args.action == "types":
-            print(json.dumps(type_identity.report(apply, pg)))
+            print(json.dumps(type_identity.report(apply, pg, adapter=adapter)))
             return
         result = type_identity.accept(
-            apply, pg, args.table, confirm=args.confirm, dry_run=args.dry_run
+            apply, pg, args.table, adapter=adapter, confirm=args.confirm, dry_run=args.dry_run
         )
     finally:
         if pg is not None:

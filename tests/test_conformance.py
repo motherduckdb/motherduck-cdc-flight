@@ -727,6 +727,38 @@ def test_faults_have_k2s_shape(harness):
     assert faults.in_use(ValueError()) is False  # since 4d: delete-source's retry-later
 
 
+# Table membership's reads (D2 step 4e) ---------------------------------------------------------
+
+
+def test_resolve_finds_a_table_by_name_and_its_relation_id_comes_first(harness):
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    namespace, name = harness.qualified("a").split(".")
+    found = harness.adapter.resolve(harness.session, namespace, name)
+    assert found is not None and found[0] == rid  # core reads only found[0]
+    assert harness.adapter.resolve(harness.session, namespace, "no_such_table") is None
+    info = harness.adapter.validate_table(harness.session, harness.qualified("a"), found)
+    assert info["oid"] == rid and list(info["keys"]) == ["id"]
+
+
+def test_source_types_name_each_live_column_with_the_kinds_type_ids(harness):
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    types = harness.adapter.source_types(harness.session, [rid])
+    assert set(types[rid]) == {"id", "v"}
+    assert all(len(pair) == 2 for pair in types[rid].values())
+
+
+def test_a_keyed_table_is_refused_for_append_add_whatever_the_capture_set(harness):
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    namespace, name = harness.qualified("a").split(".")
+    found = harness.adapter.resolve(harness.session, namespace, name)
+    text = harness.adapter.append_add_refusal(
+        harness.session, harness.config().publication, harness.qualified("a"), found, where=""
+    )
+    assert "add it keyed, not in append mode" in text
+    assert isinstance(harness.adapter.captured(harness.session, harness.config().publication, rid),
+                      bool)  # fmt: skip
+
+
 def test_capture_objects_have_delete_sources_shape(harness):
     found = harness.adapter.capture_objects(harness.session, harness.config())
     assert {"database", "can_replicate", "slots", "publication", "heartbeat"} <= set(found)

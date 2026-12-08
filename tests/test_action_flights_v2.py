@@ -610,7 +610,18 @@ class FakeMembership:
         monkeypatch.setattr(membership, "add_table", self.add_table)
 
     def add_table(
-        self, log, apply, pg, publication, table, *, dry_run=False, check=None, consume=None, wait=0
+        self,
+        log,
+        apply,
+        pg,
+        publication,
+        table,
+        *,
+        adapter,
+        dry_run=False,
+        check=None,
+        consume=None,
+        wait=0,
     ):
         unit = dict(self.position)
         if unit.get("partial"):  # before any read, fence, consume or registry change
@@ -732,6 +743,7 @@ def remove(core, *, dry_run, preview=None):
         owner=MEMBER_OWNER,
         trigger=Trigger(),
         wait=0,
+        adapter=PostgresAdapter(),
     )
 
 
@@ -942,6 +954,7 @@ def add(core, *, dry_run, preview=None):
         owner=core.owner,
         trigger=Trigger(),
         wait=0,
+        adapter=PostgresAdapter(),
     )
 
 

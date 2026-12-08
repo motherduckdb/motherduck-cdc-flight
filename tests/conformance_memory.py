@@ -239,6 +239,32 @@ class MemoryAdapter:
     def drop_capture_object(self, session, item):
         raise AssertionError("a memory source has no capture objects to drop")
 
+    # Table membership's reads (D2 step 4e) -------------------------------------------------------
+
+    def resolve(self, session, namespace, name):
+        table = session.tables.get(name)
+        return None if table is None else (table.oid,)
+
+    def validate_table(self, session, name, found, **options):
+        table = self._table(session, found[0])
+        return dict(oid=found[0], keys=list(table.key))
+
+    def captured(self, session, capture_set, relation_id):
+        """Every table is captured."""
+        return True
+
+    def append_add_refusal(self, session, capture_set, table, found, *, where):
+        keyed = self._table(session, found[0]).key
+        return f"{table} has a key: add it keyed, not in append mode" if keyed else None
+
+    def source_types(self, session, relation_ids):
+        """type_id 0 and type_modifier -1, as in `columns`."""
+        return {
+            t.oid: {c: (0, -1) for c in t.columns}
+            for t in session.tables.values()
+            if t.oid in relation_ids
+        }
+
     # Backfill's reads ----------------------------------------------------------------------------
 
     @staticmethod
