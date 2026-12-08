@@ -23,6 +23,7 @@ from cdc_flight.core.actions.action_types import parse_lsn
 from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import lsn_text
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 SPEC = json.loads((ROOT / "flights/actions.json").read_text())
@@ -163,7 +164,8 @@ MAINS = {
     "quarantine": qf.main,
     "table-membership": mf.main,
     "epoch": ef.main,
-    "delete-source": dsf.main,
+    # delete-source takes its kind's adapter from cli (D2 step 4d); a refusal never uses it.
+    "delete-source": lambda owner, environ: dsf.main(owner, environ, adapter=PostgresAdapter()),
 }
 
 
