@@ -731,7 +731,8 @@ def test_faults_have_k2s_shape(harness):
 
 
 def test_resolve_finds_a_table_by_name_and_its_relation_id_comes_first(harness):
-    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    # No TOAST-capable column: PostgreSQL's validate_table refuses one without REPLICA IDENTITY FULL.
+    rid = harness.create_table("a", [("id", "int"), ("n", "int")], ["id"])
     namespace, name = harness.qualified("a").split(".")
     found = harness.adapter.resolve(harness.session, namespace, name)
     assert found is not None and found[0] == rid  # core reads only found[0]
