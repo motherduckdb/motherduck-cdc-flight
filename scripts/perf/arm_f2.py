@@ -4,6 +4,7 @@ Imported by ab.py inside a rep child, after the archived product tree is first o
 sys.path (ab.load_arm checks where `cdc_flight` came from). Never imported on its own.
 """
 
+import inspect
 from collections import Counter
 
 from cdc_flight.core.apply.apply import Apply
@@ -66,8 +67,18 @@ def open(con, config):  # noqa: A001 (the adapter interface's name)
     return bootstrap.bootstrap_log(con, IngestConfig(**config), create_objects=True)
 
 
+def source_adapter():
+    """The source kind's adapter, for a tree whose run_once takes one (since D2 step 4b); an
+    older archived tree's run_once takes none."""
+    if "adapter" not in inspect.signature(run_once).parameters:
+        return {}
+    from cdc_flight.core import kinds
+
+    return dict(adapter=kinds.resolved().adapter())
+
+
 def run(log, info, observe):
-    result = run_once(log.config, log, info=info, observe=observe)
+    result = run_once(log.config, log, info=info, observe=observe, **source_adapter())
     return dict(
         status=result.status,
         transactions=result.transactions,

@@ -27,6 +27,7 @@ from cdc_flight.core.runtime.chain import (
     run_flight,
 )
 from cdc_flight.core.runtime.config import ApplyConfig, BackfillConfig, IngestConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 APPLY_ID = str(uuid.uuid4())
@@ -582,7 +583,9 @@ def test_chained_backfill_then_ingest_to_apply(stores, populated):  # noqa: F811
         if step % 3 == 0:
             source.execute("UPDATE big SET note=%s WHERE id=%s", [f"s{step}", step % 300 + 1])
         if result.status in ("waiting_for_marker", "waiting_for_ingest", "catching_up"):
-            assert run_once(ingest, log).status == "drained"  # the ingest cron
+            assert (
+                run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+            )  # the ingest cron
         trigger = Recorder()
         outcome, _ = after_backfill(
             result,
@@ -614,7 +617,7 @@ def test_chained_backfill_then_ingest_to_apply(stores, populated):  # noqa: F811
     source.execute("INSERT INTO big VALUES (100001, 'new', 'chained')")
     source.execute("DELETE FROM big WHERE id = 7")
     before = log.checkpoint()
-    result = run_once(ingest, log)
+    result = run_once(ingest, log, adapter=PostgresAdapter())
     assert result.boundary > before
     assert after_ingest(result, before, ApplyChain(APPLY_ID), trigger_apply) == "triggered"
     [table_result] = [r for r in applied[0] if r.table == big]
