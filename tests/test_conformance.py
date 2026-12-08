@@ -669,9 +669,53 @@ def test_read_replica_steps_are_offered_only_by_a_kind_with_standby(harness):
     if "standby" in harness.capabilities:
         for step in ("identify", "open", "export", "replay", "server", "session_of"):
             assert callable(getattr(harness.adapter.standby, step))
+        for step in ("read", "diagnostics", "adopted_warning"):  # 4c: ingest's, bootstrap's
+            assert callable(getattr(harness.adapter.replica, step))
     else:
-        with pytest.raises(SourceMismatch, match="read-replica mode isn't available"):
-            harness.adapter.standby
+        for namespace in ("standby", "replica"):
+            with pytest.raises(SourceMismatch, match="read-replica mode isn't available"):
+                getattr(harness.adapter, namespace)
+
+
+# Ingest's and bootstrap's reads (D2 step 4c) ----------------------------------------------------
+
+
+def test_live_columns_give_position_name_type_and_count_until_the_table_is_gone(harness):
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    rows = harness.adapter.live_columns(harness.session, rid)
+    assert [r[1] for r in rows] == ["id", "v"]
+    positions = [r[0] for r in rows]
+    assert positions == sorted(positions) and len(set(positions)) == 2
+    assert {r[3] for r in rows} == {2}  # the relation's column count, on every row
+    harness.drop_table("a")
+    assert harness.adapter.live_columns(harness.session, rid) == []  # gone: no row
+
+
+def test_the_label_guard_never_raises_and_is_cores_guard(harness):
+    from cdc_flight.core.ops.source_label import Guard
+
+    assert isinstance(harness.adapter.label_guard(harness.session), Guard)
+
+
+def test_the_source_binding_is_the_kinds_binding_and_an_int_major(harness):
+    binding, major = harness.adapter.source_binding(harness.config())
+    log_format = harness.adapter.log_format
+    assert binding is None if log_format is None else isinstance(binding, log_format.binding)
+    assert type(major) is int
+
+
+def test_observed_captures_are_a_list_for_display(harness):
+    config = harness.config()
+    found = harness.adapter.observed_captures(harness.session, config.slot, config.slot, 1)
+    assert isinstance(found, list)
+
+
+def test_the_pgoutput_verify_inputs_are_postgresqls_only(harness):
+    if harness.adapter.kind == "postgres":
+        assert callable(harness.adapter.pgoutput.extensions)
+    else:
+        with pytest.raises(SourceMismatch, match="PostgreSQL's"):
+            harness.adapter.pgoutput
 
 
 def test_faults_have_k2s_shape(harness):

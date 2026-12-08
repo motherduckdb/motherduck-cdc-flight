@@ -21,7 +21,7 @@ def setup(stores, config):
     """A genuine format-2 source through the production factory: the binding observed on
     a real replication session, the actual server major, then registration at the
     slot's position. Callers use log.config (the recorded configuration)."""
-    log, _ = bootstrap_log(stores[0].con, config, create_objects=True)
+    log, _ = bootstrap_log(stores[0].con, config, create_objects=True, adapter=PostgresAdapter())
     return log
 
 

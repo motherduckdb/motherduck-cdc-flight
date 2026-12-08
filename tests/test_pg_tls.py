@@ -331,14 +331,18 @@ def test_every_shipped_postgresql_connection_goes_through_connection_options():
     assert users == ["sources.postgres.stream"]
     stream = (ROOT / "src/cdc_flight/sources/postgres/stream.py").read_text()
     assert "ReplicationStream(connection_options(config)" in stream
-    assert "stream.open_stream(config" in (ROOT / "src/cdc_flight/core/log/ingest.py").read_text()
+    # Ingest opens it through the adapter (D2 step 4c), whose member is stream.open_stream.
+    adapter = (ROOT / "src/cdc_flight/sources/postgres/adapter.py").read_text()
+    assert "adapter.open_stream(config" in (ROOT / "src/cdc_flight/core/log/ingest.py").read_text()
+    assert "from cdc_flight.sources.postgres.stream import open_stream" in adapter
     # The binding's observation (stream.source_binding, moved from bootstrap in G2b) opens its
-    # own walsender session the same way; bootstrap reaches it through the capability.
+    # own walsender session the same way; bootstrap reaches it through the adapter (4c).
     assert "def source_binding(config)" in stream
     assert (
-        "stream.source_binding(config)"
+        "adapter.source_binding(config)"
         in (ROOT / "src/cdc_flight/core/log/bootstrap.py").read_text()
     )
+    assert "from cdc_flight.sources.postgres.stream import source_binding" in adapter
 
 
 def test_check_refuses_a_baked_flight_whose_options_are_not_verify_full(monkeypatch):

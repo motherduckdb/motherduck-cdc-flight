@@ -142,7 +142,7 @@ def test_phase2_gate_backfill_every_table_under_seeded_workload(stores, pg_phase
         for key in rng.sample(pool, len(pool) // 2):
             workload.insert(source.execute, table, key)
             workload.rows[table].add(key)
-    log, _ = bootstrap_log(s.con, ingest_config, create_objects=True)
+    log, _ = bootstrap_log(s.con, ingest_config, create_objects=True, adapter=PostgresAdapter())
     ingest_config = log.config  # the recorded IngestConfig2 (binding, units)
     config = BackfillConfig(
         apply_config.source_id,
@@ -284,7 +284,7 @@ def test_multi_chunk_backfill_catches_changes_behind_the_scan(stores, pg_phase2,
     source, ingest, apply_config = pg_phase2
     table = apply_config.tables[0]
     source.execute("INSERT INTO items (id,value) SELECT i, 'initial' FROM generate_series(1, 9) i")
-    log, _ = bootstrap_log(stores[0].con, ingest, create_objects=True)
+    log, _ = bootstrap_log(stores[0].con, ingest, create_objects=True, adapter=PostgresAdapter())
     ingest = log.config
     config = BackfillConfig(
         apply_config.source_id,
@@ -343,7 +343,7 @@ def test_catch_up_folds_the_unit_starting_at_each_batch_boundary(
     s, _ = stores
     plain = apply_config.tables[2]
     source.execute("INSERT INTO plain (id,qty,ok) SELECT i,0,true FROM generate_series(1,8) i")
-    log, _ = bootstrap_log(s.con, ingest_config, create_objects=True)
+    log, _ = bootstrap_log(s.con, ingest_config, create_objects=True, adapter=PostgresAdapter())
     assert log.config.unit_config.max_delay_ms == 600_000
     ingest_config = log.config
     config = BackfillConfig(

@@ -205,7 +205,7 @@ def test_a_missing_heartbeat_or_publication_prints_the_primary_sql_and_creates_n
     dba_setup(pair, heartbeat=False, publication=False)
     cfg = config(pair, stores)
     with pytest.raises(PreflightError) as refused:
-        bootstrap_log(stores[0].con, cfg, create_objects=True)
+        bootstrap_log(stores[0].con, cfg, create_objects=True, adapter=PostgresAdapter())
     text = str(refused.value)
     assert "missing heartbeat table, publication" in text
     assert "on the primary" in text and "cron.schedule" in text
@@ -222,7 +222,9 @@ def test_a_standby_slots_safe_wal_size_is_within_max_slot_wal_keep_size(pair, st
     WAL write position reads 0 in recovery); the Dive's copy is rebased on replay."""
     dba_setup(pair)
     with Snapshots(pair):
-        bootstrap_log(stores[0].con, config(pair, stores), create_objects=True)
+        bootstrap_log(
+            stores[0].con, config(pair, stores), create_objects=True, adapter=PostgresAdapter()
+        )
     query(pair["standby"], "ALTER SYSTEM SET max_slot_wal_keep_size='1GB'")
     query(pair["standby"], "SELECT pg_reload_conf()")
     try:
@@ -239,7 +241,9 @@ def test_a_standby_slots_safe_wal_size_is_within_max_slot_wal_keep_size(pair, st
 def test_external_preflight_creates_only_the_slot_and_records_the_mode(pair, stores):
     dba_setup(pair)
     with Snapshots(pair):
-        log, info = bootstrap_log(stores[0].con, config(pair, stores), create_objects=True)
+        log, info = bootstrap_log(
+            stores[0].con, config(pair, stores), create_objects=True, adapter=PostgresAdapter()
+        )
     assert info.created == {"slot": True}  # never the heartbeat or publication
     assert slots(pair) == [pair["slot"]]
     (timeline,) = query(pair["standby"], "SELECT timeline_id FROM pg_control_checkpoint()")[0]
@@ -270,7 +274,7 @@ def test_a_bounded_slot_wait_is_retryable_and_leaves_nothing(pair, stores):
         snapshot(pair["primary"])
         started = time.monotonic()
         with pytest.raises(WaitingForPrimary, match="pg_log_standby_snapshot"):
-            bootstrap_log(stores[0].con, cfg, create_objects=True)
+            bootstrap_log(stores[0].con, cfg, create_objects=True, adapter=PostgresAdapter())
         assert time.monotonic() - started < 15
     finally:
         open_tx.rollback()
@@ -281,7 +285,10 @@ def test_a_bounded_slot_wait_is_retryable_and_leaves_nothing(pair, stores):
     # runs in parallel) may hold creation for a few seconds more.
     with Snapshots(pair):
         log, info = bootstrap_log(
-            stores[0].con, replace(cfg, slot_wait_seconds=90), create_objects=True
+            stores[0].con,
+            replace(cfg, slot_wait_seconds=90),
+            create_objects=True,
+            adapter=PostgresAdapter(),
         )
     assert info.created == {"slot": True} and source_row(log)[2] is True
 
@@ -298,9 +305,11 @@ def test_a_slot_left_before_the_marker_is_reused_reported_and_not_owned(pair, st
             raise RuntimeError("stopped")
 
     with Snapshots(pair), pytest.raises(RuntimeError, match="stopped"):
-        bootstrap_log(stores[0].con, cfg, create_objects=True, fault=stop)
+        bootstrap_log(
+            stores[0].con, cfg, create_objects=True, fault=stop, adapter=PostgresAdapter()
+        )
     assert slots(pair) == [pair["slot"]] and not _catalog(stores[0].con, cfg)
-    log, info = bootstrap_log(stores[0].con, cfg, create_objects=True)
+    log, info = bootstrap_log(stores[0].con, cfg, create_objects=True, adapter=PostgresAdapter())
     assert info.created == {}
     (warning,) = [w for w in info.warnings if "reusing the existing slot" in w]
     assert "catalog_xmin on the primary" in warning
@@ -318,7 +327,10 @@ def bootstrapped(pair, stores, **values):
     dba_setup(pair)
     with Snapshots(pair):
         log, info = bootstrap_log(
-            stores[0].con, config(pair, stores, **values), create_objects=True
+            stores[0].con,
+            config(pair, stores, **values),
+            create_objects=True,
+            adapter=PostgresAdapter(),
         )
     return log, info
 

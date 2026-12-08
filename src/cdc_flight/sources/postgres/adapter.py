@@ -5,7 +5,7 @@ reach (a test pins that no command reaches this module). Every method is wired s
 conformance suite (tests/test_conformance.py) drives them.
 """
 
-from cdc_flight.core.adapter import LogFormat
+from cdc_flight.core.adapter import PRIMARY, LogFormat
 from cdc_flight.core.log import format3
 from cdc_flight.sources.postgres.types import PostgresTypes
 
@@ -139,6 +139,29 @@ class PostgresAdapter:
 
         return catalog_facts(session, relation_ids, keys_only=keys_only)
 
+    # Ingest's and bootstrap's reads: each today's function (D2 step 4c) -----------------------
+
+    def source_binding(self, config):
+        from cdc_flight.sources.postgres.stream import source_binding
+
+        return source_binding(config)
+
+    def label_guard(self, session):
+        from cdc_flight.sources.postgres.session import label_guard
+
+        return label_guard(session)
+
+    def live_columns(self, session, relation_id):
+        from cdc_flight.sources.postgres.catalog import live_columns
+
+        return live_columns(session, relation_id)
+
+    def observed_captures(self, session, base, current, epoch, *, extra=(), role=PRIMARY):
+        """slots.observed_slots: the current slot, any pending `<base>_e<n>` slot, and `extra`."""
+        from cdc_flight.sources.postgres.slots import observed_slots
+
+        return observed_slots(session, base, current, epoch, extra=extra, role=role)
+
     # Backfill's reads: each today's function, so the SQL text stays byte-identical ----------
 
     def relation_name(self, session, relation_id):
@@ -198,3 +221,18 @@ class PostgresAdapter:
         from cdc_flight.sources.postgres.snapshot import Standby
 
         return Standby
+
+    @property
+    def replica(self):
+        """PostgreSQL only, outside the protocol: read-replica mode's run reads (slots.Replica)."""
+        from cdc_flight.sources.postgres.slots import Replica
+
+        return Replica
+
+    @property
+    def pgoutput(self):
+        """PostgreSQL only, outside the protocol: the format-2 binding verify's inputs (the
+        extension inventory, session.extensions)."""
+        from cdc_flight.sources.postgres.session import PgOutput
+
+        return PgOutput

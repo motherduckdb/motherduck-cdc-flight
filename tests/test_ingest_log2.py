@@ -10,6 +10,7 @@ from wire_spool import WireSpool as Spool
 from cdc_flight.core.log.format2 import Chunk, UnitConfig
 from cdc_flight.core.log.ingest_log import SourceMismatch
 from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 
 @pytest.fixture
@@ -297,7 +298,7 @@ def test_spool_anchor_mismatch_is_rejected_before_a_stream_can_start(log2, monke
     recovery = log2.recovery()
     monkeypatch.setattr(log2, "recovery", lambda: replace(recovery, confirmed_end=89))
     with pytest.raises(SourceMismatch, match="stream start"):
-        Backend2(log2).recover()
+        Backend2(log2, adapter=PostgresAdapter()).recover()
 
 
 def test_two_capped_runs_without_even_one_durable_chunk_are_visible(log2):
@@ -447,7 +448,7 @@ def test_each_replication_session_guc_is_bound_before_any_frame_write(log2, monk
         session_capability, "extensions", lambda *args: list(log2.config.text_binding.extensions)
     )
     with pytest.raises(SourceMismatch, match="binding_changed"):
-        Backend2(log2).verify_session(observed.__getitem__, object())
+        Backend2(log2, adapter=PostgresAdapter()).verify_session(observed.__getitem__, object())
     assert (
         log2.execute("SELECT state FROM {s}source").fetchone()[0] == "needs_action:binding_changed"
     )
@@ -598,7 +599,10 @@ def test_upload_budget_covers_arrow_payload_when_null_heavy_rows_outgrow_wire():
         len(d.json.encode()) + sum(len(k.encode()) for k in d.keys) for d in chunk.descriptors
     )
     assert chunk.table.nbytes > chunk.bytes + descriptors
-    assert Backend2(None).budget(chunk)[0] >= chunk.table.nbytes + descriptors
+    assert (
+        Backend2(None, adapter=PostgresAdapter()).budget(chunk)[0]
+        >= chunk.table.nbytes + descriptors
+    )
 
 
 def test_duplicate_middle_ordinal_cannot_hide_a_missing_middle_frame(log2):

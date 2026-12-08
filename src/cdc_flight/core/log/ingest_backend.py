@@ -11,7 +11,6 @@ from cdc_flight.core.log.format2 import Chunk as Chunk2
 from cdc_flight.core.log.ingest_log import SourceMismatch
 from cdc_flight.core.log.spool2 import Spool as Spool2
 from cdc_flight.core.log.unit_progress import Progress
-from cdc_flight.sources.postgres import catalog, session
 
 logger = logging.getLogger(
     "cdc_flight.ingest_backend"
@@ -19,8 +18,11 @@ logger = logging.getLogger(
 
 
 class Backend2:
-    def __init__(self, log):
+    def __init__(self, log, *, adapter):
         self.log = log
+        # The source kind's adapter (core/adapter.py), from run_once: the column exclusion's
+        # verify reads live_columns, and the binding verify the extension inventory.
+        self.adapter = adapter
         # Column exclusion for this run (setup_exclusions): starting sets, a durable open
         # unit's recorded changes, the catalog check, and configured lists to record.
         self.exclusions, self.recorded, self.verify = {}, {}, None
@@ -171,7 +173,7 @@ class Backend2:
         def verify(oid, relation):
             state = self.states[oid]
             # One statement: the live columns (pgoutput's filter) and relnatts together.
-            rows = catalog.live_columns(regular, oid)
+            rows = self.adapter.live_columns(regular, oid)
             relnatts = rows[0][3] if rows else 0
             live = [(a, n, t) for a, n, t, _ in rows if a is not None]
             verdict = ex.verify(
@@ -211,7 +213,7 @@ class Backend2:
         observed = tuple((name, show(name)) for name in OUTPUT_SETTINGS)
         # Extension inventory is database metadata, not session state. All output
         # GUCs above are read on the actual replication connection.
-        extensions = tuple(session.extensions(regular))
+        extensions = tuple(self.adapter.pgoutput.extensions(regular))
         major = int(show("server_version_num")) // 10000
         try:
             binding.verify(observed, extensions)

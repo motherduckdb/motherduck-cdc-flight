@@ -506,6 +506,29 @@ def test_canary_a_member_brings_only_its_own_imports():
     assert "canary_read" in found and "canary_write" not in found
 
 
+def test_canary_a_namespace_members_whole_module_closure_counts():
+    """41, round-d2-step4c-plan round 2: a namespace property (adapter.replica: slots.Replica)
+    brings its module's whole closure, so a write imported by any step of the namespace's
+    module, or anything it imports, is in the reach of a command that uses the namespace."""
+    adapter = CANARY_ADAPTER + (
+        "\n    @property\n    def replica(self):\n"
+        "        from cdc_flight.canary_ns import Replica\n\n        return Replica\n"
+    )
+    namespace = (
+        "class Replica:\n    @staticmethod\n    def read(session):\n"
+        "        from cdc_flight import canary_ns_write\n"
+    )
+    texts = {
+        "core.kinds": CANARY_KINDS,
+        "canary_adapter": adapter,
+        "canary_ns": namespace,
+        "canary_mod": "def f(adapter):\n    adapter.replica.read(1)\n",
+    }
+    found = closure({"canary_mod"}, source=lambda name: texts.get(name, ""))
+    assert {"canary_ns", "canary_ns_write"} <= found
+    assert "canary_write" not in found  # still only the member used, not the whole class
+
+
 def test_canary_self_y_inside_a_member_counts_as_y():
     assert "canary_write" in canary_reach(canary_mod="def f(adapter):\n    adapter.both(1)\n")
 

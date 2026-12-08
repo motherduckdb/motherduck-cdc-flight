@@ -12,7 +12,7 @@ from time import perf_counter, thread_time  # timing lines only (tests fake `tim
 
 import duckdb
 
-from cdc_flight.core.adapter import Position
+from cdc_flight.core.adapter import Position, role_of
 from cdc_flight.core.errors import SlotUnusable
 from cdc_flight.core.log.ingest_backend import Backend2
 from cdc_flight.core.log.ingest_log import (
@@ -22,8 +22,6 @@ from cdc_flight.core.log.ingest_log import (
     SourceMismatch,
 )
 from cdc_flight.core.log.retention import is_conflict
-from cdc_flight.sources.postgres import catalog, session, slots, stream
-from cdc_flight.sources.postgres import marker as marker_capability
 
 logger = logging.getLogger(
     "cdc_flight.ingest"
@@ -95,12 +93,12 @@ class RunResult:
     undeclared: list = field(default_factory=list)
 
 
-def catalog_keys(regular, info, config, *, keys_only=False):
+def catalog_keys(regular, info, config, *, adapter, keys_only=False):
     """(observed keys, the facts of every managed table, checked LSN): one catalog
     statement for all tables (the adapter's catalog_facts; only the keys for the start
     read), then the source's current position."""
     tables = [t["oid"] for t in info.tables]
-    facts = catalog.catalog_facts(regular, tables, keys_only=keys_only)
+    facts = adapter.catalog_facts(regular, tables, keys_only=keys_only)
     observed = {}
     for t in info.tables:
         if t.get("append"):
@@ -110,7 +108,7 @@ def catalog_keys(regular, info, config, *, keys_only=False):
         if t["oid"] in facts:
             observed[t["oid"]] = facts[t["oid"]]["key"]
     # Read after the keys: a change they missed happened after this position.
-    return observed, facts, catalog.current_position(regular, config).lsn
+    return observed, facts, adapter.current_position(regular, config).lsn
 
 
 def membership(log, info):
@@ -127,12 +125,13 @@ def membership(log, info):
     )
 
 
-def record_catalog_keys(log, regular, info, boundary, config):
-    observed, _, checked = catalog_keys(regular, info, config, keys_only=True)  # the start read
+def record_catalog_keys(log, regular, info, boundary, config, *, adapter):
+    # the start read
+    observed, _, checked = catalog_keys(regular, info, config, adapter=adapter, keys_only=True)
     log.record_keys(observed, boundary, checked)
 
 
-def observe_after_failure(config, slot, observe):
+def observe_after_failure(config, slot, observe, *, adapter):
     """A run that failed before reading the slot (preflight refused, the slot is gone):
     read it once on a fresh connection so the operations status shows the slot as it
     is now, not as the last good run saw it. Best effort; never raises."""
@@ -144,14 +143,14 @@ def observe_after_failure(config, slot, observe):
         observe["lifecycle"] = "deleting_or_deleted"
         return
     try:
-        regular = session.connect(config)
+        regular = adapter.connect(config, purpose="plain")
         try:
-            observe["slots"] = slots.observed_slots(
+            observe["slots"] = adapter.observed_captures(
                 regular,
                 config.slot,
                 slot or config.slot,
                 observe.get("epoch"),
-                role=session.role(config),
+                role=role_of(config.heartbeat_writer),
             )
             observe["slots_read_now"] = True  # no lease: stamped with the write's time
         finally:
@@ -239,13 +238,13 @@ def _run_once(config, log, *, adapter, info=None, fault=None, observe=None):
     timing = getattr(fault, "timing", None)
     clock = dict(wall=perf_counter(), counters=cpu_counters() if timing else {})
     clock.update(appends=0, frames=0, bytes=0)
-    backend = Backend2(log)
+    backend = Backend2(log, adapter=adapter)
     # Preflight only validates the slot; the run uses the one read under the lease.
     if info is None:
         slot = log.registered_slot()
         from cdc_flight.core.ops.releases import identity_default_from
 
-        info = session.check(
+        info = adapter.preflight(
             config,
             slot=slot,
             registry=log.registry(),
@@ -284,24 +283,24 @@ def _run_once(config, log, *, adapter, info=None, fault=None, observe=None):
         # steady state); unmanaged rows join key_columns before the spool needs them.
         log.record_tables(info.held, info.present, info.unmanaged, info.held_names)
         reported = membership(log, info)  # from the cached registry, before finish clears it
-        regular = session.connect(config)
+        regular = adapter.connect(config, purpose="plain")
         # Column exclusion's starting sets and live catalog check (format 3), under the lease.
         if hasattr(backend, "setup_exclusions"):
             backend.setup_exclusions(recovery, regular)
         # The source label's withhold check (ops only): this connection's effective
         # values, kept in memory; never raises, fails closed.
-        observe["label_guard"] = session.label_guard(regular)
+        observe["label_guard"] = adapter.label_guard(regular)
         # Keys read now, under the lease, held for everything captured so far.
         # Preflight's view predates the lease and may be stale.
-        record_catalog_keys(log, regular, info, boundary, config)
+        record_catalog_keys(log, regular, info, boundary, config, adapter=adapter)
         try:
-            observe["slots"] = slots.observed_slots(
+            observe["slots"] = adapter.observed_captures(
                 regular,
                 config.slot,
                 log.slot_name,
                 log.epoch,
                 extra=log.previous_slots(),
-                role=session.role(config),
+                role=role_of(config.heartbeat_writer),
             )
         except Exception as exc:  # observation never fails a run
             logger.warning("slot observation failed (%s)", type(exc).__name__)
@@ -319,14 +318,14 @@ def _run_once(config, log, *, adapter, info=None, fault=None, observe=None):
             marker = None
             # The standby's diagnostics in B's own statement: expressions that can't raise (review
             # S1), parsed in Python; display only, never read for a decision.
-            row = slots.standby_read(regular, config)
+            row = adapter.replica.read(regular, config)
             past = int(row[0])
-            observe["standby"] = slots.standby_diagnostics(row, config.heartbeat_interval_seconds)
+            observe["standby"] = adapter.replica.diagnostics(row, config.heartbeat_interval_seconds)
         else:
             past = None
             marker = uuid.uuid4().hex
             # The heartbeat marker: the marker capability's upsert (byte-identical statement).
-            marker_capability.write_marker(regular, config.heartbeat, config.source_id, marker)
+            adapter.write_marker(regular, config, config.source_id, marker)
 
         # Before the first status and whenever it has lapsed, a status is preceded by
         # a guarded write under this lease (which re-checks the epoch and slot).
@@ -363,7 +362,7 @@ def _run_once(config, log, *, adapter, info=None, fault=None, observe=None):
         # The source's change stream (its stream capability; PostgreSQL: a replication stream that
         # sends every status update itself, see replication.py), so feedback never exceeds
         # the durable checkpoint. Assigned before its checks, so cleanup closes it.
-        replication = stream.open_stream(config, fence=fence)
+        replication = adapter.open_stream(config, fence=fence)
         replication.check(backend.verify_session, regular)
         if fault:
             fault("before_stream")
@@ -593,7 +592,7 @@ def _run_once(config, log, *, adapter, info=None, fault=None, observe=None):
             collect()
         # Re-read keys after the last durable flush: a key change during this
         # run is caught before apply can pass this run's checkpoint.
-        observed, facts, checked = catalog_keys(regular, info, config)
+        observed, facts, checked = catalog_keys(regular, info, config, adapter=adapter)
         partial = backend.partial(spool)
         # Keys, progress, the final status and the release commit together. The
         # lease is released before cleanup closes the stream, so its last status

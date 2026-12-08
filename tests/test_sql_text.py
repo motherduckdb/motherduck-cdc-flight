@@ -221,8 +221,10 @@ def test_the_postgres_sides_text_is_pinned(stores, monkeypatch):
             with monkeypatch.context() as patch:
                 patch.setattr(psycopg2, "connect", connect)
                 patch.setattr(bootstrap, "deployed", lambda con, cfg, ops: ({}, [], False))
-                log, _ = bootstrap.bootstrap_log(s.con, config, create_objects=True)
-                bootstrap.bootstrap_log(s.con, log.config)
+                log, _ = bootstrap.bootstrap_log(
+                    s.con, config, create_objects=True, adapter=PostgresAdapter()
+                )
+                bootstrap.bootstrap_log(s.con, log.config, adapter=PostgresAdapter())
         finally:
             conftest.wait_slot_released(source.con, config.slot)
             query(
@@ -541,7 +543,9 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
         try:
             connections.postgres(monkeypatch)
             monkeypatch.setattr(bootstrap, "deployed", lambda c, cfg, ops: ({}, [], False))
-            log, _ = bootstrap.bootstrap_log(con, ingest, create_objects=True)
+            log, _ = bootstrap.bootstrap_log(
+                con, ingest, create_objects=True, adapter=PostgresAdapter()
+            )
             ingest = log.config
             if deletes == "soft":
                 stamp_soft(log)

@@ -182,3 +182,25 @@ def observed_slots(regular, base, current, epoch, extra=(), role=PRIMARY):
             # extract() is NUMERIC: psycopg2 returns a Decimal, which JSON can't encode.
             slot["oldest_xact_age_s"] = None if age is None else float(age)
     return slots
+
+
+class Replica:
+    """adapter.replica (PostgreSQL only, outside the protocol): read-replica mode's run reads,
+    ingest's B read with its diagnostics and bootstrap's adopted-slot warning (D2 step 4c).
+    External mode only: cli refuses `heartbeat_writer = external` for a kind without the
+    `standby` capability, and preflight sets `info.timeline` (the warning's condition) only
+    when external. Kept apart from adapter.standby (snapshot.Standby, backfill's copy steps),
+    so neither command's reach gains the other's writes: this module imports preflight (DDL and
+    slot creation), and the snapshot module holds the exported slots."""
+
+    @staticmethod
+    def read(session, config):
+        return standby_read(session, config)
+
+    @staticmethod
+    def diagnostics(row, interval):
+        return standby_diagnostics(row, interval)
+
+    @staticmethod
+    def adopted_warning(config):
+        return adopted_slot_warning(config)

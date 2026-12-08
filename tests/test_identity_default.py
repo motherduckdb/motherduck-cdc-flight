@@ -241,9 +241,13 @@ def test_a_new_source_registers_and_ingests_a_default_identity_table(
         try:
             if not deployed_ready:
                 with pytest.raises(PreflightError, match="REPLICA IDENTITY FULL"):
-                    bootstrap.bootstrap_log(s.con, ingest, create_objects=True)
+                    bootstrap.bootstrap_log(
+                        s.con, ingest, create_objects=True, adapter=PostgresAdapter()
+                    )
                 return
-            log, _ = bootstrap.bootstrap_log(s.con, ingest, create_objects=True)
+            log, _ = bootstrap.bootstrap_log(
+                s.con, ingest, create_objects=True, adapter=PostgresAdapter()
+            )
             levels = dict(log.execute("SELECT command,keyless_guard FROM {s}releases").fetchall())
             assert all(levels[c] == STAMP[c] >= IDENTITY_DEFAULT for c in flights), levels
             source.execute("UPDATE docs SET body = 'b' WHERE id = 1")

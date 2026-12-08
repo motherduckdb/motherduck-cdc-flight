@@ -344,7 +344,21 @@ DELEGATES = [
     ("append_refusal", ("s", "c", 7), {}, "snapshot", "refusal", ("s", "c", 7), {}),
     ("table_refusal", ("s", "c", 7, ["x"], ("y",)), {}, "snapshot", "source_refusal",
      ("s", "c", 7, ["x"], ("y",)), {}),
+    # D2 step 4c: ingest's and bootstrap's reads.
+    ("source_binding", ("c",), {}, "stream", "source_binding", ("c",), {}),
+    ("label_guard", ("s",), {}, "session", "label_guard", ("s",), {}),
+    ("live_columns", ("s", 7), {}, "catalog", "live_columns", ("s", 7), {}),
+    ("observed_captures", ("s", "b", "cur", 3), {"extra": ("x",), "role": "standby"}, "slots",
+     "observed_slots", ("s", "b", "cur", 3), {"extra": ("x",), "role": "standby"}),
 ]  # fmt: skip
+
+# D2 step 4c: the PostgreSQL-only namespaces (adapter.replica, adapter.pgoutput).
+NAMESPACE_DELEGATES = [
+    ("replica", "read", ("s", "c"), "slots", "standby_read"),
+    ("replica", "diagnostics", ("row", 15), "slots", "standby_diagnostics"),
+    ("replica", "adopted_warning", ("c",), "slots", "adopted_slot_warning"),
+    ("pgoutput", "extensions", ("s",), "session", "extensions"),
+]
 
 
 @pytest.mark.parametrize("member, args, kwargs, module, function, want, want_kw", DELEGATES)
@@ -357,6 +371,27 @@ def test_each_backfill_member_is_todays_function(monkeypatch, member, args, kwar
     monkeypatch.setattr(target, function, lambda *a, **k: seen.append((a, k)) or "result")
     assert getattr(PostgresAdapter(), member)(*args, **kwargs) == "result"
     assert seen == [(want, want_kw)]
+
+
+@pytest.mark.parametrize("namespace, step, args, module, function", NAMESPACE_DELEGATES)
+def test_each_namespace_step_is_todays_function(monkeypatch, namespace, step, args, module,
+                                                function):  # fmt: skip
+    import importlib
+
+    target = importlib.import_module(f"cdc_flight.sources.postgres.{module}")
+    seen = []
+    monkeypatch.setattr(target, function, lambda *a, **k: seen.append((a, k)) or "result")
+    assert getattr(getattr(PostgresAdapter(), namespace), step)(*args) == "result"
+    assert seen == [(args, {})]
+
+
+def test_the_role_is_cores_and_positions_names_are_the_same_objects():
+    """C1 (41, round-d2-step4c-plan): the role reads only the configured heartbeat writer."""
+    from cdc_flight.sources.postgres import positions
+
+    assert positions.role_of is core.role_of
+    assert (positions.PRIMARY, positions.STANDBY) == (core.PRIMARY, core.STANDBY)
+    assert core.role_of("external") == "standby" and core.role_of("self") == "primary"
 
 
 @pytest.mark.parametrize("purpose, function", [("read", "connect_checked"),

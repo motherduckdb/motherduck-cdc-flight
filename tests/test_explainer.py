@@ -326,7 +326,7 @@ def test_preflight_and_ingest_lines_match_their_charts(stores, pg_phase1, capsys
     def prepare(fault, **options):
         """As cli.main: bootstrap_log (registration and ownership commit together); the
         log's recorded configuration is used from then on."""
-        log, checked = bootstrap_log(con, config, fault=fault, **options)
+        log, checked = bootstrap_log(con, config, adapter=PostgresAdapter(), fault=fault, **options)
         state.update(log=log)
         return checked
 

@@ -175,7 +175,7 @@ FLAT = {
 CAPABILITIES = {
     f"sources.postgres.{name}"
     for name in ("adapter", "capture", "capture_objects", "catalog", "chunks", "credentials", "deploy_spec", "faults",
-                 "marker", "reads", "session", "slots", "snapshot", "stream", "types")
+                 "reads", "session", "snapshot", "stream", "types")
 }  # fmt: skip
 # What a capability module may import besides its own package.
 CAPABILITY_IMPORTS = {

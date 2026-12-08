@@ -190,7 +190,7 @@ def test_a_real_ingest_run_and_a_lost_slot_both_reach_cdc_ops(stores, pg_phase1,
     # complete unit. With a time or byte flush, other sessions' empty transactions (sent
     # by PostgreSQL 13) could make that first append an open unit's chunk alone.
     config = replace(config, flush_seconds=60, batch_bytes=50 * 1024 * 1024)
-    log, info = bootstrap_log(stores[0].con, config, create_objects=True)
+    log, info = bootstrap_log(stores[0].con, config, create_objects=True, adapter=PostgresAdapter())
     config = log.config  # the IngestConfig2 recorded at bootstrap
     source.execute("INSERT INTO items VALUES (424242,'needle-value','note')")
     seen, before = {}, log.checkpoint()
@@ -236,7 +236,9 @@ def test_a_real_ingest_run_and_a_lost_slot_both_reach_cdc_ops(stores, pg_phase1,
     with pytest.raises(Exception) as raised:
         run_once(config, log, observe=seen, adapter=PostgresAdapter())
     seen.update(status="failed", error=type(raised.value).__name__, step="preflight")
-    ingest_module.observe_after_failure(config, config.slot, seen)  # as the CLI does
+    ingest_module.observe_after_failure(
+        config, config.slot, seen, adapter=PostgresAdapter()
+    )  # as the CLI does
     ops_ingest.report_ingest(ops_db, config, seen)
     status = row(ops_db, "ingest_status")[0]
     # Refused before the lease: the run's status part stays the last leased run's,
@@ -682,7 +684,9 @@ def test_a_failed_run_on_a_deleted_source_records_its_lifecycle(stores, tmp_path
     failed = dict(run_id="f", status="failed", error="SourceDeleted", step="preflight")
     from cdc_flight.core.log import ingest as ingest_module
 
-    ingest_module.observe_after_failure(cfg, "deleted:phase2", failed)  # reads nothing
+    ingest_module.observe_after_failure(
+        cfg, "deleted:phase2", failed, adapter=PostgresAdapter()
+    )  # reads nothing
     assert failed["lifecycle"] == "deleting_or_deleted" and "slots" not in failed
     assert ops_ingest.report_ingest(ops_db, cfg, failed) == "written"
     status = row(ops_db, "ingest_status")[0]

@@ -168,6 +168,9 @@ def main():
     except psycopg2.ProgrammingError as exc:
         # A malformed DSN echoes itself in the message; report the type only.
         raise SystemExit(f"invalid PostgreSQL DSN ({type(exc).__name__})") from None
+    # The source kind's adapter: preflight's and ingest's source reads (bootstrap, the run, the
+    # slot observation after a failure). Built before the run's try, so every path has it.
+    adapter = kinds.resolved().adapter()
     if args.command == "preflight":
         with duckdb.connect("md:") as bootstrap:
             bootstrap.execute(f"CREATE DATABASE IF NOT EXISTS {quoted(config.database)}")
@@ -190,6 +193,7 @@ def main():
             log, checked = bootstrap_log(
                 con,
                 config,
+                adapter=adapter,
                 create_objects=create,
                 fault=fault,
                 ops_database=OPS_DATABASE() if args.command == "preflight" else None,
@@ -218,7 +222,6 @@ def main():
             print(json.dumps(dict(status="ready", source=config.source_id, warnings=info.warnings)))
         else:
             before = log.checkpoint()
-            adapter = kinds.resolved().adapter()  # the source kind's adapter: the slot check
 
             def ingest_once(config, log, **kw):
                 return run_once(config, log, adapter=adapter, observe=observed, **kw)
@@ -254,7 +257,7 @@ def main():
             status="failed", error=type(exc).__name__, step=run.failed_node if run else None
         )
         if args.command == "ingest" and log is not None:
-            observe_after_failure(config, slot, observed)
+            observe_after_failure(config, slot, observed, adapter=adapter)
         raise
     finally:
         try:
