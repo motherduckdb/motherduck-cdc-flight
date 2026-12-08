@@ -126,7 +126,7 @@ def _deleted(stream, index):
 
 @pytest.mark.parametrize("index", _changes(neutral_stream()))
 def test_the_log_is_the_wire_with_the_change_deleted(index):
-    """3e's oracle (H3): every chunk, digest and charged byte equals the same stream without the
+    """The oracle (H3): every chunk, digest and charged byte equals the same stream without the
     change, whether it's mid-transaction, the first or the sole change of its transaction."""
     stream = neutral_stream()
     assert _chunks(_invalid_at(stream, index)) == _chunks(_deleted(stream, index))

@@ -102,7 +102,7 @@ def test_the_row_waits_for_an_append_that_reaches_past_its_ordinal(tmp_path):
     assert short, "the test needs a chunk ending at or before the omitted change's ordinal"
     _append(side, short)
     assert _rows(side) == []  # its chunks don't reach past the ordinal: no row yet (H1)
-    side.spool.invalid_holds.append(event)  # the next run's spool emits it again (N1)
+    side.spool.invalid_holds.append(event)  # the next run's spool emits it again
     _append(side, [i for i in first if i not in short])
     assert [r[4] for r in _rows(side)] == ["undecodable_text"]
 
@@ -136,7 +136,7 @@ def test_a_new_row_once_a_generations_pin_is_at_or_past_the_hold(tmp_path):
 
 
 def test_a_crash_before_the_append_then_a_restart_writes_one_row(tmp_path):
-    """3e's round-2 repro, on the store: the chunks before the omitted change are durable, the
+    """A crash and restart, on the store: the chunks before the omitted change are durable, the
     event is pending, the run crashes (the pending event is lost with the process), a restart
     re-emits it (its ordinal is past the durable prefix: spool2._omit, test_invalid_cell), and
     the append reaching it writes one row; a later run that re-emits it again writes none."""
@@ -212,7 +212,7 @@ def test_a_running_resync_makes_each_invalid_change_a_new_row(tmp_path):
 
 
 def test_with_no_pin_at_all_and_no_generation_it_is_absorbed(tmp_path):
-    """3e's question (41's answer): a missing table pin (compaction expiry, removal) with no
+    """A missing table pin (compaction expiry, removal) with no
     generation running skips; a generation registered later snapshots after the change."""
     side = _side(tmp_path)
     _append(side, _txn(side, 100, "1", hold="zero_date") + _txn(side, 110, "2"))
@@ -233,7 +233,7 @@ def _unreached(side, hold):
 
 
 def test_an_unreached_event_is_forgotten_with_the_run_and_emitted_again(tmp_path):
-    """N1: release forgets the pending event; the next run's spool (replaying from the durable
+    """Release forgets the pending event; the next run's spool (replaying from the durable
     position) emits it again and the append reaching it writes one row. With a generation pin,
     a stale copy kept across runs would be a second row: nothing absorbs it then (B1)."""
     side = _side(tmp_path)
@@ -246,8 +246,8 @@ def test_an_unreached_event_is_forgotten_with_the_run_and_emitted_again(tmp_path
 
 
 def test_an_unreached_exclusion_change_is_forgotten_and_written_once(tmp_path):
-    """3e's condition for N1 on exclusion_pending: a run whose exclusion event no durable
-    chunk reaches, then forget() (release) and the next run's re-emitted event: exactly one
+    """exclusion_pending, as invalid_pending: a run whose exclusion event no durable chunk
+    reaches, then forget() (release) and the next run's re-emitted event: exactly one
     exclusion_changes row."""
     from cdc_flight.core.apply import exclusion as ex
 
@@ -274,7 +274,7 @@ def test_an_unreached_exclusion_change_is_forgotten_and_written_once(tmp_path):
 
 
 def test_an_event_waits_for_chunks_of_its_own_epoch(tmp_path):
-    """N1: reach is keyed by (epoch, unit start), so a pending event from another epoch at the
+    """Reach is keyed by (epoch, unit start), so a pending event from another epoch at the
     same unit start and ordinal is never written by this epoch's chunks."""
     side = _side(tmp_path)
     first = _txn(side, 100, "1") + _txn(side, 200, "2", hold="zero_date")

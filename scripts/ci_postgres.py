@@ -47,7 +47,7 @@ CORE_PG_FILES = {
         "ops/releases.py",
         "ops/tables_cli.py",  # connects to the source: type identity and add/remove
         "runtime/config.py",
-        "runtime/explain.py",  # reads pg_class.reltuples on the source connection (80, 2026-12-06)
+        "runtime/explain.py",  # reads pg_class.reltuples on the source connection
         "runtime/runtime.py",
         # The CA material: its pins govern PostgreSQL's verify-full (sources/postgres/ca.py).
         "tls/__init__.py",
