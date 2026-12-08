@@ -31,8 +31,9 @@ def write_hold(log, relation_id, column, unit, commit, code="zero_date"):
     try:
         with log.transaction():
             log._spool = None
-            log.invalid_pending = ((relation_id, column, code, unit, 0, commit),)
-            log._write_invalid_holds([SimpleNamespace(unit_start_lsn=unit, first_frame=0, count=1)])
+            log.invalid_pending = ((log.epoch, relation_id, column, code, unit, 0, commit),)
+            chunk = SimpleNamespace(epoch=log.epoch, unit_start_lsn=unit, first_frame=0, count=1)
+            log._write_invalid_holds([chunk])
     finally:
         log.release()
 

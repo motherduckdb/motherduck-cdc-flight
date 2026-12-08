@@ -10,6 +10,9 @@ spool: ingest's write is the same for every kind.
 - one row per hold, however many invalid changes follow, while no generation has passed it (R3a),
   and a new row for an invalid change once a generation's pin is at or past it (R3b);
 - a crash before the append that reaches the change, then a restart, writes exactly one row;
+- an event no durable chunk reached is forgotten with the run (forget), whose next run's
+  spool emits it again: one row, even while a resync runs (where nothing absorbs a duplicate),
+  and likewise one exclusion change; an event waits for chunks of its own epoch;
 - apply holds the table needs_resync with the code and the column, past nothing at or after the
   cut (R4).
 """
@@ -99,6 +102,7 @@ def test_the_row_waits_for_an_append_that_reaches_past_its_ordinal(tmp_path):
     assert short, "the test needs a chunk ending at or before the omitted change's ordinal"
     _append(side, short)
     assert _rows(side) == []  # its chunks don't reach past the ordinal: no row yet (H1)
+    side.spool.invalid_holds.append(event)  # the next run's spool emits it again (N1)
     _append(side, [i for i in first if i not in short])
     assert [r[4] for r in _rows(side)] == ["undecodable_text"]
 
@@ -142,7 +146,7 @@ def test_a_crash_before_the_append_then_a_restart_writes_one_row(tmp_path):
     chunks = [i for i in first if hasattr(i, "first_frame")]
     short = [c for c in chunks if c.first_frame + c.count <= event[4]]
     _append(side, short)
-    assert _rows(side) == [] and side.log.invalid_pending == (event,)
+    assert _rows(side) == [] and side.log.invalid_pending == ()  # release forgets it
     side.log = IngestLog2(side.con, side.log_config)  # the crash: a new process
     side.spool.invalid_holds.append(event)  # the restart's spool records it again
     _append(side, [i for i in first if i not in short])
@@ -215,3 +219,74 @@ def test_with_no_pin_at_all_and_no_generation_it_is_absorbed(tmp_path):
     side.log.execute("DELETE FROM {s}retention_pins WHERE owner=?", [f"table:{OID}"])
     _append(side, _txn(side, 200, "3", hold="zero_date") + _txn(side, 210, "4"))
     assert len(_rows(side)) == 1
+
+
+def _unreached(side, hold):
+    """A run whose chunks end at or before the event's ordinal; returns the rest and the event."""
+    first = _txn(side, 100, "1") + _txn(side, 200, "2", hold=hold)
+    (event,) = side.spool.invalid_holds
+    chunks = [i for i in first if hasattr(i, "first_frame")]
+    short = [c for c in chunks if c.first_frame + c.count <= event[4]]
+    assert short, "the test needs a chunk ending at or before the omitted change's ordinal"
+    _append(side, short)
+    return [i for i in first if i not in short], event
+
+
+def test_an_unreached_event_is_forgotten_with_the_run_and_emitted_again(tmp_path):
+    """N1: release forgets the pending event; the next run's spool (replaying from the durable
+    position) emits it again and the append reaching it writes one row. With a generation pin,
+    a stale copy kept across runs would be a second row: nothing absorbs it then (B1)."""
+    side = _side(tmp_path)
+    _generation_pin(side, 50)
+    rest, event = _unreached(side, "zero_date")
+    assert _rows(side) == [] and side.log.invalid_pending == ()
+    side.spool.invalid_holds.append(event)  # the next run's spool emits it again
+    _append(side, rest)
+    assert [(r[3], r[4]) for r in _rows(side)] == [(200, "zero_date")]
+
+
+def test_an_unreached_exclusion_change_is_forgotten_and_written_once(tmp_path):
+    """3e's condition for N1 on exclusion_pending: a run whose exclusion event no durable
+    chunk reaches, then forget() (release) and the next run's re-emitted event: exactly one
+    exclusion_changes row."""
+    from cdc_flight.core.apply import exclusion as ex
+
+    side = _side(tmp_path)
+    with side.log.transaction():
+        ex.ensure_objects(side.log.execute)
+    # A position inside the second transaction: where _txn places an invalid event's.
+    first = _txn(side, 100, "1") + _txn(side, 200, "2", hold="zero_date")
+    (hold,) = side.spool.invalid_holds
+    side.spool.invalid_holds.clear()
+    position = hold[3], hold[4]
+    event = (OID, *position, frozenset({"v"}), "configured", None)
+    chunks = [i for i in first if hasattr(i, "first_frame")]
+    short = [c for c in chunks if c.first_frame + c.count <= position[1]]
+    assert short, "the test needs a chunk ending at or before the event's ordinal"
+    side.spool.add_exclusion_event(event)
+    _append(side, short)
+    changes = "SELECT names,reason FROM {s}exclusion_changes WHERE relation_id=?"
+    assert side.log.execute(changes, [OID]).fetchall() == []
+    assert side.log.exclusion_pending == ()  # release forgot it
+    side.spool.add_exclusion_event(event)  # the next run's spool emits it again
+    _append(side, [i for i in first if i not in short])
+    assert side.log.execute(changes, [OID]).fetchall() == [('["v"]', "configured")]
+
+
+def test_an_event_waits_for_chunks_of_its_own_epoch(tmp_path):
+    """N1: reach is keyed by (epoch, unit start), so a pending event from another epoch at the
+    same unit start and ordinal is never written by this epoch's chunks."""
+    side = _side(tmp_path)
+    first = _txn(side, 100, "1") + _txn(side, 200, "2", hold="zero_date")
+    (event,) = side.spool.invalid_holds
+    side.spool.invalid_holds.clear()
+    side.log.acquire("writer")
+    side.log._spool = side.spool
+    try:
+        other = (side.log.epoch + 1, *event)
+        side.log.invalid_pending = (other,)
+        side.log.append(first, partition_day="20261106")
+        assert side.log.invalid_pending == (other,)
+    finally:
+        side.log.release()
+    assert _rows(side) == []
