@@ -7,10 +7,13 @@ a reader, of that kind, and its output must carry the marked mapping's answers, 
 PostgreSQL's; the mapping records each member it was asked for.
 """
 
+import contextlib
 import json
+from dataclasses import replace
 from types import SimpleNamespace
 
 import pytest
+from test_ingest_log2 import log2  # noqa: F401 (fixture)
 
 from cdc_flight.core import kinds
 from cdc_flight.core.adapter import TEXT_TYPES
@@ -160,3 +163,259 @@ def test_a_reader_keeps_the_kind_it_read_and_refuses_a_change():
     kinds.carry(holder, "postgres", "_kind")  # the same again: fine
     with pytest.raises(SourceMismatch, match="kind changed"):
         kinds.carry(holder, KIND, "_kind")
+
+
+# The backfill, append, merge and table-action sites (each through its entry): each with a reader,
+# a store or an owner of the marked kind; stubs where a store or a source is costly. ---------
+
+
+class Recorder:
+    """A connection that records each statement; reads return nothing and a zero count."""
+
+    def __init__(self):
+        self.sql = []
+
+    def execute(self, sql, params=None):
+        self.sql.append(sql)
+        return SimpleNamespace(fetchall=lambda: [], fetchone=lambda: (0,))
+
+
+def marked_reader(**more):
+    return SimpleNamespace(kind=KIND, **more)
+
+
+@contextlib.contextmanager
+def held(*_):
+    yield SimpleNamespace(progress_scan=lambda *a, **k: None, guard=lambda: None)
+
+
+def bare_backfill(**more):
+    from cdc_flight.core.backfill.backfill import Backfill
+
+    backfill = Backfill.__new__(Backfill)
+    backfill.adapter = SimpleNamespace(
+        kind="postgres",
+        relation_name=lambda pg, rid: [("public", "t")],
+        columns=lambda pg, rid: [("id", 20, -1, "int8")],
+        key=lambda pg, rid: ["id"],
+        table_refusal=lambda pg, config, rid, *a: None,
+    )
+    backfill._pg = object()
+    backfill.reader = marked_reader()
+    for name, value in more.items():
+        setattr(backfill, name, value)
+    return backfill
+
+
+def test_backfills_catalog_and_verify_use_the_readers_kind(marked):
+    backfill = bare_backfill()
+    columns, _ = backfill.catalog(7, "public.t")
+    assert {c.dtype for c in columns} == {MARKED_TYPE}
+    gen = dict(relation_id=7, columns=columns, key_columns=["id"], type_mapping=None)
+    backfill.verify_source("public.t", gen)  # the marked mapping keeps the column
+    assert {"duck_type", "kept"} <= marked.asked
+
+
+def test_backfills_chunk_casts_use_the_readers_kind(marked):
+    con = Recorder()
+    backfill = bare_backfill(
+        con=con,
+        config=SimpleNamespace(chunk_rows=10),
+        verify_source=lambda table, gen: {},
+        chunk_reader=lambda *a: None,
+        read_chunk=lambda reader, after, limit: SimpleNamespace(
+            rows=[("1",)], capped=False, replay=None
+        ),
+        external=lambda gen: False,
+        staging_current=lambda gen, schema: {"target": "staging"},
+        held=held,
+    )
+    gen = dict(
+        generation_id="g",
+        columns=[Column("id", "BIGINT", 20, -1)],
+        key_columns=["id"],
+        chunk_key=None,
+        pin_lsn=1,
+        chunks=0,
+        rows=0,
+        replay_bound=None,
+    )
+    try:
+        backfill.scan_chunk("public.t", gen, "token")
+    except Exception:
+        pass  # past the INSERT, the stubs stop it; the statement is what's checked
+    assert any("MARKED_CAST(c0)" in sql for sql in con.sql)
+
+
+def test_append_backfills_copy_and_verify_use_the_readers_kind(marked):
+    from cdc_flight.core.backfill import append_backfill
+
+    con = Recorder()
+    gen = dict(generation_id="g", columns=[Column("id", "BIGINT", 20, -1)], rows=0, chunks=0)
+    backfill = bare_backfill(
+        con=con,
+        config=SimpleNamespace(chunk_timeout_seconds=30, chunk_rows=10, max_chunk_bytes=1 << 20),
+        staging_current=lambda gen, schema: {"target": "staging"},
+        held=held,
+        generation=lambda generation_id: gen,
+    )
+    batches = iter([[("1",)], []])
+    cursor = SimpleNamespace(fetchmany=lambda n: next(batches))
+    snap = SimpleNamespace(
+        rows=lambda columns, schema, name: contextlib.nullcontext(cursor),
+        batch_timeout=lambda seconds: None,
+    )
+    append_backfill._copy_rows(backfill, snap, "public.t", gen, "token", None, None)
+    assert any("MARKED_CAST(c0)" in sql for sql in con.sql)
+    verified = dict(relation_id=7, columns=[Column("id", MARKED_TYPE, 20, -1)], type_mapping=None)
+    append_backfill.verify_source(backfill, "public.t", verified)
+    assert {"cast_sql", "kept"} <= marked.asked
+
+
+def test_applys_merge_casts_use_the_readers_kind(marked):
+    con = Recorder()
+    owner = SimpleNamespace(reader=marked_reader(), con=con)
+    columns = [Column("id", "BIGINT", 20, -1)]
+    Apply._merge(owner, "t", ["id"], columns, "p.parquet", precheck=True, defer=set())
+    joined = " ".join(con.sql)
+    assert "MARKED_CAST(c0)" in joined and "MARKED_CAST(r.c0)" in joined  # source, precheck
+
+
+def test_append_applys_insert_casts_use_the_readers_kind(marked):
+    from cdc_flight.core.apply.append_apply import write_append
+
+    con = Recorder()
+    apply = SimpleNamespace(
+        reader=marked_reader(),
+        con=con,
+        transaction=contextlib.nullcontext,
+        _create=lambda current, columns: None,
+        execute=con.execute,
+    )
+    batch = SimpleNamespace(
+        rows=[({"id": "1"}, 1, 1, 0)], truncate_lsn=None, deletes_ignored=0, relation_id=7
+    )
+    write_append(
+        apply,
+        {"target": "t", "columns": None},
+        [Column("id", "BIGINT", 20, -1)],
+        batch,
+        guard=lambda: None,
+        commit_state=lambda: None,
+        fault=None,
+        dry_run=False,
+    )
+    assert any("MARKED_CAST(c0)" in sql for sql in con.sql)
+
+
+def test_the_confirm_type_trial_uses_the_readers_kind(marked):
+    from cdc_flight.core.backfill import table_actions
+
+    descriptor = SimpleNamespace(json=json.dumps(DESCRIPTOR))
+    reader = marked_reader(
+        units=lambda epoch, start, end: ["page"],
+        events=lambda page, relation_id, high: [
+            dict(commit_lsn=7, schema_version="v", key_layout_hash="k", op="update")
+        ],
+        descriptors=lambda page, high: {(9, "v", "k"): descriptor},
+    )
+    state = dict(types=2, keys=("id",), columns=[Column("v", MARKED_TYPE, 1043, -1)])
+    apply = SimpleNamespace(reader=reader, state=lambda relation_id: state)
+    observed = dict(unit_start_lsn=1, unit_end_lsn=9, blocked=7, epoch=1)
+    table_actions.type_change(apply, 9, observed)
+    assert "duck_type" in marked.asked  # the descriptor under the marked mapping
+
+
+def test_apply_runs_and_backfills_sql_path_pass_the_readers_kind(marked, monkeypatch):
+    from cdc_flight.core.apply import apply_run
+    from cdc_flight.core.apply.apply_run import ApplyRun
+    from cdc_flight.core.apply.sql_path import PageFacts, SqlBatch
+    from cdc_flight.core.backfill import backfill as backfill_module
+
+    seen = []
+
+    def decide(*args, **kwargs):
+        seen.append(kwargs["kind"])
+        return None, [Column("id", "BIGINT", 20, -1)], None
+
+    monkeypatch.setattr(apply_run, "decide", decide)
+    monkeypatch.setattr(backfill_module, "decide", decide)
+    unit = SimpleNamespace(start=1, end=2, digest="d", days=["20261208"])
+    facts = PageFacts(1, 1, [], None, None, None, 0)
+    plan = SimpleNamespace(
+        layouts_ambiguous=set(), rows={7: facts}, descriptors={}, frames="F", batched=True
+    )
+    run = SimpleNamespace(
+        reader=marked_reader(), fold_stats={}, _page_plan=lambda rid, page, high: plan
+    )
+    current = {"columns": None, "keys": ["id"]}
+    batch = ApplyRun._plan(run, 7, current, [unit], 2, set())
+    assert isinstance(batch, SqlBatch)
+    run._unit_ends = set()
+    _, _, images, _, _ = ApplyRun._fold_read_batch(run, 7, current, batch)
+    assert images.kind == KIND
+
+    monkeypatch.setattr(backfill_module, "versions_of", lambda descriptors, rid: {})
+    backfill = bare_backfill(
+        fold_stats={},
+        _page=lambda epoch, low, high: [unit],
+        execute=lambda sql: SimpleNamespace(
+            fetchone=lambda: (0, 0, 0, 0, 1, 1, [], None, None, None, 0)  # checks, PageFacts
+        ),
+    )
+    backfill.reader = marked_reader(
+        descriptors=lambda page, high: {},
+        _bounds=lambda page, high: (1, 1, 2),
+        check_frames=lambda *a: None,
+    )
+    gen = dict(relation_id=7, epoch=1)
+    planned, _ = backfill._catch_up_plan(gen, current, 1, 2)
+    assert isinstance(planned, SqlBatch) and seen == [KIND, KIND]
+    written = []
+    backfill.lease = lambda generation_id, token: SimpleNamespace(guard=None)
+    backfill._write = lambda current, columns, images, **k: written.append(images)
+    try:
+        backfill._catch_up_sql(dict(gen, generation_id="g"), "t", current, planned, None)
+    except Exception:
+        pass  # past the write, the stubs stop it; the images are what's checked
+    assert written and written[0].kind == KIND
+
+
+# The entry checks and the carriers ------------------------------------------------------------
+
+
+def test_ingest_refuses_a_store_of_another_kind_before_any_source_read():
+    from cdc_flight.core.log.ingest import run_once
+    from cdc_flight.sources.postgres.adapter import PostgresAdapter
+
+    class Untouched(PostgresAdapter):
+        def __getattribute__(self, name):
+            if name not in ("kind", "__class__", "__dict__"):
+                raise AssertionError(f"the adapter was used ({name}) before the kind check")
+            return super().__getattribute__(name)
+
+    log = SimpleNamespace(format_version=2, kind=KIND)
+    with pytest.raises(SourceMismatch, match="adapter is 'postgres', but the store's kind is"):
+        run_once(SimpleNamespace(), log, adapter=Untouched())
+
+
+def test_backfill_refuses_a_store_of_another_kind_before_any_source_read():
+    def registered(*a, **k):
+        raise AssertionError("the run read its registration before the kind check")
+
+    backfill = bare_backfill(registered=registered, config=SimpleNamespace(chunk_rows=1))
+    with pytest.raises(SourceMismatch, match="adapter is 'postgres', but the store's kind is"):
+        backfill.run_table("public.t")
+
+
+def test_the_carriers_read_the_kind_the_store_records(log2, monkeypatch):  # noqa: F811
+    from cdc_flight.core.log.ingest_log2 import IngestLog2
+    from cdc_flight.core.log.unit_store import UnitReader
+
+    assert IngestLog2(log2.con, log2.config).kind == "postgres"  # NULL is postgres
+    assert UnitReader(log2.con, log2.config).kind == "postgres"
+    monkeypatch.setitem(kinds.KINDS, KIND, replace(kinds.KINDS["postgres"], name=KIND))
+    log2.execute("ALTER TABLE {s}protocol_v2 ADD COLUMN IF NOT EXISTS source_kind VARCHAR")
+    log2.execute("UPDATE {s}protocol_v2 SET source_kind=? WHERE id=1", [KIND])
+    fresh = IngestLog2(log2.con, log2.config)
+    assert fresh.kind == UnitReader(log2.con, log2.config).kind == fresh.reader().kind == KIND

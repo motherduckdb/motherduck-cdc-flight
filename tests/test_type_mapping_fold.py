@@ -194,6 +194,27 @@ def defaulted_kinds(modules):
     return found
 
 
+# Where `self.kind` is the store's: SqlImages stores the kind its caller passed (a reader's).
+SELF_KIND = {"SqlImages"}
+
+
+def _stores_kind(node, owner_class):
+    """The argument is the store's kind: a `kind` parameter or local, an attribute chain
+    ending `reader.kind` or `log.kind` (the opener's carrier), or `self.kind` in a class that
+    keeps the kind its caller passed. Anything else (self.config.kind, adapter.kind, a
+    literal) is a build's value, not the store's."""
+    if isinstance(node, ast.Name):
+        return node.id == "kind"
+    if isinstance(node, ast.Attribute) and node.attr == "kind":
+        value = node.value
+        if isinstance(value, ast.Attribute) and value.attr in ("reader", "log"):
+            return True
+        if isinstance(value, ast.Name) and value.id in ("reader", "log"):
+            return True
+        return isinstance(value, ast.Name) and value.id == "self" and owner_class in SELF_KIND
+    return False
+
+
 def _kindless_arg(node):
     """A `kind` value that isn't the store's: missing, None, LEGACY or a string literal."""
     return (
@@ -262,6 +283,10 @@ def kindless_lookups(text, where="x.py", frozen=None):
                 if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)
             }
             shadowed |= {id(n) for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id in local}
+    owner = {}  # each node's enclosing class name, for SELF_KIND
+    for cls in ast.walk(tree):
+        if isinstance(cls, ast.ClassDef):
+            owner.update({id(n): cls.name for n in ast.walk(cls)})
     found = []
     for node in ast.walk(tree):
         if isinstance(getattr(node, "ctx", None), ast.Store) or id(node) in shadowed:
@@ -290,6 +315,8 @@ def kindless_lookups(text, where="x.py", frozen=None):
                 kind = next((k.value for k in up.keywords if k.arg == "kind"), None)
             if _kindless_arg(kind):
                 found.append(f"{where}:{node.lineno}")
+            elif not _stores_kind(kind, owner.get(id(node))):
+                found.append(f"{where}:{node.lineno} (a kind that isn't the store's)")
             continue
         if isinstance(node, ast.Attribute) and node.attr == "mapping" and target == "mapping":
             if not (isinstance(node.value, ast.Name) and node.value.id in modules):
@@ -372,7 +399,11 @@ def test_canary_each_kindless_shape_is_found(text):
 @pytest.mark.parametrize(
     "text",
     [
-        "mapping(store_kind).cast_sql\n_types(kind)\n",
+        "from cdc_flight.core.adapter import mapping\nmapping(self.reader.kind).cast_sql\n",
+        "from cdc_flight.core.adapter import mapping\nmapping(log.kind).kept\n",
+        "from cdc_flight.core.apply.mirror import _types\n_types(kind)\n",
+        "from cdc_flight.core.adapter import mapping\nclass SqlImages:\n"
+        "    def source(self):\n        return mapping(self.kind)\n",
         "from cdc_flight.core.apply.mirror import fold\nfold(s, e, k, n, float_keys=f, kind=self.reader.kind)\n",
         "self.fold == 'sql'\ndef decide(x):\n    return x\ndecide(1)\n",  # unrelated names
         "from cdc_flight.core.apply.sql_path import SqlImages\nisinstance(i, SqlImages)\n",
@@ -385,6 +416,22 @@ def test_canary_a_lookup_with_the_stores_kind_passes(text):
 
 
 FROZEN = {"fold": {"cdc_flight.core.apply.mirror"}, "SqlImages": {"cdc_flight.core.apply.sql_path"}}
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from cdc_flight.core.adapter import mapping\nmapping(self.config.kind).cast_sql\n",
+        "from cdc_flight.core.adapter import mapping\nmapping(adapter.kind).cast_sql\n",
+        "from cdc_flight.core.adapter import mapping\nmapping(other_kind).cast_sql\n",
+        "from cdc_flight.core.apply.mirror import fold\nfold(s, e, k, n, float_keys=f, kind=cfg.kind)\n",
+        "class Elsewhere:\n    def f(self):\n        return _types(self.kind)\n",
+    ],
+)
+def test_canary_a_kind_that_isnt_the_stores_is_found(text):
+    """S1 (the PR review): passing *a* kind isn't enough; it must be the store's."""
+    text = "from cdc_flight.core.apply.mirror import _types\n" + text
+    assert kindless_lookups(text, frozen=FROZEN)
 
 
 def test_canary_a_defaulted_intermediate_is_found():
