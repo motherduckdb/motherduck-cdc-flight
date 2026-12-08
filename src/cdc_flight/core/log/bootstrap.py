@@ -17,7 +17,9 @@ from cdc_flight.core.runtime.config import quoted
 from cdc_flight.core.runtime.runtime import _catalog, _configured, open_log
 
 # v0.4.0's name here, before the binding read moved to the stream capability
-# (tests/test_v040_names.py). bootstrap_log calls stream.source_binding, so patch it there.
+# (tests/test_v040_names.py): core's one remaining import of `stream`, which keeps it in
+# test_layout's CAPABILITIES until the name retires at 0.5.0. bootstrap_log calls
+# adapter.source_binding, which calls stream.source_binding at call time, so patch it there.
 from cdc_flight.sources.postgres.stream import source_binding  # noqa: F401, E402
 
 # The stages check() reports after its rehearsal's last one (the objects node).
@@ -42,7 +44,7 @@ def deployed(con, config, ops_database):
     return deployed_levels(rows, importlib.metadata.version(distribution.NAME))
 
 
-def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database=None):
+def bootstrap_log(con, config, *, adapter, create_objects=False, fault=None, ops_database=None):
     """Return (log, SourceInfo) using the same factory for CLI and embedding clients.
 
     Refuse legacy metadata before any PostgreSQL I/O. For a fresh store, observe
@@ -56,9 +58,10 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database
     the bounded wait, before the marker, so a wait that runs out leaves nothing behind
     and is retryable. A run that stops between that slot and the
     marker leaves a slot the retry reuses without owning it (reported with its drop).
-    """
-    from cdc_flight.sources.postgres import session, slots, stream
 
+    `adapter` is the source kind's adapter (core/adapter.py), built by the cli entry: the
+    preflight, the binding read and the adopted-slot warning go through it.
+    """
     fault = fault or (lambda stage: None)
     rehearsed = None
     catalog = _catalog(con, config)
@@ -66,7 +69,7 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database
         raise SourceMismatch("format 2 requires a fresh store; recreate and re-backfill")
     if catalog:
         log = open_log(con, config)
-        info = session.check(
+        info = adapter.preflight(
             log.config,
             create_objects=create_objects,
             slot=log.registered_slot(),
@@ -75,7 +78,7 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database
             identity_default=identity_default_from(log.execute),
         )
     else:
-        binding, major = stream.source_binding(config)
+        binding, major = adapter.source_binding(config)
         unit_config = UnitConfig(chunk_bytes=config.chunk_bytes)
         configured = _configured(config, binding, unit_config, major)
         # The deploy ran before this store existed and recorded no levels: the ones it would
@@ -87,7 +90,7 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database
         # rehearses every check (including whether this role can create the objects)
         # before the marker: a refusal leaves no incomplete bootstrap behind.
         if create_objects:
-            rehearsed = session.check(
+            rehearsed = adapter.preflight(
                 configured,
                 create_objects=True,
                 fault=fault,
@@ -97,7 +100,7 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database
             if rehearsed:
                 fault("after_standby_slot")
         else:
-            info = session.check(configured, fault=fault, identity_default=identity_default)
+            info = adapter.preflight(configured, fault=fault, identity_default=identity_default)
         log = open_log(
             con,
             configured,
@@ -113,7 +116,7 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database
                 if stage in OBJECT_STAGES:
                     fault(stage)
 
-            info = session.check(
+            info = adapter.preflight(
                 configured,
                 create_objects=True,
                 fault=objects_only,
@@ -122,7 +125,7 @@ def bootstrap_log(con, config, *, create_objects=False, fault=None, ops_database
         if rehearsed:
             info.created.update(rehearsed)  # the rehearsal made the standby slot
         elif info.timeline is not None and not info.created.get("slot"):
-            info.warnings.append(slots.adopted_slot_warning(configured))
+            info.warnings.append(adapter.replica.adopted_warning(configured))
     if not catalog:
         from cdc_flight.core.ops.releases import declare_absent, record_deployed
 

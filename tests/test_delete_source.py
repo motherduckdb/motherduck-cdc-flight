@@ -531,11 +531,11 @@ def test_the_failure_path_never_reads_a_tombstoned_slot(monkeypatch):
     # Ingest connects through the session capability (R5d): the hook goes there.
     monkeypatch.setattr(session, "connect", lambda *a, **k: pytest.fail("connected"))
     observe = {}
-    ingest.observe_after_failure(None, "deleted:shop", observe)
+    ingest.observe_after_failure(None, "deleted:shop", observe, adapter=PostgresAdapter())
     assert observe == {"lifecycle": "deleting_or_deleted"}
     # The hook is live: a slot that isn't tombstoned does connect (so it fails here).
     with pytest.raises(pytest.fail.Exception, match="connected"):
-        ingest.observe_after_failure(None, "shop", {})
+        ingest.observe_after_failure(None, "shop", {}, adapter=PostgresAdapter())
 
 
 def test_check_lifecycle_treats_only_a_missing_column_as_active():

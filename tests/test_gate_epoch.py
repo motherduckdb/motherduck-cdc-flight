@@ -99,7 +99,7 @@ def test_phase2_gate_resync_after_slot_loss_under_seeded_workload(stores, pg_pha
         for key in rng.sample(pool, len(pool) // 2):
             workload.insert(source.execute, table, key)
             workload.rows[table].add(key)
-    log, info = bootstrap_log(s.con, ingest_config, create_objects=True)
+    log, info = bootstrap_log(s.con, ingest_config, create_objects=True, adapter=PostgresAdapter())
     ingest_config = log.config
     config = BackfillConfig(
         apply_config.source_id,

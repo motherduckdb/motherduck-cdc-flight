@@ -72,7 +72,7 @@ def run_cut(side, fault=None):
     """Backend2's cut under the lease, then a format-3 spool from the new recovery."""
     side.log.acquire("writer")
     try:
-        backend = Backend2(side.log)
+        backend = Backend2(side.log, adapter=PostgresAdapter())
         before = backend.recover()
         recovery = backend.cut_format3(before, fault)
     finally:

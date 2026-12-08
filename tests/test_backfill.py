@@ -96,7 +96,7 @@ def populated(stores, request):
         other = Session(dsn, schema)
         backfills = []
         try:
-            log, info = bootstrap_log(s.con, ingest, create_objects=True)
+            log, info = bootstrap_log(s.con, ingest, create_objects=True, adapter=PostgresAdapter())
             ingest = log.config  # the IngestConfig2 recorded at bootstrap (binding, units)
             backfill = Backfill(s.con, config, adapter=PostgresAdapter())
             backfill.initialize()

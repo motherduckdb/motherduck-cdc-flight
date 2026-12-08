@@ -61,8 +61,15 @@ class SourceAdapter(Protocol):
     def append_refusal(self, session, config, relation_id) -> str | None
     def table_refusal(self, session, config, relation_id, columns=None, excluded=()) -> str | None
     def begin_snapshot(self, config, *, label, wait) -> SourceSnapshot
+    # Since D2 step 4c: ingest's and bootstrap's reads, every kind.
+    def source_binding(self, config) -> tuple               # (log_format.Binding, major) from the stream session
+    def label_guard(self, session) -> Guard                 # never raises; Guard(failed=True) withholds
+    def live_columns(self, session, relation_id) -> list    # (position, name, type_id, column_count); [] once gone
+    def observed_captures(self, session, base, current, epoch, *, extra=(), role=PRIMARY) -> list  # display only
     faults      # property (K2): STOPPED, DRIVER_ERROR, recovery_conflict(exc, session), database_dropped(exc)
     standby     # property: read-replica mode's steps, PostgreSQL only; SourceMismatch without `standby`
+    replica     # property (since 4c): ingest's B read and diagnostics, bootstrap's adopted-slot warning;
+                # PostgreSQL only, apart from `standby` so backfill and ingest keep their own reach
 
 class SourceSnapshot(Protocol):                      # since D2 step 4
     position: Position                               # the exact cut C
@@ -326,7 +333,10 @@ PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
 
 The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol. It only
 delegates. Core moves onto it one capability at a time (D2 step 4): backfill since 4a, ingest's retention
-check since 4b; the other commands still import the capability modules they use.
+check since 4b, and ingest, its backend and bootstrap (preflight's and ingest's entry) since 4c; the other
+commands still import the capability modules they use. `PostgresAdapter.pgoutput` (the format-2 binding
+verify's extension inventory) is PostgreSQL only and outside the protocol. A run's role (`role_of`, from the
+configured heartbeat writer) is core's, in `core/adapter.py`.
 
 - **A command never imports the composite.** The authority scan follows imports, including function-level
   ones, so an import of the composite would put every capability's writes in the command's reach (backfill

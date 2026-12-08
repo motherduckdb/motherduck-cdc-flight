@@ -1051,7 +1051,9 @@ def adjacent_commits(log):
 @pytest.mark.nightly
 def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase2, request):
     source, ingest_config, apply_config = pg_phase2
-    log, info = bootstrap_log(stores[0].con, ingest_config, create_objects=True)
+    log, info = bootstrap_log(
+        stores[0].con, ingest_config, create_objects=True, adapter=PostgresAdapter()
+    )
     assert FAILOVER_PRIMARY in info.warnings
     assert FAILOVER_EXTERNAL not in info.warnings
     assert FAILOVER_AURORA not in info.warnings  # plain PostgreSQL isn't Aurora
@@ -1247,7 +1249,9 @@ def test_type_fidelity_against_native_values_and_poison_cut(stores, pg_phase2):
             check(replace(ingest_config, dsn=base_ingest.dsn + f" options='{option}'"))
         assert match not in str(refused.value) and "missing" in str(refused.value), option
     try:
-        log, info = bootstrap_log(stores[0].con, ingest_config, create_objects=True)
+        log, info = bootstrap_log(
+            stores[0].con, ingest_config, create_objects=True, adapter=PostgresAdapter()
+        )
         assert [t["empty"] for t in info.tables if t["name"] == "edge"] == [True]
         apply = ApplyRun(stores[0].con, replace(base_apply, source_id="fidelity", tables=(table,)))
         apply.initialize()

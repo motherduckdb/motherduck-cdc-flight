@@ -19,6 +19,7 @@ from cdc_flight.core.log.format2 import Chunk, UnitComplete
 from cdc_flight.core.log.ingest_backend import Backend2, last_commit_ts
 from cdc_flight.core.ops import ops, ops_apply, ops_ingest
 from cdc_flight.core.ops.ops import Ops
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 U = pgstream.UNCHANGED
 # 2026-11-10 00:00:00 UTC as PostgreSQL's commit timestamp (microseconds since 2000-01-01).
@@ -253,7 +254,7 @@ def test_the_ingest_backend_takes_the_time_from_its_durable_chunks(tmp_path):
     completes = [i for i in items if isinstance(i, UnitComplete)]
     assert chunks and len(completes) == 2
     assert last_commit_ts(chunks[-1].table) == T0 + 8
-    backend = Backend2(None)
+    backend = Backend2(None, adapter=PostgresAdapter())
     backend.durable_frames = {}
     for item in items:  # the order collect() counts a durable batch in
         backend.counts(item)

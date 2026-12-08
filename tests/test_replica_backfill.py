@@ -73,7 +73,10 @@ def standby_backfill(pair, stores):
     replayed(pair)
     with Snapshots(pair):
         log, _ = bootstrap_log(
-            stores[0].con, config(pair, stores, runtime_seconds=60), create_objects=True
+            stores[0].con,
+            config(pair, stores, runtime_seconds=60),
+            create_objects=True,
+            adapter=PostgresAdapter(),
         )
     cfg = log.config
     bcfg = BackfillConfig(

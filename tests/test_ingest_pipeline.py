@@ -549,7 +549,7 @@ def test_the_loop_waits_rather_than_spins_while_an_append_is_in_flight(
 
     source, config, log, h = prepared(stores, pg_phase1, monkeypatch, fmt, batch_bytes=1024 * 1024)
     small_transactions(source, 50)
-    backend = Backend2(log)
+    backend = Backend2(log, adapter=PostgresAdapter())
     started, release = threading.Event(), threading.Event()
     h.first_append_barrier = started, release
     submitted, jumps = False, 0
@@ -729,7 +729,7 @@ def test_an_open_unit_between_source_commits_is_partial():
     ):
         spool.feed(wire)
     assert not spool.active and spool.frame_count > 0  # between commits, unit open
-    assert Backend2(None).partial(spool) is True
+    assert Backend2(None, adapter=PostgresAdapter()).partial(spool) is True
 
 
 def _descriptor_bytes(item):

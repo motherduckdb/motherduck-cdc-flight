@@ -64,13 +64,15 @@ def sql_merge_owner():
 
 def open(con, config):  # noqa: A001 (the adapter interface's name)
     """A fresh store: explicit bootstrap (the binding observed from the slot session)."""
-    return bootstrap.bootstrap_log(con, IngestConfig(**config), create_objects=True)
+    return bootstrap.bootstrap_log(
+        con, IngestConfig(**config), create_objects=True, **source_adapter(bootstrap.bootstrap_log)
+    )
 
 
-def source_adapter():
-    """The source kind's adapter, for a tree whose run_once takes one (since D2 step 4b); an
-    older archived tree's run_once takes none."""
-    if "adapter" not in inspect.signature(run_once).parameters:
+def source_adapter(entry):
+    """The source kind's adapter, for a tree whose `entry` takes one (run_once since D2 step 4b,
+    bootstrap_log since 4c); an older archived tree's takes none."""
+    if "adapter" not in inspect.signature(entry).parameters:
         return {}
     from cdc_flight.core import kinds
 
@@ -78,7 +80,7 @@ def source_adapter():
 
 
 def run(log, info, observe):
-    result = run_once(log.config, log, info=info, observe=observe, **source_adapter())
+    result = run_once(log.config, log, info=info, observe=observe, **source_adapter(run_once))
     return dict(
         status=result.status,
         transactions=result.transactions,

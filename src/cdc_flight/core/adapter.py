@@ -18,6 +18,16 @@ from cdc_flight.core.errors import Blocked, HistoryDropped, PreflightError, Sour
 
 ERRORS = (SourceMismatch, HistoryDropped, PreflightError, Blocked)
 
+# A run's role, from the configured heartbeat writer alone: an external writer means a read
+# replica (cli refuses `external` for a kind without the `standby` capability). Moved from
+# sources/postgres/positions.py byte-identical in D2 step 4c, which re-imports these names.
+PRIMARY = "primary"
+STANDBY = "standby"
+
+
+def role_of(heartbeat_writer: str) -> str:
+    return STANDBY if heartbeat_writer == "external" else PRIMARY
+
 
 @dataclass(frozen=True, order=True)
 class Position:
@@ -433,6 +443,35 @@ class SourceAdapter(Protocol):
     def describe(self, session, tables) -> dict: ...
 
     def catalog_facts(self, session, relation_ids, *, keys_only: bool = False) -> dict: ...
+
+    # Ingest's and bootstrap's reads (D2 step 4c: every kind) -----------------------------------
+
+    def source_binding(self, config) -> tuple:
+        """(binding, major), observed on the actual change-stream session before streaming or
+        provisioning: `binding` is the kind's `log_format.Binding`; `major` is a kind-defined
+        int the store keeps as `server_major` and the backend rechecks."""
+        ...
+
+    def label_guard(self, session):
+        """The source label's withhold check (a core.ops.source_label.Guard), from this
+        session's effective values. Never raises: it fails closed (`Guard(failed=True)`,
+        withhold). A kind may always withhold."""
+        ...
+
+    def live_columns(self, session, relation_id) -> list:
+        """The relation's live columns and its column count, in one read: (position, name,
+        type_id, column_count) in position order. A relation with no columns gives one row of
+        NULLs; a relation that's gone gives no row. `type_id` is the kind's own, as in
+        `columns`. `columns` can't serve: it lists published columns only, and the column
+        exclusion's verify needs each position and the count to see a dropped column
+        (PostgreSQL: attnum and relnatts)."""
+        ...
+
+    def observed_captures(self, session, base, current, epoch, *, extra=(), role=PRIMARY):
+        """The capture objects for the operations Dive (display only, best effort): the
+        current one and any pending one for `base`, plus `extra` by exact name. Never read for
+        a decision. A kind may return []. PostgreSQL: its replication slots."""
+        ...
 
     # Backfill's reads (D2 step 4: every kind) ------------------------------------------------
 

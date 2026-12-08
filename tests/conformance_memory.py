@@ -21,7 +21,7 @@ from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 
-from cdc_flight.core.adapter import Chunk, Position, StreamItem
+from cdc_flight.core.adapter import PRIMARY, Chunk, Position, StreamItem
 from cdc_flight.core.errors import HistoryDropped, SourceMismatch
 
 EPOCH_2000_US = 946_684_800_000_000
@@ -206,6 +206,30 @@ class MemoryAdapter:
             t.oid: dict(key=list(t.key)) for t in session.tables.values() if t.oid in relation_ids
         }
 
+    # Ingest's and bootstrap's reads (D2 step 4c) --------------------------------------------------
+
+    def source_binding(self, config):
+        """No log format of its own (log_format None): no binding, major 0."""
+        return None, 0
+
+    def label_guard(self, session):
+        """No connection values to read: always withhold, as a kind may."""
+        from cdc_flight.core.ops.source_label import Guard
+
+        return Guard(failed=True)
+
+    def live_columns(self, session, relation_id):
+        """(position, name, type_id, column_count); one NULL row with no columns; [] when gone."""
+        table = self._table(session, relation_id)
+        if table is None:
+            return []
+        count = len(table.columns)
+        return [(i, c, 0, count) for i, c in enumerate(table.columns, 1)] or [(None, None, None, 0)]
+
+    def observed_captures(self, session, base, current, epoch, *, extra=(), role=PRIMARY):
+        """No capture objects to show."""
+        return []
+
     # Backfill's reads ----------------------------------------------------------------------------
 
     @staticmethod
@@ -254,6 +278,14 @@ class MemoryAdapter:
     @property
     def standby(self):
         raise SourceMismatch("read-replica mode isn't available for a memory source")
+
+    @property
+    def replica(self):
+        raise SourceMismatch("read-replica mode isn't available for a memory source")
+
+    @property
+    def pgoutput(self):
+        raise SourceMismatch("the pgoutput binding verify is PostgreSQL's")
 
 
 class MemorySnapshot:

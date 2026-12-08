@@ -78,7 +78,7 @@ def schema_source(stores, request, drain_only_units):
         )
         backfill = None
         try:
-            log, _ = bootstrap_log(s.con, ingest, create_objects=True)
+            log, _ = bootstrap_log(s.con, ingest, create_objects=True, adapter=PostgresAdapter())
             ingest = log.config  # the IngestConfig2 recorded at bootstrap (binding, units)
             backfill = Backfill(s.con, config, adapter=PostgresAdapter())
             backfill.initialize()

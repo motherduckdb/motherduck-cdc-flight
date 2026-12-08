@@ -98,7 +98,7 @@ def test_crashed_run_leaves_slot_at_the_durable_checkpoint(stores, pg_phase1):  
     config = replace(
         original, dsn=make_dsn(original.dsn, options=FAST_TIMEOUT), status_seconds=0.25
     )
-    log, info = bootstrap_log(stores[0].con, config, create_objects=True)
+    log, info = bootstrap_log(stores[0].con, config, create_objects=True, adapter=PostgresAdapter())
     config = log.config  # the recorded IngestConfig2, with this run's DSN and interval
     assert run_once(config, log, info=info, adapter=PostgresAdapter()).status == "drained"
     before = log.checkpoint()
@@ -225,7 +225,10 @@ def test_payloads_are_byte_identical_to_the_psycopg2_path(stores, pg_phase1, tmp
     wal_end is the walsender's send position at send time, so it is not compared."""
     source, original = pg_phase1
     log, info = bootstrap_log(
-        stores[0].con, replace(original, chunk_bytes=1024), create_objects=True
+        stores[0].con,
+        replace(original, chunk_bytes=1024),
+        create_objects=True,
+        adapter=PostgresAdapter(),
     )
     config = log.config
     other = "p1b_" + uuid.uuid4().hex[:8]
@@ -322,7 +325,9 @@ def test_the_stream_session_uses_the_recorded_text_formats_over_dsn_options(stor
     the DSN's options on every session, the replication stream included: a DSN asking
     for another DateStyle can't change what is logged (format 1 refused the run)."""
     source, original = pg_phase1
-    log, info = bootstrap_log(stores[0].con, original, create_objects=True)
+    log, info = bootstrap_log(
+        stores[0].con, original, create_objects=True, adapter=PostgresAdapter()
+    )
     original = log.config
     source.execute("INSERT INTO items VALUES (3,'a','b')")
     config = replace(original, dsn=make_dsn(original.dsn, options="-c DateStyle=SQL,DMY"))

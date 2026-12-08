@@ -521,7 +521,7 @@ def test_run_once_counts(stores, pg_phase1, drain_only_units):  # noqa: F811
     # sessions' empty transactions would otherwise add chunks), and one unit.
     base = replace(base, flush_seconds=60, batch_bytes=50 * 1024 * 1024)
     counting = Counting(stores[0].con, f'"{base.database}"."{base.source_id}".')
-    log, info = bootstrap_log(counting, base, create_objects=True)
+    log, info = bootstrap_log(counting, base, create_objects=True, adapter=PostgresAdapter())
     source.execute("INSERT INTO items SELECT i,'x','y' FROM generate_series(1,5) i")
     counting.take()
     result = run_once(log.config, log, info=info, adapter=PostgresAdapter())
@@ -603,7 +603,9 @@ def test_key_projection_is_read_once_even_when_a_run_flushes_many_batches(stores
 
     source, base = pg_phase1
     counting = Counting(stores[0].con, f'"{base.database}"."{base.source_id}".')
-    log, info = bootstrap_log(counting, replace(base, batch_events=1), create_objects=True)
+    log, info = bootstrap_log(
+        counting, replace(base, batch_events=1), create_objects=True, adapter=PostgresAdapter()
+    )
     log.acquire("unit config")
     try:
         log.activate_config(
@@ -628,7 +630,7 @@ def test_cli_shaped_run_limits_registration_reads_to_setup_and_registry_refresh(
     from cdc_flight.core.runtime.runtime import open_log
 
     _, base = pg_phase1
-    first, info = bootstrap_log(stores[0].con, base, create_objects=True)
+    first, info = bootstrap_log(stores[0].con, base, create_objects=True, adapter=PostgresAdapter())
     counting = Counting(stores[0].con, f'"{base.database}"."{base.source_id}".')
     log = open_log(counting, base)
     assert log.registered_slot() == base.slot

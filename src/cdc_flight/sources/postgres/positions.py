@@ -7,17 +7,13 @@ writer: preflight refuses a standby with `self` and a primary with `external`, s
 `external` means a standby.
 
 On a primary each string is byte-identical to the SQL it replaced (pinned by
-tests/test_positions.py). No project imports.
+tests/test_positions.py). The role (PRIMARY, STANDBY, role_of) is core's: it reads only the
+configured heartbeat writer (since D2 step 4c); these names are the same objects.
 """
 
-PRIMARY = "primary"
-STANDBY = "standby"
+from cdc_flight.core.adapter import PRIMARY, STANDBY, role_of  # noqa: F401 (the role's names here)
 
 _REPLAY = "pg_last_wal_replay_lsn()"
-
-
-def role_of(heartbeat_writer: str) -> str:
-    return STANDBY if heartbeat_writer == "external" else PRIMARY
 
 
 def current_lsn(role: str) -> str:

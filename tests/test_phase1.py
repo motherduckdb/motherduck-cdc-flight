@@ -296,7 +296,7 @@ def test_real_ingest_restart_feedback_idle_and_schema(stores, pg_phase1):
     source, base = pg_phase1
     with pytest.raises(PreflightError, match="missing"):
         check(base)
-    log, info = bootstrap_log(stores[0].con, base, create_objects=True)
+    log, info = bootstrap_log(stores[0].con, base, create_objects=True, adapter=PostgresAdapter())
     config = log.config
     oid = info.tables[0]["oid"]
     source.execute("INSERT INTO items SELECT i,repeat('x',1000),'old' FROM generate_series(1,20) i")
@@ -359,7 +359,7 @@ def test_repeated_process_death(stores, pg_phase1, tmp_path):
     from pathlib import Path
 
     source, base = pg_phase1
-    log, info = bootstrap_log(stores[0].con, base, create_objects=True)
+    log, info = bootstrap_log(stores[0].con, base, create_objects=True, adapter=PostgresAdapter())
     config = log.config
     settings = asdict(base)  # the actor reopens the store: its recorded config wins
     del settings["dsn"]
@@ -499,7 +499,7 @@ def test_keepalives_during_slow_upload(stores, pg_phase1):
         batch_bytes=2 * 1024 * 1024,
         dsn=make_dsn(original.dsn, options="-c wal_sender_timeout=2000"),
     )
-    log, _ = bootstrap_log(stores[0].con, base, create_objects=True)
+    log, _ = bootstrap_log(stores[0].con, base, create_objects=True, adapter=PostgresAdapter())
     config = log.config
     source.execute("INSERT INTO items VALUES(1,'x','y')")
     # The committed checkpoint, read on another connection while an append is open.
@@ -605,7 +605,7 @@ def test_a_role_that_owns_no_table_gets_the_owners_sql_and_then_creates_only_the
 
         store = stores[0].con
         with pytest.raises(PreflightError) as refused:
-            bootstrap_log(store, config, create_objects=True)
+            bootstrap_log(store, config, create_objects=True, adapter=PostgresAdapter())
         plan = str(refused.value)
         assert plan.startswith("this role can't create the heartbeat table and publication; ")
         assert query(source.con, "SELECT to_regclass(%s)", [config.heartbeat]) == [(None,)]
@@ -615,7 +615,7 @@ def test_a_role_that_owns_no_table_gets_the_owners_sql_and_then_creates_only_the
         assert [line.split()[0] for line in statements] == ["CREATE", "GRANT", "CREATE"]
         for statement in statements:
             source.execute(statement)
-        _, info = bootstrap_log(store, config, create_objects=True)
+        _, info = bootstrap_log(store, config, create_objects=True, adapter=PostgresAdapter())
         assert info.created == {"slot": True}
     finally:
         source.execute(sql.SQL("DROP OWNED BY {}").format(ident))
@@ -710,7 +710,7 @@ def test_idle_capture_with_unpublished_writes_advances_slot(stores, pg_phase1):
     import time
 
     source, base = pg_phase1
-    log, info = bootstrap_log(stores[0].con, base, create_objects=True)
+    log, info = bootstrap_log(stores[0].con, base, create_objects=True, adapter=PostgresAdapter())
     config = log.config
     run_once(config, log, info=info, adapter=PostgresAdapter())
     initial_restart = query(
@@ -1255,7 +1255,7 @@ def test_lingering_source_reader_is_busy(stores, pg_phase1):
     from cdc_flight.sources.postgres.preflight import connect
 
     source, base = pg_phase1
-    log, info = bootstrap_log(stores[0].con, base, create_objects=True)
+    log, info = bootstrap_log(stores[0].con, base, create_objects=True, adapter=PostgresAdapter())
     config = log.config
     repl = connect(config, replication=True)
     try:
