@@ -56,6 +56,10 @@ def open_log(con, config, *, create=False, binding=None, unit_config=None, serve
         log = IngestLog2(con, _configured(config, binding, unit_config, server_major))
         if not log.initialize():
             raise SourceMismatch("bootstrap already started; open the registered store")
+        # The kind this new store records: initialize writes no protocol_v2.source_kind, so it's
+        # NULL, which kinds.check reads as postgres. Carried, not re-read (D2 step 4h); a kind
+        # that writes its name at initialize must carry that name here.
+        kinds.carry(log, kinds.check(None), "_kind")
         return log
     if "unit_configs_v2" not in catalog:
         raise SourceMismatch("missing immutable unit configuration")
