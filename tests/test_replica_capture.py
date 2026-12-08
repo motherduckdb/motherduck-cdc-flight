@@ -253,7 +253,7 @@ def test_external_preflight_creates_only_the_slot_and_records_the_mode(pair, sto
     assert FAILOVER_PRIMARY not in info.warnings
     # delete-source owns and drops only the standby slot; the rest is the DBA's, on the
     # primary.
-    preview = preview_delete(log.config, log)
+    preview = preview_delete(log.config, log, adapter=PostgresAdapter())
     assert preview["drop"] == [dict(kind="slot", name=pair["slot"])]
     assert preview["dba"][0].startswith(
         f"on the primary: SELECT cron.unschedule('md_cdc_heartbeat_{pair['source']}');"
@@ -315,7 +315,7 @@ def test_a_slot_left_before_the_marker_is_reused_reported_and_not_owned(pair, st
     assert "catalog_xmin on the primary" in warning
     assert f"pg_drop_replication_slot('{pair['slot']}')" in warning
     assert source_row(log)[2] is not True  # created_slot unset: not ours
-    preview = preview_delete(log.config, log)
+    preview = preview_delete(log.config, log, adapter=PostgresAdapter())
     assert preview["drop"] == []
     assert f"SELECT pg_drop_replication_slot('{pair['slot']}');" in preview["dba"]
 

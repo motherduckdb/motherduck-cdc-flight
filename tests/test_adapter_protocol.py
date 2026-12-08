@@ -350,7 +350,27 @@ DELEGATES = [
     ("live_columns", ("s", 7), {}, "catalog", "live_columns", ("s", 7), {}),
     ("observed_captures", ("s", "b", "cur", 3), {"extra": ("x",), "role": "standby"}, "slots",
      "observed_slots", ("s", "b", "cur", 3), {"extra": ("x",), "role": "standby"}),
+    # D2 step 4d: delete-source's reads and drops.
+    ("capture_objects", ("s", "c"), {}, "capture_objects", "observe_objects", ("s", "c"), {}),
 ]  # fmt: skip
+
+
+def test_drop_capture_object_is_todays_drop(monkeypatch):
+    """drop_object returns nothing; the member passes the call through unchanged."""
+    from cdc_flight.sources.postgres import capture_objects
+
+    seen = []
+    monkeypatch.setattr(capture_objects, "drop_object", lambda *a, **k: seen.append((a, k)))
+    PostgresAdapter().drop_capture_object("s", {"kind": "slot", "name": "x"})
+    assert seen == [(("s", {"kind": "slot", "name": "x"}), {})]
+
+
+def test_in_use_moved_to_faults_is_the_same_function():
+    from cdc_flight.sources.postgres import capture_objects, faults
+
+    assert capture_objects.in_use is faults.in_use
+    assert PostgresAdapter().faults.in_use is faults.in_use
+
 
 # D2 step 4c: the PostgreSQL-only namespaces (adapter.replica, adapter.pgoutput).
 NAMESPACE_DELEGATES = [

@@ -438,7 +438,8 @@ def delete_source_main(args):
     except (TypeError, ValueError):
         raise SystemExit("delete-source needs valid owner settings (--owner)") from None
     require_token()
-    raise SystemExit(delete_source_flight.main(owner))
+    adapter = kinds.resolved().adapter()  # the source kind's adapter: the capture objects
+    raise SystemExit(delete_source_flight.main(owner, adapter=adapter))
 
 
 def flush_logs(con, command, config, run_id, result, started, **tags):

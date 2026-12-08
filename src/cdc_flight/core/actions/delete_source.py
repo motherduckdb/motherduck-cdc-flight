@@ -33,10 +33,14 @@ from cdc_flight.core.backfill.lifecycle_spec import lifecycle as lifecycle_of
 from cdc_flight.core.backfill.lifecycle_spec import lifecycle_sql
 from cdc_flight.core.log.ingest_log import leased
 from cdc_flight.core.runtime.config import table_name
-from cdc_flight.sources.postgres import capture_objects, session
 
-# v0.4.0's name here (tests/test_v040_names.py); the statement is capture_objects'.
-CAN_REPLICATE = capture_objects.CAN_REPLICATE
+# v0.4.0's name here (tests/test_v040_names.py): a literal copy of capture_objects' statement,
+# pinned equal by tests/test_delete_source.py, so core imports no PostgreSQL module (D2 step 4d).
+CAN_REPLICATE = (
+    "SELECT r.rolreplication OR r.rolsuper OR EXISTS (SELECT 1 FROM pg_roles g "
+    "WHERE g.rolname='rds_replication' AND pg_has_role(r.oid,g.oid,'USAGE')) "
+    "FROM pg_roles r WHERE r.rolname=current_user"
+)
 
 TOMBSTONE = "deleted:{}"
 
@@ -78,11 +82,11 @@ def _recover_slot(name, base):
     return re.fullmatch(re.escape(base) + r"_e[0-9]+", name) is not None
 
 
-def observe(pg, config, epoch, slot, lifecycle, created, previous=()):
+def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter):
     """Read only: what a delete would drop and what it would leave for the DBA. The
     decision fields an action Flight's preview hashes (no retained-WAL bytes: they move).
     `retained_bytes` sums this source's present slots."""
-    found = capture_objects.observe_objects(pg, config)
+    found = adapter.capture_objects(pg, config)
     database, replication, slots = found["database"], found["can_replicate"], found["slots"]
     publication, heartbeat = found["publication"], found["heartbeat"]
     current = slots.get(slot)
@@ -162,17 +166,17 @@ def _retained(slots, names):
     return sum(retained) if retained else None
 
 
-def preview_delete(config, log):
+def preview_delete(config, log, *, adapter):
     """A dry run: read only, no lease."""
     epoch, slot, lifecycle, created, previous = source_row(log)
-    pg = session.connect(config)
+    pg = adapter.connect(config, purpose="plain")
     try:
-        return observe(pg, config, epoch, slot, lifecycle, created, previous)
+        return observe(pg, config, epoch, slot, lifecycle, created, previous, adapter=adapter)
     finally:
         pg.close()
 
 
-def delete_source(config, log, *, run_id, claim=None, wait=0, started_by=None):
+def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_by=None):
     """Delete the source; see the module docstring. Returns a DeleteResult."""
     log.allow_lifecycle = True  # this Flight finishes its own `deleting`
 
@@ -180,9 +184,11 @@ def delete_source(config, log, *, run_id, claim=None, wait=0, started_by=None):
         epoch, slot, lifecycle, created, previous = source_row(log)
         if lifecycle == "deleted":
             return DeleteResult("already", "deleted", detail="the source was deleted")
-        pg = session.connect(config)
+        pg = adapter.connect(config, purpose="plain")
         try:
-            observed = observe(pg, config, epoch, slot, lifecycle, created, previous)
+            observed = observe(
+                pg, config, epoch, slot, lifecycle, created, previous, adapter=adapter
+            )
             if lifecycle is None:
                 check_lifecycle("delete_start", lifecycle_of(lifecycle))
                 with log.transaction():
@@ -213,9 +219,9 @@ def delete_source(config, log, *, run_id, claim=None, wait=0, started_by=None):
             dropped = []
             for item in observed["drop"]:
                 try:
-                    capture_objects.drop_object(pg, item)
+                    adapter.drop_capture_object(pg, item)
                 except Exception as exc:
-                    if not capture_objects.in_use(exc):
+                    if not adapter.faults.in_use(exc):
                         raise
                     return DeleteResult(
                         "waiting",

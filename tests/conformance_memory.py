@@ -230,6 +230,15 @@ class MemoryAdapter:
         """No capture objects to show."""
         return []
 
+    # Delete-source's reads and drops (D2 step 4d) -------------------------------------------------
+
+    def capture_objects(self, session, config):
+        """No capture objects: nothing to drop, nothing left for the DBA."""
+        return dict(database="memory", can_replicate=False, slots={}, publication=[], heartbeat=[])
+
+    def drop_capture_object(self, session, item):
+        raise AssertionError("a memory source has no capture objects to drop")
+
     # Backfill's reads ----------------------------------------------------------------------------
 
     @staticmethod
@@ -273,6 +282,7 @@ class MemoryAdapter:
             DRIVER_ERROR=(),
             recovery_conflict=lambda exc, session: False,
             database_dropped=lambda exc: False,
+            in_use=lambda exc: False,
         )
 
     @property

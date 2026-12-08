@@ -29,8 +29,9 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
 
 ## Source adapters (0.4.0)
 
-The package has a source-neutral core and a PostgreSQL adapter. Backfill, ingest and preflight
-call the source through the adapter, which the command's cli entry builds from the source kind.
+The package has a source-neutral core and a PostgreSQL adapter. Backfill, ingest, preflight and
+delete-source call the source through the adapter, which the command's cli entry builds from the
+source kind.
 The other commands still call PostgreSQL capability modules directly, until each moves. The
 conformance suite exercises the shared interface on every adapter. The nullable source-kind
 column extends store metadata while preserving the PostgreSQL format-2 and format-3 encodings.

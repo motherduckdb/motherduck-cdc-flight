@@ -64,6 +64,7 @@ def go(fixture, *, run=None, run_id=None, wait=0, **env):
             owner=owner_for(ingest),
             run=run,
             wait=wait,
+            adapter=PostgresAdapter(),
         )
     )
 
@@ -109,7 +110,7 @@ REFUSALS = [
 def test_a_bad_input_is_refused_before_connecting(env, message, monkeypatch, capsys):
     monkeypatch.setattr(df.duckdb, "connect", lambda *a, **k: pytest.fail("connected"))
     environ = {f"CDC_{k}": v for k, v in dict(env, DRY_RUN="1").items()}
-    assert df.main(df.Owner("probe"), environ) == 2
+    assert df.main(df.Owner("probe"), environ, adapter=PostgresAdapter()) == 2
     out = capsys.readouterr().out
     assert message in json.loads(out.splitlines()[-1])["detail"]
     assert not drift("delete-source", out, required=["validate", "invalid"])
@@ -276,6 +277,14 @@ def test_an_object_in_use_at_its_drop_is_waiting_and_the_rerun_finishes(
     done = go(populated, preview_id=str(uuid.uuid4()), **delete(ingest))
     assert done["status"] == "done" and lifecycle(log)[0] == "deleted", done
     assert not publication(source, ingest)
+
+
+def test_can_replicate_is_the_capabilitys_statement():
+    """D2 step 4d: core keeps a literal copy of the frozen 0.4.0 name, so it imports no
+    PostgreSQL module; the copy must stay the statement capture_objects runs."""
+    from cdc_flight.core.actions import delete_source as core_delete
+
+    assert core_delete.CAN_REPLICATE == capture_objects.CAN_REPLICATE
 
 
 def test_in_use_is_only_object_in_use():

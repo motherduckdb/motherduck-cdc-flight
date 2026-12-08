@@ -1430,10 +1430,10 @@ class FakeDelete:
             dba=[],
         )  # PostgreSQL objects only, as the committed core reports
 
-    def preview_delete(self, config, log):
+    def preview_delete(self, config, log, *, adapter):
         return self.observed()
 
-    def delete_source(self, config, log, *, run_id, claim=None, wait=0, started_by=None):
+    def delete_source(self, config, log, *, adapter, run_id, claim=None, wait=0, started_by=None):
         observed = self.observed()
         claim(observed)  # spends the preview, or raises Refused
         self.deleted += 1
@@ -1542,6 +1542,7 @@ def delete(core, *, dry_run, preview=None):
         actor="flight:test",
         owner=core.owner,
         wait=0,
+        adapter=PostgresAdapter(),
     )
 
 

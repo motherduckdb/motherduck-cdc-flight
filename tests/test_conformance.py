@@ -724,6 +724,15 @@ def test_faults_have_k2s_shape(harness):
         assert isinstance(caught, type) or all(isinstance(c, type) for c in caught)
     assert faults.recovery_conflict(ValueError(), None) is False
     assert faults.database_dropped(ValueError()) is False
+    assert faults.in_use(ValueError()) is False  # since 4d: delete-source's retry-later
+
+
+def test_capture_objects_have_delete_sources_shape(harness):
+    found = harness.adapter.capture_objects(harness.session, harness.config())
+    assert {"database", "can_replicate", "slots", "publication", "heartbeat"} <= set(found)
+    assert isinstance(found["slots"], dict)
+    for plugin_db_active_retained in found["slots"].values():
+        assert len(plugin_db_active_retained) == 4
 
 
 # No production caller --------------------------------------------------------------------------

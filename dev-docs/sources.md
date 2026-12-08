@@ -66,7 +66,11 @@ class SourceAdapter(Protocol):
     def label_guard(self, session) -> Guard                 # never raises; Guard(failed=True) withholds
     def live_columns(self, session, relation_id) -> list    # (position, name, type_id, column_count); [] once gone
     def observed_captures(self, session, base, current, epoch, *, extra=(), role=PRIMARY) -> list  # display only
-    faults      # property (K2): STOPPED, DRIVER_ERROR, recovery_conflict(exc, session), database_dropped(exc)
+    # Since D2 step 4d: delete-source's reads and drops, every kind.
+    def capture_objects(self, session, config) -> dict      # what delete-source decides from (read only)
+    def drop_capture_object(self, session, item) -> None    # only delete-source, after its guard
+    faults      # property (K2): STOPPED, DRIVER_ERROR, recovery_conflict(exc, session), database_dropped(exc),
+                # in_use(exc) (since 4d: a drop refused while a reader holds the object)
     standby     # property: read-replica mode's steps, PostgreSQL only; SourceMismatch without `standby`
     replica     # property (since 4c): ingest's B read and diagnostics, bootstrap's adopted-slot warning;
                 # PostgreSQL only, apart from `standby` so backfill and ingest keep their own reach
@@ -326,14 +330,16 @@ PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
   ALTER PUBLICATION statement, for add-table;
 - `capture_objects.py`: delete-source's reads of the capture objects (the slots, the publication
   and the heartbeat table, and whether this role may drop them) and their drops. Core
-  `delete_source` decides what is ours to drop and is the only caller of `drop_object`. It is kept
+  `delete_source` decides what is ours to drop and is the only caller of the adapter's
+  `drop_capture_object`, whose PostgreSQL member is the only caller of `drop_object` (since 4d). It is kept
   apart from `capture.py`, which preflight, ingest, epoch and table-membership import, so those
   commands never reach these drops;
 - and the type mapping, `types.py`.
 
 The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol. It only
 delegates. Core moves onto it one capability at a time (D2 step 4): backfill since 4a, ingest's retention
-check since 4b, and ingest, its backend and bootstrap (preflight's and ingest's entry) since 4c; the other
+check since 4b, ingest, its backend and bootstrap (preflight's and ingest's entry) since 4c, and
+delete-source since 4d; the other
 commands still import the capability modules they use. `PostgresAdapter.pgoutput` (the format-2 binding
 verify's extension inventory) is PostgreSQL only and outside the protocol. A run's role (`role_of`, from the
 configured heartbeat writer) is core's, in `core/adapter.py`.

@@ -998,7 +998,6 @@
       ],
       "note": "every new slot, from three call paths: preflight.check with create_objects (bootstrap, primary); standby.create_standby_slot (external mode, with create_objects, under the bounded wait); epoch._recreate (the new-epoch path: recover and skip)",
       "not_executed": {
-        "delete-source": "calls preflight.check without create_objects (only preflight's bootstrap passes it) and never runs the new-epoch path",
         "ingest": "calls preflight.check without create_objects and never runs the new-epoch CLI subcommand (recover and skip are the epoch Flight's)",
         "table-membership": "calls preflight.check without create_objects and never runs the new-epoch path"
       }
@@ -1015,7 +1014,6 @@
       ],
       "note": "from epoch._drop_quietly (the new-epoch path's cleanup), and from create_slot itself: a new slot that fails its trial decode (PostgreSQL's decoding race) is dropped and created again, on every create path",
       "not_executed": {
-        "delete-source": "drops its slots through delete_source._drop, never the new-epoch path",
         "ingest": "never runs the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
         "table-membership": "never runs the new-epoch path"
       }
@@ -1076,7 +1074,6 @@
       ],
       "note": "the heartbeat table; executed by check with create_objects, otherwise printed for the DBA",
       "not_executed": {
-        "delete-source": "without create_objects the plan is only printed for the DBA",
         "epoch": "without create_objects the plan is only printed for the DBA",
         "ingest": "without create_objects the plan is only printed for the DBA",
         "table-membership": "without create_objects the plan is only printed for the DBA"
@@ -1092,7 +1089,6 @@
         "preflight"
       ],
       "not_executed": {
-        "delete-source": "without create_objects the plan is only printed for the DBA",
         "epoch": "without create_objects the plan is only printed for the DBA",
         "ingest": "without create_objects the plan is only printed for the DBA",
         "table-membership": "without create_objects the plan is only printed for the DBA"
@@ -1108,7 +1104,6 @@
         "preflight"
       ],
       "not_executed": {
-        "delete-source": "without create_objects the plan is only printed for the DBA",
         "epoch": "without create_objects the plan is only printed for the DBA",
         "ingest": "without create_objects the plan is only printed for the DBA",
         "table-membership": "without create_objects the plan is only printed for the DBA"

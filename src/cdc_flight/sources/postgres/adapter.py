@@ -162,6 +162,18 @@ class PostgresAdapter:
 
         return observed_slots(session, base, current, epoch, extra=extra, role=role)
 
+    # Delete-source's reads and drops (D2 step 4d) --------------------------------------------
+
+    def capture_objects(self, session, config):
+        from cdc_flight.sources.postgres.capture_objects import observe_objects
+
+        return observe_objects(session, config)
+
+    def drop_capture_object(self, session, item):
+        from cdc_flight.sources.postgres.capture_objects import drop_object
+
+        drop_object(session, item)
+
     # Backfill's reads: each today's function, so the SQL text stays byte-identical ----------
 
     def relation_name(self, session, relation_id):
