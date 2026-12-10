@@ -37,6 +37,11 @@ OUTSIDE = (
     "print the deploy file without --out, or change the path to one inside the deploy file's "
     "folder and --apply again"
 )
+SELF = (
+    "--out: the CA file path {path} in the saved deploy file is the deploy file's own path in "
+    "the folder {dir}; print the deploy file without --out, or rename the CA file and --apply "
+    "again"
+)
 EXISTS = "--out: the file {path} already exists, and --out never overwrites; choose an empty folder"
 
 
@@ -55,12 +60,10 @@ def targets(saved, out):
     files = {deploy: saved.toml}
     for rel, pem in sorted(saved.ca_files.items()):
         target = (out / rel).resolve()
-        if (
-            Path(rel).is_absolute()
-            or not target.is_relative_to(root)
-            or target in (root, deploy.resolve())  # never in place of the deploy file
-        ):
+        if Path(rel).is_absolute() or not target.is_relative_to(root) or target == root:
             raise SystemExit(OUTSIDE.format(path=rel, dir=out))
+        if target == deploy.resolve():  # never in place of the deploy file
+            raise SystemExit(SELF.format(path=rel, dir=out))
         files[out / rel] = pem
     for path in files:
         if path.exists():
