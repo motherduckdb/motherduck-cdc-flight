@@ -35,9 +35,7 @@ run is a 5-minute backlog with no ingest, then one timed ingest run (about 10,70
 53 s of streaming). On 0.4.0 the same drain ran at about 147 transactions/s (about 5.6 ms of CPU per
 transaction): ingest checked each format-3 chunk on a slow row-by-row path, and 0.4.1 moved that check
 to the fast columnar path that format 2 uses ([CHANGELOG.md](../CHANGELOG.md)). The drain is still about
-8% below format 2's (221 transactions/s, below). That matches format 3's extra work per change, the
-column-exclusion and redaction steps when chunks are built: replaying one captured TPC-C backlog through both
-formats off the Flight, 0.4.1's format 3 used 1.08–1.14× format 2's CPU per transaction.
+8% below format 2's (221 transactions/s, below).
 
 **Sustained load on a 2-minute ingest schedule (`*/2`).** A load holds if both judged ingest runs (the
 second and fourth after the load starts) finish within 110 s, no run is skipped as busy, the slot lag
