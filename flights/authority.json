@@ -1602,6 +1602,24 @@
         "setup"
       ],
       "note": "check updates the source's existing \"Preflight\" Flight (owner checked) from the stored draft"
+    },
+    {
+      "kind": "pg_write",
+      "module": "sources.postgres.setup",
+      "function": "<module>",
+      "token": "alter_publication",
+      "effect": "message",
+      "commands": [],
+      "note": "the DBA script the Setup Flight's draft generates: SQL for the DBA to run in psql, printed, never executed"
+    },
+    {
+      "kind": "pg_write",
+      "module": "sources.postgres.setup",
+      "function": "<module>",
+      "token": "create_publication",
+      "effect": "message",
+      "commands": [],
+      "note": "the DBA script the Setup Flight's draft generates: SQL for the DBA to run in psql, printed, never executed"
     }
   ]
 }
