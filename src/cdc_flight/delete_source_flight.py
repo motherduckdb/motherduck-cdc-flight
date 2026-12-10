@@ -376,7 +376,8 @@ def cleanup_deploy(con, owner, inputs, out, run):
             return out
         tables = sum(1 for n in rows.values() if n)
         detail = (
-            f"{out['detail']}; {sum(rows.values())} cdc_deploy row(s) in {tables} table(s) removed"
+            f"{out['detail']}; {sum(rows.values())} row(s) in {tables} table(s) of the "
+            "MotherDuck database cdc_deploy removed"
         )
         return dict(out, detail=detail, deploy_rows=rows)
     if inputs.dry_run or status not in ("done", "already"):
@@ -395,7 +396,8 @@ def cleanup_deploy(con, owner, inputs, out, run):
     if kind[0] == "partial":
         steps = list(out.get("next_steps") or [])
         out["next_steps"] = steps + [
-            "run delete-source again to finish removing its rows from cdc_deploy"
+            'run the "Delete source" action again to finish removing source '
+            f"{owner.source_id}'s rows from the MotherDuck database cdc_deploy"
         ]
     return out
 

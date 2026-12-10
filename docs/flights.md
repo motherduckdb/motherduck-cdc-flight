@@ -467,7 +467,8 @@ own can fetch it, edit it, plan and apply it.
   revision. The JSON line's `deploy_file` says `written:revision N`, `unchanged:revision N`,
   `skipped:no_database` (the database `cdc_deploy` doesn't exist: the `--apply` still
   deploys the Flights and writes `cdc_ops.flights`), `skipped:read_back_failed`, or
-  `failed:<exception type>`. Then `result` is `deploy_file_failed`, the exit code is 1, and
+  `failed:<exception type>`. With `failed:<exception type>`, `result` is
+  `deploy_file_failed`, the exit code is 1, and
   `cdc_ops.flights` isn't written (`registry` `skipped:deploy_file_failed`): the Flights are
   deployed, so apply again.
 - **The plan compares** the deploy file with the latest saved revision, in one line before

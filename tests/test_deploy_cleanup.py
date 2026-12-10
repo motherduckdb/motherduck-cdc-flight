@@ -103,7 +103,8 @@ def test_the_dry_run_shows_counts_and_removes_nothing(con):
     shown, _ = flight_out(con, out, dry_run=True)
     assert shown["deploy_rows"] == {"deploy_files": 2, "setup": 1}
     assert shown["detail"].endswith(
-        "; 3 cdc_ops row(s) in 2 table(s) removed; 3 cdc_deploy row(s) in 2 table(s) removed"
+        "; 3 cdc_ops row(s) in 2 table(s) removed; 3 row(s) in 2 table(s) of the MotherDuck "
+        "database cdc_deploy removed"
     )
     assert count(con, "deploy_files") == 2 and "deploy_cleanup" not in shown
 
@@ -138,5 +139,6 @@ def test_a_partial_cleanup_says_to_run_again(con):
     )
     assert out["status"] == "done" and out["deploy_cleanup"] == "partial:InterruptException"
     assert out["next_steps"][-1] == (
-        "run delete-source again to finish removing its rows from cdc_deploy"
+        'run the "Delete source" action again to finish removing source gone\'s rows from '
+        "the MotherDuck database cdc_deploy"
     )

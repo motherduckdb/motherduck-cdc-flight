@@ -37,7 +37,7 @@ OUTSIDE = (
     "print the deploy file without --out, or change the path to one inside the deploy file's "
     "folder and --apply again"
 )
-EXISTS = "--out: {path} already exists; choose an empty folder"
+EXISTS = "--out: the file {path} already exists, and --out never overwrites; choose an empty folder"
 
 
 def revision(n):

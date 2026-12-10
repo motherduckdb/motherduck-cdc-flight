@@ -103,6 +103,10 @@ def test_the_owner_facing_texts():
         "source shop has no saved deploy file revision 5 in cdc_deploy.deploy_files; the latest "
         "is revision 2"
     )
+    assert deploy_file.EXISTS.format(path="out/shop.toml") == (
+        "--out: the file out/shop.toml already exists, and --out never overwrites; choose an "
+        "empty folder"
+    )
     assert deploy_file.OUTSIDE.format(path="../ca.pem", dir="out") == (
         "--out: the CA file path ../ca.pem in the saved deploy file points outside the folder "
         "out; print the deploy file without --out, or change the path to one inside the deploy "

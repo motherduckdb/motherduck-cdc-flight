@@ -390,10 +390,10 @@ each run. The operations Dive over this share is in [dive.md](dive.md); the runb
 supports are in [runbooks.md](runbooks.md).
 
 Create the MotherDuck database `cdc_deploy` once too (`CREATE DATABASE IF NOT EXISTS
-cdc_deploy`), and never share it. Its one table, `cdc_deploy.deploy_files`, is written only
-by `cdc-flight-deploy flights --apply` (`scripts/deploy_flights.py --apply`), never by a
-Flight, and read by `cdc-flight-deploy file`: one row per revision of each source's deploy
-file (`source_id`, `revision`), with the deploy file's exact text and its sha256, the CA
+cdc_deploy`), and never share it. Its one table, `cdc_deploy.deploy_files`, is written by
+`cdc-flight-deploy flights --apply` (`scripts/deploy_flights.py --apply`); the delete-source
+Flight removes a deleted source's rows. `cdc-flight-deploy file` reads it: one row per
+revision of each source's deploy file (`source_id`, `revision`), with the deploy file's exact text and its sha256, the CA
 certificate files it names (`ca_files`, JSON), the approved `plan_digest`, `package`,
 `package_version`, `applied_at` and `applied_by`. Every revision is kept until the
 delete-source Flight removes the source's rows. See
