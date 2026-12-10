@@ -171,6 +171,9 @@ def main():
     # The source kind's adapter: preflight's and ingest's source reads (bootstrap, the run, the
     # slot observation after a failure). Built before the run's try, so every path has it.
     adapter = kinds.resolved().adapter()
+    mode = create_objects_mode() if args.command == "preflight" else None
+    if mode == REPORT:
+        return preflight_report(config, adapter=adapter)
     if args.command == "preflight":
         with duckdb.connect("md:") as bootstrap:
             bootstrap.execute(f"CREATE DATABASE IF NOT EXISTS {quoted(config.database)}")
@@ -184,9 +187,7 @@ def main():
             log = open_log(con, config)
             return new_epoch_main(args, log.config, log, epoch)
         run = Run()
-        create = (
-            args.create_objects or os.getenv("CDC_CREATE_OBJECTS") == "1"
-        ) and args.command == "preflight"
+        create = (args.create_objects or mode == "1") and args.command == "preflight"
 
         def prepare(fault):
             nonlocal log, config
@@ -317,6 +318,35 @@ def main():
                 epoch=observed.get("epoch"),
             )
             con.close()
+
+
+# The Setup Flight's `check` runs the source's Preflight Flight with CDC_CREATE_OBJECTS=report: an
+# existing key's new value, so a deployed Preflight Flight's config doesn't change.
+REPORT = "report"
+
+
+def create_objects_mode():
+    """CDC_CREATE_OBJECTS: unset, "1" (create what's missing) or "report". Anything else is
+    refused before any connection, so a typo never falls through to creating objects."""
+    value = os.getenv("CDC_CREATE_OBJECTS")
+    if value not in (None, "", "1", REPORT):
+        raise SystemExit('CDC_CREATE_OBJECTS must be blank, "1" or "report"')
+    return value or None
+
+
+def preflight_report(config, *, adapter):
+    """Report mode (preflight.report): one JSON line to the run's own log, which only the owner
+    reads, and nothing else. No MotherDuck connection: no store, no cdc_ops status or run-log
+    row, so a source not yet set up stays out of every operations table (the alert view builds
+    its sources from them)."""
+    try:
+        result = adapter.preflight(config, report=True)
+    except errors.PreflightError as exc:
+        result = dict(status="refused", ready=False, message=str(exc))
+    except psycopg2.Error as exc:
+        # A connection failure: its type only (libpq's text can name the host).
+        result = dict(status="refused", ready=False, error=type(exc).__name__)
+    print(json.dumps(result, default=str))
 
 
 KICK_MARGIN_S = 15  # a kick is skipped with less of the run's budget left
