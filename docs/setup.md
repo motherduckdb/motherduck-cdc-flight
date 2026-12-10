@@ -487,6 +487,10 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
      the live cron isn't between every 2 minutes and hourly, the file can't keep it: say so,
      and let the human choose one in that range. Never apply a schedule change the human
      didn't choose.
+   - **Read each Flight's changes.** A change the human didn't ask for, such as
+     `dropped-column mode retire -> remove`, means the deploy file differs from what's
+     deployed: STOP and ask, as for a schedule. Never apply a warning (a Flight's run logs or
+     SSH tunnel turned off) without the human's explicit yes to that warning.
 5. **Apply exactly the approved plan:**
    the same command with `--apply --expect <digest>`. If
    anything changed since the plan, its digest differs and nothing is changed: show the new
