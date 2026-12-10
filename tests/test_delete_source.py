@@ -846,3 +846,27 @@ def test_a_busy_heartbeat_is_kept_after_the_lock_timeout(stores, populated, pg_d
     finally:
         holder.rollback()
         holder.close()
+
+
+@LOCAL
+@PG
+def test_a_busy_heartbeat_leaves_the_dba_its_statement(stores, populated, pg_dsn, monkeypatch):  # noqa: F811
+    """The source is deleted either way, so a re-run is `already`: the DBA gets the statement."""
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    ours(log)
+    monkeypatch.setattr(ds, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
+    preview = go(populated, dry_run="1", **delete(ingest))
+    holder = psycopg2.connect(pg_dsn)
+    try:
+        holder.cursor().execute(f"LOCK TABLE {ingest.heartbeat} IN ROW EXCLUSIVE MODE")
+        done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
+    finally:
+        holder.rollback()
+        holder.close()
+    assert done["status"] == "done" and heartbeat(source, ingest)
+    [item] = [d for d in done["dropped"] if d["kind"] == "heartbeat"]
+    assert item["outcome"] == "kept: busy"
+    [line] = [d for d in done["dba"] if d.startswith("DO $$")]
+    query(source.con, line)  # the DBA runs it once the table is free: dropped
+    assert not heartbeat(source, ingest)

@@ -268,7 +268,7 @@ def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_b
                     "now on, so run delete-source again to finish",
                     retained_bytes=observed["retained_bytes"],
                 )
-            dropped = []
+            dropped, dba = [], list(observed["dba"])
             for item in observed["drop"]:
                 try:
                     outcome = adapter.drop_capture_object(pg, item)
@@ -284,6 +284,12 @@ def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_b
                         observed["retained_bytes"],
                     )
                 dropped.append(item if outcome is None else dict(item, outcome=outcome))
+                if item["kind"] == "heartbeat" and outcome == "kept: busy":
+                    # The source is deleted below, so a re-run is `already`: the DBA gets the
+                    # same guarded statement to run once the table is free.
+                    dba.append(
+                        heartbeat_dba_line(item["name"], item["source_id"], item["publication"])
+                    )
             # The lifecycle now: deleting, written above or read at the start (a re-run).
             check_lifecycle("delete_finish", lifecycle_of(lifecycle or "deleting"))
             with log.transaction():
@@ -296,7 +302,7 @@ def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_b
                     "UPDATE {s}source SET lifecycle='deleted',deleted_at=current_timestamp "
                     "WHERE id=1 AND " + lifecycle_sql(spec_command("delete_finish").from_states),
                 )
-            return DeleteResult("deleted", "deleted", dropped, observed["dba"])
+            return DeleteResult("deleted", "deleted", dropped, dba)
         finally:
             pg.close()
 
