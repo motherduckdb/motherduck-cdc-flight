@@ -13,6 +13,7 @@ import json
 from dataclasses import dataclass, field
 
 from cdc_flight.core.actions.action_types import Refused
+from cdc_flight.core.setup import answers as setup_answers
 from cdc_flight.core.setup import store
 
 # The approved texts (verbatim). `{...}` fields are filled in the full result only.
@@ -24,6 +25,13 @@ TLS_REFUSED = (
     '(docs/flights.md, "A CA file"). No Flight was created for this source.'
 )
 TLS_DISCARD = " To remove its setup records, ask the agent to discard the setup."
+WHY_CA_UNKNOWN = "setup has no CA to verify a self-managed server's certificate against"
+# The org slug fills <slug> when the answers carry it; otherwise the agent fills it from the
+# org's URL. Today's secret holds the role's DSN (key DSN).
+SECRET_LINK = (
+    "https://app.motherduck.com/org/{slug}/settings/secrets?action=create&type=flights"
+    "&name={secret}&params=DSN"
+)
 WHY_UNTRUSTED = "its TLS certificate isn't signed by the {ca} CA, so MotherDuck can't verify it"
 CA_NAMES = {"rds": "Amazon RDS", "aurora": "Amazon RDS", "supabase": "Supabase"}
 DISCARD_REFUSED = (
@@ -55,7 +63,7 @@ LEFT_NAMED_ROLE = (
 SERVER_ITEMS = ("wal_level", "slots", "senders")
 # What a previewed action's preview promises (flights/actions.json's decision_fields).
 DECISION_FIELDS = {
-    "draft": (),
+    "draft": ("draft_sha256",),
     "check": ("draft_sha256", "preflight_flight_id"),
     "discard": ("draft_sha256", "preflight_flight_id"),
 }
@@ -83,6 +91,9 @@ class Deploy:
     delete_flight: object = None  # (flight id, name) -> "deleted" | "missing" | "skipped:<why>"
     registered: object = None  # (source_id) -> bool: a `source` row exists in its store
     egress: object = None  # (region) -> tuple of IPv4 addresses, or None
+    generate: object = None  # (answers) -> {script, checklist}; ValueError refuses
+    provider_ca: object = None  # (provider) -> the provider CA's PEM text, or None
+    finalize: object = None  # (source_id, draft, tables) -> the new draft's sha256
     tls_probe: object = None  # (host, port, ca_pem) -> the source kind's reach probe
     extra: dict = field(default_factory=dict)
 
@@ -118,11 +129,65 @@ def bootstrap(ctx, inputs, *, org, owns_flight):
     return Outcome(dict(status=status, action="bootstrap", detail="", **made))
 
 
+def _refused_answers(detail):
+    update = dict(stop="s0_answers", state="failed", code="answers_refused", next_actor="owner")
+    full = dict(status="refused", action="draft", code="answers_refused", detail=detail)
+    return Outcome(full, update)
+
+
+def draft(ctx, inputs, *, decide):
+    """Stop 0: check the form's answers, generate the server checklist and the DBA script, and
+    store them as an append-only draft. Connects to nothing. The deploy file isn't part of a draft:
+    check writes it once it knows the published keyed tables."""
+    try:
+        answers = setup_answers.parse(inputs.answers)
+    except setup_answers.AnswerError as exc:
+        return _refused_answers(str(exc))  # names the field, never its value
+    if answers.source_id != inputs.source_id:
+        return _refused_answers("source_id: must equal CDC_SOURCE_ID")
+    if answers.provider == "self_managed":
+        text = TLS_REFUSED.format(host=answers.host, source=answers.source_id, why=WHY_CA_UNKNOWN)
+        update = dict(stop="s0_answers", state="failed", code="ca_unknown", next_actor="owner")
+        full = dict(
+            status="refused", action="draft", code="ca_unknown", detail="provider", text=text
+        )
+        return Outcome(full, update)
+    try:
+        made = ctx.deploy.generate(answers)
+    except ValueError as exc:
+        return _refused_answers(str(exc))
+    plain = dict(inputs.answers)
+    digest = store.draft_sha256(plain, None, {}, made["script"])
+    slug = answers.org_slug
+    shown = dict(
+        checklist=made["checklist"],
+        script=made["script"],
+        script_sha256=store.hashlib.sha256(made["script"].encode()).hexdigest(),
+        secret_link=SECRET_LINK.format(slug=slug or "<slug>", secret=answers.secret),
+        draft_sha256=digest,
+    )
+    decide(dict(draft_sha256=digest))  # the dry run records its preview; the real run spends it
+    if inputs.dry_run:
+        return Outcome(dict(status="would", action="draft", confirm=None, **shown))
+    store.add_draft(
+        ctx.con, answers.source_id, ctx.user, answers=plain, toml=None, ca_files={},
+        script=made["script"], checklist=made["checklist"],
+    )  # fmt: skip
+    update = dict(
+        stop="a_server", state="waiting", code="draft_ok", next_actor="admin",
+        secret_name=answers.secret, secret_present=False, org_slug=slug, reach=None,
+        check=None, failing_items=[],
+    )  # fmt: skip
+    return Outcome(dict(status="done", action="draft", code="draft_ok", **shown), update)
+
+
 def reach(ctx, inputs):
     """After stop A: a TLS probe with no login, against the provider's CA."""
     draft = _draft(ctx, inputs.source_id)
     host, port = _answer(draft, "host"), _answer(draft, "port", 5432)
-    ca_pem = "".join((draft.get("ca_files") or {}).values()) or None
+    ca_pem = "".join((draft.get("ca_files") or {}).values()) or ctx.deploy.provider_ca(
+        _answer(draft, "provider")
+    )
     probe = ctx.deploy.tls_probe(host, port, ca_pem)
     code = probe["code"]
     reach_public = {k: probe[k] for k in ("tcp", "tls", "name_match")}
@@ -182,6 +247,7 @@ def check(ctx, inputs, *, decide):
     decide(decided)  # spends the preview, or refuses
     flight_id = ctx.deploy.create_preflight(inputs.source_id, draft)
     store.set_preflight_flight(ctx.con, inputs.source_id, draft["draft_sha256"], flight_id)
+    draft = dict(draft, preflight_flight_id=flight_id)  # the next revision keeps it
     report = ctx.deploy.run_report(flight_id)
     if report is None:
         update = dict(stop="b_database", state="running", code="check_waiting", next_actor="owner")
@@ -199,6 +265,10 @@ def check(ctx, inputs, *, decide):
     code, stop, actor, failing = _classify(report, egress)
     items = [*report["check"], egress]
     full = dict(status="done", action="check", code=code, report=report, egress=egress["value"])
+    if code == "check_ok":
+        # The deploy file, now that the publication's keyed tables are known: a new revision.
+        tables = [tuple(t["table"].split(".", 1)) for t in report["full"]["tables"] if t["ok"]]
+        full["draft_sha256"] = ctx.deploy.finalize(inputs.source_id, draft, tables)
     update = dict(
         stop=stop, state="ok" if code == "check_ok" else "failed", code=code, next_actor=actor,
         check=items, failing_items=failing, secret_name=secret, secret_present=True,

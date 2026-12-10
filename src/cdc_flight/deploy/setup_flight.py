@@ -195,16 +195,55 @@ def make_run_report(con, *, wait=REPORT_WAIT_S, poll=REPORT_POLL_S):
     return run_report
 
 
-def make_create_preflight(con, user):
+def generate(answers):
+    """draft's generated parts: the server checklist (with the region's Flight egress addresses)
+    and the DBA script. A read replica's setup is manual for now (ValueError)."""
+    from cdc_flight.core.setup import egress
+    from cdc_flight.sources.postgres import setup as pg_setup
+
+    items = pg_setup.checklist(answers, egress.addresses(answers.region))
+    return dict(
+        checklist=[dict(id=i.id, text=i.text) for i in items],
+        script=pg_setup.dba_script(answers),
+    )
+
+
+def provider_ca(provider):
+    """The provider's CA as PEM text (rds and aurora: rds-global; supabase), or None."""
+    from cdc_flight.deploy.setup_file import PROVIDER_CA
+    from cdc_flight.sources.postgres.ca import CAS
+
+    name = PROVIDER_CA.get(provider)
+    if name is None:
+        return None
+    pem = CAS[name][0]
+    return pem() if callable(pem) else pem
+
+
+def _source(answers_raw, org, tables, *, for_check):
+    """The deploy file for this source, and its loaded form (the deploy's own validation)."""
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import deploy_flights, origin
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    answers = parse(answers_raw)
+    toml = deploy_file_text(
+        answers, org=org, package=origin.version(), tables=tables, for_check=for_check
+    )
+    return toml, deploy_flights.load_source_text(toml, {}, for_check=for_check)
+
+
+def make_create_preflight(con, user, org):
     def create_preflight(source_id, draft):
-        """Create the source's "Preflight" Flight from the draft's deploy file (the deploy's own
-        create step for that one Flight), or update it when it's already there. Its id stays in
-        cdc_deploy: no cdc_ops.flights row until start."""
+        """Create the source's "Preflight" Flight from a provisional deploy file with no tables (the
+        deploy's own create step for that one Flight), or update it when it's already there. Its
+        report mode then reports on the publication's tables. Its id stays in cdc_deploy: no
+        cdc_ops.flights row until start."""
         from cdc_flight.deploy import deploy_flights, origin
 
-        src = deploy_flights.load_source_text(draft["toml"], draft.get("ca_files") or {})
+        _, src = _source(draft["answers"], org, (), for_check=True)
         if src.source != source_id:
-            raise Refused("the draft's deploy file is for another source")
+            raise Refused("the draft is for another source")
         d = deploy_flights.desired(src, "preflight", {}, origin.version())
         md = deploy_flights.MD(con)
         named = [f for f in md.flights(owner_only=False) if f["flight_name"] == d.name]
@@ -224,15 +263,42 @@ def make_create_preflight(con, user):
     return create_preflight
 
 
-def deploy_steps(con, user, *, tls_probe, create_preflight=None, egress=None):
+def make_finalize(con, user, org):
+    def finalize(source_id, draft, tables):
+        """After a passing check: the deploy file with the publication's keyed tables, stored as a
+        new draft revision (start takes the latest), and the Preflight Flight's config moved to
+        those tables. Returns the new draft's sha256."""
+        from cdc_flight.deploy import deploy_flights, origin
+
+        toml, src = _source(draft["answers"], org, tables, for_check=False)
+        digest, _ = store.add_draft(
+            con, source_id, user, answers=draft["answers"], toml=toml, ca_files={},
+            script=draft["script"], checklist=draft["checklist"],
+        )  # fmt: skip
+        flight = draft.get("preflight_flight_id")
+        if flight:
+            store.set_preflight_flight(con, source_id, digest, flight)
+            d = deploy_flights.desired(src, "preflight", {}, origin.version())
+            deploy_flights.MD(con).update(flight, d, ("config",))
+        return digest
+
+    return finalize
+
+
+def deploy_steps(con, user, *, tls_probe, org, create_preflight=None, egress=None):
+    from cdc_flight.core.setup import egress as egress_table
+
     return read_actions.Deploy(
         bootstrap=make_bootstrap(con),
         secret_present=make_secret_present(con),
-        create_preflight=create_preflight or make_create_preflight(con, user),
+        create_preflight=create_preflight or make_create_preflight(con, user, org),
+        finalize=make_finalize(con, user, org),
+        generate=generate,
+        provider_ca=provider_ca,
         run_report=make_run_report(con),
         delete_flight=make_delete_flight(con, user),
         registered=make_registered(con),
-        egress=egress or (lambda region: None),
+        egress=egress or egress_table.addresses,
         tls_probe=tls_probe,
     )
 
@@ -373,15 +439,15 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
         user = con.execute("SELECT current_user").fetchone()[0]
         started_by = whois(con, environ, run)
         actor = f"flight:{user}" + (f" (started by {started_by})" if started_by else "")
+        org = con.execute("SELECT org_name FROM md_user_info()").fetchone()[0]
         steps = deploy_steps(
-            con, user, tls_probe=adapter.tls_probe, create_preflight=create_preflight,
+            con, user, tls_probe=adapter.tls_probe, org=org, create_preflight=create_preflight,
             egress=egress,
         )  # fmt: skip
         ctx = read_actions.Context(con, run_id, user, steps, LEASE_TTL_S)
         outcome = None
         try:
             if inputs.action == "bootstrap":
-                org = con.execute("SELECT org_name FROM md_user_info()").fetchone()[0]
                 owns = _self_owner(con, environ) in (None, user)
                 outcome = read_actions.bootstrap(ctx, inputs, org=org, owns_flight=owns)
             else:
@@ -406,6 +472,8 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
                         outcome = read_actions.check(ctx, inputs, decide=decide)
                     elif inputs.action == "status":
                         outcome = read_actions.status(ctx, inputs, rows=setup_rows(con))
+                    elif inputs.action == "draft":
+                        outcome = read_actions.draft(ctx, inputs, decide=decide)
                     elif inputs.action == "discard":
                         outcome = read_actions.discard(
                             ctx, inputs, decide=decide, heartbeat_line=HEARTBEAT_LINE

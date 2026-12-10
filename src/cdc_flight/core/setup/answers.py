@@ -124,6 +124,9 @@ class Answers:
     role: str = ""
     secret: str = ""
     rls_opt_in: tuple = field(default_factory=tuple)
+    # The org's URL slug (https://app.motherduck.com/org/<slug>/...), optional: with it, setup
+    # returns the full secret link and records the slug in its public progress.
+    org_slug: str | None = None
 
     def __post_init__(self):
         if not self.role:
@@ -138,7 +141,7 @@ def parse(raw):
         raise AnswerError("answers", "must be an object")
     known = {
         "provider", "host", "port", "database", "tables", "mode", "source_id",
-        "dive_visibility", "region", "role", "secret", "rls_opt_in",
+        "dive_visibility", "region", "role", "secret", "rls_opt_in", "org_slug",
     }  # fmt: skip
     for key in raw:
         if key not in known:
@@ -174,6 +177,9 @@ def parse(raw):
     if secret and not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,62}", secret):
         raise AnswerError("secret", "must be a MotherDuck secret name (letters, digits, _)")
     opt_in = _pairs(raw, "rls_opt_in", wildcard=False)
+    slug = _text(raw, "org_slug", required=False)
+    if slug is not None and not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,62}", slug):
+        raise AnswerError("org_slug", "must be the org's URL slug: lowercase letters, digits and -")
     return Answers(
         provider=provider,
         host=host,
@@ -187,4 +193,5 @@ def parse(raw):
         role=role,
         secret=secret,
         rls_opt_in=opt_in,
+        org_slug=slug,
     )

@@ -27,7 +27,6 @@ from cdc_flight.core.setup import store
 from cdc_flight.deploy import deploy_dive, deploy_flights, setup_flight
 
 ROOT = Path(__file__).resolve().parents[1]
-EXAMPLE = (ROOT / "docs/deploy_flights.example.toml").read_text()
 HOST = "db-fixture-7.cluster-abc.us-east-1.rds.amazonaws.com"
 DATABASE = "fixturedb_q42"
 USER = "fixture_role_x9"
@@ -47,7 +46,11 @@ REPORT = dict(
         dict(id="tables", ok=True, value="2/2"),
         dict(id="rehearsal", ok=True, value=None),
     ],
-    full=dict(rehearsal=None, tables=[], client_addr="10.20.30.40"),
+    full=dict(
+        rehearsal=None,
+        tables=[dict(table="public.orders", ok=True), dict(table="public.memos", ok=False)],
+        client_addr="10.20.30.40",
+    ),
 )
 
 
@@ -70,7 +73,7 @@ class FakeMDCon:
         self.real = duckdb.connect()
         self.tmp = tmp_path
         self.shares, self.dives, self.runs, self.deleted = [], [], [], []
-        self.secrets = {"cdc_pg"}
+        self.secrets = {"cdc_shop_pg"}
         self.report = report
         self.statements = []
 
@@ -156,7 +159,7 @@ class Probe:
 @pytest.fixture
 def md(tmp_path, monkeypatch):
     con = FakeMDCon(tmp_path)
-    fake = FakeMD(org=ORG, user=OWNER, secrets=("cdc_pg",))
+    fake = FakeMD(org=ORG, user=OWNER, secrets=("cdc_shop_pg",))
     monkeypatch.setattr(setup_flight.duckdb, "connect", lambda *a, **k: con)
     monkeypatch.setattr(deploy_flights, "MD", lambda c: fake)
     monkeypatch.setattr(deploy_dive, "dive_source", lambda share, path=None: f"// {share}")
@@ -194,15 +197,26 @@ def bootstrap(md):
     return run(dict(CDC_ACTION="bootstrap", CDC_CONFIRM=f"BOOTSTRAP {ORG}", CDC_VISIBILITY="owner"))
 
 
-def store_draft(md, source="shop"):
-    """A draft as the draft action will store it (PR 1's generators): the answers hold the host,
-    database and user; the deploy file is the example's."""
-    answers = dict(provider="rds", host=HOST, port=5432, database=DATABASE, role=USER,
-                   source_id=source, region="us-east-1", secret="cdc_pg")  # fmt: skip
-    return store.add_draft(
-        md.real, source, OWNER, answers=answers, toml=EXAMPLE, ca_files={},
-        script=f"-- for {HOST}/{DATABASE} as {USER}", checklist=[{"id": "wal_level", "text": HOST}],
-    )[0]  # fmt: skip
+ANSWERS = dict(
+    provider="rds",
+    host=HOST,
+    port=5432,
+    database=DATABASE,
+    tables=[["public", "orders"], ["sales", "*"]],
+    source_id="shop",
+    region="us-east-1",
+    role=USER,
+)
+
+
+def store_draft(md, source="shop", answers=ANSWERS):
+    """The draft action, dry run then real run: the answers hold the host, database and user."""
+    environ = dict(CDC_ACTION="draft", CDC_SOURCE_ID=source, CDC_ANSWERS=json.dumps(answers))
+    code, out, preview = run(dict(environ, CDC_DRY_RUN="1"))
+    assert (code, out["status"]) == (0, "would"), out
+    code, out, _ = run(dict(environ, CDC_PREVIEW_ID=preview))
+    assert (code, out["code"]) == (0, "draft_ok"), out
+    return out["draft_sha256"]
 
 
 def ops_text(md):
@@ -260,9 +274,9 @@ def test_every_action_completes_without_a_driver_and_keeps_names_out_of_cdc_ops(
     assert out["setups"]["shop"]["failing_items"] == ["slots"]
     text = ops_text(md)
     audits = md.real.execute("SELECT count(*) FROM cdc_ops.main.audit").fetchone()[0]
-    # Every run's public record, bootstrap's included, except the input refusal (CDC_ITEMS with
-    # the host), which is refused before any connection and leaves its result line only.
-    assert audits == 6
+    # Every run's public record (bootstrap's and draft's two included), except the input refusal
+    # (CDC_ITEMS with the host), which is refused before any connection: its result line only.
+    assert audits == 8
     for secret in (HOST, DATABASE, USER, "10.20.30.40"):
         assert secret not in text, secret
     # The full record is the owner's: in cdc_deploy.setup_runs only.
@@ -312,3 +326,82 @@ def test_discard_deletes_the_preflight_flight_and_the_setup_records(md):
 def test_an_action_before_bootstrap_is_refused(md):
     code, out, _ = run(dict(CDC_ACTION="reach", CDC_SOURCE_ID="shop"))
     assert (code, out["status"]) == (2, "refused") and "bootstrap" in out["detail"]
+
+
+def test_draft_stores_no_deploy_file_and_a_passing_check_writes_one(md):
+    assert bootstrap(md)[0] == 0
+    store_draft(md)
+    first = store.latest_draft(md.real, "shop")
+    assert first["toml"] is None and first["ca_files"] == {}
+    assert "<slug>" in json.dumps(
+        md.real.execute("SELECT result FROM cdc_deploy.main.setup_runs").fetchall()
+    )
+    _, _, preview = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_DRY_RUN="1"))
+    code, out, _ = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_PREVIEW_ID=preview))
+    assert out["code"] == "check_ok", out
+    latest = store.latest_draft(md.real, "shop")
+    assert latest["draft_sha256"] == out["draft_sha256"] != first["draft_sha256"]
+    # The publication's keyed tables only: the refused one is left out.
+    assert 'tables = ["public.orders"]' in latest["toml"]
+    assert latest["preflight_flight_id"] in md.fake.flights_  # it keeps check's Preflight Flight
+    deploy_flights.load_source_text(latest["toml"], {})  # a deployable file
+
+
+def test_the_slug_fills_the_secret_link_and_the_public_record(md):
+    assert bootstrap(md)[0] == 0
+    store_draft(md, answers=dict(ANSWERS, org_slug="acme"))
+    runs = json.dumps(md.real.execute("SELECT result FROM cdc_deploy.main.setup_runs").fetchall())
+    assert "/org/acme/settings/secrets?action=create&type=flights&name=cdc_shop_pg" in runs
+    body = json.loads(md.real.execute("SELECT body FROM cdc_ops.main.setup").fetchone()[0])
+    assert body["org_slug"] == "acme" and body["stop"] == "a_server"
+
+
+@pytest.mark.parametrize(
+    "answers, field",
+    [
+        (dict(ANSWERS, host="postgres://u:hunter2@db/x"), "host"),
+        (dict(ANSWERS, database="password=hunter2"), "database"),
+        (dict(ANSWERS, org_slug="Acme Corp"), "org_slug"),
+    ],
+)
+def test_a_refused_answer_names_the_field_never_the_value(md, answers, field):
+    assert bootstrap(md)[0] == 0
+    environ = dict(CDC_ACTION="draft", CDC_SOURCE_ID="shop", CDC_ANSWERS=json.dumps(answers))
+    code, out, _ = run(dict(environ, CDC_DRY_RUN="1"))
+    assert (code, out["code"]) == (2, "answers_refused") and out["detail"].startswith(field)
+    assert "hunter2" not in ops_text(md) and "Acme Corp" not in ops_text(md)
+    assert store.latest_draft(md.real, "shop") is None
+
+
+def test_a_self_managed_server_is_refused_with_ca_unknown(md):
+    assert bootstrap(md)[0] == 0
+    environ = dict(CDC_ACTION="draft", CDC_SOURCE_ID="shop",
+                   CDC_ANSWERS=json.dumps(dict(ANSWERS, provider="self_managed")))  # fmt: skip
+    code, out, _ = run(dict(environ, CDC_DRY_RUN="1"))
+    assert (code, out["code"], out["detail"]) == (2, "ca_unknown", "provider")
+    assert out["text"].startswith(f"Setup can't continue for the PostgreSQL server {HOST} of")
+    assert HOST not in ops_text(md)
+    assert store.latest_draft(md.real, "shop") is None
+
+
+def test_the_deploy_cli_never_reads_a_file_without_tables(tmp_path):
+    """Only the Setup Flight's check passes for_check=True; the deploy CLI's loader (load_source)
+    has no way to, and a file key can't turn it on."""
+    import inspect
+
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    text = deploy_file_text(parse(ANSWERS), org=ORG, package="0.5.0", tables=(), for_check=True)
+    assert "tables =" not in text
+    deploy_flights.load_source_text(text, {}, for_check=True)
+    with pytest.raises(deploy_flights.SourceError, match="preflight.tables"):
+        deploy_flights.load_source_text(text, {})
+    path = tmp_path / "shop.toml"
+    path.write_text(text)
+    with pytest.raises(deploy_flights.SourceError, match="preflight.tables"):
+        deploy_flights.load_source(path)
+    assert "for_check" not in inspect.signature(deploy_flights.load_source).parameters
+    keyed = text.replace("[preflight]\n", "[preflight]\nfor_check = true\n")
+    with pytest.raises(deploy_flights.SourceError):
+        deploy_flights.load_source_text(keyed, {})
