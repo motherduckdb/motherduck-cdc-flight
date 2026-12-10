@@ -46,7 +46,7 @@ from cdc_flight.core.actions.action_base import refusal as refusal_line
 from cdc_flight.core.actions.action_types import Refused
 from cdc_flight.core.actions.delete_source import delete_source, preview_delete, source_row
 from cdc_flight.core.log.ingest_common import SourceMismatch
-from cdc_flight.core.ops import ops, ops_cleanup
+from cdc_flight.core.ops import deploy_cleanup, ops, ops_cleanup
 from cdc_flight.core.runtime import explain, flight_schedules
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import IngestConfig, heartbeat_writer, identifier
@@ -363,6 +363,43 @@ def cleanup_ops(con, owner, inputs, out, run):
     return out
 
 
+def cleanup_deploy(con, owner, inputs, out, run):
+    """The source's rows in the owner-only database cdc_deploy (deploy_cleanup.py): its saved
+    deploy files and setup record, after its cdc_ops rows. A dry run (`would`, or `already`
+    for a deleted source) counts them; a real run whose source reads deleted (`done`,
+    `already`) removes them. The explainer shows it as the cleanup node, key `cdc_deploy`.
+    Best effort: the status and exit code stay the deletion's."""
+    status = out.get("status")
+    if inputs.dry_run and status in ("would", "already"):
+        rows = deploy_cleanup.counts(con, owner.database, owner.source_id)
+        if rows is None:
+            return out
+        tables = sum(1 for n in rows.values() if n)
+        detail = (
+            f"{out['detail']}; {sum(rows.values())} cdc_deploy row(s) in {tables} table(s) removed"
+        )
+        return dict(out, detail=detail, deploy_rows=rows)
+    if inputs.dry_run or status not in ("done", "already"):
+        return out
+    key = deploy_cleanup.DATABASE
+    run.step("cleanup", "running", key=key, effect=f"table:{key}.main.deploy_files")
+    outcome, removed = deploy_cleanup.remove(con, owner.database, owner.source_id)
+    kind = outcome.split(":", 1)
+    if kind[0] == "done":
+        run.step("cleanup", "ok", key=key, rows=sum(removed.values()))
+    elif kind[0] == "skipped":
+        run.step("cleanup", "skipped", key=key, branch=kind[1])
+    else:
+        run.step("cleanup", "failed", key=key, error=kind[1], rows=sum(removed.values()))
+    out = dict(out, deploy_cleanup=outcome, deploy_rows_removed=removed)
+    if kind[0] == "partial":
+        steps = list(out.get("next_steps") or [])
+        out["next_steps"] = steps + [
+            "run delete-source again to finish removing its rows from cdc_deploy"
+        ]
+    return out
+
+
 def main(owner, environ=None, *, adapter):
     """Exit codes: 0 done, already, would or waiting; 2 refused; 1 failed. `adapter` is the
     source kind's adapter, built by cli's delete-source entry (D2 step 4d)."""
@@ -428,6 +465,7 @@ def main(owner, environ=None, *, adapter):
         self_id = environ.get("MOTHERDUCK_FLIGHT_ID", "")
         out = schedules(con, owner, inputs, envelope(out), run, self_id)
         out = cleanup_ops(con, owner, inputs, out, run)
+        out = cleanup_deploy(con, owner, inputs, out, run)
         finish(con, owner, inputs, out, run, started_by=started_by, tls=pg_ca.fields())
     finally:
         # Skipped once the cleanup has written the tombstone: the audit row carries this run.

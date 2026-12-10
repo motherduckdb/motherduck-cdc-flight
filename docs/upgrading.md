@@ -43,6 +43,17 @@ form; `cdc-flight-deploy` refuses it.
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to 0.5.0: the deploy file in MotherDuck
+
+From 0.5.0, each `--apply` saves a copy of the deploy file in the table
+`cdc_deploy.deploy_files` ([flights.md](flights.md#the-deploy-file-in-motherduck)). As the
+Flights' owner, create the MotherDuck database `cdc_deploy` once
+(`CREATE DATABASE IF NOT EXISTS cdc_deploy`), and never share it. The source's next
+`--apply` after the upgrade saves its deploy file as revision 1, even when every Flight is
+`unchanged`. Until the database exists, the `--apply` still deploys the Flights and
+says `deploy_file` `skipped:no_database`. The deploy file's comments are now scanned for
+credentials too: a line that looks like one is refused, and names its line number.
+
 ### Upgrading to 0.4.0: the store's source kind
 
 0.4.0 adds the nullable `source_kind` column to the change log’s `protocol_v2` table.

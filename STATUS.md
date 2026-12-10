@@ -90,6 +90,10 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
 **Planned for 0.5.0** (roadmap only: each needs a design first):
 
 - MySQL as a source, on the 0.4.0 adapters (item 19);
+- the deploy file in MotherDuck (**done**): each `--apply` saves a copy of the deploy file in the owner-only
+  table `cdc_deploy.deploy_files`, every revision kept; the plan compares the deploy file with the latest
+  revision; `cdc-flight-deploy file` prints or writes one back
+  ([docs/flights.md](docs/flights.md#the-deploy-file-in-motherduck));
 - schema changes without holds: renames settled automatically, compatible type changes applied in place,
   and an opt-in policy for incompatible ones (item 6);
 - column hashing: a keyed hash of a column's values instead of excluding it (item 15);

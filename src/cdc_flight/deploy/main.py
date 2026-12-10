@@ -3,9 +3,11 @@
     cdc-flight-deploy flights <source>.toml [--apply --expect <digest>] ...
     cdc-flight-deploy dive --share md:_share/cdc_ops/<id> [--expect-user <owner> --apply]
     cdc-flight-deploy notifier <notifier>.toml [--apply --expect <digest>]
+    cdc-flight-deploy file <source> [--revision N] [--out DIR]
 
 Each subcommand takes exactly its script's flags (scripts/deploy_flights.py, deploy_dive.py,
-deploy_notifier.py) and prints the same plan. Installed, it deploys only its own release
+deploy_notifier.py) and prints the same plan; `file` prints or writes out a source's deploy
+file saved in cdc_deploy.deploy_files (deploy_file.py). Installed, it deploys only its own release
 (origin.py).
 """
 
@@ -18,15 +20,16 @@ COMMANDS = {
     "flights": ("deploy_flights", "a source's Flights"),
     "dive": ("deploy_dive", "the operations Dive"),
     "notifier": ("deploy_notifier", "the notifier"),
+    "file": ("deploy_file", "a source's saved deploy file (print or --out)"),
 }
 
 
 def usage():
     lines = [
-        "usage: cdc-flight-deploy {flights,dive,notifier} ...",
+        "usage: cdc-flight-deploy {flights,dive,notifier,file} ...",
         "",
-        "Plan and apply a source's Flights, the operations Dive or the notifier, from this "
-        f"release ({origin.version()}).",
+        "Plan and apply a source's Flights, the operations Dive or the notifier, or export a "
+        f"source's saved deploy file, from this release ({origin.version()}).",
         "",
     ]
     lines += [f"  {name:<9} {what}" for name, (_, what) in COMMANDS.items()]

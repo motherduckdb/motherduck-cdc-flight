@@ -359,7 +359,8 @@
         "databases": {
           "log": "write",
           "mirror": "write",
-          "ops": "write"
+          "ops": "write",
+          "deploy": "write"
         },
         "create": []
       },

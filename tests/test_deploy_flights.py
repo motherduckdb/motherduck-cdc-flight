@@ -47,6 +47,11 @@ class FakeMD:
             "absent"  # store_kind(): no store, a kind (None = postgres), or an exception
         )
         self.reused = []  # register()'s reuse flags
+        # cdc_deploy.deploy_files: {source: [Revision, ...]}, or None (no database); `files`
+        # an exception: reads and stores raise it. store_deploy_file() calls are logged in
+        # `order` with register()'s, to check the file is written first.
+        self.files = {}
+        self.order = []
 
     def user_info(self):
         self.calls.append("user_info")
@@ -161,7 +166,35 @@ class FakeMD:
             raise self.stored_kind
         return self.stored_kind
 
+    def deploy_file(self, source):
+        if isinstance(self.files, Exception):
+            raise self.files
+        if self.files is None:
+            return "no_database", None
+        revisions = self.files.get(source, [])
+        return "ok", revisions[-1] if revisions else None
+
+    def store_deploy_file(self, src, plan_digest, version, user):
+        from cdc_flight.deploy import deploy_store
+
+        self.order.append("deploy_file")
+        if isinstance(self.files, Exception):
+            raise self.files
+        if self.files is None:
+            return "skipped:no_database"
+        revisions = self.files.setdefault(src.source, [])
+        sha = deploy_store.sha256(src.text)
+        if revisions and (revisions[-1].toml_sha256, revisions[-1].ca_files) == (sha, src.ca_files):
+            return f"unchanged:revision {revisions[-1].revision}"
+        revisions.append(
+            deploy_store.Revision(src.source, len(revisions) + 1, src.org, src.text, sha,
+                                  dict(src.ca_files), plan_digest, src.package, version,
+                                  "2026-12-10 12:00:00+00", user)
+        )  # fmt: skip
+        return f"written:revision {len(revisions)}"
+
     def register(self, source, rows, package, version, user, alerts=(), reuse=False):
+        self.order.append("register")
         self.registered.append((source, rows, package, version))
         self.reused.append(reuse)
         self.alerts = alerts
