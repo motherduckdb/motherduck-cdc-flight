@@ -317,11 +317,10 @@ MIRROR_DDL: Mapping[str, tuple[str, int]] = {
     "core.backfill.generations:fail_generation": ("out_of_scope", 1),  # the staging table
     "core.actions.membership:_relabel": ("out_of_scope", 1),  # a relabel's rename
     "core.apply.append_apply:kept_refusal": ("out_of_scope", 1),  # an error message
-    "sources.postgres.capture_objects:drop_object": (
+    "sources.postgres.capture_objects:HEARTBEAT_DBA": (
         "out_of_scope",
         1,
-    ),  # delete-source (S4 part 2)
-    "core.actions.delete_source:observe": ("out_of_scope", 1),
+    ),  # delete-source's heartbeat rule
     "sources.postgres.preflight:membership_plan": (
         "out_of_scope",
         1,

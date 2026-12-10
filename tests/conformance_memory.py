@@ -239,6 +239,9 @@ class MemoryAdapter:
     def drop_capture_object(self, session, item):
         raise AssertionError("a memory source has no capture objects to drop")
 
+    def heartbeat_statement(self, heartbeat, source_id, publication=None):
+        raise AssertionError("a memory source has no heartbeat table")
+
     # Table membership's reads (D2 step 4e) -------------------------------------------------------
 
     def resolve(self, session, namespace, name):
