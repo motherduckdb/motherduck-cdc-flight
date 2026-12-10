@@ -749,7 +749,8 @@ def test_the_dba_line_keeps_the_guard_when_another_source_appears_later(stores, 
     preview = go(populated, dry_run="1", **delete(ingest))
     [line] = [d for d in preview["dba"] if "LOCK TABLE" in d]
     assert line.startswith(
-        "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+        "DO $$ DECLARE used boolean := false; "
+        "BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
     )
     pub = share_heartbeat(source, ingest)
     try:
@@ -770,21 +771,17 @@ def test_the_heartbeat_dba_lines_are_one_shared_rule():
         "public.md_cdc_heartbeat", "shop", "md_cdc_shop_pub", adapter=PostgresAdapter()
     )
     assert line.startswith(
-        "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+        "DO $$ DECLARE used boolean := false; "
+        "BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
         "PERFORM set_config('md_cdc.heartbeat_outcome', '', false); "
         'IF to_regclass(\'"public"."md_cdc_heartbeat"\') IS NOT NULL'
     )
     assert 'LOCK TABLE "public"."md_cdc_heartbeat" IN ACCESS EXCLUSIVE MODE' in line
     assert "id IN ('shop', 'external:shop')" in line and "pubname <> 'md_cdc_shop_pub'" in line
     assert "id NOT LIKE 'backfill:%'" in line and line.endswith("END $$;")
-    # After the source's own publication is gone (setup's discard), no exclusion is needed.
-    assert (
-        "pubname"
-        not in ds.heartbeat_dba_line("public.md_cdc_heartbeat", "shop", adapter=PostgresAdapter())
-        .split("pg_publication_tables")[1]
-        .split(")")[0]
-        .split("tablename")[1]
-    )
+    # After the source's own publication is gone (setup's discard), every publication counts.
+    bare = ds.heartbeat_dba_line("public.md_cdc_heartbeat", "shop", adapter=PostgresAdapter())
+    assert "p.pubname <> ''" in bare and "md_cdc_shop_pub" not in bare
 
 
 def heartbeat_drop(source, ingest, publication=None):
@@ -1009,3 +1006,66 @@ def test_an_unknown_outcome_leaves_the_dba_its_statement(stores, populated, monk
     [item] = [d for d in done["dropped"] if d["kind"] == "heartbeat"]
     assert item["outcome"] == "unknown"
     assert any(d.startswith("DO $$") for d in done["dba"])
+
+
+def test_neither_statement_reads_pg_publication_tables():
+    """pg_publication_tables calls pg_get_publication_tables per publication, which raises on
+    PostgreSQL 16 when another session drops a publication mid-scan: the catalogs instead."""
+    users, schema_users = capture_objects.users_predicates("public.md_cdc_heartbeat", "pub")
+    statement = capture_objects.heartbeat_statement("public.md_cdc_heartbeat", "shop", "pub")
+    for text in (users, schema_users, statement):
+        assert "pg_publication_tables" not in text and "pg_get_publication_tables" not in text
+        assert "::regclass" not in text and "::regnamespace" not in text  # no raising casts
+    # PG13/14 have no pg_publication_namespace: it's only queried inside the EXECUTE (a name
+    # in to_regclass's string literal is never parsed as a relation).
+    assert "JOIN pg_publication_namespace" not in statement.split("EXECUTE")[0]
+    assert "JOIN pg_publication_namespace" in statement.split("EXECUTE")[1]
+
+
+@LOCAL
+@PG
+def test_a_partitioned_heartbeat_is_always_kept(stores, populated):  # noqa: F811
+    """A publication of an ancestor would include a partition: never dropped."""
+    source, _, ingest, log, _ = populated
+    schema = ingest.heartbeat.split(".")[0]
+    query(source.con, f'CREATE TABLE "{schema}".hbp (id text, marker text) PARTITION BY LIST (id)')
+    query(
+        source.con,
+        f'CREATE TABLE "{schema}".hbp_a PARTITION OF "{schema}".hbp FOR VALUES IN (\'a\')',
+    )
+    for name in ("hbp", "hbp_a"):
+        item = dict(kind="heartbeat", name=f"{schema}.{name}", source_id=ingest.source_id,
+                    publication=ingest.publication)  # fmt: skip
+        assert capture_objects.drop_object(source.con, item) == "kept: in use"
+    assert query(source.con, "SELECT to_regclass(%s)", [f"{schema}.hbp_a"])[0][0] is not None
+
+
+@PG
+def test_a_for_all_tables_publication_keeps_the_heartbeat(pg_dsn):
+    """FOR ALL TABLES, in a private database so no other test's tables are published."""
+    import uuid as _uuid
+
+    from psycopg2.extensions import make_dsn, parse_dsn
+
+    name = f"cdc_hb_{_uuid.uuid4().hex[:10]}"
+    admin = psycopg2.connect(pg_dsn)
+    admin.autocommit = True
+    admin.cursor().execute(f'CREATE DATABASE "{name}"')
+    try:
+        con = psycopg2.connect(make_dsn(**dict(parse_dsn(pg_dsn), dbname=name)))
+        con.autocommit = True
+        try:
+            query(con, "CREATE TABLE public.hb (id text PRIMARY KEY, marker text NOT NULL)")
+            query(con, "CREATE PUBLICATION everything FOR ALL TABLES")
+            item = dict(kind="heartbeat", name="public.hb", source_id="shop", publication="mine")
+            assert capture_objects.heartbeat_users(con, "public.hb", "mine", "shop")[0] == [
+                "everything"
+            ]
+            assert capture_objects.drop_object(con, item) == "kept: in use"
+            query(con, "DROP PUBLICATION everything")
+            assert capture_objects.drop_object(con, item) == "dropped"
+        finally:
+            con.close()
+    finally:
+        admin.cursor().execute(f'DROP DATABASE IF EXISTS "{name}"')
+        admin.close()
