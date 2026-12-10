@@ -115,6 +115,16 @@ def test_a_whole_dsn_file_is_unchanged(tmp_path):
         ({DSN_KEY: SPLIT + 'sslmode = "disable"\n'}, pg.SSLMODE_RULE),
         ({DSN_KEY: SPLIT + 'membership_user = "ro"\n'}, pg.MEMBERSHIP_USER),
         ({DSN_KEY: SPLIT + 'membership_secret = "cdc_ro"\n'}, pg.MEMBERSHIP_USER),
+        (
+            {
+                DSN_KEY: SPLIT + 'membership_secret = "cdc_ro"\nmembership_user = "ro"\n'
+                'membership_key = "PASS-WORD"\n'
+            },
+            pg.KEY_CHARACTERS.format(
+                key="postgres.membership_key", variable="<membership_secret>_<membership_key>"
+            ),
+        ),
+        ({DSN_KEY: SPLIT.replace("db.example.com", "[::1")}, pg.HOST_RULE),
     ],
 )
 def test_split_form_refusals(tmp_path, replace, message):
@@ -295,3 +305,9 @@ def test_the_ingest_config_reads_the_baked_connection(monkeypatch):
     monkeypatch.delenv("cdc_pg_PASSWORD")
     with pytest.raises(ValueError, match="secret environment variable is missing"):
         IngestConfig.from_env()
+
+
+def test_a_bracketed_ipv6_literal_is_a_host(tmp_path):
+    path = split_file(tmp_path)
+    path.write_text(path.read_text().replace('"db.example.com"', '"[2001:db8::1]"'))
+    assert df.load_source(path).settings["connect"]["host"] == "2001:db8::1"

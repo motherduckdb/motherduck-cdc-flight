@@ -13,7 +13,9 @@ from typing import Callable
 
 # A deploy file's host (a name or an IP literal: never a URL, user@host or :port) and a
 # database or user name, for every kind's split form.
-HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[?[0-9A-Fa-f:.]{2,45}\]?")
+HOST = re.compile(
+    r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[[0-9A-Fa-f:.]{2,45}\]|[0-9A-Fa-f:.]{2,45}"
+)  # a name, a bracketed IPv6 literal, or a bare IPv4/IPv6 literal (never an unbalanced bracket)
 NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$-]{0,62}")
 
 

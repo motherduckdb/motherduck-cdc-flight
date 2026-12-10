@@ -59,11 +59,14 @@ MEMBERSHIP_USER = (
     "In the deploy file, postgres.membership_user needs postgres.membership_secret: the read-only "
     "database role's Flights secret, holding its password"
 )
+# Draft for the user: the split form's key must make a usable variable name.
+KEY_CHARACTERS = "{key} must be letters, digits and _ (the variable is {variable})"
 SSLMODES = ("verify-full", "verify-ca", "require")
 
 
-def host_name(value, where, rule):
-    """A host name or an IP literal: never a URL, user@host or a port suffix."""
+def host_name(value, rule):
+    """A host name or an IP literal: never a URL, user@host or a port suffix; `rule` is the
+    refusal."""
     if not isinstance(value, str) or not HOST.fullmatch(value) or ".." in value:
         raise ValueError(rule)
     return value.strip("[]")
@@ -108,7 +111,7 @@ def _connect(pg):
             raise ValueError(f"postgres.{key} must be a PostgreSQL name")
         names[key] = value
     return dict(
-        host=host_name(pg.get("host"), "postgres.host", HOST_RULE),
+        host=host_name(pg.get("host"), HOST_RULE),
         port=port_number(pg.get("port", 5432), "postgres.port"),
         dbname=names["database"],
         user=names["user"],
@@ -125,9 +128,7 @@ def validate(pg):
         if pg_key.upper().endswith("DSN"):
             raise ValueError(SPLIT_KEY)
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,126}", f"{pg_secret}_{pg_key}"):
-            raise ValueError(
-                "postgres.key must be letters, digits and _ (the variable is <secret>_<key>)"
-            )
+            raise ValueError(KEY_CHARACTERS.format(key="postgres.key", variable="<secret>_<key>"))
     elif not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,126}_DSN", f"{pg_secret}_{pg_key}"):
         raise ValueError("postgres.key must end in DSN (the variable is <secret>_<key>)")
     membership_secret = _text(pg.get("membership_secret"), "postgres.membership_secret", "")
@@ -144,6 +145,13 @@ def validate(pg):
                 raise ValueError("postgres.membership_user must be a PostgreSQL name")
             if membership_key.upper().endswith("DSN"):
                 raise ValueError(SPLIT_KEY.replace("postgres.key", "postgres.membership_key"))
+            if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,126}", variable):
+                raise ValueError(
+                    KEY_CHARACTERS.format(
+                        key="postgres.membership_key",
+                        variable="<membership_secret>_<membership_key>",
+                    )
+                )
         elif not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,126}_DSN", variable):
             raise ValueError("postgres.membership_key must end in DSN")
         if membership_secret == pg_secret:
