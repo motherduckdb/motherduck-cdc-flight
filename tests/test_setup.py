@@ -91,6 +91,12 @@ def test_host_shapes(value, reason):
         answers(host=value)
 
 
+def test_an_unknown_key_shaped_like_a_connection_string_is_never_echoed():
+    with pytest.raises(AnswerError) as err:
+        answers(**{"host=db.example.com password=hunter2": 1})
+    assert err.value.field == "answers" and "hunter2" not in str(err.value)
+
+
 def test_refusals_name_the_field():
     for over, field in [
         ({"provider": "oracle"}, "provider"),
@@ -101,6 +107,7 @@ def test_refusals_name_the_field():
         ({"region": "mars"}, "region"),
         ({"database": "x" * 64}, "database"),
         ({"extra": 1}, "extra"),
+        ({"host=db.example.com password=hunter2": 1}, "answers"),
         ({"rls_opt_in": [["public", "*"]]}, "rls_opt_in[0].table"),
     ]:
         with pytest.raises(AnswerError) as err:
@@ -189,7 +196,12 @@ def test_the_script_holds_no_password_and_asks_before_any_change():
     assert "PASSWORD '" not in script.upper()
     phase1, phase2 = script.split("\\prompt", 1)
     # Phase 1 runs no dynamic SQL and no DDL but its temp tables; phase 2 makes the changes.
-    assert "EXECUTE " not in phase1
+    assert "EXECUTE format(" not in phase1  # its one EXECUTE is a version-gated catalog SELECT
+    assert all(
+        line.strip().startswith("EXECUTE 'SELECT")
+        for line in phase1.splitlines()
+        if "EXECUTE " in line
+    )
     for ddl in ("CREATE ROLE", "CREATE PUBLICATION", "CREATE POLICY", "CREATE TABLE IF NOT EXISTS"):
         assert ddl not in phase1, ddl
         assert ddl in phase2, ddl
@@ -275,6 +287,10 @@ def _run(cur, pieces, *, answer="yes"):
     gates = {}
     for p in pieces:
         if p.kind == "meta" or p.kind == "password":
+            continue
+        if p.kind == "flag":
+            cur.execute(p.text)
+            gates[p.var] = cur.fetchone()[0]
             continue
         if p.kind == "sql":
             cur.execute(p.text)
@@ -456,7 +472,7 @@ def test_a_rerun_refuses_a_widened_role_or_publication(pg_source):
     cur = _fresh(con)
     cur.execute(f"ALTER ROLE {role} CREATEROLE")
     gates = _run(cur, pieces)
-    assert gates == {"md_cdc_ready": False}
+    assert gates["md_cdc_ready"] is False
     cur.execute("SELECT item FROM md_cdc_setup_existing WHERE NOT ok")
     assert [r[0] for r in cur.fetchall()] == ["role"]
 
@@ -464,7 +480,21 @@ def test_a_rerun_refuses_a_widened_role_or_publication(pg_source):
     cur.execute(f"ALTER ROLE {role} NOCREATEROLE")
     cur.execute("ALTER PUBLICATION md_cdc_shop_pub ADD TABLE public.events")
     gates = _run(cur, pieces)
-    assert gates == {"md_cdc_ready": True, "md_cdc_pub_fits": False} or _server_not_ready(cur)
+    assert (gates["md_cdc_ready"], gates.get("md_cdc_pub_fits")) == (
+        True,
+        False,
+    ) or _server_not_ready(cur)
+
+
+def test_an_existing_role_that_owns_objects_stops_the_script(pg_source):
+    con, cur, role, _ = pg_source
+    cur.execute(f"CREATE ROLE {role} LOGIN")
+    cur.execute("CREATE TABLE public.app_owned (id int PRIMARY KEY)")
+    cur.execute(f"ALTER TABLE public.app_owned OWNER TO {role}")
+    gates = _run(cur, pg_setup.dba_script_pieces(_answers_for(role)))
+    assert gates["md_cdc_ready"] is False
+    cur.execute("SELECT item FROM md_cdc_setup_existing WHERE NOT ok")
+    assert [r[0] for r in cur.fetchall()] == ["role"]
 
 
 def test_a_heartbeat_of_another_shape_stops_the_script(pg_source):
@@ -505,3 +535,175 @@ def _dbname(cur):
 
 def test_answers_module_exports():
     assert setup_answers.PROVIDERS == ("rds", "aurora", "self_managed", "supabase")
+
+
+def _decisions(cur):
+    cur.execute(
+        "SELECT schema_name, table_name, decision, reason FROM md_cdc_setup_tables ORDER BY 1, 2"
+    )
+    return {(s, t): (d, r) for s, t, d, r in cur.fetchall()}
+
+
+def _version(cur):
+    cur.execute("SELECT current_setting('server_version_num')::int")
+    return cur.fetchone()[0]
+
+
+def test_a_rerun_never_asks_for_the_password_again(pg_source):
+    con, cur, role, _ = pg_source
+    pieces = pg_setup.dba_script_pieces(_answers_for(role))
+    first = _run(cur, pieces)
+    assert first["applied"] and first["md_cdc_new_role"] is True
+    again = _run(_fresh(con), pieces)
+    assert again["applied"] and again["md_cdc_new_role"] is False
+    script = pg_setup.dba_script(_answers_for(role))
+    assert "\\if :md_cdc_new_role\n" in script and "its password is unchanged" in script
+
+
+def test_restrictive_and_lookalike_policies_leave_the_table_out(pg_source):
+    con, cur, role, _ = pg_source
+    cur.execute(
+        "CREATE POLICY only_some ON public.shared AS RESTRICTIVE FOR SELECT TO PUBLIC USING (id > 0)"
+    )
+    cur.execute("ALTER TABLE sales.items ENABLE ROW LEVEL SECURITY")
+    cur.execute("CREATE POLICY md_cdc_read_all ON sales.items FOR SELECT TO PUBLIC USING (true)")
+    a = _answers_for(role, rls_opt_in=[["public", "shared"], ["sales", "items"]])
+    _run(cur, pg_setup.dba_script_pieces(a), answer="no")
+    got = _decisions(cur)
+    assert got[("public", "shared")] == (
+        "left out",
+        "a restrictive row-level security policy applies to the CDC role",
+    )
+    assert (
+        got[("sales", "items")][0] == "left out"
+        and "md_cdc_read_all exists" in got[("sales", "items")][1]
+    )
+
+
+@pytest.mark.parametrize(
+    "ddl",
+    [
+        "CREATE PUBLICATION md_cdc_shop_pub FOR TABLES IN SCHEMA sales WITH (publish_via_partition_root = true)",
+        "CREATE PUBLICATION md_cdc_shop_pub FOR TABLE public.orders WHERE (id > 0) WITH (publish_via_partition_root = true)",
+        "CREATE PUBLICATION md_cdc_shop_pub FOR TABLE public.orders (id) WITH (publish_via_partition_root = true)",
+    ],
+    ids=["tables-in-schema", "row-filter", "column-list"],
+)
+def test_a_publication_preflight_would_refuse_doesnt_fit(pg_source, ddl):
+    con, cur, role, _ = pg_source
+    if _version(cur) < 150000:
+        pytest.skip("PostgreSQL 15+ forms")
+    cur.execute(ddl)
+    gates = _run(cur, pg_setup.dba_script_pieces(_answers_for(role)))
+    assert gates["md_cdc_ready"] is False
+    cur.execute("SELECT item FROM md_cdc_setup_existing WHERE ok IS NOT TRUE")
+    assert [r[0] for r in cur.fetchall()] == ["publication"]
+
+
+def test_wildcards_and_duplicates(pg_source):
+    con, cur, role, _ = pg_source
+    cur.execute("CREATE SCHEMA empty")
+    a = _answers_for(
+        role,
+        tables=[["sales", "*"], ["sales", "items"], ["empty", "*"], ["nowhere", "*"]],
+        rls_opt_in=[],
+    )
+    _run(cur, pg_setup.dba_script_pieces(a), answer="no")
+    got = _decisions(cur)
+    assert sorted(got) == [
+        ("empty", "*"),
+        ("nowhere", "*"),
+        ("sales", "by_day"),
+        ("sales", "items"),
+    ]
+    assert got[("empty", "*")] == ("left out", "no tables in this schema, or no such schema")
+
+
+def test_a_schema_this_admin_cant_grant_on_needs_its_owner(pg_source):
+    con, cur, role, (owner, admin) = pg_source
+    cur.execute(f"ALTER TABLE sales.items OWNER TO {owner}")
+    cur.execute(f"GRANT {owner} TO {admin}")
+    cur.execute(f"GRANT USAGE ON SCHEMA sales TO {admin}")  # no grant option
+    cur.execute(f"GRANT TEMP ON DATABASE {_dbname(cur)} TO {admin}")
+    cur.execute(f"SET ROLE {admin}")
+    try:
+        _run(
+            cur,
+            pg_setup.dba_script_pieces(
+                _answers_for(role, tables=[["sales", "items"]], rls_opt_in=[])
+            ),
+        )
+        decision, reason = _decisions(cur)[("sales", "items")]
+        assert decision == "needs its owner" and "cannot grant USAGE on the schema sales" in reason
+    finally:
+        cur.execute("RESET ROLE")
+
+
+def _keyed(answers_tables):
+    return [f"{s}.{t}" for s, t in answers_tables]
+
+
+def test_preflight_as_the_created_role_accepts_the_result(pg_source):
+    """The script's output is what preflight needs: connected as the created role, with
+    create_objects it only creates the slot (the RLS read-all table included)."""
+    import secrets
+
+    from psycopg2.extensions import make_dsn
+
+    from cdc_flight.core.runtime.config import IngestConfig
+    from cdc_flight.sources.postgres import preflight
+
+    con, cur, role, _ = pg_source
+    tables = [["public", "orders"], ["public", "shared"], ["sales", "items"], ["sales", "by_day"]]
+    a = _answers_for(role, tables=tables, rls_opt_in=[["public", "shared"]])
+    assert _run(cur, pg_setup.dba_script_pieces(a))["applied"]
+    password = secrets.token_hex(16)  # a local, throwaway test role's password
+    cur.execute(f"ALTER ROLE {role} PASSWORD %s", [password])
+    dsn = make_dsn(con.dsn, user=role, password=password)
+    slot = f"md_cdc_setup_{uuid.uuid4().hex[:8]}"
+    before = _objects(cur)
+    config = IngestConfig(
+        "shop", slot, "md_cdc_shop_pub", tuple(_keyed(tables)), dsn=dsn, allow_local=True
+    )
+    preflight.check(config, create_objects=True, identity_default=True)
+    cur.execute("SELECT count(*) FROM pg_replication_slots WHERE slot_name = %s", [slot])
+    assert cur.fetchone()[0] == 1
+    assert _objects(cur) == before  # only the slot is new
+
+
+def _objects(cur):
+    cur.execute(
+        "SELECT (SELECT array_agg(pubname ORDER BY pubname) FROM pg_publication), "
+        "(SELECT array_agg(c.oid::regclass::text ORDER BY 1) FROM pg_class c JOIN pg_namespace n "
+        "ON n.oid = c.relnamespace WHERE n.nspname IN ('public', 'sales') AND c.relkind IN ('r', 'p'))"
+    )
+    return cur.fetchone()
+
+
+def test_a_non_superuser_admin_runs_the_whole_script(pg_source):
+    """An admin with CREATEROLE and REPLICATION (PostgreSQL 16+), member of the tables' owner,
+    with the schema and database privileges the script checks for."""
+    con, cur, role, (owner, admin) = pg_source
+    if _version(cur) < 160000:
+        pytest.skip("before 16 only a superuser can give a role REPLICATION")
+    db = _dbname(cur)
+    for t in ("public.orders", "sales.items"):
+        cur.execute(f"ALTER TABLE {t} OWNER TO {owner}")
+    cur.execute(f"ALTER ROLE {admin} CREATEROLE REPLICATION")
+    cur.execute(f"GRANT {owner} TO {admin}")
+    cur.execute(f"GRANT CREATE, TEMP ON DATABASE {db} TO {admin}")
+    cur.execute(f"GRANT USAGE, CREATE ON SCHEMA public TO {admin} WITH GRANT OPTION")
+    cur.execute(f"GRANT USAGE ON SCHEMA sales TO {admin} WITH GRANT OPTION")
+    a = _answers_for(role, tables=[["public", "orders"], ["sales", "items"]], rls_opt_in=[])
+    cur.execute(f"SET ROLE {admin}")
+    try:
+        gates = _run(cur, pg_setup.dba_script_pieces(a))
+        assert gates["applied"], gates
+    finally:
+        cur.execute("RESET ROLE")
+    cur.execute(
+        "SELECT tablename FROM pg_publication_tables WHERE pubname = 'md_cdc_shop_pub' ORDER BY 1"
+    )
+    assert [r[0] for r in cur.fetchall()] == ["items", "md_cdc_heartbeat", "orders"]
+    cur.execute("SELECT rolreplication, rolsuper FROM pg_roles WHERE rolname = %s", [role])
+    assert cur.fetchone() == (True, False)

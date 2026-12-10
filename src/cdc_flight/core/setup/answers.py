@@ -142,7 +142,11 @@ def parse(raw):
     }  # fmt: skip
     for key in raw:
         if key not in known:
-            raise AnswerError(str(key)[:40], "isn't a setup answer")
+            # Echo a key only when it's a plain name: a pasted connection string as a key
+            # would otherwise come back in the refusal.
+            if isinstance(key, str) and re.fullmatch(r"[a-z_]{1,40}", key):
+                raise AnswerError(key, "isn't a setup answer")
+            raise AnswerError("answers", "has a key that isn't a setup answer")
     provider = _choice(raw, "provider", PROVIDERS)
     host = _host(raw)
     port = raw.get("port", 5432)
