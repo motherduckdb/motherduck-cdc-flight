@@ -2,16 +2,16 @@
 
 Copied from MotherDuck's documentation (SOURCE) on CHECKED, for the release CHECKED_FOR. A
 release re-checks it: tests/test_setup.py fails once pyproject's version (without its rcN)
-differs from CHECKED_FOR, until a maintainer compares this table with that page and moves both. The setup check also compares
-the address a server sees a Flight connect from with this table, as a hint that it may be out of
-date. A region missing here gets the documentation link instead of addresses.
+differs from CHECKED_FOR, until a maintainer compares this table with that page and moves both.
+The setup check also compares the address a server sees a Flight connect from with this table, as
+a hint that it may be out of date. A region missing here gets the documentation link instead of addresses.
 """
 
 import datetime
 
 SOURCE = "https://motherduck.com/docs/concepts/compute/flights/#connecting-to-external-systems"
 CHECKED = datetime.date(2026, 12, 10)
-CHECKED_FOR = "0.4.1"
+CHECKED_FOR = "0.4.2"
 
 ADDRESSES = {
     "us-east-1": ("54.145.91.19", "32.195.40.107"),
