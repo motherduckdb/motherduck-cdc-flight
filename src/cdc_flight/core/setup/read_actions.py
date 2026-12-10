@@ -22,7 +22,7 @@ TLS_REFUSED = (
     "verifies every connection against the CA of Amazon RDS and Aurora, or of Supabase. To capture "
     "this server, set the source up by hand with your server's CA file: follow the manual setup "
     "guide (docs/setup.md), and give the source's Flights your CA file with the pg_ca_file setting "
-    '(docs/flights.md, "A CA file"). No Flight was created for this source.'
+    '(docs/flights.md, "A CA file (--pg-ca-file)"). No Flight was created for this source.'
 )
 TLS_DISCARD = " To remove its setup records, ask the agent to discard the setup."
 WHY_CA_UNKNOWN = "setup has no CA to verify a self-managed server's certificate against"

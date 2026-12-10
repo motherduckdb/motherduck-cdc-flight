@@ -98,7 +98,11 @@ def test_doc_paths_cited_from_code_exist():
                 where = f"{path.relative_to(ROOT)}:{n}: {doc}"
                 if not (ROOT / doc).exists():
                     errors.append(f"{where}: no such file")
-                elif section and section not in headings(ROOT / doc):
+                # A heading as written or as rendered (code backticks dropped), the way an
+                # owner-facing message quotes it.
+                elif section and section not in {
+                    form for h in headings(ROOT / doc) for form in (h, h.replace("`", ""))
+                }:
                     errors.append(f'{where}: no heading "{section}"')
     assert errors == []
 
