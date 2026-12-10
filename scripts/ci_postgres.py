@@ -118,6 +118,10 @@ CORE_NEUTRAL_FILES = {
         "runtime/flightlog.py",
         "runtime/logredact.py",
         "runtime/run_logs.py",
+        # First-time setup's pure generators (the PostgreSQL script lives in sources/postgres).
+        "setup/__init__.py",
+        "setup/answers.py",
+        "setup/egress.py",
     )
 }
 DIVE_FILES = {"dive/index.html", "dive/gallery.html", "dive/queries.snapshot.json"}

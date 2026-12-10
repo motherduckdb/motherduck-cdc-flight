@@ -481,3 +481,29 @@ def test_a_release_must_be_on_pypi_with_files_and_not_yanked():
     ]:
         with pytest.raises(ValueError, match=message):
             build_flight.on_pypi(VERSION, fetch=fetch)
+
+
+# A CA file (--pg-ca-file): the stub bakes the CA's pin beside, never in place of, the package pin.
+PG_CA_PEM_MODULE = PG_CA + (
+    "\n\ndef bake_pem(pem, sha):\n    global BAKED\n    BAKED = 'file:' + sha[:12]\n"
+)
+
+
+@pytest.mark.parametrize("pin", [SHA, VERSION], ids=["commit", "release"])
+def test_a_ca_file_stub_keeps_the_package_pin_and_passes_its_check(tmp_path, pin):
+    from test_pg_ca_file import cert, pem
+
+    text = pem(cert("Stub Root")[0])
+    source = build_flight.stub("ingest", pin, VERSION, pg_ca_file=text)
+    lines = build_flight.literals(source)
+    expected = SHA if pin == SHA else None
+    assert f"EXPECTED_SHA = {expected!r}" in lines and f"EXPECTED_VERSION = {VERSION!r}" in lines
+    ca_pin = dict(x.split(" = ", 1) for x in lines if not x.startswith("PG_CA_PEM"))["PG_CA_SHA256"]
+    assert ast.literal_eval(ca_pin) != expected and len(ast.literal_eval(ca_pin)) == 64
+    assert ("from PyPI at EXPECTED_VERSION" in source) == (pin == VERSION)
+    _install(tmp_path / "site", direct_url=None if pin == SHA else False)
+    (tmp_path / "site" / "cdc_flight" / "pg_ca.py").write_text(PG_CA_PEM_MODULE)
+    result = _run(tmp_path, source, secret=None)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout.splitlines()[0].startswith("pg-cdc-flight-stub version_check ok ")
+    assert _main(result)["baked"] == "file:" + ast.literal_eval(ca_pin)[:12]
