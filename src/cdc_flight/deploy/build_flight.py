@@ -420,10 +420,10 @@ def stub(
         from cdc_flight.sources.postgres import ca as cas
 
         try:
-            pem, sha, _ = cas.check_file(pg_ca_file)
+            pem, pin, _ = cas.check_file(pg_ca_file)
         except cas.CAError as exc:
             raise ValueError(f"--pg-ca-file: {exc}") from None
-        pg_ca_line += f"PG_CA_PEM = {pem!r}\nPG_CA_SHA256 = {sha!r}\n"
+        pg_ca_line += f"PG_CA_PEM = {pem!r}\nPG_CA_SHA256 = {pin!r}\n"
         bake += "from cdc_flight import pg_ca\n\npg_ca.bake_pem(PG_CA_PEM, PG_CA_SHA256)\n"
     if dropped_columns not in (None, drop_mode.DEFAULT):
         pg_ca_line += f"DROPPED_COLUMNS = {dropped_columns!r}\n"
