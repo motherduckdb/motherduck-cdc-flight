@@ -34,7 +34,7 @@ new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.e
 const row = (source: string, over: Record<string, unknown>) => ({
   source_id: source, stop: 's0_answers', state: 'waiting', code: null, at_s: 1765400000, updated_by: 'alice@example.com',
   next_actor: 'owner', next_cli: null, secret_name: null, secret_present: false, reach_tcp: null, reach_tls: null,
-  reach_name_match: null, checks: null, failing_items: [], release: '0.5.0', progress: null, ingest_seen: false, shown: true, ...over,
+  reach_name_match: null, checks: null, failing_items: [], release: '0.5.0', progress: null, registered: false, ca_label: 'Amazon RDS', ingest_seen: false, shown: true, ...over,
 });
 const ROWS = [
   row('setup_b_secret', { stop: 'b_database', code: 'reach_ok', secret_name: 'cdc_setup_b_secret_pg', secret_present: true, reach_tcp: true, reach_tls: true, reach_name_match: true }),

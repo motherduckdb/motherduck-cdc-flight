@@ -23,6 +23,10 @@ export type SetupRow = {
   failingItems: string[];
   release: string | null;
   progress: Progress | null;
+  /** preflight registered the source: "Delete source" can act on it */
+  registered: boolean;
+  /** the provider's CA ("Amazon RDS", "Supabase"), from the draft */
+  caLabel: string | null;
   ingestSeen: boolean;
   /** on the Overview and its page: until done with ingest reported (the query decides) */
   shown: boolean;
@@ -67,6 +71,8 @@ export function setupRow(r: Record<string, unknown>): SetupRow {
     progress: progress && typeof progress === 'object'
       ? { flights: Boolean(progress.flights), slot: Boolean(progress.slot), ingestOn: Boolean(progress.ingest_on), backfills: list(progress.backfills) }
       : null,
+    registered: Boolean(r.registered),
+    caLabel: str(r.ca_label),
     ingestSeen: Boolean(r.ingest_seen),
     shown: r.shown == null ? true : Boolean(r.shown),
   };
@@ -121,7 +127,7 @@ export const walWarning = (p: Progress | null): boolean => !!p && p.slot && !p.i
 /** The next step's text for a row (the Dive's, from its stop, state and code). */
 export function nextStep(r: SetupRow): string {
   if (r.stop === 'failed' || (r.state === 'failed' && r.code?.startsWith('start_failed_'))) {
-    return failedText(FAILED_STEP[r.code ?? ''] ?? 'a step', doneList(r.progress), walWarning(r.progress));
+    return failedText(FAILED_STEP[r.code ?? ''] ?? 'a step', doneList(r.progress), walWarning(r.progress), r.registered);
   }
   switch (r.stop) {
     case 's0_answers': return NEXT.s0_answers;

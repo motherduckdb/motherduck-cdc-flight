@@ -2728,6 +2728,9 @@ def test_the_setup_view_reads_each_setup_row(tmp_path):
         "flights": True, "slot": True, "ingest_on": False, "backfills": [],
     }  # fmt: skip
     assert by["setup_back_a"]["failing_items"] == ["slots"]
+    # registered once preflight registered the source; a missing key reads false
+    assert [s for s, r in by.items() if r["registered"]] == ["setup_done", "setup_failed"]
+    assert {r["ca_label"] for r in by.values()} == {"Amazon RDS"}
     assert by["setup_back_a"]["code"] == "back_to_a" and by["setup_back_a"]["stop"] == "a_server"
     assert (by["setup_a_name"]["reach_tls"], by["setup_a_name"]["reach_name_match"]) == (
         True,

@@ -252,7 +252,7 @@ export const askLostColumns = (table: string) =>
 export const SETUP_WALKTHROUGH =
   'Setting up a source takes four stops, driven by the org\'s "Setup" Flight (one per org, owned by the owner; its '
   + 'actions take CDC_SOURCE_ID). Stop 0, the owner: ask the setup questions in this chat and show what setup will '
-  + 'store. If the "Setup" Flight is registered (this guide\'s "setup" row), after the owner says yes, run bootstrap, then '
+  + 'store. If the "Setup" Flight is registered, after the owner says yes, run bootstrap, then '
   + 'draft (a dry run, then the real run). If it isn\'t registered, create nothing: tell the owner it\'s missing, and '
   + 'that docs/setup.md\'s stop 0 recreates it from the published stub, with an agent using the MotherDuck connector or '
   + 'the CLI. Give the owner draft\'s checklist, script and secret link from the run\'s own result. Stop A, an admin: the server '

@@ -29,17 +29,24 @@ export const REACH_RUNNING = 'Testing the connection from MotherDuck';
 export const reachPassed = (source: string) =>
   `MotherDuck reached the PostgreSQL server for source ${source}, and its certificate matches the host name.`;
 
-/** reach's failures, by code (DRAFT). */
+/** reach's failures, by code (APPROVED); reach_untrusted names the provider's CA (reachFailed). */
 export const REACH_FAILED: Record<string, string> = {
-  reach_tcp_failed: 'MotherDuck couldn’t open a connection to the server. Check the inbound rule for MotherDuck’s Flight addresses and the port, then test the connection again.',
+  reach_tcp_failed: 'MotherDuck couldn’t open a connection to the server. Check the server’s inbound firewall rule for MotherDuck’s Flight IP addresses and the port, then test the connection again.',
   reach_no_tls: 'The server didn’t offer TLS. Turn on TLS on the server, then test the connection again.',
-  reach_untrusted: 'The server’s certificate isn’t signed by the CA in the setup answers. Check the CA with the agent beside this Dive, then test the connection again.',
   reach_name_mismatch: 'The server’s certificate doesn’t match its host name. Check the host in the setup answers with the agent beside this Dive, then test the connection again.',
 };
 
-/** The "Check the database" panel's preview line (DRAFT). */
-export const CHECK_WOULD =
-  'Creates this source’s "Preflight" Flight with the secret, and runs it as the database role to report the server '
+/** reach_untrusted (APPROVED), with the provider's CA (body.ca_label: "Amazon RDS", "Supabase"). */
+export const reachUntrusted = (caLabel: string | null) =>
+  `The server’s certificate isn’t signed by the ${caLabel ?? 'expected'} CA, so setup can’t continue. To capture this server, set the source up by hand: the agent beside this Dive has the steps.`;
+
+/** A failed reach's text for its code, or null for another code. */
+export const reachFailed = (code: string | null | undefined, caLabel: string | null): string | null =>
+  code === 'reach_untrusted' ? reachUntrusted(caLabel) : code ? REACH_FAILED[code] ?? null : null;
+
+/** The "Check the database" panel's preview line (APPROVED). */
+export const checkWould = (secret: string | null) =>
+  `Creates this source’s "Preflight" Flight with the MotherDuck secret ${secret ?? 'for this source'}, and runs it as the database role to report the server `
   + 'settings, the privileges, and each table’s key, identity, TOAST and row-level security. It creates nothing on '
   + 'PostgreSQL, and nothing is captured yet.';
 
@@ -77,22 +84,27 @@ export const WAL_WARNING = 'The slot holds WAL on your server until the ingest F
  * <reason> is in the owner-only result, which the Dive can't read, so the Dive names the
  * step only; "I'll show you the plan again" becomes the page's own button.
  */
-export const failedText = (step: string, done: string, wal: boolean) =>
+export const failedText = (step: string, done: string, wal: boolean, registered: boolean) =>
   `Setup stopped at ${step}.${done ? ` Already done: ${done}.` : ''}${wal ? ` ${WAL_WARNING}` : ''} Fix the cause, then use `
-  + '"Plan and start" again to approve a new plan; what’s already done shows as unchanged. To stop instead, use the "Delete source" action.';
+  + `"Plan and start" again to approve a new plan; what’s already done shows as unchanged. ${registered ? STOP_REGISTERED : STOP_UNREGISTERED}`;
+
+/** The failed start's last sentence, by registration (APPROVED): "Delete source" needs a
+ * registered source; before that, the agent discards the setup. */
+export const STOP_REGISTERED = 'To stop instead, use the "Delete source" action.';
+export const STOP_UNREGISTERED = 'To stop instead, ask the agent beside this Dive to discard the setup.';
 
 /** The next step, by stop, state and code (DRAFT). `{secret}` and `{items}` are filled in. */
 export const NEXT: Record<string, string> = {
   s0_answers: 'The owner answers the setup questions with the agent beside this Dive, which then drafts the setup.',
   a_server: 'A server admin applies the server checklist (the agent beside this Dive has it) and restarts the server. Then use "Test the connection".',
   back_to_a: 'Back to the server checklist: {items}. After an admin fixes them, the DBA runs the setup script again.',
-  b_no_secret: 'The DBA runs the setup script (the agent beside this Dive has it), then enters the role’s password in the MotherDuck secret {secret}. This page shows when the secret exists.',
+  b_no_secret: 'The DBA runs the setup script (the agent beside this Dive has it), then enters the database role’s password in the MotherDuck secret {secret}. This page shows when the secret exists.',
   b_secret: 'The secret {secret} exists. Use "Check the database".',
   check_failed: 'The check found items to fix: {items}. The DBA fixes them (the setup script can be run again), then use "Check the database" again.',
   check_waiting: 'The check is still running. Use "Check the database" again in a minute.',
   slot_leftover: 'A replication slot left by an earlier setup of {source} exists on the server. A DBA checks that nothing reads it and drops it (the agent beside this Dive has the statement), then use "Check the database" again.',
   c_approval: 'Ready for the owner’s approval. Use "Plan and start" to see the plan.',
-  c_running: 'Setup is starting the source: its Flights, preflight, the ingest Flight, then the backfills.',
+  c_running: 'Setup is starting the source: deploying its Flights, running its "Preflight" Flight, turning on its ingest Flight, then the backfills.',
   done: 'Setup is done. The source’s page shows its tables.',
   done_waiting: 'Setup is done. The source appears on the Overview after its first sync.',
   unknown: 'This setup is in a state this Dive doesn’t know: ask the agent beside this Dive to run status.',
@@ -105,12 +117,12 @@ export const RESULT: Record<string, string> = {
   check_waiting: 'The check is still running. Use "Check the database" again in a minute.',
   back_to_a: 'The server settings need fixing first. This page lists them.',
   slot_leftover: 'A replication slot from an earlier setup exists on the server. This page says what to do.',
-  secret_missing: 'The secret doesn’t exist yet. The DBA enters the role’s password in the MotherDuck secret form.',
+  secret_missing: 'The secret doesn’t exist yet. The DBA enters the database role’s password in the MotherDuck secret form.',
   start_ok: 'The source is set up and capturing. The backfills run in order.',
 };
 
 /** A setup button's reason when no "Setup" Flight is registered (DRAFT). */
-export const NO_SETUP_FLIGHT = 'The "Setup" Flight isn’t registered in the ops database.';
+export const NO_SETUP_FLIGHT = 'The "Setup" Flight isn’t registered in the table cdc_ops.flights.';
 
 /** Shown where the Setup page has no row for its source (DRAFT). */
 export const NO_SETUP = 'No setup is recorded for this source.';

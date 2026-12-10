@@ -381,7 +381,7 @@ def _body(stop, state, code=None, actor="owner", **extra):
         "v": 1, "stop": stop, "state": state, "code": code, "at": "2026-12-10T12:00:00+00:00",
         "next_actor": actor, "next_cli": None, "secret_name": None, "secret_present": False,
         "org_slug": "example", "reach": None, "check": None, "failing_items": [], "release": "0.5.0",
-        "progress": None,
+        "progress": None, "registered": False, "ca_label": "Amazon RDS",
     }  # fmt: skip
     body.update(extra)
     return body
@@ -467,6 +467,7 @@ SETUP_ROWS = [
             secret_present=True,
             check=_CHECKED,
             **_REACHED,
+            registered=True,
             progress={
                 "flights": True,
                 "slot": True,
@@ -484,6 +485,7 @@ SETUP_ROWS = [
             secret_present=True,
             check=_CHECKED,
             **_REACHED,
+            registered=True,
             progress={
                 "flights": True,
                 "slot": True,

@@ -11,14 +11,14 @@ import { flightIn, mergeFlights, ORG_WIDE, sourceIds } from './flights.ts';
 import { resultView } from './panel.ts';
 import * as Q from './queries.ts';
 import { buttonsFor, doneList, nextStep, planGroups, reachConfig, setupRow, stopIndex, walWarning } from './setup/model.ts';
-import { failedText, NEXT, REACH_FAILED, reachPassed, WAL_WARNING } from './setup/text.ts';
+import { checkWould, failedText, NEXT, REACH_FAILED, reachFailed, reachPassed, STOP_REGISTERED, STOP_UNREGISTERED, WAL_WARNING } from './setup/text.ts';
 
 /** A setupStatus row (src/queries.ts), as the query returns it. */
 const row = (over: Record<string, unknown>) => ({
   source_id: 'shop', stop: 's0_answers', state: 'waiting', code: null, at_s: 1765400000, updated_by: 'owner@example.com',
   next_actor: 'owner', next_cli: null, secret_name: 'cdc_shop_pg', secret_present: false,
   reach_tcp: null, reach_tls: null, reach_name_match: null, checks: null, failing_items: [], release: '0.5.0',
-  progress: null, ingest_seen: false, shown: true, ...over,
+  progress: null, registered: false, ca_label: 'Amazon RDS', ingest_seen: false, shown: true, ...over,
 });
 
 /** The states the Setup page shows (scripts/dive_preview.py has the same). */
@@ -32,7 +32,7 @@ const STATES = {
   back_to_a: row({ stop: 'a_server', code: 'back_to_a', failing_items: ['slots'], next_actor: 'admin' }),
   c_running: row({ stop: 'c_running', state: 'running', code: 'plan_ready', secret_present: true }),
   done: row({ stop: 'done', state: 'ok', code: 'start_ok', secret_present: true, ingest_seen: true, shown: false, progress: JSON.stringify({ flights: true, slot: true, ingest_on: true, backfills: ['public.orders'] }) }),
-  failed_backfill: row({ stop: 'failed', state: 'failed', code: 'start_failed_backfill', secret_present: true, progress: JSON.stringify({ flights: true, slot: true, ingest_on: true, backfills: ['public.orders'] }) }),
+  failed_backfill: row({ stop: 'failed', state: 'failed', code: 'start_failed_backfill', secret_present: true, registered: true, progress: JSON.stringify({ flights: true, slot: true, ingest_on: true, backfills: ['public.orders'] }) }),
   failed_preflight: row({ stop: 'failed', state: 'failed', code: 'start_failed_preflight', secret_present: true, progress: JSON.stringify({ flights: true, slot: true, ingest_on: false, backfills: [] }) }),
 };
 
@@ -112,9 +112,13 @@ test('a failed start: the failed-start text with what is done, and the WAL sente
   assert.equal(walWarning(null), false);
   assert.equal(doneList(backfill.progress), 'the Flights, the slot, the ingest Flight on and backfills of public.orders');
   assert.equal(doneList(preflight.progress), 'the Flights and the slot');
-  assert.equal(nextStep(backfill), failedText('the backfills', doneList(backfill.progress), false));
+  assert.equal(nextStep(backfill), failedText('the backfills', doneList(backfill.progress), false, true));
+  // registered: "Delete source"; before preflight registered it: the agent's discard
+  assert.ok(nextStep(backfill).endsWith(` ${STOP_REGISTERED}`));
+  assert.ok(nextStep(preflight).endsWith(` ${STOP_UNREGISTERED}`));
+  assert.equal(STOP_UNREGISTERED, 'To stop instead, ask the agent beside this Dive to discard the setup.');
   assert.ok(!nextStep(backfill).includes(WAL_WARNING));
-  assert.equal(nextStep(preflight), failedText('preflight', 'the Flights and the slot', true));
+  assert.equal(nextStep(preflight), failedText('preflight', 'the Flights and the slot', true, false));
   assert.ok(nextStep(preflight).includes(` ${WAL_WARNING} `));
   assert.match(nextStep(preflight), /^Setup stopped at preflight\. Already done: the Flights and the slot\. /);
   // a failed row stays shown until done or deleted (the query decides; the row keeps it)
@@ -140,7 +144,11 @@ test('reach is one run: every Setup key, blank but the action, the source and th
   assert.deepEqual(Object.fromEntries(Object.entries(c).filter(([, v]) => v !== '')), { CDC_ACTION: 'reach', CDC_REQUEST_ID: 'req-1', CDC_SOURCE_ID: 'shop' });
   assert.throws(() => reachConfig('shop', 'bad id'));
   assert.equal(reachPassed('shop'), 'MotherDuck reached the PostgreSQL server for source shop, and its certificate matches the host name.');
-  assert.deepEqual(Object.keys(REACH_FAILED).sort(), ['reach_name_mismatch', 'reach_no_tls', 'reach_tcp_failed', 'reach_untrusted']);
+  assert.deepEqual(Object.keys(REACH_FAILED).sort(), ['reach_name_mismatch', 'reach_no_tls', 'reach_tcp_failed']);
+  assert.equal(reachFailed('reach_untrusted', 'Supabase'), 'The server’s certificate isn’t signed by the Supabase CA, so setup can’t continue. To capture this server, set the source up by hand: the agent beside this Dive has the steps.');
+  assert.equal(reachFailed('reach_ok', 'Supabase'), null);
+  assert.match(reachFailed('reach_tcp_failed', null)!, /inbound firewall rule for MotherDuck’s Flight IP addresses/);
+  assert.match(checkWould('cdc_shop_pg'), /^Creates this source’s "Preflight" Flight with the MotherDuck secret cdc_shop_pg, and runs it/);
 });
 
 test('check and start: the Setup Flight\'s keys; start sends its dry run\'s digest, its draft blank', () => {
@@ -164,7 +172,7 @@ test('check and start: the Setup Flight\'s keys; start sends its dry run\'s dige
 test('a setup result reads the Dive\'s line for its code', () => {
   const spec = { action: 'start' as const, verb: 'plan and start' };
   const v = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done', code: 'start_ok' }, message: '' }, spec);
-  assert.equal(v.title, 'Plan And Start Completed');
+  assert.equal(v.title, 'Plan and start completed');
   assert.equal(v.text, 'The source is set up and capturing. The backfills run in order.');
   const c = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done', code: 'check_failed' }, message: '' }, { action: 'check', verb: 'check' });
   assert.match(c.text, /items to fix/);

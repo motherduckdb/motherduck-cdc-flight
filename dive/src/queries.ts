@@ -1047,6 +1047,7 @@ export const setupStatus = (f: Filters) => `
          nullif((body -> 'check')::VARCHAR, 'null') AS checks,
          (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(body -> 'failing_items', '[]'), '["varchar"]')) AS x)) AS failing_items,
          body ->> 'release' AS release, nullif((body -> 'progress')::VARCHAR, 'null') AS progress,
+         coalesce((body ->> 'registered')::BOOLEAN, false) AS registered, body ->> 'ca_label' AS ca_label,
          i.source_id IS NOT NULL AS ingest_seen,
          NOT ((body ->> 'stop') = 'done' AND i.source_id IS NOT NULL) AS shown
   FROM (SELECT *, body::JSON AS body FROM ${T('setup')} WHERE source_id <> ${q(ORG_WIDE)}${bySource(f)}) s
@@ -1135,7 +1136,7 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   sourceSlots: { sql: sourceSlots, columns: ['source_id', 'slot_name', 'epoch', 'is_current', 'role', 'active', 'wal_status', 'retained_bytes', 'lag_bytes'] },
   setupStatus: {
     sql: setupStatus,
-    columns: ['source_id', 'stop', 'state', 'code', 'at_s', 'updated_by', 'next_actor', 'next_cli', 'secret_name', 'secret_present', 'reach_tcp', 'reach_tls', 'reach_name_match', 'checks', 'failing_items', 'release', 'progress', 'ingest_seen', 'shown'],
+    columns: ['source_id', 'stop', 'state', 'code', 'at_s', 'updated_by', 'next_actor', 'next_cli', 'secret_name', 'secret_present', 'reach_tcp', 'reach_tls', 'reach_name_match', 'checks', 'failing_items', 'release', 'progress', 'registered', 'ca_label', 'ingest_seen', 'shown'],
   },
   auditRun: {
     sql: () => auditRun(EXAMPLE_REQUEST),

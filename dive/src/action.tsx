@@ -564,7 +564,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
 
           {(phase.kind === 'previewing' || phase.kind === 'awaiting_row') && !timedOut ? (
             <Box bg={PAGE} role="status">
-              <p style={{ margin: 0, fontWeight: 600 }}>Preview Actions</p>
+              <p style={{ margin: 0, fontWeight: 600 }}>Preview actions</p>
               <p style={{ margin: 0, fontSize: 13 }}>{previewText}</p>
             </Box>
           ) : null}
@@ -578,7 +578,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
           {phase.kind === 'ready' && !confirming ? (
             <>
               <Box bg={CARD} role="status">
-                <p style={{ margin: 0, fontWeight: 600, fontSize: 16 }}>Preview Actions</p>
+                <p style={{ margin: 0, fontWeight: 600, fontSize: 16 }}>Preview actions</p>
                 <p style={{ margin: 0 }}><strong style={{ fontWeight: 600 }}>Impact:</strong> {impact(spec, phase.result)}</p>
                 {(() => {
                   const c = consequence(spec.action, spec.inputs, phase.result.detail);
@@ -617,7 +617,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
           {phase.kind === 'continue' ? (
             <>
             <Box bg={STATUS.stale.bg}>
-              <p style={{ margin: 0, fontWeight: 600 }}>Finish Required</p>
+              <p style={{ margin: 0, fontWeight: 600 }}>Finish required</p>
               <p style={{ margin: 0 }}>{plainReason(phase.result.detail)} Run it to finish.</p>
               <Steps steps={withoutListed(phase.result.nextSteps, row)} />
             </Box>
