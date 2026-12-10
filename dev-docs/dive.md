@@ -81,6 +81,15 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   once the viewer is known to be the owner. Until it answers, the buttons are disabled and
   the agent guides are hidden (the injected ids may be stale); if the query fails (an ops db without the
   table), the injected ids stand.
+- **The Setup view reads only public progress.** The Setup Flight is one per org, so its
+  registry row in `cdc_ops.flights` has `source_id = '*'`, like the Notifier's. `flightIn`
+  finds it there for the `setup` kind, and every list of sources skips `'*'` (`sourceIds`,
+  and the queries over `flights`). The page reads `cdc_ops.setup`'s public body and the audit
+  row of a run it started; the owner-only setup store isn't shared, and `src/setup.test.ts`
+  fails if any Dive code names it. An ops db from before the Setup Flight has no
+  `cdc_ops.setup`: the query fails, and the Overview shows no setup rather than an error.
+  The next step's words are the Dive's (`src/setup/text.ts`), keyed by stop, state and code;
+  the Flight stores none.
 - **A read-only build carries no Flights placeholder.** `deploy_dive.py` then refuses
   `--flights`. The deploy also refuses a share of any database other than the one the Dive
   reads, because the share's DDL has to reach that database.

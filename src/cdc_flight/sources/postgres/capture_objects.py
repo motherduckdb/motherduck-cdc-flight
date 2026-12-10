@@ -8,7 +8,7 @@ capture (preflight, ingest, epoch, table-membership) never reach these drops.
 
 from psycopg2 import sql
 
-from cdc_flight.core.runtime.config import table_name
+from cdc_flight.core.runtime.config import identifier, table_name
 from cdc_flight.sources.postgres.connect import query
 from cdc_flight.sources.postgres.faults import in_use  # noqa: F401 (moved to faults in D2 step 4d)
 from cdc_flight.sources.postgres.positions import current_lsn, role_of
@@ -18,6 +18,38 @@ CAN_REPLICATE = (
     "WHERE g.rolname='rds_replication' AND pg_has_role(r.oid,g.oid,'USAGE')) "
     "FROM pg_roles r WHERE r.rolname=current_user"
 )
+
+
+# Who else uses a heartbeat table: every publication other than this source's that includes
+# it (pg_publication_tables expands FOR ALL TABLES and schema publications), and its rows
+# other than this source's markers. Backfill's rows (`backfill:<relation oid>`) carry no
+# source id; another source's backfill rows come with its publication, which already counts.
+OTHER_PUBLICATIONS = (
+    "SELECT DISTINCT pubname FROM pg_publication_tables WHERE schemaname=%s AND tablename=%s "
+    "AND pubname<>%s ORDER BY 1"
+)
+OTHER_ROWS = "SELECT count(*) FROM {} WHERE id <> ALL(%s) AND id NOT LIKE 'backfill:%%'"
+
+
+def marker_ids(source_id):
+    """This source's marker rows in the heartbeat table: its own and an external writer's."""
+    return [source_id, f"external:{source_id}"]
+
+
+def heartbeat_users(pg, heartbeat, publication, source_id):
+    """(other publications, other rows) of the heartbeat table; rows None when they can't be
+    counted (then it counts as shared: never dropped)."""
+    schema, name = table_name(heartbeat)
+    others = [r[0] for r in query(pg, OTHER_PUBLICATIONS, [schema, name, publication])]
+    try:
+        rows = query(
+            pg,
+            sql.SQL(OTHER_ROWS).format(sql.Identifier(schema, name)),
+            [marker_ids(source_id)],
+        )[0][0]
+    except Exception:  # noqa: BLE001 (no SELECT, or not the heartbeat's shape: assume shared)
+        rows = None
+    return others, rows
 
 
 def observe_objects(pg, config):
@@ -45,12 +77,17 @@ def observe_objects(pg, config):
         "WHERE c.oid=to_regclass(%s)",
         [config.heartbeat],
     )
+    shared = None
+    if heartbeat:
+        others, rows = heartbeat_users(pg, config.heartbeat, config.publication, config.source_id)
+        shared = dict(publications=others, rows=rows)
     return dict(
         database=database,
         can_replicate=replication,
         slots=slots,
         publication=publication,
         heartbeat=heartbeat,
+        heartbeat_shared=shared,
     )
 
 
@@ -68,10 +105,82 @@ def drop_object(pg, item):
     elif item["kind"] == "publication":
         query(pg, sql.SQL("DROP PUBLICATION IF EXISTS {}").format(sql.Identifier(item["name"])))
     else:
-        query(
-            pg,
-            sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(*table_name(item["name"]))),
-        )
+        return drop_heartbeat(pg, item)
+
+
+# The heartbeat's drop (one rule for delete-source's own drop, its DBA line and setup's
+# discard): one DO block, so one transaction. Under a short lock_timeout it takes the table's
+# ACCESS EXCLUSIVE lock (a timeout keeps it: busy), deletes this source's marker rows, and drops
+# the table only if no publication other than this source's includes it (pg_publication_tables,
+# so FOR ALL TABLES and TABLES IN SCHEMA count) and no rows remain but backfill's
+# (`backfill:<relation oid>`, which carry no source). A missing table is no error.
+# Every path reports its outcome twice: a NOTICE (HEARTBEAT_NOTICE + the outcome) for a DBA's
+# psql, with client_min_messages forced to notice inside the block, and the session setting
+# HEARTBEAT_OUTCOME, which the Flight reads back on the same connection: immune to a hardened
+# client_min_messages and to psycopg2's 50-notice cap. Outcomes: dropped | kept: in use |
+# kept: busy | absent.
+HEARTBEAT_NOTICE = "md_cdc heartbeat "
+HEARTBEAT_OUTCOME = "md_cdc.heartbeat_outcome"
+HEARTBEAT_LOCK_TIMEOUT = "5s"
+HEARTBEAT_DBA = (
+    "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+    "PERFORM set_config('{outcome}', '', false); "
+    "IF to_regclass('{table}') IS NOT NULL THEN "
+    "PERFORM set_config('lock_timeout', '{timeout}', true); "
+    "BEGIN LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
+    "EXCEPTION WHEN lock_not_available THEN {busy} RETURN; END; "
+    "DELETE FROM {table} WHERE id IN ({mine}); "
+    "IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = '{schema}' "
+    "AND tablename = '{name}'{other}) AND NOT EXISTS (SELECT 1 FROM {table} "
+    "WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; {dropped} "
+    "ELSE {in_use} END IF; "
+    "ELSE {absent} END IF; END $$;"
+)
+
+
+def _report(outcome):
+    """A branch's report: the session setting, then the NOTICE."""
+    return (
+        f"PERFORM set_config('{HEARTBEAT_OUTCOME}', '{outcome}', false); "
+        f"RAISE NOTICE '{HEARTBEAT_NOTICE}{outcome}';"
+    )
+
+
+def _marker_list(source_id):
+    return ", ".join(f"'{i}'" for i in (source_id, f"external:{source_id}"))
+
+
+def heartbeat_statement(heartbeat, source_id, publication=None):
+    """The DBA's statement for a source's heartbeat table (one shared rule, used by delete-source
+    and setup's discard): delete this source's marker rows, then drop the table only if no
+    publication (other than `publication`, when given) includes it and no rows remain other than
+    backfill's. One DO block, under the table's lock; a missing table is no error. `heartbeat`
+    is `schema.table`. Every name is checked here, the one place that writes this SQL, whichever
+    caller asks (delete-source, setup's discard). core.actions.delete_source.heartbeat_dba_line
+    reaches it through the adapter."""
+    schema, name = table_name(heartbeat)
+    identifier(source_id)
+    if publication:
+        identifier(publication)
+    other = f" AND pubname <> '{publication}'" if publication else ""
+    return HEARTBEAT_DBA.format(
+        table=f'"{schema}"."{name}"', schema=schema, name=name, mine=_marker_list(source_id),
+        other=other, timeout=HEARTBEAT_LOCK_TIMEOUT, outcome=HEARTBEAT_OUTCOME,
+        busy=_report("kept: busy"), dropped=_report("dropped"), in_use=_report("kept: in use"),
+        absent=_report("absent"),
+    )  # fmt: skip
+
+
+def drop_heartbeat(pg, item):
+    """This source's heartbeat, by the one shared rule: the same guarded DO block the DBA is
+    given (heartbeat_statement), run here. Its outcome is read back from the session setting the
+    block wrote: 'dropped', 'kept: in use', 'kept: busy' (the lock timed out) or 'absent';
+    'unknown' if the setting is empty (never assumed absent)."""
+    statement = heartbeat_statement(item["name"], item["source_id"], item["publication"])
+    query(pg, statement)
+    found = query(pg, "SELECT current_setting(%s, true)", [HEARTBEAT_OUTCOME])
+    outcome = found[0][0] if found else None
+    return outcome or "unknown"
 
 
 # discard's DBA lines (the Setup Flight, before the source is registered). Printed for the DBA,

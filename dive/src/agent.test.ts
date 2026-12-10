@@ -22,7 +22,7 @@ test('every Flight kind has a command name', () => {
 });
 
 test('the rules carry the approved protocol', () => {
-  assert.equal(RULES.length, 7);
+  assert.equal(RULES.length, 8);
   assert.match(RULES[0], /only by running the action Flights/);
   assert.match(RULES[1], new RegExp(`within ${PREVIEW_MINUTES} minutes`));
   assert.match(RULES[1], /for an action whose row says "confirmation on the real run only", only the real run sends CDC_CONFIRM/);
@@ -34,7 +34,9 @@ test('the rules carry the approved protocol', () => {
   assert.ok(RULES[5].includes(
     'On busy or waiting, read the result’s detail and next_steps before retrying. A waiting ‘Delete source’ run may already have marked the source deleting or removed some objects. Follow its finish instructions.',
   ));
-  assert.ok(RULES[6].endsWith(REFERENCE_URL));
+  // the pasted-secret rule, verbatim as approved (user, 2026-12-10)
+  assert.equal(RULES[6], 'Never ask for a password, token or connection string, and never accept one. If someone pastes one in the chat or a field, don\'t repeat it, and don\'t pass it to any tool or Flight. Tell them: "That looks like a password. I won\'t use it. Because it\'s now in this chat, set a new one: run `\\password <role>` again as an admin, then update the secret <secret> with the new password." Never show a password, token or connection string in your replies.');
+  assert.ok(RULES[7].endsWith(REFERENCE_URL));
 });
 
 test('the query quotes every value and reads no table', () => {

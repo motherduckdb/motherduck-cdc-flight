@@ -157,12 +157,11 @@ class Probe:
     """The source kind's adapter, as the Setup Flight uses it: the reach probe and discard's DBA
     lines (the real PostgreSQL statements)."""
 
-    def __init__(self, code="reach_ok", heartbeat=True):
+    def __init__(self, code="reach_ok"):
         self.code, self.calls = code, []
-        if heartbeat:
-            self.heartbeat_statement = lambda table, source, publication: (
-                f"DO $$ BEGIN /* the shared heartbeat block for {source} */ END $$;"
-            )
+
+    def heartbeat_statement(self, heartbeat, source_id, publication=None):
+        return pg_setup.heartbeat_statement(heartbeat, source_id, publication)
 
     def publication_drop_statement(self, publication):
         return pg_setup.publication_drop_statement(publication)
@@ -203,16 +202,6 @@ def md(tmp_path, monkeypatch):
     except ImportError:
         pass
     monkeypatch.setenv("MOTHERDUCK_TOKEN", "test-not-a-token")
-    # The shared heartbeat cleanup, as the adapter will give it.
-    monkeypatch.setattr(
-        setup_flight,
-        "heartbeat_statement",
-        lambda: (
-            lambda table, source, publication: (
-                f"DO $$ BEGIN /* the shared heartbeat block for {source} */ END $$;"
-            )
-        ),
-    )
     con.fake = fake
     return con
 
@@ -547,7 +536,8 @@ def test_discards_dba_lines_are_the_real_statements(md):
     _, dry, _ = run(dict(environ, CDC_DRY_RUN="1"))
     assert "<" not in dry["detail"]
     assert 'DROP PUBLICATION IF EXISTS "md_cdc_shop_pub";' in dry["detail"]
-    assert "the shared heartbeat block for shop" in dry["detail"]
+    # The shared heartbeat block: this source's rows only, the table only when nothing else uses it.
+    assert "md_cdc_heartbeat" in dry["detail"] and "'shop'" in dry["detail"]
     assert "EXECUTE 'DROP ROLE \"cdc_shop\"'" in dry["detail"]
     code, out = discard(md)
     assert "<" not in out["detail"] and "DROP OWNED BY" in out["detail"]
@@ -559,14 +549,6 @@ def test_a_named_role_gets_no_drop_lines(md):
     code, out = discard(md)
     assert out["code"] == "discard_ok" and "DROP ROLE" not in out["detail"]
     assert "You named that role" in out["detail"]
-
-
-def test_discard_is_refused_until_the_shared_heartbeat_cleanup_is_there(md, monkeypatch):
-    assert bootstrap(md)[0] == 0
-    store_draft(md)
-    monkeypatch.setattr(setup_flight, "heartbeat_statement", lambda: None)
-    code, out = discard(md)
-    assert (code, out["status"]) == (2, "refused") and "heartbeat" in out["detail"]
 
 
 def test_the_setup_flights_definition_has_no_secret_schedule_or_owner():

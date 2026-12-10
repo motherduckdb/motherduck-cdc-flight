@@ -72,6 +72,7 @@ DECISION_FIELDS = {
         "slot_active",
         "drop",
         "dba",
+        "heartbeat",
         "format_version",
         "source_epoch",
         "partial",
@@ -193,7 +194,10 @@ def perform(
         except Refused as exc:  # a conflicting observation key: no write
             return stop("refused", str(exc))
         lists = dict(
-            drop=observed["drop"], dba=observed["dba"], retained_bytes=observed["retained_bytes"]
+            drop=observed["drop"],
+            dba=observed["dba"],
+            heartbeat=observed["heartbeat"],
+            retained_bytes=observed["retained_bytes"],
         )
         if lifecycle == "deleting":  # read only; a real run continues with no preview
             return stop(

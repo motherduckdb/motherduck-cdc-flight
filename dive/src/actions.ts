@@ -8,7 +8,7 @@
 // and tests/test_dive_queries.py checks them against chain.FLIGHT_CONFIG and the
 // Flights' own parser.
 
-export type FlightKind = 'table_action' | 'table_membership' | 'quarantine' | 'epoch' | 'delete_source';
+export type FlightKind = 'table_action' | 'table_membership' | 'quarantine' | 'epoch' | 'delete_source' | 'setup';
 
 /** The keys each action Flight declares (chain.FLIGHT_CONFIG): a run sends all of them,
  * blank meaning unset. */
@@ -18,6 +18,8 @@ export const FLIGHT_KEYS: Record<FlightKind, string[]> = {
   quarantine: ['CDC_ACTION', 'CDC_TABLE', 'CDC_EXPECTED_EPOCH', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
   epoch: ['CDC_ACTION', 'CDC_EXPECTED_EPOCH', 'CDC_TO_LSN', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
   delete_source: ['CDC_ACTION', 'CDC_EXPECTED_EPOCH', 'CDC_CONFIRM', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID'],
+  // The Setup Flight (one per org): every key it defines, in its order.
+  setup: ['CDC_ACTION', 'CDC_DRY_RUN', 'CDC_PREVIEW_ID', 'CDC_REQUEST_ID', 'CDC_SOURCE_ID', 'CDC_CONFIRM', 'CDC_ANSWERS', 'CDC_VISIBILITY', 'CDC_DRAFT_SHA256', 'CDC_BACK_TO', 'CDC_ITEMS'],
 };
 
 export type ActionName =
@@ -37,7 +39,9 @@ export type ActionName =
   | 'quarantine'
   | 'recover-slot'
   | 'skip-to-lsn'
-  | 'delete-source';
+  | 'delete-source'
+  | 'check'
+  | 'start';
 
 export const ACTIONS: Record<ActionName, { flight: FlightKind; label: string; triggers: boolean }> = {
   pause: { flight: 'table_action', label: 'Pause', triggers: false },
@@ -58,7 +62,14 @@ export const ACTIONS: Record<ActionName, { flight: FlightKind; label: string; tr
   'recover-slot': { flight: 'epoch', label: 'Recover slot', triggers: false },
   'skip-to-lsn': { flight: 'epoch', label: 'Skip to LSN', triggers: false },
   'delete-source': { flight: 'delete_source', label: 'Delete source', triggers: false },
+  // The Setup Flight's two panels (its dry run, then confirm). reach runs once, with no
+  // panel (setup/model.ts reachConfig); bootstrap, draft, status and discard are the agent's.
+  check: { flight: 'setup', label: 'Check the database', triggers: false },
+  start: { flight: 'setup', label: 'Plan and start', triggers: false },
 };
+
+/** The Setup Flight's actions that run in the panel. */
+export const SETUP_ACTIONS: ActionName[] = ['check', 'start'];
 
 /** The typed-first actions take their exact confirmation on every run, dry runs included: the
  * viewer types it before the preview. */
@@ -66,7 +77,7 @@ export const TYPED_FIRST: ActionName[] = ['quarantine', 'recover-slot', 'skip-to
 
 /** The actions whose confirmation the dry run returns (actions.json real_run_only): the real
  * run sends it back as CDC_CONFIRM; the owner's Run in the panel is the approval. */
-export const REAL_RUN_CONFIRM: ActionName[] = ['map-columns', 'set-dropped-columns', 'set-deletes', 'exclude-columns'];
+export const REAL_RUN_CONFIRM: ActionName[] = ['map-columns', 'set-dropped-columns', 'set-deletes', 'exclude-columns', 'start'];
 
 /** action_flight.RESYNC_COST, shown in a resync's preview. */
 export const RESYNC_COST: Record<string, string> = {
@@ -111,6 +122,10 @@ export type ActionInputs = {
   excludedColumns?: string;
   /** add: columns excluded from the start, comma-separated (blank: none) */
   exclude?: string;
+  /** the Setup Flight's actions: the source being set up */
+  sourceId?: string;
+  /** start: the draft to deploy (blank: the source's latest) */
+  draftSha256?: string;
 };
 
 /** The inputs a run sends; the rest only build a confirmation literal. */
@@ -135,6 +150,8 @@ const USES: Record<ActionName, SentInput[]> = {
   'recover-slot': ['expectedEpoch', 'confirm'],
   'skip-to-lsn': ['expectedEpoch', 'toLsn', 'confirm'],
   'delete-source': ['expectedEpoch', 'confirm'],
+  check: ['sourceId'],
+  start: ['sourceId', 'draftSha256', 'confirm'],
 };
 
 const KEY_OF: Record<SentInput, string> = {
@@ -152,6 +169,8 @@ const KEY_OF: Record<SentInput, string> = {
   deletes: 'CDC_DELETES',
   excludedColumns: 'CDC_EXCLUDED_COLUMNS',
   exclude: 'CDC_EXCLUDE',
+  sourceId: 'CDC_SOURCE_ID',
+  draftSha256: 'CDC_DRAFT_SHA256',
 };
 
 /** An LSN as the Flights write it (lsn_text): "X/Y" in upper-case hex, no leading
@@ -262,6 +281,10 @@ export type AuditResult = {
    * or which it would turn off (a dry run); undefined from a Flight that predates them */
   flights?: ScheduleFlight[] | null;
   wouldUnschedule?: ScheduleFlight[] | null;
+  /** the Setup Flight's result code (its public result) */
+  code?: string | null;
+  /** start's dry run (plan): the public plan lines, "<kind>: <text>" */
+  planLines?: string[] | null;
 };
 
 /** One of a deleted source's Flights (delete-source's result.flights / would_unschedule). */
@@ -434,6 +457,9 @@ export const EXAMPLES: Record<ActionName, ActionInputs[]> = {
   ],
   'skip-to-lsn': [{ expectedEpoch: 1, toLsn: '0/5a', confirm: 'SKIP phase2 TO 0/5A' }],
   'delete-source': [{ expectedEpoch: 1, confirm: 'DELETE phase2' }],
+  check: [{ sourceId: 'phase2' }],
+  // a real run carries the dry run's wrapper digest (REAL_RUN_CONFIRM)
+  start: [{ sourceId: 'phase2' }, { sourceId: 'phase2', confirm: '0'.repeat(64) }],
 };
 
 /** Why a source's lifecycle disables an action, or null. A deleting source can still be

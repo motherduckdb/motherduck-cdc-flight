@@ -165,11 +165,11 @@
       "postgres": true,
       "statuses": ["would", "done", "already", "refused", "waiting"],
       "result_fields": ["status", "action", "table", "detail", "next_steps", "observed", "run_id"],
-      "result_extras": ["preview_id", "confirm", "lifecycle", "drop", "dba", "retained_bytes", "dropped"],
+      "result_extras": ["preview_id", "confirm", "lifecycle", "drop", "dba", "heartbeat", "retained_bytes", "dropped"],
       "actions": {
         "delete-source": {"required": ["CDC_EXPECTED_EPOCH", "CDC_CONFIRM"], "optional": [], "confirm": "both_runs",
           "literal": "DELETE {source}", "triggers": null,
-          "decision_fields": ["epoch", "lifecycle", "slot", "slot_active", "drop", "dba", "format_version", "source_epoch", "partial"]}
+          "decision_fields": ["epoch", "lifecycle", "slot", "slot_active", "drop", "dba", "heartbeat", "format_version", "source_epoch", "partial"]}
       }
     },
     "setup": {

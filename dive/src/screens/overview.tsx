@@ -5,6 +5,7 @@ import { useDiveState } from '@motherduck/react-sql-query';
 import { formatInt, formatTs } from '../format';
 import { CopyLink, LAG_NOTE, NameLink, ReadOnlyNotice, SOURCE_CLOCK, SourcePill, StatusPill, TickLegend, Ticks, useReadOnly, useRows, usePackages, useSourceStandby, Available, useTableStatus, useView, waitFor } from '../kit';
 import { LeftoverGuide } from './agent';
+import { SetupCards } from '../setup/view';
 import { byProblem, details, isIssue, lastUpdated, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, ticksOf, usually, visible, wal, type SourceRow, type TableRow } from '../model';
 import * as Q from '../queries';
 import { ActionText } from '../action';
@@ -69,6 +70,7 @@ export function Overview() {
         </div>
       </div>
       <ReadOnlyNotice reason={reason} what="row" />
+      <SetupCards />
       {fallback}
       {!fallback && !list.length ? <p style={{ margin: 0, color: MUTED }}>No source has reported status yet.</p> : null}
       {shown.map((x) => <SourceCard key={x.s.source_id} {...x} marks={marks} only={only} readOnly={reason !== null} />)}

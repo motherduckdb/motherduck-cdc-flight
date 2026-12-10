@@ -97,7 +97,7 @@ class Deploy:
     tls_probe: object = None  # (host, port, ca_pem) -> the source kind's reach probe
     # discard's DBA lines, from the source kind's adapter (printed for the DBA, never run).
     publication_drop_statement: object = None  # (publication) -> SQL
-    heartbeat_statement: object = None  # (heartbeat, source_id, publication) -> SQL, or None
+    heartbeat_statement: object = None  # (heartbeat, source_id, publication) -> SQL
     role_drop_statement: object = None  # (role) -> SQL
     extra: dict = field(default_factory=dict)
 
@@ -323,8 +323,6 @@ def _dba_lines(ctx, source_id, draft):
     """discard's DBA lines, in order: the publication, the heartbeat block (this source's rows; the
     table only if nothing else uses it) and, for the default role only, its guarded drop. The SQL
     comes from the source kind's adapter: core holds none."""
-    if ctx.deploy.heartbeat_statement is None:
-        raise Refused("discard needs this release's shared heartbeat cleanup; it isn't here yet")
     publication = f"md_cdc_{source_id}_pub"
     role = _answer(draft, "role") or f"cdc_{source_id}"
     default_role = role == f"cdc_{source_id}"

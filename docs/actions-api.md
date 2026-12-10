@@ -60,6 +60,10 @@ follows these steps every time:
 **Never change a Flight**, with one exception: when the user asks to remove the Flights a deleted source left behind,
 follow [Removing leftover Flights](operations.md#removing-leftover-flights). The Dive's Agent guide says the same.
 
+**Passwords, tokens and connection strings.** The Dive's Agent guide carries this rule for every source, and for setup:
+
+> Never ask for a password, token or connection string, and never accept one. If someone pastes one in the chat or a field, don't repeat it, and don't pass it to any tool or Flight. Tell them: "That looks like a password. I won't use it. Because it's now in this chat, set a new one: run `\password <role>` again as an admin, then update the secret <secret> with the new password." Never show a password, token or connection string in your replies.
+
 ## Finding a source's action Flights
 
 - **Only the Flights' owner can run them.** They have no RUN grants, so an agent runs SQL

@@ -449,13 +449,6 @@ def write_audit(con, inputs, full, body, started_by):
 # ---- the entry -------------------------------------------------------------------------------
 
 
-def heartbeat_statement():
-    """discard's heartbeat line: the shared heartbeat cleanup joins with its own change
-    (adapter.heartbeat_statement); until then None, and discard refuses rather than print an
-    incomplete DBA list."""
-    return None
-
-
 class NoSuchFlight(Exception):
     """The run's own Flight id names no Flight this token can read."""
 
@@ -559,7 +552,8 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
         actor = f"flight:{user}" + (f" (started by {started_by})" if started_by else "")
         org = con.execute("SELECT org_name FROM md_user_info()").fetchone()[0]
         steps = deploy_steps(
-            con, user, tls_probe=adapter.tls_probe, heartbeat_statement=heartbeat_statement(),
+            con, user, tls_probe=adapter.tls_probe,
+            heartbeat_statement=adapter.heartbeat_statement,
             publication_drop_statement=adapter.publication_drop_statement,
             role_drop_statement=adapter.role_drop_statement, org=org,
             create_preflight=create_preflight, egress=egress,

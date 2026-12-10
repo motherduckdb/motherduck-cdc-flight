@@ -194,10 +194,16 @@ class PostgresAdapter:
 
         return observe_objects(session, config)
 
+    def heartbeat_statement(self, heartbeat, source_id, publication=None):
+        """The guarded statement for a source's heartbeat table (capture_objects)."""
+        from cdc_flight.sources.postgres.capture_objects import heartbeat_statement
+
+        return heartbeat_statement(heartbeat, source_id, publication)
+
     def drop_capture_object(self, session, item):
         from cdc_flight.sources.postgres.capture_objects import drop_object
 
-        drop_object(session, item)
+        return drop_object(session, item)
 
     # Table membership's reads (D2 step 4e) ----------------------------------------------------
 

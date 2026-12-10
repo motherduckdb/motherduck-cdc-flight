@@ -41,6 +41,25 @@ _spec = importlib.util.spec_from_file_location(
 )
 deploy_dive = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(deploy_dive)
+_spec = importlib.util.spec_from_file_location("dive_preview", ROOT / "scripts/dive_preview.py")
+dive_preview = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(dive_preview)
+
+# cdc_ops.setup comes with the Setup Flight's store. Until the writers'
+# schema creates it, every test's cdc_ops gets the same DDL, so the Setup view's query runs
+# here too. Remove this once TABLES has "setup" (the store's own DDL then applies).
+if "setup" not in deploy_dive.TABLES:
+    _create_schema = deploy_dive.create_schema
+
+    def _create_schema_with_setup(con, database="cdc_ops"):
+        seen = _create_schema(con, database)
+        con.execute(dive_preview.SETUP_DDL.format(db=f"{database}.main."))
+        return seen
+
+    deploy_dive.create_schema = _create_schema_with_setup
+
+# The same: a table the Dive reads before the writers' schema has it. Remove with the above.
+SETUP_PENDING = set() if "setup" in deploy_dive.TABLES else {"setup"}
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
 # N4: the only table functions a query may use (duckdb_columns: the opsColumns probe only)
@@ -69,7 +88,18 @@ def checked_read(path, name, which):
 def every(path):
     """Every query for both filters: columns as declared; returns {name: all rows}."""
     out = {}
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS ops (READ_ONLY)")
+        present = {
+            r[0]
+            for r in con.execute(
+                "SELECT table_name FROM duckdb_tables() WHERE database_name = 'ops'"
+            ).fetchall()
+        }
     for name in SNAPSHOT["queries"]:
+        # A schema the writers built alone has no cdc_ops.setup yet. Remove with SETUP_PENDING.
+        if name == "setupStatus" and SETUP_PENDING - present:
+            continue
         for which in ("all", "source"):
             rows = checked_read(path, name, which)
             if which == "all" or name == "sources":
@@ -795,7 +825,7 @@ def test_every_query_reads_only_the_ops_share():
                         assert table in ctes, (name, table)
                     else:
                         assert (catalog, schema) == ("ops", "main"), (name, catalog, table)
-                        assert table in deploy_dive.TABLES, (name, table)
+                        assert table in deploy_dive.TABLES or table in SETUP_PENDING, (name, table)
 
 
 def test_the_one_outside_read_is_pypis_latest_release(tmp_path):
@@ -848,6 +878,9 @@ def test_the_dive_reads_each_sources_package_from_cdc_ops(tmp_path):
             ("phase2", "apply", "0.1.0"),
             ("phase2", "ingest", "0.1.0"),
             ("other", "apply", sha),
+            # the org-wide rows (the Notifier, the Setup Flight) are never a source
+            ("*", "notifier", "0.1.0"),
+            ("*", "setup", "0.1.0"),
         ]:
             con.execute(
                 "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name, "
@@ -2665,3 +2698,93 @@ def test_a_read_replica_slot_conflict_and_backfill_waits(scenario):
             [SOURCE, uuid.uuid4().hex, status],
         )
         assert one(s, "backfill")["health"] == health, status
+
+
+def test_the_setup_view_reads_each_setup_row(tmp_path):
+    """setupStatus: one row per source from cdc_ops.setup's public body,
+    at each state the Setup page shows (scripts/dive_preview.py). Never the org-wide
+    row; a done setup drops off once its ingest has reported, and a failed one stays."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute(dive_preview.setup_sql("cdc_ops.main."))
+        con.execute(
+            "INSERT INTO cdc_ops.main.setup VALUES ('*', '{}', now(), 'x')"
+        )  # never a source, whatever its body
+        for source in dive_preview.SETUP_INGESTED:
+            con.execute(
+                "INSERT INTO cdc_ops.main.ingest_status (source_id, written_at, status) VALUES (?, now(), 'drained')",
+                [source],
+            )
+    names, rows = read(path, "setupStatus")
+    assert names == SNAPSHOT["queries"]["setupStatus"]["columns"]
+    by = {r["source_id"]: r for r in rows}
+    assert sorted(by) == sorted(source for source, _ in dive_preview.SETUP_ROWS)
+    assert [s for s, r in by.items() if not r["shown"]] == ["setup_done"]
+    assert by["setup_done"]["ingest_seen"] and not by["setup_failed"]["ingest_seen"]
+    assert by["setup_failed_wal"]["shown"] and by["setup_failed"]["shown"]
+    assert json.loads(by["setup_failed_wal"]["progress"]) == {
+        "flights": True, "slot": True, "ingest_on": False, "backfills": [],
+    }  # fmt: skip
+    assert by["setup_back_a"]["failing_items"] == ["slots"]
+    # registered once preflight registered the source; a missing key reads false
+    assert [s for s, r in by.items() if r["registered"]] == ["setup_done", "setup_failed"]
+    assert {r["ca_label"] for r in by.values()} == {"Amazon RDS"}
+    assert by["setup_back_a"]["code"] == "back_to_a" and by["setup_back_a"]["stop"] == "a_server"
+    assert (by["setup_a_name"]["reach_tls"], by["setup_a_name"]["reach_name_match"]) == (
+        True,
+        False,
+    )
+    assert by["setup_a"]["reach_tcp"] is None and by["setup_a"]["checks"] is None
+    assert json.loads(by["setup_c"]["checks"])[0] == {
+        "id": "wal_level",
+        "ok": True,
+        "value": "logical",
+    }
+    assert (
+        by["setup_b_secret"]["secret_present"] is True and by["setup_b"]["secret_present"] is False
+    )
+    assert by["setup_s0"]["updated_by"] == "alice@example.com" and by["setup_s0"]["at_s"] > 0
+    _, rows = read(path, "setupStatus", "source")
+    assert rows == []  # the snapshot's source has no setup
+
+
+def test_the_setup_panels_send_what_the_setup_flight_declares():
+    """The Setup Flight's keys and every form the Dive sends it: check and
+    start through the panel, reach as one run. Each sends exactly the declared keys."""
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+
+    setup = SNAPSHOT["setup"]
+    literal = [
+        "CDC_ACTION", "CDC_DRY_RUN", "CDC_PREVIEW_ID", "CDC_REQUEST_ID", "CDC_SOURCE_ID",
+        "CDC_CONFIRM", "CDC_ANSWERS", "CDC_VISIBILITY", "CDC_DRAFT_SHA256", "CDC_BACK_TO", "CDC_ITEMS",
+    ]  # fmt: skip
+    if "setup" in FLIGHT_CONFIG:
+        assert setup["flight_keys"] == list(FLIGHT_CONFIG["setup"])
+    else:
+        # Remove this branch once chain has the setup command: then the Flight's own keys apply.
+        assert setup["flight_keys"] == literal
+    keys = set(setup["flight_keys"])
+    assert set(setup["actions"]) == {"check", "start"}
+    for action, rendered in setup["actions"].items():
+        assert rendered["flight"] == "setup"
+        for form in rendered["forms"]:
+            dry, real = form["dry"], form["real"]
+            assert set(dry) == keys and set(real) == keys, action
+            assert dry["CDC_ACTION"] == real["CDC_ACTION"] == action
+            assert (dry["CDC_DRY_RUN"], dry["CDC_PREVIEW_ID"]) == ("1", "")
+            assert (real["CDC_DRY_RUN"], real["CDC_PREVIEW_ID"]) == (
+                "",
+                "00000000-0000-4000-8000-000000000001",
+            )
+            assert dry["CDC_SOURCE_ID"] == SOURCE and dry["CDC_DRAFT_SHA256"] == ""
+            # nothing secret, and nothing the Dive doesn't send, in any form
+            assert all(
+                dry[k] == "" for k in ("CDC_ANSWERS", "CDC_VISIBILITY", "CDC_BACK_TO", "CDC_ITEMS")
+            )
+    reach = setup["reach"]
+    assert set(reach) == keys
+    assert {k: v for k, v in reach.items() if v} == {
+        "CDC_ACTION": "reach", "CDC_SOURCE_ID": SOURCE, "CDC_REQUEST_ID": "dive-snapshot-request",
+    }  # fmt: skip

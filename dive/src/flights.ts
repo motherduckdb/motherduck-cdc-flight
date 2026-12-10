@@ -18,7 +18,18 @@ export const COMMANDS: Record<FlightKind, string> = {
   table_membership: 'table-membership',
   epoch: 'epoch',
   delete_source: 'delete-source',
+  setup: 'setup',
 };
+
+/** The source id of an org-wide Flight's registry row: the Setup Flight's and the
+ * Notifier's. It's never a source, so every list of sources skips it (sourceIds). */
+export const ORG_WIDE = '*';
+
+/** The Flight kinds that are one per org, registered under ORG_WIDE. */
+const ORG_KINDS: ReadonlySet<FlightKind> = new Set(['setup']);
+
+/** The sources among `flights`' keys: never ORG_WIDE. */
+export const sourceIds = (flights: Record<string, SourceFlights>): string[] => Object.keys(flights).filter((s) => s !== ORG_WIDE);
 const KIND_OF: Record<string, FlightKind> = Object.fromEntries(Object.entries(COMMANDS).map(([k, c]) => [c, k as FlightKind]));
 
 export type FlightRow = { source_id?: unknown; command?: unknown; flight_id?: unknown };
@@ -45,4 +56,4 @@ export function mergeFlights(injected: Record<string, SourceFlights>, rows: Flig
 }
 
 export const flightIn = (flights: Record<string, SourceFlights>, source: string | null | undefined, kind: FlightKind): string | null =>
-  (source && flights[source]?.[kind]) || null;
+  ORG_KINDS.has(kind) ? flights[ORG_WIDE]?.[kind] || null : (source && source !== ORG_WIDE && flights[source]?.[kind]) || null;

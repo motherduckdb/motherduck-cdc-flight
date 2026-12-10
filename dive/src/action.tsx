@@ -28,6 +28,8 @@ import {
 } from './actions';
 import { N, S, formatTs, listOf, rowsOf } from './format';
 import { auditNext, consequence, defaultChoices, FIELD_PREVIEW, VERBATIM, type TextField, renameTargets, sendable, unsendableText, textParts, type ColumnChoice, deleteLists, disabledReason, EXPIRED_NOTE, nameOf, plainReason, runningTitle, panelInputs, panelRunning, previewTimedOut, readyButtons, observedFacts, panelStep, resultView , flightRole, scheduleFlights, SCHEDULE_HEADING, SCHEDULE_NOTE, withoutScheduleSteps } from './panel';
+import { planGroups } from './setup/model';
+import { NO_SETUP_FLIGHT } from './setup/text';
 import { FLIGHTS, flightIn, mergeFlights, type FlightRow, type SourceFlights } from './flights';
 import { CHECK_MS, clock, manualAllowed, passStep, refreshDue, refreshGivenUp } from './refresh';
 import { RefreshTick, useReadOnly, useRows } from './kit';
@@ -68,9 +70,13 @@ type Ctx = {
   flights: Record<string, SourceFlights>;
   /** true while the owner's cdc_ops.flights lookup hasn't answered */
   flightsLoading: boolean;
+  /** a run outside the panel (the Setup page's "Test the connection"): holds other actions
+   * while it runs, and re-reads every screen when it's done */
+  holdBusy: (b: boolean) => void;
+  afterRun: () => void;
 };
 /** Exported for the dev copy gallery, which renders buttons without a runtime. */
-export const ActionContext = createContext<Ctx>({ open: () => {}, blocked: () => 'loading', readOnly: 'loading', flights: {}, flightsLoading: false });
+export const ActionContext = createContext<Ctx>({ open: () => {}, blocked: () => 'loading', readOnly: 'loading', flights: {}, flightsLoading: false, holdBusy: () => {}, afterRun: () => {} });
 
 /** Shown on a button while the Dive reads the source's action Flights. */
 export const FLIGHTS_LOADING = 'Looking up this source’s action Flights.';
@@ -106,11 +112,11 @@ function ActionRoot({ children, bump }: { children: ReactNode; bump: () => void 
       readOnly ??
       (flightsLoading ? FLIGHTS_LOADING : null) ??
       (!flightIn(flights, s.source, ACTIONS[s.action].flight)
-        ? `No ${ACTIONS[s.action].flight.replace('_', '-')} Flight is set up for ${s.source}.`
+        ? ACTIONS[s.action].flight === 'setup' ? NO_SETUP_FLIGHT : `No ${ACTIONS[s.action].flight.replace('_', '-')} Flight is set up for ${s.source}.`
         : lifecycleBlocks(s.action, lifecycles[s.source]) ?? (busy ? 'Another action is running.' : null)),
     [readOnly, busy, flightsLoading, JSON.stringify(lifecycles), JSON.stringify(flights)], // eslint-disable-line react-hooks/exhaustive-deps
   );
-  const value: Ctx = { open: (s) => (blocked(s) ? undefined : setSpec(s)), blocked, readOnly, flights, flightsLoading };
+  const value: Ctx = { open: (s) => (blocked(s) ? undefined : setSpec(s)), blocked, readOnly, flights, flightsLoading, holdBusy: setBusy, afterRun: auto.actionDone };
   return (
     <ActionContext.Provider value={value}>
       <Refresh.Provider value={auto.state}>
@@ -340,6 +346,8 @@ function ActionPanel({ spec, flightId, close, onBusy, onDone }: { spec: ActionSp
           // null when the result has no list (an older Flight, or Flights it couldn't read)
           flights: scheduleFlights(r.flights),
           wouldUnschedule: scheduleFlights(r.would_unschedule),
+          code: r.code ? S(r.code) : null,
+          planLines: r.plan_lines == null ? null : listOf(r.plan_lines).map(S),
         }
       : null;
     setRow(result);
@@ -577,6 +585,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
                   return c ? <p style={{ margin: 0, fontSize: 13 }}>{c}</p> : null;
                 })()}
               </Box>
+              <PlanLines row={row} />
               <Observed row={row} />
               <Lists row={row} />
               {spec.cost ? <p style={{ margin: 0, fontSize: 13 }}>{spec.cost}</p> : null}
@@ -770,6 +779,23 @@ function Lists({ row, real = false }: { row: Row | null; real?: boolean }) {
         )}
       </div>
       {schedules}
+    </div>
+  );
+}
+
+/** start's plan (its dry run's public plan lines), grouped by kind: exactly what the agent
+ * shows in chat. */
+export function PlanLines({ row }: { row: Row | null }) {
+  const groups = planGroups(row?.planLines);
+  if (!groups.length) return null;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      {groups.map((g) => (
+        <div key={g.kind} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {g.label ? <h3 style={{ margin: 0, ...caps(12, 0.12), fontWeight: 400, color: MUTED }}>{g.label}</h3> : null}
+          <ul style={{ margin: 0, paddingLeft: 18 }}>{g.lines.map((l, i) => <li key={i} style={{ fontSize: 13, overflowWrap: 'anywhere' }}>{l}</li>)}</ul>
+        </div>
+      ))}
     </div>
   );
 }

@@ -3,6 +3,14 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## Unreleased
+
+- **Fixed: the "Delete source" action could drop a heartbeat table another source uses.** If two sources in the
+  same PostgreSQL database shared the heartbeat table public.md_cdc_heartbeat (the default), deleting one dropped
+  the table, or told a DBA to, and that broke the other source's ingest Flight. Now it deletes only the deleted
+  source's rows, and drops the table only when no other publication includes it and no other rows remain; the SQL
+  lines it prints for a DBA keep the same check.
+
 ## 0.4.2
 
 - **Fixed: a source with a CA certificate file (`pg_ca_file`) couldn't run its PostgreSQL Flights.** Since

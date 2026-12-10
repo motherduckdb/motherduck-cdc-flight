@@ -45,6 +45,13 @@ CAN_REPLICATE = (
 TOMBSTONE = "deleted:{}"
 
 
+def heartbeat_dba_line(heartbeat, source_id, publication=None, *, adapter):
+    """The one shared rule for a source's heartbeat table, as the DBA's statement (used by
+    delete-source and setup's discard; the source kind's adapter writes its SQL: PostgreSQL's
+    capture_objects.heartbeat_statement)."""
+    return adapter.heartbeat_statement(heartbeat, source_id, publication)
+
+
 @dataclass(frozen=True)
 class DeleteResult:
     status: str  # deleted, already, waiting
@@ -143,14 +150,31 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
         f'DROP PUBLICATION "{config.publication}";',
     )
     schema, name = table_name(config.heartbeat)
-    decide(
-        "heartbeat",
-        config.heartbeat,
-        bool(heartbeat),
-        created["heartbeat"],
-        bool(heartbeat and heartbeat[0][0]),
-        f'DROP TABLE "{schema}"."{name}";',
-    )
+    shared = found.get("heartbeat_shared") or {}
+    heartbeat_outcome = None
+    if heartbeat:
+        # The dry run states the outcome (the drop repeats these checks under the lock).
+        others, rows = shared.get("publications") or [], shared.get("rows")
+        if others:
+            heartbeat_outcome = "would keep: in publication " + ", ".join(others)
+        elif rows != 0:
+            heartbeat_outcome = "would keep: " + (
+                "other sources' rows" if rows else "rows unreadable"
+            )
+        else:
+            heartbeat_outcome = "would drop"
+        item = dict(kind="heartbeat", name=config.heartbeat, source_id=config.source_id,
+                    publication=config.publication)  # fmt: skip
+        if created["heartbeat"] and bool(heartbeat[0][0]):
+            # Preflight created it and this role owns it: the shared rule runs here.
+            drop.append(item)
+        else:
+            # The DBA gets the same guarded block: it drops only if nothing else uses the table.
+            dba.append(
+                heartbeat_dba_line(
+                    config.heartbeat, config.source_id, config.publication, adapter=adapter
+                )
+            )
     if config.heartbeat_writer == "external":
         # A standby source: it owns only its slot on the standby. The heartbeat
         # job, publication and table are the DBA's, on the primary; never assumed ours.
@@ -168,6 +192,7 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
         retained_bytes=_retained(slots, [slot, *pending, *leftovers]),
         drop=drop,
         dba=dba,
+        heartbeat=heartbeat_outcome,  # None: no heartbeat table
     )
 
 
@@ -226,10 +251,10 @@ def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_b
                     "now on, so run delete-source again to finish",
                     retained_bytes=observed["retained_bytes"],
                 )
-            dropped = []
+            dropped, dba = [], list(observed["dba"])
             for item in observed["drop"]:
                 try:
-                    adapter.drop_capture_object(pg, item)
+                    outcome = adapter.drop_capture_object(pg, item)
                 except Exception as exc:
                     if not adapter.faults.in_use(exc):
                         raise
@@ -241,7 +266,15 @@ def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_b
                         f"{item['name']} is in use; run delete-source again to finish",
                         observed["retained_bytes"],
                     )
-                dropped.append(item)
+                dropped.append(item if outcome is None else dict(item, outcome=outcome))
+                if item["kind"] == "heartbeat" and outcome in ("kept: busy", "unknown"):
+                    # The source is deleted below, so a re-run is `already`: the DBA gets the
+                    # same guarded statement to run once the table is free.
+                    dba.append(
+                        heartbeat_dba_line(
+                            item["name"], item["source_id"], item["publication"], adapter=adapter
+                        )
+                    )
             # The lifecycle now: deleting, written above or read at the start (a re-run).
             check_lifecycle("delete_finish", lifecycle_of(lifecycle or "deleting"))
             with log.transaction():
@@ -254,7 +287,7 @@ def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_b
                     "UPDATE {s}source SET lifecycle='deleted',deleted_at=current_timestamp "
                     "WHERE id=1 AND " + lifecycle_sql(spec_command("delete_finish").from_states),
                 )
-            return DeleteResult("deleted", "deleted", dropped, observed["dba"])
+            return DeleteResult("deleted", "deleted", dropped, dba)
         finally:
             pg.close()
 

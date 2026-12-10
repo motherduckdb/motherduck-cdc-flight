@@ -47,5 +47,5 @@ test('the Flight’s preview, refusals and results, shown as it wrote them', () 
   assert.equal(view('preview', 'already', already).text, already);
   const toHard = 'public.users: deleted rows are removed from the next apply run on, and the rows already marked deleted are removed now';
   const done = view('run', 'done', toHard);
-  assert.deepEqual([done.title, done.text], ['Change Delete Handling Completed', toHard]);
+  assert.deepEqual([done.title, done.text], ['Change delete handling completed', toHard]);
 });

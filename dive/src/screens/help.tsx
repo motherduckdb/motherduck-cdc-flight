@@ -3,6 +3,7 @@
 // problems (src/runbook.ts). Approved copy; the guide is the same query as the Source page's.
 import { RULES } from '../agent';
 import { useActions } from '../action';
+import { sourceIds } from '../flights';
 import { Card, SectionTitle } from '../kit';
 import { who } from '../model';
 import { OWNER } from '../owner';
@@ -15,7 +16,7 @@ const ROW = (cols: string) => ({ display: 'grid', gridTemplateColumns: cols, gap
 
 export function Help() {
   const { readOnly, flights, flightsLoading } = useActions();
-  const sources = Object.keys(flights).filter((s) => Object.values(flights[s]).some(Boolean)).sort();
+  const sources = sourceIds(flights).filter((s) => Object.values(flights[s]).some(Boolean)).sort();
   return (
     <>
       <Card label="How actions work" style={PAD}>
