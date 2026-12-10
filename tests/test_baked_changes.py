@@ -122,6 +122,18 @@ def test_owner_settings_by_key_and_mysql_server_id():
     assert bc.stub_changes(old, new) == (["MySQL server_id 4242 -> 4243"], [])
 
 
+@pytest.mark.parametrize(
+    "body",
+    ["X = " + "-" * 200_000 + "1\n", "X = a" + ".b" * 200_000 + "\n"],
+    ids=["unary-minus", "attribute-chain"],
+)
+def test_a_source_the_parser_cant_hold_falls_back(body):
+    """Deep nesting raises MemoryError or RecursionError in ast.parse: it reads as no stub."""
+    deep = bc.STUB_MARK + "\n" + body
+    assert bc.baked(deep) is None
+    assert bc.stub_changes(deep, stub()) == ([], [])
+
+
 def test_an_unreadable_side_falls_back_to_the_plain_line():
     assert bc.stub_changes("print(1)\n", stub()) == ([], [])
     assert bc.stub_changes(stub(), "print(1)\n") == ([], [])

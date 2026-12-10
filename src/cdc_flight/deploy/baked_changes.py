@@ -40,7 +40,9 @@ def baked(source_code):
         return None
     try:
         tree = ast.parse(source_code)
-    except (SyntaxError, ValueError):
+    except (SyntaxError, ValueError, MemoryError, RecursionError):
+        # A source the parser can't hold (deep nesting): not a stub we can read, so the plan
+        # line stays `update: source_code` rather than the plan failing.
         return None
     values = {}
     for node in tree.body:
