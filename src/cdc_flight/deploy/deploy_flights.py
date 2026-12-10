@@ -57,7 +57,7 @@ from cdc_flight.core.ops import ops_cleanup
 from cdc_flight.core.runtime import flight_schedules, run_logs
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import DEFAULT_DATABASE, identifier
-from cdc_flight.deploy import build_flight, deploy_store, origin
+from cdc_flight.deploy import baked_changes, build_flight, deploy_store, origin
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS
 from cdc_flight.sources.postgres import ssh_tunnel
 
@@ -1407,6 +1407,10 @@ class Step:
     warning: str = ""
     # With `schedule` in fields: the live cron ('none' when unscheduled), for D4.
     live_schedule: str | None = None
+    # What this update changes inside the Flight (baked_changes: notes, outside the digest),
+    # and every warning, one per item (`warning` is them joined: the digest's input).
+    changes: tuple = ()
+    warnings: tuple = ()
 
     def line(self):
         what = self.action
@@ -1649,6 +1653,10 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
             before, after = baked_deletes(now["source_code"]), baked_deletes(d.source_code)
             if before != after:
                 warning = DELETES_TO_HARD if after == "hard" else DELETES_TO_SOFT
+        changes, warnings = baked_changes.describe(fields, now, d, warning)
+        warnings = ([warning] if warning else []) + warnings
+        if changes:
+            note = baked_changes.PREFIX + "; ".join(changes + ([note] if note else []))
         steps.append(
             Step(
                 command,
@@ -1659,8 +1667,10 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
                 pending=d.pending,
                 content=content(d),
                 note=note,
-                warning=warning,
+                warning="; ".join(warnings),
                 live_schedule=live,
+                changes=tuple(changes),
+                warnings=tuple(warnings),
             )
         )
     return steps
@@ -1866,17 +1876,15 @@ def deploy_file_drift(md, src, steps, *, diff):
     if last is None:
         return [DEPLOY_FILE_FIRST.format(source=src.source)], "first"
     when = dict(source=src.source, n=last.revision, date=last.applied_at, user=last.applied_by)
+    # Lines with their endings, so a changed line ending (or final newline) is a changed line,
+    # as the store sees it (its sha256 is of the exact text).
+    before, after = last.toml.splitlines(keepends=True), src.text.splitlines(keepends=True)
     changed = difflib.unified_diff(
-        last.toml.splitlines(),
-        src.text.splitlines(),
-        f"revision {last.revision}",
-        "this file",
-        lineterm="",
-        n=1,
+        before, after, f"revision {last.revision}", "this file", lineterm="", n=1
     )
-    changed = list(changed)
+    changed = [d.rstrip("\r\n") for d in changed]
     # Changed lines, not diff lines: an edited line is one change (its - and + pair).
-    opcodes = difflib.SequenceMatcher(None, last.toml.splitlines(), src.text.splitlines())
+    opcodes = difflib.SequenceMatcher(None, before, after)
     k = sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in opcodes.get_opcodes() if op != "equal")
     cas = [
         f"CA file {path}: " + ("added" if path not in last.ca_files else
@@ -1884,7 +1892,8 @@ def deploy_file_drift(md, src, steps, *, diff):
         for path in sorted(set(last.ca_files) | set(src.ca_files))
         if last.ca_files.get(path) != src.ca_files.get(path)
     ]  # fmt: skip
-    if changed or cas:
+    same = deploy_store.sha256(src.text) == last.toml_sha256 and not cas
+    if not same:
         if changed:
             count = f"{k} line" if k == 1 else f"{k} lines"
             lines = [DEPLOY_FILE_DIFFERS.format(lines=count, next=last.revision + 1, **when)]
@@ -1959,7 +1968,8 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
     the_digest = digest(src.org, steps, src.alerts, reuse, src.kind)
     lines.append(f"plan digest: {the_digest}")
     summary = dict(source=src.source, org=src.org, package=src.package, digest=the_digest,
-                   plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields) for s in steps],
+                   plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields,
+                              changes=list(s.changes), warnings=list(s.warnings)) for s in steps],
                    alerts=alert_lines(src.alerts), deploy_file_drift=drift_state)  # fmt: skip
     if reuse:
         summary["clear_deleted_source"] = reuse

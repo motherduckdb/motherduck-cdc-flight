@@ -312,6 +312,19 @@ def test_a_changed_file_shows_its_diff_in_the_plan_only(tmp_path, capsys):
     assert md.files["shop"][-1].plan_digest == s["digest"]
 
 
+def test_a_final_newline_alone_is_a_changed_line(tmp_path, capsys):
+    """The plan says "same" exactly when the apply saves no revision: by sha256 (and the CA
+    files), so a changed final newline or line ending is one changed line."""
+    md, path = t.FakeMD(), t.source_file(tmp_path)
+    assert t.run(md, path, "--apply", capsys=capsys)[0] == 0
+    path.write_text(path.read_text().rstrip("\n"))
+    _, out, s = plan(md, path, capsys)
+    assert "deploy file: differs in 1 line from revision 1" in out
+    assert s["deploy_file_drift"] == "differs:revision 1"
+    code, out = t.run(md, path, "--apply", capsys=capsys)
+    assert summary(out)["deploy_file"] == "written:revision 2"
+
+
 def test_a_changed_ca_file_is_named(tmp_path, capsys, roots):
     md, path = t.FakeMD(), with_ca(tmp_path, roots[0])
     assert t.run(md, path, "--apply", capsys=capsys)[0] == 0
@@ -477,8 +490,7 @@ def test_export_out_round_trips_to_the_same_plan(tmp_path, capsys, roots):
     assert str(exc.value.code) == deploy_file.EXISTS.format(path=out / "shop.toml")
 
 
-@pytest.mark.parametrize("rel", ["../ca.pem", "/etc/ca.pem", "a/../../ca.pem", "shop.toml",
-                                 "./shop.toml"])  # fmt: skip
+@pytest.mark.parametrize("rel", ["../ca.pem", "/etc/ca.pem", "a/../../ca.pem"])
 def test_export_out_refuses_a_ca_path_outside_the_folder_before_writing(tmp_path, capsys, rel):
     c = con()
     deploy_store.Store(c).store("shop", "o", "a = 1\n", {rel: "P"}, "d", t.SHA, "v", "u")
@@ -486,4 +498,20 @@ def test_export_out_refuses_a_ca_path_outside_the_folder_before_writing(tmp_path
     with pytest.raises(SystemExit) as exc:
         export(c, "shop", "--out", str(out), capsys=capsys)
     assert str(exc.value.code) == deploy_file.OUTSIDE.format(path=rel, dir=out)
+    assert not out.exists()
+
+
+@pytest.mark.parametrize("rel", ["shop.toml", "./shop.toml"])
+def test_export_out_never_writes_a_ca_file_in_place_of_the_deploy_file(tmp_path, capsys, rel):
+    c = con()
+    deploy_store.Store(c).store("shop", "o", "a = 1\n", {rel: "P"}, "d", t.SHA, "v", "u")
+    out = tmp_path / "exported"
+    with pytest.raises(SystemExit) as exc:
+        export(c, "shop", "--out", str(out), capsys=capsys)
+    assert str(exc.value.code) == deploy_file.SELF.format(path=rel, dir=out)
+    assert deploy_file.SELF.format(path="shop.toml", dir="out") == (
+        "--out: the CA file path shop.toml in the saved deploy file is the deploy file's own "
+        "path in the folder out; print the deploy file without --out, or rename the CA file and "
+        "--apply again"
+    )
     assert not out.exists()

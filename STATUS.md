@@ -95,6 +95,8 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
   table `cdc_deploy.deploy_files`, every revision kept; the plan compares the deploy file with the latest
   revision; `cdc-flight-deploy file` prints or writes one back
   ([docs/flights.md](docs/flights.md#the-deploy-file-in-motherduck));
+- the plan names what an update changes inside each Flight (**done**): its baked settings, config keys and
+  Flights secrets, by name only; turning a Flight's run logs or SSH tunnel off is a warning in the digest;
 - schema changes without holds: renames settled automatically, compatible type changes applied in place,
   and an opt-in policy for incompatible ones (item 6);
 - column hashing: a keyed hash of a column's values instead of excluding it (item 15);
