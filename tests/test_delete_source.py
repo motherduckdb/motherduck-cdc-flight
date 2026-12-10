@@ -713,7 +713,8 @@ def test_a_shared_heartbeat_is_never_dropped_only_this_sources_rows_go(stores, p
     pub = share_heartbeat(source, ingest)
     try:
         preview = go(populated, dry_run="1", **delete(ingest))
-        assert not any("DROP TABLE" in d for d in preview["dba"]), preview["dba"]
+        assert not any(d.startswith("DROP TABLE") for d in preview["dba"]), preview["dba"]
+        assert preview["heartbeat"] == f"would keep: in publication {pub}"
         done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
         assert done["status"] == "done", done
         assert heartbeat(source, ingest) and other_alive(source, ingest, pub)
@@ -722,11 +723,17 @@ def test_a_shared_heartbeat_is_never_dropped_only_this_sources_rows_go(stores, p
         )
         if created:  # the table preflight created: this source's row is deleted here
             [item] = [d for d in done["dropped"] if d["kind"] == "heartbeat"]
-            assert item["outcome"] == "kept" and mine == []
-        else:  # the DBA's line deletes only this source's rows
-            [line] = [d for d in done["dba"] if d.startswith("DELETE FROM")]
-            assert line.startswith("DELETE FROM") and ingest.source_id in line
-            assert "DROP" not in line
+            assert item["outcome"] == "kept: in use" and mine == []
+        else:  # the DBA's guarded block deletes only this source's rows, and keeps the table
+            [line] = [d for d in done["dba"] if d.startswith("DO $$")]
+            query(source.con, line)
+            assert heartbeat(source, ingest) and other_alive(source, ingest, pub)
+            assert (
+                query(
+                    source.con, f"SELECT id FROM {ingest.heartbeat} WHERE id=%s", [ingest.source_id]
+                )
+                == []
+            )
     finally:
         query(source.con, f'DROP PUBLICATION IF EXISTS "{pub}"')
 
@@ -772,6 +779,70 @@ def test_the_heartbeat_dba_lines_are_one_shared_rule():
         .split(")")[0]
         .split("tablename")[1]
     )
-    assert ds.heartbeat_delete_line("public.md_cdc_heartbeat", "shop") == (
-        "DELETE FROM \"public\".\"md_cdc_heartbeat\" WHERE id IN ('shop', 'external:shop');"
+
+
+def heartbeat_drop(source, ingest, publication=None):
+    """The one shared rule, run as delete-source's own drop does."""
+    item = dict(
+        kind="heartbeat",
+        name=ingest.heartbeat,
+        source_id=ingest.source_id,
+        publication=publication or ingest.publication,
     )
+    return capture_objects.drop_object(source.con, item)
+
+
+@LOCAL
+@PG
+def test_a_sole_source_with_leftover_backfill_rows_drops_its_heartbeat(stores, populated):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    query(source.con, f"INSERT INTO {ingest.heartbeat} (id, marker) VALUES ('backfill:1', 'x')")
+    query(source.con, f'DROP PUBLICATION IF EXISTS "{ingest.publication}"')
+    assert heartbeat_drop(source, ingest) == "dropped" and not heartbeat(source, ingest)
+    assert heartbeat_drop(source, ingest) == "absent"
+
+
+@LOCAL
+@PG
+def test_another_sources_row_without_a_publication_keeps_the_heartbeat(stores, populated):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    query(source.con, f'DROP PUBLICATION IF EXISTS "{ingest.publication}"')
+    query(source.con, f"INSERT INTO {ingest.heartbeat} (id, marker) VALUES (%s, 'x')", [OTHER])
+    assert heartbeat_drop(source, ingest) == "kept: in use" and heartbeat(source, ingest)
+    rows = query(source.con, f"SELECT id FROM {ingest.heartbeat} ORDER BY id")
+    assert rows == [(OTHER,)]  # only this source's rows went
+
+
+@LOCAL
+@PG
+def test_a_schema_wide_publication_keeps_the_heartbeat(stores, populated):  # noqa: F811
+    """pg_publication_tables expands TABLES IN SCHEMA (and FOR ALL TABLES, which this shared
+    test database can't host without touching every other test's tables)."""
+    source, _, ingest, log, _ = populated
+    if query(source.con, "SHOW server_version_num")[0][0] < "150000":
+        pytest.skip("TABLES IN SCHEMA publications need PostgreSQL 15")
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    schema = ingest.heartbeat.split(".")[0]
+    pub = f"{ingest.publication}_schema"
+    query(source.con, f'CREATE PUBLICATION "{pub}" FOR TABLES IN SCHEMA "{schema}"')
+    try:
+        assert heartbeat_drop(source, ingest) == "kept: in use" and heartbeat(source, ingest)
+    finally:
+        query(source.con, f'DROP PUBLICATION IF EXISTS "{pub}"')
+
+
+@LOCAL
+@PG
+def test_a_busy_heartbeat_is_kept_after_the_lock_timeout(stores, populated, pg_dsn, monkeypatch):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    monkeypatch.setattr(ds, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
+    holder = psycopg2.connect(pg_dsn)
+    try:
+        holder.cursor().execute(f"LOCK TABLE {ingest.heartbeat} IN ROW EXCLUSIVE MODE")
+        assert heartbeat_drop(source, ingest) == "kept: busy" and heartbeat(source, ingest)
+    finally:
+        holder.rollback()
+        holder.close()

@@ -109,31 +109,16 @@ def drop_object(pg, item):
 
 
 def drop_heartbeat(pg, item):
-    """This source's heartbeat, in one transaction: lock the table, delete this source's
-    marker rows, then drop the table only if no other publication includes it and no other
-    rows remain ('dropped'); otherwise keep it ('kept'). A concurrent preflight or
-    ALTER PUBLICATION waits on the lock. Absent: 'absent'."""
-    table = sql.Identifier(*table_name(item["name"]))
-    query(pg, "BEGIN")
-    try:
-        if query(pg, "SELECT to_regclass(%s)", [item["name"]])[0][0] is None:
-            query(pg, "COMMIT")
-            return "absent"
-        query(pg, sql.SQL("LOCK TABLE {} IN ACCESS EXCLUSIVE MODE").format(table))
-        query(
-            pg,
-            sql.SQL("DELETE FROM {} WHERE id = ANY(%s)").format(table),
-            [marker_ids(item["source_id"])],
-        )
-        others, rows = heartbeat_users(pg, item["name"], item["publication"], item["source_id"])
-        outcome = "kept" if others or rows != 0 else "dropped"
-        if outcome == "dropped":
-            query(pg, sql.SQL("DROP TABLE {}").format(table))
-        query(pg, "COMMIT")
-        return outcome
-    except BaseException:
-        try:
-            query(pg, "ROLLBACK")
-        except Exception:  # noqa: BLE001 (the original error is what matters)
-            pass
-        raise
+    """This source's heartbeat, by the one shared rule: the same guarded DO block the DBA is
+    given (core delete_source.heartbeat_dba_line), run here. Its NOTICE says what happened:
+    'dropped', 'kept: in use', 'kept: busy' (the lock timed out), or 'absent'."""
+    from cdc_flight.core.actions.delete_source import HEARTBEAT_NOTICE, heartbeat_dba_line
+
+    before = len(pg.notices)
+    query(pg, heartbeat_dba_line(item["name"], item["source_id"], item["publication"]))
+    said = [
+        n.split(HEARTBEAT_NOTICE, 1)[1].strip()
+        for n in pg.notices[before:]
+        if HEARTBEAT_NOTICE in n
+    ]
+    return said[-1] if said else "absent"

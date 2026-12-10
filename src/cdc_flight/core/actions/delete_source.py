@@ -43,17 +43,25 @@ CAN_REPLICATE = (
 )
 
 TOMBSTONE = "deleted:{}"
-# The heartbeat's DBA line when nothing else seemed to use it: the same guard as the Flight's
-# own drop (capture_objects.drop_heartbeat), in one DO block (one transaction), so it's safe
-# even if another source started using the table since the dry run, and a missing table is
-# no error.
+# The heartbeat's drop (one rule for delete-source's own drop, its DBA line and setup's
+# discard): one DO block, so one transaction. Under a short lock_timeout it takes the table's
+# ACCESS EXCLUSIVE lock (a timeout keeps it: busy), deletes this source's marker rows, and drops
+# the table only if no publication other than this source's includes it (pg_publication_tables,
+# so FOR ALL TABLES and TABLES IN SCHEMA count) and no rows remain but backfill's
+# (`backfill:<relation oid>`, which carry no source). A missing table is no error. It reports
+# its outcome as a NOTICE: HEARTBEAT_NOTICE + dropped | kept: in use | kept: busy.
+HEARTBEAT_NOTICE = "md_cdc heartbeat "
+HEARTBEAT_LOCK_TIMEOUT = "5s"
 HEARTBEAT_DBA = (
     "DO $$ BEGIN IF to_regclass('{table}') IS NOT NULL THEN "
-    "LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
+    "PERFORM set_config('lock_timeout', '{timeout}', true); "
+    "BEGIN LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
+    "EXCEPTION WHEN lock_not_available THEN RAISE NOTICE '{notice}kept: busy'; RETURN; END; "
     "DELETE FROM {table} WHERE id IN ({mine}); "
     "IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = '{schema}' "
-    "AND tablename = '{name}'{other}) AND NOT EXISTS (SELECT 1 FROM "
-    "{table} WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; END IF; END IF; END $$;"
+    "AND tablename = '{name}'{other}) AND NOT EXISTS (SELECT 1 FROM {table} "
+    "WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; RAISE NOTICE '{notice}dropped'; "
+    "ELSE RAISE NOTICE '{notice}kept: in use'; END IF; END IF; END $$;"
 )
 
 
@@ -71,14 +79,8 @@ def heartbeat_dba_line(heartbeat, source_id, publication=None):
     other = f" AND pubname <> '{publication}'" if publication else ""
     return HEARTBEAT_DBA.format(
         table=f'"{schema}"."{name}"', schema=schema, name=name, mine=_marker_list(source_id),
-        other=other,
+        other=other, timeout=HEARTBEAT_LOCK_TIMEOUT, notice=HEARTBEAT_NOTICE,
     )  # fmt: skip
-
-
-def heartbeat_delete_line(heartbeat, source_id):
-    """The DBA's statement when another source uses the heartbeat: this source's rows only."""
-    schema, name = table_name(heartbeat)
-    return f'DELETE FROM "{schema}"."{name}" WHERE id IN ({_marker_list(source_id)});'
 
 
 @dataclass(frozen=True)
@@ -170,24 +172,25 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
     )
     schema, name = table_name(config.heartbeat)
     shared = found.get("heartbeat_shared") or {}
-    if heartbeat and (shared.get("publications") or shared.get("rows") != 0):
-        # Another source uses it (its publication includes the table, or it holds other
-        # rows): never dropped. Only this source's marker rows go, by the DBA (the role has
-        # no DELETE on a table it didn't create) or, on a table preflight created, here.
-        ours = created["heartbeat"] and bool(heartbeat[0][0])
-        if ours:
-            drop.append(dict(kind="heartbeat", name=config.heartbeat, source_id=config.source_id,
-                             publication=config.publication, shared=True))  # fmt: skip
+    heartbeat_outcome = None
+    if heartbeat:
+        # The dry run states the outcome (the drop repeats these checks under the lock).
+        others, rows = shared.get("publications") or [], shared.get("rows")
+        if others:
+            heartbeat_outcome = "would keep: in publication " + ", ".join(others)
+        elif rows != 0:
+            heartbeat_outcome = "would keep: " + (
+                "other sources' rows" if rows else "rows unreadable"
+            )
         else:
-            dba.append(heartbeat_delete_line(config.heartbeat, config.source_id))
-    elif heartbeat:
-        ours, can = created["heartbeat"], bool(heartbeat[0][0])
-        if ours and can:
-            # Dropped under its lock, after the same checks again (drop_heartbeat).
-            drop.append(dict(kind="heartbeat", name=config.heartbeat, source_id=config.source_id,
-                             publication=config.publication, shared=False))  # fmt: skip
+            heartbeat_outcome = "would drop"
+        item = dict(kind="heartbeat", name=config.heartbeat, source_id=config.source_id,
+                    publication=config.publication)  # fmt: skip
+        if created["heartbeat"] and bool(heartbeat[0][0]):
+            # Preflight created it and this role owns it: the shared rule runs here.
+            drop.append(item)
         else:
-            # The DBA's form keeps the same guard: drop only if nothing else uses the table.
+            # The DBA gets the same guarded block: it drops only if nothing else uses the table.
             dba.append(heartbeat_dba_line(config.heartbeat, config.source_id, config.publication))
     if config.heartbeat_writer == "external":
         # A standby source: it owns only its slot on the standby. The heartbeat
@@ -206,6 +209,7 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
         retained_bytes=_retained(slots, [slot, *pending, *leftovers]),
         drop=drop,
         dba=dba,
+        heartbeat=heartbeat_outcome,  # None: no heartbeat table
     )
 
 

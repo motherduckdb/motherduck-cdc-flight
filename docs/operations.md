@@ -629,13 +629,12 @@ uv run python scripts/build_flight.py delete-source out/delete_source.py --packa
   earlier recover replaced but couldn't drop.
   The dry run finds those first, and `retained_bytes` sums the WAL that this source's slots
   still hold.
-- **A heartbeat table another source uses is never dropped.** Sources in one database share
-  `public.md_cdc_heartbeat` by default. The action deletes only this source's rows in it (ids
-  `<source>` and `external:<source>`), and drops the table only when no other publication
-  includes it and no other source's rows remain, checked under a lock in the same transaction
-  as the drop. The DDL it prints for the DBA keeps the same check: a `DELETE` of this source's
-  rows when another source uses the table, or a guarded statement that drops it only if
-  nothing else does.
+- **A heartbeat table another source uses is never dropped.** Sources in one database share the table
+  `public.md_cdc_heartbeat` by default. The action deletes only this source's rows in it (ids `<source>` and
+  `external:<source>`), and drops the table only when no other publication includes it and no other source's
+  rows remain, checked under a lock in the same transaction as the drop. The SQL lines it prints for a DBA keep
+  the same check: a `DELETE` of this source's rows when another source uses the table, or a guarded statement
+  that drops it only if nothing else does.
 - **From the first step, every Flight of the source refuses it,** older builds included. The
   source's slot name is replaced by `deleted:<source_id>`, which older builds reject before
   they connect to PostgreSQL.
