@@ -949,3 +949,63 @@ def test_a_hardened_connection_still_reads_dropped(stores, populated, monkeypatc
     query(source.con, f'DROP PUBLICATION IF EXISTS "{ingest.publication}"')
     assert heartbeat_drop(source, ingest) == "dropped" and not heartbeat(source, ingest)
     assert heartbeat_drop(source, ingest) == "absent"
+
+
+class _NoSetting:
+    """A connection whose statement runs, but whose outcome setting reads back empty."""
+
+    def __init__(self):
+        self.statements = []
+
+    def cursor(self):
+        outer = self
+
+        class Cursor:
+            description = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, statement, params=None):
+                outer.statements.append(statement)
+                self.description = (
+                    [("x",)] if statement.startswith("SELECT current_setting") else None
+                )
+
+            def fetchall(self):
+                return [("",)]
+
+        return Cursor()
+
+
+def test_an_empty_outcome_reads_unknown_never_absent():
+    con = _NoSetting()
+    item = dict(
+        kind="heartbeat", name="public.md_cdc_heartbeat", source_id="shop", publication="pub"
+    )
+    assert capture_objects.drop_heartbeat(con, item) == "unknown"
+    assert con.statements[0].startswith("DO $$") and "current_setting" in con.statements[1]
+
+
+@LOCAL
+@PG
+def test_an_unknown_outcome_leaves_the_dba_its_statement(stores, populated, monkeypatch):  # noqa: F811
+    """No outcome read back is treated like kept: busy: the source is deleted, so the DBA gets
+    the guarded statement."""
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    ours(log)
+    real = PostgresAdapter.drop_capture_object
+
+    def drop(self, session, item):
+        return "unknown" if item["kind"] == "heartbeat" else real(self, session, item)
+
+    monkeypatch.setattr(PostgresAdapter, "drop_capture_object", drop)
+    preview = go(populated, dry_run="1", **delete(ingest))
+    done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
+    [item] = [d for d in done["dropped"] if d["kind"] == "heartbeat"]
+    assert item["outcome"] == "unknown"
+    assert any(d.startswith("DO $$") for d in done["dba"])
