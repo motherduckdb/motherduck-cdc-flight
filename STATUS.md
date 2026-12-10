@@ -101,8 +101,9 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
   and an opt-in policy for incompatible ones (item 6);
 - column hashing: a keyed hash of a column's values instead of excluding it (item 15);
 - row filters on the publication (item 16);
-- slot loss and failover: resyncing every queued table at once after a slot recovery, and PostgreSQL 17
-  failover slots (item 17);
+- slot loss and failover: preventing slot loss, resyncing every queued table at once after a slot
+  recovery, PostgreSQL 17 failover slots, and repairing keyed mirrors by comparison instead of a full
+  rebuild (item 17);
 - easier first-time setup: fewer steps where a person has to act, and a guided path through the rest
   (item 18).
 
@@ -209,13 +210,34 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    is refused today (`publication_filter`, [docs/limits.md](docs/limits.md)). A row filter changes what
    pgoutput sends: an UPDATE that moves a row into or out of the filter arrives as an INSERT or a DELETE.
    Supporting row filters needs a design.
-17. **Slot loss and failover** (0.5.0).
+17. **Slot loss and failover** (0.5.0 for prevention, the resync-all action and failover slots; the rest needs
+   a design). Today a lost or invalidated slot is recovered with the "Recover slot" action: a new slot and
+   source epoch, every captured table queued for a resync, and each mirror rebuilt from a full snapshot. Each
+   mirror stays queryable at its old data until its rebuild publishes
+   ([docs/operations.md](docs/operations.md)). In order:
+   - **Prevent the loss.** Review what is already in place (WAL retention headroom, the alerts, how long an
+     ingest outage the slot survives, the read-replica protections against recovery conflicts) and close the
+     gaps the review finds.
    - Small: after a slot recovery, one action that resyncs every queued table, instead of one table per
      "Resync next queued table" action.
    - Medium: PostgreSQL 17 failover slots. Create the slot with `failover = true`; preflight checks
      `sync_replication_slots` and `synchronized_standby_slots`; ingest accepts a promoted server whose slot
-     is already there. Qualify it with a real failover, self-managed or on an RDS Multi-AZ DB cluster.
+     is already there. A synchronized slot lets ingest resume after a promotion without a new snapshot only
+     if the slot's state and the WAL it needs survive, and promotion is unsupported today, so this needs a
+     design and a real failover to qualify it, self-managed or on an RDS Multi-AZ DB cluster, not only the
+     setting.
    - Optional: the `pg_failover_slots` extension for PostgreSQL 13 to 16.
+   - **Repair keyed mirrors by comparison** (needs a design). Compare each keyed table's source and mirror by
+     key range and apply only the differences, deletes included, keeping unchanged rows. It can cut the data
+     transferred and the MotherDuck writes, though it may still scan every table. The design settles the
+     boundary between the comparison's snapshot and the new slot's changes, concurrent writes, and the epoch
+     and checkpoint transitions; the full rebuild stays as the fallback. It repairs current state only: the
+     change history lost with the slot isn't recovered.
+   - **Targeted backfills, only in qualified cases** (needs a design), such as a genuinely append-only table,
+     or a source with reliable change tracking plus deletion tombstones. A filter on `xmin` or an
+     `updated_at` column alone misses hard deletes, so it must never silently replace a resync of current
+     state. A transaction-id cutoff must also handle in-flight transactions and wraparound, and a filtered
+     read may not use an index.
 18. **Easier first-time setup** (0.5.0). Upgrades are a single command since 0.3.0 (`cdc-flight-deploy`), but a
    first setup ([docs/setup.md](docs/setup.md)) still stops nine times for a person: server settings and a
    reboot, the DBA script's role part (and the `.env` line), the MotherDuck secrets, choosing the tables, the
