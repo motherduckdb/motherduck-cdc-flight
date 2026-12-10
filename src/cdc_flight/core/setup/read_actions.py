@@ -53,6 +53,16 @@ LEFT_NAMED_ROLE = (
 # The server checklist items report mode shares with the setup checklist: failing, they send
 # setup back to stop A.
 SERVER_ITEMS = ("wal_level", "slots", "senders")
+# What a previewed action's preview promises (flights/actions.json's decision_fields).
+DECISION_FIELDS = {
+    "draft": (),
+    "check": ("draft_sha256", "preflight_flight_id"),
+    "discard": ("draft_sha256", "preflight_flight_id"),
+}
+
+
+def _decided(action, draft):
+    return {name: draft.get(name) for name in DECISION_FIELDS[action]}
 
 
 @dataclass
@@ -157,10 +167,7 @@ def check(ctx, inputs, *, decide):
         )  # fmt: skip
         full = dict(status="refused", action="check", code="secret_missing", detail=secret)
         return Outcome(full, update)
-    decided = dict(
-        draft_sha256=draft["draft_sha256"],
-        preflight_flight_id=draft.get("preflight_flight_id"),
-    )
+    decided = _decided("check", draft)
     if inputs.dry_run:
         decide(decided)
         would = "update" if decided["preflight_flight_id"] else "create"
@@ -247,7 +254,7 @@ def discard(ctx, inputs, *, decide, heartbeat_line):
         return Outcome(dict(status="already", action="discard", detail=""), clear=True)
     publication, role, default_role, dba = _dba_lines(source, draft, heartbeat_line)
     flight = draft.get("preflight_flight_id")
-    decided = dict(draft_sha256=draft["draft_sha256"], preflight_flight_id=flight)
+    decided = _decided("discard", draft)
     if inputs.dry_run:
         decide(decided)
         text = DISCARD_DRY_RUN.format(source=source, dba=dba)

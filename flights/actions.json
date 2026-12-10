@@ -47,13 +47,20 @@
     "drop_mode": {"enum": ["retire", "remove"], "invalid": ["keep", "default"]},
     "types": {"enum": ["native", "text"], "invalid": ["NATIVE", "default", "varchar"]},
     "text": {"description": "free text, compared exactly", "valid": ["anything"], "invalid": []},
-    "text200": {"description": "free text up to 200 characters, compared exactly", "max_length": 200, "valid": ["anything"], "invalid": []}
+    "text200": {"description": "free text up to 200 characters, compared exactly", "max_length": 200, "valid": ["anything"], "invalid": []},
+    "source_id": {"description": "a lowercase identifier: a-z, 0-9 and _, not starting with a digit", "valid": ["shop", "shop_2"], "invalid": ["Shop", "a-b", "db.example.com"]},
+    "json_object": {"description": "a JSON object (the setup form's answers), at most 16 KiB", "valid": ["{\"provider\": \"rds\"}"], "invalid": ["[]", "x"]},
+    "visibility": {"enum": ["owner", "org"], "invalid": ["all", "Owner"]},
+    "back_to": {"enum": ["A"], "invalid": ["B", "a"]},
+    "checklist_ids": {"description": "comma-separated setup checklist ids, each once: wal_level, ipv4, wal_cap, slots, senders, restart, network", "valid": ["slots", "wal_level,slots"], "invalid": ["host", "slots,slots"]},
+    "sha256": {"description": "64 lowercase hex digits (blank: the latest draft)", "valid": ["0000000000000000000000000000000000000000000000000000000000000000"], "invalid": ["xyz"]}
   },
   "confirm_rules": {
     "none": "the action takes no confirmation; CDC_CONFIRM stays blank",
     "both_runs": "typed first: the exact literal on the dry run and, byte for byte, on the real run (it is hashed into the preview)",
     "real_run_only": "the dry run returns the literal (observed.confirm); only the real run sends it (not hashed)",
-    "forced_only": "only with CDC_FORCE=1, then on both runs, exactly (hashed)"
+    "forced_only": "only with CDC_FORCE=1, then on both runs, exactly (hashed)",
+    "one_run": "an action with no dry run (bootstrap): the exact literal on its one real run"
   },
   "flights": {
     "table-action": {
@@ -163,6 +170,32 @@
         "delete-source": {"required": ["CDC_EXPECTED_EPOCH", "CDC_CONFIRM"], "optional": [], "confirm": "both_runs",
           "literal": "DELETE {source}", "triggers": null,
           "decision_fields": ["epoch", "lifecycle", "slot", "slot_active", "drop", "dba", "format_version", "source_epoch", "partial"]}
+      }
+    },
+    "setup": {
+      "default_name": "cdc-setup",
+      "org_wide": true,
+      "keys": ["CDC_ACTION", "CDC_DRY_RUN", "CDC_PREVIEW_ID", "CDC_REQUEST_ID", "CDC_SOURCE_ID", "CDC_CONFIRM", "CDC_ANSWERS", "CDC_VISIBILITY", "CDC_DRAFT_SHA256", "CDC_BACK_TO", "CDC_ITEMS"],
+      "formats": {"CDC_SOURCE_ID": "source_id", "CDC_CONFIRM": "text200", "CDC_ANSWERS": "json_object", "CDC_VISIBILITY": "visibility", "CDC_DRAFT_SHA256": "sha256", "CDC_BACK_TO": "back_to", "CDC_ITEMS": "checklist_ids"},
+      "previews": "cdc_deploy.main.setup_previews",
+      "postgres": false,
+      "statuses": ["would", "done", "already", "refused", "busy", "waiting", "failed"],
+      "result_fields": ["status", "action", "table", "detail", "next_steps", "observed", "run_id"],
+      "result_extras": ["preview_id", "confirm", "code", "reach", "report", "egress", "setups", "created", "already", "share", "dive_visibility", "text", "preflight_flight"],
+      "actions": {
+        "bootstrap": {"required": ["CDC_CONFIRM", "CDC_VISIBILITY"], "optional": [], "preview": "exempt", "confirm": "one_run",
+          "literal": "BOOTSTRAP {org}", "triggers": null, "decision_fields": []},
+        "draft": {"required": ["CDC_SOURCE_ID", "CDC_ANSWERS"], "optional": [], "preview": "previewed", "confirm": "none",
+          "triggers": null, "decision_fields": []},
+        "reach": {"required": ["CDC_SOURCE_ID"], "optional": [], "preview": "none", "confirm": "none",
+          "triggers": null, "decision_fields": []},
+        "check": {"required": ["CDC_SOURCE_ID"], "optional": [], "preview": "previewed", "confirm": "none",
+          "triggers": "preflight", "decision_fields": ["draft_sha256", "preflight_flight_id"]},
+        "status": {"required": [], "optional": ["CDC_SOURCE_ID", "CDC_BACK_TO", "CDC_ITEMS"], "preview": "none", "confirm": "none",
+          "requires": {"CDC_BACK_TO": ["CDC_ITEMS=slots", "CDC_SOURCE_ID=shop"], "CDC_ITEMS": ["CDC_BACK_TO=A", "CDC_SOURCE_ID=shop"]},
+          "triggers": null, "decision_fields": []},
+        "discard": {"required": ["CDC_SOURCE_ID", "CDC_CONFIRM"], "optional": [], "preview": "previewed", "confirm": "both_runs",
+          "literal": "DISCARD {source}", "triggers": null, "decision_fields": ["draft_sha256", "preflight_flight_id"]}
       }
     }
   }

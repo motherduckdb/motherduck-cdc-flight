@@ -23,6 +23,9 @@ from cdc_flight.core.actions.action_types import parse_lsn
 from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import lsn_text
+from cdc_flight.core.setup import inputs as setup_inputs
+from cdc_flight.core.setup import read_actions as setup_actions
+from cdc_flight.deploy import build_flight, setup_flight
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +40,13 @@ PARSERS = {
     "table-membership": mf.MEMBERSHIP,
     "epoch": ef.EPOCH,
     "delete-source": dsf.DELETE,
+    # The Setup Flight parses with core.setup.inputs (its own preview rule per action).
+    "setup": base.Spec(
+        setup_inputs.KEYS,
+        {a: required for a, (required, _, _) in setup_inputs.ACTIONS.items()},
+        {},
+        {a: optional for a, (_, optional, _) in setup_inputs.ACTIONS.items() if optional},
+    ),
 }
 DECISIONS = {
     "table-action": af.DECISION_FIELDS,
@@ -44,7 +54,10 @@ DECISIONS = {
     "table-membership": mf.DECISION_FIELDS,
     "epoch": ef.DECISION_FIELDS,
     "delete-source": dsf.DECISION_FIELDS,
+    "setup": {a: setup_actions.DECISION_FIELDS.get(a, ()) for a in setup_inputs.ACTIONS},
 }
+# Setup's previews hash with its own scheme (deploy/setup_flight.make_decide; test_setup_flight).
+OWN_PREVIEWS = {"setup"}
 SOURCE, TABLE, EPOCH, START, END = "shop", "public.items", 3, 0x5A, 0x16B
 ACTIONS = [(flight, action) for flight, f in FLIGHTS.items() for action in f["actions"]]
 
@@ -65,6 +78,7 @@ def literal(flight, action):
         digest="0123456789ab",
         dropped_columns="retire",
         deletes="soft",
+        org="my-org",
     )
 
 
@@ -79,8 +93,13 @@ def environ(flight, action, *, dry_run, confirm=True):
     rule, text = spec["confirm"], literal(flight, action)
     if rule == "forced_only":
         env.update(CDC_FORCE="1", CDC_CONFIRM=text)
-    elif rule == "both_runs" or (rule == "real_run_only" and not dry_run and confirm):
+    elif rule in ("both_runs", "one_run") or (rule == "real_run_only" and not dry_run and confirm):
         env["CDC_CONFIRM"] = text
+    if spec.get("preview", "previewed") != "previewed":
+        # One run, with no dry run and no preview (setup's bootstrap, reach and status).
+        if "CDC_SOURCE_ID" in env:
+            env["CDC_SOURCE_ID"] = SOURCE
+        return env
     if "CDC_TABLE" in env:
         env["CDC_TABLE"] = TABLE
     if "CDC_EXPECTED_EPOCH" in env:
@@ -93,7 +112,14 @@ def environ(flight, action, *, dry_run, confirm=True):
 
 
 def parse(flight, env):
+    if flight == "setup":
+        return setup_inputs.parse(env)
     return base.parse(env, PARSERS[flight])
+
+
+def companions(a, key):
+    """The keys an optional key needs beside it (setup's CDC_BACK_TO and CDC_ITEMS)."""
+    return dict(pair.split("=", 1) for pair in a.get("requires", {}).get(key, ()))
 
 
 # The framework --------------------------------------------------------------------
@@ -106,7 +132,13 @@ def test_the_framework_constants_match():
     assert SPEC["exit_codes"] == {**base.EXIT, "failed": 1}
     assert set(SPEC["lsn_keys"]) == base.LSN_KEYS
     assert set(SPEC["int_keys"]) == base.INT_KEYS
-    assert set(SPEC["confirm_rules"]) == {"none", "both_runs", "real_run_only", "forced_only"}
+    assert set(SPEC["confirm_rules"]) == {
+        "none",
+        "both_runs",
+        "real_run_only",
+        "forced_only",
+        "one_run",
+    }
 
 
 def test_the_find_query_reads_the_deployed_ids_by_command():
@@ -134,7 +166,10 @@ def test_each_flight_declares_exactly_the_spec_keys_and_actions(flight):
     f, spec = FLIGHTS[flight], PARSERS[flight]
     assert f["keys"] == list(FLIGHT_CONFIG[flight])
     assert list(f["actions"]) == list(spec.uses)
-    assert f["default_name"] == "cdc-{source}-" + flight
+    if flight in build_flight.ORG_COMMANDS:
+        assert f["org_wide"] and f["default_name"] == "cdc-" + flight
+    else:
+        assert "org_wide" not in f and f["default_name"] == "cdc-{source}-" + flight
     assert set(f["formats"]) == set(f["keys"]) - set(base.FRAMEWORK)
     assert set(f["statuses"]) <= set(SPEC["exit_codes"])
     for action, a in f["actions"].items():
@@ -142,7 +177,10 @@ def test_each_flight_declares_exactly_the_spec_keys_and_actions(flight):
         assert a["optional"] == list(spec.optional.get(action, ())), action
         assert a["confirm"] in SPEC["confirm_rules"]
         assert (a["confirm"] == "none") == ("literal" not in a), action
-        assert a["triggers"] in (None, "backfill", "compact")
+        assert a["triggers"] in (None, "backfill", "compact", "preflight")
+        assert a.get("preview", "previewed") in ("previewed", "none", "exempt")
+        if flight == "setup":
+            assert a["preview"] == setup_inputs.ACTIONS[action][2], action
 
 
 @pytest.mark.parametrize(("flight", "action"), ACTIONS)
@@ -158,6 +196,7 @@ OWNERS = {
     "table-membership": lambda: mf.Owner(SOURCE, str(uuid.uuid4())),
     "epoch": lambda: ef.Owner(SOURCE),
     "delete-source": lambda: dsf.Owner(SOURCE),
+    "setup": lambda: None,  # org-wide: no OWNER
 }
 MAINS = {
     "table-action": af.main,
@@ -166,6 +205,8 @@ MAINS = {
     "epoch": ef.main,
     # delete-source takes its kind's adapter from cli (D2 step 4d); a refusal never uses it.
     "delete-source": lambda owner, environ: dsf.main(owner, environ, adapter=PostgresAdapter()),
+    # The Setup Flight takes only its probe from the adapter; a refusal never uses it.
+    "setup": lambda owner, environ: setup_flight.main(environ, adapter=PostgresAdapter()),
 }
 
 
@@ -249,12 +290,14 @@ def test_every_input_accepts_its_valid_examples_and_refuses_the_invalid_ones(fli
         for value in fmt.get("valid") or fmt.get("enum"):
             env = environ(flight, action, dry_run=True)
             env[key] = value
+            env.update(companions(a, key))
             if key == "CDC_IGNORE_DELETES" and value == "1":
                 env["CDC_MODE"] = a["requires"]["CDC_IGNORE_DELETES=1"].split("=")[1]
             parse(flight, env)
         for value in fmt["invalid"]:
             env = environ(flight, action, dry_run=True)
             env[key] = value
+            env.update(companions(a, key))
             with pytest.raises(base.InputError, match=key):
                 parse(flight, env)
     # Every declared key the action doesn't use must be blank.
@@ -310,6 +353,8 @@ def test_the_200_character_limit_on_confirmations(flight, action):
 def test_the_dry_run_and_its_real_run_hash_alike(flight, action):
     """What the spec tells a caller to send on each run spends the dry run's preview:
     for the same decision, both runs hash the same (the check that missed accept-types)."""
+    if flight in OWN_PREVIEWS:
+        return
     dry = parse(flight, environ(flight, action, dry_run=True))
     real = parse(flight, environ(flight, action, dry_run=False))
     decided = {name: 0 for name in DECISIONS[flight][action]}
@@ -319,7 +364,7 @@ def test_the_dry_run_and_its_real_run_hash_alike(flight, action):
 @pytest.mark.parametrize(("flight", "action"), ACTIONS)
 def test_a_both_runs_literal_is_hashed(flight, action):
     """A typed-first literal is part of the preview: the real run repeats it exactly."""
-    if FLIGHTS[flight]["actions"][action]["confirm"] != "both_runs":
+    if FLIGHTS[flight]["actions"][action]["confirm"] != "both_runs" or flight in OWN_PREVIEWS:
         return
     dry = parse(flight, environ(flight, action, dry_run=True))
     env = environ(flight, action, dry_run=False)
@@ -349,6 +394,8 @@ def test_the_literals_are_the_flights_own():
     )
     assert literal("epoch", "skip-to-lsn").endswith(" TO 0/5A")
     assert literal("delete-source", "delete-source") == dsf.confirmation(SOURCE)
+    assert literal("setup", "discard") == f"DISCARD {SOURCE}"
+    assert literal("setup", "bootstrap") == "BOOTSTRAP my-org"
     observed = dict(unit_start_lsn=START, unit_end_lsn=END)
     text, digest = table_actions.accept_confirmation(TABLE, 2, observed, [["v", [25, -1]]])
     template = FLIGHTS["table-action"]["actions"]["accept-types"]["literal"]
