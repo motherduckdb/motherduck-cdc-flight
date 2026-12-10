@@ -28,6 +28,8 @@ from cdc_flight.deploy import deploy_dive, deploy_flights, setup_flight
 from cdc_flight.sources.postgres import capture_objects as pg_setup
 
 ROOT = Path(__file__).resolve().parents[1]
+# A placeholder such as "<the guarded block …>" (the SQL's own "<>" operator isn't one).
+PLACEHOLDER = re.compile(r"<[a-z][a-z _-]*>")
 HOST = "db-fixture-7.cluster-abc.us-east-1.rds.amazonaws.com"
 DATABASE = "fixturedb_q42"
 USER = "fixture_role_x9"
@@ -534,13 +536,13 @@ def test_discards_dba_lines_are_the_real_statements(md):
     check_once(md)
     environ = dict(CDC_ACTION="discard", CDC_SOURCE_ID="shop", CDC_CONFIRM="DISCARD shop")
     _, dry, _ = run(dict(environ, CDC_DRY_RUN="1"))
-    assert "<" not in dry["detail"]
+    assert not PLACEHOLDER.search(dry["detail"])
     assert 'DROP PUBLICATION IF EXISTS "md_cdc_shop_pub";' in dry["detail"]
     # The shared heartbeat block: this source's rows only, the table only when nothing else uses it.
     assert "md_cdc_heartbeat" in dry["detail"] and "'shop'" in dry["detail"]
     assert "EXECUTE 'DROP ROLE \"cdc_shop\"'" in dry["detail"]
     code, out = discard(md)
-    assert "<" not in out["detail"] and "DROP OWNED BY" in out["detail"]
+    assert not PLACEHOLDER.search(out["detail"]) and "DROP OWNED BY" in out["detail"]
 
 
 def test_a_named_role_gets_no_drop_lines(md):

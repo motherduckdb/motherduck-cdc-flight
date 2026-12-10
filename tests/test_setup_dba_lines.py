@@ -193,5 +193,5 @@ def test_the_heartbeat_block_refuses_a_source_id_that_isnt_an_identifier(source)
 
 def test_the_heartbeat_block_for_an_identifier_is_one_dollar_quoted_do():
     statement = pg_setup.heartbeat_statement("public.md_cdc_heartbeat", "shop", "md_cdc_shop_pub")
-    assert statement.startswith(f"DO {DD} BEGIN") and statement.endswith(f"END {DD};")
+    assert statement.startswith(f"DO {DD} ") and statement.endswith(f"END {DD};")
     assert statement.count(DD) == 2
