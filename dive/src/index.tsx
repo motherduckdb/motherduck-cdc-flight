@@ -14,6 +14,7 @@ import { Overview, Sources } from './screens/overview';
 import { SourcePage } from './screens/source';
 import { LogsPage } from './screens/logs';
 import { Help } from './screens/help';
+import { SetupPage } from './setup/view';
 import { useView, type View } from './kit';
 import { caps, CSS, navTab } from './theme';
 
@@ -29,7 +30,7 @@ const TABS: { key: View; label: string }[] = [
 
 export default function CdcOperations() {
   const v = useView();
-  const tab = v.view === 'source' || v.view === 'logs' ? 'sources' : v.view === 'tables' || v.view === 'activity' ? 'overview' : v.view;
+  const tab = v.view === 'source' || v.view === 'logs' ? 'sources' : v.view === 'tables' || v.view === 'activity' || v.view === 'setup' ? 'overview' : v.view;
   return (
     <div className="ops">
       <style>{CSS}</style>
@@ -54,6 +55,7 @@ export default function CdcOperations() {
           {v.view === 'source' ? <SourcePage /> : null}
           {v.view === 'logs' ? <LogsPage /> : null}
           {v.view === 'help' ? <Help /> : null}
+          {v.view === 'setup' ? <SetupPage /> : null}
         </ErrorBoundary>
       </div>
       <ErrorBoundary key={v.table ?? ''}>

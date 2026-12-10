@@ -12,7 +12,7 @@ import { availableLabel, latchedLatest, latestOf, PYPI_GIVE_UP_MS, pypiStep, rel
 import { card, caps, CARD, INK, MONO, MUTED, pill, RULE, SOURCE_STATUS, STATUS, TICK, type SourceStatus, type Status, type Tick } from './theme';
 
 /** Where the viewer is: kept in the Dive's state, so a copied link reopens the same view. */
-export type View = 'overview' | 'sources' | 'source' | 'logs' | 'tables' | 'activity' | 'help';
+export type View = 'overview' | 'sources' | 'source' | 'logs' | 'tables' | 'activity' | 'help' | 'setup';
 export function useView() {
   const [view, setView] = useDiveState<View>('view', 'overview');
   const [source, setSource] = useDiveState<string | null>('source', null);

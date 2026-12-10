@@ -80,9 +80,9 @@ test('the Flight’s preview, refusals and results, shown as it wrote them', () 
   assert.equal(resultView({ kind: 'finished', step: 'preview', outcome: 'ok', result: { status: 'already', detail: already }, message: '' }, spec).text, already);
   const done = 'public.users: column \'email\' is excluded from the "Ingest" Flight\'s next run onward';
   const v = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done', detail: done }, message: '' }, spec);
-  assert.deepEqual([v.title, v.text], ['Change Excluded Columns Completed', done]);
+  assert.deepEqual([v.title, v.text], ['Change excluded columns completed', done]);
   const resync = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done', detail: `${done}; a resync started`, triggered: 'backfill run 7' }, message: '' }, spec);
-  assert.deepEqual([resync.title, resync.text], ['Change Excluded Columns Started', `${done}; a resync started`]);
+  assert.deepEqual([resync.title, resync.text], ['Change excluded columns started', `${done}; a resync started`]);
   // the mirror stays "mirror": no rewording (other actions say "replica table")
   const failed = 'public.users: the excluded columns changed, but starting its resync failed (RuntimeError)';
   assert.equal(resultView({ kind: 'finished', step: 'run', outcome: 'failed', result: { status: 'failed', detail: failed }, message: '' }, spec).text, `Reason: ${failed}`);

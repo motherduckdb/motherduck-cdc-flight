@@ -21,6 +21,14 @@ export const LEFTOVER_URL = docsUrl('operations.md#removing-leftover-flights');
 /** Under the Overview's heading, for every viewer (approved text). */
 export const AI_CHAT_NOTE = 'Use AI Chat to trigger maintenance operations. Instruct the AI agent to follow this Dive’s Agent guide.';
 
+/** The pasted-secret rule (approved, user 2026-12-10, verbatim): never take a password, token or connection
+ * string. In every source's rules and in the setup guide (setupRows). */
+export const PASTED_SECRET_RULE =
+  'Never ask for a password, token or connection string, and never accept one. If someone pastes one in the chat or a '
+  + 'field, don\'t repeat it, and don\'t pass it to any tool or Flight. Tell them: "That looks like a password. I won\'t use '
+  + 'it. Because it\'s now in this chat, set a new one: run `\\password <role>` again as an admin, then update the secret '
+  + '<secret> with the new password." Never show a password, token or connection string in your replies.';
+
 /** The rules, as approved. Changing them changes what the agent is told: keep them in step
  * with docs/actions-api.md §Operating a source as an agent. */
 export const RULES: readonly string[] = [
@@ -31,6 +39,8 @@ export const RULES: readonly string[] = [
   "After the dry run, show the user detail and next_steps, and the exact confirmation text when the action has one. Start the real run only after the user says to in this chat. Never decide a confirmation on the user's behalf: show it, and send it only after the user approves it in this chat.",
   'Read the result from the run\'s last log line, or from the audit table by your request id (it can take about a minute to appear). Read status, not the exit code.',
   'On refused, tell the user why; if the state changed or the preview expired, start over with a new dry run. On busy or waiting, read the result’s detail and next_steps before retrying. A waiting ‘Delete source’ run may already have marked the source deleting or removed some objects. Follow its finish instructions. On failed, the preview is used up: follow next_steps.',
+  // approved (user, 2026-12-10): the pasted-secret rule
+  PASTED_SECRET_RULE,
   `Full reference: ${REFERENCE_URL}`,
 ];
 
@@ -111,7 +121,10 @@ export function actionRows(flights: SourceFlights): Omit<GuideRow, 'n'>[] {
   const rows: Omit<GuideRow, 'n'>[] = [];
   for (const [kind, command] of Object.entries(COMMANDS) as [FlightKind, string][]) {
     if (!flights[kind]) continue;
-    const actions = (SPEC.flights as Record<string, { actions: Record<string, SpecAction> }>)[command].actions;
+    // the org-wide Setup Flight has its own guide (setupRows), never a source's
+    if (kind === 'setup') continue;
+    const actions = (SPEC.flights as Record<string, { actions: Record<string, SpecAction> }>)[command]?.actions;
+    if (!actions) continue;
     for (const [action, a] of Object.entries(actions)) {
       const parts = [
         `${command} Flight`,
@@ -142,7 +155,8 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
   const rows: GuideRow[] = RULES.map((value, i) => ({ n: i + 1, kind: 'rule', name: `rule ${i + 1}`, value }));
   for (const [kind, command] of Object.entries(COMMANDS) as [FlightKind, string][]) {
     const id = flights[kind];
-    if (id) rows.push({ n: rows.length + 1, kind: 'flight', name: command, value: id });
+    // the org-wide Setup Flight is in the setup guide (setupRows), never a source's
+    if (id && kind !== 'setup') rows.push({ n: rows.length + 1, kind: 'flight', name: command, value: id });
   }
   for (const r of actionRows(flights)) rows.push({ n: rows.length + 1, ...r });
   // accept-types and retry are table-action actions: the advice needs that Flight
@@ -166,7 +180,7 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
  * the agent still finds it once the source has left the Dive (leftoverRows). */
 export const LEFTOVER_NAME = 'Removing leftover Flights';
 export const LEFTOVER_ADVICE = (db: string): string =>
-  `Only when the user asks to delete the Flights of a source that the "Delete source" action deleted. That action turns off their schedules and keeps them. First check that ${db}.main.deleted_sources lists the source. Take the Flights from every ${db}.main.audit row with action = 'delete-source', dry_run = false and this source_id: the union of their result.flights (command, name, id), one entry per id. A later re-run can list none. Also take ${db}.main.flights for the source, if its rows are still there. Show the user the list, naming each Flight by its role (for example the "Ingest" Flight). Say that deleting a Flight also deletes its run history and logs, and that this can't be undone. Delete only after the user says to in this chat. Delete one Flight at a time, by id, with MotherDuck's delete-Flight call (MD_DELETE_FLIGHT), after checking that MD_GET_FLIGHT shows that name. Delete the "Delete source" Flight last. Never delete a Flight that isn't in that list, another source's Flight, or the "Notifier" Flight.`;
+  `Only when the user asks to delete the Flights of a source that the "Delete source" action deleted. That action turns off their schedules and keeps them. First check that ${db}.main.deleted_sources lists the source. Take the Flights from every ${db}.main.audit row with action = 'delete-source', dry_run = false and this source_id: the union of their result.flights (command, name, id), one entry per id. A later re-run can list none. Also take ${db}.main.flights for the source, if its rows are still there. Show the user the list, naming each Flight by its role (for example the "Ingest" Flight). Say that deleting a Flight also deletes its run history and logs, and that this can't be undone. Delete only after the user says to in this chat. Delete one Flight at a time, by id, with MotherDuck's delete-Flight call (MD_DELETE_FLIGHT), after checking that MD_GET_FLIGHT shows that name. Delete the "Delete source" Flight last. Never delete a Flight that isn't in that list, another source's Flight, or the "Notifier" Flight or the "Setup" Flight.`;
 
 /** The Overview's guide: only the leftover-Flights row and the context it needs (not the
  * per-source rules, which speak of "this source" and its listed Flights). */
@@ -212,6 +226,8 @@ const ASK: Record<ActionName, (target: string, source: string) => string> = {
   'recover-slot': (_, s) => `the "Recover slot" action on ${s}`,
   'skip-to-lsn': (_, s) => `the "Skip to LSN" action on ${s}`,
   'delete-source': (_, s) => `the "Delete source" action on ${s}`,
+  check: (_, s) => `the "Check the database" action on ${s}`,
+  start: (_, s) => `the "Plan and start" action on ${s}`,
 };
 
 /** The cue under an action. It always asks for a preview, so the agent's first step is the
@@ -226,3 +242,56 @@ export const askTypeChange = (table: string) =>
 /** The cue for a schema change that loses columns (approved, D): only the owner knows which. */
 export const askLostColumns = (table: string) =>
   `You can also ask the agent beside this Dive: “Which columns of ${table} were renamed or dropped?”`;
+
+// ── Setup ─────────────────────────────────────────────────────────────────────
+
+/** The setup guide's walkthrough (DRAFT, for the user): stops 0, A, B and C, which actions,
+ * and who acts. The agent delivers what this Dive can't show (the checklist, the script and
+ * the secret link are owner-only); the Dive's Setup page runs "Test the connection", "Check
+ * the database" and "Plan and start". */
+export const SETUP_WALKTHROUGH =
+  'Setting up a source takes four stops, driven by the org\'s "Setup" Flight (one per org, owned by the owner; its '
+  + 'actions take CDC_SOURCE_ID). Stop 0, the owner: ask the setup questions in this chat and show what setup will '
+  + 'store. If the "Setup" Flight is registered, after the owner says yes, run bootstrap, then '
+  + 'draft (a dry run, then the real run). If it isn\'t registered, create nothing: tell the owner it\'s missing, and '
+  + 'that docs/setup.md\'s stop 0 recreates it from the published stub, with an agent using the MotherDuck connector or '
+  + 'the CLI. Give the owner draft\'s checklist, script and secret link from the run\'s own result. Stop A, an admin: the server '
+  + 'checklist and one restart; then run reach. Stop B, the DBA: the script, then the password typed into the secret '
+  + 'form; then check (a dry run, then the real run). Stop C, the owner: start\'s dry run is the plan; show its plan '
+  + 'lines whole, and run start only after the owner says yes in this chat. When unsure where a setup stands, run '
+  + 'status with no CDC_SOURCE_ID.';
+
+/** Rule 1's scope for setup (DRAFT, for the user): the Dive's agent never creates a Flight,
+ * the "Setup" Flight included (bootstrap creates this Dive, so the Flight already exists). */
+export const SETUP_SCOPE =
+  'Act on setup only by running the "Setup" Flight\'s actions: bootstrap, draft, reach, check, start, status and '
+  + 'discard. Never create, edit, schedule or delete a Flight.';
+
+/** The agent's field checks before draft (DRAFT, for the user). */
+export const SETUP_FIELD_CHECKS =
+  'Before draft, check each answer\'s shape. Refuse a field that contains ://, password=, sslpassword=, a user:…@ form, '
+  + 'or several key=value pairs separated by spaces, and a host with any @, / or space. Name the field and say it looks '
+  + 'like a connection string; never repeat the value. A plain name such as passwordless-db is fine.';
+
+/** The setup guide's rows: its scope, the pasted-secret rule, the walkthrough, the field checks, the
+ * "Setup" Flight's id when known, and where to read. On the Setup page, and on the Overview
+ * while any setup is open. */
+export function setupRows(db = 'cdc_ops', setupFlight: string | null = null): GuideRow[] {
+  const rows: Omit<GuideRow, 'n'>[] = [
+    { kind: 'rule', name: 'scope', value: SETUP_SCOPE },
+    { kind: 'rule', name: 'secrets', value: PASTED_SECRET_RULE },
+    { kind: 'advice', name: 'Setting up a source', value: SETUP_WALKTHROUGH },
+    { kind: 'advice', name: 'Checking the answers', value: SETUP_FIELD_CHECKS },
+    ...(setupFlight ? [{ kind: 'flight' as const, name: 'setup', value: setupFlight }] : []),
+    { kind: 'context', name: 'ops database', value: `${db} (this Dive reads its share as "ops"); each source's setup is in ${db}.main.setup, results in ${db}.main.audit` },
+    { kind: 'context', name: 'reference', value: `Full reference: ${docsUrl('setup.md')}` },
+  ];
+  return rows.map((r, i) => ({ n: i + 1, ...r }));
+}
+
+/** The setup guide's query (setupRows). */
+export const setupSql = (db = 'cdc_ops', setupFlight: string | null = null): string =>
+  guideSql(setupRows(db, setupFlight), 'setting up a source with the "Setup" Flight. Follow these rows.');
+
+/** The setup guide's summary line (DRAFT, for the user). */
+export const SETUP_SUMMARY = 'What the agent beside this Dive is told about setting up a source';

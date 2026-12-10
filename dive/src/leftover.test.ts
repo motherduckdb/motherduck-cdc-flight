@@ -113,7 +113,7 @@ test('the row: in a guide with a "Delete source" Flight, and alone on the Overvi
   const row = guideRows('shop', { delete_source: 'd' }, 'ops_db').find((r) => r.name === LEFTOVER_NAME)!;
   assert.equal(row.value, LEFTOVER_ADVICE('ops_db'));
   assert.match(row.value, /ops_db\.main\.deleted_sources .* every ops_db\.main\.audit row with action = 'delete-source', dry_run = false .* the union of their result\.flights/);
-  assert.match(row.value, /Delete the "Delete source" Flight last\. Never delete a Flight that isn't in that list, another source's Flight, or the "Notifier" Flight\.$/);
+  assert.match(row.value, /Delete the "Delete source" Flight last\. Never delete a Flight that isn't in that list, another source's Flight, or the "Notifier" Flight or the "Setup" Flight\.$/);
   // the Overview: the row and its context, never the per-source rules
   const rows = leftoverRows('ops_db');
   assert.deepEqual(rows.map((r) => [r.kind, r.name]), [['advice', LEFTOVER_NAME], ['context', 'ops database'], ['context', 'reference']]);

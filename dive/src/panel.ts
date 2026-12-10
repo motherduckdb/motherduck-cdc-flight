@@ -1,7 +1,8 @@
 // The action panel's pure parts: the result box's words and the preview's observed facts
 // (kept out of action.tsx so they test without a browser runtime).
-import { ACTIONS, flightLiteral, needsNewPreview, TYPED_FIRST, type ActionInputs, type ActionName, type Phase, type ScheduleFlight } from './actions';
+import { ACTIONS, flightLiteral, needsNewPreview, SETUP_ACTIONS, TYPED_FIRST, type ActionInputs, type ActionName, type Phase, type ScheduleFlight } from './actions';
 import { PAGE, STATUS } from './theme';
+import { RESULT as SETUP_RESULT } from './setup/text';
 import type { MapColumns } from './model';
 
 /** `observed` as label/value pairs: keys in words, LSN numbers as X/Y, nested values compact. */
@@ -56,8 +57,15 @@ export const NAME: Record<ActionName, string> = {
   'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Change Dropped-Columns Setting', 'set-deletes': 'Change Delete Handling', 'exclude-columns': 'Change Excluded Columns',
   'resync-all': 'Resync', 'compact-now': 'Compaction', add: 'Enable', remove: 'Remove', quarantine: 'Quarantine',
   'recover-slot': 'Recover Slot', 'skip-to-lsn': 'Skip To LSN', 'delete-source': 'Delete Source',
+  check: 'Check the database', start: 'Plan and start',
 };
 export const nameOf = (spec: { action: ActionName; title?: string }) => (spec.title === 'Finish recovery' ? 'Finish Recovery' : NAME[spec.action]);
+/** The action in the result box's title, in sentence case ("Pause completed"; user,
+ * 2026-12-10). The panel's other lines keep NAME's title case ("Confirm Pause"). */
+export const resultNameOf = (spec: { action: ActionName; title?: string }) => {
+  const n = nameOf(spec);
+  return n.charAt(0) + n.slice(1).replace(/\b[A-Z][a-z]/g, (w) => w.toLowerCase());
+};
 
 export const RUNNING: Record<ActionName, string> = {
   pause: 'Pausing table sync', resume: 'Resuming table sync', retry: 'Retrying table sync', resync: 'Resyncing table',
@@ -66,6 +74,7 @@ export const RUNNING: Record<ActionName, string> = {
   'exclude-columns': 'Changing excluded columns',
   add: 'Enabling table', remove: 'Removing table', quarantine: 'Quarantining batch', 'recover-slot': 'Recovering slot',
   'skip-to-lsn': 'Skipping to LSN', 'delete-source': 'Deleting source',
+  check: 'Checking the database', start: 'Starting the source',
 };
 export const runningTitle = (spec: { action: ActionName; title?: string }) => (spec.title === 'Finish recovery' ? 'Finishing recovery' : RUNNING[spec.action]);
 
@@ -162,6 +171,7 @@ const ALREADY: Record<ActionName, string> = {
   remove: 'This table is already removed.', quarantine: 'This batch is already set aside.',
   'recover-slot': 'This source already has a working slot.', 'skip-to-lsn': 'This source is already past that position.',
   'delete-source': 'This source is already deleted.',
+  check: 'Nothing to do.', start: 'Nothing to do.',
 };
 
 /** A Flight refusal in plain words (its raw text stays in Run details). */
@@ -204,51 +214,54 @@ export function resultView(
   spec: { action: ActionName; verb: string; title?: string; inputs?: { table?: string } },
 ): ResultView {
   const r = phase.result;
-  const name = nameOf(spec);
+  const name = resultNameOf(spec);
   const where = spec.inputs?.table ? 'table' : 'source';
   const verbatim = VERBATIM.includes(spec.action);
   const reason = r?.detail ? `Reason: ${verbatim ? r.detail : plainReason(r.detail)}` : '';
   const remaining = r?.remaining ? `${r.remaining} more table${r.remaining === 1 ? '' : 's'} wait for a rebuild.` : '';
-  const blocked = { title: 'Blocked By Another Operation', text: `Conflicting action running on this ${where}. Please try again in a minute.`, next: '', bg: STATUS.stale.bg };
+  const blocked = { title: 'Blocked by another operation', text: `Conflicting action running on this ${where}. Please try again in a minute.`, next: '', bg: STATUS.stale.bg };
   if (phase.outcome === 'busy') return { ...blocked, again: true };
   if (phase.outcome === 'cancelled') return { title: 'Cancelled', text: 'The run was cancelled.', next: '', bg: PAGE, again: true };
   // waiting: the epoch and delete Flights, often a reader on the slot: keep the reason
   if (phase.outcome === 'waiting') return { ...blocked, text: reason || blocked.text, again: !phase.previewId };
   if (r?.status === 'drain_required')
-    return { title: 'Blocked By Another Operation', text: 'An open batch of changelogs must finish first. Please try again after the next sync.', next: '', bg: STATUS.stale.bg, again: true };
+    return { title: 'Blocked by another operation', text: 'An open batch of changelogs must finish first. Please try again after the next sync.', next: '', bg: STATUS.stale.bg, again: true };
   // A refusal with no audit row: the Flight rejected its inputs before acting; it writes a
   // row only once they parse, so which input and why is only in its run log (Run details).
   if (phase.outcome === 'refused' && !r)
-    return { title: 'Action Rejected', text: 'Flight inputs were rejected. The run’s log says which one and why (the run is in Run details).', next: '', bg: STATUS.needs_action.bg, again: true };
+    return { title: 'Action rejected', text: 'Flight inputs were rejected. The run’s log says which one and why (the run is in Run details).', next: '', bg: STATUS.needs_action.bg, again: true };
   if (phase.step === 'preview') {
-    if (phase.outcome === 'refused') return { title: 'Action Rejected', text: reason || 'The preview was refused.', next: '', bg: STATUS.needs_action.bg, again: true };
-    if (phase.outcome === 'failed') return { title: 'Preview Failed', text: reason || phase.message, next: '', bg: STATUS.needs_action.bg, again: true };
+    if (phase.outcome === 'refused') return { title: 'Action rejected', text: reason || 'The preview was refused.', next: '', bg: STATUS.needs_action.bg, again: true };
+    if (phase.outcome === 'failed') return { title: 'Preview failed', text: reason || phase.message, next: '', bg: STATUS.needs_action.bg, again: true };
     if (r?.status === 'already') return { title: 'Preview Actions', text: verbatim && r.detail ? r.detail : ALREADY[spec.action], next: '', bg: PAGE, again: false };
     return { title: 'No preview available', text: 'The preview ran but its result didn’t reach this page. Preview again; if this keeps happening, check Run details.', next: '', bg: STATUS.stale.bg, again: true };
   }
   if (phase.outcome === 'refused')
     return needsNewPreview(phase)
-      ? { title: 'Action Rejected', text: `${where === 'table' ? 'Table' : 'Source'} state changed since preview. Preview the action again to continue.`, next: '', bg: STATUS.needs_action.bg, again: true }
-      : { title: 'Action Rejected', text: reason, next: '', bg: STATUS.needs_action.bg, again: true };
+      ? { title: 'Action rejected', text: `${where === 'table' ? 'Table' : 'Source'} state changed since preview. Preview the action again to continue.`, next: '', bg: STATUS.needs_action.bg, again: true }
+      : { title: 'Action rejected', text: reason, next: '', bg: STATUS.needs_action.bg, again: true };
   if (phase.outcome === 'failed') return { title: 'Failed', text: r?.detail ? reason : phase.message, next: `Check the ${where}’s status before trying again.`, bg: STATUS.needs_action.bg, again: true };
-  if (!r) return { title: 'Result Unknown', text: 'Check status again in a few minutes.', next: '', bg: STATUS.stale.bg, again: true };
+  if (!r) return { title: 'Result unknown', text: 'Check status again in a few minutes.', next: '', bg: STATUS.stale.bg, again: true };
   if (r.status === 'already') {
     // Completed only when it is: Finish recovery always reports
     // `already`, and a leftover or kept slot means it is not done
     const steps = r.nextSteps ?? [];
     const leftover = steps.map((x) => /the previous slot (\S+) still exists and retains WAL/.exec(x)?.[1]).find(Boolean);
     const pending = steps.map((x) => /slot (\S+) was kept: run/.exec(x)?.[1]).find(Boolean);
-    if (leftover) return { title: 'Old Slot Still In Use', text: `The previous replication slot ${leftover} still has a reader and keeps retaining WAL. Use the "Finish recovery" action again once the reader stops.`, next: '', bg: STATUS.stale.bg, again: false };
-    if (pending) return { title: 'Recovery Not Finished', text: `Slot ${pending} was kept. Use the "${spec.title ?? ACTIONS[spec.action].label}" action again to finish.`, next: '', bg: STATUS.stale.bg, again: false };
+    if (leftover) return { title: 'Old slot still in use', text: `The previous replication slot ${leftover} still has a reader and keeps retaining WAL. Use the "Finish recovery" action again once the reader stops.`, next: '', bg: STATUS.stale.bg, again: false };
+    if (pending) return { title: 'Recovery not finished', text: `Slot ${pending} was kept. Use the "${spec.title ?? ACTIONS[spec.action].label}" action again to finish.`, next: '', bg: STATUS.stale.bg, again: false };
     if (spec.action === 'delete-source' && r.flights != null)
-      return { title: `${name} Completed`, text: deleteDoneText(r.flights, 'already'), next: scheduleLines(r.flights).join(' '), bg: PAGE, again: false };
-    return { title: `${name} Completed`, text: verbatim ? r.detail ?? '' : '', next: '', bg: PAGE, again: false };
+      return { title: `${name} completed`, text: deleteDoneText(r.flights, 'already'), next: scheduleLines(r.flights).join(' '), bg: PAGE, again: false };
+    return { title: `${name} completed`, text: verbatim ? r.detail ?? '' : '', next: '', bg: PAGE, again: false };
   }
-  if (verbatim && r.detail) return { title: `${name} ${r.triggered ? 'Started' : 'Completed'}`, text: r.detail, next: '', bg: r.triggered ? STATUS.rebuilding.bg : STATUS.ok.bg, again: false };
-  if (r.triggered) return { title: `${name} Started`, text: startedText(spec.action, r.triggered, /exact snapshot|kept aside/.test(r.detail ?? '')), next: remaining, bg: STATUS.rebuilding.bg, again: false };
+  // the Setup Flight's actions: the Dive's line for the result's code
+  if (SETUP_ACTIONS.includes(spec.action) && r.code && SETUP_RESULT[r.code])
+    return { title: `${name} completed`, text: SETUP_RESULT[r.code], next: '', bg: r.code.endsWith('_ok') ? STATUS.ok.bg : STATUS.stale.bg, again: false };
+  if (verbatim && r.detail) return { title: `${name} ${r.triggered ? 'started' : 'completed'}`, text: r.detail, next: '', bg: r.triggered ? STATUS.rebuilding.bg : STATUS.ok.bg, again: false };
+  if (r.triggered) return { title: `${name} started`, text: startedText(spec.action, r.triggered, /exact snapshot|kept aside/.test(r.detail ?? '')), next: remaining, bg: STATUS.rebuilding.bg, again: false };
   if (spec.action === 'delete-source')
-    return { title: `${name} Completed`, text: deleteDoneText(r.flights), next: scheduleLines(r.flights).join(' '), bg: STATUS.ok.bg, again: false };
-  return { title: `${name} Completed`, text: doneText(spec.action, spec.title), next: '', bg: STATUS.ok.bg, again: false };
+    return { title: `${name} completed`, text: deleteDoneText(r.flights), next: scheduleLines(r.flights).join(' '), bg: STATUS.ok.bg, again: false };
+  return { title: `${name} completed`, text: doneText(spec.action, spec.title), next: '', bg: STATUS.ok.bg, again: false };
 }
 
 /**
