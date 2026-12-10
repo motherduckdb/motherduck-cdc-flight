@@ -108,14 +108,53 @@ def drop_object(pg, item):
         return drop_heartbeat(pg, item)
 
 
+# The heartbeat's drop (one rule for delete-source's own drop, its DBA line and setup's
+# discard): one DO block, so one transaction. Under a short lock_timeout it takes the table's
+# ACCESS EXCLUSIVE lock (a timeout keeps it: busy), deletes this source's marker rows, and drops
+# the table only if no publication other than this source's includes it (pg_publication_tables,
+# so FOR ALL TABLES and TABLES IN SCHEMA count) and no rows remain but backfill's
+# (`backfill:<relation oid>`, which carry no source). A missing table is no error. It reports
+# its outcome as a NOTICE: HEARTBEAT_NOTICE + dropped | kept: in use | kept: busy.
+HEARTBEAT_NOTICE = "md_cdc heartbeat "
+HEARTBEAT_LOCK_TIMEOUT = "5s"
+HEARTBEAT_DBA = (
+    "DO $$ BEGIN IF to_regclass('{table}') IS NOT NULL THEN "
+    "PERFORM set_config('lock_timeout', '{timeout}', true); "
+    "BEGIN LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
+    "EXCEPTION WHEN lock_not_available THEN RAISE NOTICE '{notice}kept: busy'; RETURN; END; "
+    "DELETE FROM {table} WHERE id IN ({mine}); "
+    "IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = '{schema}' "
+    "AND tablename = '{name}'{other}) AND NOT EXISTS (SELECT 1 FROM {table} "
+    "WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; RAISE NOTICE '{notice}dropped'; "
+    "ELSE RAISE NOTICE '{notice}kept: in use'; END IF; END IF; END $$;"
+)
+
+
+def _marker_list(source_id):
+    return ", ".join(f"'{i}'" for i in (source_id, f"external:{source_id}"))
+
+
+def heartbeat_statement(heartbeat, source_id, publication=None):
+    """The DBA's statement for a source's heartbeat table (one shared rule, used by delete-source
+    and setup's discard): delete this source's marker rows, then drop the table only if no
+    publication (other than `publication`, when given) includes it and no rows remain other than
+    backfill's. One DO block, under the table's lock; a missing table is no error. `heartbeat`
+    is `schema.table` (identifiers checked by the caller's config). core.actions.delete_source
+    .heartbeat_dba_line reaches it through the adapter."""
+    schema, name = table_name(heartbeat)
+    other = f" AND pubname <> '{publication}'" if publication else ""
+    return HEARTBEAT_DBA.format(
+        table=f'"{schema}"."{name}"', schema=schema, name=name, mine=_marker_list(source_id),
+        other=other, timeout=HEARTBEAT_LOCK_TIMEOUT, notice=HEARTBEAT_NOTICE,
+    )  # fmt: skip
+
+
 def drop_heartbeat(pg, item):
     """This source's heartbeat, by the one shared rule: the same guarded DO block the DBA is
-    given (core delete_source.heartbeat_dba_line), run here. Its NOTICE says what happened:
+    given (heartbeat_statement), run here. Its NOTICE says what happened:
     'dropped', 'kept: in use', 'kept: busy' (the lock timed out), or 'absent'."""
-    from cdc_flight.core.actions.delete_source import HEARTBEAT_NOTICE, heartbeat_dba_line
-
     before = len(pg.notices)
-    query(pg, heartbeat_dba_line(item["name"], item["source_id"], item["publication"]))
+    query(pg, heartbeat_statement(item["name"], item["source_id"], item["publication"]))
     said = [
         n.split(HEARTBEAT_NOTICE, 1)[1].strip()
         for n in pg.notices[before:]

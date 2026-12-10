@@ -43,44 +43,13 @@ CAN_REPLICATE = (
 )
 
 TOMBSTONE = "deleted:{}"
-# The heartbeat's drop (one rule for delete-source's own drop, its DBA line and setup's
-# discard): one DO block, so one transaction. Under a short lock_timeout it takes the table's
-# ACCESS EXCLUSIVE lock (a timeout keeps it: busy), deletes this source's marker rows, and drops
-# the table only if no publication other than this source's includes it (pg_publication_tables,
-# so FOR ALL TABLES and TABLES IN SCHEMA count) and no rows remain but backfill's
-# (`backfill:<relation oid>`, which carry no source). A missing table is no error. It reports
-# its outcome as a NOTICE: HEARTBEAT_NOTICE + dropped | kept: in use | kept: busy.
-HEARTBEAT_NOTICE = "md_cdc heartbeat "
-HEARTBEAT_LOCK_TIMEOUT = "5s"
-HEARTBEAT_DBA = (
-    "DO $$ BEGIN IF to_regclass('{table}') IS NOT NULL THEN "
-    "PERFORM set_config('lock_timeout', '{timeout}', true); "
-    "BEGIN LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
-    "EXCEPTION WHEN lock_not_available THEN RAISE NOTICE '{notice}kept: busy'; RETURN; END; "
-    "DELETE FROM {table} WHERE id IN ({mine}); "
-    "IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = '{schema}' "
-    "AND tablename = '{name}'{other}) AND NOT EXISTS (SELECT 1 FROM {table} "
-    "WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; RAISE NOTICE '{notice}dropped'; "
-    "ELSE RAISE NOTICE '{notice}kept: in use'; END IF; END IF; END $$;"
-)
 
 
-def _marker_list(source_id):
-    return ", ".join(f"'{i}'" for i in (source_id, f"external:{source_id}"))
-
-
-def heartbeat_dba_line(heartbeat, source_id, publication=None):
-    """The DBA's statement for a source's heartbeat table (one shared rule, used by delete-source
-    and setup's discard): delete this source's marker rows, then drop the table only if no
-    publication (other than `publication`, when given) includes it and no rows remain other than
-    backfill's. One DO block, under the table's lock; a missing table is no error. `heartbeat`
-    is `schema.table` (identifiers checked by the caller's config)."""
-    schema, name = table_name(heartbeat)
-    other = f" AND pubname <> '{publication}'" if publication else ""
-    return HEARTBEAT_DBA.format(
-        table=f'"{schema}"."{name}"', schema=schema, name=name, mine=_marker_list(source_id),
-        other=other, timeout=HEARTBEAT_LOCK_TIMEOUT, notice=HEARTBEAT_NOTICE,
-    )  # fmt: skip
+def heartbeat_dba_line(heartbeat, source_id, publication=None, *, adapter):
+    """The one shared rule for a source's heartbeat table, as the DBA's statement (used by
+    delete-source and setup's discard; the source kind's adapter writes its SQL: PostgreSQL's
+    capture_objects.heartbeat_statement)."""
+    return adapter.heartbeat_statement(heartbeat, source_id, publication)
 
 
 @dataclass(frozen=True)
@@ -191,7 +160,11 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
             drop.append(item)
         else:
             # The DBA gets the same guarded block: it drops only if nothing else uses the table.
-            dba.append(heartbeat_dba_line(config.heartbeat, config.source_id, config.publication))
+            dba.append(
+                heartbeat_dba_line(
+                    config.heartbeat, config.source_id, config.publication, adapter=adapter
+                )
+            )
     if config.heartbeat_writer == "external":
         # A standby source: it owns only its slot on the standby. The heartbeat
         # job, publication and table are the DBA's, on the primary; never assumed ours.
@@ -288,7 +261,9 @@ def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_b
                     # The source is deleted below, so a re-run is `already`: the DBA gets the
                     # same guarded statement to run once the table is free.
                     dba.append(
-                        heartbeat_dba_line(item["name"], item["source_id"], item["publication"])
+                        heartbeat_dba_line(
+                            item["name"], item["source_id"], item["publication"], adapter=adapter
+                        )
                     )
             # The lifecycle now: deleting, written above or read at the start (a re-run).
             check_lifecycle("delete_finish", lifecycle_of(lifecycle or "deleting"))

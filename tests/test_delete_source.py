@@ -764,7 +764,9 @@ def test_the_dba_line_keeps_the_guard_when_another_source_appears_later(stores, 
 
 def test_the_heartbeat_dba_lines_are_one_shared_rule():
     """delete-source and setup's discard share these (one rule for a shared heartbeat)."""
-    line = ds.heartbeat_dba_line("public.md_cdc_heartbeat", "shop", "md_cdc_shop_pub")
+    line = ds.heartbeat_dba_line(
+        "public.md_cdc_heartbeat", "shop", "md_cdc_shop_pub", adapter=PostgresAdapter()
+    )
     assert line.startswith(
         'DO $$ BEGIN IF to_regclass(\'"public"."md_cdc_heartbeat"\') IS NOT NULL'
     )
@@ -774,7 +776,7 @@ def test_the_heartbeat_dba_lines_are_one_shared_rule():
     # After the source's own publication is gone (setup's discard), no exclusion is needed.
     assert (
         "pubname"
-        not in ds.heartbeat_dba_line("public.md_cdc_heartbeat", "shop")
+        not in ds.heartbeat_dba_line("public.md_cdc_heartbeat", "shop", adapter=PostgresAdapter())
         .split("pg_publication_tables")[1]
         .split(")")[0]
         .split("tablename")[1]
@@ -838,7 +840,7 @@ def test_a_schema_wide_publication_keeps_the_heartbeat(stores, populated):  # no
 def test_a_busy_heartbeat_is_kept_after_the_lock_timeout(stores, populated, pg_dsn, monkeypatch):  # noqa: F811
     source, _, ingest, log, _ = populated
     assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
-    monkeypatch.setattr(ds, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
+    monkeypatch.setattr(capture_objects, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
     holder = psycopg2.connect(pg_dsn)
     try:
         holder.cursor().execute(f"LOCK TABLE {ingest.heartbeat} IN ROW EXCLUSIVE MODE")
@@ -855,7 +857,7 @@ def test_a_busy_heartbeat_leaves_the_dba_its_statement(stores, populated, pg_dsn
     source, _, ingest, log, _ = populated
     assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
-    monkeypatch.setattr(ds, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
+    monkeypatch.setattr(capture_objects, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
     preview = go(populated, dry_run="1", **delete(ingest))
     holder = psycopg2.connect(pg_dsn)
     try:
