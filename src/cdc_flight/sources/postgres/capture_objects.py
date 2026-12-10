@@ -20,15 +20,48 @@ CAN_REPLICATE = (
 )
 
 
-# Who else uses a heartbeat table: every publication other than this source's that includes
-# it (pg_publication_tables expands FOR ALL TABLES and schema publications), and its rows
-# other than this source's markers. Backfill's rows (`backfill:<relation oid>`) carry no
-# source id; another source's backfill rows come with its publication, which already counts.
-OTHER_PUBLICATIONS = (
-    "SELECT DISTINCT pubname FROM pg_publication_tables WHERE schemaname=%s AND tablename=%s "
-    "AND pubname<>%s ORDER BY 1"
+# Who else uses a heartbeat table: every publication other than this source's that includes it,
+# read straight from the catalogs, never through pg_publication_tables (on PostgreSQL 16 it calls
+# pg_get_publication_tables per publication, which raises if another session drops one
+# mid-scan). One predicate, written once, used by heartbeat_users and inside HEARTBEAT_DBA:
+# - USERS: FOR ALL TABLES, FOR TABLE (pg_publication_rel), and a partition or partitioned table
+#   (kept: a publication of an ancestor would include it);
+# - SCHEMA_USERS: TABLES IN SCHEMA (pg_publication_namespace, PostgreSQL 15+, used only when that
+#   catalog exists).
+# The table is resolved with to_regclass, never a raising cast, so a table dropped elsewhere
+# mid-check reads as absent. {table} is a SQL literal of '"schema"."table"', {ours} of this
+# source's publication ('' when none: every publication counts).
+USERS = (
+    "SELECT p.pubname FROM pg_publication p, pg_class c WHERE c.oid = to_regclass({table}) "
+    "AND p.pubname <> {ours} AND (p.puballtables OR EXISTS (SELECT 1 FROM pg_publication_rel r "
+    "WHERE r.prpubid = p.oid AND r.prrelid = c.oid)) "
+    "UNION ALL SELECT '(partitioned)' FROM pg_class c WHERE c.oid = to_regclass({table}) "
+    "AND (c.relispartition OR c.relkind = 'p')"
 )
+SCHEMA_USERS = (
+    "SELECT p.pubname FROM pg_publication p JOIN pg_publication_namespace n ON n.pnpubid = p.oid "
+    "JOIN pg_class c ON c.relnamespace = n.pnnspid WHERE c.oid = to_regclass({table}) "
+    "AND p.pubname <> {ours}"
+)
+NAMESPACE_CATALOG = "SELECT to_regclass('pg_catalog.pg_publication_namespace') IS NOT NULL"
+# Backfill's rows (`backfill:<relation oid>`) carry no source id; another source's backfill rows
+# come with its publication, which already counts.
 OTHER_ROWS = "SELECT count(*) FROM {} WHERE id <> ALL(%s) AND id NOT LIKE 'backfill:%%'"
+
+
+def _literals(heartbeat, publication):
+    """The predicate's {table} and {ours} literals. Both names are checked here, where they're
+    written into SQL text, whatever the caller checked."""
+    schema, name = table_name(heartbeat)
+    if publication:
+        identifier(publication)
+    return f"""'"{schema}"."{name}"'""", f"'{publication or ''}'"
+
+
+def users_predicates(heartbeat, publication):
+    """(USERS, SCHEMA_USERS) for this heartbeat and this source's publication."""
+    table, ours = _literals(heartbeat, publication)
+    return USERS.format(table=table, ours=ours), SCHEMA_USERS.format(table=table, ours=ours)
 
 
 def marker_ids(source_id):
@@ -40,7 +73,11 @@ def heartbeat_users(pg, heartbeat, publication, source_id):
     """(other publications, other rows) of the heartbeat table; rows None when they can't be
     counted (then it counts as shared: never dropped)."""
     schema, name = table_name(heartbeat)
-    others = [r[0] for r in query(pg, OTHER_PUBLICATIONS, [schema, name, publication])]
+    users, schema_users = users_predicates(heartbeat, publication)
+    found = {r[0] for r in query(pg, users)}
+    if query(pg, NAMESPACE_CATALOG)[0][0]:
+        found |= {r[0] for r in query(pg, schema_users)}
+    others = sorted(found)
     try:
         rows = query(
             pg,
@@ -111,8 +148,9 @@ def drop_object(pg, item):
 # The heartbeat's drop (one rule for delete-source's own drop, its DBA line and setup's
 # discard): one DO block, so one transaction. Under a short lock_timeout it takes the table's
 # ACCESS EXCLUSIVE lock (a timeout keeps it: busy), deletes this source's marker rows, and drops
-# the table only if no publication other than this source's includes it (pg_publication_tables,
-# so FOR ALL TABLES and TABLES IN SCHEMA count) and no rows remain but backfill's
+# the table only if no publication other than this source's includes it (USERS and
+# SCHEMA_USERS: FOR ALL TABLES, FOR TABLE, TABLES IN SCHEMA, and a partition or partitioned
+# table counts as in use) and no rows remain but backfill's
 # (`backfill:<relation oid>`, which carry no source). A missing table is no error.
 # Every path reports its outcome twice: a NOTICE (HEARTBEAT_NOTICE + the outcome) for a DBA's
 # psql, with client_min_messages forced to notice inside the block, and the session setting
@@ -123,15 +161,18 @@ HEARTBEAT_NOTICE = "md_cdc heartbeat "
 HEARTBEAT_OUTCOME = "md_cdc.heartbeat_outcome"
 HEARTBEAT_LOCK_TIMEOUT = "5s"
 HEARTBEAT_DBA = (
-    "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+    "DO $$ DECLARE used boolean := false; "
+    "BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
     "PERFORM set_config('{outcome}', '', false); "
     "IF to_regclass('{table}') IS NOT NULL THEN "
     "PERFORM set_config('lock_timeout', '{timeout}', true); "
     "BEGIN LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
     "EXCEPTION WHEN lock_not_available THEN {busy} RETURN; END; "
     "DELETE FROM {table} WHERE id IN ({mine}); "
-    "IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = '{schema}' "
-    "AND tablename = '{name}'{other}) AND NOT EXISTS (SELECT 1 FROM {table} "
+    "used := EXISTS ({users}); "
+    "IF NOT used AND {namespace_catalog} THEN "
+    "EXECUTE $q$SELECT EXISTS ({schema_users})$q$ INTO used; END IF; "
+    "IF NOT used AND NOT EXISTS (SELECT 1 FROM {table} "
     "WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; {dropped} "
     "ELSE {in_use} END IF; "
     "ELSE {absent} END IF; END $$;"
@@ -162,10 +203,12 @@ def heartbeat_statement(heartbeat, source_id, publication=None):
     identifier(source_id)
     if publication:
         identifier(publication)
-    other = f" AND pubname <> '{publication}'" if publication else ""
+    users, schema_users = users_predicates(heartbeat, publication)
     return HEARTBEAT_DBA.format(
-        table=f'"{schema}"."{name}"', schema=schema, name=name, mine=_marker_list(source_id),
-        other=other, timeout=HEARTBEAT_LOCK_TIMEOUT, outcome=HEARTBEAT_OUTCOME,
+        table=f'"{schema}"."{name}"', mine=_marker_list(source_id), users=users,
+        schema_users=schema_users,
+        namespace_catalog="to_regclass('pg_catalog.pg_publication_namespace') IS NOT NULL",
+        timeout=HEARTBEAT_LOCK_TIMEOUT, outcome=HEARTBEAT_OUTCOME,
         busy=_report("kept: busy"), dropped=_report("dropped"), in_use=_report("kept: in use"),
         absent=_report("absent"),
     )  # fmt: skip
