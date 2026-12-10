@@ -101,15 +101,97 @@ def test_a_role_that_isnt_a_plain_identifier_is_refused_before_any_sql(role):
         pg_setup.role_drop_statement(role)
 
 
-@pytest.mark.parametrize(
-    "text", ["cdc_shop", HOSTILE, "a$md_cdc_$b", "$$", "x$md_cdc_" + "0" * 64 + "$y"]
-)
-def test_the_dollar_tag_never_appears_in_its_text(text):
-    tag = pg_setup._dollar_tag(text)
-    assert tag.startswith("$md_cdc_") and tag.endswith("$") and tag not in text
-
-
-def test_the_role_block_ends_with_its_own_tag():
+def test_the_role_block_is_one_dollar_quoted_do():
     statement = pg_setup.role_drop_statement("cdc_shop")
     tag = statement.split(" ", 2)[1]
-    assert statement.startswith("DO $md_cdc_") and statement.rstrip().endswith(f"END {tag};")
+    assert statement.startswith(f"DO {tag} BEGIN") and statement.rstrip().endswith(f"END {tag};")
+    assert statement.count(tag) == 2
+
+
+# --- dollar quoting: every generated DO block -------------------------------------------------
+
+DD = "$" + "$"
+TAGGED = "$md_cdc_0123abcd$"
+HOSTILE_TEXTS = [
+    f"x{DD}; DROP TABLE public.canary; DO {DD}BEGIN",
+    f"y{TAGGED}; DROP TABLE public.canary; --",
+    "o'brien; DROP TABLE public.canary; --",
+    'a"b; DROP TABLE public.canary;',
+    "$",
+    "ends with $md_cdc_",
+]
+
+
+@pytest.mark.parametrize("text", HOSTILE_TEXTS)
+def test_dollar_quote_never_lets_the_body_end_early(text):
+    """The quoted body is exactly the text: the closing tag's first occurrence is the end."""
+    quoted = pg_setup.dollar_quote(text)
+    tag = quoted[: quoted.index("$", 1) + 1]
+    assert quoted == f"{tag}{text}{tag}"
+    assert (text + tag).find(tag) == len(text)
+
+
+def test_dollar_quote_keeps_two_dollar_signs_for_a_body_without_any():
+    assert pg_setup.dollar_quote(" BEGIN NULL; END ") == f"{DD} BEGIN NULL; END {DD}"
+
+
+def _canary_script(text):
+    """A DO block whose body carries `text` only inside a quoted literal, the way a generated
+    statement carries a name."""
+    literal = "'" + text.replace("'", "''") + "'"
+    return f"DO {pg_setup.dollar_quote(f' BEGIN RAISE NOTICE %, {literal}; END ')};".replace(
+        "NOTICE %,", "NOTICE '%',"
+    )
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("text", HOSTILE_TEXTS)
+def test_hostile_text_in_a_do_body_runs_nothing_else(private_pg_database, text):
+    con = admin(private_pg_database)
+    try:
+        run(con, "CREATE TABLE public.canary(id int)")
+        run(con, _canary_script(text))
+        with con.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.canary') IS NOT NULL")
+            assert cur.fetchone()[0]
+    finally:
+        con.close()
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("text", HOSTILE_TEXTS)
+def test_hostile_text_in_a_do_body_through_real_psql(private_pg_database, text):
+    """The same through psql's own statement splitter, as a DBA runs the lines."""
+    import shutil
+    import subprocess
+
+    psql = shutil.which("psql")
+    if psql is None:
+        pytest.skip("no psql on this host")
+    con = admin(private_pg_database)
+    try:
+        run(con, "CREATE TABLE public.canary(id int)")
+        subprocess.run(
+            [psql, "-X", "-v", "ON_ERROR_STOP=1", private_pg_database],
+            input=_canary_script(text) + "\n",
+            text=True,
+            check=True,
+            capture_output=True,
+        )
+        with con.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.canary') IS NOT NULL")
+            assert cur.fetchone()[0]
+    finally:
+        con.close()
+
+
+@pytest.mark.parametrize("source", HOSTILE_TEXTS + ["Shop", "1shop"])
+def test_the_heartbeat_block_refuses_a_source_id_that_isnt_an_identifier(source):
+    with pytest.raises(ValueError):
+        pg_setup.heartbeat_statement("public.md_cdc_heartbeat", source, None)
+
+
+def test_the_heartbeat_block_for_an_identifier_is_one_dollar_quoted_do():
+    statement = pg_setup.heartbeat_statement("public.md_cdc_heartbeat", "shop", "md_cdc_shop_pub")
+    assert statement.startswith(f"DO {DD} BEGIN") and statement.endswith(f"END {DD};")
+    assert statement.count(DD) == 2

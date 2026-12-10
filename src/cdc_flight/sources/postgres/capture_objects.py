@@ -125,7 +125,7 @@ HEARTBEAT_NOTICE = "md_cdc heartbeat "
 HEARTBEAT_OUTCOME = "md_cdc.heartbeat_outcome"
 HEARTBEAT_LOCK_TIMEOUT = "5s"
 HEARTBEAT_DBA = (
-    "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+    "BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
     "PERFORM set_config('{outcome}', '', false); "
     "IF to_regclass('{table}') IS NOT NULL THEN "
     "PERFORM set_config('lock_timeout', '{timeout}', true); "
@@ -136,7 +136,7 @@ HEARTBEAT_DBA = (
     "AND tablename = '{name}'{other}) AND NOT EXISTS (SELECT 1 FROM {table} "
     "WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; {dropped} "
     "ELSE {in_use} END IF; "
-    "ELSE {absent} END IF; END $$;"
+    "ELSE {absent} END IF; END"
 )
 
 
@@ -165,12 +165,13 @@ def heartbeat_statement(heartbeat, source_id, publication=None):
     if publication:
         identifier(publication)
     other = f" AND pubname <> '{publication}'" if publication else ""
-    return HEARTBEAT_DBA.format(
+    body = HEARTBEAT_DBA.format(
         table=f'"{schema}"."{name}"', schema=schema, name=name, mine=_marker_list(source_id),
         other=other, timeout=HEARTBEAT_LOCK_TIMEOUT, outcome=HEARTBEAT_OUTCOME,
         busy=_report("kept: busy"), dropped=_report("dropped"), in_use=_report("kept: in use"),
         absent=_report("absent"),
     )  # fmt: skip
+    return f"DO {dollar_quote(' ' + body + ' ')};"
 
 
 def drop_heartbeat(pg, item):
@@ -198,32 +199,36 @@ def publication_drop_statement(publication):
 _ROLE = re.compile(r"[a-z][a-z0-9_]{0,62}")
 
 
-def _dollar_tag(*texts):
-    """A dollar-quote tag that appears in none of `texts`, so no name can end the quoted body
-    early (a role named with "$$" would otherwise close a $$ body and run its rest as SQL)."""
+def dollar_quote(body):
+    """`body` in dollar quotes whose tag it can't end: two dollar signs when the body has no
+    dollar sign at all (every body whose names are identifiers), else a $md_cdc_<hex>$ tag whose
+    first occurrence in body + tag is the closing one. The rule for every generated DO block
+    (setup's DBA lines, delete-source's heartbeat): text a person typed never ends the quoted
+    body early."""
+    if "$" not in body:
+        return f"$${body}$$"
     import hashlib
 
-    seed = hashlib.sha256("\0".join(texts).encode()).hexdigest()
+    seed = hashlib.sha256(body.encode()).hexdigest()
     for size in range(8, len(seed) + 1):
         tag = f"$md_cdc_{seed[:size]}$"
-        if not any(tag in text for text in texts):
-            return tag
-    raise ValueError("no dollar-quote tag fits")  # unreachable: a 64-hex tag in a role name
+        if (body + tag).find(tag) == len(body):
+            return f"{tag}{body}{tag}"
+    raise ValueError("no dollar-quote tag fits")  # unreachable: 64 hex digits
 
 
 def role_drop_statement(role):
     """The default role's drop, behind an ownership guard that raises, so the script stops under
     psql's ON_ERROR_STOP if the role owns anything. DROP OWNED then revokes its grants and drops
     the policies that name only it; a privilege left in another database makes DROP ROLE refuse.
-    Only a plain identifier is accepted (the same rule as the heartbeat's names): a name is never
-    embedded in a DO body otherwise. The body's dollar tag is also one the name doesn't contain."""
+    Only a plain identifier is accepted (the same rule as the heartbeat's names), and the body is
+    dollar-quoted by dollar_quote."""
     if not _ROLE.fullmatch(role or ""):
         raise ValueError("the role to drop must be a plain identifier: [a-z][a-z0-9_]{0,62}")
     name = "'" + role.replace("'", "''") + "'"
     quoted = ('"' + role.replace('"', '""') + '"').replace("'", "''")
-    tag = _dollar_tag(role)
-    return (
-        f"DO {tag} BEGIN\n"
+    body = (
+        " BEGIN\n"
         f"  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = {name}) THEN\n"
         "    IF EXISTS (SELECT 1 FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid\n"
         f"               WHERE r.rolname = {name} AND d.refclassid = 'pg_authid'::regclass"
@@ -233,5 +238,6 @@ def role_drop_statement(role):
         f"    EXECUTE 'DROP OWNED BY {quoted}';\n"
         f"    EXECUTE 'DROP ROLE {quoted}';\n"
         "  END IF;\n"
-        f"END {tag};"
+        "END "
     )
+    return f"DO {dollar_quote(body)};"
