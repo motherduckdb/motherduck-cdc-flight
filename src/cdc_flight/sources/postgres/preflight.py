@@ -1225,6 +1225,24 @@ def _report_server(con, slot):
     ]
 
 
+# The approved text for a leftover slot (owner-only: it names the slot), with its guarded drop.
+SLOT_LEFTOVER = (
+    "A replication slot {slot} already exists on your PostgreSQL server, left by an earlier setup "
+    "of {source}. Setup won't reuse it, because nothing would ever drop it. A DBA checks that "
+    "nothing reads it and drops it: {drop} Then run the check again."
+)
+
+
+def slot_leftover_text(config):
+    """SLOT_LEFTOVER for this source, with the DBA's guarded drop (printed, never executed).
+    config.slot is an identifier (IngestConfig checks it), so it quotes as a literal."""
+    drop = (
+        "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots "
+        f"WHERE slot_name = '{config.slot}' AND NOT active;"
+    )
+    return SLOT_LEFTOVER.format(slot=config.slot, source=config.source_id, drop=drop)
+
+
 def report(config, *, identity_default=True):
     """Report mode: what the first preflight would find, creating nothing.
 
@@ -1265,9 +1283,12 @@ def report(config, *, identity_default=True):
         dict(id="tables", ok=bool(tables) and good == len(tables), value=f"{good}/{len(tables)}"),
         dict(id="rehearsal", ok=rehearsal is None, value=None),
     ]
+    full = dict(rehearsal=rehearsal, tables=tables, client_addr=client)
+    if not next(i["ok"] for i in items if i["id"] == "slot_leftover"):
+        full["slot_leftover"] = slot_leftover_text(config)
     return dict(
         status="report",
         ready=all(i["ok"] for i in items if i["id"] != "wal_cap"),
         check=items,
-        full=dict(rehearsal=rehearsal, tables=tables, client_addr=client),
+        full=full,
     )

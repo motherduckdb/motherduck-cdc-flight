@@ -173,7 +173,7 @@ def main():
     adapter = kinds.resolved().adapter()
     mode = create_objects_mode() if args.command == "preflight" else None
     if mode == REPORT:
-        return preflight_report(config, adapter)
+        return preflight_report(config, adapter=adapter)
     if args.command == "preflight":
         with duckdb.connect("md:") as bootstrap:
             bootstrap.execute(f"CREATE DATABASE IF NOT EXISTS {quoted(config.database)}")
@@ -334,7 +334,7 @@ def create_objects_mode():
     return value or None
 
 
-def preflight_report(config, adapter):
+def preflight_report(config, *, adapter):
     """Report mode (preflight.report): one JSON line to the run's own log, which only the owner
     reads, and nothing else. No MotherDuck connection: no store, no cdc_ops status or run-log
     row, so a source not yet set up stays out of every operations table (the alert view builds

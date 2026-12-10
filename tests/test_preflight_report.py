@@ -153,6 +153,14 @@ def test_a_leftover_slot_fails_until_dropped_then_preflight_creates_its_own(priv
         items = {i["id"]: i for i in out["check"]}
         assert items["slot_leftover"] == dict(id="slot_leftover", ok=False, value="exists")
         assert out["ready"] is False
+        assert out["full"]["slot_leftover"] == (
+            "A replication slot md_cdc_rpt already exists on your PostgreSQL server, left by an "
+            "earlier setup of rpt. Setup won't reuse it, because nothing would ever drop it. A DBA "
+            "checks that nothing reads it and drops it: SELECT pg_drop_replication_slot(slot_name) "
+            "FROM pg_replication_slots WHERE slot_name = 'md_cdc_rpt' AND NOT active; Then run the "
+            "check again."
+        )
+        assert "md_cdc_rpt" not in json.dumps(out["check"])
         # Without the check, preflight would adopt it: created.slot stays false.
         assert (
             preflight.check(cfg, create_objects=True, identity_default=True).created.get("slot")
@@ -161,6 +169,7 @@ def test_a_leftover_slot_fails_until_dropped_then_preflight_creates_its_own(priv
         run(con, "SELECT pg_drop_replication_slot('md_cdc_rpt')")
         out = preflight.report(cfg)
         assert {i["id"]: i for i in out["check"]}["slot_leftover"]["ok"] is True
+        assert "slot_leftover" not in out["full"]
         assert out["ready"] is True, out
         assert preflight.check(cfg, create_objects=True, identity_default=True).created == {
             "slot": True
