@@ -3,6 +3,7 @@
 Real PostgreSQL (`populated`) and a local change log.
 """
 
+import contextlib
 import json
 import time
 import uuid
@@ -749,7 +750,8 @@ def test_the_dba_line_keeps_the_guard_when_another_source_appears_later(stores, 
     preview = go(populated, dry_run="1", **delete(ingest))
     [line] = [d for d in preview["dba"] if "LOCK TABLE" in d]
     assert line.startswith(
-        "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+        "DO $$ DECLARE used boolean := false; "
+        "BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
     )
     pub = share_heartbeat(source, ingest)
     try:
@@ -770,21 +772,17 @@ def test_the_heartbeat_dba_lines_are_one_shared_rule():
         "public.md_cdc_heartbeat", "shop", "md_cdc_shop_pub", adapter=PostgresAdapter()
     )
     assert line.startswith(
-        "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+        "DO $$ DECLARE used boolean := false; "
+        "BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
         "PERFORM set_config('md_cdc.heartbeat_outcome', '', false); "
         'IF to_regclass(\'"public"."md_cdc_heartbeat"\') IS NOT NULL'
     )
     assert 'LOCK TABLE "public"."md_cdc_heartbeat" IN ACCESS EXCLUSIVE MODE' in line
     assert "id IN ('shop', 'external:shop')" in line and "pubname <> 'md_cdc_shop_pub'" in line
     assert "id NOT LIKE 'backfill:%'" in line and line.endswith("END $$;")
-    # After the source's own publication is gone (setup's discard), no exclusion is needed.
-    assert (
-        "pubname"
-        not in ds.heartbeat_dba_line("public.md_cdc_heartbeat", "shop", adapter=PostgresAdapter())
-        .split("pg_publication_tables")[1]
-        .split(")")[0]
-        .split("tablename")[1]
-    )
+    # After the source's own publication is gone (setup's discard), every publication counts.
+    bare = ds.heartbeat_dba_line("public.md_cdc_heartbeat", "shop", adapter=PostgresAdapter())
+    assert "p.pubname <> ''" in bare and "md_cdc_shop_pub" not in bare
 
 
 def heartbeat_drop(source, ingest, publication=None):
@@ -949,3 +947,141 @@ def test_a_hardened_connection_still_reads_dropped(stores, populated, monkeypatc
     query(source.con, f'DROP PUBLICATION IF EXISTS "{ingest.publication}"')
     assert heartbeat_drop(source, ingest) == "dropped" and not heartbeat(source, ingest)
     assert heartbeat_drop(source, ingest) == "absent"
+
+
+class _NoSetting:
+    """A connection whose statement runs, but whose outcome setting reads back empty."""
+
+    def __init__(self):
+        self.statements = []
+
+    def cursor(self):
+        outer = self
+
+        class Cursor:
+            description = None
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def execute(self, statement, params=None):
+                outer.statements.append(statement)
+                self.description = (
+                    [("x",)] if statement.startswith("SELECT current_setting") else None
+                )
+
+            def fetchall(self):
+                return [("",)]
+
+        return Cursor()
+
+
+def test_an_empty_outcome_reads_unknown_never_absent():
+    con = _NoSetting()
+    item = dict(
+        kind="heartbeat", name="public.md_cdc_heartbeat", source_id="shop", publication="pub"
+    )
+    assert capture_objects.drop_heartbeat(con, item) == "unknown"
+    assert con.statements[0].startswith("DO $$") and "current_setting" in con.statements[1]
+
+
+@LOCAL
+@PG
+def test_an_unknown_outcome_leaves_the_dba_its_statement(stores, populated, monkeypatch):  # noqa: F811
+    """No outcome read back is treated like kept: busy: the source is deleted, so the DBA gets
+    the guarded statement."""
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    ours(log)
+    real = PostgresAdapter.drop_capture_object
+
+    def drop(self, session, item):
+        return "unknown" if item["kind"] == "heartbeat" else real(self, session, item)
+
+    monkeypatch.setattr(PostgresAdapter, "drop_capture_object", drop)
+    preview = go(populated, dry_run="1", **delete(ingest))
+    done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
+    [item] = [d for d in done["dropped"] if d["kind"] == "heartbeat"]
+    assert item["outcome"] == "unknown"
+    assert any(d.startswith("DO $$") for d in done["dba"])
+
+
+def test_neither_statement_reads_pg_publication_tables():
+    """pg_publication_tables calls pg_get_publication_tables per publication, which raises on
+    PostgreSQL 16 when another session drops a publication mid-scan: the catalogs instead."""
+    users, schema_users = capture_objects.users_predicates("public.md_cdc_heartbeat", "pub")
+    statement = capture_objects.heartbeat_statement("public.md_cdc_heartbeat", "shop", "pub")
+    for text in (users, schema_users, statement):
+        assert "pg_publication_tables" not in text and "pg_get_publication_tables" not in text
+        assert "::regclass" not in text and "::regnamespace" not in text  # no raising casts
+    # PG13/14 have no pg_publication_namespace: it's only queried inside the EXECUTE (a name
+    # in to_regclass's string literal is never parsed as a relation).
+    assert "JOIN pg_publication_namespace" not in statement.split("EXECUTE")[0]
+    assert "JOIN pg_publication_namespace" in statement.split("EXECUTE")[1]
+
+
+@contextlib.contextmanager
+def private_database(pg_dsn):
+    """A throwaway database: DDL and publications here never reach the shared test database,
+    whose other tests create replication slots (a concurrent CREATE there can wedge a new
+    slot's first decode)."""
+    import uuid as _uuid
+
+    from psycopg2.extensions import make_dsn, parse_dsn
+
+    name = f"cdc_hb_{_uuid.uuid4().hex[:10]}"
+    admin = psycopg2.connect(pg_dsn)
+    admin.autocommit = True
+    admin.cursor().execute(f'CREATE DATABASE "{name}"')
+    try:
+        con = psycopg2.connect(make_dsn(**dict(parse_dsn(pg_dsn), dbname=name)))
+        con.autocommit = True
+        try:
+            yield con
+        finally:
+            con.close()
+    finally:
+        admin.cursor().execute(f'DROP DATABASE IF EXISTS "{name}"')
+        admin.close()
+
+
+@PG
+def test_a_partitioned_heartbeat_is_always_kept(pg_dsn):
+    """A publication of an ancestor would include a partition: never dropped."""
+    with private_database(pg_dsn) as con:
+        query(con, "CREATE TABLE public.hbp (id text, marker text) PARTITION BY LIST (id)")
+        query(con, "CREATE TABLE public.hbp_a PARTITION OF public.hbp FOR VALUES IN ('a')")
+        for name in ("hbp", "hbp_a"):
+            item = dict(
+                kind="heartbeat", name=f"public.{name}", source_id="shop", publication="mine"
+            )
+            assert capture_objects.drop_object(con, item) == "kept: in use"
+        assert query(con, "SELECT to_regclass('public.hbp_a')")[0][0] is not None
+
+
+@PG
+def test_a_for_all_tables_publication_keeps_the_heartbeat(pg_dsn):
+    """FOR ALL TABLES, in a private database so no other test's tables are published."""
+    with private_database(pg_dsn) as con:
+        query(con, "CREATE TABLE public.hb (id text PRIMARY KEY, marker text NOT NULL)")
+        query(con, "CREATE PUBLICATION everything FOR ALL TABLES")
+        item = dict(kind="heartbeat", name="public.hb", source_id="shop", publication="mine")
+        assert capture_objects.heartbeat_users(con, "public.hb", "mine", "shop")[0] == [
+            "everything"
+        ]
+        assert capture_objects.drop_object(con, item) == "kept: in use"
+        query(con, "DROP PUBLICATION everything")
+        assert capture_objects.drop_object(con, item) == "dropped"
+
+
+@pytest.mark.parametrize("publication", ["x'; DROP TABLE y; --", "Pub", "a b"])
+def test_the_predicate_checks_the_publication_itself(publication):
+    """The publication is written into SQL text: users_predicates refuses a non-identifier
+    whatever its caller checked."""
+    with pytest.raises(ValueError):
+        capture_objects.users_predicates("public.md_cdc_heartbeat", publication)
+    with pytest.raises(ValueError):
+        capture_objects.users_predicates("public.x'; DROP", "pub")
