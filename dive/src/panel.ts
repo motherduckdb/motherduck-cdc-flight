@@ -47,19 +47,25 @@ export function deleteLists(drops: unknown, dba: unknown): { drops: string[]; db
 
 /** The result box: the run's outcome in the design's words (Action.dc.html, "Result"). */
 /**
- * The panel's words per action (the first copy round's themes, extended to every action). NAME is the action in sentence case ("Pause
- * completed"); RUNNING the progressive title while it runs; DONE the past-tense restatement
+ * The panel's words per action (the first copy round's themes, extended to every action). NAME is the action in title case ("Pause
+ * Completed"); RUNNING the progressive title while it runs; DONE the past-tense restatement
  * of its Impact; STARTED what a run that started another Flight did; ALREADY a preview's
  * "nothing to do". The Flight's own text stays in Run details.
  */
 export const NAME: Record<ActionName, string> = {
-  pause: 'Pause', resume: 'Resume', retry: 'Retry', resync: 'Resync', 'start-from-log': 'Start from log',
-  'map-columns': 'Resolve missing columns', 'set-dropped-columns': 'Change dropped-columns setting', 'set-deletes': 'Change delete handling', 'exclude-columns': 'Change excluded columns',
+  pause: 'Pause', resume: 'Resume', retry: 'Retry', resync: 'Resync', 'start-from-log': 'Start From Log',
+  'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Change Dropped-Columns Setting', 'set-deletes': 'Change Delete Handling', 'exclude-columns': 'Change Excluded Columns',
   'resync-all': 'Resync', 'compact-now': 'Compaction', add: 'Enable', remove: 'Remove', quarantine: 'Quarantine',
-  'recover-slot': 'Recover slot', 'skip-to-lsn': 'Skip to LSN', 'delete-source': 'Delete source',
+  'recover-slot': 'Recover Slot', 'skip-to-lsn': 'Skip To LSN', 'delete-source': 'Delete Source',
   check: 'Check the database', start: 'Plan and start',
 };
-export const nameOf = (spec: { action: ActionName; title?: string }) => (spec.title === 'Finish recovery' ? 'Finish recovery' : NAME[spec.action]);
+export const nameOf = (spec: { action: ActionName; title?: string }) => (spec.title === 'Finish recovery' ? 'Finish Recovery' : NAME[spec.action]);
+/** The action in the result box's title, in sentence case ("Pause completed"; user,
+ * 2026-12-10). The panel's other lines keep NAME's title case ("Confirm Pause"). */
+export const resultNameOf = (spec: { action: ActionName; title?: string }) => {
+  const n = nameOf(spec);
+  return n.charAt(0) + n.slice(1).replace(/\b[A-Z][a-z]/g, (w) => w.toLowerCase());
+};
 
 export const RUNNING: Record<ActionName, string> = {
   pause: 'Pausing table sync', resume: 'Resuming table sync', retry: 'Retrying table sync', resync: 'Resyncing table',
@@ -208,7 +214,7 @@ export function resultView(
   spec: { action: ActionName; verb: string; title?: string; inputs?: { table?: string } },
 ): ResultView {
   const r = phase.result;
-  const name = nameOf(spec);
+  const name = resultNameOf(spec);
   const where = spec.inputs?.table ? 'table' : 'source';
   const verbatim = VERBATIM.includes(spec.action);
   const reason = r?.detail ? `Reason: ${verbatim ? r.detail : plainReason(r.detail)}` : '';
@@ -227,7 +233,7 @@ export function resultView(
   if (phase.step === 'preview') {
     if (phase.outcome === 'refused') return { title: 'Action rejected', text: reason || 'The preview was refused.', next: '', bg: STATUS.needs_action.bg, again: true };
     if (phase.outcome === 'failed') return { title: 'Preview failed', text: reason || phase.message, next: '', bg: STATUS.needs_action.bg, again: true };
-    if (r?.status === 'already') return { title: 'Preview actions', text: verbatim && r.detail ? r.detail : ALREADY[spec.action], next: '', bg: PAGE, again: false };
+    if (r?.status === 'already') return { title: 'Preview Actions', text: verbatim && r.detail ? r.detail : ALREADY[spec.action], next: '', bg: PAGE, again: false };
     return { title: 'No preview available', text: 'The preview ran but its result didn’t reach this page. Preview again; if this keeps happening, check Run details.', next: '', bg: STATUS.stale.bg, again: true };
   }
   if (phase.outcome === 'refused')

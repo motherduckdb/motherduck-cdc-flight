@@ -19,7 +19,7 @@ test('results read in the copy round’s words', () => {
   const already = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'already', detail: 'x' }, message: '' }, pause);
   assert.deepEqual([already.title, already.text, already.next], ['Pause completed', '', '']);
   const nothing = resultView({ kind: 'finished', step: 'preview', outcome: 'ok', result: { status: 'already' }, message: '' }, pause);
-  assert.deepEqual([nothing.title, nothing.text], ['Preview actions', 'This table is already paused.']);
+  assert.deepEqual([nothing.title, nothing.text], ['Preview Actions', 'This table is already paused.']);
   const prefused = resultView({ kind: 'finished', step: 'preview', outcome: 'refused', result: { status: 'refused', detail: 'public.accounts: it is paused: resume it instead' }, message: '' }, pause);
   assert.deepEqual([prefused.title, prefused.text], ['Action rejected', 'Reason: This table is paused. Use the "Resume" action first.']);
   const unknown = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: null, message: '' }, pause);

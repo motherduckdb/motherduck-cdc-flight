@@ -15,7 +15,7 @@ import type { SourceRow, TableRow } from '../src/model';
 import { OptionCard } from '../src/screens/drawer';
 import { compactSpec, DangerCard, dangerCards, resyncNextSpec } from '../src/screens/source';
 import { caps, CSS, INK, MONO, MUTED, PAGE } from '../src/theme';
-import { doneText, NAME, runningTitle } from '../src/panel';
+import { doneText, NAME, resultNameOf, runningTitle } from '../src/panel';
 
 const NOW = Date.now();
 const MIN = 60_000;
@@ -131,7 +131,7 @@ function snaps(e: Entry): Snap[] {
     out.push({ n: 2, label: 'Before the preview (typed first, text typed in)', ids: ['typed.would', 'typed.cost', 'typed.prompt', 'typed.btn', `${p}.typed`, `${p}.would`], state: { ...base } });
   out.push(
     { n: 3, label: 'Preview running (Cancel waits for it)', ids: ['preview.running.title', 'preview.running.body', 'panel.btn.cancel'], state: { ...base, phase: through([{ type: 'preview' }]), current: started('preview', 12_000) } },
-    { n: 4, label: 'Preview actions', ids: ['preview.header', 'preview.would', `${p}.would`, `${p}.consequence`, `${p}.cost`, 'preview.observed.title', 'preview.btn.continue'], state: { ...base, phase: ready, row: would } },
+    { n: 4, label: 'Preview Actions', ids: ['preview.header', 'preview.would', `${p}.would`, `${p}.consequence`, `${p}.cost`, 'preview.observed.title', 'preview.btn.continue'], state: { ...base, phase: ready, row: would } },
     { n: 5, label: 'Preview expired', ids: ['preview.expired', 'preview.btn.rerun'], state: { ...base, phase: through(previewed(NOW - 15 * MIN)), row: would } },
     { n: 6, label: nameNeeded ? 'Confirm (name typed in)' : 'Confirm', ids: ['confirm.title', 'confirm.would', 'confirm.consequence', 'confirm.cost', ...(nameNeeded ? ['confirm.prompt', `${p}.typed`] : []), 'confirm.btn.back', 'confirm.btn.run'], state: { ...base, phase: ready, row: would, confirming: true, readyAt: NOW - 5_000, confirmName: nameNeeded ?? '' } },
     { n: 7, label: 'Confirm, first 3 s (Run not enabled yet)', ids: ['confirm.countdown'], state: { ...base, phase: ready, row: would, confirming: true, readyAt: NOW - 1_000, confirmName: nameNeeded ?? '' } },
@@ -183,9 +183,9 @@ const OPEN = { open() {}, blocked: () => null, readOnly: null, flights: {}, flig
 // ── Changed copy: marked in yellow, so a reviewer reads only the changes ──────────────────
 /** Whole texts that are new in this round (exact match). */
 const CHANGED_EXACT = new Set([
-  'Preview actions', 'Impact:', 'Continue', 'Run', 'No preview available', 'Finish required', 'Action rejected',
+  'Preview Actions', 'Impact:', 'Continue', 'Run', 'No preview available', 'Finish Required', 'Action rejected',
   'Blocked by another operation', 'Result unknown', 'Preview failed', 'Not available', 'Old slot still in use', 'Recovery not finished',
-  ...Object.values(NAME).flatMap((n) => [`${n} completed`, `${n} started`, `Confirm ${n}`, `${n} completed, fetching result`]),
+  ...(Object.keys(NAME) as (keyof typeof NAME)[]).flatMap((a) => [`${resultNameOf({ action: a })} completed`, `${resultNameOf({ action: a })} started`, `Confirm ${NAME[a]}`, `${NAME[a]} completed, fetching result`]),
   'Finish recovery completed', 'Confirm Finish Recovery', 'Finish Recovery completed, fetching result', 'Finishing recovery',
 ]);
 /** Sentences new in this round (the text contains one). */
