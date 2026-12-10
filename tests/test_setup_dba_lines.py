@@ -84,3 +84,40 @@ def test_the_publication_line_drops_it_and_is_safe_to_repeat(private_pg_database
             assert cur.fetchone()[0] == 0
     finally:
         con.close()
+
+
+HOSTILE = "x$$; DROP TABLE public.sentinel; DO $$BEGIN"
+
+
+@pytest.mark.postgres
+def test_a_role_name_with_dollar_quotes_cant_end_the_block(private_pg_database):
+    """An owner-chosen role name is data, never SQL: "$$" in it can't close the block's dollar
+    quote and run what follows with the DBA's privileges."""
+    con = admin(private_pg_database)
+    name = f"{HOSTILE} {uuid.uuid4().hex[:6]}"
+    quoted = '"' + name.replace('"', '""') + '"'
+    try:
+        run(con, "CREATE TABLE public.sentinel(id int)", f"CREATE ROLE {quoted}")
+        statement = pg_setup.role_drop_statement(name)
+        assert statement.startswith("DO $md_cdc_")
+        run(con, statement)
+        assert not role_exists(con, name)
+        with con.cursor() as cur:
+            cur.execute("SELECT to_regclass('public.sentinel') IS NOT NULL")
+            assert cur.fetchone()[0]  # the "DROP TABLE" in the name never ran
+    finally:
+        with con.cursor() as cur:
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [name])
+            if cur.fetchone():
+                cur.execute(f"DROP ROLE {quoted}")
+        con.close()
+
+
+@pytest.mark.parametrize(
+    "role", ["cdc_shop", HOSTILE, "a$md_cdc_$b", "$$", "x$md_cdc_" + "0" * 64 + "$y"]
+)
+def test_the_dollar_tag_never_appears_in_the_role_name(role):
+    statement = pg_setup.role_drop_statement(role)
+    tag = statement.split(" ", 2)[1]
+    assert tag.startswith("$md_cdc_") and tag.endswith("$") and tag not in role
+    assert statement.rstrip().endswith(f"END {tag};")

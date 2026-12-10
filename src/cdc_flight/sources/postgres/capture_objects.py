@@ -193,14 +193,29 @@ def publication_drop_statement(publication):
     return f"DROP PUBLICATION IF EXISTS {quoted};"
 
 
+def _dollar_tag(*texts):
+    """A dollar-quote tag that appears in none of `texts`, so no name can end the quoted body
+    early (a role named with "$$" would otherwise close a $$ body and run its rest as SQL)."""
+    import hashlib
+
+    seed = hashlib.sha256("\0".join(texts).encode()).hexdigest()
+    for size in range(8, len(seed) + 1):
+        tag = f"$md_cdc_{seed[:size]}$"
+        if not any(tag in text for text in texts):
+            return tag
+    raise ValueError("no dollar-quote tag fits")  # unreachable: a 64-hex tag in a role name
+
+
 def role_drop_statement(role):
     """The default role's drop, behind an ownership guard that raises, so the script stops under
     psql's ON_ERROR_STOP if the role owns anything. DROP OWNED then revokes its grants and drops
-    the policies that name only it; a privilege left in another database makes DROP ROLE refuse."""
+    the policies that name only it; a privilege left in another database makes DROP ROLE refuse.
+    The body's dollar tag is one the role name doesn't contain."""
     name = "'" + role.replace("'", "''") + "'"
     quoted = ('"' + role.replace('"', '""') + '"').replace("'", "''")
+    tag = _dollar_tag(role)
     return (
-        "DO $$ BEGIN\n"
+        f"DO {tag} BEGIN\n"
         f"  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = {name}) THEN\n"
         "    IF EXISTS (SELECT 1 FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid\n"
         f"               WHERE r.rolname = {name} AND d.refclassid = 'pg_authid'::regclass"
@@ -210,5 +225,5 @@ def role_drop_statement(role):
         f"    EXECUTE 'DROP OWNED BY {quoted}';\n"
         f"    EXECUTE 'DROP ROLE {quoted}';\n"
         "  END IF;\n"
-        "END $$;"
+        f"END {tag};"
     )
