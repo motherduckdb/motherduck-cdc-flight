@@ -241,8 +241,8 @@ SELECT coalesce((SELECT bool_and(ok) FROM md_cdc_setup_server WHERE blocking), f
 \endif
 
 SELECT count(*) = 0 AS md_cdc_pub_fits
-  FROM pg_publication_tables p, md_cdc_setup_input i
- WHERE i.kind = 'publication' AND p.pubname = i.a
+  FROM pg_publication_tables p
+ WHERE p.pubname = (SELECT a FROM md_cdc_setup_input WHERE kind = 'publication')
    AND (p.schemaname, p.tablename) NOT IN (SELECT schema_name, table_name FROM md_cdc_setup_tables
                                            WHERE decision LIKE 'keyed%')
    AND (p.schemaname, p.tablename) NOT IN (SELECT a, b FROM md_cdc_setup_input WHERE kind = 'heartbeat') \gset
@@ -368,5 +368,5 @@ $md_cdc$;
 
 COMMIT;
 SELECT p.schemaname AS schema_name, p.tablename AS table_name, 'published' AS state
-  FROM pg_publication_tables p, md_cdc_setup_input i
- WHERE i.kind = 'publication' AND p.pubname = i.a ORDER BY 1, 2;
+  FROM pg_publication_tables p
+ WHERE p.pubname = (SELECT a FROM md_cdc_setup_input WHERE kind = 'publication') ORDER BY 1, 2;
