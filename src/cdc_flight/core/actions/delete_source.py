@@ -44,14 +44,16 @@ CAN_REPLICATE = (
 
 TOMBSTONE = "deleted:{}"
 # The heartbeat's DBA line when nothing else seemed to use it: the same guard as the Flight's
-# own drop (capture_objects.drop_heartbeat), in one statement, so it's safe even if another
-# source started using the table since the dry run.
+# own drop (capture_objects.drop_heartbeat), in one DO block (one transaction), so it's safe
+# even if another source started using the table since the dry run, and a missing table is
+# no error.
 HEARTBEAT_DBA = (
-    "BEGIN; LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
+    "DO $$ BEGIN IF to_regclass('{table}') IS NOT NULL THEN "
+    "LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
     "DELETE FROM {table} WHERE id IN ({mine}); "
-    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = '{schema}' "
-    "AND tablename = '{name}' AND pubname <> '{publication}') AND NOT EXISTS (SELECT 1 FROM {table} "
-    "WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; END IF; END $$; COMMIT;"
+    "IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = '{schema}' "
+    "AND tablename = '{name}' AND pubname <> '{publication}') AND NOT EXISTS (SELECT 1 FROM "
+    "{table} WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; END IF; END IF; END $$;"
 )
 
 

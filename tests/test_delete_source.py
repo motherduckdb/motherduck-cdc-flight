@@ -741,6 +741,7 @@ def test_the_dba_line_keeps_the_guard_when_another_source_appears_later(stores, 
     log.execute("UPDATE {s}source SET created_heartbeat=false WHERE id=1")
     preview = go(populated, dry_run="1", **delete(ingest))
     [line] = [d for d in preview["dba"] if "LOCK TABLE" in d]
+    assert line.startswith("DO $$ BEGIN IF to_regclass(")
     pub = share_heartbeat(source, ingest)
     try:
         query(source.con, line)
@@ -749,5 +750,6 @@ def test_the_dba_line_keeps_the_guard_when_another_source_appears_later(stores, 
         query(source.con, f"DELETE FROM {ingest.heartbeat} WHERE id=%s", [OTHER])
         query(source.con, line)  # nothing else uses it now: dropped
         assert not heartbeat(source, ingest)
+        query(source.con, line)  # run again with the table gone: no error
     finally:
         query(source.con, f'DROP PUBLICATION IF EXISTS "{pub}"')
