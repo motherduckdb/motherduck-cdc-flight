@@ -257,7 +257,7 @@ def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_b
                         observed["retained_bytes"],
                     )
                 dropped.append(item if outcome is None else dict(item, outcome=outcome))
-                if item["kind"] == "heartbeat" and outcome == "kept: busy":
+                if item["kind"] == "heartbeat" and outcome in ("kept: busy", "unknown"):
                     # The source is deleted below, so a re-run is `already`: the DBA gets the
                     # same guarded statement to run once the table is free.
                     dba.append(

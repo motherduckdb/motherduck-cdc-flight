@@ -113,21 +113,37 @@ def drop_object(pg, item):
 # ACCESS EXCLUSIVE lock (a timeout keeps it: busy), deletes this source's marker rows, and drops
 # the table only if no publication other than this source's includes it (pg_publication_tables,
 # so FOR ALL TABLES and TABLES IN SCHEMA count) and no rows remain but backfill's
-# (`backfill:<relation oid>`, which carry no source). A missing table is no error. It reports
-# its outcome as a NOTICE: HEARTBEAT_NOTICE + dropped | kept: in use | kept: busy.
+# (`backfill:<relation oid>`, which carry no source). A missing table is no error.
+# Every path reports its outcome twice: a NOTICE (HEARTBEAT_NOTICE + the outcome) for a DBA's
+# psql, with client_min_messages forced to notice inside the block, and the session setting
+# HEARTBEAT_OUTCOME, which the Flight reads back on the same connection: immune to a hardened
+# client_min_messages and to psycopg2's 50-notice cap. Outcomes: dropped | kept: in use |
+# kept: busy | absent.
 HEARTBEAT_NOTICE = "md_cdc heartbeat "
+HEARTBEAT_OUTCOME = "md_cdc.heartbeat_outcome"
 HEARTBEAT_LOCK_TIMEOUT = "5s"
 HEARTBEAT_DBA = (
-    "DO $$ BEGIN IF to_regclass('{table}') IS NOT NULL THEN "
+    "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+    "PERFORM set_config('{outcome}', '', false); "
+    "IF to_regclass('{table}') IS NOT NULL THEN "
     "PERFORM set_config('lock_timeout', '{timeout}', true); "
     "BEGIN LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
-    "EXCEPTION WHEN lock_not_available THEN RAISE NOTICE '{notice}kept: busy'; RETURN; END; "
+    "EXCEPTION WHEN lock_not_available THEN {busy} RETURN; END; "
     "DELETE FROM {table} WHERE id IN ({mine}); "
     "IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = '{schema}' "
     "AND tablename = '{name}'{other}) AND NOT EXISTS (SELECT 1 FROM {table} "
-    "WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; RAISE NOTICE '{notice}dropped'; "
-    "ELSE RAISE NOTICE '{notice}kept: in use'; END IF; END IF; END $$;"
+    "WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; {dropped} "
+    "ELSE {in_use} END IF; "
+    "ELSE {absent} END IF; END $$;"
 )
+
+
+def _report(outcome):
+    """A branch's report: the session setting, then the NOTICE."""
+    return (
+        f"PERFORM set_config('{HEARTBEAT_OUTCOME}', '{outcome}', false); "
+        f"RAISE NOTICE '{HEARTBEAT_NOTICE}{outcome}';"
+    )
 
 
 def _marker_list(source_id):
@@ -149,18 +165,19 @@ def heartbeat_statement(heartbeat, source_id, publication=None):
     other = f" AND pubname <> '{publication}'" if publication else ""
     return HEARTBEAT_DBA.format(
         table=f'"{schema}"."{name}"', schema=schema, name=name, mine=_marker_list(source_id),
-        other=other, timeout=HEARTBEAT_LOCK_TIMEOUT, notice=HEARTBEAT_NOTICE,
+        other=other, timeout=HEARTBEAT_LOCK_TIMEOUT, outcome=HEARTBEAT_OUTCOME,
+        busy=_report("kept: busy"), dropped=_report("dropped"), in_use=_report("kept: in use"),
+        absent=_report("absent"),
     )  # fmt: skip
 
 
 def drop_heartbeat(pg, item):
     """This source's heartbeat, by the one shared rule: the same guarded DO block the DBA is
-    given (heartbeat_statement), run here. Its NOTICE says what happened:
-    'dropped', 'kept: in use', 'kept: busy' (the lock timed out), or 'absent'."""
+    given (heartbeat_statement), run here. Its outcome is read back from the session setting the
+    block wrote: 'dropped', 'kept: in use', 'kept: busy' (the lock timed out) or 'absent';
+    'unknown' if the setting is empty (never assumed absent)."""
     statement = heartbeat_statement(item["name"], item["source_id"], item["publication"])
-    # psycopg2 keeps at most 50 notices, dropping the oldest: an index taken before the statement
-    # can point past the end. Cleared first, every notice left is this statement's.
-    del pg.notices[:]
     query(pg, statement)
-    said = [n.split(HEARTBEAT_NOTICE, 1)[1].strip() for n in pg.notices if HEARTBEAT_NOTICE in n]
-    return said[-1] if said else "absent"
+    found = query(pg, "SELECT current_setting(%s, true)", [HEARTBEAT_OUTCOME])
+    outcome = found[0][0] if found else None
+    return outcome or "unknown"

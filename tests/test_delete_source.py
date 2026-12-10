@@ -748,7 +748,9 @@ def test_the_dba_line_keeps_the_guard_when_another_source_appears_later(stores, 
     log.execute("UPDATE {s}source SET created_heartbeat=false WHERE id=1")
     preview = go(populated, dry_run="1", **delete(ingest))
     [line] = [d for d in preview["dba"] if "LOCK TABLE" in d]
-    assert line.startswith("DO $$ BEGIN IF to_regclass(")
+    assert line.startswith(
+        "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+    )
     pub = share_heartbeat(source, ingest)
     try:
         query(source.con, line)
@@ -768,7 +770,9 @@ def test_the_heartbeat_dba_lines_are_one_shared_rule():
         "public.md_cdc_heartbeat", "shop", "md_cdc_shop_pub", adapter=PostgresAdapter()
     )
     assert line.startswith(
-        'DO $$ BEGIN IF to_regclass(\'"public"."md_cdc_heartbeat"\') IS NOT NULL'
+        "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+        "PERFORM set_config('md_cdc.heartbeat_outcome', '', false); "
+        'IF to_regclass(\'"public"."md_cdc_heartbeat"\') IS NOT NULL'
     )
     assert 'LOCK TABLE "public"."md_cdc_heartbeat" IN ACCESS EXCLUSIVE MODE' in line
     assert "id IN ('shop', 'external:shop')" in line and "pubname <> 'md_cdc_shop_pub'" in line
@@ -900,3 +904,48 @@ def test_a_full_notice_list_still_reads_the_outcome(stores, populated, pg_dsn, m
     finally:
         holder.rollback()
         holder.close()
+
+
+def hardened(monkeypatch):
+    """delete-source's own connections with client_min_messages = warning (common hardening):
+    no NOTICE reaches the client."""
+    original = PostgresAdapter.connect
+
+    def connect(self, *args, **kwargs):
+        con = original(self, *args, **kwargs)
+        query(con, "SET client_min_messages = warning")
+        return con
+
+    monkeypatch.setattr(PostgresAdapter, "connect", connect)
+
+
+@LOCAL
+@PG
+def test_a_hardened_connection_reads_busy(stores, populated, pg_dsn, monkeypatch):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    ours(log)
+    hardened(monkeypatch)
+    monkeypatch.setattr(capture_objects, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
+    preview = go(populated, dry_run="1", **delete(ingest))
+    holder = psycopg2.connect(pg_dsn)
+    try:
+        holder.cursor().execute(f"LOCK TABLE {ingest.heartbeat} IN ROW EXCLUSIVE MODE")
+        done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
+    finally:
+        holder.rollback()
+        holder.close()
+    [item] = [d for d in done["dropped"] if d["kind"] == "heartbeat"]
+    assert item["outcome"] == "kept: busy" and heartbeat(source, ingest)
+    assert any(d.startswith("DO $$") for d in done["dba"])
+
+
+@LOCAL
+@PG
+def test_a_hardened_connection_still_reads_dropped(stores, populated, monkeypatch):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    query(source.con, "SET client_min_messages = warning")
+    query(source.con, f'DROP PUBLICATION IF EXISTS "{ingest.publication}"')
+    assert heartbeat_drop(source, ingest) == "dropped" and not heartbeat(source, ingest)
+    assert heartbeat_drop(source, ingest) == "absent"
