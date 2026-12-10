@@ -172,7 +172,7 @@ class PostgresAdapter:
     def drop_capture_object(self, session, item):
         from cdc_flight.sources.postgres.capture_objects import drop_object
 
-        drop_object(session, item)
+        return drop_object(session, item)
 
     # Table membership's reads (D2 step 4e) ----------------------------------------------------
 

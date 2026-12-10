@@ -670,3 +670,84 @@ def test_an_rds_replication_member_can_drop_the_slot(pg_dsn):
     finally:
         con.rollback()
         con.close()
+
+
+# A heartbeat table shared by two sources (the default public.md_cdc_heartbeat) ----------------
+
+OTHER = "other_src"
+
+
+def share_heartbeat(source, ingest):
+    """A second source in the same database: its own publication including the heartbeat
+    table, and its marker row. Returns the publication's name."""
+    pub = f"{ingest.publication}_other"
+    query(source.con, f'CREATE PUBLICATION "{pub}" FOR TABLE {ingest.heartbeat}')
+    query(source.con, f"INSERT INTO {ingest.heartbeat} (id, marker) VALUES (%s, 'x')", [OTHER])
+    return pub
+
+
+def other_alive(source, ingest, pub):
+    rows = query(source.con, f"SELECT id FROM {ingest.heartbeat} WHERE id=%s", [OTHER])
+    member = query(
+        source.con,
+        "SELECT 1 FROM pg_publication_rel r JOIN pg_publication p ON p.oid=r.prpubid "
+        "WHERE p.pubname=%s AND r.prrelid=to_regclass(%s)",
+        [pub, ingest.heartbeat],
+    )
+    return bool(rows) and bool(member)
+
+
+@LOCAL
+@PG
+@pytest.mark.parametrize("created", [True, False], ids=["created", "dba"])
+def test_a_shared_heartbeat_is_never_dropped_only_this_sources_rows_go(stores, populated, created):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    if created:
+        ours(log)
+    else:
+        log.execute(
+            "UPDATE {s}source SET created_slot=false,created_publication=false,"
+            "created_heartbeat=false WHERE id=1"
+        )
+    pub = share_heartbeat(source, ingest)
+    try:
+        preview = go(populated, dry_run="1", **delete(ingest))
+        assert not any("DROP TABLE" in d for d in preview["dba"]), preview["dba"]
+        done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
+        assert done["status"] == "done", done
+        assert heartbeat(source, ingest) and other_alive(source, ingest, pub)
+        mine = query(
+            source.con, f"SELECT id FROM {ingest.heartbeat} WHERE id=%s", [ingest.source_id]
+        )
+        if created:  # the table preflight created: this source's row is deleted here
+            [item] = [d for d in done["dropped"] if d["kind"] == "heartbeat"]
+            assert item["outcome"] == "kept" and mine == []
+        else:  # the DBA's line deletes only this source's rows
+            [line] = [d for d in done["dba"] if d.startswith("DELETE FROM")]
+            assert line.startswith("DELETE FROM") and ingest.source_id in line
+            assert "DROP" not in line
+    finally:
+        query(source.con, f'DROP PUBLICATION IF EXISTS "{pub}"')
+
+
+@LOCAL
+@PG
+def test_the_dba_line_keeps_the_guard_when_another_source_appears_later(stores, populated):  # noqa: F811
+    """Not shared at the dry run, so the DBA gets the guarded form; another source starts
+    using the table before the DBA runs it: the table stays."""
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    log.execute("UPDATE {s}source SET created_heartbeat=false WHERE id=1")
+    preview = go(populated, dry_run="1", **delete(ingest))
+    [line] = [d for d in preview["dba"] if "LOCK TABLE" in d]
+    pub = share_heartbeat(source, ingest)
+    try:
+        query(source.con, line)
+        assert heartbeat(source, ingest) and other_alive(source, ingest, pub)
+        query(source.con, f'DROP PUBLICATION "{pub}"')
+        query(source.con, f"DELETE FROM {ingest.heartbeat} WHERE id=%s", [OTHER])
+        query(source.con, line)  # nothing else uses it now: dropped
+        assert not heartbeat(source, ingest)
+    finally:
+        query(source.con, f'DROP PUBLICATION IF EXISTS "{pub}"')

@@ -43,6 +43,16 @@ CAN_REPLICATE = (
 )
 
 TOMBSTONE = "deleted:{}"
+# The heartbeat's DBA line when nothing else seemed to use it: the same guard as the Flight's
+# own drop (capture_objects.drop_heartbeat), in one statement, so it's safe even if another
+# source started using the table since the dry run.
+HEARTBEAT_DBA = (
+    "BEGIN; LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
+    "DELETE FROM {table} WHERE id IN ({mine}); "
+    "DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = '{schema}' "
+    "AND tablename = '{name}' AND pubname <> '{publication}') AND NOT EXISTS (SELECT 1 FROM {table} "
+    "WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; END IF; END $$; COMMIT;"
+)
 
 
 @dataclass(frozen=True)
@@ -133,14 +143,31 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
         f'DROP PUBLICATION "{config.publication}";',
     )
     schema, name = table_name(config.heartbeat)
-    decide(
-        "heartbeat",
-        config.heartbeat,
-        bool(heartbeat),
-        created["heartbeat"],
-        bool(heartbeat and heartbeat[0][0]),
-        f'DROP TABLE "{schema}"."{name}";',
-    )
+    shared = found.get("heartbeat_shared") or {}
+    ids = [config.source_id, f"external:{config.source_id}"]
+    mine = ", ".join(f"'{i}'" for i in ids)
+    if heartbeat and (shared.get("publications") or shared.get("rows") != 0):
+        # Another source uses it (its publication includes the table, or it holds other
+        # rows): never dropped. Only this source's marker rows go, by the DBA (the role has
+        # no DELETE on a table it didn't create) or, on a table preflight created, here.
+        ours = created["heartbeat"] and bool(heartbeat[0][0])
+        if ours:
+            drop.append(dict(kind="heartbeat", name=config.heartbeat, source_id=config.source_id,
+                             publication=config.publication, shared=True))  # fmt: skip
+        else:
+            dba.append(f'DELETE FROM "{schema}"."{name}" WHERE id IN ({mine});')
+    elif heartbeat:
+        ours, can = created["heartbeat"], bool(heartbeat[0][0])
+        if ours and can:
+            # Dropped under its lock, after the same checks again (drop_heartbeat).
+            drop.append(dict(kind="heartbeat", name=config.heartbeat, source_id=config.source_id,
+                             publication=config.publication, shared=False))  # fmt: skip
+        else:
+            # The DBA's form keeps the same guard: drop only if nothing else uses the table.
+            dba.append(HEARTBEAT_DBA.format(
+                table=f'"{schema}"."{name}"', schema=schema, name=name, mine=mine,
+                publication=config.publication,
+            ))  # fmt: skip
     if config.heartbeat_writer == "external":
         # A standby source: it owns only its slot on the standby. The heartbeat
         # job, publication and table are the DBA's, on the primary; never assumed ours.
@@ -219,7 +246,7 @@ def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_b
             dropped = []
             for item in observed["drop"]:
                 try:
-                    adapter.drop_capture_object(pg, item)
+                    outcome = adapter.drop_capture_object(pg, item)
                 except Exception as exc:
                     if not adapter.faults.in_use(exc):
                         raise
@@ -231,7 +258,7 @@ def delete_source(config, log, *, adapter, run_id, claim=None, wait=0, started_b
                         f"{item['name']} is in use; run delete-source again to finish",
                         observed["retained_bytes"],
                     )
-                dropped.append(item)
+                dropped.append(item if outcome is None else dict(item, outcome=outcome))
             # The lifecycle now: deleting, written above or read at the start (a re-run).
             check_lifecycle("delete_finish", lifecycle_of(lifecycle or "deleting"))
             with log.transaction():
