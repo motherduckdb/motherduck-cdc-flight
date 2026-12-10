@@ -805,6 +805,7 @@ NOT_REACHED = {
     "core.ops.tables_cli": "the cdc-flight-tables CLI, run outside a Flight",
     "core.apply.type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
+    "core.setup.plan_text": "setup's approval digest and plan lines; start (the next setup step) wires them in",
     "store": "the executable protocol model, for tests",
     # MySQL's deploy pieces, until the adapter registers the kind in core.kinds (which then reaches
     # them from every command, and these entries go stale).
