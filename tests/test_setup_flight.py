@@ -559,3 +559,32 @@ def test_the_setup_flights_definition_has_no_secret_schedule_or_owner():
     assert d.config == dict.fromkeys(FLIGHT_CONFIG["setup"], "")
     assert "OWNER" not in d.source_code and d.max_runtime_sec == setup_flight.MAX_RUNTIME_S
     assert d.requirements_txt.strip().endswith("==0.5.0")
+
+
+def test_a_refused_reach_before_any_draft_releases_the_lease(md):
+    assert bootstrap(md)[0] == 0
+    for _ in range(2):  # the second run would be "busy" if the first kept the lease
+        code, out, _ = run(dict(CDC_ACTION="reach", CDC_SOURCE_ID="shop"))
+        assert (code, out["status"]) == (2, "refused") and "no setup draft" in out["detail"]
+    assert md.real.execute("SELECT count(*) FROM cdc_deploy.main.setup_leases").fetchone()[0] == 0
+
+
+def test_a_mistyped_discard_confirmation_releases_the_lease(md):
+    assert bootstrap(md)[0] == 0
+    store_draft(md)
+    environ = dict(CDC_ACTION="discard", CDC_SOURCE_ID="shop", CDC_DRY_RUN="1")
+    code, out, _ = run(dict(environ, CDC_CONFIRM="DISCARD typo"))
+    assert (code, out["status"]) == (2, "refused")
+    code, out, _ = run(dict(environ, CDC_CONFIRM="DISCARD shop"))
+    assert (code, out["status"]) == (0, "would"), out
+
+
+def test_a_spent_preview_releases_the_lease(md):
+    assert bootstrap(md)[0] == 0
+    store_draft(md)
+    _, _, preview = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_DRY_RUN="1"))
+    assert run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_PREVIEW_ID=preview))[0] == 0
+    code, out, _ = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_PREVIEW_ID=preview))
+    assert (code, out["status"]) == (2, "refused")
+    code, out, _ = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_DRY_RUN="1"))
+    assert (code, out["status"]) == (0, "would"), out

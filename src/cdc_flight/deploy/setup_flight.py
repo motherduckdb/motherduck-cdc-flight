@@ -478,40 +478,41 @@ def _snapshot(con, run):
         run.step("snapshot", "failed", error=type(exc).__name__)
 
 
-def _act(con, ctx, inputs, environ, run_id, actor, org, user):
-    """The action itself: (outcome, leased)."""
+def _act(con, ctx, inputs, environ, run_id, actor, org, user, held):
+    """The action itself. `held` (a set) gains the source id once this run holds its lease, so
+    main's finally releases it however the action ends: done, refused or raised."""
     if inputs.action == "bootstrap":
         try:
             owns = _self_owner(con, environ) in (None, user)
         except NoSuchFlight:
             raise Refused("this Setup Flight's own record can't be read; run it as its owner")
-        return read_actions.bootstrap(ctx, inputs, org=org, owns_flight=owns), False
+        return read_actions.bootstrap(ctx, inputs, org=org, owns_flight=owns)
     if not (_attach(con, DEPLOY) and _attach(con, OPS)):
         raise Refused("run bootstrap first: cdc_ops and cdc_deploy don't exist")
     store.ensure(con)
     if inputs.back_to and inputs.source_id not in setup_rows(con):
         raise Refused(f"no setup for {inputs.source_id}")
-    leased = False
     if inputs.action in LEASED or inputs.back_to:
-        leased = store.take_lease(con, inputs.source_id, run_id, LEASE_TTL_S)
-        if not leased:
+        if store.take_lease(con, inputs.source_id, run_id, LEASE_TTL_S):
+            held.add(inputs.source_id)
+        else:
             busy = dict(
                 status="busy", action=inputs.action,
                 detail="another setup run holds this source's lease",
             )  # fmt: skip
-            return read_actions.Outcome(busy), False
+            return read_actions.Outcome(busy)
     decide = make_decide(con, inputs, run_id, actor)
     if inputs.action == "reach":
         current = (setup_rows(con).get(inputs.source_id) or {}).get("stop")
-        return read_actions.reach(ctx, inputs, current_stop=current), leased
+        return read_actions.reach(ctx, inputs, current_stop=current)
     if inputs.action == "check":
-        return read_actions.check(ctx, inputs, decide=decide), leased
+        return read_actions.check(ctx, inputs, decide=decide)
     if inputs.action == "status":
-        return read_actions.status(ctx, inputs, rows=setup_rows(con)), leased
+        return read_actions.status(ctx, inputs, rows=setup_rows(con))
     if inputs.action == "draft":
-        return read_actions.draft(ctx, inputs, decide=decide), leased
+        return read_actions.draft(ctx, inputs, decide=decide)
     if inputs.action == "discard":
-        return read_actions.discard(ctx, inputs, decide=decide), leased
+        return read_actions.discard(ctx, inputs, decide=decide)
     raise Refused(f"{inputs.action} isn't available in this release")
 
 
@@ -544,7 +545,7 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
     except ValueError:
         run_id = str(uuid.uuid4())
     con = duckdb.connect("md:")
-    leased = False
+    held = set()  # the source whose lease this run took, released in the finally
     try:
         con.execute("SET TimeZone='UTC'")
         user = con.execute("SELECT current_user").fetchone()[0]
@@ -560,7 +561,7 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
         )  # fmt: skip
         ctx = read_actions.Context(con, run_id, user, steps, LEASE_TTL_S)
         try:
-            outcome, leased = _act(con, ctx, inputs, environ, run_id, actor, org, user)
+            outcome = _act(con, ctx, inputs, environ, run_id, actor, org, user, held)
         except Refused as exc:
             outcome = read_actions.Outcome(
                 dict(status="refused", action=inputs.action, detail=str(exc))
@@ -594,8 +595,8 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
         if _exists(con, OPS):
             _snapshot(con, run)
     finally:
-        if leased:
-            store.release_lease(con, inputs.source_id, run_id)
+        for source in held:
+            store.release_lease(con, source, run_id)
         con.close()
     print(json.dumps(full, default=str))
     return EXIT.get(full["status"], 1)

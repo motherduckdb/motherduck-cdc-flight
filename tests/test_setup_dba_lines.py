@@ -89,54 +89,27 @@ def test_the_publication_line_drops_it_and_is_safe_to_repeat(private_pg_database
 HOSTILE = "x$$; DROP TABLE public.sentinel; DO $$BEGIN"
 
 
-@pytest.mark.postgres
-def test_a_role_name_with_dollar_quotes_cant_end_the_block(private_pg_database):
-    """An owner-chosen role name is data, never SQL: "$$" in it can't close the block's dollar
-    quote and run what follows with the DBA's privileges."""
-    con = admin(private_pg_database)
-    name = f"{HOSTILE} {uuid.uuid4().hex[:6]}"
-    quoted = '"' + name.replace('"', '""') + '"'
-    try:
-        run(con, "CREATE TABLE public.sentinel(id int)", f"CREATE ROLE {quoted}")
-        statement = pg_setup.role_drop_statement(name)
-        assert statement.startswith("DO $md_cdc_")
-        run(con, statement)
-        assert not role_exists(con, name)
-        with con.cursor() as cur:
-            cur.execute("SELECT to_regclass('public.sentinel') IS NOT NULL")
-            assert cur.fetchone()[0]  # the "DROP TABLE" in the name never ran
-    finally:
-        with con.cursor() as cur:
-            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [name])
-            if cur.fetchone():
-                cur.execute(f"DROP ROLE {quoted}")
-        con.close()
+@pytest.mark.parametrize(
+    "role",
+    [HOSTILE, "o'brien", 'a"b', "Cdc_shop", "1cdc", "", "cdc shop", "x" * 64, "cdc_$$"],
+)
+def test_a_role_that_isnt_a_plain_identifier_is_refused_before_any_sql(role):
+    """A role name goes into a DO body only as a plain identifier: anything else, an injection
+    included, is refused before a statement exists (discard drops only the default role
+    cdc_<source>, which always passes)."""
+    with pytest.raises(ValueError, match="plain identifier"):
+        pg_setup.role_drop_statement(role)
 
 
 @pytest.mark.parametrize(
-    "role", ["cdc_shop", HOSTILE, "a$md_cdc_$b", "$$", "x$md_cdc_" + "0" * 64 + "$y"]
+    "text", ["cdc_shop", HOSTILE, "a$md_cdc_$b", "$$", "x$md_cdc_" + "0" * 64 + "$y"]
 )
-def test_the_dollar_tag_never_appears_in_the_role_name(role):
-    statement = pg_setup.role_drop_statement(role)
+def test_the_dollar_tag_never_appears_in_its_text(text):
+    tag = pg_setup._dollar_tag(text)
+    assert tag.startswith("$md_cdc_") and tag.endswith("$") and tag not in text
+
+
+def test_the_role_block_ends_with_its_own_tag():
+    statement = pg_setup.role_drop_statement("cdc_shop")
     tag = statement.split(" ", 2)[1]
-    assert tag.startswith("$md_cdc_") and tag.endswith("$") and tag not in role
-    assert statement.rstrip().endswith(f"END {tag};")
-
-
-@pytest.mark.postgres
-def test_a_role_name_with_both_quote_kinds_round_trips(private_pg_database):
-    """Inside the EXECUTE strings the name is identifier-quoted first ("" for "), then
-    literal-quoted ('' for '), so a name with both drops exactly that role."""
-    con = admin(private_pg_database)
-    name = f'o\'brien "the" role {uuid.uuid4().hex[:6]}'
-    quoted = '"' + name.replace('"', '""') + '"'
-    try:
-        run(con, f"CREATE ROLE {quoted}")
-        run(con, pg_setup.role_drop_statement(name))
-        assert not role_exists(con, name)
-    finally:
-        with con.cursor() as cur:
-            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [name])
-            if cur.fetchone():
-                cur.execute(f"DROP ROLE {quoted}")
-        con.close()
+    assert statement.startswith("DO $md_cdc_") and statement.rstrip().endswith(f"END {tag};")

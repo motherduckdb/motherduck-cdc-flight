@@ -6,6 +6,8 @@ is decided in core (core/actions/delete_source.py), the only caller of drop_obje
 capture (preflight, ingest, epoch, table-membership) never reach these drops.
 """
 
+import re
+
 from psycopg2 import sql
 
 from cdc_flight.core.runtime.config import identifier, table_name
@@ -193,6 +195,9 @@ def publication_drop_statement(publication):
     return f"DROP PUBLICATION IF EXISTS {quoted};"
 
 
+_ROLE = re.compile(r"[a-z][a-z0-9_]{0,62}")
+
+
 def _dollar_tag(*texts):
     """A dollar-quote tag that appears in none of `texts`, so no name can end the quoted body
     early (a role named with "$$" would otherwise close a $$ body and run its rest as SQL)."""
@@ -210,7 +215,10 @@ def role_drop_statement(role):
     """The default role's drop, behind an ownership guard that raises, so the script stops under
     psql's ON_ERROR_STOP if the role owns anything. DROP OWNED then revokes its grants and drops
     the policies that name only it; a privilege left in another database makes DROP ROLE refuse.
-    The body's dollar tag is one the role name doesn't contain."""
+    Only a plain identifier is accepted (the same rule as the heartbeat's names): a name is never
+    embedded in a DO body otherwise. The body's dollar tag is also one the name doesn't contain."""
+    if not _ROLE.fullmatch(role or ""):
+        raise ValueError("the role to drop must be a plain identifier: [a-z][a-z0-9_]{0,62}")
     name = "'" + role.replace("'", "''") + "'"
     quoted = ('"' + role.replace('"', '""') + '"').replace("'", "''")
     tag = _dollar_tag(role)
