@@ -1,0 +1,165 @@
+// The Setup view's pure core: a cdc_ops.setup row as the screens
+// read it, its place on the four stops, the next step's text, a failed start's text,
+// the plan lines by kind, and reach's one-run config. No React, so it tests without a runtime.
+import { FLIGHT_KEYS, REQUEST_ID } from '../actions.ts';
+import { DONE_ITEMS, FAILED_STEP, NEXT, PLAN_KIND, failedText } from './text.ts';
+
+export type Check = { id: string; ok: boolean; value: string | null };
+export type Progress = { flights: boolean; slot: boolean; ingestOn: boolean; backfills: string[] };
+
+export type SetupRow = {
+  source: string;
+  stop: string;
+  state: string;
+  code: string | null;
+  atS: number | null;
+  updatedBy: string | null;
+  nextActor: string | null;
+  nextCli: string | null;
+  secretName: string | null;
+  secretPresent: boolean | null;
+  reach: { tcp: boolean | null; tls: boolean | null; nameMatch: boolean | null } | null;
+  checks: Check[] | null;
+  failingItems: string[];
+  release: string | null;
+  progress: Progress | null;
+  ingestSeen: boolean;
+  /** on the Overview and its page: until done with ingest reported (the query decides) */
+  shown: boolean;
+};
+
+const str = (v: unknown): string | null => (v == null || v === '' ? null : String(v));
+const bool = (v: unknown): boolean | null => (v == null ? null : Boolean(v));
+const json = (v: unknown): unknown => {
+  if (v == null || v === '') return null;
+  try {
+    return typeof v === 'string' ? JSON.parse(v) : v;
+  } catch {
+    return null;
+  }
+};
+const list = (v: unknown): string[] => (Array.isArray(v) ? v.map(String) : typeof v === 'string' ? (json(v) as string[] | null)?.map(String) ?? [] : []);
+
+/** One setupStatus row (src/queries.ts) as the screens use it. */
+export function setupRow(r: Record<string, unknown>): SetupRow {
+  const checks = json(r.checks);
+  const progress = json(r.progress) as Record<string, unknown> | null;
+  const reach = [r.reach_tcp, r.reach_tls, r.reach_name_match].some((x) => x != null)
+    ? { tcp: bool(r.reach_tcp), tls: bool(r.reach_tls), nameMatch: bool(r.reach_name_match) }
+    : null;
+  return {
+    source: String(r.source_id),
+    stop: str(r.stop) ?? '',
+    state: str(r.state) ?? '',
+    code: str(r.code),
+    atS: r.at_s == null ? null : Number(r.at_s),
+    updatedBy: str(r.updated_by),
+    nextActor: str(r.next_actor),
+    nextCli: str(r.next_cli),
+    secretName: str(r.secret_name),
+    secretPresent: bool(r.secret_present),
+    reach,
+    checks: Array.isArray(checks)
+      ? checks.filter((c) => c && typeof c === 'object').map((c) => ({ id: String(c.id), ok: Boolean(c.ok), value: str(c.value) }))
+      : null,
+    failingItems: list(r.failing_items),
+    release: str(r.release),
+    progress: progress && typeof progress === 'object'
+      ? { flights: Boolean(progress.flights), slot: Boolean(progress.slot), ingestOn: Boolean(progress.ingest_on), backfills: list(progress.backfills) }
+      : null,
+    ingestSeen: Boolean(r.ingest_seen),
+    shown: r.shown == null ? true : Boolean(r.shown),
+  };
+}
+
+/** The four stops in order; a row's stop as an index into them (4: done). A failed start is
+ * at C. An unknown stop is null. */
+export const STOPS = ['s0', 'a', 'b', 'c'] as const;
+export function stopIndex(stop: string): number | null {
+  switch (stop) {
+    case 's0_answers': return 0;
+    case 'a_server': return 1;
+    case 'b_database': return 2;
+    case 'c_approval':
+    case 'c_running':
+    case 'failed': return 3;
+    case 'done': return 4;
+    default: return null;
+  }
+}
+
+/** Which of the Dive's buttons the owner gets at this row (the Flight decides; this only
+ * avoids offering one that would surely be refused). */
+export function buttonsFor(r: SetupRow): ('reach' | 'check' | 'start')[] {
+  switch (r.stop) {
+    case 'a_server': return ['reach'];
+    case 'b_database': return r.secretPresent ? ['reach', 'check'] : ['reach'];
+    case 'c_approval': return ['check', 'start'];
+    case 'failed': return ['start'];
+    default: return [];
+  }
+}
+
+const fill = (text: string, r: SetupRow) =>
+  text.replace('{source}', r.source).replace('{secret}', r.secretName ?? 'for this source').replace('{items}', r.failingItems.length ? r.failingItems.join(', ') : 'see the checks below');
+
+/** The failed-start text's "Already done" list, from start's progress. */
+export function doneList(p: Progress | null): string {
+  if (!p) return '';
+  const items = [
+    ...(p.flights ? [DONE_ITEMS.flights] : []),
+    ...(p.slot ? [DONE_ITEMS.slot] : []),
+    ...(p.ingestOn ? [DONE_ITEMS.ingest] : []),
+    ...(p.backfills.length ? [DONE_ITEMS.backfills(p.backfills.join(', '))] : []),
+  ];
+  return items.length <= 1 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+/** The WAL warning shows exactly when the slot exists and the ingest Flight is off. */
+export const walWarning = (p: Progress | null): boolean => !!p && p.slot && !p.ingestOn;
+
+/** The next step's text for a row (the Dive's, from its stop, state and code). */
+export function nextStep(r: SetupRow): string {
+  if (r.stop === 'failed' || (r.state === 'failed' && r.code?.startsWith('start_failed_'))) {
+    return failedText(FAILED_STEP[r.code ?? ''] ?? 'a step', doneList(r.progress), walWarning(r.progress));
+  }
+  switch (r.stop) {
+    case 's0_answers': return NEXT.s0_answers;
+    case 'a_server': return fill(r.code === 'back_to_a' ? NEXT.back_to_a : NEXT.a_server, r);
+    case 'b_database':
+      if (r.code === 'check_failed') return fill(NEXT.check_failed, r);
+      if (r.code === 'check_waiting') return NEXT.check_waiting;
+      if (r.code === 'slot_leftover') return fill(NEXT.slot_leftover, r);
+      return fill(r.secretPresent ? NEXT.b_secret : NEXT.b_no_secret, r);
+    case 'c_approval': return NEXT.c_approval;
+    case 'c_running': return NEXT.c_running;
+    case 'done': return r.ingestSeen ? NEXT.done : NEXT.done_waiting;
+    default: return NEXT.unknown;
+  }
+}
+
+/** The plan lines ("<kind>: <text>") grouped by kind, in their order; a line without a known
+ * kind stays whole under "". */
+export function planGroups(lines: string[] | null | undefined): { kind: string; label: string; lines: string[] }[] {
+  const out: { kind: string; label: string; lines: string[] }[] = [];
+  for (const line of lines ?? []) {
+    const at = line.indexOf(': ');
+    const kind = at > 0 && PLAN_KIND[line.slice(0, at)] ? line.slice(0, at) : '';
+    const text = kind ? line.slice(at + 2) : line;
+    let g = out.find((x) => x.kind === kind);
+    if (!g) out.push((g = { kind, label: PLAN_KIND[kind] ?? '', lines: [] }));
+    g.lines.push(text);
+  }
+  return out;
+}
+
+/** reach's one run (no dry run, no preview): every key the Setup Flight defines, blank
+ * except the action, the source and the request id. */
+export function reachConfig(source: string, requestId: string): Record<string, string> {
+  if (!REQUEST_ID.test(requestId)) throw new Error(`not a request id: ${requestId}`);
+  const config: Record<string, string> = Object.fromEntries(FLIGHT_KEYS.setup.map((k) => [k, '']));
+  config.CDC_ACTION = 'reach';
+  config.CDC_SOURCE_ID = source;
+  config.CDC_REQUEST_ID = requestId;
+  return config;
+}

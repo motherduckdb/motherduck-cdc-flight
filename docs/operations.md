@@ -705,7 +705,7 @@ well:
    source" Flight last.
 4. Deleting a Flight also deletes its versions, runs and logs, and they can't be recovered. The `cdc_ops` audit keeps
    the actions' results.
-5. Never delete the "Notifier" Flight (it serves every source) or another source's Flights.
+5. Never delete the "Notifier" Flight or the "Setup" Flight (each serves the whole org) or another source's Flights.
 
 The agent beside the Dive follows these steps when the user asks: its Agent guide's "Removing leftover Flights" row,
 on the Overview and in each source's guide, is the one exception to its rule against changing a Flight.

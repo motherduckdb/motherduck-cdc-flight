@@ -374,6 +374,175 @@ REPLICA += (
 )
 
 
+# Setup (the Setup Flight's public progress, cdc_ops.setup): one
+# source per state the Setup page shows. tests/test_dive_queries.py reads the same rows.
+def _body(stop, state, code=None, actor="owner", **extra):
+    body = {
+        "v": 1, "stop": stop, "state": state, "code": code, "at": "2026-12-10T12:00:00+00:00",
+        "next_actor": actor, "next_cli": None, "secret_name": None, "secret_present": False,
+        "org_slug": "example", "reach": None, "check": None, "failing_items": [], "release": "0.5.0",
+        "progress": None,
+    }  # fmt: skip
+    body.update(extra)
+    return body
+
+
+_REACHED = {"reach": {"tcp": True, "tls": True, "name_match": True}}
+_CHECKED = [
+    {"id": "wal_level", "ok": True, "value": "logical"},
+    {"id": "slots", "ok": True, "value": "8/10 free"},
+    {"id": "egress", "ok": True, "value": "match"},
+]
+SETUP_ROWS = [
+    ("setup_s0", _body("s0_answers", "waiting")),
+    ("setup_a", _body("a_server", "waiting", actor="admin", secret_name="cdc_setup_a_pg")),
+    (
+        "setup_a_name",
+        _body(
+            "a_server",
+            "failed",
+            "reach_name_mismatch",
+            actor="admin",
+            reach={"tcp": True, "tls": True, "name_match": False},
+        ),
+    ),  # fmt: skip
+    (
+        "setup_b",
+        _body(
+            "b_database",
+            "waiting",
+            "reach_ok",
+            actor="dba",
+            secret_name="cdc_setup_b_pg",
+            **_REACHED,
+        ),
+    ),
+    (
+        "setup_b_secret",
+        _body(
+            "b_database",
+            "waiting",
+            "reach_ok",
+            secret_name="cdc_setup_b_secret_pg",
+            secret_present=True,
+            **_REACHED,
+        ),
+    ),
+    (
+        "setup_c",
+        _body(
+            "c_approval",
+            "waiting",
+            "check_ok",
+            secret_name="cdc_setup_c_pg",
+            secret_present=True,
+            check=_CHECKED,
+            **_REACHED,
+        ),
+    ),
+    (
+        "setup_back_a",
+        _body(
+            "a_server",
+            "waiting",
+            "back_to_a",
+            actor="admin",
+            failing_items=["slots"],
+            secret_present=True,
+            **_REACHED,
+        ),
+    ),
+    (
+        "setup_running",
+        _body(
+            "c_running", "running", "plan_ready", secret_present=True, check=_CHECKED, **_REACHED
+        ),
+    ),
+    (
+        "setup_done",
+        _body(
+            "done",
+            "ok",
+            "start_ok",
+            secret_present=True,
+            check=_CHECKED,
+            **_REACHED,
+            progress={
+                "flights": True,
+                "slot": True,
+                "ingest_on": True,
+                "backfills": ["public.orders"],
+            },
+        ),
+    ),  # fmt: skip
+    (
+        "setup_failed",
+        _body(
+            "failed",
+            "failed",
+            "start_failed_backfill",
+            secret_present=True,
+            check=_CHECKED,
+            **_REACHED,
+            progress={
+                "flights": True,
+                "slot": True,
+                "ingest_on": True,
+                "backfills": ["public.orders"],
+            },
+        ),
+    ),  # fmt: skip
+    (
+        "setup_failed_wal",
+        _body(
+            "failed",
+            "failed",
+            "start_failed_preflight",
+            secret_present=True,
+            check=_CHECKED,
+            **_REACHED,
+            progress={"flights": True, "slot": True, "ingest_on": False, "backfills": []},
+        ),
+    ),  # fmt: skip
+]
+# Sources whose ingest has reported (a done setup drops off once it has).
+SETUP_INGESTED = ["setup_done"]
+
+# cdc_ops.setup as the Setup Flight's store defines it. Remove the CREATE once the Setup Flight's
+# store (core/setup/store.py) creates the table in the schema the test writes.
+SETUP_DDL = (
+    "CREATE TABLE IF NOT EXISTS {db}setup (source_id VARCHAR PRIMARY KEY, body VARCHAR, "
+    "updated_at TIMESTAMPTZ, updated_by VARCHAR)"
+)
+
+
+def setup_sql(db=""):
+    """The setup fixtures as SQL, on `db` (a "name." prefix, or none for the default)."""
+    import json
+
+    out = [SETUP_DDL.format(db=db) + ";"]
+    for source, body in SETUP_ROWS:
+        out.append(
+            f"INSERT INTO {db}setup VALUES ('{source}', '{json.dumps(body)}', "
+            "current_timestamp - INTERVAL 20 MINUTE, 'alice@example.com');"
+        )
+    # the Setup Flight's registry row: org-wide, never a source
+    out.append(
+        f"INSERT INTO {db}flights (source_id, command, flight_id, flight_name, written_at) "
+        "VALUES ('*', 'setup', '00000000-0000-4000-8000-0000000000aa', 'cdc-setup', now());"
+    )
+    return "\n".join(out)
+
+
+SETUP_PREVIEW = setup_sql() + "".join(
+    f"""
+INSERT INTO ingest_status BY NAME
+  SELECT '{source}' AS source_id, current_timestamp AS written_at, epoch_us(current_timestamp) AS status_as_of,
+         '{source}-ingest-0' AS run_id, 'drained' AS status, 1 AS epoch, 4096 AS checkpoint_lsn;"""
+    for source in SETUP_INGESTED
+)
+
+
 if __name__ == "__main__":
     out = ROOT / ".dive-preview" / "cdc_ops.duckdb"
     out.parent.mkdir(exist_ok=True)
@@ -394,4 +563,5 @@ if __name__ == "__main__":
         con.execute(APPEND)
         con.execute(EXAMPLES)
         con.execute(REPLICA)
+        con.execute(SETUP_PREVIEW)
     print(f"wrote {out}")

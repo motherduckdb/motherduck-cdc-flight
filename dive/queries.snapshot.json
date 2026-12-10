@@ -131,8 +131,8 @@
         "package",
         "package_version"
       ],
-      "all": "\n  SELECT source_id, max(package) AS package, max(package_version) AS package_version\n  FROM \"ops\".\"main\".\"flights\" WHERE true\n  GROUP BY source_id ORDER BY source_id",
-      "source": "\n  SELECT source_id, max(package) AS package, max(package_version) AS package_version\n  FROM \"ops\".\"main\".\"flights\" WHERE true AND source_id = 'phase2'\n  GROUP BY source_id ORDER BY source_id"
+      "all": "\n  SELECT source_id, max(package) AS package, max(package_version) AS package_version\n  FROM \"ops\".\"main\".\"flights\" WHERE source_id <> '*'\n  GROUP BY source_id ORDER BY source_id",
+      "source": "\n  SELECT source_id, max(package) AS package, max(package_version) AS package_version\n  FROM \"ops\".\"main\".\"flights\" WHERE source_id <> '*' AND source_id = 'phase2'\n  GROUP BY source_id ORDER BY source_id"
     },
     "syncMarks": {
       "columns": [
@@ -233,6 +233,31 @@
       "all": "\n  SELECT source_id, (i ->> 'name') AS slot_name, (i ->> 'epoch')::INTEGER AS epoch, (i ->> 'is_current')::BOOLEAN AS is_current,\n         coalesce((i ->> 'role'), CASE WHEN (i ->> 'is_current')::BOOLEAN THEN 'current' ELSE 'pending' END) AS role,\n         (i ->> 'active')::BOOLEAN AS active, (i ->> 'wal_status') AS wal_status,\n         (i ->> 'retained_bytes')::BIGINT AS retained_bytes, (i ->> 'lag_bytes')::BIGINT AS lag_bytes\n  FROM (SELECT source_id, unnest(from_json(coalesce(slots, '[]'), '[\"json\"]')) AS i FROM \"ops\".\"main\".\"ingest_status\" WHERE true)\n  ORDER BY source_id, is_current DESC, epoch",
       "source": "\n  SELECT source_id, (i ->> 'name') AS slot_name, (i ->> 'epoch')::INTEGER AS epoch, (i ->> 'is_current')::BOOLEAN AS is_current,\n         coalesce((i ->> 'role'), CASE WHEN (i ->> 'is_current')::BOOLEAN THEN 'current' ELSE 'pending' END) AS role,\n         (i ->> 'active')::BOOLEAN AS active, (i ->> 'wal_status') AS wal_status,\n         (i ->> 'retained_bytes')::BIGINT AS retained_bytes, (i ->> 'lag_bytes')::BIGINT AS lag_bytes\n  FROM (SELECT source_id, unnest(from_json(coalesce(slots, '[]'), '[\"json\"]')) AS i FROM \"ops\".\"main\".\"ingest_status\" WHERE true AND source_id = 'phase2')\n  ORDER BY source_id, is_current DESC, epoch"
     },
+    "setupStatus": {
+      "columns": [
+        "source_id",
+        "stop",
+        "state",
+        "code",
+        "at_s",
+        "updated_by",
+        "next_actor",
+        "next_cli",
+        "secret_name",
+        "secret_present",
+        "reach_tcp",
+        "reach_tls",
+        "reach_name_match",
+        "checks",
+        "failing_items",
+        "release",
+        "progress",
+        "ingest_seen",
+        "shown"
+      ],
+      "all": "\n  SELECT s.source_id, body ->> 'stop' AS stop, body ->> 'state' AS state, body ->> 'code' AS code,\n         epoch(s.updated_at) AS at_s, s.updated_by,\n         body ->> 'next_actor' AS next_actor, body ->> 'next_cli' AS next_cli,\n         body ->> 'secret_name' AS secret_name, (body ->> 'secret_present')::BOOLEAN AS secret_present,\n         (body -> 'reach' ->> 'tcp')::BOOLEAN AS reach_tcp, (body -> 'reach' ->> 'tls')::BOOLEAN AS reach_tls,\n         (body -> 'reach' ->> 'name_match')::BOOLEAN AS reach_name_match,\n         nullif((body -> 'check')::VARCHAR, 'null') AS checks,\n         (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(body -> 'failing_items', '[]'), '[\"varchar\"]')) AS x)) AS failing_items,\n         body ->> 'release' AS release, nullif((body -> 'progress')::VARCHAR, 'null') AS progress,\n         i.source_id IS NOT NULL AS ingest_seen,\n         NOT ((body ->> 'stop') = 'done' AND i.source_id IS NOT NULL) AS shown\n  FROM (SELECT *, body::JSON AS body FROM \"ops\".\"main\".\"setup\" WHERE source_id <> '*') s\n  LEFT JOIN (SELECT DISTINCT source_id FROM \"ops\".\"main\".\"ingest_status\") i ON i.source_id = s.source_id\n  ORDER BY s.source_id",
+      "source": "\n  SELECT s.source_id, body ->> 'stop' AS stop, body ->> 'state' AS state, body ->> 'code' AS code,\n         epoch(s.updated_at) AS at_s, s.updated_by,\n         body ->> 'next_actor' AS next_actor, body ->> 'next_cli' AS next_cli,\n         body ->> 'secret_name' AS secret_name, (body ->> 'secret_present')::BOOLEAN AS secret_present,\n         (body -> 'reach' ->> 'tcp')::BOOLEAN AS reach_tcp, (body -> 'reach' ->> 'tls')::BOOLEAN AS reach_tls,\n         (body -> 'reach' ->> 'name_match')::BOOLEAN AS reach_name_match,\n         nullif((body -> 'check')::VARCHAR, 'null') AS checks,\n         (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(body -> 'failing_items', '[]'), '[\"varchar\"]')) AS x)) AS failing_items,\n         body ->> 'release' AS release, nullif((body -> 'progress')::VARCHAR, 'null') AS progress,\n         i.source_id IS NOT NULL AS ingest_seen,\n         NOT ((body ->> 'stop') = 'done' AND i.source_id IS NOT NULL) AS shown\n  FROM (SELECT *, body::JSON AS body FROM \"ops\".\"main\".\"setup\" WHERE source_id <> '*' AND source_id = 'phase2') s\n  LEFT JOIN (SELECT DISTINCT source_id FROM \"ops\".\"main\".\"ingest_status\") i ON i.source_id = s.source_id\n  ORDER BY s.source_id"
+    },
     "auditRun": {
       "columns": [
         "run_id",
@@ -253,10 +278,12 @@
         "drops",
         "dba",
         "flights",
-        "would_unschedule"
+        "would_unschedule",
+        "code",
+        "plan_lines"
       ],
-      "all": "\n  SELECT run_id, request_id, action, dry_run, epoch(written_at) AS at_s,\n         result ->> 'status' AS status, result ->> 'table' AS table_name, result ->> 'detail' AS detail,\n         (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(result -> 'next_steps', '[]'), '[\"varchar\"]')) AS x)) AS next_steps,\n         CASE WHEN (result -> 'triggered') IS NOT NULL\n              THEN (result -> 'triggered' ->> 'flight') || ' run ' || (result -> 'triggered' ->> 'run_number') END AS triggered,\n         (result ->> 'remaining')::INTEGER AS remaining, result ->> 'lifecycle' AS lifecycle,\n         coalesce(started_by, token_user) AS actor, (result -> 'observed')::VARCHAR AS observed,\n         -- a real_run_only action's confirmation, returned by its dry run\n         result ->> 'confirm' AS confirm,\n         -- delete-source: what it drops itself (a dry run's drop, a real run's dropped)\n         -- and the statements it leaves for a DBA\n         coalesce(result -> 'dropped', result -> 'drop')::VARCHAR AS drops, (result -> 'dba')::VARCHAR AS dba,\n         -- and its source's Flights: their schedules turned off (a real run's flights), or\n         -- the ones it would turn off (a dry run's would_unschedule)\n         (result -> 'flights')::VARCHAR AS flights, (result -> 'would_unschedule')::VARCHAR AS would_unschedule\n  FROM \"ops\".\"main\".\"audit\" WHERE request_id = 'dive-example-request'\n  ORDER BY written_at DESC LIMIT 1",
-      "source": "\n  SELECT run_id, request_id, action, dry_run, epoch(written_at) AS at_s,\n         result ->> 'status' AS status, result ->> 'table' AS table_name, result ->> 'detail' AS detail,\n         (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(result -> 'next_steps', '[]'), '[\"varchar\"]')) AS x)) AS next_steps,\n         CASE WHEN (result -> 'triggered') IS NOT NULL\n              THEN (result -> 'triggered' ->> 'flight') || ' run ' || (result -> 'triggered' ->> 'run_number') END AS triggered,\n         (result ->> 'remaining')::INTEGER AS remaining, result ->> 'lifecycle' AS lifecycle,\n         coalesce(started_by, token_user) AS actor, (result -> 'observed')::VARCHAR AS observed,\n         -- a real_run_only action's confirmation, returned by its dry run\n         result ->> 'confirm' AS confirm,\n         -- delete-source: what it drops itself (a dry run's drop, a real run's dropped)\n         -- and the statements it leaves for a DBA\n         coalesce(result -> 'dropped', result -> 'drop')::VARCHAR AS drops, (result -> 'dba')::VARCHAR AS dba,\n         -- and its source's Flights: their schedules turned off (a real run's flights), or\n         -- the ones it would turn off (a dry run's would_unschedule)\n         (result -> 'flights')::VARCHAR AS flights, (result -> 'would_unschedule')::VARCHAR AS would_unschedule\n  FROM \"ops\".\"main\".\"audit\" WHERE request_id = 'dive-example-request'\n  ORDER BY written_at DESC LIMIT 1"
+      "all": "\n  SELECT run_id, request_id, action, dry_run, epoch(written_at) AS at_s,\n         result ->> 'status' AS status, result ->> 'table' AS table_name, result ->> 'detail' AS detail,\n         (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(result -> 'next_steps', '[]'), '[\"varchar\"]')) AS x)) AS next_steps,\n         CASE WHEN (result -> 'triggered') IS NOT NULL\n              THEN (result -> 'triggered' ->> 'flight') || ' run ' || (result -> 'triggered' ->> 'run_number') END AS triggered,\n         (result ->> 'remaining')::INTEGER AS remaining, result ->> 'lifecycle' AS lifecycle,\n         coalesce(started_by, token_user) AS actor, (result -> 'observed')::VARCHAR AS observed,\n         -- a real_run_only action's confirmation, returned by its dry run\n         result ->> 'confirm' AS confirm,\n         -- delete-source: what it drops itself (a dry run's drop, a real run's dropped)\n         -- and the statements it leaves for a DBA\n         coalesce(result -> 'dropped', result -> 'drop')::VARCHAR AS drops, (result -> 'dba')::VARCHAR AS dba,\n         -- and its source's Flights: their schedules turned off (a real run's flights), or\n         -- the ones it would turn off (a dry run's would_unschedule)\n         (result -> 'flights')::VARCHAR AS flights, (result -> 'would_unschedule')::VARCHAR AS would_unschedule,\n         -- the Setup Flight's public result: its code, and start's dry run's plan lines\n         result ->> 'code' AS code,\n         (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(result -> 'plan_lines', '[]'), '[\"varchar\"]')) AS x)) AS plan_lines\n  FROM \"ops\".\"main\".\"audit\" WHERE request_id = 'dive-example-request'\n  ORDER BY written_at DESC LIMIT 1",
+      "source": "\n  SELECT run_id, request_id, action, dry_run, epoch(written_at) AS at_s,\n         result ->> 'status' AS status, result ->> 'table' AS table_name, result ->> 'detail' AS detail,\n         (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(result -> 'next_steps', '[]'), '[\"varchar\"]')) AS x)) AS next_steps,\n         CASE WHEN (result -> 'triggered') IS NOT NULL\n              THEN (result -> 'triggered' ->> 'flight') || ' run ' || (result -> 'triggered' ->> 'run_number') END AS triggered,\n         (result ->> 'remaining')::INTEGER AS remaining, result ->> 'lifecycle' AS lifecycle,\n         coalesce(started_by, token_user) AS actor, (result -> 'observed')::VARCHAR AS observed,\n         -- a real_run_only action's confirmation, returned by its dry run\n         result ->> 'confirm' AS confirm,\n         -- delete-source: what it drops itself (a dry run's drop, a real run's dropped)\n         -- and the statements it leaves for a DBA\n         coalesce(result -> 'dropped', result -> 'drop')::VARCHAR AS drops, (result -> 'dba')::VARCHAR AS dba,\n         -- and its source's Flights: their schedules turned off (a real run's flights), or\n         -- the ones it would turn off (a dry run's would_unschedule)\n         (result -> 'flights')::VARCHAR AS flights, (result -> 'would_unschedule')::VARCHAR AS would_unschedule,\n         -- the Setup Flight's public result: its code, and start's dry run's plan lines\n         result ->> 'code' AS code,\n         (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(result -> 'plan_lines', '[]'), '[\"varchar\"]')) AS x)) AS plan_lines\n  FROM \"ops\".\"main\".\"audit\" WHERE request_id = 'dive-example-request'\n  ORDER BY written_at DESC LIMIT 1"
     },
     "lastTransition": {
       "columns": [
@@ -298,8 +325,8 @@
         "logs_enabled",
         "logs_days"
       ],
-      "all": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, logs_enabled, logs_days FROM \"ops\".\"main\".\"flights\" WHERE true)\n  GROUP BY source_id ORDER BY source_id",
-      "source": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, logs_enabled, logs_days FROM \"ops\".\"main\".\"flights\" WHERE true AND source_id = 'phase2')\n  GROUP BY source_id ORDER BY source_id"
+      "all": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, logs_enabled, logs_days FROM \"ops\".\"main\".\"flights\" WHERE source_id <> '*')\n  GROUP BY source_id ORDER BY source_id",
+      "source": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, logs_enabled, logs_days FROM \"ops\".\"main\".\"flights\" WHERE source_id <> '*' AND source_id = 'phase2')\n  GROUP BY source_id ORDER BY source_id"
     },
     "logsSettingOld": {
       "columns": [
@@ -307,8 +334,8 @@
         "logs_enabled",
         "logs_days"
       ],
-      "all": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, NULL::BOOLEAN AS logs_enabled, NULL::INTEGER AS logs_days FROM \"ops\".\"main\".\"flights\" WHERE true)\n  GROUP BY source_id ORDER BY source_id",
-      "source": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, NULL::BOOLEAN AS logs_enabled, NULL::INTEGER AS logs_days FROM \"ops\".\"main\".\"flights\" WHERE true AND source_id = 'phase2')\n  GROUP BY source_id ORDER BY source_id"
+      "all": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, NULL::BOOLEAN AS logs_enabled, NULL::INTEGER AS logs_days FROM \"ops\".\"main\".\"flights\" WHERE source_id <> '*')\n  GROUP BY source_id ORDER BY source_id",
+      "source": "\n  SELECT source_id, bool_or(logs_enabled) AS logs_enabled, max(logs_days) AS logs_days\n  FROM (SELECT source_id, NULL::BOOLEAN AS logs_enabled, NULL::INTEGER AS logs_days FROM \"ops\".\"main\".\"flights\" WHERE source_id <> '*' AND source_id = 'phase2')\n  GROUP BY source_id ORDER BY source_id"
     },
     "lastRuns": {
       "columns": [
@@ -1621,6 +1648,130 @@
       "CDC_PREVIEW_ID",
       "CDC_REQUEST_ID"
     ]
+  },
+  "setup": {
+    "flight_keys": [
+      "CDC_ACTION",
+      "CDC_DRY_RUN",
+      "CDC_PREVIEW_ID",
+      "CDC_REQUEST_ID",
+      "CDC_SOURCE_ID",
+      "CDC_CONFIRM",
+      "CDC_ANSWERS",
+      "CDC_VISIBILITY",
+      "CDC_DRAFT_SHA256",
+      "CDC_BACK_TO",
+      "CDC_ITEMS"
+    ],
+    "actions": {
+      "check": {
+        "flight": "setup",
+        "forms": [
+          {
+            "dry": {
+              "CDC_ACTION": "check",
+              "CDC_DRY_RUN": "1",
+              "CDC_PREVIEW_ID": "",
+              "CDC_REQUEST_ID": "dive-snapshot-request",
+              "CDC_SOURCE_ID": "phase2",
+              "CDC_CONFIRM": "",
+              "CDC_ANSWERS": "",
+              "CDC_VISIBILITY": "",
+              "CDC_DRAFT_SHA256": "",
+              "CDC_BACK_TO": "",
+              "CDC_ITEMS": ""
+            },
+            "real": {
+              "CDC_ACTION": "check",
+              "CDC_DRY_RUN": "",
+              "CDC_PREVIEW_ID": "00000000-0000-4000-8000-000000000001",
+              "CDC_REQUEST_ID": "dive-snapshot-request",
+              "CDC_SOURCE_ID": "phase2",
+              "CDC_CONFIRM": "",
+              "CDC_ANSWERS": "",
+              "CDC_VISIBILITY": "",
+              "CDC_DRAFT_SHA256": "",
+              "CDC_BACK_TO": "",
+              "CDC_ITEMS": ""
+            }
+          }
+        ]
+      },
+      "start": {
+        "flight": "setup",
+        "forms": [
+          {
+            "dry": {
+              "CDC_ACTION": "start",
+              "CDC_DRY_RUN": "1",
+              "CDC_PREVIEW_ID": "",
+              "CDC_REQUEST_ID": "dive-snapshot-request",
+              "CDC_SOURCE_ID": "phase2",
+              "CDC_CONFIRM": "",
+              "CDC_ANSWERS": "",
+              "CDC_VISIBILITY": "",
+              "CDC_DRAFT_SHA256": "",
+              "CDC_BACK_TO": "",
+              "CDC_ITEMS": ""
+            },
+            "real": {
+              "CDC_ACTION": "start",
+              "CDC_DRY_RUN": "",
+              "CDC_PREVIEW_ID": "00000000-0000-4000-8000-000000000001",
+              "CDC_REQUEST_ID": "dive-snapshot-request",
+              "CDC_SOURCE_ID": "phase2",
+              "CDC_CONFIRM": "",
+              "CDC_ANSWERS": "",
+              "CDC_VISIBILITY": "",
+              "CDC_DRAFT_SHA256": "",
+              "CDC_BACK_TO": "",
+              "CDC_ITEMS": ""
+            }
+          },
+          {
+            "dry": {
+              "CDC_ACTION": "start",
+              "CDC_DRY_RUN": "1",
+              "CDC_PREVIEW_ID": "",
+              "CDC_REQUEST_ID": "dive-snapshot-request",
+              "CDC_SOURCE_ID": "phase2",
+              "CDC_CONFIRM": "0000000000000000000000000000000000000000000000000000000000000000",
+              "CDC_ANSWERS": "",
+              "CDC_VISIBILITY": "",
+              "CDC_DRAFT_SHA256": "",
+              "CDC_BACK_TO": "",
+              "CDC_ITEMS": ""
+            },
+            "real": {
+              "CDC_ACTION": "start",
+              "CDC_DRY_RUN": "",
+              "CDC_PREVIEW_ID": "00000000-0000-4000-8000-000000000001",
+              "CDC_REQUEST_ID": "dive-snapshot-request",
+              "CDC_SOURCE_ID": "phase2",
+              "CDC_CONFIRM": "0000000000000000000000000000000000000000000000000000000000000000",
+              "CDC_ANSWERS": "",
+              "CDC_VISIBILITY": "",
+              "CDC_DRAFT_SHA256": "",
+              "CDC_BACK_TO": "",
+              "CDC_ITEMS": ""
+            }
+          }
+        ]
+      }
+    },
+    "reach": {
+      "CDC_ACTION": "reach",
+      "CDC_DRY_RUN": "",
+      "CDC_PREVIEW_ID": "",
+      "CDC_REQUEST_ID": "dive-snapshot-request",
+      "CDC_SOURCE_ID": "phase2",
+      "CDC_CONFIRM": "",
+      "CDC_ANSWERS": "",
+      "CDC_VISIBILITY": "",
+      "CDC_DRAFT_SHA256": "",
+      "CDC_BACK_TO": "",
+      "CDC_ITEMS": ""
+    }
   },
   "resync_cost": {
     "needs_resync": "a full reload of the table from the source",

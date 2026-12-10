@@ -1,7 +1,8 @@
 // The action panel's pure parts: the result box's words and the preview's observed facts
 // (kept out of action.tsx so they test without a browser runtime).
-import { ACTIONS, flightLiteral, needsNewPreview, TYPED_FIRST, type ActionInputs, type ActionName, type Phase, type ScheduleFlight } from './actions';
+import { ACTIONS, flightLiteral, needsNewPreview, SETUP_ACTIONS, TYPED_FIRST, type ActionInputs, type ActionName, type Phase, type ScheduleFlight } from './actions';
 import { PAGE, STATUS } from './theme';
+import { RESULT as SETUP_RESULT } from './setup/text';
 import type { MapColumns } from './model';
 
 /** `observed` as label/value pairs: keys in words, LSN numbers as X/Y, nested values compact. */
@@ -56,6 +57,7 @@ export const NAME: Record<ActionName, string> = {
   'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Change Dropped-Columns Setting', 'set-deletes': 'Change Delete Handling', 'exclude-columns': 'Change Excluded Columns',
   'resync-all': 'Resync', 'compact-now': 'Compaction', add: 'Enable', remove: 'Remove', quarantine: 'Quarantine',
   'recover-slot': 'Recover Slot', 'skip-to-lsn': 'Skip To LSN', 'delete-source': 'Delete Source',
+  check: 'Check The Database', start: 'Plan And Start',
 };
 export const nameOf = (spec: { action: ActionName; title?: string }) => (spec.title === 'Finish recovery' ? 'Finish Recovery' : NAME[spec.action]);
 
@@ -66,6 +68,7 @@ export const RUNNING: Record<ActionName, string> = {
   'exclude-columns': 'Changing excluded columns',
   add: 'Enabling table', remove: 'Removing table', quarantine: 'Quarantining batch', 'recover-slot': 'Recovering slot',
   'skip-to-lsn': 'Skipping to LSN', 'delete-source': 'Deleting source',
+  check: 'Checking the database', start: 'Starting the source',
 };
 export const runningTitle = (spec: { action: ActionName; title?: string }) => (spec.title === 'Finish recovery' ? 'Finishing recovery' : RUNNING[spec.action]);
 
@@ -162,6 +165,7 @@ const ALREADY: Record<ActionName, string> = {
   remove: 'This table is already removed.', quarantine: 'This batch is already set aside.',
   'recover-slot': 'This source already has a working slot.', 'skip-to-lsn': 'This source is already past that position.',
   'delete-source': 'This source is already deleted.',
+  check: 'Nothing to do.', start: 'Nothing to do.',
 };
 
 /** A Flight refusal in plain words (its raw text stays in Run details). */
@@ -244,6 +248,9 @@ export function resultView(
       return { title: `${name} Completed`, text: deleteDoneText(r.flights, 'already'), next: scheduleLines(r.flights).join(' '), bg: PAGE, again: false };
     return { title: `${name} Completed`, text: verbatim ? r.detail ?? '' : '', next: '', bg: PAGE, again: false };
   }
+  // the Setup Flight's actions: the Dive's line for the result's code
+  if (SETUP_ACTIONS.includes(spec.action) && r.code && SETUP_RESULT[r.code])
+    return { title: `${name} Completed`, text: SETUP_RESULT[r.code], next: '', bg: r.code.endsWith('_ok') ? STATUS.ok.bg : STATUS.stale.bg, again: false };
   if (verbatim && r.detail) return { title: `${name} ${r.triggered ? 'Started' : 'Completed'}`, text: r.detail, next: '', bg: r.triggered ? STATUS.rebuilding.bg : STATUS.ok.bg, again: false };
   if (r.triggered) return { title: `${name} Started`, text: startedText(spec.action, r.triggered, /exact snapshot|kept aside/.test(r.detail ?? '')), next: remaining, bg: STATUS.rebuilding.bg, again: false };
   if (spec.action === 'delete-source')

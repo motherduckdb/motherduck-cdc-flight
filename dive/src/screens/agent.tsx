@@ -33,7 +33,7 @@ export function LeftoverGuide() {
   return <GuidePanel id="leftover" summary={LEFTOVER_SUMMARY} g={g} />;
 }
 
-function GuidePanel({ id, summary, g, expanded = false }: { id: string; summary: string; g: ReturnType<typeof useRows>; expanded?: boolean }) {
+export function GuidePanel({ id, summary, g, expanded = false }: { id: string; summary: string; g: ReturnType<typeof useRows>; expanded?: boolean }) {
   const [open, setOpen] = useState(expanded);
   return (
     <section aria-labelledby={`agent-h-${id}`} style={{ background: CARD, border: `2px solid ${INK}`, borderRadius: 14, overflow: 'hidden' }}>
