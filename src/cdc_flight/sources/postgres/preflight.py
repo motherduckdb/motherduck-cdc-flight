@@ -1150,7 +1150,14 @@ def check(
 # Report mode (the Setup Flight's `check`, at stop B): the public items' ids. The server ones are
 # the setup checklist's ids, so a failing one sends setup back to stop A.
 REPORT_SERVER_ITEMS = ("wal_level", "wal_cap", "slots", "senders")
-REPORT_ITEMS = ("version", "encoding", *REPORT_SERVER_ITEMS, "tables", "rehearsal")
+REPORT_ITEMS = (
+    "version",
+    "encoding",
+    *REPORT_SERVER_ITEMS,
+    "slot_leftover",
+    "tables",
+    "rehearsal",
+)
 
 
 def _report_table(con, name, *, identity_default):
@@ -1211,6 +1218,10 @@ def _report_server(con, slot):
             ok=senders_used < senders_max,
             value=f"{senders_max - senders_used}/{senders_max}",
         ),
+        # A new source's slot left by an earlier setup: preflight would adopt it silently (its
+        # registration would record created.slot false, so Delete source wouldn't drop it). The
+        # DBA drops it first.
+        dict(id="slot_leftover", ok=not has_slot, value="exists" if has_slot else None),
     ]
 
 

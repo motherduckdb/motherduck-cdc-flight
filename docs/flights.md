@@ -697,10 +697,12 @@ The other keys are optional:
 - Preflight: `CDC_CREATE_OBJECTS`, blank, `1` or `report`; any other value is refused before any connection.
   `1` creates the slot, publication and heartbeat. `report` runs every check and creates nothing: no slot,
   publication or heartbeat, and no MotherDuck store or `cdc_ops` row. It prints one JSON line to the run's own
-  log: public items (`version`, `encoding`, `wal_level`, `wal_cap`, `slots`, `senders`, `tables`, `rehearsal`,
+  log: public items (`version`, `encoding`, `wal_level`, `wal_cap`, `slots`, `senders`, `slot_leftover`, `tables`,
+  `rehearsal`,
   each a setting or a count, never a name) and a full report for the owner (each table's key, identity, TOAST
   columns and row-level security, and the address the server sees the Flight connect from). It's for a source
-  being set up, on a primary only.
+  being set up, on a primary only. `slot_leftover` fails while the source's slot already exists (an earlier
+  setup's): preflight would adopt it without recording that it created it.
 - Backfill: covered in the backfill section below.
 
 Every value is validated as untrusted input. A bad value exits with a message naming

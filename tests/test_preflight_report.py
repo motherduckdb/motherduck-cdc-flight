@@ -18,7 +18,17 @@ from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.sources.postgres import preflight
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
-ITEMS = ["version", "encoding", "wal_level", "wal_cap", "slots", "senders", "tables", "rehearsal"]
+ITEMS = [
+    "version",
+    "encoding",
+    "wal_level",
+    "wal_cap",
+    "slots",
+    "senders",
+    "slot_leftover",
+    "tables",
+    "rehearsal",
+]
 
 
 def config(dsn, tables, **extra):
@@ -76,7 +86,7 @@ def dba_script(con):
         con,
         "CREATE TABLE public.orders(id int PRIMARY KEY, note text)",
         "CREATE TABLE public.lines(id int PRIMARY KEY, qty int)",
-        "CREATE TABLE public.notes(body text)",  # no key: refused
+        "CREATE TABLE public.memos(body text)",  # no key: refused
         "CREATE TABLE public.md_cdc_heartbeat(id text PRIMARY KEY, marker text NOT NULL)",
         "CREATE PUBLICATION md_cdc_rpt_pub FOR TABLE public.orders, public.lines, "
         "public.md_cdc_heartbeat WITH (publish_via_partition_root = true)",
@@ -90,7 +100,7 @@ def test_report_mode_reports_every_item_and_creates_nothing(private_pg_database)
         dba_script(con)
         before = server_objects(con)
         out = preflight.report(
-            config(private_pg_database, ["public.orders", "public.lines", "public.notes"])
+            config(private_pg_database, ["public.orders", "public.lines", "public.memos"])
         )
         assert server_objects(con) == before  # C3: no slot, publication or heartbeat change
     finally:
@@ -102,11 +112,11 @@ def test_report_mode_reports_every_item_and_creates_nothing(private_pg_database)
     assert items["tables"] == dict(id="tables", ok=False, value="2/3")
     # The keyless table is also why the rehearsal refuses: start's preflight would, too.
     assert items["rehearsal"]["ok"] is False and out["ready"] is False
-    assert "public.notes" in out["full"]["rehearsal"]
+    assert "public.memos" in out["full"]["rehearsal"]
     tables = {t["table"]: t for t in out["full"]["tables"]}
     assert tables["public.orders"]["ok"] and tables["public.orders"]["keys"] == ["id"]
     assert tables["public.orders"]["toast"] is True  # `note text` is TOAST-capable
-    assert tables["public.notes"]["reason"] == "no_key"
+    assert tables["public.memos"]["reason"] == "no_key"
     assert out["full"]["client_addr"]
 
 
@@ -126,6 +136,37 @@ def test_a_source_ready_at_stop_b_reports_ready_and_still_creates_no_slot(privat
     slots = next(i for i in out["check"] if i["id"] == "slots")
     free, total = map(int, slots["value"].split("/"))
     assert slots["ok"] and 0 < free <= total
+
+
+@pytest.mark.postgres
+def test_a_leftover_slot_fails_until_dropped_then_preflight_creates_its_own(private_pg_database):
+    """An earlier setup's slot: report mode fails `slot_leftover` (and changes nothing). Once the
+    DBA drops it, the next setup's first preflight creates the slot itself and records it."""
+    con = admin(private_pg_database)
+    cfg = config(private_pg_database, ["public.orders", "public.lines"])
+    try:
+        dba_script(con)
+        run(con, "SELECT pg_create_logical_replication_slot('md_cdc_rpt','pgoutput')")
+        before = server_objects(con)
+        out = preflight.report(cfg)
+        assert server_objects(con) == before
+        items = {i["id"]: i for i in out["check"]}
+        assert items["slot_leftover"] == dict(id="slot_leftover", ok=False, value="exists")
+        assert out["ready"] is False
+        # Without the check, preflight would adopt it: created.slot stays false.
+        assert (
+            preflight.check(cfg, create_objects=True, identity_default=True).created.get("slot")
+            is None
+        )
+        run(con, "SELECT pg_drop_replication_slot('md_cdc_rpt')")
+        out = preflight.report(cfg)
+        assert {i["id"]: i for i in out["check"]}["slot_leftover"]["ok"] is True
+        assert out["ready"] is True, out
+        assert preflight.check(cfg, create_objects=True, identity_default=True).created == {
+            "slot": True
+        }
+    finally:
+        con.close()
 
 
 @pytest.mark.postgres
