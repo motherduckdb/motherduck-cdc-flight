@@ -3,6 +3,16 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## Unreleased
+
+- **The Flights secret can hold only the password.** A source's deploy file can name its connection
+  (`[postgres] host`, `port`, `database` and `user`; MySQL: `host`, `port` and `user`), and its Flights secret
+  then holds only the database role's password (key `PASSWORD`). The deploy bakes the connection into each
+  source Flight's source code. A deploy file without these keys deploys exactly as before (the whole DSN in the
+  secret). Switching a deployed source between the forms is a warning in the plan.
+- **The plan's SSH line no longer names the bastion's host or user:** it shows
+  `ssh: through a bastion host, host key <fingerprint>`.
+
 ## 0.4.2
 
 - **Fixed: a source with a CA certificate file (`pg_ca_file`) couldn't run its PostgreSQL Flights.** Since

@@ -77,7 +77,9 @@ def stubs(src):
 def test_the_mysql_section_loads_into_the_sources_settings(tmp_path, mysql):
     src = df.load_source(file(tmp_path))
     assert src.kind == "mysql" and src.spec is my.SPEC
-    assert src.settings == dict(secret="cdc_my", key="DSN", server_id=4242, ca=None, ca_file=None)
+    assert src.settings == dict(
+        secret="cdc_my", key="DSN", server_id=4242, ca=None, ca_file=None, connect=None
+    )  # the whole-DSN form (no host or user)
     assert src.secret_for("ingest") == "cdc_my"
     assert df.config_values(src, "ingest", {})["CDC_DSN_ENV"] == "cdc_my_DSN"
 

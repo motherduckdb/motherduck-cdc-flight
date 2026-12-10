@@ -545,6 +545,18 @@ def load_source_text(file_text, read_ca):
             fields["ca_pem"] = read_ca_file(
                 fields[spec.ca_file_key], f"{kind.section}.{spec.ca_file_key}"
             )
+        connect = fields.get("connect")
+        if connect is not None and kind.name == kinds.POSTGRES:
+            # The split form's sslmode: verify-full with a CA (pg_ca or pg_ca_file), which forces
+            # it anyway; else the file's, default require.
+            has_ca = pg_ca is not None or pg_ca_file is not None
+            if has_ca and connect["sslmode"] not in (None, "verify-full"):
+                from cdc_flight.sources.postgres.deploy_spec import SSLMODE_RULE
+
+                raise SourceError(SSLMODE_RULE)
+            fields["connect"] = dict(
+                connect, sslmode="verify-full" if has_ca else (connect["sslmode"] or "require")
+            )
         source_secrets = spec.secret_names(fields)
         package_secret = text(raw.get("secrets", {}).get("package"), "secrets.package", "")
         if package_secret:
@@ -906,6 +918,7 @@ def desired(src, command, ids, version):
         pg_ca_file=pg_ca_file,
         source_kind=src.kind if spec.bake_kind else None,
         kind_lines=spec.bake_lines(src, command) if spec.bake_lines else None,
+        connect=spec.connect_for(src, command) if spec.connect_for else None,
     )
     secrets = [token] if token else []
     if source_command:
@@ -1562,7 +1575,7 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
     if md is not None:
         replica_clash_check(md, src, listed)
     ids = {c: mine[src.flights[c].name]["flight_id"] for c in ORDER if src.flights[c].name in mine}
-    steps = []
+    steps, warned = [], False  # warned: the new password-only source's warning is given once
     allowed = kinds.get(src.kind).commands
     for command in ORDER:
         if command not in allowed:
@@ -1589,7 +1602,12 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
             continue
         d = desired(src, command, ids, version)
         if name not in mine:
-            steps.append(Step(command, name, "create", pending=d.pending, content=content(d)))
+            warning = "" if warned else baked_changes.create_warning(d)
+            warned = warned or bool(warning)
+            steps.append(
+                Step(command, name, "create", pending=d.pending, content=content(d),
+                     warning=warning, warnings=(warning,) if warning else ())
+            )  # fmt: skip
             continue
         fid = ids[command]
         summary, current = md.state(fid)
@@ -1945,9 +1963,8 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
     if src.ssh is not None:
         s = src.ssh
         _, blob = ssh_tunnel.parse_host_key(s["host_key"])
-        lines.append(
-            f"  ssh: {s['user']}@{s['host']}:{s['port']}, host key {ssh_tunnel.fingerprint(blob)}"
-        )
+        # Names no host or user: the plan can reach the Dive (approved by the user, 2026-12-10).
+        lines.append(f"  ssh: through a bastion host, host key {ssh_tunnel.fingerprint(blob)}")
     if src.pg_ca_file is not None:
         from cdc_flight.sources.postgres import ca as cas
 

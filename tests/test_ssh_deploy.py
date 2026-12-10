@@ -189,7 +189,8 @@ def test_the_tunnel_goes_into_the_postgres_flights_only(tmp_path, capsys):
     code, out = t.run(md, ssh_source(tmp_path), "--apply", capsys=capsys)
     assert code == 0, out
     fingerprint = ssh_tunnel.fingerprint(HOST_KEY.asbytes())
-    assert f"  ssh: cdc_tunnel@bastion.example.com:22, host key {fingerprint}" in out
+    assert f"  ssh: through a bastion host, host key {fingerprint}" in out
+    assert "bastion.example.com" not in out and "cdc_tunnel@" not in out
     for command in t.ALL:
         version = md.current(f"cdc-shop-{command}")
         pg = command in build_flight.PG_COMMANDS

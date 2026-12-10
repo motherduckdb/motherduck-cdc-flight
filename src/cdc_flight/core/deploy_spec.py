@@ -7,8 +7,14 @@ module, no tunnel. Which CA a source bakes, and how it's enforced, stays in the 
 which only the deploy tools and the kind's source commands import.
 """
 
+import re
 from dataclasses import dataclass
 from typing import Callable
+
+# A deploy file's host (a name or an IP literal: never a URL, user@host or :port) and a
+# database or user name, for every kind's split form.
+HOST = re.compile(r"[A-Za-z0-9]([A-Za-z0-9.-]{0,251}[A-Za-z0-9])?|\[?[0-9A-Fa-f:.]{2,45}\]?")
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_$-]{0,62}")
 
 
 @dataclass(frozen=True)
@@ -57,3 +63,6 @@ class DeploySpec:
     # read and check (core.tls.cas) into the settings' "ca_pem". The spec itself never reads it: a
     # spec imports no TLS module (every command reaches it through core.kinds).
     ca_file_key: str | None = None
+    # (src, command) -> the stub's SOURCE_CONNECT settings (core.runtime.source_connect) for a
+    # source command in the deploy file's split form, else None. None: the kind has no split form.
+    connect_for: Callable | None = None

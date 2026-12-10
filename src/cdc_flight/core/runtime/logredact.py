@@ -8,11 +8,12 @@ writes `[redacted]` instead, and the run's `redacted` count says so.
 - **Secrets** (counted in `redacted`): the run's own secret values, read from the
   environment at capture start (the DSN the code reads through CDC_DSN_ENV; every
   variable whose name ends in _DSN, _TOKEN, _PASSWORD or _SECRET, in any case; the
-  MotherDuck token; PGPASSWORD; each DSN's passwords), replaced wherever they occur.
+  MotherDuck token; PGPASSWORD; each DSN's passwords; a baked connection's password
+  variable, source_connect), replaced wherever they occur.
   Then patterns for values this run doesn't hold: URI userinfo, `password=`-style keys
   (a single-quoted value up to its closing quote) and JWT-shaped tokens.
-- **Names** (counted in `redacted_names`): a DSN's hosts are replaced wherever they
-  occur (a host can't collide with a table name); its user only as a whole value,
+- **Names** (counted in `redacted_names`): a DSN's (or a baked connection's) hosts are
+  replaced wherever they occur (a host can't collide with a table name); its user only as a whole value,
   because a role is often named after its schema.
 
 Never raises: a failure returns FAILED.
@@ -85,6 +86,16 @@ class Redactor:
                 secrets += passwords
                 hosts += more_hosts
                 users += more_users
+        try:  # a baked connection (source_connect): its password variable, host and user
+            from cdc_flight.core.runtime import source_connect
+
+            connect = source_connect.baked()
+            if connect:
+                secrets.append(environ.get(connect["password_env"], ""))
+                hosts.append(connect["host"])
+                users.append(connect["user"])
+        except Exception:
+            pass
         return cls(secrets, hosts, users)
 
     def text(self, value):

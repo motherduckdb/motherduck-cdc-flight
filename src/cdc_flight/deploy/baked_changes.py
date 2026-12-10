@@ -30,6 +30,30 @@ SSH_OFF = (
     "database directly"
 )
 STUB_ONLY = "the Flight's stub code changed, but no setting did"
+# The connection's two forms (core.runtime.source_connect; approved by the user on 2026-12-10). A switch, and a new password-only source, are warnings: the secret must hold the new form.
+LABELS = {"libpq": "PostgreSQL", "mysql": "MySQL"}
+TO_SPLIT = {
+    "libpq": "PostgreSQL connection: whole-DSN secret -> password-only secret (host, port, database "
+    "and user baked)",
+    "mysql": "MySQL connection: whole-DSN secret -> password-only secret (host, port and user "
+    "baked)",
+}
+TO_DSN = "{label} connection: password-only secret -> whole-DSN secret"
+FIELD_CHANGED = "{label} connection's {field} changed"
+CONNECT_FIELDS = (("host", "host"), ("port", "port"), ("dbname", "database"), ("user", "user"),
+                  ("sslmode", "sslmode"))  # fmt: skip
+SPLIT_WARNING = (
+    "this --apply makes this Flight read only a password from the Flights secret {name} "
+    "(key {key}): set that secret's {key} first, or the Flight can't connect"
+)
+DSN_WARNING = (
+    "this --apply makes this Flight read a whole DSN from the Flights secret {name} (key {key}): "
+    "set that secret's {key} first, or the Flight can't connect"
+)
+CREATE_SPLIT_WARNING = (
+    "these Flights read only a password from the Flights secret {name} (key {key}): set it before "
+    "the first run."
+)
 SSH_FIELDS = (("host", "host"), ("port", "port"), ("user", "user"), ("host_key", "host key"))
 
 
@@ -175,6 +199,59 @@ def secrets_changes(live, desired):
     ]
 
 
+def connect_of(source_code):
+    """A stub's baked SOURCE_CONNECT, or None."""
+    found = baked(source_code) or {}
+    value = found.get("SOURCE_CONNECT")
+    return value if isinstance(value, dict) else None
+
+
+def secret_and_key(variable, secrets):
+    """(Flights secret, key) of a `<secret>_<key>` variable, by the attached secrets' names."""
+    for name in sorted(secrets, key=len, reverse=True):
+        if variable.startswith(f"{name}_"):
+            return name, variable[len(name) + 1 :]
+    return variable, ""
+
+
+def _dsn_variable(d):
+    """The whole-DSN variable a Flight reads: its CDC_DSN_ENV config, or its OWNER's dsn_env."""
+    import json
+
+    if d.config.get("CDC_DSN_ENV"):
+        return d.config["CDC_DSN_ENV"]
+    try:
+        return json.loads((baked(d.source_code) or {}).get("OWNER") or "{}").get("dsn_env", "")
+    except (TypeError, ValueError):
+        return ""
+
+
+def connect_changes(live_code, d):
+    """(items, warnings) for a change of the baked connection between two stubs."""
+    old, new = connect_of(live_code), connect_of(d.source_code)
+    if old == new:
+        return [], []
+    if new is not None and old is None:
+        name, key = secret_and_key(new["password_env"], d.secrets)
+        return [TO_SPLIT[new["form"]]], [SPLIT_WARNING.format(name=name, key=key)]
+    if new is None:
+        name, key = secret_and_key(_dsn_variable(d), d.secrets)
+        return [TO_DSN.format(label=LABELS[old["form"]])], [DSN_WARNING.format(name=name, key=key)]
+    label = LABELS[new["form"]]
+    items = [FIELD_CHANGED.format(label=label, field=shown) for key, shown in CONNECT_FIELDS
+             if old.get(key) != new.get(key)]  # fmt: skip
+    return items, []
+
+
+def create_warning(d):
+    """The warning on a new password-only source's first created source Flight, or ''."""
+    new = connect_of(d.source_code)
+    if new is None:
+        return ""
+    name, key = secret_and_key(new["password_env"], d.secrets)
+    return CREATE_SPLIT_WARNING.format(name=name, key=key)
+
+
 def describe(fields, now, d, deletes_warning=""):
     """(items, warnings) for an update step: `fields` (differences()), `now` (observed()) and
     `d` (Desired). `deletes_warning`: the deletes flip's warning, already computed (it's a
@@ -183,6 +260,9 @@ def describe(fields, now, d, deletes_warning=""):
     if "source_code" in fields:
         items, warnings = stub_changes(now["source_code"], d.source_code)
         readable = baked(now["source_code"]) is not None and baked(d.source_code) is not None
+        if readable:
+            more, also = connect_changes(now["source_code"], d)
+            items, warnings = items + more, warnings + also
     if "config" in fields:
         item = config_change(now["config"], dict(d.config))
         items += [item] if item else []

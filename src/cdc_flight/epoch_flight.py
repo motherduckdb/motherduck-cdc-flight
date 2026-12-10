@@ -486,9 +486,12 @@ def main(owner, environ=None):
         print(json.dumps(refusal_line(environ, EPOCH, str(exc))))
         return EXIT["refused"]
     run.step("validate", "ok", branch="ok")
-    dsn = environ.get(owner.dsn_env, "")
+    from cdc_flight.core.runtime import source_connect
+
+    dsn = source_connect.dsn(environ, owner.dsn_env)
     if not dsn:
-        raise SystemExit(f"the Flight's PostgreSQL secret ({owner.dsn_env}) is not set")
+        needed = source_connect.describe() or owner.dsn_env
+        raise SystemExit(f"the Flight's PostgreSQL secret ({needed}) is not set")
     run_id, config = run_id_from(environ), owner.ingest_config(dsn)
     con = duckdb.connect(f"md:{owner.database}?attach_mode=single")
     started_by = out = None

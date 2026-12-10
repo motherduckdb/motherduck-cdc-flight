@@ -397,7 +397,7 @@
   "secret_slots": {
     "config": "declared CDC_ config keys, read by a computed key (chain's typed readers, action inputs, blank_to_unset)",
     "motherduck_token": "the runtime's MotherDuck token",
-    "pg_dsn": "the PostgreSQL DSN, from the variable CDC_DSN_ENV or OWNER.dsn_env names",
+    "pg_dsn": "the PostgreSQL DSN, from the variable CDC_DSN_ENV or OWNER.dsn_env names, or the password from the variable a baked SOURCE_CONNECT names (core.runtime.source_connect)",
     "flight_id": "the runtime's MOTHERDUCK_FLIGHT_ID",
     "run_id": "the runtime's MOTHERDUCK_FLIGHT_RUN_ID",
     "ssh_key": "the SSH tunnel's private key, from <secret>_SSH_PRIVATE_KEY (ssh_tunnel.key_variable), only when a tunnel is baked"
@@ -672,83 +672,6 @@
         "preflight",
         "quarantine",
         "table-action",
-        "table-membership"
-      ]
-    },
-    {
-      "kind": "env",
-      "module": "core.runtime.config",
-      "function": "BackfillConfig.from_env",
-      "token": "<secret_key>",
-      "slot": "pg_dsn",
-      "effect": "reads",
-      "commands": [
-        "backfill"
-      ],
-      "not_executed": {
-        "apply": "only backfill_main builds a BackfillConfig",
-        "compact": "only backfill_main builds a BackfillConfig",
-        "delete-source": "only backfill_main builds a BackfillConfig",
-        "epoch": "only backfill_main builds a BackfillConfig",
-        "ingest": "only backfill_main builds a BackfillConfig",
-        "preflight": "only backfill_main builds a BackfillConfig",
-        "quarantine": "only backfill_main builds a BackfillConfig",
-        "table-action": "only backfill_main builds a BackfillConfig",
-        "table-membership": "only backfill_main builds a BackfillConfig"
-      }
-    },
-    {
-      "kind": "env",
-      "module": "core.runtime.config",
-      "function": "IngestConfig.from_env",
-      "token": "<secret_key>",
-      "slot": "pg_dsn",
-      "effect": "reads",
-      "commands": [
-        "ingest",
-        "preflight"
-      ],
-      "not_executed": {
-        "apply": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
-        "backfill": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
-        "compact": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
-        "delete-source": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
-        "epoch": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
-        "quarantine": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
-        "table-action": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
-        "table-membership": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env"
-      }
-    },
-    {
-      "kind": "env",
-      "module": "delete_source_flight",
-      "function": "main",
-      "token": "<owner.dsn_env>",
-      "slot": "pg_dsn",
-      "effect": "reads",
-      "commands": [
-        "delete-source"
-      ]
-    },
-    {
-      "kind": "env",
-      "module": "epoch_flight",
-      "function": "main",
-      "token": "<owner.dsn_env>",
-      "slot": "pg_dsn",
-      "effect": "reads",
-      "commands": [
-        "epoch"
-      ]
-    },
-    {
-      "kind": "env",
-      "module": "membership_flight",
-      "function": "main.pg",
-      "token": "<owner.dsn_env>",
-      "slot": "pg_dsn",
-      "effect": "reads",
-      "commands": [
         "table-membership"
       ]
     },
@@ -1238,6 +1161,75 @@
         "delete-source"
       ],
       "note": "turns off the schedules of its deleted source's Flights (schedule_cron := ''), after checking each one's name and owner; deletes none"
+    },
+    {
+      "kind": "env",
+      "module": "core.runtime.source_connect",
+      "function": "dsn",
+      "token": "<dsn_env>",
+      "slot": "pg_dsn",
+      "effect": "reads",
+      "commands": [
+        "backfill",
+        "delete-source",
+        "epoch",
+        "ingest",
+        "preflight",
+        "table-membership"
+      ],
+      "not_executed": {
+        "apply": "not a source command: it reads no source DSN",
+        "compact": "not a source command: it reads no source DSN",
+        "quarantine": "not a source command: it reads no source DSN",
+        "table-action": "not a source command: it reads no source DSN"
+      },
+      "note": "the whole-DSN variable (CDC_DSN_ENV or OWNER.dsn_env), or with a baked SOURCE_CONNECT the password variable it names; CDC_DSN_ENV must then be blank"
+    },
+    {
+      "kind": "env",
+      "module": "core.runtime.source_connect",
+      "function": "dsn",
+      "token": "<_BAKED['password_env']>",
+      "slot": "pg_dsn",
+      "effect": "reads",
+      "commands": [
+        "backfill",
+        "delete-source",
+        "epoch",
+        "ingest",
+        "preflight",
+        "table-membership"
+      ],
+      "not_executed": {
+        "apply": "not a source command: it reads no source DSN",
+        "compact": "not a source command: it reads no source DSN",
+        "quarantine": "not a source command: it reads no source DSN",
+        "table-action": "not a source command: it reads no source DSN"
+      },
+      "note": "the whole-DSN variable (CDC_DSN_ENV or OWNER.dsn_env), or with a baked SOURCE_CONNECT the password variable it names; CDC_DSN_ENV must then be blank"
+    },
+    {
+      "kind": "env",
+      "module": "core.runtime.logredact",
+      "function": "Redactor.from_environ",
+      "token": "<connect['password_env']>",
+      "slot": "pg_dsn",
+      "effect": "reads",
+      "commands": [
+        "backfill",
+        "delete-source",
+        "epoch",
+        "ingest",
+        "preflight",
+        "table-membership"
+      ],
+      "not_executed": {
+        "apply": "no SOURCE_CONNECT is baked into its stub",
+        "compact": "no SOURCE_CONNECT is baked into its stub",
+        "quarantine": "no SOURCE_CONNECT is baked into its stub",
+        "table-action": "no SOURCE_CONNECT is baked into its stub"
+      },
+      "note": "the baked password's value, read only to redact it from run logs"
     }
   ]
 }

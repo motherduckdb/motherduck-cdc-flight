@@ -359,6 +359,7 @@ def stub(
     pg_ca_file=None,
     source_kind=None,
     kind_lines=None,
+    connect=None,
 ):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
     `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
@@ -410,6 +411,14 @@ def stub(
             raise ValueError("a type's own stub lines need its SOURCE_KIND")
         pg_ca_line += kind_lines[0]
         bake += kind_lines[1]
+    if connect is not None:
+        from cdc_flight.core.runtime import source_connect
+
+        pg_ca_line += f"SOURCE_CONNECT = {source_connect.literal(connect)}\n"
+        bake += (
+            "from cdc_flight.core.runtime import source_connect\n\n"
+            "source_connect.bake(SOURCE_CONNECT)\n"
+        )
     if ssh is not None:
         pg_ca_line += f"SSH = {json.dumps(ssh, sort_keys=True)}\n"
         bake += "from cdc_flight import ssh_tunnel\n\nssh_tunnel.bake(SSH)\n"
