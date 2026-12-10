@@ -259,7 +259,14 @@ def test_external_preflight_creates_only_the_slot_and_records_the_mode(pair, sto
         f"on the primary: SELECT cron.unschedule('md_cdc_heartbeat_{pair['source']}');"
     )
     assert any(d.startswith("on the primary: DROP PUBLICATION") for d in preview["dba"])
-    assert any(d.startswith("on the primary: DROP TABLE") for d in preview["dba"])
+    # The heartbeat table may be shared with other sources: the DBA gets the guarded statement
+    # (the one shared rule), never a bare DROP TABLE.
+    cfg = log.config
+    guarded = "on the primary: " + PostgresAdapter().heartbeat_statement(
+        cfg.heartbeat, cfg.source_id, cfg.publication
+    )
+    assert guarded in preview["dba"], preview["dba"]
+    assert not any(d.startswith("on the primary: DROP TABLE") for d in preview["dba"])
 
 
 def test_a_bounded_slot_wait_is_retryable_and_leaves_nothing(pair, stores):
