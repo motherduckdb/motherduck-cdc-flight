@@ -354,6 +354,7 @@ def test_the_slug_fills_the_secret_link_and_the_public_record(md):
     assert "/org/acme/settings/secrets?action=create&type=flights&name=cdc_shop_pg" in runs
     body = json.loads(md.real.execute("SELECT body FROM cdc_ops.main.setup").fetchone()[0])
     assert body["org_slug"] == "acme" and body["stop"] == "a_server"
+    assert body["ca_label"] == "Amazon RDS"
 
 
 @pytest.mark.parametrize(

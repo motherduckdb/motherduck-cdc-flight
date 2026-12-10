@@ -175,7 +175,8 @@ def draft(ctx, inputs, *, decide):
     )  # fmt: skip
     update = dict(
         stop="a_server", state="waiting", code="draft_ok", next_actor="admin",
-        secret_name=answers.secret, secret_present=False, org_slug=slug, reach=None,
+        secret_name=answers.secret, secret_present=False, org_slug=slug,
+        ca_label=CA_NAMES.get(answers.provider), reach=None,
         check=None, failing_items=[],
     )  # fmt: skip
     return Outcome(dict(status="done", action="draft", code="draft_ok", **shown), update)

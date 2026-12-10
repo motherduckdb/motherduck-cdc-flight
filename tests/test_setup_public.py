@@ -47,6 +47,13 @@ def test_registered_passes_through_and_defaults_to_false():
     assert public.body(later, dict(stop="failed", state="failed"), at="t")["registered"] is True
 
 
+def test_ca_label_is_one_of_the_provider_names():
+    assert public.body(None, dict(GOOD, ca_label="Supabase"), at="t")["ca_label"] == "Supabase"
+    assert public.body(None, GOOD, at="t")["ca_label"] is None
+    with pytest.raises(PublicValueError):
+        public.body(None, dict(GOOD, ca_label=HOST), at="t")
+
+
 def test_an_unknown_field_is_dropped_never_copied():
     body = public.body(None, dict(GOOD, host=HOST, answers={"host": HOST}), at="t")
     assert HOST not in json.dumps(body)
