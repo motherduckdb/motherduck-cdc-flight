@@ -3,6 +3,7 @@
 Real PostgreSQL (`populated`) and a local change log.
 """
 
+import contextlib
 import json
 import time
 import uuid
@@ -1022,27 +1023,11 @@ def test_neither_statement_reads_pg_publication_tables():
     assert "JOIN pg_publication_namespace" in statement.split("EXECUTE")[1]
 
 
-@LOCAL
-@PG
-def test_a_partitioned_heartbeat_is_always_kept(stores, populated):  # noqa: F811
-    """A publication of an ancestor would include a partition: never dropped."""
-    source, _, ingest, log, _ = populated
-    schema = ingest.heartbeat.split(".")[0]
-    query(source.con, f'CREATE TABLE "{schema}".hbp (id text, marker text) PARTITION BY LIST (id)')
-    query(
-        source.con,
-        f'CREATE TABLE "{schema}".hbp_a PARTITION OF "{schema}".hbp FOR VALUES IN (\'a\')',
-    )
-    for name in ("hbp", "hbp_a"):
-        item = dict(kind="heartbeat", name=f"{schema}.{name}", source_id=ingest.source_id,
-                    publication=ingest.publication)  # fmt: skip
-        assert capture_objects.drop_object(source.con, item) == "kept: in use"
-    assert query(source.con, "SELECT to_regclass(%s)", [f"{schema}.hbp_a"])[0][0] is not None
-
-
-@PG
-def test_a_for_all_tables_publication_keeps_the_heartbeat(pg_dsn):
-    """FOR ALL TABLES, in a private database so no other test's tables are published."""
+@contextlib.contextmanager
+def private_database(pg_dsn):
+    """A throwaway database: DDL and publications here never reach the shared test database,
+    whose other tests create replication slots (a concurrent CREATE there can wedge a new
+    slot's first decode)."""
     import uuid as _uuid
 
     from psycopg2.extensions import make_dsn, parse_dsn
@@ -1055,17 +1040,38 @@ def test_a_for_all_tables_publication_keeps_the_heartbeat(pg_dsn):
         con = psycopg2.connect(make_dsn(**dict(parse_dsn(pg_dsn), dbname=name)))
         con.autocommit = True
         try:
-            query(con, "CREATE TABLE public.hb (id text PRIMARY KEY, marker text NOT NULL)")
-            query(con, "CREATE PUBLICATION everything FOR ALL TABLES")
-            item = dict(kind="heartbeat", name="public.hb", source_id="shop", publication="mine")
-            assert capture_objects.heartbeat_users(con, "public.hb", "mine", "shop")[0] == [
-                "everything"
-            ]
-            assert capture_objects.drop_object(con, item) == "kept: in use"
-            query(con, "DROP PUBLICATION everything")
-            assert capture_objects.drop_object(con, item) == "dropped"
+            yield con
         finally:
             con.close()
     finally:
         admin.cursor().execute(f'DROP DATABASE IF EXISTS "{name}"')
         admin.close()
+
+
+@PG
+def test_a_partitioned_heartbeat_is_always_kept(pg_dsn):
+    """A publication of an ancestor would include a partition: never dropped."""
+    with private_database(pg_dsn) as con:
+        query(con, "CREATE TABLE public.hbp (id text, marker text) PARTITION BY LIST (id)")
+        query(con, "CREATE TABLE public.hbp_a PARTITION OF public.hbp FOR VALUES IN ('a')")
+        for name in ("hbp", "hbp_a"):
+            item = dict(
+                kind="heartbeat", name=f"public.{name}", source_id="shop", publication="mine"
+            )
+            assert capture_objects.drop_object(con, item) == "kept: in use"
+        assert query(con, "SELECT to_regclass('public.hbp_a')")[0][0] is not None
+
+
+@PG
+def test_a_for_all_tables_publication_keeps_the_heartbeat(pg_dsn):
+    """FOR ALL TABLES, in a private database so no other test's tables are published."""
+    with private_database(pg_dsn) as con:
+        query(con, "CREATE TABLE public.hb (id text PRIMARY KEY, marker text NOT NULL)")
+        query(con, "CREATE PUBLICATION everything FOR ALL TABLES")
+        item = dict(kind="heartbeat", name="public.hb", source_id="shop", publication="mine")
+        assert capture_objects.heartbeat_users(con, "public.hb", "mine", "shop")[0] == [
+            "everything"
+        ]
+        assert capture_objects.drop_object(con, item) == "kept: in use"
+        query(con, "DROP PUBLICATION everything")
+        assert capture_objects.drop_object(con, item) == "dropped"
