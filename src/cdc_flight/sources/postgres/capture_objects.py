@@ -72,3 +72,34 @@ def drop_object(pg, item):
             pg,
             sql.SQL("DROP TABLE IF EXISTS {}").format(sql.Identifier(*table_name(item["name"]))),
         )
+
+
+# discard's DBA lines (the Setup Flight, before the source is registered). Printed for the DBA,
+# never executed: the Setup Flight has no PostgreSQL credentials.
+
+
+def publication_drop_statement(publication):
+    """The source's own publication."""
+    quoted = '"' + publication.replace('"', '""') + '"'
+    return f"DROP PUBLICATION IF EXISTS {quoted};"
+
+
+def role_drop_statement(role):
+    """The default role's drop, behind an ownership guard that raises, so the script stops under
+    psql's ON_ERROR_STOP if the role owns anything. DROP OWNED then revokes its grants and drops
+    the policies that name only it; a privilege left in another database makes DROP ROLE refuse."""
+    name = "'" + role.replace("'", "''") + "'"
+    quoted = ('"' + role.replace('"', '""') + '"').replace("'", "''")
+    return (
+        "DO $$ BEGIN\n"
+        f"  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = {name}) THEN\n"
+        "    IF EXISTS (SELECT 1 FROM pg_shdepend d JOIN pg_roles r ON r.oid = d.refobjid\n"
+        f"               WHERE r.rolname = {name} AND d.refclassid = 'pg_authid'::regclass"
+        " AND d.deptype = 'o') THEN\n"
+        f"      RAISE EXCEPTION 'the role % owns objects: not dropping it', {name};\n"
+        "    END IF;\n"
+        f"    EXECUTE 'DROP OWNED BY {quoted}';\n"
+        f"    EXECUTE 'DROP ROLE {quoted}';\n"
+        "  END IF;\n"
+        "END $$;"
+    )

@@ -57,6 +57,10 @@ def tls_probe(host, port, ca_pem=None, *, timeout=TIMEOUT_S):
             if exc.verify_code == HOSTNAME_MISMATCH:
                 return dict(result, tls=True, code="reach_name_mismatch")
             return dict(result, code="reach_untrusted")
-        except (ssl.SSLError, OSError):
-            return dict(result, code="reach_untrusted")
+        except ssl.SSLError:
+            # Not about the certificate (a protocol or version failure): no usable TLS, never
+            # "untrusted", whose text sends the owner to a manual setup.
+            return dict(result, code="reach_no_tls")
+        except OSError:
+            return result  # the connection closed during the handshake
     return dict(result, tls=True, name_match=True, code="reach_ok")

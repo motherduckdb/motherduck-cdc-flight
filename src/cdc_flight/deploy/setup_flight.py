@@ -46,8 +46,12 @@ LEASE_TTL_S = MAX_RUNTIME_S + 60
 REPORT_WAIT_S = 420
 REPORT_POLL_S = 10
 LEASED = ("draft", "reach", "check", "discard")
-# The heartbeat's DBA line (placeholder until the shared heartbeat line lands).
-HEARTBEAT_LINE = "<the guarded block that removes this source's heartbeat rows>"
+ORG_DIVE_STEP = (
+    "Make the operations Dive viewable by your org in the MotherDuck UI (the Dive's share "
+    "settings); the cdc_ops share is already visible to the org. Where the MotherDuck connector's "
+    "grant_access accepts Dives, it does the same (resource_type dive, grantee organization, "
+    "permission read)."
+)
 
 
 def _exists(con, database):
@@ -67,6 +71,33 @@ def _attach(con, database):
         return True
     store_db = con.execute("SELECT current_database()").fetchone()[0]
     return attach_motherduck(con, store_db, database)
+
+
+# ---- the Flight's own definition ------------------------------------------------------------
+
+NAME = "cdc-setup"
+
+
+def definition(package, version):
+    """The Setup Flight as deploy_flights creates one (MD(con).create): its stub bakes nothing but
+    the release, every config key is declared blank, and it has no schedule and no secret. The
+    one definition for every path that creates it (the CLI's `setup bootstrap`, the published
+    stub). `package`: a release X.Y.Z, or a merged commit."""
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+    from cdc_flight.deploy import build_flight, deploy_flights
+
+    return deploy_flights.Desired(
+        command="setup",
+        name=NAME,
+        source_code=build_flight.stub("setup", package, version),
+        requirements_txt=build_flight.requirements(package),
+        config=dict.fromkeys(FLIGHT_CONFIG["setup"], ""),
+        secrets=(),
+        instance=None,
+        max_runtime_sec=MAX_RUNTIME_S,
+        schedule=None,
+        chart=build_flight.chart("setup"),
+    )
 
 
 # ---- the deploy-side steps -------------------------------------------------------------------
@@ -109,7 +140,11 @@ def make_bootstrap(con):
             for statement in deploy_dive.dive_statements(con, deploy_dive.TITLE, content, url):
                 con.execute(statement).fetchall()
             created.append("dive")
-        return dict(created=created, already=already, share=url, dive_visibility=visibility)
+        out = dict(created=created, already=already, share=url, dive_visibility=visibility)
+        if visibility == "org":
+            # No SQL function shares a Dive with the org: the owner's one UI step (setup.md 10.3).
+            out["next_steps"] = [ORG_DIVE_STEP]
+        return out
 
     return bootstrap
 
@@ -117,7 +152,10 @@ def make_bootstrap(con):
 def make_secret_present(con):
     def secret_present(name):
         return bool(
-            con.execute("SELECT 1 FROM duckdb_secrets() WHERE name = ?", [name.lower()]).fetchall()
+            con.execute(
+                "SELECT 1 FROM duckdb_secrets() WHERE name = ? AND type = 'flights'",
+                [name.lower()],
+            ).fetchall()
         )
 
     return secret_present
@@ -125,7 +163,8 @@ def make_secret_present(con):
 
 def make_registered(con):
     def registered(source_id):
-        """A `source` row exists in the source's store (delete_source.source_row's table)."""
+        """A `source` row exists in the source's store: delete_source's own check."""
+        from cdc_flight.core.actions.delete_source import registered as has_source_row
         from cdc_flight.core.runtime.config import DEFAULT_DATABASE
 
         if not _attach(con, DEFAULT_DATABASE):
@@ -137,11 +176,8 @@ def make_registered(con):
         ).fetchall()
         if not have:
             return False
-        row = con.execute(
-            f"SELECT count(*) FROM {quoted(DEFAULT_DATABASE)}.{quoted(source_id)}.source "
-            "WHERE id = 1"
-        ).fetchone()
-        return bool(row[0])
+        prefix = f"{quoted(DEFAULT_DATABASE)}.{quoted(source_id)}."
+        return has_source_row(lambda sql: con.execute(sql.replace("{s}", prefix)))
 
     return registered
 
@@ -273,13 +309,12 @@ def make_finalize(con, user, org):
         from cdc_flight.deploy import deploy_flights, origin
 
         toml, src = _source(draft["answers"], org, tables, for_check=False)
+        flight = draft.get("preflight_flight_id")
         digest, _ = store.add_draft(
             con, source_id, user, answers=draft["answers"], toml=toml, ca_files={},
-            script=draft["script"], checklist=draft["checklist"],
+            script=draft["script"], checklist=draft["checklist"], preflight_flight_id=flight,
         )  # fmt: skip
-        flight = draft.get("preflight_flight_id")
         if flight:
-            store.set_preflight_flight(con, source_id, digest, flight)
             d = deploy_flights.desired(src, "preflight", {}, origin.version())
             deploy_flights.MD(con).update(flight, d, ("config",))
         return digest
@@ -287,7 +322,10 @@ def make_finalize(con, user, org):
     return finalize
 
 
-def deploy_steps(con, user, *, tls_probe, org, create_preflight=None, egress=None):
+def deploy_steps(
+    con, user, *, tls_probe, org, heartbeat_statement=None, publication_drop_statement=None,
+    role_drop_statement=None, create_preflight=None, egress=None,
+):  # fmt: skip
     from cdc_flight.core.setup import egress as egress_table
 
     return read_actions.Deploy(
@@ -302,6 +340,9 @@ def deploy_steps(con, user, *, tls_probe, org, create_preflight=None, egress=Non
         registered=make_registered(con),
         egress=egress or egress_table.addresses,
         tls_probe=tls_probe,
+        heartbeat_statement=heartbeat_statement,
+        publication_drop_statement=publication_drop_statement,
+        role_drop_statement=role_drop_statement,
     )
 
 
@@ -408,18 +449,86 @@ def write_audit(con, inputs, full, body, started_by):
 # ---- the entry -------------------------------------------------------------------------------
 
 
+def heartbeat_statement():
+    """discard's heartbeat line: the shared heartbeat cleanup joins with its own change
+    (adapter.heartbeat_statement); until then None, and discard refuses rather than print an
+    incomplete DBA list."""
+    return None
+
+
+class NoSuchFlight(Exception):
+    """The run's own Flight id names no Flight this token can read."""
+
+
 def _self_owner(con, environ):
+    """The Setup Flight's owner, or None outside a Flight (no MOTHERDUCK_FLIGHT_ID). Inside one,
+    a lookup that finds nothing refuses: never read as "no owner to check"."""
     flight = environ.get("MOTHERDUCK_FLIGHT_ID", "")
     if not flight:
         return None
     row = con.execute(
         "SELECT owner_name FROM MD_GET_FLIGHT(flight_id := ?::UUID)", [flight]
     ).fetchone()
-    return row[0] if row else None
+    if row is None:
+        raise NoSuchFlight()
+    return row[0]
+
+
+def _snapshot(con, run):
+    """One CREATE SNAPSHOT of cdc_ops after the run's public writes, as action_base.finish does:
+    the Dive reads results only through the share. Best effort."""
+    try:
+        con.execute(f"CREATE SNAPSHOT OF {quoted(OPS)}")
+        run.step("snapshot", "ok")
+    except Exception as exc:
+        logger.warning("snapshot failed (%s)", type(exc).__name__)
+        run.step("snapshot", "failed", error=type(exc).__name__)
+
+
+def _act(con, ctx, inputs, environ, run_id, actor, org, user):
+    """The action itself: (outcome, leased)."""
+    if inputs.action == "bootstrap":
+        try:
+            owns = _self_owner(con, environ) in (None, user)
+        except NoSuchFlight:
+            raise Refused("this Setup Flight's own record can't be read; run it as its owner")
+        return read_actions.bootstrap(ctx, inputs, org=org, owns_flight=owns), False
+    if not (_attach(con, DEPLOY) and _attach(con, OPS)):
+        raise Refused("run bootstrap first: cdc_ops and cdc_deploy don't exist")
+    store.ensure(con)
+    if inputs.back_to and inputs.source_id not in setup_rows(con):
+        raise Refused(f"no setup for {inputs.source_id}")
+    leased = False
+    if inputs.action in LEASED or inputs.back_to:
+        leased = store.take_lease(con, inputs.source_id, run_id, LEASE_TTL_S)
+        if not leased:
+            busy = dict(
+                status="busy", action=inputs.action,
+                detail="another setup run holds this source's lease",
+            )  # fmt: skip
+            return read_actions.Outcome(busy), False
+    decide = make_decide(con, inputs, run_id, actor)
+    if inputs.action == "reach":
+        current = (setup_rows(con).get(inputs.source_id) or {}).get("stop")
+        return read_actions.reach(ctx, inputs, current_stop=current), leased
+    if inputs.action == "check":
+        return read_actions.check(ctx, inputs, decide=decide), leased
+    if inputs.action == "status":
+        return read_actions.status(ctx, inputs, rows=setup_rows(con)), leased
+    if inputs.action == "draft":
+        return read_actions.draft(ctx, inputs, decide=decide), leased
+    if inputs.action == "discard":
+        return read_actions.discard(ctx, inputs, decide=decide), leased
+    raise Refused(f"{inputs.action} isn't available in this release")
 
 
 def main(environ=None, *, adapter, create_preflight=None, egress=None):
-    """Exit codes: 0 done, already, would or waiting; 2 refused; 3 busy; 1 failed."""
+    """Exit codes: 0 done, already, would or waiting; 2 refused; 3 busy; 1 failed.
+
+    Order after the action: the full run record (cdc_deploy.setup_runs) first, since it's what
+    names the current draft and the Preflight Flight; then the public body and the audit row; then
+    one snapshot of cdc_ops. An exception after a side effect is recorded as status failed, with
+    its type only."""
     environ = os.environ if environ is None else environ
     run = Run()
     try:
@@ -450,68 +559,46 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
         actor = f"flight:{user}" + (f" (started by {started_by})" if started_by else "")
         org = con.execute("SELECT org_name FROM md_user_info()").fetchone()[0]
         steps = deploy_steps(
-            con, user, tls_probe=adapter.tls_probe, org=org, create_preflight=create_preflight,
-            egress=egress,
+            con, user, tls_probe=adapter.tls_probe, heartbeat_statement=heartbeat_statement(),
+            publication_drop_statement=adapter.publication_drop_statement,
+            role_drop_statement=adapter.role_drop_statement, org=org,
+            create_preflight=create_preflight, egress=egress,
         )  # fmt: skip
         ctx = read_actions.Context(con, run_id, user, steps, LEASE_TTL_S)
-        outcome = None
         try:
-            if inputs.action == "bootstrap":
-                owns = _self_owner(con, environ) in (None, user)
-                outcome = read_actions.bootstrap(ctx, inputs, org=org, owns_flight=owns)
-            else:
-                if not (_attach(con, DEPLOY) and _attach(con, OPS)):
-                    raise Refused("run bootstrap first: cdc_ops and cdc_deploy don't exist")
-                store.ensure(con)
-                if inputs.action in LEASED or inputs.back_to:
-                    leased = store.take_lease(con, inputs.source_id, run_id, LEASE_TTL_S)
-                    if not leased:
-                        outcome = read_actions.Outcome(
-                            dict(
-                                status="busy",
-                                action=inputs.action,
-                                detail="another setup run holds this source's lease",
-                            )  # fmt: skip
-                        )
-                if outcome is None:
-                    decide = make_decide(con, inputs, run_id, actor)
-                    if inputs.action == "reach":
-                        outcome = read_actions.reach(ctx, inputs)
-                    elif inputs.action == "check":
-                        outcome = read_actions.check(ctx, inputs, decide=decide)
-                    elif inputs.action == "status":
-                        outcome = read_actions.status(ctx, inputs, rows=setup_rows(con))
-                    elif inputs.action == "draft":
-                        outcome = read_actions.draft(ctx, inputs, decide=decide)
-                    elif inputs.action == "discard":
-                        outcome = read_actions.discard(
-                            ctx, inputs, decide=decide, heartbeat_line=HEARTBEAT_LINE
-                        )
-                    else:
-                        raise Refused(f"{inputs.action} isn't available in this release")
+            outcome, leased = _act(con, ctx, inputs, environ, run_id, actor, org, user)
         except Refused as exc:
             outcome = read_actions.Outcome(
                 dict(status="refused", action=inputs.action, detail=str(exc))
             )
-        full = dict(outcome.full, run_id=run_id)
-        full.setdefault("next_steps", [])
-        full.setdefault("observed", {})
-        full.setdefault("table", None)
-        full.setdefault("detail", "")
-        body = None
-        if inputs.source_id and (outcome.public is not None or outcome.clear):
-            body = write_public(
-                con, inputs.source_id, outcome.public or {}, user=user, clear=outcome.clear
+        except Exception as exc:
+            # Never a message: it can carry names. The run is recorded as failed, by type.
+            logger.warning("setup action failed (%s)", type(exc).__name__)
+            outcome = read_actions.Outcome(
+                dict(status="failed", action=inputs.action, error=type(exc).__name__),
+                dict(state="failed") if inputs.source_id in setup_rows(con) else None,
             )
+        full = envelope(dict(outcome.full, run_id=run_id))
         if _exists(con, DEPLOY):
+            store.ensure(con)
             store.record_run(
                 con, run_id, inputs.source_id, inputs.action, inputs.dry_run,
                 {k: environ.get(k, "") for k in inputs.supplied}, full, user,
             )  # fmt: skip
+        body = None
+        try:
+            if inputs.source_id and (outcome.public is not None or outcome.clear):
+                body = write_public(
+                    con, inputs.source_id, outcome.public or {}, user=user, clear=outcome.clear
+                )
+        except Exception as exc:  # the run record stands; the public copy is refused or failed
+            logger.warning("setup public write failed (%s)", type(exc).__name__)
         try:
             write_audit(con, inputs, full, body, started_by)
         except Exception as exc:  # the audit copy is best effort
             logger.warning("setup audit copy failed (%s)", type(exc).__name__)
+        if _exists(con, OPS):
+            _snapshot(con, run)
     finally:
         if leased:
             store.release_lease(con, inputs.source_id, run_id)

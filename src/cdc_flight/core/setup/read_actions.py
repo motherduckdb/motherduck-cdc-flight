@@ -95,6 +95,10 @@ class Deploy:
     provider_ca: object = None  # (provider) -> the provider CA's PEM text, or None
     finalize: object = None  # (source_id, draft, tables) -> the new draft's sha256
     tls_probe: object = None  # (host, port, ca_pem) -> the source kind's reach probe
+    # discard's DBA lines, from the source kind's adapter (printed for the DBA, never run).
+    publication_drop_statement: object = None  # (publication) -> SQL
+    heartbeat_statement: object = None  # (heartbeat, source_id, publication) -> SQL, or None
+    role_drop_statement: object = None  # (role) -> SQL
     extra: dict = field(default_factory=dict)
 
 
@@ -108,7 +112,7 @@ class Context:
 
 
 def _draft(ctx, source_id):
-    draft = store.latest_draft(ctx.con, source_id)
+    draft, _ = store.current(ctx.con, source_id)
     if draft is None:
         raise Refused(f"no setup draft for {source_id}; run draft first")
     return draft
@@ -182,8 +186,13 @@ def draft(ctx, inputs, *, decide):
     return Outcome(dict(status="done", action="draft", code="draft_ok", **shown), update)
 
 
-def reach(ctx, inputs):
-    """After stop A: a TLS probe with no login, against the provider's CA."""
+# Stops after the server's: a passing reach doesn't send setup back from them.
+LATER_THAN_A = ("b_database", "c_approval", "c_running", "done", "failed")
+
+
+def reach(ctx, inputs, *, current_stop=None):
+    """After stop A: a TLS probe with no login, against the provider's CA. A pass moves setup to
+    stop B, or keeps a later stop (re-testing after a passing check)."""
     draft = _draft(ctx, inputs.source_id)
     host, port = _answer(draft, "host"), _answer(draft, "port", 5432)
     ca_pem = "".join((draft.get("ca_files") or {}).values()) or ctx.deploy.provider_ca(
@@ -193,7 +202,9 @@ def reach(ctx, inputs):
     code = probe["code"]
     reach_public = {k: probe[k] for k in ("tcp", "tls", "name_match")}
     full = dict(status="done", action="reach", code=code, reach=reach_public, host=host, port=port)
-    if code == "reach_ok":
+    if code == "reach_ok" and current_stop in LATER_THAN_A:
+        update = dict(code=code)
+    elif code == "reach_ok":
         update = dict(stop="b_database", state="waiting", code=code, next_actor="dba")
     else:
         update = dict(stop="a_server", state="failed", code=code, next_actor="admin")
@@ -247,16 +258,26 @@ def check(ctx, inputs, *, decide):
         )
     decide(decided)  # spends the preview, or refuses
     flight_id = ctx.deploy.create_preflight(inputs.source_id, draft)
-    store.set_preflight_flight(ctx.con, inputs.source_id, draft["draft_sha256"], flight_id)
-    draft = dict(draft, preflight_flight_id=flight_id)  # the next revision keeps it
+    draft = dict(draft, preflight_flight_id=flight_id)
+    try:
+        full, update = _checked(ctx, inputs, draft, flight_id, secret)
+    except Exception as exc:
+        # The Flight exists now: the run's record must name it, whatever went wrong after, so
+        # discard can find it (store.current reads it from this run).
+        update = dict(stop="b_database", state="failed", code="check_failed", next_actor="owner")
+        full = dict(status="failed", action="check", code="check_failed", error=type(exc).__name__)
+    return Outcome(dict(full, preflight_flight_id=flight_id), update)
+
+
+def _checked(ctx, inputs, draft, flight_id, secret):
+    """check after its Flight exists: run it in report mode and read the report."""
     report = ctx.deploy.run_report(flight_id)
     if report is None:
         update = dict(stop="b_database", state="running", code="check_waiting", next_actor="owner")
-        return Outcome(dict(status="waiting", action="check", code="check_waiting"), update)
+        return dict(status="waiting", action="check", code="check_waiting"), update
     if report.get("status") != "report":
         update = dict(stop="b_database", state="failed", code="check_failed", next_actor="dba")
-        full = dict(status="done", action="check", code="check_failed", report=report)
-        return Outcome(full, update)
+        return dict(status="done", action="check", code="check_failed", report=report), update
     region = _answer(draft, "region")
     listed = ctx.deploy.egress(region) if region else None
     client = (report.get("full") or {}).get("client_addr")
@@ -274,7 +295,7 @@ def check(ctx, inputs, *, decide):
         stop=stop, state="ok" if code == "check_ok" else "failed", code=code, next_actor=actor,
         check=items, failing_items=failing, secret_name=secret, secret_present=True,
     )  # fmt: skip
-    return Outcome(full, update)
+    return full, update
 
 
 def status(ctx, inputs, *, rows):
@@ -295,22 +316,28 @@ def status(ctx, inputs, *, rows):
     return Outcome(dict(status="done", action="status", setups=rows))
 
 
-def _dba_lines(source_id, draft, heartbeat_line):
+HEARTBEAT = "public.md_cdc_heartbeat"
+
+
+def _dba_lines(ctx, source_id, draft):
+    """discard's DBA lines, in order: the publication, the heartbeat block (this source's rows; the
+    table only if nothing else uses it) and, for the default role only, its guarded drop. The SQL
+    comes from the source kind's adapter: core holds none."""
+    if ctx.deploy.heartbeat_statement is None:
+        raise Refused("discard needs this release's shared heartbeat cleanup; it isn't here yet")
     publication = f"md_cdc_{source_id}_pub"
-    lines = [f'DROP PUBLICATION IF EXISTS "{publication}";', heartbeat_line]
-    role = _answer(draft, "role")
-    default_role = role in (None, f"cdc_{source_id}")
+    role = _answer(draft, "role") or f"cdc_{source_id}"
+    default_role = role == f"cdc_{source_id}"
+    lines = [
+        ctx.deploy.publication_drop_statement(publication),
+        ctx.deploy.heartbeat_statement(HEARTBEAT, source_id, None),
+    ]
     if default_role:
-        lines.append(role_dba_block(f"cdc_{source_id}"))
-    return publication, role or f"cdc_{source_id}", default_role, " ".join(lines)
+        lines.append(ctx.deploy.role_drop_statement(role))
+    return publication, role, default_role, "\n".join(lines)
 
 
-def role_dba_block(role):
-    """The default role's guarded drop (placeholder until its final wording is approved)."""
-    return f"<the guarded block that drops the role {role}>"
-
-
-def discard(ctx, inputs, *, decide, heartbeat_line):
+def discard(ctx, inputs, *, decide):
     """The exit for a setup abandoned before it registered the source: delete the Preflight
     Flight and the setup records. Refused once the source is registered."""
     source = inputs.source_id
@@ -320,11 +347,10 @@ def discard(ctx, inputs, *, decide, heartbeat_line):
         return Outcome(
             dict(status="refused", action="discard", detail=DISCARD_REFUSED.format(source=source))
         )
-    draft = store.latest_draft(ctx.con, source)
+    draft, flight = store.current(ctx.con, source)
     if draft is None:
         return Outcome(dict(status="already", action="discard", detail=""), clear=True)
-    publication, role, default_role, dba = _dba_lines(source, draft, heartbeat_line)
-    flight = draft.get("preflight_flight_id")
+    publication, role, default_role, dba = _dba_lines(ctx, source, draft)
     decided = _decided("discard", draft)
     if inputs.dry_run:
         decide(decided)

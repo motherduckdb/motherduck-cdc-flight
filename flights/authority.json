@@ -1541,12 +1541,12 @@
     },
     {
       "kind": "pg_write",
-      "module": "core.setup.read_actions",
-      "function": "_dba_lines",
+      "module": "sources.postgres.capture_objects",
+      "function": "publication_drop_statement",
       "token": "drop_publication",
       "effect": "message",
       "commands": [],
-      "note": "discard's DBA lines, printed for the owner"
+      "note": "discard's DBA line for the source's own publication, printed for the owner (never executed)"
     },
     {
       "kind": "run_flight",

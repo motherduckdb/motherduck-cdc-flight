@@ -45,15 +45,50 @@ def test_a_draft_is_keyed_by_its_content(con):
     assert digest == store.draft_sha256(ANSWERS, "a = 1\n", {}, "SELECT 1;")
 
 
-def test_the_latest_draft_decodes_its_json(con):
-    assert store.latest_draft(con, "shop") is None
-    digest, _ = draft(con, checklist=[{"id": "wal_level", "text": "set it"}])
-    latest = store.latest_draft(con, "shop")
-    assert latest["draft_sha256"] == digest and latest["answers"] == ANSWERS
-    assert latest["checklist"] == [{"id": "wal_level", "text": "set it"}]
-    assert latest["preflight_flight_id"] is None
-    store.set_preflight_flight(con, "shop", digest, "f-1")
-    assert store.latest_draft(con, "shop")["preflight_flight_id"] == "f-1"
+def run(con, run_id, action, result, dry_run=False):
+    store.record_run(con, run_id, "shop", action, dry_run, {}, result, "o")
+
+
+def test_the_current_draft_is_the_newest_runs_not_the_newest_row(con):
+    """Drafting A, then B, then A again: A is current. setup rows are append-only, so the run log
+    decides."""
+    assert store.current(con, "shop") == (None, None)
+    a, _ = draft(con)
+    run(con, "r1", "draft", dict(status="done", draft_sha256=a))
+    b, _ = draft(con, toml="a = 2\n")
+    run(con, "r2", "draft", dict(status="done", draft_sha256=b))
+    assert store.current(con, "shop")[0]["draft_sha256"] == b
+    assert draft(con) == (a, False)  # stored again: no new row
+    run(con, "r3", "draft", dict(status="done", draft_sha256=a))
+    assert store.current(con, "shop")[0]["draft_sha256"] == a
+    # A dry run, a refusal or another source's run doesn't move it.
+    run(con, "r4", "draft", dict(status="done", draft_sha256=b), dry_run=True)
+    run(con, "r5", "draft", dict(status="refused", draft_sha256=b))
+    assert store.current(con, "shop")[0]["draft_sha256"] == a
+
+
+def test_the_preflight_flight_is_the_newest_check_that_touched_it(con):
+    a, _ = draft(con, checklist=[{"id": "wal_level", "text": "set it"}])
+    run(con, "r1", "draft", dict(status="done", draft_sha256=a))
+    run(con, "r2", "check", dict(status="failed", code="check_failed", preflight_flight_id="f-1"))
+    stored, flight = store.current(con, "shop")
+    assert flight == "f-1" and stored["preflight_flight_id"] == "f-1"
+    assert stored["checklist"] == [{"id": "wal_level", "text": "set it"}]
+    assert stored["answers"] == ANSWERS
+
+
+def test_nothing_updates_a_setup_row():
+    """cdc_deploy.setup is append-only: no UPDATE statement names it, anywhere in src."""
+    import re
+    from pathlib import Path
+
+    src = Path(__file__).resolve().parents[1] / "src"
+    hits = [
+        str(p)
+        for p in src.rglob("*.py")
+        if re.search(r"UPDATE\s+\{?[^\s]*setup\b(?!_)", p.read_text())
+    ]
+    assert hits == []
 
 
 def test_a_run_keeps_its_full_record(con):

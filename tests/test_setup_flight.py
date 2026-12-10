@@ -25,6 +25,7 @@ from test_deploy_flights import FakeMD
 
 from cdc_flight.core.setup import store
 from cdc_flight.deploy import deploy_dive, deploy_flights, setup_flight
+from cdc_flight.sources.postgres import capture_objects as pg_setup
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = "db-fixture-7.cluster-abc.us-east-1.rds.amazonaws.com"
@@ -76,6 +77,7 @@ class FakeMDCon:
         self.secrets = {"cdc_shop_pg"}
         self.report = report
         self.statements = []
+        self.no_self_flight = False
 
     def _attach(self, name):
         have = {
@@ -113,6 +115,8 @@ class FakeMDCon:
         if "MD_CREATE_DIVE" in sql:
             self.dives.append(re.search(r"title = '([^']*)'", sql).group(1))
             return Result([(str(uuid.uuid4()),)])
+        if "MD_GET_FLIGHT(" in sql and "flight_name" not in sql and self.no_self_flight:
+            return Result([])
         if "MD_GET_FLIGHT(" in sql:
             return Result([(OWNER,)] if "owner_name FROM" in sql and "flight_name" not in sql
                           else [("cdc-shop-preflight", OWNER, "ACTIVE")])  # fmt: skip
@@ -144,9 +148,27 @@ def no_driver(*args, **kwargs):
     raise AssertionError("the Setup Flight connected to PostgreSQL through a driver")
 
 
+def current(md, source="shop"):
+    """The current draft, as the Setup Flight reads it (store.current: the run log decides)."""
+    return store.current(md.real, source)[0]
+
+
 class Probe:
-    def __init__(self, code="reach_ok"):
+    """The source kind's adapter, as the Setup Flight uses it: the reach probe and discard's DBA
+    lines (the real PostgreSQL statements)."""
+
+    def __init__(self, code="reach_ok", heartbeat=True):
         self.code, self.calls = code, []
+        if heartbeat:
+            self.heartbeat_statement = lambda table, source, publication: (
+                f"DO $$ BEGIN /* the shared heartbeat block for {source} */ END $$;"
+            )
+
+    def publication_drop_statement(self, publication):
+        return pg_setup.publication_drop_statement(publication)
+
+    def role_drop_statement(self, role):
+        return pg_setup.role_drop_statement(role)
 
     def tls_probe(self, host, port, ca_pem=None):
         self.calls.append((host, port))
@@ -181,12 +203,22 @@ def md(tmp_path, monkeypatch):
     except ImportError:
         pass
     monkeypatch.setenv("MOTHERDUCK_TOKEN", "test-not-a-token")
+    # The shared heartbeat cleanup, as the adapter will give it.
+    monkeypatch.setattr(
+        setup_flight,
+        "heartbeat_statement",
+        lambda: (
+            lambda table, source, publication: (
+                f"DO $$ BEGIN /* the shared heartbeat block for {source} */ END $$;"
+            )
+        ),
+    )
     con.fake = fake
     return con
 
 
-def run(env, probe=None):
-    environ = {"MOTHERDUCK_FLIGHT_RUN_ID": str(uuid.uuid4()), **env}
+def run(env, probe=None, **extra):
+    environ = {"MOTHERDUCK_FLIGHT_RUN_ID": str(uuid.uuid4()), **env, **extra}
     out = io.StringIO()
     with redirect_stdout(out):
         code = setup_flight.main(environ, adapter=probe or Probe())
@@ -291,7 +323,7 @@ def test_check_writes_no_registry_row_so_the_source_isnt_alerted(md):
     code, out, _ = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_PREVIEW_ID=preview))
     assert out["code"] == "check_ok", out
     assert md.real.execute("SELECT count(*) FROM cdc_ops.main.flights").fetchone()[0] == 0
-    assert store.latest_draft(md.real, "shop")["preflight_flight_id"]
+    assert current(md)["preflight_flight_id"]
     assert md.fake.flights_  # the Preflight Flight exists
 
 
@@ -309,7 +341,7 @@ def test_discard_deletes_the_preflight_flight_and_the_setup_records(md):
     store_draft(md)
     _, _, preview = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_DRY_RUN="1"))
     run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_PREVIEW_ID=preview))
-    flight = store.latest_draft(md.real, "shop")["preflight_flight_id"]
+    flight = current(md)["preflight_flight_id"]
     code, out, preview = run(dict(CDC_ACTION="discard", CDC_SOURCE_ID="shop", CDC_DRY_RUN="1",
                                   CDC_CONFIRM="DISCARD shop"))  # fmt: skip
     assert (code, out["status"]) == (0, "would"), out
@@ -318,7 +350,7 @@ def test_discard_deletes_the_preflight_flight_and_the_setup_records(md):
                             CDC_CONFIRM="DISCARD shop"))  # fmt: skip
     assert (code, out["code"]) == (0, "discard_ok"), out
     assert md.deleted == [flight]
-    assert store.latest_draft(md.real, "shop") is None
+    assert current(md) is None
     assert md.real.execute("SELECT count(*) FROM cdc_ops.main.setup").fetchone()[0] == 0
     assert HOST not in ops_text(md)
 
@@ -331,7 +363,7 @@ def test_an_action_before_bootstrap_is_refused(md):
 def test_draft_stores_no_deploy_file_and_a_passing_check_writes_one(md):
     assert bootstrap(md)[0] == 0
     store_draft(md)
-    first = store.latest_draft(md.real, "shop")
+    first = current(md)
     assert first["toml"] is None and first["ca_files"] == {}
     assert "<slug>" in json.dumps(
         md.real.execute("SELECT result FROM cdc_deploy.main.setup_runs").fetchall()
@@ -339,7 +371,7 @@ def test_draft_stores_no_deploy_file_and_a_passing_check_writes_one(md):
     _, _, preview = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_DRY_RUN="1"))
     code, out, _ = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_PREVIEW_ID=preview))
     assert out["code"] == "check_ok", out
-    latest = store.latest_draft(md.real, "shop")
+    latest = current(md)
     assert latest["draft_sha256"] == out["draft_sha256"] != first["draft_sha256"]
     # The publication's keyed tables only: the refused one is left out.
     assert 'tables = ["public.orders"]' in latest["toml"]
@@ -371,7 +403,7 @@ def test_a_refused_answer_names_the_field_never_the_value(md, answers, field):
     code, out, _ = run(dict(environ, CDC_DRY_RUN="1"))
     assert (code, out["code"]) == (2, "answers_refused") and out["detail"].startswith(field)
     assert "hunter2" not in ops_text(md) and "Acme Corp" not in ops_text(md)
-    assert store.latest_draft(md.real, "shop") is None
+    assert current(md) is None
 
 
 def test_a_self_managed_server_is_refused_with_ca_unknown(md):
@@ -382,7 +414,7 @@ def test_a_self_managed_server_is_refused_with_ca_unknown(md):
     assert (code, out["code"], out["detail"]) == (2, "ca_unknown", "provider")
     assert out["text"].startswith(f"Setup can't continue for the PostgreSQL server {HOST} of")
     assert HOST not in ops_text(md)
-    assert store.latest_draft(md.real, "shop") is None
+    assert current(md) is None
 
 
 def test_the_deploy_cli_never_reads_a_file_without_tables(tmp_path):
@@ -410,3 +442,138 @@ def test_the_deploy_cli_never_reads_a_file_without_tables(tmp_path):
     keyed = text.replace("[preflight]\n", "[preflight]\nfor_check = true\n")
     with pytest.raises(deploy_flights.SourceError):
         deploy_flights.load_source_text(keyed, {})
+
+
+def check_once(md):
+    _, _, preview = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_DRY_RUN="1"))
+    return run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_PREVIEW_ID=preview))
+
+
+def discard(md, probe=None):
+    environ = dict(CDC_ACTION="discard", CDC_SOURCE_ID="shop", CDC_CONFIRM="DISCARD shop")
+    code, dry, preview = run(dict(environ, CDC_DRY_RUN="1"), probe)
+    if dry["status"] != "would":
+        return code, dry
+    code, out, _ = run(dict(environ, CDC_PREVIEW_ID=preview), probe)
+    return code, out
+
+
+def test_a_check_that_fails_after_creating_the_flight_still_lets_discard_delete_it(md, monkeypatch):
+    assert bootstrap(md)[0] == 0
+    store_draft(md)
+
+    def broken(con, **k):
+        def run_report(flight_id):
+            raise RuntimeError("the report run broke")
+
+        return run_report
+
+    monkeypatch.setattr(setup_flight, "make_run_report", broken)
+    code, out, _ = check_once(md)
+    assert (code, out["status"], out["error"]) == (1, "failed", "RuntimeError")
+    flight = out["preflight_flight_id"]
+    assert flight and store.current(md.real, "shop")[1] == flight
+    code, out = discard(md)
+    assert (code, out["code"]) == (0, "discard_ok") and md.deleted == [flight]
+
+
+def test_the_run_is_recorded_even_when_the_public_write_fails(md, monkeypatch):
+    assert bootstrap(md)[0] == 0
+    store_draft(md)
+
+    def refuse(*a, **k):
+        raise setup_flight.public.PublicValueError("stop is not one of its allowed values")
+
+    monkeypatch.setattr(setup_flight.public, "body", refuse)
+    code, out, run_id = run(dict(CDC_ACTION="reach", CDC_SOURCE_ID="shop"))
+    assert out["code"] == "reach_ok"
+    rows = md.real.execute(
+        "SELECT action FROM cdc_deploy.main.setup_runs WHERE run_id = ?", [run_id]
+    ).fetchall()
+    assert rows == [("reach",)]
+
+
+def test_every_run_snapshots_cdc_ops_after_its_public_writes(md):
+    assert bootstrap(md)[0] == 0
+    store_draft(md)
+    md.statements.clear()
+    run(dict(CDC_ACTION="reach", CDC_SOURCE_ID="shop"))
+    snapshots = [i for i, s in enumerate(md.statements) if s == 'CREATE SNAPSHOT OF "cdc_ops"']
+    writes = [i for i, s in enumerate(md.statements) if "cdc_ops" in s and "INSERT" in s]
+    assert len(snapshots) == 1 and writes and snapshots[0] > max(writes)
+
+
+def test_back_to_a_for_a_source_with_no_setup_is_refused_and_writes_nothing(md):
+    assert bootstrap(md)[0] == 0
+    code, out, _ = run(dict(CDC_ACTION="status", CDC_SOURCE_ID="typo", CDC_BACK_TO="A",
+                            CDC_ITEMS="slots"))  # fmt: skip
+    assert (code, out["status"]) == (2, "refused")
+    assert md.real.execute("SELECT count(*) FROM cdc_ops.main.setup").fetchone()[0] == 0
+
+
+def test_bootstrap_refuses_when_its_own_flight_cant_be_read(md):
+    md.no_self_flight = True
+    code, out, _ = run(
+        dict(CDC_ACTION="bootstrap", CDC_CONFIRM=f"BOOTSTRAP {ORG}", CDC_VISIBILITY="owner"),
+        MOTHERDUCK_FLIGHT_ID=str(uuid.uuid4()),
+    )
+    assert (code, out["status"]) == (2, "refused") and md.shares == []
+
+
+def test_bootstrap_for_the_org_names_the_dive_ui_step(md):
+    code, out, _ = run(dict(CDC_ACTION="bootstrap", CDC_CONFIRM=f"BOOTSTRAP {ORG}",
+                            CDC_VISIBILITY="org"))  # fmt: skip
+    assert code == 0 and out["next_steps"] == [setup_flight.ORG_DIVE_STEP]
+    assert (
+        "ACCESS ORGANIZATION, VISIBILITY DISCOVERABLE"
+        in [s for s in md.statements if s.startswith("CREATE SHARE")][0]
+    )
+
+
+def test_a_passing_reach_after_a_passing_check_keeps_the_later_stop(md):
+    assert bootstrap(md)[0] == 0
+    store_draft(md)
+    assert check_once(md)[1]["code"] == "check_ok"
+    run(dict(CDC_ACTION="reach", CDC_SOURCE_ID="shop"))
+    body = json.loads(md.real.execute("SELECT body FROM cdc_ops.main.setup").fetchone()[0])
+    assert (body["stop"], body["code"]) == ("c_approval", "reach_ok")
+
+
+def test_discards_dba_lines_are_the_real_statements(md):
+    assert bootstrap(md)[0] == 0
+    store_draft(md, answers=dict(ANSWERS, role=""))  # the default role, cdc_shop
+    check_once(md)
+    environ = dict(CDC_ACTION="discard", CDC_SOURCE_ID="shop", CDC_CONFIRM="DISCARD shop")
+    _, dry, _ = run(dict(environ, CDC_DRY_RUN="1"))
+    assert "<" not in dry["detail"]
+    assert 'DROP PUBLICATION IF EXISTS "md_cdc_shop_pub";' in dry["detail"]
+    assert "the shared heartbeat block for shop" in dry["detail"]
+    assert "EXECUTE 'DROP ROLE \"cdc_shop\"'" in dry["detail"]
+    code, out = discard(md)
+    assert "<" not in out["detail"] and "DROP OWNED BY" in out["detail"]
+
+
+def test_a_named_role_gets_no_drop_lines(md):
+    assert bootstrap(md)[0] == 0
+    store_draft(md)  # role fixture_role_x9, named by the owner
+    code, out = discard(md)
+    assert out["code"] == "discard_ok" and "DROP ROLE" not in out["detail"]
+    assert "You named that role" in out["detail"]
+
+
+def test_discard_is_refused_until_the_shared_heartbeat_cleanup_is_there(md, monkeypatch):
+    assert bootstrap(md)[0] == 0
+    store_draft(md)
+    monkeypatch.setattr(setup_flight, "heartbeat_statement", lambda: None)
+    code, out = discard(md)
+    assert (code, out["status"]) == (2, "refused") and "heartbeat" in out["detail"]
+
+
+def test_the_setup_flights_definition_has_no_secret_schedule_or_owner():
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+
+    d = setup_flight.definition("0.5.0", "0.5.0")
+    assert (d.command, d.name, d.secrets, d.schedule) == ("setup", "cdc-setup", (), None)
+    assert d.config == dict.fromkeys(FLIGHT_CONFIG["setup"], "")
+    assert "OWNER" not in d.source_code and d.max_runtime_sec == setup_flight.MAX_RUNTIME_S
+    assert d.requirements_txt.strip().endswith("==0.5.0")

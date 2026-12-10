@@ -76,6 +76,18 @@ class PostgresAdapter:
 
         return tls_probe(host, port, ca_pem)
 
+    def publication_drop_statement(self, publication):
+        """The Setup Flight's discard: the DBA's line for the source's publication (printed)."""
+        from cdc_flight.sources.postgres.capture_objects import publication_drop_statement
+
+        return publication_drop_statement(publication)
+
+    def role_drop_statement(self, role):
+        """The Setup Flight's discard: the DBA's guarded drop of the default role (printed)."""
+        from cdc_flight.sources.postgres.capture_objects import role_drop_statement
+
+        return role_drop_statement(role)
+
     def ensure_capture(self, session, config, *, create):
         """The run's capture object (the slot `config.slot`): "present" if it exists, else
         "created" (capture.create_slot, with its trial decode) when `create`, else "missing".

@@ -70,13 +70,17 @@ DRAFT_FIELDS = (
 )
 
 
-def add_draft(con, source_id, by, *, answers, toml, ca_files, script, checklist, database=DATABASE):
-    """Store a draft unless the same one is stored: (draft_sha256, written)."""
+def add_draft(
+    con, source_id, by, *, answers, toml, ca_files, script, checklist,
+    preflight_flight_id=None, database=DATABASE,
+):  # fmt: skip
+    """Store a draft unless the same one is stored: (draft_sha256, written). Rows are only ever
+    inserted (append-only): which draft is current is the run log's to say (current)."""
     digest = draft_sha256(answers, toml, ca_files, script)
     written = con.execute(
         f"INSERT INTO {prefix(database)}setup (source_id, draft_sha256, created_at, created_by, "
-        "answers, toml, ca_files, script, script_sha256, checklist) "
-        "VALUES (?, ?, current_timestamp, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        "answers, toml, ca_files, script, script_sha256, checklist, preflight_flight_id) "
+        "VALUES (?, ?, current_timestamp, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
         [
             source_id,
             digest,
@@ -87,33 +91,67 @@ def add_draft(con, source_id, by, *, answers, toml, ca_files, script, checklist,
             script,
             hashlib.sha256(script.encode()).hexdigest(),
             canonical(checklist),
+            preflight_flight_id,
         ],
     ).fetchone()
     return digest, bool(written and written[0])
 
 
-def latest_draft(con, source_id, database=DATABASE):
-    """The source's newest draft as a dict (JSON columns decoded), or None."""
+def draft(con, source_id, digest, database=DATABASE):
+    """One stored draft as a dict (JSON columns decoded), or None."""
     row = con.execute(
         f"SELECT {DRAFT_COLUMNS} FROM {prefix(database)}setup WHERE source_id = ? "
-        "ORDER BY created_at DESC, draft_sha256 LIMIT 1",
-        [source_id],
+        "AND draft_sha256 = ?",
+        [source_id, digest],
     ).fetchone()
     if row is None:
         return None
-    draft = dict(zip(DRAFT_FIELDS, row))
+    stored = dict(zip(DRAFT_FIELDS, row))
     for key in ("answers", "ca_files", "checklist"):
-        draft[key] = json.loads(draft[key] or "null")
-    return draft
+        stored[key] = json.loads(stored[key] or "null")
+    return stored
 
 
-def set_preflight_flight(con, source_id, digest, flight_id, database=DATABASE):
-    """check's Preflight Flight, kept on its draft (never a cdc_ops.flights row: C1)."""
-    con.execute(
-        f"UPDATE {prefix(database)}setup SET preflight_flight_id = ? "
-        "WHERE source_id = ? AND draft_sha256 = ?",
-        [flight_id, source_id, digest],
-    )
+# The run log decides what's current: setup rows are append-only, so drafting A, then B, then A
+# again makes A current by its newest run, not by a row's age. Ordered by "at", then run_id; the
+# per-source lease serializes a source's runs, so the order is unambiguous.
+_NEWEST = (
+    "SELECT json_extract_string(result, '$.{field}') FROM {table} WHERE source_id = ? "
+    "AND NOT dry_run AND action IN ({actions}) "
+    "AND json_extract_string(result, '$.{field}') IS NOT NULL{extra} "
+    'ORDER BY "at" DESC, run_id DESC LIMIT 1'
+)
+
+
+def _newest(con, source_id, field, actions, extra="", database=DATABASE):
+    row = con.execute(
+        _NEWEST.format(
+            field=field,
+            table=f"{prefix(database)}setup_runs",
+            actions=", ".join(f"'{a}'" for a in actions),
+            extra=extra,
+        ),
+        [source_id],
+    ).fetchone()
+    return row[0] if row else None
+
+
+def current(con, source_id, database=DATABASE):
+    """(the current draft as a dict, or None; the Preflight Flight's id, or None).
+
+    The draft: the one named by the newest successful real draft or check run (check names the
+    revision it wrote). The Flight: the one named by the newest real check run that created or
+    updated it, whatever that check's result, so a failed or waiting check can't hide it from
+    discard."""
+    digest = _newest(
+        con, source_id, "draft_sha256", ("draft", "check"),
+        " AND json_extract_string(result, '$.status') = 'done'", database,
+    )  # fmt: skip
+    flight = _newest(con, source_id, "preflight_flight_id", ("check",), "", database)
+    stored = draft(con, source_id, digest, database) if digest else None
+    if stored is not None:
+        stored["preflight_flight_id"] = flight
+    return stored, flight
 
 
 def record_run(con, run_id, source_id, action, dry_run, inputs, result, by, database=DATABASE):
