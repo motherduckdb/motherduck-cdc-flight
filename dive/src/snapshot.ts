@@ -1,6 +1,7 @@
 // The rendered queries (see scripts/dump-queries.ts). The filtered rendering uses the
 // Phase 2 test harness's source id (tests/test_dive_queries.py).
-import { ACTIONS, EXAMPLES, FLIGHT_KEYS, PREVIEW_MINUTES, RESYNC_COST, buildConfig, type ActionName } from './actions.ts';
+import { ACTIONS, EXAMPLES, FLIGHT_KEYS, PREVIEW_MINUTES, RESYNC_COST, SETUP_ACTIONS, buildConfig, type ActionName, type FlightKind } from './actions.ts';
+import { reachConfig } from './setup/model.ts';
 import * as Q from './queries.ts';
 import { ALL, QUERIES } from './queries.ts';
 import { PYPI_JSON } from './release.ts';
@@ -31,9 +32,10 @@ export function render(): string {
     name,
     { columns: query.columns, all: query.sql(ALL), source: query.sql({ source: SNAPSHOT_SOURCE }) },
   ]);
-  // Every action's dry-run and real-run config, for the check against the Flights.
-  const actions = Object.fromEntries(
-    (Object.keys(ACTIONS) as ActionName[]).map((name) => [
+  // Every action's dry-run and real-run config, for the check against the Flights. The Setup
+  // Flight's are apart (`setup`): it's org-wide, and its Flight arrives in its own release.
+  const forms = (names: ActionName[]) => Object.fromEntries(
+    names.map((name) => [
       name,
       {
         flight: ACTIONS[name].flight,
@@ -44,6 +46,8 @@ export function render(): string {
       },
     ]),
   );
+  const actions = forms((Object.keys(ACTIONS) as ActionName[]).filter((a) => !SETUP_ACTIONS.includes(a)));
+  const flightKeys = Object.fromEntries(Object.entries(FLIGHT_KEYS).filter(([k]) => (k as FlightKind) !== 'setup'));
   return (
     JSON.stringify(
       {
@@ -54,7 +58,9 @@ export function render(): string {
         // the Logs screen's query under each filter, for SNAPSHOT_SOURCE (tests/test_dive_queries.py)
         log_queries: Object.fromEntries(Object.entries(LOG_FILTERS).map(([name, patch]) => [name, Q.runLogs(logQuery(SNAPSHOT_SOURCE, { ...LOG_DEFAULTS, ...patch }))])),
         actions,
-        flight_keys: FLIGHT_KEYS,
+        flight_keys: flightKeys,
+        // the Setup Flight: its keys, its panel actions' forms, and reach's one run
+        setup: { flight_keys: FLIGHT_KEYS.setup, actions: forms(SETUP_ACTIONS), reach: reachConfig(SNAPSHOT_SOURCE, SNAPSHOT_REQUEST) },
         resync_cost: RESYNC_COST,
         hold_code_kind: Q.HOLD_CODE_KIND,
         preview_minutes: PREVIEW_MINUTES,

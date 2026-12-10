@@ -57,10 +57,11 @@ the Source page's rows of fixed columns (slots, pins, the drawer's History) stac
 
 | Screen | Shows | Reads |
 | --- | --- | --- |
-| **Overview** | "Status as of" (the newest status any Flight wrote); one card per source, problems first: its status and headline, last sync and its usual interval (and a newer release, when there is one), WAL limit used; its tables, problems first, with status, details, Last updated, 28 sync marks of 6 h and changes over 7 days. Filters: one source, only issues. | `tableStatus`, `sourceStatus`, `syncMarks`, `statusAsOf`, `sourcePackages`, `latestRelease` |
+| **Overview** | "Status as of" (the newest status any Flight wrote); one card per source, problems first: its status and headline, last sync and its usual interval (and a newer release, when there is one), WAL limit used; its tables, problems first, with status, details, Last updated, 28 sync marks of 6 h and changes over 7 days. Filters: one source, only issues. Above them, a card per source being set up (a failed setup stays until it's done or deleted; a done one until its first sync), linked to its Setup page. | `tableStatus`, `sourceStatus`, `syncMarks`, `statusAsOf`, `sourcePackages`, `latestRelease`, `setupStatus` |
+| **Setup page** | One source's setup, from the Setup Flight's public progress (`cdc_ops.setup`): the four stops (0 the answers, A the server, B the database and the secret, C the approval and start), where it stands, who acts next and the next step; the connection test's and the database check's results (never a host, database or user); for the owner, the buttons for that stop: "Test the connection" (one run), "Check the database" and "Plan and start" (each a preview, then a run; the plan's preview lists what the start will do); the setup guide. At done, it links to the Source page. | `setupStatus` |
 | **Sources** | The same cards, collapsed. With one source, its Source page. | the same |
 | **Source page** | The deployed package and any newer release (see [Package version](#package-version)); the pipeline (Postgres, Ingest, Change log, Apply, MotherDuck replica); WAL limit and slot, with every slot (current, pending, leftover: the last two keep retaining WAL) and 7 days of retained WAL; recovery progress while a recovery runs; the tables, then those not enabled; change log retention and its pins; the setup check (preflight, TLS); the danger zone's context. A read replica source (see [Read replica sources](#read-replica-sources)) also shows the Read replica card. | the above, `sourcePipeline`, `sourceSlots`, `walHistory`, `sourcePins`, `sourceSetup`, `tls`, `sourceStandby`, `sourcePackages`, `latestRelease` |
-| **Help** | How actions work; operating through the agent, with the Agent guide's seven rules for every viewer and each source's full guide (its Flights, actions and placeholders) for the owner; a runbook per table status (what it means, from the drawer's help text, the first step and the other options); source problems and their runbooks. Text in `dive/src/runbook.ts`. | the agent guide query per source |
+| **Help** | How actions work; operating through the agent, with the Agent guide's eight rules for every viewer and each source's full guide (its Flights, actions and placeholders) for the owner; a runbook per table status (what it means, from the drawer's help text, the first step and the other options); source problems and their runbooks. Text in `dive/src/runbook.ts`. | the agent guide query per source |
 | **Logs** | One source's log lines (`run_logs`), grouped by run, with filters; see [Logs](#logs). Linked from the Source page, its Pipeline card, and the table drawer. | `runLogs`, `logsSetting`, `lastRuns` |
 | **Table drawer** | The table's status, details and fixed help text; its fix options (read-only); backfill progress; sync marks; gaps and quarantines over 30 days; its retention pin; its action history, each run linked to its log lines; technical details (epoch, generation, LSNs). | `tableStatus`, `syncMarks`, `tableGaps`, `tableHistory` |
 
@@ -428,13 +429,15 @@ owner it can run the action Flights too. The Dive tells it how, in a place the a
 queries and their data.
 
 - **The guide is a query** (`dive/src/agent.ts`): constant SQL that reads no table. Its rows are
-  seven rules, the source's action Flight ids, one row per action of those Flights, the source
+  eight rules, the source's action Flight ids, one row per action of those Flights, the source
   id and where results are written.
   - **The rules:** act only through the action Flights, never by writing `cdc_ops` or the replica
     databases and never by changing a Flight. Every action is a dry run, then a real run with
     the same inputs within 15 minutes. Show the user the dry run's `detail`, `next_steps` and
     confirmation text. Start the real run, or send a confirmation, only after the user
-    approves it in the chat. Read `status`, not the exit code.
+    approves it in the chat. Read `status`, not the exit code. Never ask for or accept a password,
+    token or connection string ([actions-api.md](actions-api.md#operating-a-source-as-an-agent) has
+    the rule's exact text).
   - **The action rows** come from [`flights/actions.json`](../flights/actions.json), the spec
     the Flights are tested against: each action's Flight, required and optional inputs, its
     confirmation (none, on both runs, on the real run only, or only when forced) with the
@@ -460,7 +463,7 @@ queries and their data.
     `(source_id, run_id)`, with `fields` as JSON.
   - **Removing leftover Flights:** with a "Delete source" Flight, a row tells the agent how to delete a
     deleted source's Flights when the user asks (from the deletion's audit rows; the "Delete source"
-    Flight last; never the "Notifier" Flight or another source's), the one exception rule 1 makes
+    Flight last; never the "Notifier" Flight, the "Setup" Flight or another source's), the one exception rule 1 makes
     ([operations.md](operations.md#removing-leftover-flights)).
   - **The full protocol** is [actions-api.md](actions-api.md), which the last rule links to. A Dive
     built at a release's tag links that release's docs (`v<version>`); any other build links `main`.
@@ -471,6 +474,12 @@ queries and their data.
 - **The Overview's Agent guide** (owner only): a collapsed panel, "What the agent beside this Dive is
   told about removing leftover Flights", with only that row and its context, so the agent still finds
   it once a deleted source has left the Dive.
+- **The setup guide** (owner only): on a source's Setup page, and on the Overview while any setup is
+  open, a collapsed panel, "What the agent beside this Dive is told about setting up a source". Its rows:
+  act only by running the "Setup" Flight's actions and never create, edit, schedule or delete a Flight
+  (the "Setup" Flight already exists wherever this Dive does: its bootstrap created the Dive), the
+  password rule above, the four stops and who acts at each, the checks the agent makes on the
+  setup answers before it drafts, the "Setup" Flight's id, and where the setup rows and results are.
 - **The Overview's note:** under the heading, every viewer sees "Use AI Chat to trigger
   maintenance operations. Instruct the AI agent to follow this Dive’s Agent guide."
 - **Cues:** under the table drawer's options, the Recovery panel's button and the Danger zone's

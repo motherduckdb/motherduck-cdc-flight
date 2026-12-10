@@ -7,23 +7,23 @@ const spec = { action: 'retry' as const, verb: 'retry' };
 test('results read in the copy round’s words', () => {
   const pause = { action: 'pause' as const, verb: 'pause', inputs: { table: 'public.accounts' } };
   const done = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done', detail: '' }, message: '' }, pause);
-  assert.deepEqual([done.title, done.text, done.next, done.again], ['Pause Completed', 'Updates to this table have been paused. Changelogs are still being ingested into MotherDuck, and will be applied to the replica table when you use the "Resume" action.', '', false]);
+  assert.deepEqual([done.title, done.text, done.next, done.again], ['Pause completed', 'Updates to this table have been paused. Changelogs are still being ingested into MotherDuck, and will be applied to the replica table when you use the "Resume" action.', '', false]);
   const started = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done', triggered: 'backfill run 4' }, message: '' }, { action: 'resync', verb: 'resync', inputs: { table: 'public.accounts' } });
-  assert.deepEqual([started.title, started.text], ['Resync Started', 'The replica table is being rebuilt from a fresh snapshot (backfill run 4).']);
+  assert.deepEqual([started.title, started.text], ['Resync started', 'The replica table is being rebuilt from a fresh snapshot (backfill run 4).']);
   const busy = resultView({ kind: 'finished', step: 'run', outcome: 'busy', result: null, message: '' }, pause);
-  assert.deepEqual([busy.title, busy.text, busy.again], ['Blocked By Another Operation', 'Conflicting action running on this table. Please try again in a minute.', true]);
+  assert.deepEqual([busy.title, busy.text, busy.again], ['Blocked by another operation', 'Conflicting action running on this table. Please try again in a minute.', true]);
   const sourceBusy = resultView({ kind: 'finished', step: 'run', outcome: 'waiting', result: { status: 'waiting' }, message: '', previewId: 'p' }, { action: 'recover-slot', verb: 'recover slot' });
-  assert.equal(sourceBusy.title, 'Blocked By Another Operation');
+  assert.equal(sourceBusy.title, 'Blocked by another operation');
   const changed = resultView({ kind: 'finished', step: 'run', outcome: 'refused', result: { status: 'refused', detail: 'state changed' }, message: '' }, pause);
-  assert.deepEqual([changed.title, changed.text], ['Action Rejected', 'Table state changed since preview. Preview the action again to continue.']);
+  assert.deepEqual([changed.title, changed.text], ['Action rejected', 'Table state changed since preview. Preview the action again to continue.']);
   const already = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'already', detail: 'x' }, message: '' }, pause);
-  assert.deepEqual([already.title, already.text, already.next], ['Pause Completed', '', '']);
+  assert.deepEqual([already.title, already.text, already.next], ['Pause completed', '', '']);
   const nothing = resultView({ kind: 'finished', step: 'preview', outcome: 'ok', result: { status: 'already' }, message: '' }, pause);
   assert.deepEqual([nothing.title, nothing.text], ['Preview Actions', 'This table is already paused.']);
   const prefused = resultView({ kind: 'finished', step: 'preview', outcome: 'refused', result: { status: 'refused', detail: 'public.accounts: it is paused: resume it instead' }, message: '' }, pause);
-  assert.deepEqual([prefused.title, prefused.text], ['Action Rejected', 'Reason: This table is paused. Use the "Resume" action first.']);
+  assert.deepEqual([prefused.title, prefused.text], ['Action rejected', 'Reason: This table is paused. Use the "Resume" action first.']);
   const unknown = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: null, message: '' }, pause);
-  assert.deepEqual([unknown.title, unknown.text], ['Result Unknown', 'Check status again in a few minutes.']);
+  assert.deepEqual([unknown.title, unknown.text], ['Result unknown', 'Check status again in a few minutes.']);
   const none = resultView({ kind: 'finished', step: 'preview', outcome: 'ok', result: null, message: '' }, pause);
   assert.equal(none.title, 'No preview available');
   for (const v of [done, started, busy, changed, already, nothing, prefused, unknown, none]) assert.doesNotMatch(`${v.title} ${v.text} ${v.next}`, /Nothing was changed|usually under a minute|Status updates|Flight says|mirror/);
@@ -50,7 +50,7 @@ test('a delete that drops nothing itself still lists the DBA statements', () => 
 test('a refusal with no audit row is the Flight rejecting its inputs, not a state refusal', () => {
   for (const step of ['preview', 'run'] as const) {
     const v = resultView({ kind: 'finished', step, outcome: 'refused', result: null, message: '' }, spec);
-    assert.equal(v.title, 'Action Rejected');
+    assert.equal(v.title, 'Action rejected');
     assert.match(v.text, /^Flight inputs were rejected/);
     assert.equal(v.again, true);
   }
@@ -59,9 +59,9 @@ test('a refusal with no audit row is the Flight rejecting its inputs, not a stat
 test('Finish recovery completes under its own name', () => {
   const spec = { action: 'recover-slot' as const, verb: 'finish recovery', title: 'Finish recovery' };
   const v = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'already', detail: 'old slot still has a reader' }, message: '' }, spec);
-  assert.equal(v.title, 'Finish Recovery Completed');
+  assert.equal(v.title, 'Finish recovery completed');
   const done = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done' }, message: '' }, spec);
-  assert.deepEqual([done.title, done.text], ['Finish Recovery Completed', 'The leftover slot has been dropped.']);
+  assert.deepEqual([done.title, done.text], ['Finish recovery completed', 'The leftover slot has been dropped.']);
 });
 
 test('a finished preview stays on Preview until the viewer continues; Back returns to it (user report)', () => {
@@ -155,17 +155,17 @@ test('a disabled action button says why, in a sentence (user)', () => {
 test('Completed only when done: a leftover or kept slot says what is left', () => {
   const finish = { action: 'recover-slot' as const, verb: 'finish recovery', title: 'Finish recovery' };
   const left = resultView({ kind: 'finished', step: 'run', outcome: 'ok', message: '', result: { status: 'already', detail: 'epoch 2 already began', nextSteps: ['the previous slot md_cdc_logs_e1 still exists and retains WAL: run recover-slot again (it reports already and drops it once no reader is attached)'] } }, finish);
-  assert.deepEqual([left.title, left.text], ['Old Slot Still In Use', 'The previous replication slot md_cdc_logs_e1 still has a reader and keeps retaining WAL. Use the "Finish recovery" action again once the reader stops.']);
+  assert.deepEqual([left.title, left.text], ['Old slot still in use', 'The previous replication slot md_cdc_logs_e1 still has a reader and keeps retaining WAL. Use the "Finish recovery" action again once the reader stops.']);
   const kept = resultView({ kind: 'finished', step: 'run', outcome: 'ok', message: '', result: { status: 'already', nextSteps: ['slot md_cdc_logs_e2 was kept: run recover-slot again to finish'] } }, { action: 'recover-slot', verb: 'recover slot' });
-  assert.deepEqual([kept.title, kept.text], ['Recovery Not Finished', 'Slot md_cdc_logs_e2 was kept. Use the "Recover slot" action again to finish.']);
+  assert.deepEqual([kept.title, kept.text], ['Recovery not finished', 'Slot md_cdc_logs_e2 was kept. Use the "Recover slot" action again to finish.']);
   const clean = resultView({ kind: 'finished', step: 'run', outcome: 'ok', message: '', result: { status: 'already', nextSteps: [] } }, finish);
-  assert.equal(clean.title, 'Finish Recovery Completed');
+  assert.equal(clean.title, 'Finish recovery completed');
 });
 
 test('waiting keeps its reason; the Flights’ real refusal texts read plainly', () => {
   const del = { action: 'delete-source' as const, verb: 'delete' };
   const w = resultView({ kind: 'finished', step: 'run', outcome: 'waiting', message: '', previewId: 'p', result: { status: 'waiting', detail: 'an ingest reader is still attached to md_cdc_logs_e1; it is refused from now on, so run delete-source again to finish' } }, del);
-  assert.deepEqual([w.title, w.text], ['Blocked By Another Operation', 'Reason: A sync reader is still attached to slot md_cdc_logs_e1. Run it again once the reader stops.']);
+  assert.deepEqual([w.title, w.text], ['Blocked by another operation', 'Reason: A sync reader is still attached to slot md_cdc_logs_e1. Run it again once the reader stops.']);
   assert.equal(plainReason('replication slot is active; retry when its reader has stopped'), 'The replication slot still has an active reader. Run it again once the reader stops.');
   assert.equal(plainReason('state changed: expected epoch 1, found 2'), 'This source moved to epoch 2 since the preview.');
   assert.equal(plainReason('state changed: expected blocked unit 1A/7E..1A/7F, found 1A/80..1A/90'), 'The failed batch changed since the preview.');

@@ -5,6 +5,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **Fixed: the "Delete source" action could drop a heartbeat table another source uses.** If two sources in the
+  same PostgreSQL database shared the heartbeat table public.md_cdc_heartbeat (the default), deleting one dropped
+  the table, or told a DBA to, and that broke the other source's ingest Flight. Now it deletes only the deleted
+  source's rows, and drops the table only when no other publication includes it and no other rows remain; the SQL
+  lines it prints for a DBA keep the same check.
 - **The Flights secret can hold only the password.** A source's deploy file can name its connection
   (`[postgres] host`, `port`, `database` and `user`; MySQL: `host`, `port` and `user`), and its Flights secret
   then holds only the database role's password (key `PASSWORD`). The deploy bakes the connection into each

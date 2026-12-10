@@ -1441,6 +1441,7 @@ class FakeDelete:
             retained_bytes=0,
             drop=[dict(kind="slot", name="s"), dict(kind="publication", name="p")],
             dba=[],
+            heartbeat=None,  # no heartbeat table: nothing to state
         )  # PostgreSQL objects only, as the committed core reports
 
     def preview_delete(self, config, log, *, adapter):
@@ -1596,7 +1597,7 @@ def test_a_delete_preview_survives_ingest_moving_the_checkpoint(delete_core):
     assert delete_core.previews() == [(dry["preview_id"], True)]
 
 
-@pytest.mark.parametrize("missing", df.DECISION_FIELDS["delete-source"][6:])
+@pytest.mark.parametrize("missing", df.DECISION_FIELDS["delete-source"][7:])
 def test_a_delete_observation_missing_a_promised_field_records_nothing(delete_core, missing):
     delete_core.drop(missing)
     out = delete(delete_core, dry_run=True)
@@ -1613,6 +1614,7 @@ def test_delete_decision_fields_are_pinned():
             "slot_active",
             "drop",
             "dba",
+            "heartbeat",
             "format_version",
             "source_epoch",
             "partial",

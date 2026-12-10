@@ -670,3 +670,282 @@ def test_an_rds_replication_member_can_drop_the_slot(pg_dsn):
     finally:
         con.rollback()
         con.close()
+
+
+# A heartbeat table shared by two sources (the default public.md_cdc_heartbeat) ----------------
+
+OTHER = "other_src"
+
+
+def share_heartbeat(source, ingest):
+    """A second source in the same database: its own publication including the heartbeat
+    table, and its marker row. Returns the publication's name."""
+    pub = f"{ingest.publication}_other"
+    query(source.con, f'CREATE PUBLICATION "{pub}" FOR TABLE {ingest.heartbeat}')
+    query(source.con, f"INSERT INTO {ingest.heartbeat} (id, marker) VALUES (%s, 'x')", [OTHER])
+    return pub
+
+
+def other_alive(source, ingest, pub):
+    rows = query(source.con, f"SELECT id FROM {ingest.heartbeat} WHERE id=%s", [OTHER])
+    member = query(
+        source.con,
+        "SELECT 1 FROM pg_publication_rel r JOIN pg_publication p ON p.oid=r.prpubid "
+        "WHERE p.pubname=%s AND r.prrelid=to_regclass(%s)",
+        [pub, ingest.heartbeat],
+    )
+    return bool(rows) and bool(member)
+
+
+@LOCAL
+@PG
+@pytest.mark.parametrize("created", [True, False], ids=["created", "dba"])
+def test_a_shared_heartbeat_is_never_dropped_only_this_sources_rows_go(stores, populated, created):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    if created:
+        ours(log)
+    else:
+        log.execute(
+            "UPDATE {s}source SET created_slot=false,created_publication=false,"
+            "created_heartbeat=false WHERE id=1"
+        )
+    pub = share_heartbeat(source, ingest)
+    try:
+        preview = go(populated, dry_run="1", **delete(ingest))
+        assert not any(d.startswith("DROP TABLE") for d in preview["dba"]), preview["dba"]
+        assert preview["heartbeat"] == f"would keep: in publication {pub}"
+        done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
+        assert done["status"] == "done", done
+        assert heartbeat(source, ingest) and other_alive(source, ingest, pub)
+        mine = query(
+            source.con, f"SELECT id FROM {ingest.heartbeat} WHERE id=%s", [ingest.source_id]
+        )
+        if created:  # the table preflight created: this source's row is deleted here
+            [item] = [d for d in done["dropped"] if d["kind"] == "heartbeat"]
+            assert item["outcome"] == "kept: in use" and mine == []
+        else:  # the DBA's guarded block deletes only this source's rows, and keeps the table
+            [line] = [d for d in done["dba"] if d.startswith("DO $$")]
+            query(source.con, line)
+            assert heartbeat(source, ingest) and other_alive(source, ingest, pub)
+            assert (
+                query(
+                    source.con, f"SELECT id FROM {ingest.heartbeat} WHERE id=%s", [ingest.source_id]
+                )
+                == []
+            )
+    finally:
+        query(source.con, f'DROP PUBLICATION IF EXISTS "{pub}"')
+
+
+@LOCAL
+@PG
+def test_the_dba_line_keeps_the_guard_when_another_source_appears_later(stores, populated):  # noqa: F811
+    """Not shared at the dry run, so the DBA gets the guarded form; another source starts
+    using the table before the DBA runs it: the table stays."""
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    log.execute("UPDATE {s}source SET created_heartbeat=false WHERE id=1")
+    preview = go(populated, dry_run="1", **delete(ingest))
+    [line] = [d for d in preview["dba"] if "LOCK TABLE" in d]
+    assert line.startswith(
+        "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+    )
+    pub = share_heartbeat(source, ingest)
+    try:
+        query(source.con, line)
+        assert heartbeat(source, ingest) and other_alive(source, ingest, pub)
+        query(source.con, f'DROP PUBLICATION "{pub}"')
+        query(source.con, f"DELETE FROM {ingest.heartbeat} WHERE id=%s", [OTHER])
+        query(source.con, line)  # nothing else uses it now: dropped
+        assert not heartbeat(source, ingest)
+        query(source.con, line)  # run again with the table gone: no error
+    finally:
+        query(source.con, f'DROP PUBLICATION IF EXISTS "{pub}"')
+
+
+def test_the_heartbeat_dba_lines_are_one_shared_rule():
+    """delete-source and setup's discard share these (one rule for a shared heartbeat)."""
+    line = ds.heartbeat_dba_line(
+        "public.md_cdc_heartbeat", "shop", "md_cdc_shop_pub", adapter=PostgresAdapter()
+    )
+    assert line.startswith(
+        "DO $$ BEGIN PERFORM set_config('client_min_messages', 'notice', true); "
+        "PERFORM set_config('md_cdc.heartbeat_outcome', '', false); "
+        'IF to_regclass(\'"public"."md_cdc_heartbeat"\') IS NOT NULL'
+    )
+    assert 'LOCK TABLE "public"."md_cdc_heartbeat" IN ACCESS EXCLUSIVE MODE' in line
+    assert "id IN ('shop', 'external:shop')" in line and "pubname <> 'md_cdc_shop_pub'" in line
+    assert "id NOT LIKE 'backfill:%'" in line and line.endswith("END $$;")
+    # After the source's own publication is gone (setup's discard), no exclusion is needed.
+    assert (
+        "pubname"
+        not in ds.heartbeat_dba_line("public.md_cdc_heartbeat", "shop", adapter=PostgresAdapter())
+        .split("pg_publication_tables")[1]
+        .split(")")[0]
+        .split("tablename")[1]
+    )
+
+
+def heartbeat_drop(source, ingest, publication=None):
+    """The one shared rule, run as delete-source's own drop does."""
+    item = dict(
+        kind="heartbeat",
+        name=ingest.heartbeat,
+        source_id=ingest.source_id,
+        publication=publication or ingest.publication,
+    )
+    return capture_objects.drop_object(source.con, item)
+
+
+@LOCAL
+@PG
+def test_a_sole_source_with_leftover_backfill_rows_drops_its_heartbeat(stores, populated):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    query(source.con, f"INSERT INTO {ingest.heartbeat} (id, marker) VALUES ('backfill:1', 'x')")
+    query(source.con, f'DROP PUBLICATION IF EXISTS "{ingest.publication}"')
+    assert heartbeat_drop(source, ingest) == "dropped" and not heartbeat(source, ingest)
+    assert heartbeat_drop(source, ingest) == "absent"
+
+
+@LOCAL
+@PG
+def test_another_sources_row_without_a_publication_keeps_the_heartbeat(stores, populated):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    query(source.con, f'DROP PUBLICATION IF EXISTS "{ingest.publication}"')
+    query(source.con, f"INSERT INTO {ingest.heartbeat} (id, marker) VALUES (%s, 'x')", [OTHER])
+    assert heartbeat_drop(source, ingest) == "kept: in use" and heartbeat(source, ingest)
+    rows = query(source.con, f"SELECT id FROM {ingest.heartbeat} ORDER BY id")
+    assert rows == [(OTHER,)]  # only this source's rows went
+
+
+@LOCAL
+@PG
+def test_a_schema_wide_publication_keeps_the_heartbeat(stores, populated):  # noqa: F811
+    """pg_publication_tables expands TABLES IN SCHEMA (and FOR ALL TABLES, which this shared
+    test database can't host without touching every other test's tables)."""
+    source, _, ingest, log, _ = populated
+    if query(source.con, "SHOW server_version_num")[0][0] < "150000":
+        pytest.skip("TABLES IN SCHEMA publications need PostgreSQL 15")
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    schema = ingest.heartbeat.split(".")[0]
+    pub = f"{ingest.publication}_schema"
+    query(source.con, f'CREATE PUBLICATION "{pub}" FOR TABLES IN SCHEMA "{schema}"')
+    try:
+        assert heartbeat_drop(source, ingest) == "kept: in use" and heartbeat(source, ingest)
+    finally:
+        query(source.con, f'DROP PUBLICATION IF EXISTS "{pub}"')
+
+
+@LOCAL
+@PG
+def test_a_busy_heartbeat_is_kept_after_the_lock_timeout(stores, populated, pg_dsn, monkeypatch):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    monkeypatch.setattr(capture_objects, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
+    holder = psycopg2.connect(pg_dsn)
+    try:
+        holder.cursor().execute(f"LOCK TABLE {ingest.heartbeat} IN ROW EXCLUSIVE MODE")
+        assert heartbeat_drop(source, ingest) == "kept: busy" and heartbeat(source, ingest)
+    finally:
+        holder.rollback()
+        holder.close()
+
+
+@LOCAL
+@PG
+def test_a_busy_heartbeat_leaves_the_dba_its_statement(stores, populated, pg_dsn, monkeypatch):  # noqa: F811
+    """The source is deleted either way, so a re-run is `already`: the DBA gets the statement."""
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    ours(log)
+    monkeypatch.setattr(capture_objects, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
+    preview = go(populated, dry_run="1", **delete(ingest))
+    holder = psycopg2.connect(pg_dsn)
+    try:
+        holder.cursor().execute(f"LOCK TABLE {ingest.heartbeat} IN ROW EXCLUSIVE MODE")
+        done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
+    finally:
+        holder.rollback()
+        holder.close()
+    assert done["status"] == "done" and heartbeat(source, ingest)
+    [item] = [d for d in done["dropped"] if d["kind"] == "heartbeat"]
+    assert item["outcome"] == "kept: busy"
+    [line] = [d for d in done["dba"] if d.startswith("DO $$")]
+    query(source.con, line)  # the DBA runs it once the table is free: dropped
+    assert not heartbeat(source, ingest)
+
+
+@pytest.mark.parametrize(
+    "source_id, publication",
+    [("shop'; DROP TABLE x; --", None), ("shop", "pub' OR 'x"), ("Shop", None)],
+)
+def test_the_heartbeat_statement_checks_every_name(source_id, publication):
+    with pytest.raises(ValueError):
+        capture_objects.heartbeat_statement("public.md_cdc_heartbeat", source_id, publication)
+
+
+@LOCAL
+@PG
+def test_a_full_notice_list_still_reads_the_outcome(stores, populated, pg_dsn, monkeypatch):  # noqa: F811
+    """psycopg2 caps notices at 50, dropping the oldest: the outcome is read from a cleared list."""
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    monkeypatch.setattr(capture_objects, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
+    for i in range(60):  # fill the connection's notice list to its cap
+        query(source.con, f"DO $$ BEGIN RAISE NOTICE 'filler {i}'; END $$")
+    assert len(source.con.notices) == 50
+    holder = psycopg2.connect(pg_dsn)
+    try:
+        holder.cursor().execute(f"LOCK TABLE {ingest.heartbeat} IN ROW EXCLUSIVE MODE")
+        assert heartbeat_drop(source, ingest) == "kept: busy"
+    finally:
+        holder.rollback()
+        holder.close()
+
+
+def hardened(monkeypatch):
+    """delete-source's own connections with client_min_messages = warning (common hardening):
+    no NOTICE reaches the client."""
+    original = PostgresAdapter.connect
+
+    def connect(self, *args, **kwargs):
+        con = original(self, *args, **kwargs)
+        query(con, "SET client_min_messages = warning")
+        return con
+
+    monkeypatch.setattr(PostgresAdapter, "connect", connect)
+
+
+@LOCAL
+@PG
+def test_a_hardened_connection_reads_busy(stores, populated, pg_dsn, monkeypatch):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    ours(log)
+    hardened(monkeypatch)
+    monkeypatch.setattr(capture_objects, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
+    preview = go(populated, dry_run="1", **delete(ingest))
+    holder = psycopg2.connect(pg_dsn)
+    try:
+        holder.cursor().execute(f"LOCK TABLE {ingest.heartbeat} IN ROW EXCLUSIVE MODE")
+        done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
+    finally:
+        holder.rollback()
+        holder.close()
+    [item] = [d for d in done["dropped"] if d["kind"] == "heartbeat"]
+    assert item["outcome"] == "kept: busy" and heartbeat(source, ingest)
+    assert any(d.startswith("DO $$") for d in done["dba"])
+
+
+@LOCAL
+@PG
+def test_a_hardened_connection_still_reads_dropped(stores, populated, monkeypatch):  # noqa: F811
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    query(source.con, "SET client_min_messages = warning")
+    query(source.con, f'DROP PUBLICATION IF EXISTS "{ingest.publication}"')
+    assert heartbeat_drop(source, ingest) == "dropped" and not heartbeat(source, ingest)
+    assert heartbeat_drop(source, ingest) == "absent"

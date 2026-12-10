@@ -15,7 +15,7 @@ import type { SourceRow, TableRow } from '../src/model';
 import { OptionCard } from '../src/screens/drawer';
 import { compactSpec, DangerCard, dangerCards, resyncNextSpec } from '../src/screens/source';
 import { caps, CSS, INK, MONO, MUTED, PAGE } from '../src/theme';
-import { doneText, NAME, runningTitle } from '../src/panel';
+import { doneText, NAME, resultNameOf, runningTitle } from '../src/panel';
 
 const NOW = Date.now();
 const MIN = 60_000;
@@ -178,15 +178,15 @@ function snaps(e: Entry): Snap[] {
 
 // ── Page ────────────────────────────────────────────────────────────────────────────────
 
-const OPEN = { open() {}, blocked: () => null, readOnly: null, flights: {}, flightsLoading: false };
+const OPEN = { open() {}, blocked: () => null, readOnly: null, flights: {}, flightsLoading: false, holdBusy: () => {}, afterRun: () => {} };
 
 // ── Changed copy: marked in yellow, so a reviewer reads only the changes ──────────────────
 /** Whole texts that are new in this round (exact match). */
 const CHANGED_EXACT = new Set([
-  'Preview Actions', 'Impact:', 'Continue', 'Run', 'No preview available', 'Finish Required', 'Action Rejected',
-  'Blocked By Another Operation', 'Result Unknown', 'Preview Failed', 'Not available', 'Old Slot Still In Use', 'Recovery Not Finished',
-  ...Object.values(NAME).flatMap((n) => [`${n} Completed`, `${n} Started`, `Confirm ${n}`, `${n} completed, fetching result`]),
-  'Finish Recovery Completed', 'Confirm Finish Recovery', 'Finish Recovery completed, fetching result', 'Finishing recovery',
+  'Preview Actions', 'Impact:', 'Continue', 'Run', 'No preview available', 'Finish Required', 'Action rejected',
+  'Blocked by another operation', 'Result unknown', 'Preview failed', 'Not available', 'Old slot still in use', 'Recovery not finished',
+  ...(Object.keys(NAME) as (keyof typeof NAME)[]).flatMap((a) => [`${resultNameOf({ action: a })} completed`, `${resultNameOf({ action: a })} started`, `Confirm ${NAME[a]}`, `${NAME[a]} completed, fetching result`]),
+  'Finish recovery completed', 'Confirm Finish Recovery', 'Finish Recovery completed, fetching result', 'Finishing recovery',
 ]);
 /** Sentences new in this round (the text contains one). */
 const CHANGED_PART = [

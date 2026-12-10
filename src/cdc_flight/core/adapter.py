@@ -495,9 +495,17 @@ class SourceAdapter(Protocol):
         no capture objects reports none, and then `drop_capture_object` is never called."""
         ...
 
-    def drop_capture_object(self, session, item) -> None:
+    def drop_capture_object(self, session, item):
         """Drop one capture object core delete_source decided is ours: {kind, name}. Only
-        delete-source calls it, after its guard."""
+        delete-source calls it, after its guard. A heartbeat item runs the shared rule
+        (`heartbeat_statement`) and returns its outcome: dropped, kept: in use, kept: busy or
+        absent."""
+        ...
+
+    def heartbeat_statement(self, heartbeat: str, source_id: str, publication=None) -> str:
+        """The guarded statement for a source's heartbeat table: delete this source's markers,
+        drop the table only if nothing else uses it (delete-source's DBA line, setup's discard).
+        A kind with no heartbeat table is never asked (capture_objects reports none)."""
         ...
 
     # Table membership's reads (D2 step 4e: every kind) ------------------------------------------
