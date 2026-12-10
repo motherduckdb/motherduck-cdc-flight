@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.4.0, released 2026-12-05 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.4.1, released 2026-12-07 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -51,8 +51,9 @@ experimental release without official support. How to work in the repository is 
   on PostgreSQL 16+, qualified on self-managed 16, 17 and 18 and on RDS for PostgreSQL 16.15 and 17.11
   ([docs/read-replica.md](docs/read-replica.md)).
 - **Performance**: measured on F16 in us-east-1 ([docs/performance.md](docs/performance.md)). TPC-C on
-  format 2 sustains 4,500 tpmC on a 2-minute schedule, and 5,000 with little margin. The default ingest
-  schedule is `*/3`.
+  format 3 with 0.4.1 drains about 203 transactions a second (147 on 0.4.0) and, on a 2-minute schedule,
+  sustains 4,500 tpmC and holds 5,000 at the edge. The default ingest schedule is `*/3`, and
+  `[ingest] schedule` changes it.
 - **Guards**: authority and budget registries checked against the code
   ([dev-docs/authority.md](dev-docs/authority.md)); typed state transitions with checked row counts; bounded
   invariant audits; `tests/test_docs.py` for links, doc paths cited from code and the frozen pins.
@@ -66,7 +67,7 @@ experimental release without official support. How to work in the repository is 
   `verify-full` (item 1);
 - SSH tunnels through a bastion host, for databases without a public endpoint (item 13);
 - refusing tables with row-level security that would make a backfill read fewer rows than exist (**done**, item 14);
-- delete-source removing its own Flights (item 8);
+- delete-source turning off its own Flights' schedules (**done**, item 8);
 - a soft-delete mode (**done**, item 12);
 - upgrade commands that need no repository checkout (**done**, item 7).
 
@@ -77,9 +78,23 @@ create a replication slot that fails its first decode when another session creat
 moment. Each new slot is now test-decoded and recreated if needed, and a slot that still can't decode pages for
 the "Recover slot" action and a resync of every table ([docs/limits.md](docs/limits.md)).
 
+**0.4.1, released 2026-12-07:** a performance fix, a configurable ingest schedule and groundwork for MySQL
+([CHANGELOG.md](CHANGELOG.md)):
+
+- ingest checks each format-3 chunk on the fast columnar path, as format 2 does, so the ingest Flight uses about
+  40% less CPU per transaction;
+- `[ingest] schedule` sets the ingest Flight's cron, from every 2 minutes to hourly (default `*/3`);
+- the deploy file names the source's database type (`source_database_type`, absent: `postgres`), the alerts view
+  is per database type (version 3), and `cdc_ops.sources` records each source's type;
+- a Flight whose cron runs unevenly records its longest gap as `interval_s`, so absence alerts wait for it.
+
 **Planned for 0.5.0** (roadmap only: each needs a design first):
 
 - MySQL as a source, on the 0.4.0 adapters (item 19);
+- the deploy file in MotherDuck (**done**): each `--apply` saves a copy of the deploy file in the owner-only
+  table `cdc_deploy.deploy_files`, every revision kept; the plan compares the deploy file with the latest
+  revision; `cdc-flight-deploy file` prints or writes one back
+  ([docs/flights.md](docs/flights.md#the-deploy-file-in-motherduck));
 - schema changes without holds: renames settled automatically, compatible type changes applied in place,
   and an opt-in policy for incompatible ones (item 6);
 - column hashing: a keyed hash of a column's values instead of excluding it (item 15);
@@ -106,9 +121,13 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    splitting slots each buy little or need a large design. Ingest logs per-append timing; the next step
    is deciding, from those logs under load, between configuration levers (DuckDB threads, larger batches, the
    checkpoint threshold) and a separate spool process. Not yet attributed: one ~2 s append COMMIT per batched run; a post-commit
-   stall seen with many tables on one page. Sources over 50 tables are unprofiled.
-3. **5,000 tpmC with the package install** is untested and close (about 1.4 s of a 3.2 s margin); the
-   `*/3` ceiling and apply lag are unmeasured. Dependency installs over 10 s happen in about 1 in 55 runs;
+   stall seen with many tables on one page. Sources over 50 tables are unprofiled. A format-3 finding: until
+   0.4.1, ingest checked each format-3 chunk on a slow row-by-row path, about 6 times the CPU of the format-2
+   check. It now takes the fast columnar path, and ingest uses about 40% less CPU per transaction
+   ([CHANGELOG.md](CHANGELOG.md)).
+3. **5,000 tpmC with the package install** (**measured**): on 0.4.1, on a `*/2` schedule, 5,000 tpmC holds at the
+   edge of the run budget (one judged run took 105.7 of its 110 s), against about 3,000 on 0.4.0, after the
+   format-3 fix in item 2. The `*/3` ceiling and apply lag are unmeasured. Dependency installs over 10 s happen in about 1 in 55 runs;
    caching or vendoring them is an option, not started, and waits for support in the Flights platform.
 4. **Read replica follow-ups.** Ending an ingest run early when the heartbeat job has stopped (needs a design
    round; never when upstream contact is unknown). Failover and promotion are unsupported.
@@ -116,7 +135,8 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    holds the table, and a DELETE holds it unless `ignore_deletes` is set. Candidates under `REPLICA
    IDENTITY FULL`: a multiset delete/update matching one row equal to the old image, or recording each
    change as history. It changes append apply, not the frozen protocol files.
-6. **Schema changes without holds** (0.5.0). Done: an unambiguous drop is retired or removed without a
+6. **Schema changes without holds, and automatic recovery** (0.5.0 for the schema part; the rest needs a
+   design). Done: an unambiguous drop is retired or removed without a
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
    Next:
    - settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
@@ -126,17 +146,31 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      varchar widenings are already kept;
    - an opt-in, per-source policy for an incompatible type change: add a new mirror column for the new type
      instead of holding.
+
+   **Automatic recovery** (needs a design). Today every recovery is an operator action, on purpose: nothing is
+   guessed, and a person decides each fix from the hold. The design decides which holds can safely become
+   automatic, under what policy, and how each automatic step is recorded and shown. Candidates:
+   - a lost or invalidated slot: today the "Recover slot" action, then a resync of each queued table (item 17);
+   - a poison or unreadable change holding a table: today the "Quarantine" action or a resync;
+   - TRUNCATE and DROP TABLE: a truncated keyed table needs a resync, and a dropped table holds until the
+     "Remove" action;
+   - an automatic backfill when ingest or apply falls far behind, instead of waiting for retention to expire a
+     table;
+   - a type change held until the "Resync" or "Confirm type change" action (the widening and policy bullets
+     above);
+   - renames, settled automatically by the column-number plan above;
+   - a new table in the publication, which waits for the "Enable" action.
 7. **Upgrade experience.** **Done:** the deploy tools ship as `cdc-flight-deploy flights|dive|notifier`,
    so an upgrade is one `uvx --from motherduck-cdc-flight==X.Y.Z` command per step, without a
    repository checkout; an installed command deploys its own release only, and a commit pin still uses a
    checkout's `scripts/` ([docs/upgrading.md](docs/upgrading.md)). **Done in 0.2.0:** the Dive shows each
    source's package version and flags a newer release on PyPI ([docs/dive.md](docs/dive.md#package-version)).
-8. **delete-source stops its own Flights.** Today delete-source deletes the source but leaves its Flights deployed,
-   so the scheduled ingest and apply keep running and refuse every time ("source … was deleted"). It could unschedule or
-   delete the source's Flights itself (it knows their ids from `cdc_ops.flights`), or `deploy_flights.py` could offer a
-   matching removal; until then, delete them by hand after delete-source ([operations.md](docs/operations.md)).
-9. **Deferred:** the operator drill (the destructive Flights get dry runs only until
-   then). Not planned: a separate source/mirror verifier.
+8. **delete-source stops its own Flights** (**done** in 0.3.0). delete-source turns off the schedules of its
+   source's Flights, so they stop running, and keeps the Flights. The agent removes them afterwards when asked
+   ([operations.md](docs/operations.md#removing-leftover-flights)).
+9. **The operator drill** (**done**). Each destructive action ran for real on a test source, from the Dive and
+   its agent: Quarantine, Recover slot and Skip to LSN on 0.3.0rc1; a forced Remove, Delete source and removing
+   the leftover Flights on 0.4.1. Every scenario passed; the three findings were fixed before 0.3.0. Not planned: a separate source/mirror verifier.
 10. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
    mapping a registration conflict before lease acquisition to busy (today it fails loudly and can be
    retried); measure the named metadata projections in-region before claiming a gain; speed up the slowest
@@ -151,7 +185,9 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    `_cdc_deleted`, at release level 8 (`releases.SOFT_DELETES`); it's one-way for the source (`min_reader`
    5), changes the frozen apply-protocol steps 4 and 5 in soft mode only, and a resync drops the tombstones
    ([dev-docs/apply.md](dev-docs/apply.md#soft-deletes), [docs/tables.md](docs/tables.md#soft-deletes)).
-   History tables (every change kept as a row) get a design only.
+   **Change history** (needs a design): a per-table history (SCD type 2) mode, ideally keeping both the
+   current-state mirror and a changelog table, with every change as a row and the period it was valid. It is
+   likely a fold or apply change.
 13. **SSH tunnels.** The PostgreSQL Flights connect through an SSH bastion host when the database has no
    public endpoint: a pinned host key, a private key in a Flights secret, the tunnel settings baked into the
    Flights like the CA, and `verify-full` through the tunnel wherever a CA option covers the database (an RDS
@@ -217,8 +253,8 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      - the adapter conformance suite (`tests/test_conformance.py`), run on PostgreSQL 13, 16 and 18, with an
        in-memory reference adapter as a model of every method.
 
-     The modules still flat (27) wait for seams that come after 0.4.0, each with its reason
-     (`tests/test_layout.py`).
+     The modules still flat wait for seams that come after 0.4.0, each with its reason
+     (`tests/test_layout.py`): 12 after the module cleanup below.
    - **Next:** the remaining seams, planned with the MySQL adapter's needs in mind, then 0.5.0 (below and the
      0.5.0 list above).
    - **Safety:** PostgreSQL's change-log formats 2 and 3, their goldens and the fold rules don't change,
@@ -228,12 +264,25 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      - binlog capture with `binlog_row_image=FULL` and GTIDs first;
      - MySQL 8.0 and 8.4.
      A MySQL store sets a `min_reader` that every build without source kinds refuses.
-   - **Done for 0.5.0: deploy by source database type.** The deploy file's top-level
+   - **Released in 0.4.1: deploy by source database type.** The deploy file's top-level
      `source_database_type` (absent: postgres) picks a per-type deploy spec. Done so far:
      - MySQL's `[mysql]` section, with a required, baked `server_id`;
      - the one `mysql://` acceptance gate, which refuses any TLS weaker than VERIFY_IDENTITY;
      - per-type alert rules, with ingest recording each source's type in `cdc_ops.sources`.
      MySQL isn't registered yet: its adapter is next.
+   - **Module cleanup after 0.4.0** (no behaviour change): modules that mixed PostgreSQL and core code are
+     split along the capability modules and moved into `core/`, each with an alias at its old path. Every
+     v0.4.0 import path and public name still resolves (`tests/test_v040_names.py`).
+     - **In 0.4.1:** the logging chain, the source label and the action modules, then ingest and its
+       backend, then bootstrap.
+     - **In 0.5.0:** membership, then delete_source (the slot, publication and heartbeat drops are
+       `sources/postgres/capture_objects.py`), then tables_cli. The type identity report moves to
+       `core/apply/type_identity.py`, and its one source read is `catalog.source_types`, so accept-types
+       reaches the source through the catalog capability.
+20. **Refresh modes per table** (needs a design). Each table could use CDC, a scheduled full refresh, or a
+   scheduled incremental refresh by a cursor column (such as an `updated_at`). Every table is CDC today. A
+   refresh mode is also one answer for a keyless table that gets UPDATE or DELETE, which append mode holds
+   today (item 5).
 
 ## Constraints
 

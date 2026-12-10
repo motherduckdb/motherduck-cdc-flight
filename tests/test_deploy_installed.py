@@ -240,7 +240,7 @@ def test_the_console_script_dispatches_each_subcommand(capsys):
     from cdc_flight.deploy import main
 
     assert main.main([]) == 2
-    assert "{flights,dive,notifier}" in capsys.readouterr().out
+    assert "{flights,dive,notifier,file}" in capsys.readouterr().out
     assert main.main(["deploy"]) == 2
     assert "unknown command 'deploy'" in capsys.readouterr().err
     for name in main.COMMANDS:

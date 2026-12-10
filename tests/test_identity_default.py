@@ -21,6 +21,7 @@ from test_exclusion_md import mirror_columns, publish
 from cdc_flight.core.apply.exclusion import EXCLUSION
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.ops.releases import IDENTITY_DEFAULT, STAMP
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 DEFAULT_REL = pgstream.relation(OID, "public", "items", "d", COLUMNS)
 
@@ -82,18 +83,18 @@ def test_a_default_identity_table_with_out_of_line_values_applies(stores, popula
     source, other, ingest, log, backfill, retention = populated2
     big = f"{source.schema}.big"
     stamp(log, EXCLUSION)  # below the gate: FULL is still required
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     oid = backfill.registered(big)[0]
     # Large, incompressible-by-storage values, stored out of line (EXTERNAL: no compression).
     source.execute("ALTER TABLE big ALTER COLUMN v SET STORAGE EXTERNAL")
     source.execute("UPDATE big SET v = repeat(md5(id::text), 100) WHERE id <= 20")
     source.execute("ALTER TABLE big REPLICA IDENTITY DEFAULT")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     held = log.execute("SELECT held_reason FROM {s}tables WHERE relation_id=?", [oid]).fetchone()
     assert held == ("identity_not_full",), held
     # Past the gate the hold clears (a cleared table check resyncs: a new generation).
     stamp(log, IDENTITY_DEFAULT)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     held = log.execute("SELECT held_reason FROM {s}tables WHERE relation_id=?", [oid]).fetchone()
     assert held == (None,), held
     publish(backfill, source, ingest, log, big, 600000)
@@ -102,7 +103,7 @@ def test_a_default_identity_table_with_out_of_line_values_applies(stores, popula
     # Updates that leave v unchanged: logged UNCHANGED, filled from the mirror row.
     before = frames_with_unchanged(log)
     source.execute("UPDATE big SET note = 'n-' || id WHERE id <= 20")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert frames_with_unchanged(log) > before  # the path under test really ran
     [outcome] = apply.run()
     assert outcome.status == "caught_up", outcome
@@ -110,7 +111,7 @@ def test_a_default_identity_table_with_out_of_line_values_applies(stores, popula
     # Then a change of v itself, and a delete (a key-only old image).
     source.execute("UPDATE big SET v = 'short' WHERE id = 3")
     source.execute("DELETE FROM big WHERE id = 4")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     [outcome] = apply.run()
     assert outcome.status == "caught_up", outcome
     assert_mirror_equals_source(apply, source, big)
@@ -240,13 +241,17 @@ def test_a_new_source_registers_and_ingests_a_default_identity_table(
         try:
             if not deployed_ready:
                 with pytest.raises(PreflightError, match="REPLICA IDENTITY FULL"):
-                    bootstrap.bootstrap_log(s.con, ingest, create_objects=True)
+                    bootstrap.bootstrap_log(
+                        s.con, ingest, create_objects=True, adapter=PostgresAdapter()
+                    )
                 return
-            log, _ = bootstrap.bootstrap_log(s.con, ingest, create_objects=True)
+            log, _ = bootstrap.bootstrap_log(
+                s.con, ingest, create_objects=True, adapter=PostgresAdapter()
+            )
             levels = dict(log.execute("SELECT command,keyless_guard FROM {s}releases").fetchall())
             assert all(levels[c] == STAMP[c] >= IDENTITY_DEFAULT for c in flights), levels
             source.execute("UPDATE docs SET body = 'b' WHERE id = 1")
-            assert run_once(log.config, log).status == "drained"
+            assert run_once(log.config, log, adapter=PostgresAdapter()).status == "drained"
             held = log.execute(
                 "SELECT held_reason FROM {s}tables WHERE table_name='docs'"
             ).fetchone()

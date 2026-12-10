@@ -20,21 +20,14 @@ from wire_spool import WireSpool as Spool2
 
 from cdc_flight.core.apply.apply import ApplyError, FenceLost
 from cdc_flight.core.apply.apply_run import ApplyRun
-from cdc_flight.core.apply.mirror import (
-    Blocked,
-    Column,
-    cast_sql,
-    descriptor_columns,
-    duck_type,
-    fold,
-    reconcile,
-)
+from cdc_flight.core.apply.mirror import Blocked, Column, descriptor_columns, fold, reconcile
 from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.format2 import Binding, UnitConfig
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.pgoutput import Cell, Event, Relation, normalize
 from cdc_flight.sources.postgres.preflight import (
     FAILOVER_AURORA,
@@ -44,6 +37,7 @@ from cdc_flight.sources.postgres.preflight import (
     check,
     query,
 )
+from cdc_flight.sources.postgres.types import cast_sql, duck_type
 
 UNCHANGED = object()
 TEXT, INT4, BOOL = 25, 23, 16
@@ -1050,7 +1044,9 @@ def adjacent_commits(log):
 @pytest.mark.nightly
 def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase2, request):
     source, ingest_config, apply_config = pg_phase2
-    log, info = bootstrap_log(stores[0].con, ingest_config, create_objects=True)
+    log, info = bootstrap_log(
+        stores[0].con, ingest_config, create_objects=True, adapter=PostgresAdapter()
+    )
     assert FAILOVER_PRIMARY in info.warnings
     assert FAILOVER_EXTERNAL not in info.warnings
     assert FAILOVER_AURORA not in info.warnings  # plain PostgreSQL isn't Aurora
@@ -1080,7 +1076,7 @@ def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase
         if round_number in (1, 3):
             # Open across the ingest run, apply and comparison; commits next round.
             workload.start_long()
-        assert run_once(ingest_config, log).status == "drained"
+        assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
         if round_number == 3:
             with pytest.raises(RuntimeError, match="mid-merge"):
                 apply.run(fault=crash)
@@ -1145,13 +1141,13 @@ def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase
             break
         workload.start_long()
         commit_c["armed"] = True
-        assert run_once(ingest_config, log).status == "drained"
+        assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
         assert not commit_c["armed"], "C was not committed at ingest's marker"
         workload.finish_long()
         results = apply.run()
         assert [r.status for r in results] == ["caught_up"] * 3, results
         applied_boundaries.append(log.checkpoint())
-        assert run_once(ingest_config, log).status == "drained"
+        assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
         results = apply.run()
         assert [r.status for r in results] == ["caught_up"] * 3, results
         for table in apply_config.tables:
@@ -1170,7 +1166,7 @@ def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase
     source.execute("INSERT INTO plain (id,qty,ok) VALUES (-2,2,7)")
     workload.plain_score = False
     workload.transactions(0)
-    assert run_once(ingest_config, log).status == "drained"
+    assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
     results = {r.table: r for r in apply.run()}
     assert results[f"{schema}.plain"].status == "needs_action"
     relation_id, _ = apply.registered(f"{schema}.plain")
@@ -1199,7 +1195,7 @@ def test_phase2_gate_source_equals_mirror_under_seeded_workload(stores, pg_phase
 
     # TRUNCATE is never applied as row deletes; the table needs a new generation.
     source.execute("TRUNCATE items")
-    assert run_once(ingest_config, log).status == "drained"
+    assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
     results = {r.table: r for r in apply.run()}
     assert results[f"{schema}.items"].status == "needs_resync"
     assert results[f"{schema}.typed"].status == "caught_up"
@@ -1246,7 +1242,9 @@ def test_type_fidelity_against_native_values_and_poison_cut(stores, pg_phase2):
             check(replace(ingest_config, dsn=base_ingest.dsn + f" options='{option}'"))
         assert match not in str(refused.value) and "missing" in str(refused.value), option
     try:
-        log, info = bootstrap_log(stores[0].con, ingest_config, create_objects=True)
+        log, info = bootstrap_log(
+            stores[0].con, ingest_config, create_objects=True, adapter=PostgresAdapter()
+        )
         assert [t["empty"] for t in info.tables if t["name"] == "edge"] == [True]
         apply = ApplyRun(stores[0].con, replace(base_apply, source_id="fidelity", tables=(table,)))
         apply.initialize()
@@ -1347,7 +1345,7 @@ def test_type_fidelity_against_native_values_and_poison_cut(stores, pg_phase2):
         for row in rows:
             source.execute(f"INSERT INTO edge VALUES ({','.join(['%s'] * 16)})", list(row))
         source.execute("COMMIT")
-        assert run_once(ingest_config, log).status == "drained"
+        assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
         payloads = " ".join(str(new) for (new,) in frame_rows(log, "new", "record_kind=1"))
         # Ingest pins TimeZone=UTC on the replication session (the format-2 binding): the
         # walsender renders UTC whatever the role's or the session's own setting says.
@@ -1379,7 +1377,7 @@ def test_type_fidelity_against_native_values_and_poison_cut(stores, pg_phase2):
             "INSERT INTO edge (id,n) VALUES (12,2)",
         ):
             source.execute(statement)
-        assert run_once(ingest_config, log).status == "drained"
+        assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
         [result] = apply.run()
         assert result.status == "needs_action" and "ConversionException" in result.detail
         blocked, unit, applied = apply.con.execute(

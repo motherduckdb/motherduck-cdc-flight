@@ -21,12 +21,13 @@ from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, ingest_once, recreate
 
 from cdc_flight import cli
+from cdc_flight.core.actions.membership import add_table, remove_table
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.backfill import table_set
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig, configured_tables
-from cdc_flight.membership import add_table, remove_table
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import (
     PreflightError,
     check,
@@ -236,7 +237,9 @@ def test_unset_apply_covers_the_registry_and_a_set_list_reports_what_it_omits(
     recreate(source, "t_drop")
     add_to_publication(source, ingest, "t_drop")
     ingest_once(ingest, log)
-    assert add_table(log, free, source.con, ingest.publication, f"{s}.t_drop").status in (
+    assert add_table(
+        log, free, source.con, ingest.publication, f"{s}.t_drop", adapter=PostgresAdapter()
+    ).status in (
         "adopted",
         "added",
     )
@@ -257,7 +260,7 @@ def test_an_added_table_is_backfilled_and_applied_without_editing_cdc_tables(
     s = source.schema
     free_ingest = unset(ingest)
     free_log = IngestLog(log.con, free_ingest)
-    free_backfill = Backfill(log.con, unset(backfill.config))
+    free_backfill = Backfill(log.con, unset(backfill.config), adapter=PostgresAdapter())
     free_backfill.initialize()
     free_apply = ApplyRun(log.con, unset(apply.config))
     try:
@@ -266,7 +269,14 @@ def test_an_added_table_is_backfilled_and_applied_without_editing_cdc_tables(
         source.execute("INSERT INTO t_new SELECT i,'n'||i,i FROM generate_series(1,5) i")
         add_to_publication(source, ingest, "t_new")
         ingest_once(free_ingest, free_log)
-        added = add_table(free_log, free_apply, source.con, ingest.publication, f"{s}.t_new")
+        added = add_table(
+            free_log,
+            free_apply,
+            source.con,
+            ingest.publication,
+            f"{s}.t_new",
+            adapter=PostgresAdapter(),
+        )
         assert added.status == "adopted", added
         assert not any("CDC_TABLES" in step for step in added.next_steps), added
         assert drive(free_backfill, f"{s}.t_new", free_ingest, free_log).status == "published"
@@ -299,7 +309,9 @@ def test_membership_hints_mention_cdc_tables_only_when_it_is_set(stores, schema_
 @pytest.mark.postgres
 def test_the_heartbeat_is_never_added_as_a_table(stores, schema_source):  # noqa: F811
     source, ingest, log, backfill, apply = schema_source
-    result = add_table(log, apply, source.con, ingest.publication, ingest.heartbeat)
+    result = add_table(
+        log, apply, source.con, ingest.publication, ingest.heartbeat, adapter=PostgresAdapter()
+    )
     assert result.status == "refused" and "heartbeat" in result.detail
     assert ingest.heartbeat not in [name for name, _ in table_set.registered(apply)]
 

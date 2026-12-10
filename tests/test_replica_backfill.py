@@ -27,6 +27,7 @@ from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.sources.postgres import chunks
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 pytestmark = pytest.mark.replica
 
@@ -56,7 +57,7 @@ def beat(pair):
 
 def ingest_once(pair, cfg, log):
     replayed(pair)
-    return run_once(cfg, log, fault=beat(pair))
+    return run_once(cfg, log, fault=beat(pair), adapter=PostgresAdapter())
 
 
 @pytest.fixture
@@ -72,7 +73,10 @@ def standby_backfill(pair, stores):
     replayed(pair)
     with Snapshots(pair):
         log, _ = bootstrap_log(
-            stores[0].con, config(pair, stores, runtime_seconds=60), create_objects=True
+            stores[0].con,
+            config(pair, stores, runtime_seconds=60),
+            create_objects=True,
+            adapter=PostgresAdapter(),
         )
     cfg = log.config
     bcfg = BackfillConfig(
@@ -87,7 +91,7 @@ def standby_backfill(pair, stores):
         allow_local=True,
         dsn=cfg.dsn,
     )
-    backfill = Backfill(stores[0].con, bcfg)
+    backfill = Backfill(stores[0].con, bcfg, adapter=PostgresAdapter())
     backfill.initialize()
     try:
         yield cfg, log, backfill
@@ -164,7 +168,9 @@ def test_a_recovery_conflict_between_fetches_is_retried_on_a_new_session(
     reopens it, resumes at the persisted key with half the rows, and completes."""
     cfg, log, first = standby_backfill
     table = pair["table"]
-    backfill = Backfill(stores[0].con, replace(first.config, chunk_rows=200))
+    backfill = Backfill(
+        stores[0].con, replace(first.config, chunk_rows=200), adapter=PostgresAdapter()
+    )
     query(pair["standby"], "ALTER SYSTEM SET max_standby_streaming_delay='100ms'")
     query(pair["standby"], "SELECT pg_reload_conf()")
     try:
@@ -214,7 +220,9 @@ def test_a_backfill_config_that_disagrees_with_the_recorded_mode_is_refused(
     pair, stores, standby_backfill
 ):
     cfg, log, backfill = standby_backfill
-    wrong = Backfill(stores[0].con, replace(backfill.config, heartbeat_writer="self"))
+    wrong = Backfill(
+        stores[0].con, replace(backfill.config, heartbeat_writer="self"), adapter=PostgresAdapter()
+    )
     try:
         with pytest.raises(ApplyError, match="registered as external"):
             wrong.run_table(pair["table"])
@@ -231,7 +239,7 @@ def append_table(pair, stores, cfg, log, standby_backfill_, *, rows=6, **config)
     through the standby; a Backfill for it. Returns (table, snap, apply)."""
     from test_keyless_add import declare_all
 
-    from cdc_flight.membership import add_table
+    from cdc_flight.core.actions.membership import add_table
 
     _, _, backfill = standby_backfill_
     schema = pair["schema"]
@@ -248,11 +256,20 @@ def append_table(pair, stores, cfg, log, standby_backfill_, *, rows=6, **config)
     declare_all(log)
     log.forget()
     apply = ApplyRun(stores[0].con, replace(backfill.config, tables=(table,)))
-    added = add_table(log, apply, pair["standby"], pair["publication"], table, mode="append")
+    added = add_table(
+        log,
+        apply,
+        pair["standby"],
+        pair["publication"],
+        table,
+        mode="append",
+        adapter=PostgresAdapter(),
+    )
     assert added.status in ("added", "adopted"), added
     snap = Backfill(
         stores[0].con,
         replace(backfill.config, publication=pair["publication"], **config),
+        adapter=PostgresAdapter(),
     )
     snap.initialize()
     return table, snap, apply

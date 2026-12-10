@@ -25,11 +25,10 @@ from cdc_flight.core.apply.mirror import (
     TEXT_TYPES,
     Blocked,
     Column,
-    cast_sql,
-    duck_type,
     reconcile,
 )
 from cdc_flight.core.ops.releases import RELEASE_STAMPED
+from cdc_flight.sources.postgres.types import cast_sql, duck_type
 
 NUMERIC_5_2 = ((5 << 16) | 2) + 4
 # (type OID, typmod, a PostgreSQL value expression, its text form, the mirror value as
@@ -346,12 +345,14 @@ def test_the_types_report_keeps_a_stored_text_type_on_a_native_mirror():
     """`cdc-flight-tables types` on a revision-2 mirror whose uuid column an older build
     stored as text (oid 25): the source's uuid retype is a held retype under the same
     mirror type (VARCHAR), not a mirror type change it would skip."""
-    from cdc_flight.sources.postgres.type_identity import MirrorTypes, _compare
+    from cdc_flight.core.apply.type_identity import MirrorTypes, _compare
 
     stored = MirrorTypes([Column("u", "VARCHAR", 25, -1)], types=NATIVE, keys=("id",))
-    assert _compare(stored, {"u": (2950, -1)}) == [("u", [25, -1], [2950, -1], "holds")]
+    assert _compare(stored, {"u": (2950, -1)}, kind="postgres") == [
+        ("u", [25, -1], [2950, -1], "holds")
+    ]
     native = MirrorTypes([Column("u", "UUID", 2950, -1)], types=NATIVE, keys=("id",))
-    assert _compare(native, {"u": (2950, -1)}) == []
+    assert _compare(native, {"u": (2950, -1)}, kind="postgres") == []
 
 
 def test_the_confirm_type_trial_keeps_a_stored_text_type_on_a_native_mirror():
@@ -366,6 +367,7 @@ def test_the_confirm_type_trial_keeps_a_stored_text_type_on_a_native_mirror():
         json=desc([("id", 20, -1), ("u", 2950, -1)]),
     )
     reader = SimpleNamespace(
+        kind="postgres",  # a postgres store's reader
         units=lambda epoch, start, end: ["page"],
         events=lambda page, relation_id, high: [
             dict(commit_lsn=7, schema_version=version, key_layout_hash=key_hash, op="update")

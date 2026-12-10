@@ -21,6 +21,7 @@ wire a FULL identity always sends an O tuple when there is an old tuple, and wit
 from collections.abc import Mapping
 from types import MappingProxyType
 
+from cdc_flight.core.adapter import LEGACY
 from cdc_flight.core.apply import mirror
 from cdc_flight.core.log.format2 import ABSENT as ABSENT
 from cdc_flight.core.log.format2 import NO_OLD as OLD_NONE
@@ -117,7 +118,7 @@ def to_v1(event, names, positions=None, excluded=()):
     return dict(event, full_old=kind == OLD_FULL, payload={"old": old, "new": new})
 
 
-def fold(state, events, keys, mirror_names, descriptors, *, float_keys, soft=False):
+def fold(state, events, keys, mirror_names, descriptors, *, float_keys, soft=False, kind=LEGACY):
     """mirror.fold over format 2's logical table events (no COMMIT or control rows; a
     TRUNCATE already expanded per relation, which fold blocks as before).
 
@@ -137,4 +138,6 @@ def fold(state, events, keys, mirror_names, descriptors, *, float_keys, soft=Fal
                 layout = layouts[key] = (names, {name: i for i, name in enumerate(names)})
             yield to_v1(event, *layout)
 
-    return mirror.fold(state, presented(), keys, mirror_names, float_keys=float_keys, soft=soft)
+    return mirror.fold(
+        state, presented(), keys, mirror_names, float_keys=float_keys, soft=soft, kind=kind
+    )

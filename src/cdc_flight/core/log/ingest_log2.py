@@ -13,6 +13,7 @@ import pyarrow as pa
 import pyarrow.compute as pc
 
 from cdc_flight.core import kinds
+from cdc_flight.core.adapter import INVALID_CODES
 from cdc_flight.core.apply import catalog_checks
 from cdc_flight.core.backfill import lifecycle_commands as lc
 from cdc_flight.core.log import format3 as f3
@@ -605,7 +606,24 @@ def validate_chunk(chunk):
     return _validate_chunk_rows(chunk)
 
 
+def _reach(chunks):
+    """{(epoch, unit start): the exclusive frame ordinal these chunks reach in that unit}."""
+    reach = {}
+    for chunk in chunks:
+        position = chunk.epoch, chunk.unit_start_lsn
+        reach[position] = max(reach.get(position, 0), chunk.first_frame + chunk.count)
+    return reach
+
+
 class IngestLog2(LogBase):
+    @property
+    def kind(self):
+        """The store's recorded kind (protocol_v2.source_kind, normalized by kinds.check), read
+        with the protocol row on first use; never a default (D2 step 4h)."""
+        if "_kind" not in self.__dict__:
+            self._protocol()
+        return self.__dict__["_kind"]
+
     format_version = 2
 
     def __init__(self, con, config):
@@ -660,6 +678,9 @@ class IngestLog2(LogBase):
         super().forget()
         self._days = self._spool = None
         self._valid_again = set()
+        # Events the run's spool emitted that no durable chunk reached: the next run's spool
+        # replays from the durable position and emits them again (each is past its prefix).
+        self.exclusion_pending = self.invalid_pending = ()
 
     def _record_initial_epoch(self, initial_lsn):
         uint(initial_lsn, 64, "initial epoch start")
@@ -689,7 +710,7 @@ class IngestLog2(LogBase):
         ).fetchone()
         if row is None or row[10] != self.config.format_version or row[11] > READER:
             raise SourceMismatch("unsupported or unregistered source format")
-        kinds.check(row[12])
+        kinds.carry(self, kinds.check(row[12]), "_kind")  # the store's kind (`kind`)
         epoch, confirmed, anchor, revision, binding = row[:5]
         if binding != self.config.text_binding.digest.hex():
             raise SourceMismatch("source binding mismatch")
@@ -789,7 +810,7 @@ class IngestLog2(LogBase):
         ).fetchone()
         if row is None or row[0] not in READABLE or row[1] > READER:
             raise SourceMismatch("protocol binding or reader capability mismatch")
-        kinds.check(row[7])
+        kinds.carry(self, kinds.check(row[7]), "_kind")
         return row
 
     def protocol_changed(self, reason, recorded, observed, anchor, protocol=None):
@@ -1771,6 +1792,85 @@ class IngestLog2(LogBase):
     # Exclusion changes the run made (spool events, with the registry state to record), each
     # written in the append transaction whose frames reach its position (exclusion.py).
     exclusion_pending = ()
+    # The spool's invalid-cell hold events (drain_invalid_holds) not yet written, each with
+    # the epoch it was drained in: written in the append transaction whose chunks reach past
+    # its ordinal.
+    invalid_pending = ()
+
+    def _write_invalid_holds(self, fresh):
+        """The hold of each change the spool omitted for an `invalid` cell in a captured column
+        (spool2._omit), written once these fresh chunks reach past its position: `ordinal <
+        reach[unit]`, the strict test _write_exclusion_changes uses, so a replay that
+        re-emits it never finds a row already written. The row is the only evidence of the
+        omission. For each hold:
+        - cut_lsn = the unit start (deterministic, before the whole transaction);
+          new_from_lsn = the omitted change's commit (a resync's snapshot must not predate it);
+        - keyed: the table's next key version, with its current key, and tables.key_version
+          set to it (a key cut, as _key_cuts writes one), so apply stops at the cut and a
+          resync's generation takes it; append: a reasoned row with no key, as
+          _append_exclusion_hold;
+        - none while a key change is queued (pending_keys_v2) or a validation hold is in
+          force: that one ends in a resync, which covers the omitted change;
+        - none while the newest row is already an invalid hold that no generation has passed
+          and no generation is running: one row per hold while the table waits. Passed: the
+          table pin at or after the row's (epoch, new_from_lsn). Running: any
+          generation:<id> pin for the relation. While a resync runs, the table pin is still
+          the old generation's (it moves only at publication), so each invalid change then
+          writes a row: keyed, the key version bump holds the generation; append, its
+          HOLD_POSITION falls in (pin, high] and catalog_change fails it. Skipping with no
+          generation pin is safe: register_generation commits before the generation takes
+          its snapshot, and ingest decodes the change before this append transaction, so a
+          generation registered after this read snapshots after the change."""
+        if self._spool is not None:
+            self.invalid_pending += tuple(
+                (self.epoch, *hold) for hold in self._spool.drain_invalid_holds()
+            )
+        reach = _reach(fresh)
+        written, kept = [], []
+        for hold in self.invalid_pending:  # (epoch, oid, column, code, unit, ordinal, commit)
+            position = hold[0], hold[4]
+            (written if position in reach and hold[5] < reach[position] else kept).append(hold)
+        self.invalid_pending = tuple(kept)
+        for epoch, oid, column, code, unit, _ordinal, commit in written:
+            table = self.execute(
+                "SELECT capture_mode='append',coalesce(key_version,0),"
+                "coalesce(catalog_key,key_columns),pending_keys_v2,held_reason "
+                "FROM {s}tables WHERE relation_id=?",
+                [oid],
+            ).fetchone()
+            if table is None:
+                continue  # not a registered table: nothing to hold
+            append, key_version, keys, queued, held = table
+            if queued is not None or held in VALIDATION_HOLDS:
+                continue
+            newest = self.execute(
+                "SELECT version,reason,new_from_lsn,epoch FROM {s}key_changes "
+                "WHERE relation_id=? ORDER BY version DESC LIMIT 1",
+                [oid],
+            ).fetchone()
+            if newest is not None and newest[1] in INVALID_CODES:
+                pin, running = self.execute(
+                    "SELECT (SELECT {'epoch':source_epoch,'lsn':pinned_lsn} FROM "
+                    "{s}retention_pins WHERE owner=?),(SELECT count(*)>0 FROM "
+                    "{s}retention_pins WHERE kind='generation' AND relation_id=?)",
+                    [f"table:{oid}", oid],
+                ).fetchone()
+                passed = pin is not None and (pin["epoch"], pin["lsn"]) >= (newest[3], newest[2])
+                if not running and not passed:
+                    continue  # still held by an invalid hold, and no resync is running
+            version = max(key_version, newest[0] if newest else 0) + 1
+            self.execute(
+                "INSERT INTO {s}key_changes (relation_id,version,key_columns,cut_lsn,"
+                "new_from_lsn,epoch,reason,detail) VALUES (?,?,?,?,?,?,?,?)",
+                [oid, version, None if append else keys, unit, commit, epoch, code, column],
+            )
+            if not append:
+                self.execute(
+                    "UPDATE {s}tables SET key_version=?,key_epoch=?,key_checked_lsn=?,"
+                    "state='needs_resync' WHERE relation_id=?",
+                    [version, epoch, unit, oid],
+                )
+
     # Relations whose exclusion check failed in this run: the end read holds them.
     exclusion_holds = frozenset()
 
@@ -1790,14 +1890,11 @@ class IngestLog2(LogBase):
             for oid, unit, ordinal, names, reason, registry in self._spool.drain_exclusion_events():
                 row = changes_row(oid, self.epoch, unit, ordinal, names, reason)
                 self.exclusion_pending += (dict(row=row, registry=registry),)
-        reach = {}
-        for chunk in fresh:
-            end = chunk.first_frame + chunk.count
-            reach[chunk.unit_start_lsn] = max(reach.get(chunk.unit_start_lsn, 0), end)
+        reach = _reach(fresh)
         written, kept = [], []
         for change in self.exclusion_pending:
             row = change["row"]  # relation, epoch, unit start, ordinal, hash, names, reason
-            if row[2] in reach and row[3] < reach[row[2]]:
+            if (row[1], row[2]) in reach and row[3] < reach[row[1], row[2]]:
                 written.append(change)
             else:
                 kept.append(change)
@@ -2169,6 +2266,7 @@ class IngestLog2(LogBase):
                             [self.epoch, oid, version, key_hash, digest, json.dumps(names)],
                         )
                     self._write_exclusion_changes(fresh)
+                    self._write_invalid_holds(fresh)
                 if fault:
                     fault("after_payload")
                 self._insert(
@@ -2289,4 +2387,11 @@ class IngestLog2(LogBase):
         return stalled
 
     def reader(self):
-        return UnitReader(self.con, self.config)
+        """A UnitReader on this log's store. Both carry the store's kind; when this log has
+        read it, the reader's must agree (D2 step 4h)."""
+        reader = UnitReader(self.con, self.config)
+        if "_kind" in self.__dict__ and reader.kind != self.kind:
+            raise SourceMismatch(
+                f"the reader's store kind {reader.kind!r} isn't the log's {self.kind!r}"
+            )
+        return reader

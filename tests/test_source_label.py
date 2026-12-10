@@ -35,6 +35,7 @@ from cdc_flight.core.ops.source_label import (
     validate,
 )
 from cdc_flight.core.runtime.config import ApplyConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.source_label import guard_from_connection
 
 SRC = pathlib.Path(__file__).resolve().parents[1] / "src" / "cdc_flight"
@@ -398,7 +399,8 @@ def test_no_flight_reads_a_label_from_config():
     # The session reaches the label only through the guard, as ingest did before R5d.
     session = (SRC / "sources/postgres/session.py").read_text()
     assert set(re.findall(r"source_label\.(\w+)", session)) == {"guard_from_connection"}
-    # And only ingest calls that guard, as session.label_guard.
+    # And only ingest calls that guard: as adapter.label_guard (D2 step 4c), whose PostgreSQL
+    # member calls session.label_guard (the bare name, imported in the member).
     callers = set()
     for path in SRC.rglob("*.py"):
         if path == SRC / "sources/postgres/session.py":
@@ -409,7 +411,9 @@ def test_no_flight_reads_a_label_from_config():
                              ast.unparse(node.value)))  # fmt: skip
             elif isinstance(node, ast.Name) and node.id == "label_guard":
                 callers.add((".".join(path.relative_to(SRC).with_suffix("").parts), "<bare>"))
-    assert callers == {("core.log.ingest", "session")}, callers
+    assert callers == {("core.log.ingest", "adapter"), ("sources.postgres.adapter", "<bare>")}, (
+        callers
+    )
 
 
 @pytest.mark.parametrize(
@@ -454,6 +458,6 @@ def test_an_ingest_run_builds_the_guard(stores, pg_phase1, monkeypatch):  # noqa
     source, config, log, _ = prepared(stores, pg_phase1, monkeypatch)
     small_transactions(source, 3)
     observed = {}
-    assert run_once(config, log, observe=observed).status == "drained"
+    assert run_once(config, log, observe=observed, adapter=PostgresAdapter()).status == "drained"
     guard = observed["label_guard"]
     assert isinstance(guard, Guard) and not guard.failed

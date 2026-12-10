@@ -16,11 +16,12 @@ from dataclasses import replace
 import psycopg2
 import pytest
 
+from cdc_flight.core.actions.delete_source import preview_delete
 from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.runtime.runtime import _catalog
-from cdc_flight.delete_source import preview_delete
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.connect import PreflightError
 from cdc_flight.sources.postgres.positions import STANDBY
 from cdc_flight.sources.postgres.preflight import FAILOVER_EXTERNAL, FAILOVER_PRIMARY, check
@@ -204,7 +205,7 @@ def test_a_missing_heartbeat_or_publication_prints_the_primary_sql_and_creates_n
     dba_setup(pair, heartbeat=False, publication=False)
     cfg = config(pair, stores)
     with pytest.raises(PreflightError) as refused:
-        bootstrap_log(stores[0].con, cfg, create_objects=True)
+        bootstrap_log(stores[0].con, cfg, create_objects=True, adapter=PostgresAdapter())
     text = str(refused.value)
     assert "missing heartbeat table, publication" in text
     assert "on the primary" in text and "cron.schedule" in text
@@ -221,7 +222,9 @@ def test_a_standby_slots_safe_wal_size_is_within_max_slot_wal_keep_size(pair, st
     WAL write position reads 0 in recovery); the Dive's copy is rebased on replay."""
     dba_setup(pair)
     with Snapshots(pair):
-        bootstrap_log(stores[0].con, config(pair, stores), create_objects=True)
+        bootstrap_log(
+            stores[0].con, config(pair, stores), create_objects=True, adapter=PostgresAdapter()
+        )
     query(pair["standby"], "ALTER SYSTEM SET max_slot_wal_keep_size='1GB'")
     query(pair["standby"], "SELECT pg_reload_conf()")
     try:
@@ -238,7 +241,9 @@ def test_a_standby_slots_safe_wal_size_is_within_max_slot_wal_keep_size(pair, st
 def test_external_preflight_creates_only_the_slot_and_records_the_mode(pair, stores):
     dba_setup(pair)
     with Snapshots(pair):
-        log, info = bootstrap_log(stores[0].con, config(pair, stores), create_objects=True)
+        log, info = bootstrap_log(
+            stores[0].con, config(pair, stores), create_objects=True, adapter=PostgresAdapter()
+        )
     assert info.created == {"slot": True}  # never the heartbeat or publication
     assert slots(pair) == [pair["slot"]]
     (timeline,) = query(pair["standby"], "SELECT timeline_id FROM pg_control_checkpoint()")[0]
@@ -248,7 +253,7 @@ def test_external_preflight_creates_only_the_slot_and_records_the_mode(pair, sto
     assert FAILOVER_PRIMARY not in info.warnings
     # delete-source owns and drops only the standby slot; the rest is the DBA's, on the
     # primary.
-    preview = preview_delete(log.config, log)
+    preview = preview_delete(log.config, log, adapter=PostgresAdapter())
     assert preview["drop"] == [dict(kind="slot", name=pair["slot"])]
     assert preview["dba"][0].startswith(
         f"on the primary: SELECT cron.unschedule('md_cdc_heartbeat_{pair['source']}');"
@@ -269,7 +274,7 @@ def test_a_bounded_slot_wait_is_retryable_and_leaves_nothing(pair, stores):
         snapshot(pair["primary"])
         started = time.monotonic()
         with pytest.raises(WaitingForPrimary, match="pg_log_standby_snapshot"):
-            bootstrap_log(stores[0].con, cfg, create_objects=True)
+            bootstrap_log(stores[0].con, cfg, create_objects=True, adapter=PostgresAdapter())
         assert time.monotonic() - started < 15
     finally:
         open_tx.rollback()
@@ -280,7 +285,10 @@ def test_a_bounded_slot_wait_is_retryable_and_leaves_nothing(pair, stores):
     # runs in parallel) may hold creation for a few seconds more.
     with Snapshots(pair):
         log, info = bootstrap_log(
-            stores[0].con, replace(cfg, slot_wait_seconds=90), create_objects=True
+            stores[0].con,
+            replace(cfg, slot_wait_seconds=90),
+            create_objects=True,
+            adapter=PostgresAdapter(),
         )
     assert info.created == {"slot": True} and source_row(log)[2] is True
 
@@ -297,15 +305,17 @@ def test_a_slot_left_before_the_marker_is_reused_reported_and_not_owned(pair, st
             raise RuntimeError("stopped")
 
     with Snapshots(pair), pytest.raises(RuntimeError, match="stopped"):
-        bootstrap_log(stores[0].con, cfg, create_objects=True, fault=stop)
+        bootstrap_log(
+            stores[0].con, cfg, create_objects=True, fault=stop, adapter=PostgresAdapter()
+        )
     assert slots(pair) == [pair["slot"]] and not _catalog(stores[0].con, cfg)
-    log, info = bootstrap_log(stores[0].con, cfg, create_objects=True)
+    log, info = bootstrap_log(stores[0].con, cfg, create_objects=True, adapter=PostgresAdapter())
     assert info.created == {}
     (warning,) = [w for w in info.warnings if "reusing the existing slot" in w]
     assert "catalog_xmin on the primary" in warning
     assert f"pg_drop_replication_slot('{pair['slot']}')" in warning
     assert source_row(log)[2] is not True  # created_slot unset: not ours
-    preview = preview_delete(log.config, log)
+    preview = preview_delete(log.config, log, adapter=PostgresAdapter())
     assert preview["drop"] == []
     assert f"SELECT pg_drop_replication_slot('{pair['slot']}');" in preview["dba"]
 
@@ -317,7 +327,10 @@ def bootstrapped(pair, stores, **values):
     dba_setup(pair)
     with Snapshots(pair):
         log, info = bootstrap_log(
-            stores[0].con, config(pair, stores, **values), create_objects=True
+            stores[0].con,
+            config(pair, stores, **values),
+            create_objects=True,
+            adapter=PostgresAdapter(),
         )
     return log, info
 
@@ -335,7 +348,7 @@ def test_an_external_run_drains_at_the_first_unit_ending_after_B(pair, stores):
 
     heartbeats = query(pair["primary"], f"SELECT count(*) FROM {pair['heartbeat']}")[0][0]
     started = time.monotonic()
-    result = run_once(cfg, log, info=info, fault=beat)
+    result = run_once(cfg, log, info=info, fault=beat, adapter=PostgresAdapter())
     assert result.status == "drained", result
     assert result.boundary > before
     assert time.monotonic() - started < 30  # drained, not capped at 60 s
@@ -343,7 +356,7 @@ def test_an_external_run_drains_at_the_first_unit_ending_after_B(pair, stores):
     rows = query(pair["primary"], f"SELECT id FROM {pair['heartbeat']}")
     assert rows == [(f"external:{pair['source']}",)] and heartbeats == 0
     # A second run re-checks the registration (mode, timeline) and drains again.
-    again = run_once(cfg, log, fault=beat)
+    again = run_once(cfg, log, fault=beat, adapter=PostgresAdapter())
     assert again.status == "drained" and again.boundary > result.boundary
 
 
@@ -355,9 +368,13 @@ def test_an_external_run_with_nothing_past_B_caps_with_the_checkpoint_unmoved(pa
         if stage == "after_start":
             heartbeat_job(pair)
 
-    run_once(cfg, log, info=info, fault=beat)  # consume anything from setup
+    run_once(
+        cfg, log, info=info, fault=beat, adapter=PostgresAdapter()
+    )  # consume anything from setup
     before = log.checkpoint()
-    result = run_once(cfg, log)  # the job is "dead": nothing on the primary
+    result = run_once(
+        cfg, log, adapter=PostgresAdapter()
+    )  # the job is "dead": nothing on the primary
     assert result.status == "capped", result
     assert log.checkpoint() == before
 
@@ -410,14 +427,19 @@ def test_diagnostics_from_an_unprivileged_role_say_unknown_and_survive_a_garbage
                 heartbeat_job(pair)
 
         observe = {}
-        result = run_once(unprivileged, log, info=info, fault=beat, observe=observe)
+        result = run_once(
+            unprivileged, log, info=info, fault=beat, observe=observe, adapter=PostgresAdapter()
+        )
         assert result.status == "drained", result
         seen = observe["standby"]
         assert seen["receiver_status"] == "unknown" and seen["upstream_contact_ts"] is None
         assert seen["heartbeat_marker"] == "garbage" and seen["heartbeat_ts"] is None
         assert seen["replay_lsn"] is not None and seen["replay_lag_bytes"] is not None
         observe = {}
-        assert run_once(log.config, log, fault=beat, observe=observe).status == "drained"
+        assert (
+            run_once(log.config, log, fault=beat, observe=observe, adapter=PostgresAdapter()).status
+            == "drained"
+        )
         assert observe["standby"]["receiver_status"] == "streaming"  # superuser: visible
         assert observe["standby"]["upstream_contact_ts"] is not None
         assert observe["standby"]["heartbeat_ts"] is not None  # the job's real marker

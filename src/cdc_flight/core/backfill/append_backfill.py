@@ -22,6 +22,7 @@ import pyarrow.parquet as pq
 
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply.append_apply import (
+    HOLD_POSITION,
     _keep_mirror,
     backfill_running,
     kept_refusal,
@@ -59,7 +60,6 @@ from cdc_flight.core.errors import ReadFailed
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
 from cdc_flight.core.runtime.config import quoted, table_name
-from cdc_flight.sources.postgres import faults, reads, snapshot
 
 MODE = "append_snapshot"
 # The slot wait (Q5; below every lease TTL, which is at least 900 s) and the copy rate
@@ -100,8 +100,8 @@ def refusal(backfill, table, relation_id):
     kept = kept_refusal(backfill, *table_name(table))
     if kept and (decision != "start" or _mirror_exists(backfill, *table_name(table))):
         return kept
-    # The source's checks (sources/postgres/snapshot.py), in the order they always had.
-    return snapshot.refusal(pg, config, relation_id)
+    # The source's checks (the adapter's append_refusal), in the order they always had.
+    return backfill.adapter.append_refusal(pg, config, relation_id)
 
 
 def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
@@ -177,30 +177,27 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
         wait = min(wait, deadline - time.monotonic())
     if wait <= 0:
         raise GenerationFailed("no time left in this run for the snapshot copy")
-    repl = imp = None
+    snap = None
     try:
         with failing():
-            repl = snapshot.replication(config)
-            export = snapshot.export_primary(repl, SLOT_PREFIX + generation_id[:12], wait)
-        snapshot_lsn = export.lsn
+            snap = backfill.adapter.begin_snapshot(
+                config, label=SLOT_PREFIX + generation_id[:12], wait=wait
+            )
+        snapshot_lsn = snap.position.lsn
         if fault:
             fault("after_slot")
         if snapshot_lsn < gen["pin_lsn"]:
             raise GenerationFailed("the snapshot's consistent point is below the pin")
-        imp = snapshot.connect_import(config)  # autocommit: no transaction open yet
-        # An explicit REPEATABLE READ BEGIN, no transaction open before it.
-        cur = snapshot.import_snapshot(imp, export.name)
-        repl.close()  # at once: the slot and its catalog_xmin go
-        repl = None
+        # The read at the snapshot (PostgreSQL: an explicit REPEATABLE READ BEGIN, no
+        # transaction open before it), then the hold goes at once (the slot, its catalog_xmin).
+        snap.attach()
         if fault:
             fault("after_import")
-        why = snapshot.source_refusal(
-            imp, config, gen["relation_id"], gen["columns"], generation_excluded(gen)
-        )
+        why = snap.refusal(gen["relation_id"], gen["columns"], generation_excluded(gen))
         if why:
             raise GenerationFailed(f"before the snapshot, the source table {why}")
         if deadline is not None:
-            size = snapshot.table_size(imp, gen["relation_id"])
+            size = snap.size(gen["relation_id"])
             if time.monotonic() + size / COPY_RATE > deadline:
                 raise GenerationFailed("the copy can't finish in this run: use start-from-log")
         # Row-level security (row_security.py): the checks run on backfill.pg (the same
@@ -208,12 +205,9 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
         # post-check runs before finish_scan, so a change mid-copy never sets scan_done
         # (and copy_started makes the interrupted copy fatal).
         relation = (gen["relation_id"], *table_name(table))
-        with (
-            rls_failures(relation, backfill.pg),
-            snapshot.guarded(imp, backfill.pg, relation),
-        ):
-            gen = _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault)
-        wal = reads.primary_position(backfill.pg).lsn
+        with rls_failures(), snap.guarded(backfill.pg, relation):
+            gen = _copy_rows(backfill, snap, table, gen, token, deadline, fault)
+        wal = backfill.adapter.primary_position(backfill.pg).lsn
         with backfill.held(generation_id, token) as lease:
             lease.finish_scan(
                 gen,
@@ -222,25 +216,21 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
                 marker=generation_id,
                 wal_before_marker=wal,
             )
-        imp.commit()  # releases the snapshot's xmin
+        snap.commit()  # releases the snapshot (PostgreSQL: its xmin)
         if fault:
             fault("after_scan_done")
-    except faults.STOPPED as exc:
+    except backfill.adapter.faults.STOPPED as exc:
         raise GenerationFailed(f"snapshot copy stopped: {type(exc).__name__}") from exc
-    except faults.DRIVER_ERROR as exc:  # a lost source connection mid-copy
+    except backfill.adapter.faults.DRIVER_ERROR as exc:  # a lost source connection mid-copy
         raise GenerationFailed(f"snapshot copy failed: {type(exc).__name__}") from exc
     except DATA_ERRORS as exc:  # a value staging can't take
         raise GenerationFailed(f"{type(exc).__name__} in the snapshot copy") from exc
     finally:
-        for con in (repl, imp):
-            if con is not None:
-                try:
-                    con.close()
-                except Exception:
-                    pass
+        if snap is not None:
+            snap.close()  # each of its connections, errors ignored
 
 
-def _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault):
+def _copy_rows(backfill, snap, table, gen, token, deadline, fault):
     """The snapshot's rows in batches (chunk_rows, max_chunk_bytes), each committed to
     staging under the generation guard, which renews the lease. Snapshot rows: NULL
     commit lsn and time, their row number as the ordinal. Each batch's FETCHes run
@@ -248,8 +238,9 @@ def _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault):
     config, columns = backfill.config, gen["columns"]
     staging = backfill.staging_current(gen, table_name(table)[0])["target"]
     names = ",".join(quoted(c.name) for c in columns)
-    casts = ",".join(mapping().cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns))
-    with snapshot.open_rows(imp, columns, *table_name(table)) as rows_cur:
+    cast_sql = mapping(backfill.reader.kind).cast_sql
+    casts = ",".join(cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns))
+    with snap.rows(columns, *table_name(table)) as rows_cur:
         done = False
         while not done:
             seconds = config.chunk_timeout_seconds
@@ -257,7 +248,7 @@ def _copy_rows(backfill, imp, cur, table, gen, token, deadline, fault):
                 seconds = min(seconds, deadline - time.monotonic())
             if seconds <= 0:
                 raise GenerationFailed("the copy didn't finish in one run: use start-from-log")
-            snapshot.batch_timeout(cur, seconds)
+            snap.batch_timeout(seconds)
             batch, size = [], 0
             while len(batch) < config.chunk_rows and size < config.max_chunk_bytes:
                 fetched = rows_cur.fetchmany(min(1000, config.chunk_rows - len(batch)))
@@ -454,9 +445,13 @@ def verify_source(backfill, table, gen):
     for column in gen["columns"]:
         other = current.get(column.name)
         # The source type itself, not only the mirror's (type_kept).
-        if other is None or other.dtype != column.dtype or not mapping().kept(column, other):
+        if (
+            other is None
+            or other.dtype != column.dtype
+            or not mapping(backfill.reader.kind).kept(column, other)
+        ):
             raise GenerationFailed(f"source schema changed during backfill: column {column.name!r}")
-    why = snapshot.source_refusal(backfill.pg, backfill.config, gen["relation_id"])
+    why = backfill.adapter.table_refusal(backfill.pg, backfill.config, gen["relation_id"])
     if why:
         raise GenerationFailed(f"during backfill, the source table {why}")
 
@@ -476,7 +471,7 @@ def catalog_change(backfill, gen, high):
     ingest's finish, after its cut is durable)."""
     row = backfill.execute(
         "SELECT reason FROM {s}key_changes WHERE relation_id=? AND reason IS NOT NULL "
-        "AND epoch=? AND cut_lsn>? AND cut_lsn<=? ORDER BY version LIMIT 1",
+        f"AND epoch=? AND {HOLD_POSITION}>? AND {HOLD_POSITION}<=? ORDER BY version LIMIT 1",
         [gen["relation_id"], gen["epoch"], gen["pin_lsn"], high],
     ).fetchone()
     if row:

@@ -22,9 +22,12 @@ import json
 import os
 import re
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
+
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 FIXTURE = Path(__file__).parent / "fixtures/sql-text.json"
 UPDATE = os.getenv("CDC_SQL_TEXT_UPDATE") == "1"
@@ -219,8 +222,10 @@ def test_the_postgres_sides_text_is_pinned(stores, monkeypatch):
             with monkeypatch.context() as patch:
                 patch.setattr(psycopg2, "connect", connect)
                 patch.setattr(bootstrap, "deployed", lambda con, cfg, ops: ({}, [], False))
-                log, _ = bootstrap.bootstrap_log(s.con, config, create_objects=True)
-                bootstrap.bootstrap_log(s.con, log.config)
+                log, _ = bootstrap.bootstrap_log(
+                    s.con, config, create_objects=True, adapter=PostgresAdapter()
+                )
+                bootstrap.bootstrap_log(s.con, log.config, adapter=PostgresAdapter())
         finally:
             conftest.wait_slot_released(source.con, config.slot)
             query(
@@ -539,17 +544,19 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
         try:
             connections.postgres(monkeypatch)
             monkeypatch.setattr(bootstrap, "deployed", lambda c, cfg, ops: ({}, [], False))
-            log, _ = bootstrap.bootstrap_log(con, ingest, create_objects=True)
+            log, _ = bootstrap.bootstrap_log(
+                con, ingest, create_objects=True, adapter=PostgresAdapter()
+            )
             ingest = log.config
             if deletes == "soft":
                 stamp_soft(log)
                 monkeypatch.setattr(deletes_mode, "_baked", "soft")
-            backfill = Backfill(con, config)
+            backfill = Backfill(con, config, adapter=PostgresAdapter())
             backfill.initialize()
             connections.reset()  # the bootstrap is the postgres scenario's
 
             source.execute("UPDATE pairs SET v = v + 1000 WHERE a = 0")
-            assert run_once(ingest, log).status == "drained"
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
             deleted = []
 
             def between(result):
@@ -560,7 +567,7 @@ def test_ingest_backfill_and_epoch_text_is_pinned(stores, monkeypatch, deletes):
             assert drive(backfill, pairs, ingest, log, between=between).status == "published"
             apply = ApplyRun(con, replace(config, tables=(pairs,)))
             source.execute("DELETE FROM pairs WHERE a = 1 AND v < 20")
-            assert run_once(ingest, log).status == "drained"
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
             assert apply.apply_table(pairs, "run").status == "caught_up"
             conftest.wait_slot_released(source.con, ingest.slot)
             query(source.con, "SELECT pg_drop_replication_slot(%s)", [ingest.slot])
@@ -621,7 +628,7 @@ def test_a_keyed_chunk_reads_text_is_pinned(stores, schema_source, monkeypatch, 
         if path == "capped":  # two rows pass 1 KiB of text: the chunk stops there
             source.execute("UPDATE t_default SET a = repeat('x', 600)")
             config = dataclasses.replace(config, max_chunk_bytes=1024)
-        reader = Backfill(backfill.con, config)
+        reader = Backfill(backfill.con, config, adapter=PostgresAdapter())
         if path == "policy":
             role.rls("t_default")
             reader = role.backfill(backfill)
@@ -740,6 +747,7 @@ def test_a_standby_chunks_text_is_pinned(monkeypatch, path, standby, before, aft
 
     monkeypatch.setattr(row_security, "guarded_read", guarded)
     backfill = Backfill.__new__(Backfill)
+    backfill.adapter = PostgresAdapter()
     backfill.config = SimpleNamespace(chunk_timeout_seconds=600, max_chunk_bytes=64 << 20)
     backfill._snapshot_pg = _Standby(sink, standby, before, after)
     gen = dict(
@@ -798,7 +806,9 @@ def test_an_append_snapshots_text_is_pinned(stores, schema_source, monkeypatch, 
         "limit": dict(append_snapshot_max_bytes=1),
         "publication": dict(publication="nope"),
     }[path]
-    snap = Backfill(snap.con, dataclasses.replace(snap.config, **changes))
+    snap = Backfill(
+        snap.con, dataclasses.replace(snap.config, **changes), adapter=PostgresAdapter()
+    )
 
     def fault(point):
         if path == "changed" and point == "after_pin":
@@ -849,7 +859,9 @@ def test_an_append_snapshots_order_across_connections_is_pinned(stores, schema_s
     if stores[0].remote:
         pytest.skip("local store only, as the other live scenarios")
     source, ingest, log, snap, apply, table = _setup(schema_source, rows=("a", "b", "c"))
-    snap = Backfill(snap.con, dataclasses.replace(snap.config, chunk_rows=2))
+    snap = Backfill(
+        snap.con, dataclasses.replace(snap.config, chunk_rows=2), adapter=PostgresAdapter()
+    )
     events, names, kept = [], {}, []
 
     def name(con):
@@ -1025,6 +1037,8 @@ def test_a_standby_append_copys_order_is_pinned(monkeypatch):
     monkeypatch.setattr(psycopg2, "connect", connect)
     monkeypatch.setattr(row_security, "guarded_read", guarded)
     backfill = Backfill.__new__(Backfill)
+    backfill.adapter = PostgresAdapter()
+    backfill.reader = SimpleNamespace(kind="postgres")  # a postgres store's reader
     backfill.config = BackfillConfig(
         "s", ("public.t",), dsn="host=h dbname=d", allow_local=True, chunk_rows=2
     )

@@ -292,12 +292,12 @@ APPLY_STATE: Mapping[str, tuple[str, int]] = {
     "core.apply.apply:Apply._set_retired": ("out_of_scope", 2),
     "core.apply.apply:Apply.set_state": ("out_of_scope", 1),
     "core.apply.append_apply:write_append": ("out_of_scope", 1),
-    "membership:_fence_apply": ("out_of_scope", 1),
-    "membership:_relabel": ("out_of_scope", 1),
+    "core.actions.membership:_fence_apply": ("out_of_scope", 1),
+    "core.actions.membership:_relabel": ("out_of_scope", 1),
     "core.backfill.table_actions:accept_types": ("out_of_scope", 1),
     "core.backfill.table_actions:set_dropped_columns": ("out_of_scope", 1),
     "core.backfill.table_actions:set_deletes": ("out_of_scope", 1),
-    "sources.postgres.type_identity:accept": ("out_of_scope", 1),
+    "core.apply.type_identity:accept": ("out_of_scope", 1),
 }
 # Statements that assign apply_state.generation_id (INSERT or SET), by site: publish's
 # premise (claim exclusivity) holds only while this set is exactly these.
@@ -315,10 +315,13 @@ MIRROR_DDL: Mapping[str, tuple[str, int]] = {
     "core.apply.append_apply:_keep_mirror": ("spec", 1),  # keep_aside / start_append: renamed aside
     "core.backfill.backfill:Backfill.end": ("out_of_scope", 1),  # the staging table
     "core.backfill.generations:fail_generation": ("out_of_scope", 1),  # the staging table
-    "membership:_relabel": ("out_of_scope", 1),  # a relabel's rename
+    "core.actions.membership:_relabel": ("out_of_scope", 1),  # a relabel's rename
     "core.apply.append_apply:kept_refusal": ("out_of_scope", 1),  # an error message
-    "delete_source:_drop": ("out_of_scope", 1),  # delete-source (S4 part 2)
-    "delete_source:observe": ("out_of_scope", 1),
+    "sources.postgres.capture_objects:drop_object": (
+        "out_of_scope",
+        1,
+    ),  # delete-source (S4 part 2)
+    "core.actions.delete_source:observe": ("out_of_scope", 1),
     "sources.postgres.preflight:membership_plan": (
         "out_of_scope",
         1,

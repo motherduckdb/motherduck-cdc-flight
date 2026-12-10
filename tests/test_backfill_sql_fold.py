@@ -17,11 +17,13 @@ from test_sql_fold_apply import fresh  # noqa: F401 (fixture)
 
 from cdc_flight.core.apply import sql_path
 from cdc_flight.core.apply.apply import Apply, FenceLost
-from cdc_flight.core.apply.mirror import Column, duck_type
+from cdc_flight.core.apply.mirror import Column
 from cdc_flight.core.apply.sql_path import SqlWrite
 from cdc_flight.core.backfill.backfill import CATCHUP_OOM, Backfill, GenerationFailed
 from cdc_flight.core.log.unit_store import UnitReader
 from cdc_flight.core.runtime.config import quoted
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
+from cdc_flight.sources.postgres.types import duck_type
 
 GEN = "g1"
 STAGING = "items__gen_g1"
@@ -41,7 +43,11 @@ class CEnv(BEnv):
         self.spool.key_columns[OID] = tuple(keys)
         self.catalog_keys[OID] = list(keys)
         self.backfill = Backfill(
-            self.store.con, self.bconfig, retention=self.retention(), fold=fold
+            self.store.con,
+            self.bconfig,
+            retention=self.retention(),
+            fold=fold,
+            adapter=PostgresAdapter(),
         )
         self.backfill.initialize()
         b = self.backfill
@@ -355,7 +361,7 @@ def test_a_server_side_oom_fails_the_generation_with_the_next_step(
 def test_fold_must_be_sql_or_python(fresh):  # noqa: F811
     store, _ = fresh("x")
     with pytest.raises(ValueError, match="fold must be"):
-        Backfill(store.con, None, fold="other")
+        Backfill(store.con, None, fold="other", adapter=PostgresAdapter())
 
 
 # Float keys fold by canonical value: catch-up gets it from the shared folds.

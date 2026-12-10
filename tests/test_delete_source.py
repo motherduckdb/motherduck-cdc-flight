@@ -18,10 +18,10 @@ from test_epoch_pg import confirmed
 from test_explainer import branches, drift
 from test_phase2 import Harness
 
-from cdc_flight import delete_source as ds
 from cdc_flight import delete_source_flight as df
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.actions import action_flight as af
+from cdc_flight.core.actions import delete_source as ds
 from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.compact import CompactConfig, run_compaction
 from cdc_flight.core.log.ingest import run_once
@@ -29,6 +29,8 @@ from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.flightlog import Run
+from cdc_flight.sources.postgres import capture_objects
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.epoch import begin_epoch
 from cdc_flight.sources.postgres.preflight import query
 
@@ -62,6 +64,7 @@ def go(fixture, *, run=None, run_id=None, wait=0, **env):
             owner=owner_for(ingest),
             run=run,
             wait=wait,
+            adapter=PostgresAdapter(),
         )
     )
 
@@ -107,7 +110,7 @@ REFUSALS = [
 def test_a_bad_input_is_refused_before_connecting(env, message, monkeypatch, capsys):
     monkeypatch.setattr(df.duckdb, "connect", lambda *a, **k: pytest.fail("connected"))
     environ = {f"CDC_{k}": v for k, v in dict(env, DRY_RUN="1").items()}
-    assert df.main(df.Owner("probe"), environ) == 2
+    assert df.main(df.Owner("probe"), environ, adapter=PostgresAdapter()) == 2
     out = capsys.readouterr().out
     assert message in json.loads(out.splitlines()[-1])["detail"]
     assert not drift("delete-source", out, required=["validate", "invalid"])
@@ -162,7 +165,7 @@ def test_a_pre_p5b_source_drops_nothing_and_prints_the_ddl(stores, populated):  
         "UPDATE {s}source SET created_slot=false,created_publication=false,"
         "created_heartbeat=false WHERE id=1"
     )
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     would = go(populated, dry_run="1", **delete(ingest))
     assert would["status"] == "would" and would["drop"] == [] and len(would["dba"]) == 3, would
     # The common fields (an empty observed: the lists stay top-level) and the literal.
@@ -182,7 +185,7 @@ def test_a_pre_p5b_source_drops_nothing_and_prints_the_ddl(stores, populated):  
 @PG
 def test_a_created_source_drops_exactly_its_slot_publication_and_heartbeat(stores, populated):  # noqa: F811
     source, _, ingest, log, backfill = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert drive(backfill, f"{source.schema}.pairs", ingest, log).status == "published"
     mirror_rows = log.con.execute(
         f'SELECT count(*) FROM "{backfill.config.mirror_database}"."{source.schema}".pairs'
@@ -218,7 +221,7 @@ def test_a_created_source_drops_exactly_its_slot_publication_and_heartbeat(store
 @PG
 def test_an_attached_reader_is_waiting_and_the_rerun_finishes(stores, populated, monkeypatch):  # noqa: F811
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
     real = ds.observe
 
@@ -248,9 +251,53 @@ def test_an_attached_reader_is_waiting_and_the_rerun_finishes(stores, populated,
 
 @LOCAL
 @PG
+def test_an_object_in_use_at_its_drop_is_waiting_and_the_rerun_finishes(
+    stores,
+    populated,  # noqa: F811
+    monkeypatch,
+):
+    """A drop that PostgreSQL refuses as in use (a reader attached between the observe and the
+    drop) stops the run as waiting, keeping what it dropped; a re-run finishes."""
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    ours(log)
+    real = capture_objects.drop_object
+
+    def busy(pg, item):
+        if item["kind"] == "publication":
+            raise psycopg2.errors.ObjectInUse(f"{item['name']} is in use")
+        return real(pg, item)
+
+    monkeypatch.setattr(capture_objects, "drop_object", busy)
+    preview = go(populated, dry_run="1", **delete(ingest))["preview_id"]
+    out = go(populated, preview_id=preview, **delete(ingest))
+    assert out["status"] == "waiting" and out["lifecycle"] == "deleting", out
+    assert lifecycle(log)[0] == "deleting" and publication(source, ingest)
+    monkeypatch.undo()
+    done = go(populated, preview_id=str(uuid.uuid4()), **delete(ingest))
+    assert done["status"] == "done" and lifecycle(log)[0] == "deleted", done
+    assert not publication(source, ingest)
+
+
+def test_can_replicate_is_the_capabilitys_statement():
+    """D2 step 4d: core keeps a literal copy of the frozen 0.4.0 name, so it imports no
+    PostgreSQL module; the copy must stay the statement capture_objects runs."""
+    from cdc_flight.core.actions import delete_source as core_delete
+
+    assert core_delete.CAN_REPLICATE == capture_objects.CAN_REPLICATE
+
+
+def test_in_use_is_only_object_in_use():
+    assert capture_objects.in_use(psycopg2.errors.ObjectInUse("busy"))
+    assert not capture_objects.in_use(psycopg2.errors.InsufficientPrivilege("no"))
+    assert not capture_objects.in_use(RuntimeError("other"))
+
+
+@LOCAL
+@PG
 def test_every_entry_point_refuses_a_deleting_or_deleted_source(stores, populated):  # noqa: F811
     source, _, ingest, log, backfill = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     log.execute(
         "UPDATE {s}source SET lifecycle='deleting',deleted_slot_name=slot_name,"
         "slot_name='deleted:'||? WHERE id=1",
@@ -261,7 +308,9 @@ def test_every_entry_point_refuses_a_deleting_or_deleted_source(stores, populate
         with pytest.raises(
             SourceDeleted, match="being deleted" if state == "deleting" else "final"
         ):
-            run_once(ingest, IngestLog(log.con, ingest))  # ingest and preflight's registered_slot
+            run_once(
+                ingest, IngestLog(log.con, ingest), adapter=PostgresAdapter()
+            )  # ingest and preflight's registered_slot
         with pytest.raises(SourceDeleted):
             IngestLog(log.con, ingest).acquire("x")  # membership, epoch
         with pytest.raises(SourceDeleted):
@@ -288,6 +337,7 @@ def test_every_entry_point_refuses_a_deleting_or_deleted_source(stores, populate
             actor="flight:test",
             owner=mf.Owner(ingest.source_id, str(uuid.uuid4()), database=ingest.database),
             trigger=None,
+            adapter=PostgresAdapter(),
         )
         assert membership["status"] == "refused" and "source" in membership["detail"]
         assert previews(log, ingest) == []
@@ -335,7 +385,7 @@ def test_only_this_sources_slots_are_dropped(stores, populated):  # noqa: F811
     """The "only ours" predicate. A pending slot is exactly `<slot>_e<n>`,
     pgoutput, this database and inactive; neighbours that miss any one are kept."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
     base = ingest.slot
     pending, kept = base + "_e7", [base + "2", base + "_e7x", base + "_e8", base + "_e9"]
@@ -375,7 +425,7 @@ def test_a_same_named_slot_in_another_database_is_not_dropped(stores, populated)
     cluster, isn't this source's slot even with the created flag set. Nor is a pending
     `<slot>_e<n>` there."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
     drop_slots(source.con, [ingest.slot])
     elsewhere = [ingest.slot, ingest.slot + "_e9"]
@@ -404,7 +454,7 @@ def test_a_recovers_leftover_slot_is_left_to_the_dba(stores, populated):  # noqa
     drop is best effort). Delete reports it on the DBA list with its retained WAL, rather
     than leaving it unreported; the recover's own slot is dropped."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
     base, new = ingest.slot, ingest.slot + "_e2"
     create_slot(source.con, new)
@@ -435,16 +485,16 @@ def test_a_role_that_cant_drop_an_object_leaves_it_to_the_dba(stores, populated,
     """Privileges are checked read only, in the dry run; the real run drops
     only the rest."""
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     ours(log)
-    real = ds.query
+    real = capture_objects.query
 
     def not_owner(con, statement, args=None):
         if "FROM pg_publication WHERE pubname" in statement:
             return [(False,)]
         return real(con, statement, args) if args is not None else real(con, statement)
 
-    monkeypatch.setattr(ds, "query", not_owner)
+    monkeypatch.setattr(capture_objects, "query", not_owner)
     preview = go(populated, dry_run="1", **delete(ingest))
     assert [d for d in preview["dba"] if "PUBLICATION" in d], preview
     done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
@@ -457,7 +507,7 @@ def test_a_role_that_cant_drop_an_object_leaves_it_to_the_dba(stores, populated,
 @PG
 def test_delete_lines_match_the_chart(stores, populated, capsys):  # noqa: F811
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     capsys.readouterr()
     taken = set()
 
@@ -486,16 +536,17 @@ def test_delete_lines_match_the_chart(stores, populated, capsys):  # noqa: F811
 def test_the_failure_path_never_reads_a_tombstoned_slot(monkeypatch):
     """`observe_after_failure` skips a deleting source's slot."""
     from cdc_flight.core.log import ingest
-    from cdc_flight.sources.postgres import session
+    from cdc_flight.sources.postgres import connect
 
-    # Ingest connects through the session capability (R5d): the hook goes there.
-    monkeypatch.setattr(session, "connect", lambda *a, **k: pytest.fail("connected"))
+    # Ingest connects through the adapter's "plain" purpose, connect.connect (D2 step 4c): the
+    # hook goes there.
+    monkeypatch.setattr(connect, "connect", lambda *a, **k: pytest.fail("connected"))
     observe = {}
-    ingest.observe_after_failure(None, "deleted:shop", observe)
+    ingest.observe_after_failure(None, "deleted:shop", observe, adapter=PostgresAdapter())
     assert observe == {"lifecycle": "deleting_or_deleted"}
     # The hook is live: a slot that isn't tombstoned does connect (so it fails here).
     with pytest.raises(pytest.fail.Exception, match="connected"):
-        ingest.observe_after_failure(None, "shop", {})
+        ingest.observe_after_failure(None, "shop", {}, adapter=PostgresAdapter())
 
 
 def test_check_lifecycle_treats_only_a_missing_column_as_active():
@@ -592,7 +643,7 @@ def test_an_rds_replication_member_can_drop_the_slot(pg_dsn):
 
         def can(role=None):
             cur.execute("RESET ROLE" if role is None else f'SET ROLE "{role}"')
-            cur.execute(ds.CAN_REPLICATE)
+            cur.execute(capture_objects.CAN_REPLICATE)
             return cur.fetchone()[0]
 
         cur.execute("SELECT rolsuper FROM pg_roles WHERE rolname=current_user")

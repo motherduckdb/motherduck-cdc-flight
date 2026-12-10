@@ -424,9 +424,12 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
 
 ## 7. The Flights
 
-1. **`cdc_ops`.** As the Flights' owner, create `cdc_ops` once:
-   `CREATE DATABASE IF NOT EXISTS cdc_ops`. A run never creates it. Its share comes in
-   step 10.
+1. **The MotherDuck databases `cdc_ops` and `cdc_deploy`.** As the Flights' owner, create
+   both once: `CREATE DATABASE IF NOT EXISTS cdc_ops` and
+   `CREATE DATABASE IF NOT EXISTS cdc_deploy`. A run never creates them. The database
+   `cdc_ops` gets its share in step 10. Never share the database `cdc_deploy`: each `--apply`
+   saves a copy of the deploy file in its table `cdc_deploy.deploy_files`
+   ([flights.md](flights.md#the-deploy-file-in-motherduck)), and only the owner reads it.
 2. **Write the source file** outside the repository (it names the org), from
    [deploy_flights.example.toml](deploy_flights.example.toml):
    - `org`: the org name step 1 confirmed; `source`; `package`: a PyPI release `X.Y.Z`
@@ -489,10 +492,14 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    anything changed since the plan, its digest differs and nothing is changed: show the new
    plan instead. It creates the Flights in dependency order, then reads every one back
    (source, requirements, config, secrets, size, runtime, schedule, chart, owner, no
-   grantees) and ends with `"result": "ok"` and `"registry": "written"`: the ids are in
-   `cdc_ops.flights` too. Check both: `registry` `skipped:no_database` still ends `ok` (the
-   Flights are deployed), but means `cdc_ops` is missing: create it (item 1 above), then
-   plan and apply again. Its `read_back` rows carry each Flight's id
+   grantees) and ends with `"result": "ok"`, `"deploy_file": "written:revision 1"` and
+   `"registry": "written"`: the deploy file is saved in the table `cdc_deploy.deploy_files`,
+   and the ids are in `cdc_ops.flights` too. Check all three: `deploy_file` or `registry`
+   `skipped:no_database` still ends `ok` (the Flights are deployed), but means the database
+   `cdc_deploy` or `cdc_ops` is missing: create it (item 1 above), then plan and apply again.
+   An agent with no disk of its own keeps the deploy file in the conversation until
+   `deploy_file` says `written:revision 1`; after that, `cdc-flight-deploy file <source>`
+   prints it again. Its `read_back` rows carry each Flight's id
    (step 10 needs the action Flights'). A second plan run must show `unchanged` for all.
    - **Two roles** (optional hardening, step 3): add `[postgres] membership_secret =
      "<the read-only role's secret>"` (`membership_key` defaults to `DSN`). Only

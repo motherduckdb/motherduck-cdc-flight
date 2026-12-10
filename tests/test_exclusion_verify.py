@@ -66,7 +66,7 @@ def test_a_catalog_that_differs_from_the_relation_message_fails_closed():
 
 
 def test_the_known_residual_passes():
-    """41's shortest leak under strict, run with the catalog read after the second DDL:
+    """The shortest known leak under strict, run with the catalog read after the second DDL:
     the checks pass on the newer state (documented in limits.md; the DDL event trigger
     would close it). R1 [id, ssn, b] after RENAME ssn TO b; RENAME a TO ssn, then
     DROP ssn; RENAME b TO ssn; ADD b: catalog [1 id, 3 ssn, 4 b]."""

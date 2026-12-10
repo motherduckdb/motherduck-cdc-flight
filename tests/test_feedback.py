@@ -24,6 +24,7 @@ from cdc_flight.core.log.format2 import Binding, UnitConfig
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log2 import IngestConfig2
 from cdc_flight.core.runtime.config import IngestConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import check, connect, connection_options, query
 from cdc_flight.sources.postgres.replication import ReplicationStream
 
@@ -97,9 +98,9 @@ def test_crashed_run_leaves_slot_at_the_durable_checkpoint(stores, pg_phase1):  
     config = replace(
         original, dsn=make_dsn(original.dsn, options=FAST_TIMEOUT), status_seconds=0.25
     )
-    log, info = bootstrap_log(stores[0].con, config, create_objects=True)
+    log, info = bootstrap_log(stores[0].con, config, create_objects=True, adapter=PostgresAdapter())
     config = log.config  # the recorded IngestConfig2, with this run's DSN and interval
-    assert run_once(config, log, info=info).status == "drained"
+    assert run_once(config, log, info=info, adapter=PostgresAdapter()).status == "drained"
     before = log.checkpoint()
     # Unpublished WAL, then a published row. On the old psycopg2 path the walsender
     # pinged with an advanced WAL end while skipping the burst, and psycopg2 reported
@@ -113,13 +114,13 @@ def test_crashed_run_leaves_slot_at_the_durable_checkpoint(stores, pg_phase1):  
             raise RuntimeError("killed during upload")
 
     with pytest.raises(RuntimeError, match="killed during upload"):
-        run_once(config, log, info=info, fault=crash)
+        run_once(config, log, info=info, fault=crash, adapter=PostgresAdapter())
     assert log.checkpoint() == before
     assert confirmed(source, config.slot) <= before
     # The next run is not refused as "slot ahead of the durable checkpoint". It uses
     # the normal timeout, so a slow upload can't trip the short one.
     normal = replace(config, dsn=original.dsn, status_seconds=original.status_seconds)
-    result = run_once(normal, log, info=info)
+    result = run_once(normal, log, info=info, adapter=PostgresAdapter())
     assert result.status == "drained"
     assert confirmed(source, config.slot) == result.boundary
 
@@ -224,7 +225,10 @@ def test_payloads_are_byte_identical_to_the_psycopg2_path(stores, pg_phase1, tmp
     wal_end is the walsender's send position at send time, so it is not compared."""
     source, original = pg_phase1
     log, info = bootstrap_log(
-        stores[0].con, replace(original, chunk_bytes=1024), create_objects=True
+        stores[0].con,
+        replace(original, chunk_bytes=1024),
+        create_objects=True,
+        adapter=PostgresAdapter(),
     )
     config = log.config
     other = "p1b_" + uuid.uuid4().hex[:8]
@@ -321,7 +325,9 @@ def test_the_stream_session_uses_the_recorded_text_formats_over_dsn_options(stor
     the DSN's options on every session, the replication stream included: a DSN asking
     for another DateStyle can't change what is logged (format 1 refused the run)."""
     source, original = pg_phase1
-    log, info = bootstrap_log(stores[0].con, original, create_objects=True)
+    log, info = bootstrap_log(
+        stores[0].con, original, create_objects=True, adapter=PostgresAdapter()
+    )
     original = log.config
     source.execute("INSERT INTO items VALUES (3,'a','b')")
     config = replace(original, dsn=make_dsn(original.dsn, options="-c DateStyle=SQL,DMY"))
@@ -331,7 +337,7 @@ def test_the_stream_session_uses_the_recorded_text_formats_over_dsn_options(stor
     finally:
         con.close()
     assert shown == dict(original.text_binding.settings)["DateStyle"]
-    result = run_once(config, log, info=info)
+    result = run_once(config, log, info=info, adapter=PostgresAdapter())
     assert result.status == "drained" and log.checkpoint() > info.initial_lsn
     assert confirmed(source, original.slot) == result.boundary
 

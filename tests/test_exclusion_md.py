@@ -19,10 +19,11 @@ import pytest
 from test_backfill2_pg import populated2  # noqa: F401 (fixture)
 from test_exclusion_ingest import SECRET, min_reader, mirror_hits, stamp, stored_anywhere
 
-from cdc_flight import membership
+from cdc_flight.core.actions import membership
 from cdc_flight.core.apply import exclusion as ex
 from cdc_flight.core.apply.apply2 import Apply2
 from cdc_flight.core.log.ingest import run_once
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 
 def publish(backfill, source, ingest, log, big, base):
@@ -35,7 +36,7 @@ def publish(backfill, source, ingest, log, big, base):
         if result.status in ("published", "failed"):
             break
         source.execute("INSERT INTO big VALUES (%s, 'c', 'n')", [base + i])
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert result.status == "published", (result, statuses[-4:])
     return statuses
 
@@ -51,24 +52,28 @@ def test_column_exclusion_end_to_end(stores, populated2, monkeypatch):  # noqa: 
     big = f"{source.schema}.big"
     pg = source.con
     stamp(log, ex.EXCLUSION)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     oid = backfill.registered(big)[0]
     publish(backfill, source, ingest, log, big, 700000)
     apply = Apply2(stores[0].con, replace(backfill.config, tables=(big,)), retention=retention())
     assert "v" in mirror_columns(apply, oid)
 
     # 1. The "Change excluded columns" action: a dry run, then the real run.
-    dry = membership.exclude_columns(log, backfill, pg, big, ("v",), dry_run=True)
+    dry = membership.exclude_columns(
+        log, backfill, pg, big, ("v",), dry_run=True, adapter=PostgresAdapter()
+    )
     assert dry.status == "would" and dry.observed["resync"] is False, dry
     literal = dry.observed["confirm"]
     assert dry.next_steps == [f"type exactly: {literal}"]
-    done = membership.exclude_columns(log, backfill, pg, big, ("v",), confirm=literal)
+    done = membership.exclude_columns(
+        log, backfill, pg, big, ("v",), confirm=literal, adapter=PostgresAdapter()
+    )
     assert done.status == "excluded", done
 
     # 2. A write with the sentinel: excluded at ingest, the mirror column dropped.
     source.execute("INSERT INTO big VALUES (900001, %s, 'n')", [SECRET])
     source.execute("UPDATE big SET v=%s WHERE id=1", [SECRET + "-u"])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     [outcome] = apply.run()
     assert outcome.status == "caught_up", outcome
     assert "v" not in mirror_columns(apply, oid)
@@ -94,7 +99,7 @@ def test_column_exclusion_end_to_end(stores, populated2, monkeypatch):  # noqa: 
     source.execute("INSERT INTO big VALUES (900002, %s, %s)", [SECRET + "-r", SECRET + "-n"])
     held = None
     for _ in range(4):
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         [outcome] = apply.run()
         if outcome.status == "needs_resync":
             held = outcome
@@ -106,13 +111,17 @@ def test_column_exclusion_end_to_end(stores, populated2, monkeypatch):  # noqa: 
     # 5. The action removes the exclusion: the resync waits for ingest, then publishes
     # a mirror with the column.
     literal = ex.confirmation(big, ())
-    dry = membership.exclude_columns(log, backfill, pg, big, (), dry_run=True)
+    dry = membership.exclude_columns(
+        log, backfill, pg, big, (), dry_run=True, adapter=PostgresAdapter()
+    )
     assert dry.status == "would" and dry.observed["resync"] is True, dry
-    done = membership.exclude_columns(log, backfill, pg, big, (), confirm=literal)
+    done = membership.exclude_columns(
+        log, backfill, pg, big, (), confirm=literal, adapter=PostgresAdapter()
+    )
     assert done.status == "excluded_resync", done
     waiting = backfill.run_table(big, max_chunks=1)
     assert (waiting.status, waiting.generation) == ("waiting_for_ingest", ""), waiting
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     publish(backfill, source, ingest, log, big, 800000)
     assert "v_old" in mirror_columns(apply, oid)
     [outcome] = apply.run()

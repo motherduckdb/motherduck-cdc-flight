@@ -24,12 +24,13 @@ from test_schema_cases import CASES, schema_source  # noqa: F401 (fixture)
 from test_table_actions import LOCAL, caught_up_items
 from test_table_hold import add_to_publication, ingest_once, recreate
 
-from cdc_flight import membership
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.actions import action_flight as af
+from cdc_flight.core.actions import membership
 from cdc_flight.core.log.ingest_log import IngestLog, LeaseBusy
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.flightlog import Run
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 PG = pytest.mark.postgres
 
@@ -66,6 +67,7 @@ def go(fixture, *, trigger=None, run=None, run_id=None, wait=0, **env):
             trigger=trigger or Trigger(),
             run=run,
             wait=wait,
+            adapter=PostgresAdapter(),
         )
     )
 
@@ -142,7 +144,7 @@ def test_a_bad_input_is_refused_before_connecting(env, message, monkeypatch, cap
     monkeypatch.setattr(mf.duckdb, "connect", no_connection)
     owner = mf.Owner("probe", BACKFILL_FLIGHT)
     environ = {f"CDC_{k}": v for k, v in env.items()}
-    assert mf.main(owner, environ) == 2
+    assert mf.main(owner, environ, adapter=PostgresAdapter()) == 2
     out = capsys.readouterr().out
     result = json.loads(out.splitlines()[-1])
     assert result["status"] == "refused" and message in result["detail"], result
@@ -764,10 +766,13 @@ def test_membership_main_records_who_started_the_run(stores, tmp_path, monkeypat
     environ.update(
         MOTHERDUCK_FLIGHT_ID=str(uuid.uuid4()), MOTHERDUCK_FLIGHT_RUN_ID=str(uuid.uuid4())
     )
-    assert mf.main(owner, dict(environ, **remove, CDC_DRY_RUN="1")) == 0
+    assert mf.main(owner, dict(environ, **remove, CDC_DRY_RUN="1"), adapter=PostgresAdapter()) == 0
     preview = environ["MOTHERDUCK_FLIGHT_RUN_ID"]
     environ["MOTHERDUCK_FLIGHT_RUN_ID"] = str(uuid.uuid4())
-    assert mf.main(owner, dict(environ, **remove, CDC_PREVIEW_ID=preview)) == 0
+    assert (
+        mf.main(owner, dict(environ, **remove, CDC_PREVIEW_ID=preview), adapter=PostgresAdapter())
+        == 0
+    )
     assert "@flight-run whois ok" in capsys.readouterr().out
     assert finished == ["alice", "alice"]
     con = real_connect(files[database])
@@ -778,7 +783,7 @@ def test_membership_main_records_who_started_the_run(stores, tmp_path, monkeypat
 def test_a_started_append_add_drops_its_start_from_log_step():
     """Once an add's backfill starts, its "run backfill" step goes, and for an append add
     the start-from-log step too (the snapshot starts its first generation)."""
-    from cdc_flight import membership
+    from cdc_flight.core.actions import membership
     from cdc_flight.membership_flight import started_steps
 
     table = "public.t"

@@ -23,3 +23,10 @@ def recovery_conflict(exc, con):
 def database_dropped(exc):
     """57P04: the source database was dropped (never retryable)."""
     return getattr(exc, "pgcode", None) == "57P04"
+
+
+def in_use(exc):
+    """Whether a drop failed because the object is in use (a reader attached): retry later.
+    Moved from capture_objects in D2 step 4c's delete-source step (4d), so delete-source asks
+    adapter.faults; capture_objects re-imports it."""
+    return isinstance(exc, psycopg2.errors.ObjectInUse)

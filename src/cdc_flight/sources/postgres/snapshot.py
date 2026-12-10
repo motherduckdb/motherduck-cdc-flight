@@ -22,6 +22,7 @@ from dataclasses import dataclass
 import psycopg2
 from psycopg2 import errors, sql
 
+from cdc_flight.core.adapter import Position
 from cdc_flight.core.errors import ExportWaiting, SnapshotRefused
 from cdc_flight.sources.postgres import row_security
 from cdc_flight.sources.postgres.connect import check_formats, connect, query
@@ -275,3 +276,123 @@ def open_rows(imp, columns, schema, name):
 def batch_timeout(cur, seconds):
     """A batch's FETCHes run under this statement timeout (the import's transaction)."""
     cur.execute(f"SET LOCAL statement_timeout={int(seconds * 1000)}")
+
+
+# The adapter's handle (core.adapter.SourceSnapshot; D2 step 4) -----------------------------------
+
+
+class PostgresSnapshot:
+    """An exported snapshot held by its replication connection (the temporary slot), then read
+    on an import session in one REPEATABLE READ transaction. Each step is this module's
+    function, in the order the append and standby backfills always ran them."""
+
+    def __init__(self, config, repl, export=None):
+        self.config = config
+        self.repl = repl  # holds the export until release()
+        self.session = None  # the import, once attached
+        self.cursor = None  # its transaction's cursor
+        self.export = self.position = None
+        if export is not None:
+            self.exported(export)
+
+    def exported(self, export):
+        self.export = export
+        self.position = Position(export.lsn)
+
+    def import_snapshot(self):
+        """Open the import session at the export, keeping the export held (the standby path
+        reads its replay position here, then releases)."""
+        self.session = connect_import(self.config)  # autocommit: no transaction open yet
+        self.cursor = import_snapshot(self.session, self.export.name)
+
+    def release(self):
+        """Close the export's connection at once: the slot goes; the import keeps the
+        snapshot."""
+        self.repl.close()
+        self.repl = None
+
+    def attach(self):
+        self.import_snapshot()
+        self.release()
+
+    def refusal(self, relation_id, columns=None, excluded=()):
+        return source_refusal(self.session, self.config, relation_id, columns, excluded)
+
+    def size(self, relation_id):
+        return table_size(self.session, relation_id)
+
+    @contextmanager
+    def guarded(self, check_session, relation):
+        """chunks.refused outside row_security.guarded_read (the copy's nesting): a read
+        row-level security stopped raises ReadRefused; any other privilege error propagates."""
+        from cdc_flight.sources.postgres.chunks import refused
+
+        with refused(relation, check_session), guarded(self.session, check_session, relation):
+            yield
+
+    def rows(self, columns, namespace, name):
+        return open_rows(self.session, columns, namespace, name)
+
+    def batch_timeout(self, seconds):
+        batch_timeout(self.cursor, seconds)
+
+    def commit(self):
+        self.session.commit()  # releases the snapshot's xmin
+
+    def close(self):
+        for con in (self.repl, self.session):
+            if con is not None:
+                try:
+                    con.close()
+                except Exception:
+                    pass
+
+
+def begin_primary(config, label, wait):
+    """The append snapshot's export on a primary (replication, then export_primary)."""
+    repl = replication(config)
+    try:
+        export = export_primary(repl, label, wait)
+    except BaseException:
+        repl.close()
+        raise
+    return PostgresSnapshot(config, repl, export)
+
+
+class Standby:
+    """Read-replica mode's snapshot steps (adapter.standby; PostgreSQL only). The standby
+    backfill opens the replication connection and exports in two steps, so an export that fails
+    leaves the handle (and its connection) to the core: its recovery-conflict check asks
+    session_of(snap), and its `finally` closes the handle. It imports before it releases, to
+    read the replay position inside the snapshot."""
+
+    @staticmethod
+    def identify(config):
+        from cdc_flight.sources.postgres.reads import identify
+
+        return identify(config)
+
+    @staticmethod
+    def open(config):
+        """The handle, holding the export's replication connection (replication())."""
+        return PostgresSnapshot(config, replication(config))
+
+    @staticmethod
+    def export(snap, *, label, wait):
+        """export_standby on the handle's connection: sets its position, or raises (ExportWaiting
+        when bounded) and leaves the connection open for the core's check and close."""
+        snap.exported(export_standby(snap.config, snap.repl, label, wait))
+
+    @staticmethod
+    def replay(snap):
+        """(in recovery, replay position) inside the snapshot's transaction."""
+        return replay(snap.cursor)
+
+    @staticmethod
+    def server(session):
+        return server(session)
+
+    @staticmethod
+    def session_of(snap):
+        """The connection a recovery conflict would have hit: the import, else the export's."""
+        return snap.session if snap.session is not None else snap.repl

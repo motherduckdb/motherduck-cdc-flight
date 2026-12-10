@@ -1,7 +1,6 @@
 """CLI and Flight entrypoint. Secrets come from environment, never command arguments."""
 
 import argparse
-import functools
 import json
 import logging
 import os
@@ -36,6 +35,7 @@ from cdc_flight.core.runtime.config import (
     IngestConfig,
     identifier,
     quoted,
+    required,
 )
 from cdc_flight.core.runtime.config import table_name as split_table
 from cdc_flight.core.runtime.flightlog import Run
@@ -168,6 +168,9 @@ def main():
     except psycopg2.ProgrammingError as exc:
         # A malformed DSN echoes itself in the message; report the type only.
         raise SystemExit(f"invalid PostgreSQL DSN ({type(exc).__name__})") from None
+    # The source kind's adapter: preflight's and ingest's source reads (bootstrap, the run, the
+    # slot observation after a failure). Built before the run's try, so every path has it.
+    adapter = kinds.resolved().adapter()
     if args.command == "preflight":
         with duckdb.connect("md:") as bootstrap:
             bootstrap.execute(f"CREATE DATABASE IF NOT EXISTS {quoted(config.database)}")
@@ -190,6 +193,7 @@ def main():
             log, checked = bootstrap_log(
                 con,
                 config,
+                adapter=adapter,
                 create_objects=create,
                 fault=fault,
                 ops_database=OPS_DATABASE() if args.command == "preflight" else None,
@@ -218,12 +222,16 @@ def main():
             print(json.dumps(dict(status="ready", source=config.source_id, warnings=info.warnings)))
         else:
             before = log.checkpoint()
+
+            def ingest_once(config, log, **kw):
+                return run_once(config, log, adapter=adapter, observe=observed, **kw)
+
             result, _ = explain.ingest(
                 run,
                 config,
                 log,
                 info,
-                functools.partial(run_once, observe=observed),
+                ingest_once,
                 chain,
                 lambda target, o: run_flight(con, target, o),
                 after_ingest,
@@ -249,7 +257,7 @@ def main():
             status="failed", error=type(exc).__name__, step=run.failed_node if run else None
         )
         if args.command == "ingest" and log is not None:
-            observe_after_failure(config, slot, observed)
+            observe_after_failure(config, slot, observed, adapter=adapter)
         raise
     finally:
         try:
@@ -392,7 +400,8 @@ def table_membership_main(args):
     except (TypeError, ValueError):
         raise SystemExit("table-membership needs valid owner settings (--owner)") from None
     require_token()
-    raise SystemExit(membership_flight.main(owner))
+    adapter = kinds.resolved().adapter()  # the source kind's adapter: the table's source reads
+    raise SystemExit(membership_flight.main(owner, adapter=adapter))
 
 
 def quarantine_main(args):
@@ -430,7 +439,8 @@ def delete_source_main(args):
     except (TypeError, ValueError):
         raise SystemExit("delete-source needs valid owner settings (--owner)") from None
     require_token()
-    raise SystemExit(delete_source_flight.main(owner))
+    adapter = kinds.resolved().adapter()  # the source kind's adapter: the capture objects
+    raise SystemExit(delete_source_flight.main(owner, adapter=adapter))
 
 
 def flush_logs(con, command, config, run_id, result, started, **tags):
@@ -487,29 +497,6 @@ def new_epoch_main(args, config, log, epoch):
     print(json.dumps(asdict(result)))
     if result.status != "busy":
         print(f"run ingest soon: slot {result.slot} retains WAL until ingest consumes it")
-
-
-def required():
-    """Config is run-overridable input: check required keys and the table list's shape
-    here, with a message naming the key, before config.py parses them. CDC_TABLES is
-    optional (unset, the registry is the table set), but never an explicit []."""
-    if not os.getenv("CDC_SOURCE_ID"):
-        raise SystemExit("CDC_SOURCE_ID is required")
-    try:
-        tables = json.loads(os.getenv("CDC_TABLES") or '["unset"]')
-    except ValueError:
-        tables = None
-    if not tables or not isinstance(tables, list) or not all(isinstance(t, str) for t in tables):
-        raise SystemExit('CDC_TABLES must be a non-empty JSON list of "schema.table" strings')
-    # CDC_DSN_ENV names the variable holding the DSN. It is run-overridable, and a
-    # DSN parse error echoes the variable's value, so it may only name a *_DSN
-    # variable, never a runtime one such as MOTHERDUCK_TOKEN.
-    dsn_env = os.getenv("CDC_DSN_ENV", "")
-    if dsn_env and (
-        not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,126}_DSN", dsn_env)
-        or dsn_env.upper().startswith("MOTHERDUCK_")
-    ):
-        raise SystemExit("CDC_DSN_ENV must name a variable ending in _DSN")
 
 
 def member(table, config, key, what=None):
@@ -730,6 +717,7 @@ def backfill_main(args):
     from cdc_flight.sources.postgres.connect import query
 
     config = BackfillConfig.from_env()
+    adapter = kinds.resolved().adapter()  # the source kind's adapter: backfill's source reads
     table = args.table or os.getenv("CDC_BACKFILL_TABLE", "")
     member(table, config, "--table" if args.table else "CDC_BACKFILL_TABLE", "backfill table")
     try:
@@ -747,7 +735,7 @@ def backfill_main(args):
         try:
             con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
             con.execute("SET TimeZone='UTC'")
-            backfill = Backfill(con, config)
+            backfill = Backfill(con, config, adapter=adapter)
             # A new generation's types: "text" from the "Resync" action's CDC_TYPES.
             backfill.requested_types = os.getenv("CDC_BACKFILL_TYPES", "") or None
             if backfill.requested_types not in (None, "native", "text"):

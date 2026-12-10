@@ -792,12 +792,15 @@ def type_change(apply, relation_id, observed):
     if desc is None:
         return None, [], "the blocked commit's descriptor is not in the log; resync"
     state = apply.state(relation_id)
-    current = {c.name: c for c in descriptor_columns(desc.json, state["types"], state["keys"])}
+    kind = apply.reader.kind  # the store's, for the type mapping
+    current = {
+        c.name: c for c in descriptor_columns(desc.json, state["types"], state["keys"], kind=kind)
+    }
     changes = []
     for column in state["columns"] or ():
         other = current.get(column.name)
         if other is not None and state["types"] != TEXT_TYPES:
-            other = kept_dtype(column, other)  # as reconcile: a stored text type is kept
+            other = kept_dtype(column, other, kind=kind)  # as reconcile: a stored text type is kept
         if other is None or (other.type_oid, other.typmod) == (column.type_oid, column.typmod):
             continue
         if other.dtype != column.dtype:

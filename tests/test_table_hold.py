@@ -2,7 +2,7 @@
 
 The DDL matrix rows (docs/tables.md, "Source DDL") for RENAME TABLE and DROP TABLE, end to end on real PostgreSQL:
 the rest of the source keeps running (the slot keeps advancing), the missing table holds
-with a durable reason, and `cdc-flight-tables` (membership.py) removes it, relabels a
+with a durable reason, and `cdc-flight-tables` (core/actions/membership.py) removes it, relabels a
 rename, or adopts a recreated table whose new generation replaces the old mirror.
 """
 
@@ -16,12 +16,13 @@ from test_phase2 import assert_mirror_equals_source
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 
 from cdc_flight.cli import apply_failed
+from cdc_flight.core.actions.membership import add_table, remove_table
 from cdc_flight.core.apply.apply import ApplyError, TableResult
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import TableHeld, table_owner
 from cdc_flight.core.runtime import explain
-from cdc_flight.membership import add_table, remove_table
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import PreflightError, query
 
 
@@ -46,7 +47,7 @@ def held_row(log, relation_id):
 
 
 def ingest_once(ingest, log):
-    result = run_once(ingest, log)
+    result = run_once(ingest, log, adapter=PostgresAdapter())
     assert result.status == "drained", result
     return result
 
@@ -113,7 +114,10 @@ def test_a_dropped_table_holds_alone_and_remove_table_releases_it(stores, schema
     third = ingest_once(ingest, log)
     assert third.stale == [gone] and third.held == []
     without = replace(ingest, tables=tuple(t for t in ingest.tables if t != gone))
-    assert run_once(without, IngestLog(log.con, without)).status == "drained"
+    assert (
+        run_once(without, IngestLog(log.con, without), adapter=PostgresAdapter()).status
+        == "drained"
+    )
 
 
 @pytest.mark.postgres
@@ -179,7 +183,12 @@ def test_a_remove_or_relabel_racing_an_apply_run_is_busy_and_writes_nothing(stor
     assert before[:2] == ("dropped", "renamed") and before[3]
     for relation_id, act in (
         (gone_id, lambda: remove_table(log, apply, gone)),
-        (rename_id, lambda: add_table(log, apply, source.con, ingest.publication, new)),
+        (
+            rename_id,
+            lambda: add_table(
+                log, apply, source.con, ingest.publication, new, adapter=PostgresAdapter()
+            ),
+        ),
     ):
         token = apply.acquire(relation_id, "a racing apply run")
         try:
@@ -190,7 +199,10 @@ def test_a_remove_or_relabel_racing_an_apply_run_is_busy_and_writes_nothing(stor
     assert snapshot() == before
     # Once that apply run is gone, both go through.
     assert remove_table(log, apply, gone).status == "removed"
-    assert add_table(log, apply, source.con, ingest.publication, new).status == "relabelled"
+    assert (
+        add_table(log, apply, source.con, ingest.publication, new, adapter=PostgresAdapter()).status
+        == "relabelled"
+    )
 
 
 @pytest.mark.postgres
@@ -209,7 +221,10 @@ def test_a_rename_holds_then_relabels_in_place_without_a_resync(stores, schema_s
     # add-table under the new name: same OID, so a relabel. A name collision in the
     # mirror is refused first, and a crash between the two steps is finished by a retry.
     apply.con.execute(f"CREATE TABLE {apply.mirror}.{schema}.t_renamed (x int)")
-    assert add_table(log, apply, source.con, ingest.publication, new).status == "refused"
+    assert (
+        add_table(log, apply, source.con, ingest.publication, new, adapter=PostgresAdapter()).status
+        == "refused"
+    )
     apply.con.execute(f"DROP TABLE {apply.mirror}.{schema}.t_renamed")
     real = log.transaction
     calls = []
@@ -222,10 +237,10 @@ def test_a_rename_holds_then_relabels_in_place_without_a_resync(stores, schema_s
 
     log.transaction = crash_once
     with pytest.raises(RuntimeError, match="lost before"):
-        add_table(log, apply, source.con, ingest.publication, new)
+        add_table(log, apply, source.con, ingest.publication, new, adapter=PostgresAdapter())
     log.transaction = real
     assert apply.state(relation_id)["target"].endswith('"t_renamed"')  # mirror renamed
-    result = add_table(log, apply, source.con, ingest.publication, new)
+    result = add_table(log, apply, source.con, ingest.publication, new, adapter=PostgresAdapter())
     assert result.status == "relabelled", result
     # Apply resumes from its checkpoint under the new name: no new generation.
     assert apply.apply_table(new, "run").status == "caught_up"
@@ -247,7 +262,10 @@ def test_a_key_change_during_a_rename_hold_is_still_tracked(stores, schema_sourc
     source.execute("ALTER TABLE t_renamed ADD PRIMARY KEY (id, n)")
     source.execute("INSERT INTO t_renamed VALUES (600,'new key',600)")
     ingest_once(ingest, log)
-    assert add_table(log, apply, source.con, ingest.publication, new).status == "relabelled"
+    assert (
+        add_table(log, apply, source.con, ingest.publication, new, adapter=PostgresAdapter()).status
+        == "relabelled"
+    )
     assert apply.apply_table(new, "run").status == "needs_resync"
 
 
@@ -276,14 +294,21 @@ def test_a_recreated_table_is_adopted_and_replaces_the_old_mirror(stores, schema
     source.execute("INSERT INTO t_type SELECT i,'new'||i,i FROM generate_series(1,5) i")
     # Not yet in the publication: held `replaced`; the source keeps running.
     assert ingest_once(ingest, log).held[0]["reason"] == "replaced"
-    refused = add_table(log, apply, source.con, ingest.publication, table)
+    refused = add_table(
+        log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter()
+    )
     assert refused.status == "refused" and "ALTER PUBLICATION" in refused.detail
     # The DBA publishes it: registered unmanaged (logged, not applied), never refused.
     add_to_publication(source, ingest, "t_type")
     source.execute("INSERT INTO t_type VALUES (6,'published',6)")
     result = ingest_once(ingest, log)
     assert result.unmanaged == [table]
-    assert add_table(log, apply, source.con, ingest.publication, table).status == "adopted"
+    assert (
+        add_table(
+            log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter()
+        ).status
+        == "adopted"
+    )
     new_id, _ = apply.registered(table)
     assert new_id != old_id and held_row(log, old_id)[4] == new_id  # retired_by
     assert apply.retention.pin(table_owner(old_id)) is None
@@ -308,7 +333,12 @@ def test_publish_over_a_retired_mirror_waits_for_its_apply_lease(stores, schema_
     recreate(source, "t_type")
     add_to_publication(source, ingest, "t_type")
     ingest_once(ingest, log)
-    assert add_table(log, apply, source.con, ingest.publication, table).status == "adopted"
+    assert (
+        add_table(
+            log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter()
+        ).status
+        == "adopted"
+    )
     # An apply run of the retired relation holds its lease: publish must not replace.
     token = apply.acquire(old_id, "someone")
     try:
@@ -330,10 +360,15 @@ def test_a_new_table_is_added_and_an_unregistered_one_is_refused(stores, schema_
     # Declared in CDC_TABLES before anyone added it: refused, pointing at add-table.
     declared = replace(ingest, tables=(*ingest.tables, table))
     with pytest.raises(PreflightError, match="run add-table"):
-        run_once(declared, IngestLog(log.con, declared))
+        run_once(declared, IngestLog(log.con, declared), adapter=PostgresAdapter())
     add_to_publication(source, ingest, "t_new")
     assert ingest_once(ingest, log).unmanaged == [table]
-    assert add_table(log, apply, source.con, ingest.publication, table).status == "adopted"
+    assert (
+        add_table(
+            log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter()
+        ).status
+        == "adopted"
+    )
     assert ingest_once(ingest, log).undeclared == [table]
     with pytest.raises(ApplyError, match="not observed empty|backfill"):
         apply.start_from_log(table)
@@ -360,7 +395,7 @@ def test_a_table_dropped_during_a_run_is_not_a_key_change(stores, schema_source)
 
     dropped = []
     source.execute("INSERT INTO t_default VALUES (800,'a batch',800)")
-    assert run_once(ingest, log, fault=drop).status == "drained"
+    assert run_once(ingest, log, fault=drop, adapter=PostgresAdapter()).status == "drained"
     assert dropped
     assert (
         log.execute(
@@ -432,7 +467,12 @@ def test_an_adopted_table_published_keyless_is_mirrored_by_its_later_key(stores,
     assert descriptors and all(json.loads(d[2]) == [] for d in descriptors)
     source.execute("ALTER TABLE t_keyless ADD PRIMARY KEY (id)")
     boundary = log.checkpoint()
-    assert add_table(log, apply, source.con, ingest.publication, table).status == "adopted"
+    assert (
+        add_table(
+            log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter()
+        ).status
+        == "adopted"
+    )
     # A drained v2 adoption installs the new projection for the NEXT spool. Old
     # descriptors stay immutable and lie before the new generation's unit cut L.
     assert log.key_columns()[oid] == ("id",)
@@ -466,7 +506,12 @@ def test_a_reactivated_table_with_a_changed_key_is_mirrored_by_it(stores, schema
     source.execute("ALTER TABLE t_default ADD PRIMARY KEY (id, n)")
     source.execute("UPDATE t_default SET a='while removed' WHERE id=2")
     ingest_once(ingest, log)
-    assert add_table(log, apply, source.con, ingest.publication, table).status == "reactivated"
+    assert (
+        add_table(
+            log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter()
+        ).status
+        == "reactivated"
+    )
     assert drive(backfill, table, ingest, log).status == "published"
     source.execute("UPDATE t_default SET a='after' WHERE id=1")
     source.execute("UPDATE t_default SET n=n+100 WHERE id=3")  # a key move under (id, n)
@@ -485,7 +530,12 @@ def test_a_failed_publish_over_a_retired_mirror_frees_its_lease_at_once(stores, 
     recreate(source, "t_type")
     add_to_publication(source, ingest, "t_type")
     ingest_once(ingest, log)
-    assert add_table(log, apply, source.con, ingest.publication, table).status == "adopted"
+    assert (
+        add_table(
+            log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter()
+        ).status
+        == "adopted"
+    )
 
     def crash(stage):
         if stage == "after_rename":
@@ -518,7 +568,10 @@ def test_a_stale_classification_does_not_re_hold_a_relabelled_table(stores, sche
     stale = check(ingest, registry=log.registry())
     assert next(iter(stale.held.values()))[0] == "renamed"
     # ...an operator relabels meanwhile...
-    assert add_table(log, apply, source.con, ingest.publication, new).status == "relabelled"
+    assert (
+        add_table(log, apply, source.con, ingest.publication, new, adapter=PostgresAdapter()).status
+        == "relabelled"
+    )
     # ...and the run's hold write doesn't match the renamed row.
-    assert run_once(ingest, log, info=stale).status == "drained"
+    assert run_once(ingest, log, info=stale, adapter=PostgresAdapter()).status == "drained"
     assert apply.apply_table(new, "run").status == "caught_up"

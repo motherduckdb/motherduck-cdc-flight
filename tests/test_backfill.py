@@ -19,6 +19,7 @@ from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.retention import generation_owner, table_owner
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import query
 
 
@@ -95,9 +96,9 @@ def populated(stores, request):
         other = Session(dsn, schema)
         backfills = []
         try:
-            log, info = bootstrap_log(s.con, ingest, create_objects=True)
+            log, info = bootstrap_log(s.con, ingest, create_objects=True, adapter=PostgresAdapter())
             ingest = log.config  # the IngestConfig2 recorded at bootstrap (binding, units)
-            backfill = Backfill(s.con, config)
+            backfill = Backfill(s.con, config, adapter=PostgresAdapter())
             backfill.initialize()
             backfills.append(backfill)
             yield source, other, ingest, log, backfill
@@ -179,7 +180,7 @@ def drive(backfill, table, ingest, log, *, until="published", limit=200, between
         if between:
             between(result)
         if result.status in ("waiting_for_marker", "waiting_for_ingest", "catching_up"):
-            assert run_once(ingest, log).status == "drained"
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     raise AssertionError("backfill did not finish")
 
 
@@ -268,7 +269,7 @@ def test_backfill_under_load_crashes_and_publication(stores, populated):
         for _ in range(2):
             workload.transaction(source.execute)
         if random.Random(len(workload.keys)).random() < 0.5:
-            assert run_once(ingest, log).status == "drained"
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
 
     result = drive(backfill, big, ingest, log, between=between)
     if open_txn["active"]:
@@ -282,7 +283,7 @@ def test_backfill_under_load_crashes_and_publication(stores, populated):
     # Apply continues from H; the mirror equals the source at a quiescent boundary.
     for _ in range(3):
         workload.transaction(source.execute)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     [big_result, pairs_result] = ApplyRun(
         stores[0].con, replace(backfill.config, tables=(big,))
     ).run() + [None]
@@ -309,7 +310,7 @@ def test_resync_replaces_stale_mirror_and_fences_old_writers(stores, populated):
     apply.start_from_log(pairs, accept_incomplete=True)
     source.execute("UPDATE pairs SET v=v+1000 WHERE a=1")
     source.execute("INSERT INTO pairs VALUES (9,'new',1)")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.run()[0].status == "caught_up"
     old = apply.state(relation_id)
     assert stores[0].con.execute(f"SELECT count(*) FROM {old['target']}").fetchone()[0] < 121
@@ -346,7 +347,7 @@ def test_resync_replaces_stale_mirror_and_fences_old_writers(stores, populated):
     result = drive(backfill, pairs, ingest, log, until="waiting_for_marker", between=between)
     assert result.status == "waiting_for_marker"
     resync = result.generation
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     # Publication waits for the table's apply lease; nothing changes meanwhile.
     token = apply.acquire(relation_id, "held")
     result = backfill.run_table(pairs, start=False)
@@ -397,7 +398,7 @@ def test_resync_replaces_stale_mirror_and_fences_old_writers(stores, populated):
         finally:
             apply.release(relation_id, token)
     source.execute("UPDATE pairs SET v=-1 WHERE a=4")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.run()[0].status == "caught_up"
     assert_mirror_equals_source(apply, source, pairs)
 
@@ -448,13 +449,13 @@ def test_schema_drift_mid_snapshot_fails_then_retry_publishes(stores, populated)
     assert backfill.active(relation_id) is None and staging_tables(stores, backfill, "big") == 0
     # Once ingest has passed the DDL, a new generation builds without the column.
     source.execute("UPDATE big SET v='after' WHERE id=5")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     result = drive(backfill, big, ingest, log)
     assert result.status == "published" and result.generation != first.generation
     assert result.chunks > 5  # the retry still scans several chunks at big_rows on MotherDuck
     apply = ApplyRun(stores[0].con, replace(backfill.config, tables=(big,)))
     source.execute("DELETE FROM big WHERE id=6")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.run()[0].status == "caught_up"
     assert_mirror_equals_source(apply, source, big)
 
@@ -469,7 +470,7 @@ def test_key_change_on_full_identity_holds_apply_then_resync_rekeys(stores, popu
     apply = ApplyRun(stores[0].con, replace(backfill.config, tables=(pairs,)))
     assert drive(backfill, pairs, ingest, log).status == "published"
     source.execute("UPDATE pairs SET v=v+1 WHERE a=0")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.run()[0].status == "caught_up"
     assert_mirror_equals_source(apply, source, pairs)
     before = (
@@ -485,7 +486,7 @@ def test_key_change_on_full_identity_holds_apply_then_resync_rekeys(stores, popu
     with pytest.raises(ApplyError, match="run ingest"):
         backfill.run_table(pairs)
     source.execute("INSERT INTO pairs SELECT a, b, v + 1000 FROM pairs WHERE a=1")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     result = apply.run()[0]
     assert result.status == "needs_resync" and "key (replica identity) changed" in result.detail
     target = apply.state(relation_id)["target"]
@@ -496,7 +497,7 @@ def test_key_change_on_full_identity_holds_apply_then_resync_rekeys(stores, popu
     assert result.status == "published"
     assert apply.state(relation_id)["keys"] == ("a", "b", "v")
     source.execute("INSERT INTO pairs SELECT a, b, v + 2000 FROM pairs WHERE a=2")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.run()[0].status == "caught_up"
     assert_mirror_equals_source(apply, source, pairs)
 
@@ -516,10 +517,10 @@ def test_key_change_and_revert_is_still_a_key_change(stores, populated):
     original = source.execute("SELECT v FROM pairs WHERE a=1 AND b='k1'")[0][0]
     source.execute("INSERT INTO pairs VALUES (1,'k1',999)")
     source.execute("DELETE FROM pairs WHERE a=1 AND b='k1' AND v=%s", [original])
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     source.execute("ALTER TABLE pairs DROP CONSTRAINT pairs_pkey")
     source.execute("ALTER TABLE pairs ADD PRIMARY KEY (a, b)")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     version, key = log.execute(
         "SELECT key_version,catalog_key FROM {s}tables WHERE relation_id=?", [relation_id]
     ).fetchone()
@@ -531,7 +532,7 @@ def test_key_change_and_revert_is_still_a_key_change(stores, populated):
     assert result.status == "published"
     assert apply.state(relation_id)["key_version"] == 2
     source.execute("UPDATE pairs SET v=v+1 WHERE a=3")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.run()[0].status == "caught_up"
     assert_mirror_equals_source(apply, source, pairs)
 
@@ -616,7 +617,7 @@ def test_publication_transfers_pin_and_replaced_pins_do_not_leak(stores, populat
     def publish(fault):
         result = drive(backfill, pairs, ingest, log, until="waiting_for_marker")
         assert result.status == "waiting_for_marker"
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         with pytest.raises(RuntimeError):
             backfill.run_table(pairs, start=False, fault=fault)
         return result.generation
@@ -651,7 +652,7 @@ def test_publication_transfers_pin_and_replaced_pins_do_not_leak(stores, populat
 
     # Apply from H advances the transferred pin; nothing pins the log below it.
     source.execute("DELETE FROM pairs WHERE a=2")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.run()[0].status == "caught_up"
     assert retention.pin(owner)["lsn"] == apply.state(relation_id)["applied"]
     assert sorted(retention.pins().values())[0][1] > backfill.generation(g1)["pin_lsn"]
@@ -666,7 +667,7 @@ def test_interrupted_transfer_is_completed_by_apply(stores, populated):
     relation_id, _ = backfill.registered(big)
     apply = ApplyRun(stores[0].con, replace(backfill.config, tables=(big,)))
     result = drive(backfill, big, ingest, log, until="waiting_for_marker")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
 
     def lost(stage):
         if stage == "after_publish_commit":
@@ -676,7 +677,7 @@ def test_interrupted_transfer_is_completed_by_apply(stores, populated):
         backfill.run_table(big, start=False, fault=lost)
     assert backfill.retention.pin(table_owner(relation_id)) is None
     source.execute("UPDATE big SET note='after' WHERE id<10")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.run()[0].status == "caught_up"
     pin = backfill.retention.pin(table_owner(relation_id))
     assert pin["generation"] == result.generation
@@ -744,7 +745,7 @@ def test_publish_never_replaces_a_table_without_apply_state(stores, populated, s
     other.execute(f"CREATE TABLE {target} (mine VARCHAR)")
     other.execute(f"INSERT INTO {target} VALUES ('keep me')")
     if stale:
-        backfill = Backfill(StaleCatalog(stores[0].con), backfill.config)
+        backfill = Backfill(StaleCatalog(stores[0].con), backfill.config, adapter=PostgresAdapter())
     result = drive(backfill, pairs, ingest, log)
     assert result.status == "failed" and "refusing to replace" in result.detail
     assert other.execute(f"SELECT * FROM {target}").fetchall() == [("keep me",)]

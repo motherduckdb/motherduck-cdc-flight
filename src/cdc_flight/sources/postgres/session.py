@@ -34,3 +34,12 @@ def extensions(con):
     not session state, read on a regular connection (the binding's verify). Moved
     verbatim from ingest_backend (the 0.5.0 module cleanup, G2a)."""
     return pg_connect.query(con, "SELECT extname,extversion FROM pg_extension ORDER BY extname")
+
+
+class PgOutput:
+    """adapter.pgoutput (PostgreSQL only, outside the protocol): what the format-2 binding's
+    verify reads besides the stream session's own settings."""
+
+    @staticmethod
+    def extensions(session):
+        return extensions(session)

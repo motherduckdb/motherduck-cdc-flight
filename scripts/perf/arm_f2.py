@@ -4,6 +4,7 @@ Imported by ab.py inside a rep child, after the archived product tree is first o
 sys.path (ab.load_arm checks where `cdc_flight` came from). Never imported on its own.
 """
 
+import inspect
 from collections import Counter
 
 from cdc_flight.core.apply.apply import Apply
@@ -63,11 +64,23 @@ def sql_merge_owner():
 
 def open(con, config):  # noqa: A001 (the adapter interface's name)
     """A fresh store: explicit bootstrap (the binding observed from the slot session)."""
-    return bootstrap.bootstrap_log(con, IngestConfig(**config), create_objects=True)
+    return bootstrap.bootstrap_log(
+        con, IngestConfig(**config), create_objects=True, **source_adapter(bootstrap.bootstrap_log)
+    )
+
+
+def source_adapter(entry):
+    """The source kind's adapter, for a tree whose `entry` takes one (run_once since D2 step 4b,
+    bootstrap_log since 4c); an older archived tree's takes none."""
+    if "adapter" not in inspect.signature(entry).parameters:
+        return {}
+    from cdc_flight.core import kinds
+
+    return dict(adapter=kinds.resolved().adapter())
 
 
 def run(log, info, observe):
-    result = run_once(log.config, log, info=info, observe=observe)
+    result = run_once(log.config, log, info=info, observe=observe, **source_adapter(run_once))
     return dict(
         status=result.status,
         transactions=result.transactions,

@@ -6,7 +6,9 @@ import json
 
 import pytest
 
-from cdc_flight.core.apply.mirror import Blocked, Column, reconcile, type_kept
+from cdc_flight.core.apply.mirror import Blocked, Column, reconcile
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
+from cdc_flight.sources.postgres.types import type_kept
 
 VARCHAR, TEXT, BPCHAR, INT2, INT4, INT8 = 1043, 25, 1042, 21, 23, 20
 
@@ -72,8 +74,8 @@ def test_reconcile_holds_a_value_changing_retype_and_keeps_a_widening():
 from test_backfill import drive  # noqa: E402
 from test_schema_cases import schema_source  # noqa: E402,F401
 
+from cdc_flight.core.apply import type_identity  # noqa: E402
 from cdc_flight.core.log.ingest import run_once  # noqa: E402
-from cdc_flight.sources.postgres import type_identity  # noqa: E402
 
 
 @pytest.mark.postgres
@@ -86,20 +88,30 @@ def test_the_report_lists_a_retype_and_accept_rewrites_only_after_its_dry_run(
     table = f"{source.schema}.t_type"
     assert drive(backfill, table, ingest, log).status == "published"
     pg = source.con
-    assert type_identity.report(apply, pg) == {}
+    assert type_identity.report(apply, pg, adapter=PostgresAdapter()) == {}
     # A retype before the release that compares source types (text -> varchar(20)).
     source.execute("ALTER TABLE t_type ALTER COLUMN a TYPE varchar(20)")
-    found = type_identity.report(apply, pg)
+    found = type_identity.report(apply, pg, adapter=PostgresAdapter())
     assert found == {
         table: [dict(column="a", stored=[TEXT, -1], current=[VARCHAR, 24], verdict="holds")]
     }
-    would = type_identity.accept(apply, pg, table, dry_run=True)
+    would = type_identity.accept(apply, pg, table, dry_run=True, adapter=PostgresAdapter())
     assert would["status"] == "would" and would["columns"] == ["a"]
     assert would["confirm"].startswith(f"ACCEPT TYPES {table} ")
-    wrong = type_identity.accept(apply, pg, table, confirm=f"ACCEPT TYPES {table} 0")
-    assert wrong["status"] == "refused" and type_identity.report(apply, pg) == found
-    done = type_identity.accept(apply, pg, table, confirm=would["confirm"])
-    assert done["status"] == "done" and type_identity.report(apply, pg) == {}
+    wrong = type_identity.accept(
+        apply, pg, table, confirm=f"ACCEPT TYPES {table} 0", adapter=PostgresAdapter()
+    )
+    assert (
+        wrong["status"] == "refused"
+        and type_identity.report(apply, pg, adapter=PostgresAdapter()) == found
+    )
+    done = type_identity.accept(
+        apply, pg, table, confirm=would["confirm"], adapter=PostgresAdapter()
+    )
+    assert (
+        done["status"] == "done"
+        and type_identity.report(apply, pg, adapter=PostgresAdapter()) == {}
+    )
     relation_id, _ = apply.registered(table)
     (audit,) = apply.execute(
         "SELECT detail FROM {m}runs WHERE relation_id=? AND status='accept-types'", [relation_id]
@@ -107,13 +119,16 @@ def test_the_report_lists_a_retype_and_accept_rewrites_only_after_its_dry_run(
     assert audit == would["confirm"]
     # The accepted type applies: no hold at the next event.
     source.execute("INSERT INTO t_type VALUES (100,'after',100)")
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.apply_table(table, "after").status == "caught_up"
     # A later widening is reported as kept, never as a hold.
     source.execute("ALTER TABLE t_type ALTER COLUMN a TYPE varchar(40)")
-    (entry,) = type_identity.report(apply, pg)[table]
+    (entry,) = type_identity.report(apply, pg, adapter=PostgresAdapter())[table]
     assert entry["verdict"] == "widened"
-    assert type_identity.accept(apply, pg, table, dry_run=True)["status"] == "already"
+    assert (
+        type_identity.accept(apply, pg, table, dry_run=True, adapter=PostgresAdapter())["status"]
+        == "already"
+    )
 
 
 @pytest.mark.parametrize(
@@ -138,7 +153,7 @@ def test_the_report_lists_a_retype_and_accept_rewrites_only_after_its_dry_run(
     ],
 )
 def test_a_source_type_reads_as_postgresql_writes_it(oid, typmod, text):
-    from cdc_flight.core.apply.mirror import source_type_text
+    from cdc_flight.sources.postgres.types import source_type_text
 
     assert source_type_text(oid, typmod) == text
 

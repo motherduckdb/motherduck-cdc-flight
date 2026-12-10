@@ -223,6 +223,8 @@ mirror statement set both, so a later state change by an older build never shows
 | `history_lost` | needs_resync | the retention pin is missing or the history was dropped |
 | `retention_expired` | needs_resync | the table's pin expired (compaction) |
 | `truncate` | needs_resync | a TRUNCATE in the table's history |
+| `zero_date` | needs_resync | a zero or incomplete date, time or year at the source (MySQL); the table stops capturing changes until it's resynced; fix the value, then the "Resync" action. For an insert-only table, the "Start from log" action also clears it, accepting that the change with that value is missing from the table. |
+| `undecodable_text` | needs_resync | a text value whose bytes aren't valid in its column's character set (MySQL); the table stops capturing changes until it's resynced; fix the value, then the "Resync" action. For an insert-only table, the "Start from log" action also clears it, accepting that the change with that value is missing from the table. |
 | `column_unexcluded` | needs_resync | a column the table excludes arrives with values again (it was removed from the table's excluded columns), and the mirror has no values for it; the "Resync" action |
 | `pk_replaced`, `partitions_changed`, `column_default_fill`, `column_rewrite` | needs_resync (keyed); `partitions_changed` is needs_action for append | a catalog check ([tables.md](tables.md#source-ddl)); the "Resync" action, or the "Start from log" action for append |
 | `unverified_schema_change` | needs_resync (keyed); needs_action for append | the table's columns changed in a way that can't be matched to its excluded columns, so every column except the key is hidden from then on ([tables.md](tables.md#excluded-columns)); the "Change excluded columns" action, which confirms the list and resyncs the table |
@@ -386,6 +388,16 @@ Then create a share of `cdc_ops` and share it with the Dive's
 viewers. Freshness is about a minute; the action Flights run `CREATE SNAPSHOT` after
 each run. The operations Dive over this share is in [dive.md](dive.md); the runbooks it
 supports are in [runbooks.md](runbooks.md).
+
+Create the MotherDuck database `cdc_deploy` once too (`CREATE DATABASE IF NOT EXISTS
+cdc_deploy`), and never share it. Its one table, `cdc_deploy.deploy_files`, is written by
+`cdc-flight-deploy flights --apply` (`scripts/deploy_flights.py --apply`); the delete-source
+Flight removes a deleted source's rows. `cdc-flight-deploy file` reads it: one row per
+revision of each source's deploy file (`source_id`, `revision`), with the deploy file's exact text and its sha256, the CA
+certificate files it names (`ca_files`, JSON), the approved `plan_digest`, `package`,
+`package_version`, `applied_at` and `applied_by`. Every revision is kept until the
+delete-source Flight removes the source's rows. See
+[flights.md](flights.md#the-deploy-file-in-motherduck).
 
 ## Read replica sources
 
@@ -640,6 +652,16 @@ uv run python scripts/build_flight.py delete-source out/delete_source.py --packa
   Flight again (`already`) continues it. The source disappears from the Dive; its deletion
   stays in the audit. The deletion's own run writes no log lines (the tombstone is in by
   then): its audit row has the result.
+- **Its rows in the MotherDuck database `cdc_deploy` go too,** after its `cdc_ops` rows: every
+  saved revision of the source's deploy file (the table `cdc_deploy.deploy_files`) and setup's
+  records of the source (the tables `cdc_deploy.setup` and `cdc_deploy.setup_runs`). To keep
+  a copy of the deploy file, run `cdc-flight-deploy file <source> --out <folder>` before the
+  real run ([flights.md](flights.md#the-deploy-file-in-motherduck)). The dry run counts the
+  rows per table (`deploy_rows`). The real run's result says `deploy_cleanup` (`done`,
+  `partial:<Type>`, or `skipped:<why>`, such as `skipped:no_database` when the database
+  `cdc_deploy` doesn't exist) and `deploy_rows_removed` per table. Each table is one
+  statement; a `partial` cleanup leaves the source deleted, and running the Flight again
+  (`already`) continues it.
 - **The secret:** a role with `REPLICATION` that owns the publication and the heartbeat. Use
   `max_runtime_sec` 600 (the deploy's default). `deploy_flights.py` refuses less than 300: the
   run waits up to 120 s for the ingest lease, turns off its Flights' schedules (up to 40 s), then removes the

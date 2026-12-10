@@ -19,6 +19,7 @@ from test_apply2 import OID, OTHER, OTHER_TABLE, TABLE, Env
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, held_row, ingest_once
 
+from cdc_flight.core.actions.membership import add_table, remove_table
 from cdc_flight.core.apply import sql_fold
 from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.apply.apply2 import Apply2
@@ -30,7 +31,7 @@ from cdc_flight.core.ops.releases import (
     STAMP,
     record_release,
 )
-from cdc_flight.membership import add_table, remove_table
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.store import Store, ident
 
 LOCAL = pytest.mark.parametrize("stores", ["local"], indirect=True)
@@ -317,7 +318,7 @@ def test_an_append_row_is_held_no_key_refused_by_add_and_still_removable(
     ).fetchone()[0]
     source.execute("ALTER TABLE t_append ADD PRIMARY KEY (id)")
     # With a key, add would adopt (re-key) the row in place: refused for an append row.
-    result = add_table(log, apply, source.con, ingest.publication, table)
+    result = add_table(log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter())
     assert result.status == "refused" and "future capture" in result.detail
     log.forget()
     ingest_once(ingest, log)

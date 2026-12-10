@@ -30,6 +30,7 @@ import duckdb
 import pyarrow as pa
 import pyarrow.parquet as pq
 
+from cdc_flight.core import kinds
 from cdc_flight.core.adapter import mapping
 from cdc_flight.core.apply import deletes_mode, sql_fold, sql_path
 from cdc_flight.core.apply.apply import (
@@ -78,7 +79,6 @@ from cdc_flight.core.log.retention import (
 )
 from cdc_flight.core.ops.releases import deletes_ready, identity_default_from
 from cdc_flight.core.runtime.config import quoted, table_name
-from cdc_flight.sources.postgres import chunks, marker, reads
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
 logger = logging.getLogger("cdc_flight.backfill")
@@ -170,14 +170,11 @@ def exclusion_change(columns, gen):
 
 
 @contextmanager
-def rls_failures(relation, check):
-    """A read that row-level security stopped (chunks.refused) fails the generation:
-    guarded_read's refusal, or row_security=off's error on a read RLS would filter.
-    `check`: a connection usable after the read's transaction failed (the reading one,
-    once its `with con` has rolled back, or an autocommit one)."""
+def rls_failures():
+    """A snapshot copy that row-level security stopped fails the generation, with the text
+    the snapshot's `guarded` raised (core.errors.ReadRefused)."""
     try:
-        with chunks.refused(relation, check):
-            yield
+        yield
     except ReadRefused as exc:
         raise GenerationFailed(str(exc)) from exc
 
@@ -221,7 +218,9 @@ CATCHUP_OOM = (
 
 
 class Backfill(SqlWrite, Apply):
-    def __init__(self, con, config, pg=None, *, retention=None, fold="sql"):
+    def __init__(self, con, config, pg=None, *, adapter, retention=None, fold="sql"):
+        """`adapter`: the source kind's SourceAdapter (built by cli's backfill entry), which
+        every source read and the marker go through."""
         if fold not in ("sql", "python"):
             raise ValueError("fold must be 'sql' or 'python'")
         super().__init__(con, config, retention=retention)
@@ -237,6 +236,7 @@ class Backfill(SqlWrite, Apply):
         # generation_id -> a unit end below which the marker search found no match.
         # Complete units are immutable, so a polling search resumes there.
         self._searched = {}
+        self.adapter = adapter
         self._pg = pg
         self._snapshot_pg = None
         # External mode: this run's recovery-conflict retries and current chunk limit.
@@ -257,7 +257,7 @@ class Backfill(SqlWrite, Apply):
     @property
     def pg(self):
         if self._pg is None:
-            self._pg = reads.connect_checked(self.config)
+            self._pg = self.adapter.connect(self.config, purpose="read")
         return self._pg
 
     @property
@@ -265,7 +265,7 @@ class Backfill(SqlWrite, Apply):
         """A separate connection for chunk reads, which need a transaction for a
         server-side cursor and their own statement timeout."""
         if self._snapshot_pg is None:
-            self._snapshot_pg = reads.connect_snapshot(self.config)
+            self._snapshot_pg = self.adapter.connect(self.config, purpose="chunks")
         return self._snapshot_pg
 
     def close(self):
@@ -279,12 +279,12 @@ class Backfill(SqlWrite, Apply):
         """Current published columns (pgoutput's set: not dropped, not generated), mapped
         under the generation's type mapping revision `types` (`keys`: its key columns)."""
         schema, name = table_name(table)
-        found = reads.relation(self.pg, relation_id)
+        found = self.adapter.relation_name(self.pg, relation_id)
         if found != [(schema, name)]:
             raise ApplyError(f"{table} no longer matches its registered relation")
-        rows = reads.columns(self.pg, relation_id)
+        rows = self.adapter.columns(self.pg, relation_id)
         columns = [
-            Column(n, mapping().duck_type(oid, mod, types, n in keys), oid, mod)
+            Column(n, mapping(self.reader.kind).duck_type(oid, mod, types, n in keys), oid, mod)
             for n, oid, mod, _ in rows
         ]
         return columns, {n: fmt for n, _, _, fmt in rows}
@@ -292,7 +292,7 @@ class Backfill(SqlWrite, Apply):
     def row_security_refusal(self, relation_id, table, *, named=True):
         """Why row-level security keeps the role from reading the whole table, or None
         (row_security.py). A captured table isn't held for it, so every start checks."""
-        return reads.row_security_refusal(self.pg, table, relation_id, named=named)
+        return self.adapter.row_security_refusal(self.pg, table, relation_id, named=named)
 
     def verify_source(self, table, gen):
         """Fail the generation if the source no longer matches what it builds.
@@ -313,11 +313,15 @@ class Backfill(SqlWrite, Apply):
         current = {c.name: c for c in columns}
         for column in gen["columns"]:
             other = current.get(column.name)
-            if other is None or other.dtype != column.dtype or not mapping().kept(column, other):
+            if (
+                other is None
+                or other.dtype != column.dtype
+                or not mapping(self.reader.kind).kept(column, other)
+            ):
                 raise GenerationFailed(
                     f"source schema changed during backfill: column {column.name!r}"
                 )
-        key = reads.key(self.pg, gen["relation_id"])
+        key = self.adapter.key(self.pg, gen["relation_id"])
         if key is None or tuple(key) != tuple(gen["key_columns"]):
             raise GenerationFailed("source replica identity key changed during backfill")
         return types
@@ -432,7 +436,7 @@ class Backfill(SqlWrite, Apply):
         # from the key registered at preflight (a resync after a key change). Every
         # change in [L, H) must be under this key: ingest must have recorded it,
         # and L must follow the change.
-        keys = reads.key(self.pg, relation_id)
+        keys = self.adapter.key(self.pg, relation_id)
         if not keys:
             raise ApplyError(f"{table} has no primary key or replica identity index")
         keys = tuple(keys)
@@ -731,7 +735,8 @@ class Backfill(SqlWrite, Apply):
                 if rows:
                     names = ",".join(quoted(c.name) for c in columns)
                     casts = ",".join(
-                        mapping().cast_sql(f"c{i}", c.dtype) for i, c in enumerate(columns)
+                        mapping(self.reader.kind).cast_sql(f"c{i}", c.dtype)
+                        for i, c in enumerate(columns)
                     )
                     self.con.execute(
                         f"INSERT INTO {current['target']} ({names},_cdc_commit_lsn,"
@@ -762,13 +767,13 @@ class Backfill(SqlWrite, Apply):
         return len(rows)
 
     def chunk_reader(self, gen, schema, name, types):
-        """The table's keyed chunk reader (sources/postgres/chunks.py) on the snapshot
+        """The table's keyed chunk reader (the adapter's chunk_reader) on the snapshot
         session; a generation in external mode reads between the standby's replay readings,
         bounded by its persisted replay bound and its pin."""
         bounds = {}
         if self.external(gen):
             bounds = dict(standby=True, replay_floor=gen["replay_bound"] or 0, pin=gen["pin_lsn"])
-        return chunks.KeyedChunks(
+        return self.adapter.chunk_reader(
             self.snapshot_pg,
             (gen["relation_id"], schema, name),
             gen["columns"],
@@ -851,8 +856,8 @@ class Backfill(SqlWrite, Apply):
         """The generation's marker (backfill and append backfill alike), through the
         source's marker capability: a change the stream delivers after every earlier
         commit."""
-        marker.write_marker(
-            self.pg, self.config.heartbeat, f"backfill:{gen['relation_id']}", gen["generation_id"]
+        self.adapter.write_marker(
+            self.pg, self.config, f"backfill:{gen['relation_id']}", gen["generation_id"]
         )
 
     def catch_up(self, table, gen, token, *, deadline, fault=None):
@@ -976,6 +981,7 @@ class Backfill(SqlWrite, Apply):
             current["keys"],
             types=current.get("types", TEXT_TYPES),
             exclusion=current.get("exclusion"),
+            kind=self.reader.kind,
         )
         if reason is not None:
             return self._fallback(reason, read)
@@ -996,7 +1002,7 @@ class Backfill(SqlWrite, Apply):
             self._write(
                 current,
                 columns,
-                SqlImages(batch, gen["relation_id"]),
+                SqlImages(batch, gen["relation_id"], kind=self.reader.kind),
                 guard=lease.guard,
                 commit_state=lambda: lease.progress_catchup(
                     gen,
@@ -1321,6 +1327,7 @@ class Backfill(SqlWrite, Apply):
         start=False (a retry or self-re-trigger) it only resumes, so a retry after
         an ambiguous publication never begins another generation."""
         run_id = run_id or uuid.uuid4().hex
+        kinds.same(self.adapter.kind, self.reader.kind)  # the adapter serves its own kind's store
         # External mode's retry state is per run, however long the instance.
         self._conflicts, self._chunk_rows = 0, self.config.chunk_rows
         relation_id, mode = self.registered(table, append_ok=True)
@@ -1404,7 +1411,7 @@ class Backfill(SqlWrite, Apply):
                         fault("after_scan_done")
                 elif gen["state"] == "snapshotting":
                     # Scan complete: every later marker commits after every chunk read.
-                    wal = reads.primary_position(self.pg).lsn
+                    wal = self.adapter.primary_position(self.pg).lsn
                     with self.held(generation_id, token) as lease:
                         lease.finish_scan(gen, marker=generation_id, wal_before_marker=wal)
                     if fault:

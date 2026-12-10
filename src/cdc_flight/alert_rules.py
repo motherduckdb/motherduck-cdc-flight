@@ -76,7 +76,7 @@ HOLD_KIND = {
         "unsupported_change", "key_cell", "key_change_ambiguous", "pin_invariant", "drop_failed")},
     **{c: "needs_resync" for c in (
         "key_changed", "epoch_changed", "history_lost", "retention_expired", "truncate",
-        "column_unexcluded")},
+        "column_unexcluded", "zero_date", "undecodable_text")},
     "paused": "paused",
     "not_started": "not_started",
     "removed": "removed",
@@ -111,6 +111,8 @@ HOLD_NEXT = {
     "retention_expired": 'the "Resync" action',
     "truncate": 'the "Resync" action',
     "column_unexcluded": 'the "Resync" action',
+    "zero_date": 'replace the value at the source (a valid date or NULL; the NO_ZERO_DATE and NO_ZERO_IN_DATE SQL modes prevent new ones), then the "Resync" action',
+    "undecodable_text": 'fix the value at the source (or store it in a BINARY or BLOB column), then the "Resync" action',
     "pk_replaced": 'the "Resync" action, or the "Start from log" action for an insert-only table',
     "partitions_changed": 'the "Resync" action, or the "Start from log" action for an insert-only table',
     "column_default_fill": 'the "Resync" action, or the "Start from log" action for an insert-only table',

@@ -23,9 +23,10 @@ from test_table_hold import add_to_publication, held_row, ingest_once  # noqa: E
 
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.actions import action_base as af
+from cdc_flight.core.actions.membership import add_table, remove_table
 from cdc_flight.core.backfill import table_actions as ta
 from cdc_flight.core.ops.releases import RELEASE_STAMPED, declare_not_deployed
-from cdc_flight.membership import add_table, remove_table
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import (
     TableInvalid,
     identity_statements,
@@ -66,7 +67,7 @@ def test_the_flight_checks_mode_and_ignore_deletes_before_connecting():
 
 
 def test_the_cli_checks_mode_and_ignore_deletes_before_connecting(monkeypatch):
-    from cdc_flight import tables_cli
+    from cdc_flight.core.ops import tables_cli
 
     for argv, message in (
         (["remove", "--table", "s.t", "--mode", "append"], "only for add"),
@@ -106,7 +107,7 @@ def test_release_status_and_the_not_deployed_declaration(stores):
 
 
 def test_the_releases_cli_checks_its_inputs_before_connecting(monkeypatch):
-    from cdc_flight import tables_cli
+    from cdc_flight.core.ops import tables_cli
 
     for argv, message in (
         (["releases", "--table", "s.t"], "not used by releases"),
@@ -211,7 +212,9 @@ def test_append_capture_end_to_end(schema_source):  # noqa: F811
 
     def add(**kw):
         log.forget()
-        return add_table(log, apply, source.con, pub, table, mode="append", **kw)
+        return add_table(
+            log, apply, source.con, pub, table, mode="append", adapter=PostgresAdapter(), **kw
+        )
 
     def registry():
         return log.execute(
@@ -318,7 +321,9 @@ def test_append_add_refuses_keys_unique_indexes_and_registered_rows(schema_sourc
 
     def add(name, **kw):
         log.forget()
-        return add_table(log, apply, source.con, pub, f"{schema}.{name}", **kw)
+        return add_table(
+            log, apply, source.con, pub, f"{schema}.{name}", adapter=PostgresAdapter(), **kw
+        )
 
     # D4, read live: t_default is captured keyed (its registry key is irrelevant).
     keyed = add("t_default", mode="append")

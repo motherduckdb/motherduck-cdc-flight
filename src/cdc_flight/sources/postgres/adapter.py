@@ -5,7 +5,7 @@ reach (a test pins that no command reaches this module). Every method is wired s
 conformance suite (tests/test_conformance.py) drives them.
 """
 
-from cdc_flight.core.adapter import LogFormat
+from cdc_flight.core.adapter import PRIMARY, LogFormat
 from cdc_flight.core.log import format3
 from cdc_flight.sources.postgres.types import PostgresTypes
 
@@ -24,9 +24,18 @@ class PostgresAdapter:
     types = PostgresTypes()
 
     def connect(self, config, *, purpose):
+        """ "read": reads.connect_checked; "chunks": reads.connect_snapshot (autocommit off);
+        "plain": connect.connect, unchecked. Any other purpose raises ValueError."""
+        from cdc_flight.sources.postgres import reads
         from cdc_flight.sources.postgres.connect import connect
 
-        return connect(config)
+        if purpose == "read":
+            return reads.connect_checked(config)
+        if purpose == "chunks":
+            return reads.connect_snapshot(config)
+        if purpose == "plain":
+            return connect(config)
+        raise ValueError(f"unknown connect purpose {purpose!r}")
 
     def identity(self, config):
         """(system_id, database_id, extra), as the core's identity check compares the source
@@ -129,3 +138,152 @@ class PostgresAdapter:
         from cdc_flight.sources.postgres.catalog import catalog_facts
 
         return catalog_facts(session, relation_ids, keys_only=keys_only)
+
+    # Ingest's and bootstrap's reads: each today's function (D2 step 4c) -----------------------
+
+    def source_binding(self, config):
+        from cdc_flight.sources.postgres.stream import source_binding
+
+        return source_binding(config)
+
+    def label_guard(self, session):
+        from cdc_flight.sources.postgres.session import label_guard
+
+        return label_guard(session)
+
+    def live_columns(self, session, relation_id):
+        from cdc_flight.sources.postgres.catalog import live_columns
+
+        return live_columns(session, relation_id)
+
+    def observed_captures(self, session, base, current, epoch, *, extra=(), role=PRIMARY):
+        """slots.observed_slots: the current slot, any pending `<base>_e<n>` slot, and `extra`."""
+        from cdc_flight.sources.postgres.slots import observed_slots
+
+        return observed_slots(session, base, current, epoch, extra=extra, role=role)
+
+    # Delete-source's reads and drops (D2 step 4d) --------------------------------------------
+
+    def capture_objects(self, session, config):
+        from cdc_flight.sources.postgres.capture_objects import observe_objects
+
+        return observe_objects(session, config)
+
+    def drop_capture_object(self, session, item):
+        from cdc_flight.sources.postgres.capture_objects import drop_object
+
+        drop_object(session, item)
+
+    # Table membership's reads (D2 step 4e) ----------------------------------------------------
+
+    def resolve(self, session, namespace, name):
+        from cdc_flight.sources.postgres.catalog import resolve
+
+        return resolve(session, namespace, name)
+
+    def validate_table(self, session, name, found, **options):
+        from cdc_flight.sources.postgres.catalog import validate_table
+
+        return validate_table(session, name, found, **options)
+
+    def captured(self, session, capture_set, relation_id):
+        """capture.published: whether the table is in the publication `capture_set`."""
+        from cdc_flight.sources.postgres.capture import published
+
+        return published(session, capture_set, relation_id)
+
+    def append_add_refusal(self, session, capture_set, table, found, *, where):
+        from cdc_flight.sources.postgres.append_add import append_add_refusal
+
+        return append_add_refusal(session, capture_set, table, found, where)
+
+    def capture_add_remedy(self, capture_set, table, *, where):
+        """The publication's ALTER PUBLICATION ... ADD TABLE (capture.publish_statement), as
+        keyed add-table has always worded it (D2 step 4f)."""
+        from cdc_flight.core.runtime.config import table_name
+        from cdc_flight.sources.postgres.capture import publish_statement
+
+        schema, name = table_name(table)
+        return f"not in the publication; ask the DBA to run{where}: " + publish_statement(
+            capture_set, schema, name
+        )
+
+    def source_types(self, session, relation_ids):
+        from cdc_flight.sources.postgres.catalog import source_types
+
+        return source_types(session, relation_ids)
+
+    # Backfill's reads: each today's function, so the SQL text stays byte-identical ----------
+
+    def relation_name(self, session, relation_id):
+        from cdc_flight.sources.postgres.reads import relation
+
+        return relation(session, relation_id)
+
+    def columns(self, session, relation_id):
+        from cdc_flight.sources.postgres.reads import columns
+
+        return columns(session, relation_id)
+
+    def key(self, session, relation_id):
+        from cdc_flight.sources.postgres.reads import key
+
+        return key(session, relation_id)
+
+    def row_security_refusal(self, session, table, relation_id, *, named=True):
+        from cdc_flight.sources.postgres.reads import row_security_refusal
+
+        return row_security_refusal(session, table, relation_id, named=named)
+
+    def primary_position(self, session):
+        from cdc_flight.sources.postgres.reads import primary_position
+
+        return primary_position(session)
+
+    # The append snapshot -----------------------------------------------------------------------
+
+    def append_refusal(self, session, config, relation_id):
+        from cdc_flight.sources.postgres.snapshot import refusal
+
+        return refusal(session, config, relation_id)
+
+    def table_refusal(self, session, config, relation_id, columns=None, excluded=()):
+        from cdc_flight.sources.postgres.snapshot import source_refusal
+
+        return source_refusal(session, config, relation_id, columns, excluded)
+
+    def begin_snapshot(self, config, *, label, wait):
+        """A temporary slot with EXPORT_SNAPSHOT on its replication connection
+        (snapshot.begin_primary): a PostgresSnapshot."""
+        from cdc_flight.sources.postgres.snapshot import begin_primary
+
+        return begin_primary(config, label, wait)
+
+    # Namespaces --------------------------------------------------------------------------------
+
+    @property
+    def faults(self):
+        from cdc_flight.sources.postgres import faults
+
+        return faults
+
+    @property
+    def standby(self):
+        from cdc_flight.sources.postgres.snapshot import Standby
+
+        return Standby
+
+    @property
+    def replica(self):
+        """PostgreSQL only, outside the protocol: read-replica mode's run reads (slots.Replica)."""
+        from cdc_flight.sources.postgres.slots import Replica
+
+        return Replica
+
+    @property
+    def pgoutput(self):
+        """PostgreSQL only, outside the protocol: the format-2 binding verify's inputs (the
+        extension inventory, session.extensions)."""
+        from cdc_flight.sources.postgres.session import PgOutput
+
+        return PgOutput

@@ -23,6 +23,7 @@ from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.retention import table_owner
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import query
 
 CASES = ("t_default", "t_type", "t_rename", "t_drop", "t_drop_alone", "t_readd", "t_trunc")
@@ -77,9 +78,9 @@ def schema_source(stores, request, drain_only_units):
         )
         backfill = None
         try:
-            log, _ = bootstrap_log(s.con, ingest, create_objects=True)
+            log, _ = bootstrap_log(s.con, ingest, create_objects=True, adapter=PostgresAdapter())
             ingest = log.config  # the IngestConfig2 recorded at bootstrap (binding, units)
-            backfill = Backfill(s.con, config)
+            backfill = Backfill(s.con, config, adapter=PostgresAdapter())
             backfill.initialize()
             yield source, ingest, log, backfill, ApplyRun(s.con, config)
         finally:
@@ -112,10 +113,10 @@ def resync(source, ingest, log, backfill, apply, table):
     retention pin belongs to it."""
     # A catalog hold's change is observed at ingest's end read, so a resync waits for
     # the next ingest run to pass it (as production's schedule does).
-    run_once(ingest, log)
+    run_once(ingest, log, adapter=PostgresAdapter())
     result = drive(backfill, table, ingest, log)
     assert result.status == "published", result
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.apply_table(table, "after-resync").status == "caught_up"
     assert_mirror_equals_source(apply, source, table)
     current, relation_id = state(apply, table)
@@ -178,7 +179,7 @@ def test_schema_cases_hold_where_designed_and_resync_restores_equality(stores, s
     x("TRUNCATE t_trunc")
     x("INSERT INTO t_trunc VALUES (100,'after',100)")
 
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     statuses = {name: apply.apply_table(t, "ddl").status for name, t in tables.items()}
     assert statuses == {
         "t_default": "needs_resync",

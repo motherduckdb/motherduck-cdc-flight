@@ -21,6 +21,7 @@ from wire_spool import WireSpool as Spool
 
 from cdc_flight.core.apply import exclusion as ex
 from cdc_flight.core.log import format3 as f3
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 COLS = ((1, "id", 25, -1), (0, "a", 25, -1), (0, "b", 25, -1))
 REL = pgstream.relation(101, "public", "items", "f", COLS)
@@ -195,7 +196,7 @@ def test_a_list_changed_inside_an_open_unit_replays_and_activates_past_the_prefi
         try:
             recovery = side.log.recovery()
             assert recovery.open_anchor is not None and recovery.prefix
-            backend = Backend2(side.log)
+            backend = Backend2(side.log, adapter=PostgresAdapter())
             backend.setup_exclusions(recovery, regular=None)
             assert backend.exclusions[OID] == frozenset()  # the prefix's set
             assert backend.pending_configured == []  # not at this unit's start

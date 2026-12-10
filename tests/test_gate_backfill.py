@@ -30,6 +30,7 @@ from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.retention import generation_owner, table_owner
 from cdc_flight.core.runtime.config import BackfillConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 
 def key_value(table, value):
@@ -73,7 +74,7 @@ class Driver:
         return self.backfill.active(self.backfill.registered(table)[0])
 
     def ingest(self):
-        assert run_once(self.ingest_config, self.log).status == "drained"
+        assert run_once(self.ingest_config, self.log, adapter=PostgresAdapter()).status == "drained"
 
     def touch_scanned(self, table):
         """Update, delete and insert keys this table's generation has already read."""
@@ -141,7 +142,7 @@ def test_phase2_gate_backfill_every_table_under_seeded_workload(stores, pg_phase
         for key in rng.sample(pool, len(pool) // 2):
             workload.insert(source.execute, table, key)
             workload.rows[table].add(key)
-    log, _ = bootstrap_log(s.con, ingest_config, create_objects=True)
+    log, _ = bootstrap_log(s.con, ingest_config, create_objects=True, adapter=PostgresAdapter())
     ingest_config = log.config  # the recorded IngestConfig2 (binding, units)
     config = BackfillConfig(
         apply_config.source_id,
@@ -156,7 +157,7 @@ def test_phase2_gate_backfill_every_table_under_seeded_workload(stores, pg_phase
         allow_local=True,
         dsn=ingest_config.dsn,
     )
-    backfill = Backfill(s.con, config)
+    backfill = Backfill(s.con, config, adapter=PostgresAdapter())
     backfill.initialize()
     request.addfinalizer(backfill.close)
     apply = ApplyRun(s.con, apply_config)
@@ -283,7 +284,7 @@ def test_multi_chunk_backfill_catches_changes_behind_the_scan(stores, pg_phase2,
     source, ingest, apply_config = pg_phase2
     table = apply_config.tables[0]
     source.execute("INSERT INTO items (id,value) SELECT i, 'initial' FROM generate_series(1, 9) i")
-    log, _ = bootstrap_log(stores[0].con, ingest, create_objects=True)
+    log, _ = bootstrap_log(stores[0].con, ingest, create_objects=True, adapter=PostgresAdapter())
     ingest = log.config
     config = BackfillConfig(
         apply_config.source_id,
@@ -296,7 +297,7 @@ def test_multi_chunk_backfill_catches_changes_behind_the_scan(stores, pg_phase2,
         allow_local=True,
         dsn=ingest.dsn,
     )
-    backfill = Backfill(stores[0].con, config)
+    backfill = Backfill(stores[0].con, config, adapter=PostgresAdapter())
     backfill.initialize()
     request.addfinalizer(backfill.close)
 
@@ -309,7 +310,7 @@ def test_multi_chunk_backfill_catches_changes_behind_the_scan(stores, pg_phase2,
     result = drive_backfill(backfill, table, ingest, log)
     assert result.status == "published" and result.chunks >= 3
     apply = ApplyRun(stores[0].con, apply_config)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.apply_table(table, "compact-gate").status == "caught_up"
     assert_mirror_equals_source(apply, source, table)
 
@@ -342,7 +343,7 @@ def test_catch_up_folds_the_unit_starting_at_each_batch_boundary(
     s, _ = stores
     plain = apply_config.tables[2]
     source.execute("INSERT INTO plain (id,qty,ok) SELECT i,0,true FROM generate_series(1,8) i")
-    log, _ = bootstrap_log(s.con, ingest_config, create_objects=True)
+    log, _ = bootstrap_log(s.con, ingest_config, create_objects=True, adapter=PostgresAdapter())
     assert log.config.unit_config.max_delay_ms == 600_000
     ingest_config = log.config
     config = BackfillConfig(
@@ -357,7 +358,7 @@ def test_catch_up_folds_the_unit_starting_at_each_batch_boundary(
         allow_local=True,
         dsn=ingest_config.dsn,
     )
-    backfill = Backfill(s.con, config, fold=fold)
+    backfill = Backfill(s.con, config, fold=fold, adapter=PostgresAdapter())
     backfill.initialize()
     request.addfinalizer(backfill.close)
     apply = ApplyRun(s.con, apply_config)
@@ -368,7 +369,7 @@ def test_catch_up_folds_the_unit_starting_at_each_batch_boundary(
     # Keys 1..4 are scanned (chunk_rows=4): only catch-up can deliver these updates.
     for key in (1, 2, 3, 1, 3):
         source.execute("UPDATE plain SET qty=qty+1 WHERE id=%s", [key])
-        assert run_once(ingest_config, log).status == "drained"
+        assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
     units = log.execute(
         "SELECT unit_start_lsn,end_lsn FROM {s}units_v2 WHERE complete AND unit_start_lsn>=? "
         "ORDER BY unit_start_lsn",
@@ -399,7 +400,7 @@ def test_catch_up_folds_the_unit_starting_at_each_batch_boundary(
         if result.status == "published":
             break
         if result.status in ("waiting_for_marker", "waiting_for_ingest", "catching_up"):
-            assert run_once(ingest_config, log).status == "drained"
+            assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
     assert result.status == "published"
     ends = {
         end
@@ -414,6 +415,6 @@ def test_catch_up_folds_the_unit_starting_at_each_batch_boundary(
     assert {start for start, _ in units} <= {b[0] for b in batches}, (units, batches)
     # Every catch-up batch took the chosen fold (none fell back).
     assert backfill.fold_stats == ({"sql": len(batches)} if fold == "sql" else {})
-    assert run_once(ingest_config, log).status == "drained"
+    assert run_once(ingest_config, log, adapter=PostgresAdapter()).status == "drained"
     assert apply.apply_table(plain, "check").status == "caught_up"
     assert_mirror_equals_source(apply, source, plain)

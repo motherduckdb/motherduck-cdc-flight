@@ -98,7 +98,8 @@ MOVED = {
     "table_actions": "core.backfill.table_actions",
     "table_set": "core.backfill.table_set",
     "text_settings": "sources.postgres.text_settings",
-    "type_identity": "sources.postgres.type_identity",
+    # Moved again in G2e: the PostgreSQL path is an alias too.
+    "type_identity": "core.apply.type_identity",
     "unit_progress": "core.log.unit_progress",
     "unit_store": "core.log.unit_store",
     # The 0.5.0 module cleanup, group 1 (G1a-G1c).
@@ -112,6 +113,12 @@ MOVED = {
     "run_logs": "core.runtime.run_logs",
     # G2b.
     "bootstrap": "core.log.bootstrap",
+    # G2c.
+    "membership": "core.actions.membership",
+    # G2d.
+    "delete_source": "core.actions.delete_source",
+    # G2e.
+    "tables_cli": "core.ops.tables_cli",
 }
 # Where a move happened, for its alias text; every other MOVED entry moved in R6.
 MOVED_IN = {
@@ -120,17 +127,21 @@ MOVED_IN = {
         "action_base",
         "action_flight",
         "bootstrap",
+        "delete_source",
         "explain",
         "flightlog",
         "ingest",
         "ingest_backend",
         "label_cli",
         "logredact",
+        "membership",
         "ops_ingest",
         "quarantine_flight",
         "rds_global_ca",
         "run_logs",
         "source_label",
+        "tables_cli",
+        "type_identity",
     )
 }
 
@@ -151,9 +162,6 @@ FLAT = {
     "epoch_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "membership_flight": "imports sources.postgres directly: waits on kind dispatch (D2)",
     "backfill2": "a deprecated alias of backfill's names (not an R6 shim): removed later",
-    "delete_source": "PostgreSQL and core in one module: a later split",
-    "membership": "PostgreSQL and core in one module: a later split",
-    "tables_cli": "PostgreSQL and core in one module: a later split",
     "store": "the store's kind dispatch (R7)",
     "source": "the source's kind dispatch (R7)",
     "ops_schema": "the notifier build embeds it by flat name (build_notifier.MODULES)",
@@ -162,13 +170,27 @@ FLAT = {
     "notifier": "the notifier build embeds it by flat name (build_notifier.MODULES)",
 }
 
-# A command's view of PostgreSQL from core: these modules (sources.postgres) may be imported
-# by core; the closure stops at them (their own imports are their package's business).
+# A command's view of PostgreSQL from core: exactly the modules (sources.postgres) core imports
+# (pinned both ways below, so a stale entry fails); the closure stops at them. Since D2 step 4f:
+# the adapter (kinds.py's factory), credentials (kinds.py, logredact), deploy_spec (kinds.py),
+# stream (bootstrap's frozen 0.4.0 re-export, until 0.5.0) and types (kinds.py only, since 4g).
 CAPABILITIES = {
     f"sources.postgres.{name}"
-    for name in ("adapter", "capture", "catalog", "chunks", "credentials", "deploy_spec", "faults",
-                 "marker", "reads", "retention", "session", "slots", "snapshot", "stream", "types")
+    for name in ("adapter", "credentials", "deploy_spec", "stream", "types")
 }  # fmt: skip
+# What PostgresAdapter's members import (pinned exactly below): each is held to
+# CAPABILITY_IMPORTS too, since the core reaches them through the adapter (D2 step 4f).
+MEMBER_TARGETS = {
+    f"sources.postgres.{name}"
+    for name in ("append_add", "capture", "capture_objects", "catalog", "chunks", "connect",
+                 "epoch", "faults", "marker", "positions", "preflight", "reads", "retention",
+                 "session", "slots", "snapshot", "stream")
+}  # fmt: skip
+# A member target outside the restriction, with its reason.
+MEMBER_TARGET_EXCEPTIONS = {
+    "sources.postgres.epoch": "the `identity` member reads epoch.identify; epoch.py is the epoch "
+    "command's own module and imports the ingest lease (core.log.ingest_log)",
+}
 # What a capability module may import besides its own package.
 CAPABILITY_IMPORTS = {
     "core.adapter",
@@ -275,7 +297,7 @@ def test_canary_core_reaching_postgresql_fails():
         "core.a": "def f():\n    from cdc_flight import pg_connect\n",
         "core.b": "from cdc_flight.core.c import x\n",
         "core.c": "import psycopg2\n",
-        "core.d": "from cdc_flight.sources.postgres import catalog\n",  # a capability: fine
+        "core.d": "from cdc_flight.sources.postgres import stream\n",  # a capability: fine
     }
 
     def imports_of(name):
@@ -298,9 +320,62 @@ def source_violations(name, text):
         if module.startswith(f"sources.{kind}") or module.startswith("core."):
             continue
         bad.add(module)  # a flat module, another kind, or the sources package itself
-    if name in CAPABILITIES:
+    if name in (CAPABILITIES | MEMBER_TARGETS) - set(MEMBER_TARGET_EXCEPTIONS):
         bad |= {m for m in ours if m.startswith("core.") and m not in CAPABILITY_IMPORTS}
     return bad
+
+
+def core_postgresql_imports():
+    """The sources.postgres modules core imports (any depth: function-level imports too)."""
+    found = set()
+    for name, path in MODULES.items():
+        if name.startswith("core.") and not is_shim(path):
+            found |= {m for m in imports(path.read_text())[0] if m.startswith("sources.postgres.")}
+    return found
+
+
+def adapter_member_imports():
+    """The sources.postgres modules each PostgresAdapter member (method or property) imports."""
+    tree = ast.parse(MODULES["sources.postgres.adapter"].read_text())
+    (cls,) = [n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "PostgresAdapter"]
+    found = set()
+    for member in cls.body:
+        if isinstance(member, ast.FunctionDef):
+            ours = imports(ast.unparse(member))[0]
+            found |= {m for m in ours if m.startswith("sources.postgres.")}
+    return found
+
+
+def test_capabilities_are_exactly_what_core_imports():
+    assert core_postgresql_imports() == CAPABILITIES
+
+
+def test_only_the_kind_registry_imports_the_postgresql_type_mapping():
+    """D2 step 4g: mirror and sql_fold take the mapping from the registry (kinds.mapping)."""
+    importers = {
+        name
+        for name, path in MODULES.items()
+        if name.startswith("core.")
+        and not is_shim(path)
+        and "sources.postgres.types" in imports(path.read_text())[0]
+    }
+    assert importers == {"core.kinds"}
+
+
+def test_member_targets_are_exactly_what_the_adapters_members_import():
+    assert adapter_member_imports() == MEMBER_TARGETS
+    # Exactly one exception: a second needs this line edited too.
+    assert set(MEMBER_TARGET_EXCEPTIONS) == {"sources.postgres.epoch"}
+
+
+def test_canary_a_member_target_importing_core_past_the_allowed_set_fails():
+    assert source_violations(
+        "sources.postgres.catalog", "from cdc_flight.core.apply import apply\n"
+    ) == {"core.apply.apply"}
+    assert (
+        source_violations("sources.postgres.epoch", "from cdc_flight.core.log import ingest_log\n")
+        == set()
+    )
 
 
 def test_a_source_package_imports_only_core_and_itself():
@@ -318,7 +393,7 @@ def test_canary_a_source_reaching_past_its_zone_fails():
     ) == {"sources.mysql"}
     assert source_violations("sources.postgres.epoch", "from cdc_flight import config\n") == set()
     assert source_violations(
-        "sources.postgres.catalog", "from cdc_flight.core.apply import apply\n"
+        "sources.postgres.stream", "from cdc_flight.core.apply import apply\n"
     ) == {"core.apply.apply"}
 
 

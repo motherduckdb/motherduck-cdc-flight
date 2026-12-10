@@ -157,7 +157,7 @@ WHY: Mapping[tuple[str, str], str] = {
 SOURCE: Mapping[str, tuple[str, int]] = {
     "core.log.ingest_common:LogBase.register": ("spec", 1),
     "core.log.ingest_common:LogBase.record_created": ("spec", 1),
-    "delete_source:delete_source.action": ("spec", 2),
+    "core.actions.delete_source:delete_source.action": ("spec", 2),
     "core.log.ingest_log2:IngestLog2.begin_epoch": ("spec", 1),
     # The source lease: spec'd by reference (its SQL shared with every ingest run).
     "core.log.ingest_common:GUARD": ("lease", 1),
@@ -187,16 +187,18 @@ TABLES: Mapping[str, tuple[str, int]] = {
     "core.log.ingest_log2:IngestLog2._record_keys": ("out_of_scope", 4),
     # Column exclusion's registry state, with its recorded change (exclusion.py).
     "core.log.ingest_log2:IngestLog2._write_exclusion_changes": ("out_of_scope", 1),
+    # An invalid cell's hold: a key cut, as _record_keys writes one (MySQL).
+    "core.log.ingest_log2:IngestLog2._write_invalid_holds": ("out_of_scope", 1),
     "core.log.ingest_log2:IngestLog2.activate_member": ("out_of_scope", 2),
     "core.log.ingest_log2:IngestLog2.append": ("out_of_scope", 1),
-    "membership:_add": ("out_of_scope", 1),
-    "membership:_add_append": ("out_of_scope", 1),
-    "membership:_relabel": ("out_of_scope", 1),
-    "membership:remove_table.action": ("out_of_scope", 1),
+    "core.actions.membership:_add": ("out_of_scope", 1),
+    "core.actions.membership:_add_append": ("out_of_scope", 1),
+    "core.actions.membership:_relabel": ("out_of_scope", 1),
+    "core.actions.membership:remove_table.action": ("out_of_scope", 1),
     # Column exclusion's list: with the registration ("Enable"), and the "Change excluded
     # columns" action (exclusion.py).
-    "membership:add_table.action": ("out_of_scope", 1),
-    "membership:exclude_columns.action": ("out_of_scope", 1),
+    "core.actions.membership:add_table.action": ("out_of_scope", 1),
+    "core.actions.membership:exclude_columns.action": ("out_of_scope", 1),
     "core.log.retention_common:RetentionBase.statements": ("out_of_scope", 1),  # upgrade DDL
 }
 PINS: Mapping[str, tuple[str, int]] = {
@@ -207,11 +209,11 @@ PINS: Mapping[str, tuple[str, int]] = {
     "core.log.retention_common:RetentionBase.advance": ("spec", 1),
     "core.log.retention2:Retention2.advance": ("spec", 1),
     "core.log.retention_common:RetentionBase._release": ("spec", 2),
-    "membership:_release_pins": ("spec", 1),
+    "core.actions.membership:_release_pins": ("spec", 1),
 }
 # The only statements that may assign these {s}source columns (INSERT or SET):
 SOURCE_COLUMN_WRITERS: Mapping[str, Mapping[str, int]] = {
-    "lifecycle": {"delete_source:delete_source.action": 2},
+    "lifecycle": {"core.actions.delete_source:delete_source.action": 2},
     "epoch": {
         "core.log.ingest_common:LogBase.register": 1,
         "core.log.ingest_log2:IngestLog2.begin_epoch": 1,
@@ -219,7 +221,7 @@ SOURCE_COLUMN_WRITERS: Mapping[str, Mapping[str, int]] = {
     "slot_name": {
         "core.log.ingest_common:LogBase.register": 1,
         "core.log.ingest_log2:IngestLog2.begin_epoch": 1,
-        "delete_source:delete_source.action": 1,
+        "core.actions.delete_source:delete_source.action": 1,
     },
     # Replica capture: the mode and the standby's timeline, written once.
     "heartbeat_writer": {"core.log.ingest_common:LogBase.register": 1},

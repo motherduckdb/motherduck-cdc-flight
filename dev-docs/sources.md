@@ -51,6 +51,47 @@ class SourceAdapter(Protocol):
     def chunk_reader(self, session, table, columns, keys, types, **options) -> ChunkReader  # since B1
     def describe(self, session, tables) -> dict     # table -> TableFacts (stable relation id, key, columns)
     def catalog_facts(self, session, relation_ids, *, keys_only=False) -> dict  # since R5
+    # Since D2 step 4: backfill's reads, every kind.
+    def relation_name(self, session, relation_id) -> list   # at most one (namespace, name); [] once gone
+    def columns(self, session, relation_id) -> list         # (name, type_id, type_modifier, type_text)
+    def key(self, session, relation_id) -> list | None
+    def row_security_refusal(self, session, table, relation_id, *, named=True) -> str | None
+    def primary_position(self, session) -> Position         # backfill's B, before its marker
+    # Since D2 step 4: the append snapshot, every kind (one without append_snapshot refuses).
+    def append_refusal(self, session, config, relation_id) -> str | None
+    def table_refusal(self, session, config, relation_id, columns=None, excluded=()) -> str | None
+    def begin_snapshot(self, config, *, label, wait) -> SourceSnapshot
+    # Since D2 step 4c: ingest's and bootstrap's reads, every kind.
+    def source_binding(self, config) -> tuple               # (log_format.Binding, major) from the stream session
+    def label_guard(self, session) -> Guard                 # never raises; Guard(failed=True) withholds
+    def live_columns(self, session, relation_id) -> list    # (position, name, type_id, column_count); [] once gone
+    def observed_captures(self, session, base, current, epoch, *, extra=(), role=PRIMARY) -> list  # display only
+    # Since D2 step 4d: delete-source's reads and drops, every kind.
+    def capture_objects(self, session, config) -> dict      # what delete-source decides from (read only)
+    def drop_capture_object(self, session, item) -> None    # only delete-source, after its guard
+    # Since D2 step 4e: table membership's reads and the type identity report's, every kind.
+    def resolve(self, session, namespace, name)             # None, or `found`: core reads only found[0]
+    def validate_table(self, session, name, found, **options) -> dict  # or PreflightError with the remedy
+    def captured(self, session, capture_set, relation_id) -> bool      # in the capture set (the publication)
+    def append_add_refusal(self, session, capture_set, table, found, *, where) -> str | None
+    def source_types(self, session, relation_ids) -> dict  # {relation_id: {name: (type_id, type_modifier)}}
+    def capture_add_remedy(self, capture_set, table, *, where) -> str  # since 4f: keyed add's "not captured" text
+    faults      # property (K2): STOPPED, DRIVER_ERROR, recovery_conflict(exc, session), database_dropped(exc),
+                # in_use(exc) (since 4d: a drop refused while a reader holds the object)
+    standby     # property: read-replica mode's steps, PostgreSQL only; SourceMismatch without `standby`
+    replica     # property (since 4c): ingest's B read and diagnostics, bootstrap's adopted-slot warning;
+                # PostgreSQL only, apart from `standby` so backfill and ingest keep their own reach
+
+class SourceSnapshot(Protocol):                      # since D2 step 4
+    position: Position                               # the exact cut C
+    def attach(self) -> None                         # open the read at the snapshot, then release the hold
+    def refusal(self, relation_id, columns=None, excluded=()) -> str | None
+    def size(self, relation_id) -> int               # bytes
+    def guarded(self, check_session, relation)       # context manager; null without row_security
+    def rows(self, columns, namespace, name)         # context manager: a cursor, fetchmany gives text cells
+    def batch_timeout(self, seconds) -> None
+    def commit(self) -> None
+    def close(self) -> None
 
 class ChangeStream(Protocol):                       # since R4
     def check(self, verify, regular) -> None
@@ -79,8 +120,23 @@ class Chunk:                                         # frozen dataclass
 session it was given. The reader owns that transaction (its settings come first); the caller owns the
 session's lifetime. `table` is (relation id, schema, name); `options` carry the statement timeout, the byte
 cap and, on a standby, the generation's persisted replay bound and pin, which the reader checks before the read.
-Backfill builds the reader (`chunks.KeyedChunks`) directly, as commands import the capability modules they use;
-the adapter's `chunk_reader` delegates to the same class and has no caller until the source kind dispatch.
+Backfill builds the reader through the adapter's `chunk_reader` (since D2 step 4a), which delegates to
+`chunks.KeyedChunks`.
+
+**Backfill's reads and the append snapshot** (since D2 step 4; backfill, the append copy and the standby
+copy call them since 4a, through the adapter cli's backfill entry builds). Each PostgreSQL member delegates to the function backfill calls today (`reads`, `snapshot`), so the
+SQL text stays byte-identical. `connect`'s purposes are "read" (value formats checked), "chunks" (each read
+in its own transaction under its own statement timeout) and "plain" (no checks); any other raises. `columns`' type_id and type_modifier are the kind's
+own, read only by its TypeMapping. `primary_position` is the writer's position; `current_position` is the
+position for the run's role, which a kind without `standby` may return from both. The snapshot handle has no
+slot, snapshot name or transaction id. `begin_snapshot` takes the cut and holds it (PostgreSQL: a temporary
+slot with EXPORT_SNAPSHOT), `attach` opens the read and then releases the hold, and `commit` ends the read.
+Its `rows` cells are in the text form the kind's TypeMapping casts from. A kind without `append_snapshot`
+returns the capability text from the two refusals, and `begin_snapshot` raises SnapshotRefused.
+`adapter.standby` is PostgreSQL's read-replica path, outside the frozen surface: `open` (the replication
+connection) and `export` are separate steps, so an export that fails leaves the handle for the core's
+recovery-conflict check (`session_of`) and its `close`; the replay position is read inside the snapshot
+before the export is released.
 
 **The stream** (since R4): ingest's loop drives it. `open_stream` connects without starting; `fence(lsn)`
 runs before every status value the stream sends. `check` runs the session checks before streaming: the core's
@@ -95,7 +151,8 @@ stream from against the durable checkpoint `confirmed`. The adapter returns the 
 or raises `SourceMismatch` when its history is gone, it was invalidated, or it's ahead of the checkpoint
 (resync required), and `LeaseBusy` when another reader holds it (the run reports busy). PostgreSQL: the slot
 (`sources/postgres/retention.py`), reading a standby's recovery-conflict columns when the heartbeat writer is
-external.
+external. Ingest calls it as `adapter.retention` (since D2 step 4b), through the adapter cli's ingest entry
+builds and passes to `run_once`.
 
 **The message a stream yields.** For formats 2 and 3, `StreamItem.message` is the pgoutput-shaped dict that
 `Spool.feed_decoded` reads, and `StreamItem.payload` is the pgoutput bytes. The dict's keys and kinds are
@@ -149,7 +206,32 @@ imports nothing else of the source's code):
 - `cast_sql(expr, dtype, revision)`;
 - `kept(old, new)`: the widenings the mirror keeps;
 - key canonicalization (for example, a float key's `-0` is `0`);
-- its type-mapping revisions.
+- `negative_zero` (since D2 step 4g): the kind's text for float -0, or None. Both folds read it: the Python
+  fold's `canonical_key` and the SQL fold's float-key CASE, which None omits. PostgreSQL's is `"-0"`;
+- its type-mapping revisions, from the numbers core names (`core/adapter.py`: `TEXT_TYPES`, `NATIVE`,
+  `TYPE_MAPPINGS`, since 4g).
+
+Mirror and the SQL fold take the mapping from the registry, and core imports `sources/postgres/types.py` only
+through kinds.py's factory.
+
+**The store's kind** (since D2 step 4h). Every TypeMapping lookup in core takes the kind the store records
+(`protocol_v2.source_kind`), never the running build's.
+- The objects that open a store keep it as `.kind`: apply's and backfill's `UnitReader`, and the log
+  (`IngestLog2`). It's read with the store's own row and normalized by `kinds.check`, where NULL means
+  `postgres`, and there's no default.
+- A reader and a log on one store must agree.
+- Ingest and backfill refuse (SourceMismatch) when the source adapter's kind isn't the store's.
+- `kinds.mapping(kind)` needs a kind: None raises.
+- `tests/test_type_mapping_fold.py` finds any core lookup without the store's kind, and
+  `tests/test_store_kind_sites.py` drives each site with a test-only kind.
+
+**The outside contract.** For a caller outside the package, the frozen 0.4.0 functions keep their signatures:
+mirror's `canonical_key`, `descriptor_columns`, `kept_dtype`, `reconcile` and `fold`; mirror2's `fold`; sql_fold's
+`float_keys`, `fold_sql` and `source_sql`; and sql_path's `decide` and `SqlImages`.
+- Each takes an optional keyword `kind`. Omitting it (`LEGACY`) gets PostgreSQL's mapping, as in 0.4.0.
+- `core.adapter.mapping(None)` is also PostgreSQL's.
+- Core itself always passes the store's kind.
+- Both defaults retire at 0.5.0.
 
 ## Conventions every adapter maps into
 
@@ -202,6 +284,10 @@ that also serves as a model of every method).
   PostgreSQL resumes silently from a slot's confirmed point when asked to start earlier, so its refusal is
   `retention`'s.
 - A different server has a different identity (the core's identity check raises `SourceMismatch`).
+- Backfill's reads name a table by its relation id until it's dropped, list its columns in order and its
+  key, and `primary_position` moves past each commit.
+- An append snapshot reads exactly the rows committed before its position, as text cells.
+- `standby` is offered only by a kind with the capability; `faults` has K2's shape.
 
 ## Errors
 
@@ -242,7 +328,9 @@ An adapter is a set of capability modules, one per thing a command asks of the s
 PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
 - `stream.py`: open, check, start, read and acknowledge the change stream;
 - `retention.py`: the capture's health against the checkpoint;
-- `catalog.py`: catalog facts and the current position;
+- `catalog.py`: catalog facts, the current position, a table's live columns, add-table's table
+  resolution and validation (with the owner's REPLICA IDENTITY remedies), and the columns' source
+  types for the type identity report (`source_types`);
 - `marker.py`: the change marker: backfill's generation marker and ingest's heartbeat (the same upsert);
 - `slots.py`: slot and standby observation for the operations Dive, and a standby run's B read;
 - `session.py`: a run's regular connection, the source's preflight, the source label's guard, and the
@@ -270,19 +358,61 @@ PostgreSQL, these files live in `src/cdc_flight/sources/postgres/`:
   with up to three attempts total. The classifier requires SQLSTATE `XX000` and the matching
   catalog error text. PG13 uses `for relid`; PG14–18 use `for relation OID`. Other errors
   propagate. `tests/test_capture_paths.py` and `tests/test_decode_wedge.py` pin these paths
-  and the error handling;
+  and the error handling. It also reads whether a table is in the publication, and writes the owner's
+  ALTER PUBLICATION statement, for add-table;
+- `append_add.py`: append add-table's source checks (the protocol's `append_add_refusal`, since 4e): a key,
+  a unique index that can be one, the append checks with the REPLICA IDENTITY FULL and publication
+  remedies, then the publication. Core keeps the registry's checks. It is a module of its own so only
+  table-membership and `cdc-flight-tables` reach it;
+- `capture_objects.py`: delete-source's reads of the capture objects (the slots, the publication
+  and the heartbeat table, and whether this role may drop them) and their drops. Core
+  `delete_source` decides what is ours to drop and is the only caller of the adapter's
+  `drop_capture_object`, whose PostgreSQL member is the only caller of `drop_object` (since 4d). It is kept
+  apart from `capture.py`, which preflight, ingest, epoch and table-membership import, so those
+  commands never reach these drops;
 - and the type mapping, `types.py`.
 
-The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol, for
-conformance tests. It only delegates.
+The adapter class (`sources/postgres/adapter.py`) is the composite that satisfies the protocol. It only
+delegates. Core moves onto it one capability at a time (D2 step 4): backfill since 4a, ingest's retention
+check since 4b, ingest, its backend and bootstrap (preflight's and ingest's entry) since 4c,
+delete-source since 4d, and table-membership and `cdc-flight-tables` since 4e; the other
+commands still import the capability modules they use. `PostgresAdapter.pgoutput` (the format-2 binding
+verify's extension inventory) is PostgreSQL only and outside the protocol. A run's role (`role_of`, from the
+configured heartbeat writer) is core's, in `core/adapter.py`.
 
-- **A command imports only the capability modules it uses, never the composite.** The authority scan
-  follows imports, including function-level ones, so a command that imported the composite would reach
-  every capability's writes. For example, backfill would reach slot creation.
-- A test pins that no command reaches the composite, and the authority registry pins each command's
-  reach and write sites.
+- **A command never imports the composite.** The authority scan follows imports, including function-level
+  ones, so an import of the composite would put every capability's writes in the command's reach (backfill
+  would reach slot creation). A command reaches it only through the adapter factory, by member (below).
+- A test pins which commands reach the adapter module (backfill and ingest, which build one, and preflight,
+  which shares ingest's entry function), and the authority
+  registry pins each command's reach and write sites.
 - A new source keeps the same split. Any future dispatch between source kinds must keep
   its imports visible to the authority scan, which rejects computed imports.
+
+**The adapter factory** (`Kind.adapter` in `core/kinds.py`) is the one path to a kind's adapter. Core
+moves onto it one capability at a time. The authority scan (`tests/authority_scan.py`) counts its
+reach by the members a command uses, never by the whole class:
+- **The factory's import is no edge from kinds.py.** A factory is a bare import and `return Class()`.
+- **Building an adapter** (`adapter = kind.adapter()`, only in a cli ENTRY function) reaches the
+  adapter module's module-level imports. That's every import outside a member's body.
+- **Each use of `adapter.X` or `<expr>.adapter.X`** reaches member X's imports in every registered
+  kind's class, with `self.Y` inside a member counting as Y. An adapter class has no base.
+- **An adapter travels only as `adapter`:** a parameter `adapter`, a keyword `adapter=adapter`, or
+  `<obj>.adapter = adapter`. Any other move fails the scan:
+  - another name;
+  - a positional argument;
+  - `return` or `yield`;
+  - `getattr`, `setattr` or `vars`;
+  - a container.
+
+  Only kinds.py names an adapter module or class.
+- **Nothing outside the registry names a registry factory** (`_postgres_adapter`), and no code
+  spells `'adapter'` as a string (docstrings aside). A string would let `getattr`, `vars`,
+  `operator.attrgetter` or a subscript build an adapter the scan can't see.
+- **kinds.py itself is held to these rules,** except for the `Kind.adapter` field,
+  `Kind(adapter=<factory>)` and the factories' bodies.
+- **Every member core uses is defined on every registered class.** A kind without the capability
+  refuses, or returns None, through the member.
 
 ## The layout
 
@@ -293,8 +423,8 @@ conformance tests. It only delegates.
   - A computed import (`importlib`) in core is a test failure, because the closure can't follow it.
 - **`cdc_flight/sources/postgres/`:** the capability modules, and the PostgreSQL modules moved whole:
   - `epoch`, `ca` (was `pg_ca`), `connect` (was `pg_connect`), `pgoutput`, `positions`, `preflight`,
-    `rds_global_ca`, `replication`, `row_security`, `source_label`, `standby`, `text_settings` and
-    `type_identity`;
+    `rds_global_ca`, `replication`, `row_security`, `source_label`, `standby` and `text_settings`
+    (`type_identity` moved to `core/apply/` in the 0.5.0 module cleanup; its old path is an alias);
   - `ssh_tunnel`, which is PostgreSQL transport: it imports `psycopg2` and the CA module.
 - **Flat (`cdc_flight/*.py`):** a pinned set, each with its reason in `tests/test_layout.py`:
   - `cli` and `run_logs`, which deployed stubs import by name;

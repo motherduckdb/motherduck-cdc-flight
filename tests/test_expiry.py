@@ -21,6 +21,7 @@ from cdc_flight.core.log import expiry
 from cdc_flight.core.log.compact import run_compaction
 from cdc_flight.core.log.retention import generation_owner, table_owner
 from cdc_flight.core.runtime.config import BackfillConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 
 def on(h, **options):
@@ -283,7 +284,9 @@ def test_generations_expire_by_their_own_rules(stores, tmp_path):
     days_log(h, ["20260101", "20260102"])
     rel = rel_of(h, "third")
     # As a backfill's initialize leaves the mirror (lease and staging columns).
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     # Pinned strictly below day 1's high (at the epoch start): an old sealed day it still
     # needs. A pin equal to the high has read the day (lag judges by unread data).
     add_generation(h, rel, "active", "snapshotting", 0)
@@ -327,7 +330,9 @@ def test_an_invariant_violation_failing_one_generation_spares_the_rest_of_the_ru
     h = Harness(stores, tmp_path)
     days_log(h, ["20260101", "20260102"])
     rel = rel_of(h, "third")
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     add_generation(h, rel, "bad", "snapshotting", 0)
     stall(h, generation_owner("bad"))
     add_generation(h, rel, "ended", "failed", 0)
@@ -411,7 +416,9 @@ def test_a_generation_failed_without_its_claim_is_reported_not_raised(stores, tm
     h = Harness(stores, tmp_path)
     days_log(h, ["20260101", "20260102"])
     rel = rel_of(h, "third")
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     add_generation(h, rel, "orphan", "snapshotting", 0)
     h.store.con.execute(f"DELETE FROM {h.apply.mirror}._cdc.backfills")
     stall(h, generation_owner("orphan"))
@@ -433,7 +440,9 @@ def test_a_published_generation_with_a_pending_transfer_keeps_its_pin(stores, tm
     h = Harness(stores, tmp_path)
     days_log(h, ["20260101", "20260102"])
     rel = rel_of(h, "items")
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     add_generation(h, rel, "published", "published", h.log.checkpoint(), current=True)
     h.store.con.execute(
         f"UPDATE {h.apply.mirror}._cdc.apply_state SET applied_through_lsn=? WHERE relation_id=?",
@@ -588,7 +597,9 @@ def test_a_superseded_table_pin_never_touches_the_new_mirror(stores, tmp_path):
     completes the transfer."""
     h = Harness(stores, tmp_path)
     rel = lagging(h, "items")
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     add_generation(h, rel, "fresh", "published", h.log.checkpoint(), current=True)
     h.store.con.execute(
         f"UPDATE {h.apply.mirror}._cdc.apply_state SET applied_through_lsn=? WHERE relation_id=?",
@@ -611,7 +622,9 @@ def test_a_conflict_while_failing_a_generation_rolls_it_back(stores, tmp_path):
     h = Harness(stores, tmp_path)
     days_log(h, ["20260101", "20260102"])
     rel = rel_of(h, "third")
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     add_generation(h, rel, "active", "snapshotting", 0)  # the epoch start: below day 1's high
     stall(h, generation_owner("active"))
 

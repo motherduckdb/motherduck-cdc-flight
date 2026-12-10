@@ -16,7 +16,12 @@ from authority_scan import (
     _cli_roots,
     _imports,
     _source,
+    adapter_class,
+    adapter_moves,
+    adapter_registry,
+    adapter_uses,
     build_flight,
+    closure,
     dynamic_imports,
     flight_modules,
     reach,
@@ -252,11 +257,19 @@ def check_budgets(budgets, resolver=resolve, tests_in=functions_in, anchors_in=d
 REACH = {command: reach(command) for command in COMMANDS}
 
 
-def test_no_command_reaches_the_composite_adapter():
-    """A command imports the source capabilities it uses (sources.postgres.stream, retention,
-    catalog, ...), never the composite PostgresAdapter, whose delegation would make every
-    command that touches it reach every capability's writes (dev-docs/sources.md)."""
-    assert {c for c in COMMANDS if "sources.postgres.adapter" in REACH[c]} == set()
+def test_a_command_reaches_the_adapter_module_only_where_it_builds_one():
+    """The composite adapter's module joins a command's reach only where its cli entry builds
+    one (backfill since D2 step 4a; ingest since 4b, whose entry `main` preflight shares;
+    delete-source since 4d; table-membership since 4e), and then
+    only with its module-level imports: each member's imports count where a member is used
+    (authority_scan, member-level reach)."""
+    assert {c for c in COMMANDS if "sources.postgres.adapter" in REACH[c]} == {
+        "backfill",
+        "delete-source",
+        "ingest",
+        "preflight",
+        "table-membership",
+    }
 
 
 def test_every_site_is_listed_and_reachable():
@@ -413,6 +426,219 @@ def test_canary_a_module_reached_only_through_a_function_level_import_is_scanned
     assert list(_imports(ast.parse(fake))) == ["hidden_mod"]
 
 
+# --- the adapter: member-level reach (D2 step 4) -------------------------------------------
+
+
+def test_an_adapter_travels_only_as_adapter():
+    """Every src module handles an adapter only as `adapter.X`, `adapter=adapter`,
+    `<obj>.adapter = adapter`, a parameter `adapter`, or `adapter = kind.adapter()` in a cli
+    ENTRY function, and only kinds.py's factory names an adapter module or class: so each
+    command's reach counts exactly the members it uses."""
+    errors = []
+    for path in src_files():
+        errors += adapter_moves(dotted(path), path.read_text())
+    assert errors == []
+
+
+def test_every_member_src_uses_is_on_every_registered_adapter():
+    """No exception list: a kind without a capability refuses (or returns None) through the
+    member, which every registered class defines."""
+    used = set()
+    for path in src_files():
+        used |= adapter_uses(ast.parse(path.read_text()))[1]
+    for module, cls in adapter_registry().values():
+        members = adapter_class(module, cls)[1]
+        assert used <= set(members), (module, sorted(used - set(members)))
+
+
+CANARY_KINDS = """
+def _canary_adapter():
+    from cdc_flight.canary_adapter import CanaryAdapter
+
+    return CanaryAdapter()
+
+
+KINDS = {"canary": Kind(adapter=_canary_adapter)}
+"""
+CANARY_ADAPTER = """
+from cdc_flight import canary_top
+
+
+def helper():
+    from cdc_flight import canary_helper
+
+
+class CanaryAdapter:
+    types = None
+
+    def read(self, session):
+        from cdc_flight import canary_read
+
+    def write(self, session):
+        from cdc_flight import canary_write
+
+    def both(self, session):
+        self.write(session)
+"""
+CANARY_REGISTRY = {"_canary_adapter": ("canary_adapter", "CanaryAdapter")}
+
+
+def canary_reach(**modules):
+    texts = {"core.kinds": CANARY_KINDS, "canary_adapter": CANARY_ADAPTER, **modules}
+    return closure(set(modules), source=lambda name: texts.get(name, ""))
+
+
+def test_canary_the_registry_factory_is_no_edge():
+    assert canary_reach(canary_mod="from cdc_flight.core import kinds\n") == {
+        "canary_mod",
+        "core",
+        "core.kinds",
+    }
+
+
+def test_canary_building_an_adapter_reaches_its_module_level_imports_only():
+    found = canary_reach(canary_mod="def main(kind):\n    adapter = kind.adapter()\n")
+    assert {"canary_adapter", "canary_top", "canary_helper"} <= found  # R2: helper()'s import
+    assert not {"canary_read", "canary_write"} & found
+
+
+def test_canary_a_member_brings_only_its_own_imports():
+    found = canary_reach(canary_mod="def f(adapter):\n    adapter.read(1)\n")
+    assert "canary_read" in found and "canary_write" not in found
+    found = canary_reach(canary_mod="def f(self):\n    self.adapter.read(1)\n")  # R5
+    assert "canary_read" in found and "canary_write" not in found
+
+
+def test_canary_a_namespace_members_whole_module_closure_counts():
+    """D2 step 4c: a namespace property (adapter.replica: slots.Replica)
+    brings its module's whole closure, so a write imported by any step of the namespace's
+    module, or anything it imports, is in the reach of a command that uses the namespace."""
+    adapter = CANARY_ADAPTER + (
+        "\n    @property\n    def replica(self):\n"
+        "        from cdc_flight.canary_ns import Replica\n\n        return Replica\n"
+    )
+    namespace = (
+        "class Replica:\n    @staticmethod\n    def read(session):\n"
+        "        from cdc_flight import canary_ns_write\n"
+    )
+    texts = {
+        "core.kinds": CANARY_KINDS,
+        "canary_adapter": adapter,
+        "canary_ns": namespace,
+        "canary_mod": "def f(adapter):\n    adapter.replica.read(1)\n",
+    }
+    found = closure({"canary_mod"}, source=lambda name: texts.get(name, ""))
+    assert {"canary_ns", "canary_ns_write"} <= found
+    assert "canary_write" not in found  # still only the member used, not the whole class
+
+
+def test_canary_self_y_inside_a_member_counts_as_y():
+    assert "canary_write" in canary_reach(canary_mod="def f(adapter):\n    adapter.both(1)\n")
+
+
+def test_canary_a_member_missing_from_a_registered_class_fails():
+    with pytest.raises(ValueError, match="no member 'drop'"):
+        canary_reach(canary_mod="def f(adapter):\n    adapter.drop(1)\n")
+
+
+def test_canary_an_adapter_class_with_a_base_fails():
+    with pytest.raises(ValueError, match="has no base"):
+        adapter_class("canary_adapter", "CanaryAdapter", source=lambda name: (
+            "class Base:\n    pass\nclass CanaryAdapter(Base):\n    pass\n"
+        ))  # fmt: skip
+
+
+def test_canary_a_factory_that_does_more_than_import_and_return_fails():
+    kinds = CANARY_KINDS.replace("return CanaryAdapter()", "return CanaryAdapter(1)")
+    with pytest.raises(ValueError, match="bare import"):
+        adapter_registry(source=lambda name: kinds)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "from cdc_flight.canary_adapter import CanaryAdapter\n",  # R4
+        "def f(kind):\n    return CanaryAdapter()\n",  # R4
+        "def f(kind):\n    adapter = kind.adapter()\n",  # built outside cli
+        "def f(adapter):\n    a = adapter\n",
+        "def f(adapter):\n    g(adapter)\n",
+        "def f(adapter):\n    return adapter\n",
+        "def f(adapter):\n    yield adapter\n",
+        "def f(adapter):\n    g(*adapter)\n",
+        "def f(adapter):\n    g([adapter])\n",
+        "def f(adapter):\n    partial(g, adapter=adapter)\n",
+        "def f(adapter):\n    getattr(adapter, 'read')\n",
+        "def f(o, adapter):\n    setattr(o, 'adapter', adapter)\n",
+        "def f(adapter):\n    vars(adapter)\n",
+        "def f(adapter):\n    adapter.__dict__\n",
+        "def f(self):\n    a = self.adapter\n",
+        "from cdc_flight.core import adapter\n",
+        # A registry factory named or reached by a string (D2 step 4):
+        "from cdc_flight.core.kinds import _canary_adapter\nx = _canary_adapter()\n",
+        "def f(kinds):\n    x = kinds._canary_adapter()\n",
+        "def f(kind):\n    x = vars(kind)['adapter']()\n",
+        "def f(kind):\n    x = kind.__dict__['adapter']()\n",
+        "def f(kind):\n    x = operator.attrgetter('adapter')(kind)()\n",
+    ],
+)
+def test_canary_each_other_move_of_an_adapter_fails(text):
+    assert adapter_moves("canary_mod", text, CANARY_REGISTRY) != []
+
+
+def test_canary_kinds_py_may_hold_the_registry_but_not_hand_out_adapters():
+    """F2: kinds.py is exempt only for the Kind.adapter field, Kind(adapter=<factory>) and
+    the factories' bodies; a helper there that builds an adapter fails like anywhere else."""
+    registry = """
+class Kind:
+    adapter: object = None
+
+
+def _canary_adapter():
+    from cdc_flight.canary_adapter import CanaryAdapter
+
+    return CanaryAdapter()
+
+
+KINDS = {"canary": Kind(adapter=_canary_adapter)}
+"""
+    assert adapter_moves("core.kinds", registry, CANARY_REGISTRY) == []
+    helper = registry + "\n\ndef make(kind):\n    return kind.adapter()\n"
+    assert adapter_moves("core.kinds", helper, CANARY_REGISTRY) != []
+    direct = registry + "\n\ndef make():\n    return _canary_adapter()\n"
+    assert adapter_moves("core.kinds", direct, CANARY_REGISTRY) != []
+
+
+@pytest.mark.parametrize(
+    "module, text",
+    [
+        ("canary_mod", "def f(adapter):\n    adapter.read(1)\n"),
+        ("canary_mod", "def f(adapter):\n    g(adapter=adapter)\n"),
+        ("canary_mod", "def f(self, adapter):\n    self.adapter = adapter\n"),
+        ("canary_mod", "def f(self):\n    self.adapter.read(1)\n"),
+        ("cli", "def backfill_main(args):\n    adapter = kind.adapter()\n"),
+        ("core.ops.tables_cli", "def main():\n    adapter = kind.adapter()\n"),  # 4e
+    ],
+)
+def test_canary_the_allowed_moves_pass(module, text):
+    assert adapter_moves(module, text, CANARY_REGISTRY) == []
+
+
+@pytest.mark.parametrize(
+    "module, text",
+    [
+        ("core.ops.tables_cli", "def _types(args):\n    adapter = kind.adapter()\n"),
+        ("core.ops.label_cli", "def main():\n    adapter = kind.adapter()\n"),
+        ("core.actions.membership", "def add_table():\n    adapter = kind.adapter()\n"),
+        ("cli", "def helper(args):\n    adapter = kind.adapter()\n"),
+    ],
+)
+def test_canary_a_build_outside_the_builder_sites_fails(module, text):
+    """D2 step 4e: the one builder outside cli's ENTRY functions is core.ops.tables_cli:main.
+    Another function there, a `main` elsewhere, a non-cli module and a non-ENTRY cli function
+    all fail."""
+    assert adapter_moves(module, text, CANARY_REGISTRY) != []
+
+
 # Modules no Flight command imports, each with its reason. A stale entry (a module that
 # is now reached, or one that no longer exists) fails.
 NOT_REACHED = {
@@ -426,9 +652,9 @@ NOT_REACHED = {
     "alert_view": "the alerts view's SQL, installed by the deploy script (the notifier inlines it)",
     "notifier": "the notifier Flight, built self-contained by scripts/build_notifier.py (no package install)",
     "core.ops.label_cli": "the cdc-flight-label CLI, run outside a Flight",
-    "tables_cli": "the cdc-flight-tables CLI, run outside a Flight",
+    "core.ops.tables_cli": "the cdc-flight-tables CLI, run outside a Flight",
     "core.ops.ops_init": "explicit ops schema initialization, run by an operator",
-    "sources.postgres.type_identity": "the pre-deploy type identity report, run by an operator",
+    "core.apply.type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
     "store": "the executable protocol model, for tests",
     # MySQL's deploy pieces, until the adapter registers the kind in core.kinds (which then reaches
@@ -436,8 +662,6 @@ NOT_REACHED = {
     "sources.mysql": "MySQL's package, not registered in core.kinds yet",
     "sources.mysql.deploy_spec": "MySQL's deploy spec, not registered in core.kinds yet",
     "sources.mysql.credentials": "MySQL's DSN parser, not registered in core.kinds yet",
-    "sources.postgres.adapter": "the composite SourceAdapter, for conformance tests: commands import "
-    "the capability modules they use, never it (test_no_command_reaches_the_composite_adapter)",
 }
 
 

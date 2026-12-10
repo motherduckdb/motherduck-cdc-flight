@@ -22,6 +22,7 @@ from cdc_flight.core.backfill import table_actions
 from cdc_flight.core.backfill.table_actions import ActionResult, Refused, parse_lsn
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import ApplyConfig, lsn_text
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 TABLE = "public.orders"
 OWNER = af.Owner(
@@ -544,8 +545,8 @@ def test_specs_keys_and_decision_fields_are_pinned():
 # observation carries the unit position, and drain_required returns before any fence,
 # consume or registry change). ----------------------------------------------------------
 
-from cdc_flight import membership  # noqa: E402
 from cdc_flight import membership_flight as mf  # noqa: E402
+from cdc_flight.core.actions import membership  # noqa: E402
 
 MEMBER_OWNER = mf.Owner(
     "src",
@@ -609,7 +610,18 @@ class FakeMembership:
         monkeypatch.setattr(membership, "add_table", self.add_table)
 
     def add_table(
-        self, log, apply, pg, publication, table, *, dry_run=False, check=None, consume=None, wait=0
+        self,
+        log,
+        apply,
+        pg,
+        publication,
+        table,
+        *,
+        adapter,
+        dry_run=False,
+        check=None,
+        consume=None,
+        wait=0,
     ):
         unit = dict(self.position)
         if unit.get("partial"):  # before any read, fence, consume or registry change
@@ -731,6 +743,7 @@ def remove(core, *, dry_run, preview=None):
         owner=MEMBER_OWNER,
         trigger=Trigger(),
         wait=0,
+        adapter=PostgresAdapter(),
     )
 
 
@@ -890,11 +903,11 @@ class RealAddCore:
                 raise RuntimeError("crashed with a durable open prefix")
 
         with pytest.raises(RuntimeError, match="durable open prefix"):
-            self.run_once(self.config, self.log, fault=crash)
+            self.run_once(self.config, self.log, fault=crash, adapter=PostgresAdapter())
         assert self.log.unit_position()["partial"]
 
     def drain(self):
-        assert self.run_once(self.config, self.log).status == "drained"
+        assert self.run_once(self.config, self.log, adapter=PostgresAdapter()).status == "drained"
         assert not self.log.unit_position()["partial"]
 
     def complete_unit(self):
@@ -941,6 +954,7 @@ def add(core, *, dry_run, preview=None):
         owner=core.owner,
         trigger=Trigger(),
         wait=0,
+        adapter=PostgresAdapter(),
     )
 
 
@@ -1181,7 +1195,7 @@ class RealEpochCore:
                 raise RuntimeError("crashed with a durable open prefix")
 
         with pytest.raises(RuntimeError, match="durable open prefix"):
-            run_once(self.config, self.log, fault=crash)
+            run_once(self.config, self.log, fault=crash, adapter=PostgresAdapter())
         self.position = self.log.unit_position()
         assert self.position["partial"] and self.position["open_chunks"] > 0, self.position
         assert af.ensure_previews(self.log)
@@ -1405,7 +1419,7 @@ def test_epoch_decision_fields_are_pinned():
 # Delete source (the core; its drop list stays PostgreSQL objects only). -----------
 
 from cdc_flight import delete_source_flight as df  # noqa: E402
-from cdc_flight.delete_source import DeleteResult  # noqa: E402
+from cdc_flight.core.actions.delete_source import DeleteResult  # noqa: E402
 
 DELETE_OWNER = df.Owner("src", slot="s", publication="p", heartbeat="public.pulse")
 PG_KINDS = {"slot", "publication", "heartbeat"}
@@ -1429,10 +1443,10 @@ class FakeDelete:
             dba=[],
         )  # PostgreSQL objects only, as the committed core reports
 
-    def preview_delete(self, config, log):
+    def preview_delete(self, config, log, *, adapter):
         return self.observed()
 
-    def delete_source(self, config, log, *, run_id, claim=None, wait=0, started_by=None):
+    def delete_source(self, config, log, *, adapter, run_id, claim=None, wait=0, started_by=None):
         observed = self.observed()
         claim(observed)  # spends the preview, or raises Refused
         self.deleted += 1
@@ -1541,6 +1555,7 @@ def delete(core, *, dry_run, preview=None):
         actor="flight:test",
         owner=core.owner,
         wait=0,
+        adapter=PostgresAdapter(),
     )
 
 

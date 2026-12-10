@@ -12,6 +12,7 @@ from cdc_flight.core.apply.apply_run import ApplyRun
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import FenceLost, IngestLog, LeaseBusy, SourceMismatch
 from cdc_flight.sources.postgres import epoch
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.epoch import EpochError, begin_epoch
 from cdc_flight.sources.postgres.preflight import PreflightError, query
 from cdc_flight.sources.postgres.replication import ReplicationError
@@ -74,11 +75,11 @@ def test_slot_loss_begins_an_epoch_and_a_resync_rebuilds_the_mirror(stores, popu
     pairs = f"{source.schema}.pairs"
     new_slot = ingest.slot + "_e2"
     try:
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         assert drive(backfill, pairs, ingest, log).status == "published"
         apply = ApplyRun(stores[0].con, backfill.config)
         source.execute("UPDATE pairs SET v=v+1 WHERE a=0")
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         assert apply.apply_table(pairs, "run").status == "caught_up"
 
         # The slot is lost; changes made meanwhile reach no log.
@@ -86,7 +87,7 @@ def test_slot_loss_begins_an_epoch_and_a_resync_rebuilds_the_mirror(stores, popu
         source.execute("DELETE FROM pairs WHERE a=1")
         source.execute("INSERT INTO pairs VALUES (9,'gone',1)")
         with pytest.raises(PreflightError, match="missing"):
-            run_once(ingest, log)
+            run_once(ingest, log, adapter=PostgresAdapter())
 
         # A failure after this run created the slot and before the metadata commits:
         # the re-read shows nothing committed, so the slot it created is dropped and
@@ -113,7 +114,7 @@ def test_slot_loss_begins_an_epoch_and_a_resync_rebuilds_the_mirror(stores, popu
 
         # Ingest follows the registered slot and epoch.
         source.execute("INSERT INTO pairs VALUES (9,'after',2)")
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         assert logged(log, 2, "after") and not logged(log, 2, "gone")
         # The mirror of the old history holds; a new-epoch generation rebuilds it.
         assert apply.apply_table(pairs, "run").status == "needs_resync"
@@ -121,7 +122,7 @@ def test_slot_loss_begins_an_epoch_and_a_resync_rebuilds_the_mirror(stores, popu
         relation_id, _ = apply.registered(pairs)
         assert apply.state(relation_id)["epoch"] == 2
         source.execute("UPDATE pairs SET v=0 WHERE a=2")
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         assert apply.apply_table(pairs, "run").status == "caught_up"
         # The rows deleted while the slot was gone are gone from the mirror too.
         assert_mirror_equals_source(apply, source, pairs)
@@ -134,7 +135,7 @@ def test_skip_keeps_the_slot_then_slot_loss_names_by_cause(stores, populated):  
     source, _, ingest, log, _ = populated
     third = ingest.slot + "_e3"
     try:
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         checkpoint = log.checkpoint()
         # A healthy slot is not lost; a skip needs a target past the checkpoint.
         with pytest.raises(EpochError, match="nothing to recover"):
@@ -163,7 +164,7 @@ def test_skip_keeps_the_slot_then_slot_loss_names_by_cause(stores, populated):  
             begin_epoch(ingest, log, 2, "skip", to_lsn=target, fault=crash("before_metadata"))
         assert confirmed(source, ingest.slot) == target
         with pytest.raises(SourceMismatch, match="ahead of the durable checkpoint"):
-            run_once(ingest, log)
+            run_once(ingest, log, adapter=PostgresAdapter())
         # The lease lapses during the PG step and ingest takes it: nothing is written.
         other = IngestLog(stores[1].con, ingest)
 
@@ -188,7 +189,7 @@ def test_skip_keeps_the_slot_then_slot_loss_names_by_cause(stores, populated):  
         assert (record["from"], record["to"], record["reason"]) == (checkpoint, target, "skip")
 
         source.execute("INSERT INTO pairs VALUES (8,'kept',1)")
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         assert logged(log, 2, "kept") and not logged(log, 2, "poison")
 
         # Then a slot loss: epoch 3's slot is named by its cause, not epoch 2's.
@@ -197,7 +198,7 @@ def test_skip_keeps_the_slot_then_slot_loss_names_by_cause(stores, populated):  
         assert (result.status, result.slot) == ("begun", third)
         assert log.position()[:2] == (3, third)
         source.execute("INSERT INTO pairs VALUES (8,'third',2)")
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         assert logged(log, 3, "third")
         with pytest.raises(EpochError, match="the next epoch is 4"):
             begin_epoch(ingest, log, 5, "slot_lost")
@@ -240,7 +241,7 @@ def test_stale_worker_paused_before_its_stream_never_reaches_the_new_slot(stores
     source, _, ingest, log, _ = populated
     new_slot = ingest.slot + "_e2"
     try:
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         old = log.checkpoint()
         other = IngestLog(stores[1].con, ingest)
         state = {}
@@ -258,11 +259,11 @@ def test_stale_worker_paused_before_its_stream_never_reaches_the_new_slot(stores
                 state["streamed"] = True
 
         with pytest.raises((ReplicationError, FenceLost)):
-            run_once(ingest, log, fault=pause)
+            run_once(ingest, log, fault=pause, adapter=PostgresAdapter())
         assert state["result"].status == "begun" and "streamed" not in state
         # Nothing acknowledged on the new slot, and epoch 2 captures what followed.
         assert confirmed(source, new_slot) == state["start"]
-        assert run_once(ingest, log).status == "drained"
+        assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
         assert log.position()[:2] == (2, new_slot) and logged(log, 2, "meanwhile")
         assert state["start"] >= old
     finally:
@@ -272,7 +273,7 @@ def test_stale_worker_paused_before_its_stream_never_reaches_the_new_slot(stores
 @pytest.mark.postgres
 def test_first_status_is_fenced_after_a_lease_takeover(stores, populated):  # noqa: F811
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     position = confirmed(source, ingest.slot)
     other = IngestLog(stores[1].con, ingest)
     seen = []
@@ -293,7 +294,7 @@ def test_first_status_is_fenced_after_a_lease_takeover(stores, populated):  # no
     log.renew = renew
     try:
         with pytest.raises(FenceLost):
-            run_once(ingest, log, fault=pause)
+            run_once(ingest, log, fault=pause, adapter=PostgresAdapter())
     finally:
         other.release()
         log.renew = real_renew
@@ -310,7 +311,7 @@ def test_first_status_is_fenced_after_a_lease_takeover(stores, populated):  # no
 @pytest.mark.postgres
 def test_streaming_stale_worker_is_fenced_and_the_transition_waits(stores, populated):  # noqa: F811
     source, _, ingest, log, _ = populated
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     position = confirmed(source, ingest.slot)
     other = IngestLog(stores[1].con, ingest)
     state = {}
@@ -325,7 +326,7 @@ def test_streaming_stale_worker_is_fenced_and_the_transition_waits(stores, popul
             state["busy"] = begin_epoch(ingest, other, 2, "skip", to_lsn=state["target"])
 
     with pytest.raises(FenceLost):
-        run_once(ingest, log, fault=pause)
+        run_once(ingest, log, fault=pause, adapter=PostgresAdapter())
     assert state["busy"].status == "busy"
     # Its later appends and acknowledgements were fenced: the slot did not move.
     assert confirmed(source, ingest.slot) == position

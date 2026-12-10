@@ -16,6 +16,7 @@ from test_keyless_add import declare_all
 from test_schema_cases import schema_source  # noqa: F401 (fixture)
 from test_table_hold import add_to_publication, ingest_once
 
+from cdc_flight.core.actions.membership import add_table
 from cdc_flight.core.apply.append_apply import kept_aside
 from cdc_flight.core.backfill import append_backfill as ab
 from cdc_flight.core.backfill.backfill import Backfill
@@ -31,8 +32,8 @@ from cdc_flight.core.ops.releases import (
     STAMP,
 )
 from cdc_flight.core.runtime.config import BackfillConfig
-from cdc_flight.membership import add_table
 from cdc_flight.sources.postgres import snapshot
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import query
 
 PG = pytest.mark.postgres
@@ -110,10 +111,11 @@ def _setup(schema_source, name="t_app", *, rows=("a", "a", None, "b"), ignore_de
         table,
         mode="append",
         ignore_deletes=ignore_deletes,
+        adapter=PostgresAdapter(),
     )
     assert added.status in ("added", "adopted"), added
     config = dataclasses.replace(backfill.config, publication=ingest.publication)
-    snap = Backfill(backfill.con, config)
+    snap = Backfill(backfill.con, config, adapter=PostgresAdapter())
     snap.initialize()
     return source, ingest, log, snap, apply, table
 
@@ -311,10 +313,12 @@ def test_interrupted_copy_fails_and_restarts(schema_source):  # noqa: F811
 def test_refusals_write_nothing(schema_source):  # noqa: F811
     source, ingest, log, snap, apply, table = _setup(schema_source)
     limited = dataclasses.replace(snap.config, append_snapshot_max_bytes=1)
-    refused = Backfill(snap.con, limited).run_table(table)
+    refused = Backfill(snap.con, limited, adapter=PostgresAdapter()).run_table(table)
     assert refused.status == "refused" and "over the append snapshot limit" in refused.detail
     assert "start-from-log" in refused.detail
-    wrong = Backfill(snap.con, dataclasses.replace(snap.config, publication="nope"))
+    wrong = Backfill(
+        snap.con, dataclasses.replace(snap.config, publication="nope"), adapter=PostgresAdapter()
+    )
     assert "not in the publication" in wrong.run_table(table).detail
     assert snap.execute("SELECT count(*) FROM {m}generations").fetchone()[0] == 0
     assert not _slots(source, snap)
@@ -589,8 +593,8 @@ def test_a_unit_spanning_c_across_a_resumed_catch_up(schema_source):  # noqa: F8
 def test_the_kept_aside_bound_covers_a_retired_mirror(schema_source):  # noqa: F811
     """A recreated table (a new OID) publishes over the retired
     relation's mirror, keeping it aside, so an older kept table refuses it too."""
+    from cdc_flight.core.actions.membership import remove_table
     from cdc_flight.core.backfill import table_actions as ta
-    from cdc_flight.membership import remove_table
 
     source, ingest, log, snap, apply, table = _setup(schema_source, name="t_ret")
     schema, name = table.split(".")
@@ -606,7 +610,9 @@ def test_the_kept_aside_bound_covers_a_retired_mirror(schema_source):  # noqa: F
     add_to_publication(source, ingest, name)
     ingest_once(ingest, log)
     log.forget()
-    added = add_table(log, apply, source.con, ingest.publication, table, mode="append")
+    added = add_table(
+        log, apply, source.con, ingest.publication, table, mode="append", adapter=PostgresAdapter()
+    )
     assert added.status in ("added", "adopted", "reactivated"), added
     stale = f"{name}__gen_deadbeef"
     apply.con.execute(f'CREATE TABLE {apply.mirror}."{schema}"."{stale}" (v int)')

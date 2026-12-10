@@ -77,6 +77,8 @@ removed with the "Remove" action, without force.
 - **Needs resync:**
   - `key_changed`, `epoch_changed`, `history_lost`, `truncate`, `retention_expired` and
     `column_unexcluded` (a column the table excludes is back with values);
+  - for a MySQL source, `zero_date` and `undecodable_text` (a captured value that can't be stored
+    exactly: the table stops capturing changes until it's resynced);
   - from the catalog check, `pk_replaced`, `partitions_changed`, `column_default_fill`,
     `column_rewrite` and `unverified_schema_change` (column exclusion's check).
 - **Paused:** `paused`.

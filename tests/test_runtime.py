@@ -14,6 +14,7 @@ from cdc_flight.core.log.format2 import UnitConfig
 from cdc_flight.core.log.ingest_log import SourceMismatch
 from cdc_flight.core.runtime import runtime
 from cdc_flight.sources.postgres import stream as pg_stream
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import SourceInfo, connection_options
 
 
@@ -118,7 +119,7 @@ def test_bootstrap_legacy_refusal_precedes_postgresql_io(database, monkeypatch):
 
     monkeypatch.setattr(pg_stream, "source_binding", forbidden)
     with pytest.raises(SourceMismatch, match="fresh store"):
-        provisioning.bootstrap_log(con, cfg, create_objects=True)
+        provisioning.bootstrap_log(con, cfg, create_objects=True, adapter=PostgresAdapter())
 
 
 def test_bootstrap_records_the_preflight_slot_position_and_ownership(database, monkeypatch):
@@ -144,7 +145,9 @@ def test_bootstrap_records_the_preflight_slot_position_and_ownership(database, m
         return info
 
     monkeypatch.setattr(preflight, "check", check)
-    log, result = provisioning.bootstrap_log(con, cfg, create_objects=True)
+    log, result = provisioning.bootstrap_log(
+        con, cfg, create_objects=True, adapter=PostgresAdapter()
+    )
     assert result is info
     assert calls == [(13, True)]
     assert log.checkpoint() == 98765
@@ -205,9 +208,13 @@ def test_partial_bootstrap_never_silently_adopts_or_loses_ownership(database, mo
             raise RuntimeError(stage)
 
     with pytest.raises(RuntimeError, match=stage):
-        provisioning.bootstrap_log(con, cfg, create_objects=True, fault=fail)
+        provisioning.bootstrap_log(
+            con, cfg, create_objects=True, fault=fail, adapter=PostgresAdapter()
+        )
     if stage == "after_register":
-        log, _ = provisioning.bootstrap_log(con, cfg, create_objects=True)
+        log, _ = provisioning.bootstrap_log(
+            con, cfg, create_objects=True, adapter=PostgresAdapter()
+        )
         assert log.execute("SELECT created_slot,created_publication FROM {s}source").fetchone() == (
             True,
             True,
@@ -216,7 +223,7 @@ def test_partial_bootstrap_never_silently_adopts_or_loses_ownership(database, mo
     else:
         before = len(calls)
         with pytest.raises(SourceMismatch, match="incomplete bootstrap: recreate") as caught:
-            provisioning.bootstrap_log(con, cfg, create_objects=True)
+            provisioning.bootstrap_log(con, cfg, create_objects=True, adapter=PostgresAdapter())
         assert cfg.slot in str(caught.value) and cfg.publication in str(caught.value)
         assert "pg_replication_slots" in str(caught.value)
         assert "retains WAL" in str(caught.value)
@@ -251,7 +258,9 @@ def test_concurrent_bootstrap_loser_never_provisions_or_claims_objects(tmp_path,
 
     def start(con):
         try:
-            return provisioning.bootstrap_log(con, cfg, create_objects=True)
+            return provisioning.bootstrap_log(
+                con, cfg, create_objects=True, adapter=PostgresAdapter()
+            )
         except (SourceMismatch, duckdb.Error) as exc:
             return exc
 
@@ -288,7 +297,7 @@ def test_retained_slot_bootstrap_records_actual_anchor_and_starts_explicitly(
         [cfg.slot],
     )[0][0]
     assert actual > original
-    log, _ = provisioning.bootstrap_log(stores[0].con, cfg)
+    log, _ = provisioning.bootstrap_log(stores[0].con, cfg, adapter=PostgresAdapter())
     assert log.checkpoint() == actual
     assert log.epoch_record(1)["start"] == actual
     assert log.execute("SELECT created_slot FROM {s}source").fetchone() == (False,)
@@ -301,7 +310,7 @@ def test_retained_slot_bootstrap_records_actual_anchor_and_starts_explicitly(
 
     # The PostgreSQL adapter opens the stream (R4), resolving the class at each open.
     monkeypatch.setattr(replication, "ReplicationStream", Tracked)
-    assert ingest.run_once(log.config, log).status == "drained"
+    assert ingest.run_once(log.config, log, adapter=PostgresAdapter()).status == "drained"
     assert starts == [actual]
 
 
@@ -318,11 +327,13 @@ def test_bootstrap_and_stream_override_noncanonical_dsn_output_options(
     values = parse_dsn(cfg.dsn)
     values["options"] = "-c TimeZone=America/New_York -c extra_float_digits=0"
     cfg = replace(cfg, dsn=make_dsn(**values))
-    log, _ = provisioning.bootstrap_log(stores[0].con, cfg, create_objects=True)
+    log, _ = provisioning.bootstrap_log(
+        stores[0].con, cfg, create_objects=True, adapter=PostgresAdapter()
+    )
     settings = dict(log.config.text_binding.settings)
     assert settings["TimeZone"] == "UTC"
     assert settings["extra_float_digits"] == "3"
-    result = run_once(log.config, log)
+    result = run_once(log.config, log, adapter=PostgresAdapter())
     assert result.status == "drained" and result.boundary > log.epoch_record(1)["start"]
 
 
@@ -361,9 +372,9 @@ def test_missing_objects_probe_does_not_poison_the_following_explicit_bootstrap(
 
     monkeypatch.setattr(preflight, "check", check)
     with pytest.raises(preflight.PreflightError, match="missing"):
-        provisioning.bootstrap_log(con, cfg)
+        provisioning.bootstrap_log(con, cfg, adapter=PostgresAdapter())
     assert runtime._catalog(con, cfg) == set()
-    log, _ = provisioning.bootstrap_log(con, cfg, create_objects=True)
+    log, _ = provisioning.bootstrap_log(con, cfg, create_objects=True, adapter=PostgresAdapter())
     assert calls == [False, True]
     assert log.checkpoint() == 90
     assert log.execute("SELECT created_slot FROM {s}source").fetchone() == (True,)

@@ -317,7 +317,22 @@ class ApplyRun(SqlWrite, Apply):
         round_high = confirmed if round_high is None else min(round_high, confirmed)
         changed, limit = self._limit(head, current, confirmed)
         step, value = next_step(current, epoch, confirmed, changed, limit)
-        if step == "hold" and changed and current["capture_mode"] == "append":
+        hold = (
+            (head.get("append_hold") or {})
+            if current["capture_mode"] == "append"
+            else {"reason": head.get("cut_reason"), "detail": head.get("cut_detail")}
+        )
+        invalid = (
+            catalog_checks.invalid_detail(hold.get("reason"), hold.get("detail"))
+            if step == "hold" and changed
+            else None
+        )
+        if invalid:
+            # An invalid-cell hold (append or keyed): the omitted change is missing from the
+            # log, so only a resync's generation passes it.
+            invalid_code = hold["reason"]
+            value = Blocked("needs_resync", invalid, code=invalid_code)
+        elif step == "hold" and changed and current["capture_mode"] == "append":
             # An append table's catalog hold: needs_action, left by start-from-log.
             reason = head["append_hold"]["reason"]
             value = Blocked(
@@ -535,6 +550,7 @@ class ApplyRun(SqlWrite, Apply):
             {r.column.name for r in current.get("retired", ())},
             current.get("types", 1),
             current.get("exclusion"),
+            kind=self.reader.kind,
         )
         if reason is not None:
             return self._fallback(reason)
@@ -703,7 +719,7 @@ class ApplyRun(SqlWrite, Apply):
         self._unit_ends.update(u.end for u in page)
         if isinstance(batch, SqlBatch):
             self._sql_batch = batch
-            images = SqlImages(batch, relation_id)
+            images = SqlImages(batch, relation_id, kind=self.reader.kind)
             return Counted(batch.events, batch.commits), batch.columns, images, page[-1].end, None
         cut = None  # (unit start, Blocked): hold before this whole unit
         keyed = self._key_blocked_unit(current, batch, relation_id)

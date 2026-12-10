@@ -31,7 +31,7 @@ from dataclasses import asdict, dataclass, fields
 
 import duckdb
 
-from cdc_flight import membership
+from cdc_flight.core.actions import membership
 from cdc_flight.core.actions.action_base import (
     EXIT,
     InputError,
@@ -295,7 +295,7 @@ def _snapshot_ready(log):
     return level is not None and level >= APPEND_SNAPSHOT
 
 
-def perform(log, apply, pg, inputs, *, run_id, actor, owner, trigger, run=None, wait=WAIT):
+def perform(log, apply, pg, inputs, *, adapter, run_id, actor, owner, trigger, run=None, wait=WAIT):
     """One add or remove; returns the result line (a dict). `pg()` opens the
     PostgreSQL connection, for add only."""
     run = run or Run()
@@ -332,6 +332,7 @@ def perform(log, apply, pg, inputs, *, run_id, actor, owner, trigger, run=None, 
                 if k in inputs.values
             },
             dry_run=inputs.dry_run,
+            adapter=adapter,
             **hooks,
         )
     elif inputs.action == "exclude-columns":
@@ -343,6 +344,7 @@ def perform(log, apply, pg, inputs, *, run_id, actor, owner, trigger, run=None, 
             inputs.values.get("excluded_columns", ()),
             confirm=inputs.values.get("confirm"),
             dry_run=inputs.dry_run,
+            adapter=adapter,
             **hooks,
         )
     else:
@@ -446,9 +448,10 @@ def started_steps(steps, table, append):
     ]
 
 
-def main(owner, environ=None):
+def main(owner, environ=None, *, adapter):
     """The table-membership Flight. Returns the exit code: 0 done, already or would;
-    2 refused; 3 busy; 1 failed."""
+    2 refused; 3 busy; 1 failed. `adapter` is the source kind's adapter, built by cli's
+    table-membership entry (D2 step 4e)."""
     environ = os.environ if environ is None else environ
     run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/table-membership.mmd
     try:
@@ -521,6 +524,7 @@ def main(owner, environ=None):
                     apply,
                     pg,
                     inputs,
+                    adapter=adapter,
                     run_id=run_id,
                     actor=actor,
                     owner=owner,

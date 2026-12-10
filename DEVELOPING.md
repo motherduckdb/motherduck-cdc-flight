@@ -29,10 +29,13 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
 
 ## Source adapters (0.4.0)
 
-The package has a source-neutral core and a PostgreSQL adapter. Production commands call
-PostgreSQL capability modules directly. The composite adapter exercises the shared interface in
-the conformance suite. The nullable source-kind column extends store metadata while preserving
-the PostgreSQL format-2 and format-3 encodings. See the [adapter contract](dev-docs/sources.md).
+The package has a source-neutral core and a PostgreSQL adapter. Backfill, ingest, preflight,
+delete-source, table-membership and `cdc-flight-tables` call the source through the adapter, which
+the command's cli entry (or the tables tool's `main`) builds from the source kind.
+The other commands still call PostgreSQL capability modules directly, until each moves. The
+conformance suite exercises the shared interface on every adapter. The nullable source-kind
+column extends store metadata while preserving the PostgreSQL format-2 and format-3 encodings.
+See the [adapter contract](dev-docs/sources.md).
 The SQL-text recorder (`tests/test_sql_text.py`) pins the generated statements for changes
 intended to preserve behavior.
 
@@ -212,12 +215,12 @@ measured envelope is in [docs/performance.md](docs/performance.md).
 
 Paths are relative to `src/cdc_flight/`. Each module's docstring describes its role.
 
-- **Entry points and configuration.** `cli.py`, `tables_cli.py`, `label_cli.py`,
+- **Entry points and configuration.** `cli.py`, `core/ops/tables_cli.py`, `core/ops/label_cli.py`,
   and `core/runtime/config.py`.
 - **Source side.** In `sources/postgres/`: `preflight.py`, `connect.py`, `ca.py` and
   `rds_global_ca.py` (TLS roots), `replication.py` (the stream and its feedback),
-  `pgoutput.py` (decoder), `text_settings.py`, `standby.py`, `positions.py`, and
-  `type_identity.py`.
+  `pgoutput.py` (decoder), `text_settings.py`, `standby.py`, and `positions.py`. The type
+  identity report is `core/apply/type_identity.py`; its source read is `catalog.source_types`.
 - **Ingest and the change log.** In `core/log/`: `ingest.py` (the run loop), `ingest_backend.py`,
   `bootstrap.py` (a new store's setup), `ingest_common.py`, `ingest_log.py`, `ingest_log2.py`,
   `spool2.py`, `format2.py`, `unit_store.py`, and `unit_progress.py`. The store opener
@@ -233,11 +236,12 @@ Paths are relative to `src/cdc_flight/`. Each module's docstring describes its r
   `compact.py`, and `expiry.py` live in `core/log/`. The lifecycle specs and commands
   (`lifecycle_spec.py`, `lifecycle_spec_text.py`, `lifecycle_commands.py`) live in
   `core/backfill/`. See also `sources/postgres/epoch.py`, `core/ops/releases.py`,
-  `delete_source.py`, and [retention and epochs](dev-docs/retention.md).
-- **Operator actions.** The flat Flight modules are `action_base.py`, `action_flight.py`,
-  `membership.py`, `membership_flight.py`, `quarantine_flight.py`, `epoch_flight.py`, and
-  `delete_source_flight.py`. Helpers live in `core/actions/action_types.py`,
-  `core/actions/append_action.py`, and `core/backfill/table_actions.py`.
+  `core/actions/delete_source.py`, and [retention and epochs](dev-docs/retention.md).
+- **Operator actions.** In `core/actions/`: `action_base.py`, `action_flight.py`,
+  `quarantine_flight.py`, `membership.py` (add-table, remove-table and column exclusion),
+  `action_types.py`, and `append_action.py`; see also `core/backfill/table_actions.py`. The
+  flat Flight modules are `membership_flight.py`, `epoch_flight.py`, and
+  `delete_source_flight.py`.
 - **Operations status.** In `core/ops/`: `ops.py`, `ops_init.py`, `ops_apply.py`,
   `ops_compact.py`, `hold_codes.py`, and `audits.py`. The flat modules are
   `ops_schema.py` and `ops_ingest.py`. See also `sources/postgres/source_label.py`

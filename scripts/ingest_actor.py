@@ -8,6 +8,7 @@ from pathlib import Path
 
 import duckdb
 
+from cdc_flight.core import kinds
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.runtime.runtime import open_log
@@ -36,5 +37,5 @@ def crash(point):
         os._exit(77)
 
 
-run_once(replace(log.config, dsn=config.dsn), log, fault=crash)
+run_once(replace(log.config, dsn=config.dsn), log, adapter=kinds.resolved().adapter(), fault=crash)
 raise SystemExit("crash hook was not reached")

@@ -10,10 +10,14 @@ register is refused before anything is written.
 deploy section, its capabilities (names a core check asks for, never `if kind ==`), the Flight
 commands a source of the kind may deploy, and factories for its type mapping, credential
 parser and deploy spec (core.deploy_spec; a pure module, so it adds no driver or TLS module to any
-command's reach). (The adapter factory joins when commands are wired to adapters: a static import of a kind's composite
-adapter here would put the whole source closure, its TLS module included, in every command's reach
-for the authority scan, and no command builds an adapter yet.) Each factory imports its source package statically inside the function, so
-the layout closure and the authority scan see every edge (never importlib). Its formats come
+command's reach), and its adapter. Each factory imports its source package statically inside the
+function, so the layout closure and the authority scan see every edge (never importlib).
+
+**The adapter factory** is the one path to a kind's adapter: `kind.adapter()`, called in a cli
+ENTRY function, its result bound to `adapter`. The authority scan doesn't follow its import from
+here, which would put every member's imports in every command's reach. A command reaches the
+adapter module's module-level imports where it builds one, and each member's imports where it uses
+`adapter.<member>` (tests/authority_scan.py). The factory stays a bare import and `return Class()`. Its formats come
 from the format registry (core/log/formats.py, FORMATS[(kind, version)]), not from here.
 
 **The baked kind** (`bake`, `baked`): a non-PostgreSQL stub carries `SOURCE_KIND = '<kind>'` and
@@ -90,6 +94,9 @@ class Kind:
     # () -> the kind's DeploySpec (core.deploy_spec), for the deploy tools; None for a kind that
     # isn't deployable (a test-only kind without one).
     deploy: Callable | None = None
+    # () -> the kind's SourceAdapter: the registry factory (the authority scan counts its reach by
+    # the members each command uses); None for a test-only kind without one.
+    adapter: Callable | None = None
 
     @property
     def formats(self):
@@ -120,6 +127,12 @@ def _postgres_credentials():
     return credentials.dsn_parts
 
 
+def _postgres_adapter():
+    from cdc_flight.sources.postgres.adapter import PostgresAdapter
+
+    return PostgresAdapter()
+
+
 def _postgres_deploy():
     from cdc_flight.sources.postgres.deploy_spec import SPEC
 
@@ -137,6 +150,7 @@ KINDS = {
         types=_postgres_types,
         credentials=_postgres_credentials,
         deploy=_postgres_deploy,
+        adapter=_postgres_adapter,
     ),
 }
 
@@ -183,15 +197,39 @@ def consistent(kind):
     return supported(kind) and (_baked is None or _baked == of_store(kind).name)
 
 
+def carry(holder, kind, attr="kind"):
+    """Keep a store's kind on the object that read it (D2 step 4h): the reader, the log. Set
+    once from `check`'s normalized name, never a default; a later read that names another kind
+    refuses (the store changed under an open object). Returns the kind."""
+    held = holder.__dict__.get(attr)
+    if held is not None and held != kind:
+        raise SourceMismatch(f"the store's kind changed from {held!r} to {kind!r}")
+    holder.__dict__[attr] = kind
+    return kind
+
+
+def same(adapter_kind, store_kind):
+    """A source adapter may serve only a store of its own kind (D2 step 4h): SourceMismatch
+    otherwise, before any source read or store write."""
+    if adapter_kind != store_kind:
+        raise SourceMismatch(
+            f"this source's adapter is {adapter_kind!r}, but the store's kind is {store_kind!r}"
+        )
+
+
 def resolved():
     """This process's kind: the baked one, else postgres."""
     return get(_baked or POSTGRES)
 
 
-def mapping(kind=None):
-    """A kind's TypeMapping (`None` is postgres), one instance per kind. ValueError for an
-    unregistered kind (core.adapter.mapping's contract)."""
-    name = kind or POSTGRES
+def mapping(kind):
+    """A kind's TypeMapping, one instance per kind. `kind` is required (D2 step 4h): the
+    store's recorded kind, as its opener normalized it (`check`); None raises, so a lookup that
+    lost the store's kind fails instead of using PostgreSQL's. ValueError for an unregistered
+    kind. core.adapter.mapping keeps 0.4.0's None-is-PostgreSQL for outside callers."""
+    if kind is None:
+        raise ValueError("a TypeMapping lookup needs the store's kind")
+    name = kind
     found = _MAPPINGS.get(name)
     if found is None:
         if name not in KINDS:

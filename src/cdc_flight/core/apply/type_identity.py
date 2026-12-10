@@ -1,0 +1,153 @@
+"""The pre-deploy type identity report and its accept.
+
+From the release that compares each column's source type (OID, typmod) in reconcile, a
+mirror column whose stored type differs from the source's current one holds at its next
+event, unless the change keeps every value (mirror.type_kept). A table retyped before
+that release would hold after the deploy. Before deploying:
+
+- `report`: read-only, every mirror table. Per column: `holds` (the release would hold
+  it) or `widened` (kept; recorded as the current type at the next batch).
+- each `holds` table is then resynced, or accepted when the operator knows the retype
+  changed no value: `accept` rewrites only those columns' stored type to the current
+  one, under the table's apply lease, with a typed confirmation that names the exact
+  change (a dry run shows it) and a runs row as its audit.
+"""
+
+import hashlib
+import json
+
+from cdc_flight.core.adapter import mapping
+from cdc_flight.core.apply.apply import ApplyError, LeaseBusy, table_name
+from cdc_flight.core.apply.mirror import TEXT_TYPES, Column, kept_dtype
+
+
+def _mirrors(apply):
+    rows = apply.execute(
+        "SELECT relation_id,schema_name,table_name,columns,key_columns,"
+        f"{apply._optional_state()['type_mapping']} FROM {{m}}apply_state "
+        "WHERE columns IS NOT NULL ORDER BY schema_name,table_name"
+    ).fetchall()
+    return [
+        (
+            rid,
+            f"{s}.{t}",
+            MirrorTypes(
+                [Column(*c) for c in json.loads(cols)],
+                types=types or TEXT_TYPES,
+                keys=tuple(json.loads(keys or "[]")),
+            ),
+        )
+        for rid, s, t, cols, keys, types in rows
+    ]
+
+
+class MirrorTypes(list):
+    """A mirror's stored columns, with its type mapping revision and key columns."""
+
+    def __init__(self, columns, types=TEXT_TYPES, keys=()):
+        super().__init__(columns)
+        self.types, self.keys = types, keys
+
+
+def _compare(columns, source, *, kind):
+    """[(column name, stored (oid, typmod), current (oid, typmod), verdict)]; `kind`: the
+    store's (apply's reader)."""
+    out = []
+    for column in columns:
+        current = source.get(column.name)
+        if current is None:
+            continue  # dropped or renamed: reconcile holds that already, unchanged
+        types, keys = getattr(columns, "types", TEXT_TYPES), getattr(columns, "keys", ())
+        other = Column(
+            column.name, mapping(kind).duck_type(*current, types, column.name in keys), *current
+        )
+        if types != TEXT_TYPES:
+            other = kept_dtype(column, other, kind=kind)  # as reconcile: a stored text type is kept
+        if other.dtype != column.dtype or (column.type_oid, column.typmod) == current:
+            continue  # a mirror type change holds already; equal needs nothing
+        verdict = "widened" if mapping(kind).kept(column, other) else "holds"
+        out.append((column.name, [column.type_oid, column.typmod], list(current), verdict))
+    return out
+
+
+def report(apply, pg, *, adapter):
+    """{table: [{column, stored, current, verdict}]} for every mirror table with a
+    difference. Read-only."""
+    mirrors = _mirrors(apply)
+    source = adapter.source_types(pg, [rid for rid, _, _ in mirrors])
+    out = {}
+    for relation_id, table, columns in mirrors:
+        found = _compare(columns, source.get(relation_id, {}), kind=apply.reader.kind)
+        if found:
+            out[table] = [dict(column=n, stored=s, current=c, verdict=v) for n, s, c, v in found]
+    return out
+
+
+def _digest(found):
+    return hashlib.sha256(json.dumps(found, sort_keys=True).encode()).hexdigest()[:12]
+
+
+def confirmation(table, found):
+    return f"ACCEPT TYPES {table} {_digest(found)}"
+
+
+def accept(apply, pg, table, *, adapter, confirm=None, dry_run=False, run_id="accept-types"):
+    """Rewrite the stored source type of `table`'s `holds` columns to the current one.
+    A dry run returns the change and the confirmation text; a real run needs exactly
+    that text (so it acts only on the change the dry run showed)."""
+    table_name(table)
+    mirrors = {t: (rid, cols) for rid, t, cols in _mirrors(apply)}
+    if table not in mirrors:
+        raise ApplyError(f"{table} has no mirror columns")
+    relation_id, columns = mirrors[table]
+    found = [
+        f
+        for f in _compare(
+            columns,
+            adapter.source_types(pg, [relation_id]).get(relation_id, {}),
+            kind=apply.reader.kind,
+        )
+        if f[3] == "holds"
+    ]
+    if not found:
+        return dict(status="already", table=table, columns=[])
+    text = confirmation(table, found)
+    shown = dict(table=table, columns=[f[0] for f in found], confirm=text)
+    if dry_run:
+        return dict(status="would", **shown)
+    if confirm != text:
+        return dict(
+            status="refused", detail="the confirmation must be exactly the dry run's", **shown
+        )
+    current = apply.state(relation_id)
+    try:
+        token = apply.acquire(relation_id, run_id, token=current["token"])
+    except LeaseBusy:
+        return dict(status="busy", **shown)
+    try:
+        changed = {name: tuple(now) for name, _, now, _ in found}
+        rewritten = [
+            Column(c.name, c.dtype, *changed[c.name]) if c.name in changed else c for c in columns
+        ]
+        with apply.transaction():
+            apply.guard(relation_id, token)
+            count = apply.execute(
+                "UPDATE {m}apply_state SET columns=? WHERE relation_id=? AND token=? AND columns=?",
+                [
+                    json.dumps([[c.name, c.dtype, c.type_oid, c.typmod] for c in rewritten]),
+                    relation_id,
+                    token,
+                    json.dumps([[c.name, c.dtype, c.type_oid, c.typmod] for c in columns]),
+                ],
+            ).fetchone()[0]
+            if count != 1:
+                raise ApplyError(f"{table}: its columns changed underneath; look again")
+            apply.execute(
+                "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
+                "VALUES (?,?,'accept-types',?,?,current_timestamp) ON CONFLICT DO UPDATE SET "
+                "status=excluded.status,detail=excluded.detail,updated_at=excluded.updated_at",
+                [run_id, relation_id, current["applied"], text],
+            )
+    finally:
+        apply.release(relation_id, token)
+    return dict(status="done", **shown)

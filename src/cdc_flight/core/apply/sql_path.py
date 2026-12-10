@@ -11,6 +11,7 @@ import json
 
 import duckdb
 
+from cdc_flight.core.adapter import LEGACY
 from cdc_flight.core.apply import sql_fold
 from cdc_flight.core.apply.apply import _DryRun
 from cdc_flight.core.apply.mirror import Blocked, ExclusionState, reconcile
@@ -55,14 +56,17 @@ class PageFacts:
 class SqlImages:
     """`images` for a SQL batch: the MERGE source; falsy when the table has no events."""
 
-    def __init__(self, batch, relation_id):
-        self.batch, self.relation_id = batch, relation_id
+    def __init__(self, batch, relation_id, kind=LEGACY):
+        # `kind`: the store's (core passes the reader's); LEGACY is PostgreSQL, for outside callers.
+        self.batch, self.relation_id, self.kind = batch, relation_id, kind
 
     def __bool__(self):
         return self.batch.events > 0
 
     def source(self, soft=False):
-        return sql_fold.source_sql(self.batch.layout, self.relation_id, self.batch.frames, soft)
+        return sql_fold.source_sql(
+            self.batch.layout, self.relation_id, self.batch.frames, soft, kind=self.kind
+        )
 
 
 def excluded_positions(descriptors, desc):
@@ -92,7 +96,18 @@ def versions_of(descriptors, relation_id):
     return versions
 
 
-def decide(relation_id, facts, descriptors, columns, keys, retired=(), types=1, exclusion=None):
+def decide(
+    relation_id,
+    facts,
+    descriptors,
+    columns,
+    keys,
+    retired=(),
+    types=1,
+    exclusion=None,
+    *,
+    kind=LEGACY,
+):
     """Whether one table's page folds in SQL, from the page's facts and the table's own
     mirror `columns` and `keys` (read under its lease).
 
@@ -129,7 +144,7 @@ def decide(relation_id, facts, descriptors, columns, keys, retired=(), types=1, 
     if tuple(desc.keys) != tuple(keys):
         return "key_layout", None, None  # the Python path holds needs_resync
     try:
-        merged = reconcile(columns, desc.json, keys, types=types, hidden=step)
+        merged = reconcile(columns, desc.json, keys, types=types, hidden=step, kind=kind)
     except Blocked:
         names = set(desc.names)
         if any(c.name not in names for c in columns or ()):

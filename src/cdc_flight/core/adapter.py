@@ -18,6 +18,25 @@ from cdc_flight.core.errors import Blocked, HistoryDropped, PreflightError, Sour
 
 ERRORS = (SourceMismatch, HistoryDropped, PreflightError, Blocked)
 
+# The type mapping's revisions (dev-docs/design.md, type mapping). A mirror keeps the
+# revision its generation was built with (apply_state.type_mapping; NULL is 1), so a new
+# release never retypes an existing mirror: only a new generation (a new table, a resync,
+# start-from-log) takes revision 2, once every stamped Flight runs NATIVE_TYPES. Core names the
+# numbers; each kind's TypeMapping.revisions declares which it supports. Moved byte-identical
+# from sources/postgres/types.py in D2 step 4g, which re-imports them.
+TEXT_TYPES, NATIVE = 1, 2
+TYPE_MAPPINGS = (TEXT_TYPES, NATIVE)
+
+# A run's role, from the configured heartbeat writer alone: an external writer means a read
+# replica (cli refuses `external` for a kind without the `standby` capability). Moved from
+# sources/postgres/positions.py byte-identical in D2 step 4c, which re-imports these names.
+PRIMARY = "primary"
+STANDBY = "standby"
+
+
+def role_of(heartbeat_writer: str) -> str:
+    return STANDBY if heartbeat_writer == "external" else PRIMARY
+
 
 @dataclass(frozen=True, order=True)
 class Position:
@@ -43,7 +62,10 @@ class Position:
 # them as they are. PostgreSQL's formats 2 and 3 keep their pgoutput-shaped dict (StreamItem's
 # message, through Spool.feed_decoded); no stream produces these yet.
 
-CELL_KINDS = ("value", "null", "unchanged")
+CELL_KINDS = ("value", "null", "unchanged", "invalid")
+# An `invalid` cell's code: the hold a value the source can't represent exactly raises, unless its
+# column is excluded (dev-docs/sources.md). The closed set; the cell never carries source bytes.
+INVALID_CODES = ("zero_date", "undecodable_text")
 OLD_KINDS = ("none", "key", "full")
 OPS = ("insert", "update", "delete")
 IDENTITIES = ("f", "d", "i", "n")
@@ -69,8 +91,11 @@ def _text(value, name):
 
 @dataclass(frozen=True)
 class Cell:
-    """One column's cell: `value` (text), `null` or `unchanged` (a value the source didn't
-    send), never a guess. Excluded cells are the spool's to make, never a source's."""
+    """One column's cell: `value` (text), `null`, `unchanged` (a value the source didn't
+    send), or `invalid` (a value the source can't represent exactly; its `value` is the hold
+    code from INVALID_CODES, never the source's bytes): never a guess. The spool holds the
+    table on an `invalid` cell unless its column is excluded. Excluded cells are the spool's to
+    make, never a source's."""
 
     kind: str
     value: str | None = None
@@ -78,8 +103,10 @@ class Cell:
     def __post_init__(self):
         if self.kind not in CELL_KINDS:
             raise ValueError(f"a cell kind is one of {CELL_KINDS}")
-        if (self.kind == "value") != (type(self.value) is str):
-            raise ValueError("a value cell has text; null and unchanged cells have none")
+        if (self.kind in ("value", "invalid")) != (type(self.value) is str):
+            raise ValueError("value and invalid cells carry text; null and unchanged cells none")
+        if self.kind == "invalid" and self.value not in INVALID_CODES:
+            raise ValueError(f"an invalid cell's code is one of {INVALID_CODES}")
 
 
 def _cells(cells, name):
@@ -278,6 +305,10 @@ class TypeMapping(Protocol):
     """A source's types in the mirror (dev-docs/sources.md, "The interface")."""
 
     revisions: tuple
+    # The kind's text for float -0 as its stream sends it: both folds group a float key's -0
+    # as 0 (canonical_key, and sql_fold's CASE). None: the kind never sends -0's own text, so
+    # nothing is normalized and the SQL fold omits the CASE (D2 step 4g).
+    negative_zero: str | None
 
     def duck_type(self, type_id: int, typmod: int, revision: int, key: bool = False) -> str: ...
 
@@ -339,6 +370,53 @@ class ChunkReader(Protocol):
 
 
 @runtime_checkable
+class SourceSnapshot(Protocol):
+    """An append snapshot (D2 step 4): a consistent cut of the source, held from
+    `begin_snapshot` until `attach` opens a read at it, then read in batches. Opaque to the core:
+    no slot, snapshot name or transaction id appears here. Each method raises the driver's errors
+    (the kind's `faults` classify them)."""
+
+    position: Position  # the exact cut C: commits before it are in the snapshot
+
+    def attach(self) -> None:
+        """Open the read session at the snapshot, then release what held it."""
+        ...
+
+    def refusal(self, relation_id, columns=None, excluded=()) -> str | None:
+        """Why the table can't be snapshotted (`table_refusal`, on the snapshot's session)."""
+        ...
+
+    def size(self, relation_id) -> int:
+        """The table's size in bytes, for the time estimate."""
+        ...
+
+    def guarded(self, check_session, relation):
+        """A context manager over the copy: the row-security checks run on `check_session`
+        (current catalogs), not on the snapshot's older ones; it must be usable after the
+        copy's transaction failed (autocommit). `relation` is (relation_id, namespace, name).
+        A copy that row-level security stopped raises core.errors.ReadRefused, carrying the
+        text the generation fails with; any other privilege error propagates unchanged. A null
+        context for a kind without `row_security`."""
+        ...
+
+    def rows(self, columns, namespace: str, name: str):
+        """A context manager over a cursor whose `fetchmany` gives each row's cells as text, in
+        the text form the kind's TypeMapping casts from (None for NULL). Reads only each
+        column's `.name`."""
+        ...
+
+    def batch_timeout(self, seconds: float) -> None:
+        """The time limit for the next reads."""
+        ...
+
+    def commit(self) -> None:
+        """End the read and release the snapshot."""
+        ...
+
+    def close(self) -> None: ...
+
+
+@runtime_checkable
 class SourceAdapter(Protocol):
     """What the core asks of a source. An adapter returns data: it never writes MotherDuck
     and never reads the store or the mirror."""
@@ -347,7 +425,11 @@ class SourceAdapter(Protocol):
     log_format: LogFormat
     types: TypeMapping
 
-    def connect(self, config, *, purpose: str): ...
+    def connect(self, config, *, purpose: str):
+        """A session. `purpose` "read": catalog and position reads, with the kind's value
+        formats checked. "chunks": chunk reads, each in one transaction under its own statement
+        timeout (PostgreSQL: autocommit off). "plain": a session with no checks."""
+        ...
 
     def identity(self, config) -> tuple: ...  # (system_id, database_id, extra)
 
@@ -375,11 +457,166 @@ class SourceAdapter(Protocol):
 
     def catalog_facts(self, session, relation_ids, *, keys_only: bool = False) -> dict: ...
 
+    # Ingest's and bootstrap's reads (D2 step 4c: every kind) -----------------------------------
+
+    def source_binding(self, config) -> tuple:
+        """(binding, major), observed on the actual change-stream session before streaming or
+        provisioning: `binding` is the kind's `log_format.Binding`; `major` is a kind-defined
+        int the store keeps as `server_major` and the backend rechecks."""
+        ...
+
+    def label_guard(self, session):
+        """The source label's withhold check (a core.ops.source_label.Guard), from this
+        session's effective values. Never raises: it fails closed (`Guard(failed=True)`,
+        withhold). A kind may always withhold."""
+        ...
+
+    def live_columns(self, session, relation_id) -> list:
+        """The relation's live columns and its column count, in one read: (position, name,
+        type_id, column_count) in position order. A relation with no columns gives one row of
+        NULLs; a relation that's gone gives no row. `type_id` is the kind's own, as in
+        `columns`. `columns` can't serve: it lists published columns only, and the column
+        exclusion's verify needs each position and the count to see a dropped column
+        (PostgreSQL: attnum and relnatts)."""
+        ...
+
+    def observed_captures(self, session, base, current, epoch, *, extra=(), role=PRIMARY):
+        """The capture objects for the operations Dive (display only, best effort): the
+        current one and any pending one for `base`, plus `extra` by exact name. Never read for
+        a decision. A kind may return []. PostgreSQL: its replication slots."""
+        ...
+
+    # Delete-source's reads and drops (D2 step 4d: every kind) ----------------------------------
+
+    def capture_objects(self, session, config) -> dict:
+        """Read only: what delete-source decides from. {database, can_replicate, slots:
+        {name: (plugin, database, active, retained bytes)}, publication, heartbeat}, the last
+        two this role's USAGE on each object's owner ([] when the object is absent). A kind with
+        no capture objects reports none, and then `drop_capture_object` is never called."""
+        ...
+
+    def drop_capture_object(self, session, item) -> None:
+        """Drop one capture object core delete_source decided is ours: {kind, name}. Only
+        delete-source calls it, after its guard."""
+        ...
+
+    # Table membership's reads (D2 step 4e: every kind) ------------------------------------------
+
+    def resolve(self, session, namespace: str, name: str):
+        """The table, or None when no such table: an opaque `found` whose `found[0]` is its
+        relation id. Core reads only `found[0]` and passes `found` back to this adapter."""
+        ...
+
+    def validate_table(self, session, name: str, found, **options) -> dict:
+        """A keyed or keyless table's capture checks: {oid, keys, ...}, or PreflightError
+        carrying the owner's remedy."""
+        ...
+
+    def captured(self, session, capture_set: str, relation_id) -> bool:
+        """Whether the table is in the capture set (PostgreSQL: the publication). A kind that
+        captures every table returns True."""
+        ...
+
+    def append_add_refusal(self, session, capture_set, table, found, *, where: str):
+        """Append add-table's source checks, in the order the owner fixes them: the first that
+        fails, as the owner's remedy text, or None (core's registry checks follow). `where` is
+        core's text for where the DBA runs a remedy (" on the primary" for replica capture). A
+        kind without `append_snapshot` returns the capability text."""
+        ...
+
+    def capture_add_remedy(self, capture_set, table: str, *, where: str) -> str:
+        """The owner's text when a keyed add-table finds the table outside the capture set:
+        what to run, and `where` (core's " on the primary" for replica capture, else ""). Pure:
+        no session. A kind whose `captured` is always True never reaches it."""
+        ...
+
+    def source_types(self, session, relation_ids) -> dict:
+        """Each table's live columns' (type_id, type_modifier), {relation_id: {name: (type_id,
+        type_modifier)}}: the type identity report's source side. Both are the kind's own, as in
+        `columns`."""
+        ...
+
+    # Backfill's reads (D2 step 4: every kind) ------------------------------------------------
+
+    def relation_name(self, session, relation_id) -> list:
+        """At most one (namespace, name) for the relation id; [] once the table is gone."""
+        ...
+
+    def columns(self, session, relation_id) -> list:
+        """The published columns in order: (name, type_id, type_modifier, type_text). type_id
+        and type_modifier are the kind's own: only its TypeMapping reads them."""
+        ...
+
+    def key(self, session, relation_id) -> list | None:
+        """The key columns (the replica identity, else the primary key), or None."""
+        ...
+
+    def row_security_refusal(self, session, table, relation_id, *, named: bool = True):
+        """Why row-level security keeps the role from reading the whole table, or None. A kind
+        without `row_security` returns None."""
+        ...
+
+    def primary_position(self, session) -> Position:
+        """The source's position as a writer sees it: backfill's B, before its marker. It's
+        `current_position` for a run whose role is the primary; a kind without `standby` may
+        return the same value from both."""
+        ...
+
+    # The append snapshot (D2 step 4: every kind; one without `append_snapshot` refuses) -------
+
+    def append_refusal(self, session, config, relation_id) -> str | None:
+        """The start's source checks: why an append snapshot can't start, or None. A kind
+        without `append_snapshot` returns the capability text."""
+        ...
+
+    def table_refusal(self, session, config, relation_id, columns=None, excluded=()):
+        """Why the table can't be snapshotted, or None (also rerun after the copy, on a session
+        of its own). A kind without `append_snapshot` returns the capability text."""
+        ...
+
+    def begin_snapshot(self, config, *, label: str, wait: float) -> SourceSnapshot:
+        """Take a consistent cut and hold it. `label` is an opaque name, unique per generation
+        (PostgreSQL: the temporary slot's), which a kind may ignore. Raises SnapshotRefused,
+        always for a kind without `append_snapshot`."""
+        ...
+
+    # Namespaces -----------------------------------------------------------------------------
+
+    @property
+    def faults(self):
+        """The driver's error classes and predicates (K2): STOPPED and DRIVER_ERROR (each an
+        exception class or a tuple of classes: what `except` takes), recovery_conflict(exc,
+        session), database_dropped(exc) and in_use(exc): a drop refused because a reader
+        holds the object (retry later; since 4d)."""
+        ...
+
+    @property
+    def standby(self):
+        """Read-replica mode's snapshot steps (PostgreSQL only, behind the `standby` capability;
+        outside this protocol's frozen surface). A kind without `standby` raises
+        SourceMismatch."""
+        ...
+
+
+class _Legacy:
+    """LEGACY: the `kind` an outside caller of a frozen 0.4.0 function gets by omitting it."""
+
+    def __repr__(self):
+        return "LEGACY"
+
+
+# The default `kind` of the frozen 0.4.0 functions that look a TypeMapping up (D2 step 4h):
+# an outside caller that omits it gets PostgreSQL's mapping, as in 0.4.0. Core always passes
+# the store's kind (tests/test_type_mapping_fold.py). It resolves only in `mapping` below, and
+# retires with that shim at 0.5.0.
+LEGACY = _Legacy()
+
 
 def mapping(kind=None):
-    """A source kind's TypeMapping. `None` is PostgreSQL, as a store's NULL
-    protocol_v2.source_kind is (core/kinds.py). One instance per kind, from the kind
-    registry (core.kinds.mapping)."""
+    """A source kind's TypeMapping, one instance per kind, from the kind registry
+    (core.kinds.mapping). The frozen 0.4.0 contract: `None` (and LEGACY, its D2 step 4h stand-in
+    for an omitted kind) is PostgreSQL, as a store's NULL protocol_v2.source_kind is. Core never
+    calls this with neither: it passes the store's kind."""
     from cdc_flight.core import kinds
 
-    return kinds.mapping(kind)
+    return kinds.mapping(kinds.POSTGRES if kind is None or kind is LEGACY else kind)

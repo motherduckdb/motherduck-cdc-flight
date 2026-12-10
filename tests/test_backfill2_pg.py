@@ -25,6 +25,7 @@ from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.core.log.retention2 import Retention2
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.source import Source
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import check, query
 
 
@@ -90,7 +91,7 @@ def populated2(stores):
             def retention():
                 return Retention2(s.con, config.database, config.source_id, config.lease_seconds)
 
-            backfill = Backfill2(s.con, config, retention=retention())
+            backfill = Backfill2(s.con, config, retention=retention(), adapter=PostgresAdapter())
             backfill.initialize()
             backfills.append(backfill)
             yield source, other, ingest2, log, backfill, retention
@@ -125,7 +126,7 @@ def test_a_v2_generation_end_to_end_then_apply_continues(stores, populated2):
     # Some committed history before the generation: L is a complete unit end.
     for _ in range(4):
         workload.transaction(source.execute)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     before = log.checkpoint()
 
     assert backfill.run_table(big, max_chunks=1).status == "snapshotting"
@@ -142,7 +143,7 @@ def test_a_v2_generation_end_to_end_then_apply_continues(stores, populated2):
         # Writes during the snapshot and the catch-up, captured in units.
         workload.transaction(source.execute)
         if random.Random(len(statuses)).random() < 0.5 or result.status != "snapshotting":
-            assert run_once(ingest, log).status == "drained"
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     assert result.status == "published", (result, statuses[-5:])
     assert "snapshotting" in statuses and result.chunks > 3
 
@@ -163,7 +164,7 @@ def test_a_v2_generation_end_to_end_then_apply_continues(stores, populated2):
     # Apply2 continues on the chain from H; the mirror equals the source.
     for _ in range(4):
         workload.transaction(source.execute)
-    assert run_once(ingest, log).status == "drained"
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
     [outcome] = apply.run()
     assert outcome.status == "caught_up", outcome
     assert outcome.boundary == log.checkpoint() and outcome.boundary in complete_ends(log)

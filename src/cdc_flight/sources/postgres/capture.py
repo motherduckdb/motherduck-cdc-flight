@@ -17,6 +17,7 @@ import psycopg2
 import psycopg2.errors
 
 from cdc_flight.core.errors import SlotUnusable
+from cdc_flight.core.runtime.config import quoted
 from cdc_flight.sources.postgres.connect import query
 from cdc_flight.sources.postgres.positions import PRIMARY, current_lsn
 
@@ -109,3 +110,23 @@ def _drop_after_failure(con, name):
 def drop_slot(con, name):
     """Drop slot `name`. The caller checks it's ours and inactive first."""
     query(con, "SELECT pg_drop_replication_slot(%s)", [name])
+
+
+# The publication (the other capture object): membership's add-table reads and names it. Moved
+# verbatim from membership (the 0.5.0 module cleanup, G2c), where add-table also had an inline copy
+# of the read.
+def published(pg, publication, relation_id):
+    """Whether the table is in the publication."""
+    return bool(
+        query(
+            pg,
+            "SELECT 1 FROM pg_publication_rel r JOIN pg_publication p ON p.oid=r.prpubid "
+            "WHERE p.pubname=%s AND r.prrelid=%s",
+            [publication, relation_id],
+        )
+    )
+
+
+def publish_statement(publication, schema, name):
+    """The owner's statement that adds the table to the publication."""
+    return f"ALTER PUBLICATION {quoted(publication)} ADD TABLE {quoted(schema)}.{quoted(name)};"

@@ -40,6 +40,7 @@ from cdc_flight.core.log.ingest_log import (
 from cdc_flight.core.log.ingest_log2 import IngestConfig2
 from cdc_flight.core.log.unit_progress import Progress
 from cdc_flight.core.runtime.config import ApplyConfig, BackfillConfig, IngestConfig
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 LOCAL = (
     re.compile(r"^BEGIN$"),
@@ -219,8 +220,9 @@ def test_initialize_creates_all_in_one_transaction_and_nothing_when_present(coun
     # + tables.capture_mode, ignore_deletes and releases (keyless); + tables.catalog_state
     # and key_changes.reason (catalog checks); + source.heartbeat_writer and timeline_id
     # (replica capture: a fresh store only, in this one transaction; an existing store
-    # reads them through to_json, with no ALTER)
-    assert len(kinds) == 59
+    # reads them through to_json, with no ALTER); + key_changes.detail (an invalid-cell
+    # hold's column)
+    assert len(kinds) == 60
     assert set(log.catalog()) >= {
         "protocol_v2",
         "units_v2",
@@ -519,10 +521,10 @@ def test_run_once_counts(stores, pg_phase1, drain_only_units):  # noqa: F811
     # sessions' empty transactions would otherwise add chunks), and one unit.
     base = replace(base, flush_seconds=60, batch_bytes=50 * 1024 * 1024)
     counting = Counting(stores[0].con, f'"{base.database}"."{base.source_id}".')
-    log, info = bootstrap_log(counting, base, create_objects=True)
+    log, info = bootstrap_log(counting, base, create_objects=True, adapter=PostgresAdapter())
     source.execute("INSERT INTO items SELECT i,'x','y' FROM generate_series(1,5) i")
     counting.take()
-    result = run_once(log.config, log, info=info)
+    result = run_once(log.config, log, info=info, adapter=PostgresAdapter())
     assert result.status == "drained" and result.transactions >= 2
     kinds = counting.take()
     flush = kinds.index("read:snapshot") - 1
@@ -588,7 +590,7 @@ def test_run_once_counts(stores, pg_phase1, drain_only_units):  # noqa: F811
     for n in (100, 200):
         source.execute(f"INSERT INTO items SELECT i,'x','y' FROM generate_series({n},{n + 1}) i")
         counting.take()
-        assert run_once(log.config, log, info=info).status == "drained"
+        assert run_once(log.config, log, info=info, adapter=PostgresAdapter()).status == "drained"
         kinds = counting.take()
         end = kinds.index("COMMIT", kinds.index("read:snapshot")) + 1
         assert kinds[end:] == finish
@@ -601,7 +603,9 @@ def test_key_projection_is_read_once_even_when_a_run_flushes_many_batches(stores
 
     source, base = pg_phase1
     counting = Counting(stores[0].con, f'"{base.database}"."{base.source_id}".')
-    log, info = bootstrap_log(counting, replace(base, batch_events=1), create_objects=True)
+    log, info = bootstrap_log(
+        counting, replace(base, batch_events=1), create_objects=True, adapter=PostgresAdapter()
+    )
     log.acquire("unit config")
     try:
         log.activate_config(
@@ -612,7 +616,7 @@ def test_key_projection_is_read_once_even_when_a_run_flushes_many_batches(stores
     for i in range(5):
         source.execute("INSERT INTO items VALUES (%s,'x','y')", [i])
     counting.take()
-    result = run_once(log.config, log, info=info)
+    result = run_once(log.config, log, info=info, adapter=PostgresAdapter())
     assert result.status == "drained"
     kinds = counting.take()
     assert kinds.count("read:snapshot") >= 3  # actual multiple payload appends
@@ -626,13 +630,13 @@ def test_cli_shaped_run_limits_registration_reads_to_setup_and_registry_refresh(
     from cdc_flight.core.runtime.runtime import open_log
 
     _, base = pg_phase1
-    first, info = bootstrap_log(stores[0].con, base, create_objects=True)
+    first, info = bootstrap_log(stores[0].con, base, create_objects=True, adapter=PostgresAdapter())
     counting = Counting(stores[0].con, f'"{base.database}"."{base.source_id}".')
     log = open_log(counting, base)
     assert log.registered_slot() == base.slot
     log.register(info.identity, info.initial_lsn, info.tables)
     assert counting.take().count("read:registration") == 1
-    assert run_once(log.config, log, info=info).status == "drained"
+    assert run_once(log.config, log, info=info, adapter=PostgresAdapter()).status == "drained"
     kinds = counting.take()
     assert kinds.count("read:registration") == 1  # fresh table-registry/hold snapshot
     log.register(info.identity, info.initial_lsn, info.tables)
@@ -673,7 +677,7 @@ def test_a_busy_run_checks_its_registration_again(counted, con):
     info = type(
         "Info", (), dict(identity=("system", 1), initial_lsn=0, tables=tables, timeline=None)
     )
-    assert run_once(config, other, info=info).status == "busy"
+    assert run_once(config, other, info=info, adapter=PostgresAdapter()).status == "busy"
     con.execute('UPDATE "rt"."rt".source SET system_id=\'another\'')
     with pytest.raises(SourceMismatch):
         other.register(("system", 1), 0, tables)
@@ -910,7 +914,7 @@ RUNNERS = {
         ],
     ),
     "backfill": (
-        Backfill,
+        lambda con, config: Backfill(con, config, adapter=PostgresAdapter()),
         BackfillConfig,
         [
             "create:apply_state",
@@ -966,7 +970,9 @@ def test_mirror_initialize_upgrades_an_older_store(mirror):
     con.execute('CREATE SCHEMA "rt_mirror"._cdc')
     for statement in Apply.MIRROR_TABLES.values():
         con.execute(statement.replace("{m}", '"rt_mirror"._cdc.'))
-    backfill = Backfill(mirror, BackfillConfig("rt", ("public.items",), database="rt"))
+    backfill = Backfill(
+        mirror, BackfillConfig("rt", ("public.items",), database="rt"), adapter=PostgresAdapter()
+    )
     backfill.initialize()
     from cdc_flight.core.backfill.backfill import GENERATION_COLUMNS
 
@@ -1103,7 +1109,9 @@ def test_apply_acquire_with_a_token_keeps_every_lease_predicate(applied):
 
 
 def test_backfill_generation_lease_counts(mirror):
-    backfill = Backfill(mirror, BackfillConfig("rt", ("public.items",), database="rt"))
+    backfill = Backfill(
+        mirror, BackfillConfig("rt", ("public.items",), database="rt"), adapter=PostgresAdapter()
+    )
     backfill.initialize()
     mirror.con.execute(
         'INSERT INTO "rt_mirror"._cdc.generations (generation_id,relation_id,mode,epoch,'

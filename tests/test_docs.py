@@ -323,6 +323,15 @@ TREE_INTERNAL = [
         r"\bpins'\s|\bpins [A-Z]\d|(?<!\w)\(pins\)|\b(?:cleanup|test-speed)'s\b|\btest-speed\b"
         r"|\bci-speed\b"
     ),
+    # Reviewer and worker session names as attributions, and review round files' names. Numbers
+    # are common in prose and code: a name in parentheses needs a date or a round after it, and
+    # the numeric names (16, 60, 80) as possessives need a review word.
+    re.compile(
+        r"\b(?:a1|41|3e|f5|d3|d8)'s\b"
+        r"|\b(?:16|60|80)'s (?:ruling|review|answer|question|condition|finding|NIT|repro|Q\d)"
+        r"|\((?:a1|41|3e|f5|d3|d8|16|60|80), (?:\d{4}-\d\d-\d\d|round)"
+        r"|\bround-(?!robin\b|trip)[a-z0-9][a-z0-9-]*"
+    ),
     # A PR number (a CSS colour such as #000; is not one).
     re.compile(r"(?<![\w&#/])#\d{2,3}\b(?!;)"),
     # A UUIDv7 is a real id from a run (fixtures use 00000000-... ids).
@@ -478,8 +487,31 @@ def test_canary_the_tree_checks_catch_internal_references():
         "pins' table_actions core",
         "cleanup's core",
         "(agreed with ci-speed)",
+        "3e's oracle (H3)",
+        "(41's answer)",
+        "a1's step",
+        "(80's ruling, 2026-12-06)",
+        "on the source connection (80, 2026-12-06)",
+        "C1 (41, round-d2-step4c-plan)",
+        "see round-invalid-cell-201",
+        "the round-2 repro",
     ]
     assert [s for s in samples if not tree_internal_hits("x", s)] == []
+    # Prose the session-name pattern must pass: numbers that are also session names, and
+    # words that start with "round-".
+    prose = [
+        "PostgreSQL 16's catalog",
+        "music of the 80's",
+        "for major in (16, 18)",
+        '(16, "postgres", 55432, 6)',
+        "a round-robin over the slots",
+        "the round-trips hold",
+        "a value round-tripped through text",
+        "(41 rows)",
+        "rng = random.Random(41)",
+        "FROM (VALUES (41, 'unknown_time', 6000, 5000, 600)",
+    ]
+    assert [s for s in prose if tree_internal_hits("x", s)] == []
     assert (
         tree_internal_hits(
             "x", "id 00000000-0000-4000-8000-000000000000, owner alice, color: #000;"

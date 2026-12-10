@@ -9,6 +9,7 @@ from test_ingest_pipeline import prepared, stored_ids, stored_once_any
 from test_phase1 import pg_phase1  # noqa: F401 (fixture)
 
 from cdc_flight.core.log.ingest import run_once
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import query
 from cdc_flight.sources.postgres.replication import ReplicationStream
 
@@ -39,7 +40,13 @@ def test_terminal_commit_before_feedback_restarts_at_the_durable_end(
 
     observed = {}
     with pytest.raises(RuntimeError, match="terminal committed before feedback"):
-        run_once(config, log, fault=crash_after_a_complete_unit, observe=observed)
+        run_once(
+            config,
+            log,
+            fault=crash_after_a_complete_unit,
+            observe=observed,
+            adapter=PostgresAdapter(),
+        )
     harness.assert_invariants()
     conftest.wait_slot_released(source.con, config.slot)
     durable = log.checkpoint()
@@ -53,7 +60,7 @@ def test_terminal_commit_before_feedback_restarts_at_the_durable_end(
     assert durable > initial and confirmed < durable
     assert observed["checkpoint"] == durable
     assert max(value for value, _, _ in harness.statuses) < durable
-    result = run_once(config, log)
+    result = run_once(config, log, adapter=PostgresAdapter())
     assert result.status == "drained" and not result.partial_transaction
     assert starts == [initial, durable]
     harness.assert_invariants()
@@ -98,7 +105,7 @@ def test_changed_replication_setting_records_action_before_start(
     monkeypatch.setattr(ReplicationStream, "show", changed_show)
     monkeypatch.setattr(ReplicationStream, "start", forbidden_start)
     with pytest.raises(SourceMismatch, match="binding_changed"):
-        run_once(config, log)
+        run_once(config, log, adapter=PostgresAdapter())
     harness.assert_invariants()
     assert (
         log.execute("SELECT state FROM {s}source").fetchone()[0] == "needs_action:binding_changed"
@@ -125,7 +132,7 @@ def test_recovery_mismatch_refuses_before_start_and_releases_the_lease(
     starts = []
     monkeypatch.setattr(ReplicationStream, "start", lambda *args: starts.append(args))
     with pytest.raises(SourceMismatch, match="spool anchor differs"):
-        run_once(config, log)
+        run_once(config, log, adapter=PostgresAdapter())
     assert starts == []
     assert log.token is None
     assert log.execute(

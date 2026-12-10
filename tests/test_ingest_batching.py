@@ -13,6 +13,7 @@ from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.format2 import EVENT
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_backend import Backend2
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import query
 
 
@@ -20,7 +21,7 @@ def setup(stores, config):
     """A genuine format-2 source through the production factory: the binding observed on
     a real replication session, the actual server major, then registration at the
     slot's position. Callers use log.config (the recorded configuration)."""
-    log, _ = bootstrap_log(stores[0].con, config, create_objects=True)
+    log, _ = bootstrap_log(stores[0].con, config, create_objects=True, adapter=PostgresAdapter())
     return log
 
 
@@ -35,7 +36,7 @@ def appends(config, log, **options):
         if fault:
             fault(stage)
 
-    result = run_once(config, log, fault=count, **options)
+    result = run_once(config, log, adapter=PostgresAdapter(), fault=count, **options)
     return result, len(seen)
 
 
@@ -186,7 +187,7 @@ def test_timing_lines_describe_each_append_and_pass_every_stage_on(stores, pg_ph
         def timing(self, kind, **fields):
             lines.append((kind, fields))
 
-    result = run_once(config, log, fault=Fault())
+    result = run_once(config, log, fault=Fault(), adapter=PostgresAdapter())
     assert result.status == "drained"
     appended = [fields for kind, fields in lines if kind == "append"]
     (run,) = [fields for kind, fields in lines if kind == "run"]
@@ -297,7 +298,7 @@ def test_a_partial_batch_replayed_with_another_composition_stores_once(
 
     crash = crash_at(stage, 2, batches)
     with pytest.raises(RuntimeError, match="crash"):
-        run_once(config, log, fault=fault)
+        run_once(config, log, fault=fault, adapter=PostgresAdapter())
     payload_appends = sum(batch["payload"] for batch in batches)
     assert payload_appends == 2
     if pg_version < 150000:
@@ -311,7 +312,7 @@ def test_a_partial_batch_replayed_with_another_composition_stores_once(
         assert durable(now) > durable(first), (first, now)  # strictly forward
     else:
         assert now == first
-    result = run_once(replace(config, batch_events=1000), log)
+    result = run_once(replace(config, batch_events=1000), log, adapter=PostgresAdapter())
     assert result.status == "drained"
     stored_once(log)
     assert stored_events(log, source) == 120
@@ -337,7 +338,7 @@ def test_a_flush_inside_a_multi_chunk_transaction_replays_once(
         source.execute("INSERT INTO items VALUES (%s,%s,'n')", [i, "y" * 200])
     source.execute("COMMIT")
     with pytest.raises(RuntimeError, match="crash"):
-        run_once(config, log, fault=crash_at("after_commit", 1, batches))
+        run_once(config, log, fault=crash_at("after_commit", 1, batches), adapter=PostgresAdapter())
     # (Format 1 asserted the first batch's composition per server version: PG13/14's
     # empty commits filled it alone. In format 2 their COMMIT frames share a unit and a
     # chunk with the transaction's events, so that composition claim retires; crash_at
@@ -345,7 +346,7 @@ def test_a_flush_inside_a_multi_chunk_transaction_replays_once(
     assert any(batch["payload"] for batch in batches)
     # The first part of the transaction is durable, its unit still open.
     assert log.unit_position()["partial"]
-    result = run_once(replace(config, batch_events=25), log)
+    result = run_once(replace(config, batch_events=25), log, adapter=PostgresAdapter())
     assert result.status == "drained"
     stored_once(log)
     assert stored_events(log, source) == 60

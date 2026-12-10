@@ -44,15 +44,15 @@ from cdc_flight.core.actions.action_base import (
 )
 from cdc_flight.core.actions.action_base import refusal as refusal_line
 from cdc_flight.core.actions.action_types import Refused
+from cdc_flight.core.actions.delete_source import delete_source, preview_delete, source_row
 from cdc_flight.core.log.ingest_common import SourceMismatch
-from cdc_flight.core.ops import ops, ops_cleanup
+from cdc_flight.core.ops import deploy_cleanup, ops, ops_cleanup
 from cdc_flight.core.runtime import explain, flight_schedules
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import IngestConfig, heartbeat_writer, identifier
 from cdc_flight.core.runtime.config import table_name as split_table
 from cdc_flight.core.runtime.flightlog import Run
 from cdc_flight.core.runtime.runtime import open_log
-from cdc_flight.delete_source import delete_source, preview_delete, source_row
 from cdc_flight.sources.postgres import ca as pg_ca
 
 KEYS = FLIGHT_CONFIG["delete-source"]
@@ -167,7 +167,9 @@ def _out(inputs, status, detail, *, run_id, **extra):
     )
 
 
-def perform(log, config, inputs, *, run_id, actor, owner, run=None, started_by=None, wait=WAIT):
+def perform(
+    log, config, inputs, *, adapter, run_id, actor, owner, run=None, started_by=None, wait=WAIT
+):
     run = run or Run()
     values = inputs.values
     epoch, _, lifecycle, *_ = source_row(log)
@@ -187,7 +189,7 @@ def perform(log, config, inputs, *, run_id, actor, owner, run=None, started_by=N
         return stop("already", f"source {owner.source_id} was deleted")
     if inputs.dry_run:
         try:
-            observed = with_position(log, preview_delete(config, log))
+            observed = with_position(log, preview_delete(config, log, adapter=adapter))
         except Refused as exc:  # a conflicting observation key: no write
             return stop("refused", str(exc))
         lists = dict(
@@ -234,7 +236,13 @@ def perform(log, config, inputs, *, run_id, actor, owner, run=None, started_by=N
     run.step("act", "running", effect=f"table:{owner.database}.{owner.source_id}.source")
     try:
         result = delete_source(
-            config, log, run_id=run_id, claim=claim, wait=wait, started_by=started_by
+            config,
+            log,
+            adapter=adapter,
+            run_id=run_id,
+            claim=claim,
+            wait=wait,
+            started_by=started_by,
         )
     except Refused as exc:
         run.step("act", "ok")
@@ -355,8 +363,48 @@ def cleanup_ops(con, owner, inputs, out, run):
     return out
 
 
-def main(owner, environ=None):
-    """Exit codes: 0 done, already, would or waiting; 2 refused; 1 failed."""
+def cleanup_deploy(con, owner, inputs, out, run):
+    """The source's rows in the owner-only database cdc_deploy (deploy_cleanup.py): its saved
+    deploy files and setup record, after its cdc_ops rows. A dry run (`would`, or `already`
+    for a deleted source) counts them; a real run whose source reads deleted (`done`,
+    `already`) removes them. The explainer shows it as the cleanup node, key `cdc_deploy`.
+    Best effort: the status and exit code stay the deletion's."""
+    status = out.get("status")
+    if inputs.dry_run and status in ("would", "already"):
+        rows = deploy_cleanup.counts(con, owner.database, owner.source_id)
+        if rows is None:
+            return out
+        tables = sum(1 for n in rows.values() if n)
+        detail = (
+            f"{out['detail']}; {sum(rows.values())} row(s) in {tables} table(s) of the "
+            "MotherDuck database cdc_deploy removed"
+        )
+        return dict(out, detail=detail, deploy_rows=rows)
+    if inputs.dry_run or status not in ("done", "already"):
+        return out
+    key = deploy_cleanup.DATABASE
+    run.step("cleanup", "running", key=key, effect=f"table:{key}.main.deploy_files")
+    outcome, removed = deploy_cleanup.remove(con, owner.database, owner.source_id)
+    kind = outcome.split(":", 1)
+    if kind[0] == "done":
+        run.step("cleanup", "ok", key=key, rows=sum(removed.values()))
+    elif kind[0] == "skipped":
+        run.step("cleanup", "skipped", key=key, branch=kind[1])
+    else:
+        run.step("cleanup", "failed", key=key, error=kind[1], rows=sum(removed.values()))
+    out = dict(out, deploy_cleanup=outcome, deploy_rows_removed=removed)
+    if kind[0] == "partial":
+        steps = list(out.get("next_steps") or [])
+        out["next_steps"] = steps + [
+            'run the "Delete source" action again to finish removing source '
+            f"{owner.source_id}'s rows from the MotherDuck database cdc_deploy"
+        ]
+    return out
+
+
+def main(owner, environ=None, *, adapter):
+    """Exit codes: 0 done, already, would or waiting; 2 refused; 1 failed. `adapter` is the
+    source kind's adapter, built by cli's delete-source entry (D2 step 4d)."""
     environ = os.environ if environ is None else environ
     run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/delete-source.mmd
     try:
@@ -405,6 +453,7 @@ def main(owner, environ=None):
                     log,
                     log.config,  # the recorded binding/unit config, plus this run's DSN
                     inputs,
+                    adapter=adapter,
                     run_id=run_id,
                     actor=actor,
                     owner=owner,
@@ -418,6 +467,7 @@ def main(owner, environ=None):
         self_id = environ.get("MOTHERDUCK_FLIGHT_ID", "")
         out = schedules(con, owner, inputs, envelope(out), run, self_id)
         out = cleanup_ops(con, owner, inputs, out, run)
+        out = cleanup_deploy(con, owner, inputs, out, run)
         finish(con, owner, inputs, out, run, started_by=started_by, tls=pg_ca.fields())
     finally:
         # Skipped once the cleanup has written the tombstone: the audit row carries this run.

@@ -19,6 +19,8 @@ CORE = Path("src/cdc_flight/core")
 CORE_PG_FILES = {
     CORE / name
     for name in (
+        "actions/delete_source.py",  # decides what to drop from the source objects it reads
+        "actions/membership.py",  # add-table and column exclusion read the source catalog
         "adapter.py",
         "apply/append_apply.py",
         "apply/apply.py",
@@ -27,6 +29,7 @@ CORE_PG_FILES = {
         "apply/mirror2.py",
         "apply/sql_fold.py",
         "apply/sql_path.py",
+        "apply/type_identity.py",  # the type identity report reads the source catalog
         "backfill/table_actions.py",
         "log/bootstrap.py",
         "log/format2.py",
@@ -42,8 +45,9 @@ CORE_PG_FILES = {
         "log/unit_store.py",
         "ops/ops.py",
         "ops/releases.py",
+        "ops/tables_cli.py",  # connects to the source: type identity and add/remove
         "runtime/config.py",
-        "runtime/explain.py",  # reads pg_class.reltuples on the source connection (80, 2026-12-06)
+        "runtime/explain.py",  # reads pg_class.reltuples on the source connection
         "runtime/runtime.py",
         # The CA material: its pins govern PostgreSQL's verify-full (sources/postgres/ca.py).
         "tls/__init__.py",
@@ -98,6 +102,7 @@ CORE_NEUTRAL_FILES = {
         "log/unit_progress.py",
         "ops/__init__.py",
         "ops/audits.py",
+        "ops/deploy_cleanup.py",
         "ops/hold_codes.py",
         "ops/label_cli.py",
         "ops/ops_apply.py",

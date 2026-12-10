@@ -9,8 +9,7 @@ import duckdb
 import psycopg2
 import pytest
 
-from cdc_flight import membership
-from cdc_flight.core.actions import action_flight
+from cdc_flight.core.actions import action_flight, membership
 from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.backfill import append_backfill
 from cdc_flight.core.backfill import standby_backfill as sb
@@ -19,7 +18,6 @@ from cdc_flight.core.backfill.standby_backfill import (
     CONFLICT_FLOOR_ROWS,
     CONFLICT_RETRIES,
     ReplayBehind,
-    recovery_conflict,
 )
 from cdc_flight.core.errors import (
     ExportWaiting,
@@ -30,6 +28,8 @@ from cdc_flight.core.errors import (
 )
 from cdc_flight.core.runtime import chain
 from cdc_flight.sources.postgres import chunks, snapshot
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
+from cdc_flight.sources.postgres.faults import recovery_conflict
 
 UUID = "00000000-0000-0000-0000-000000000001"
 
@@ -39,6 +39,8 @@ UUID = "00000000-0000-0000-0000-000000000001"
 
 def bare(**config):
     backfill = Backfill.__new__(Backfill)
+    backfill.adapter = PostgresAdapter()
+    backfill.reader = SimpleNamespace(kind="postgres")  # a postgres store's reader
     defaults = dict(epoch=None, source_id="s", heartbeat_writer="self", chunk_rows=40)
     backfill.config = SimpleNamespace(**{**defaults, **config})
     return backfill

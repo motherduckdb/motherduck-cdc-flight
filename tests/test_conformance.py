@@ -495,6 +495,31 @@ def test_an_unsent_value_is_unchanged_never_a_guess(harness):
     assert cell_kinds(new) == ["value", "unchanged", "value"]
 
 
+def test_a_format_2_3_source_never_yields_an_invalid_cell(harness):
+    """The `invalid` cell kind (core.adapter INVALID_CODES) is a neutral-message source's
+    (MySQL's): a format-2/3 stream's cells are values, nulls or unchanged, whatever the value,
+    so its spool never omits a change for one."""
+    harness.create_table("a", [("id", "int"), ("d", "date"), ("v", "text")], ["id"])
+    start = started(harness)
+    harness.commit(("insert", "a", {"id": 1, "d": "infinity", "v": None}))
+    harness.commit(("update", "a", {"id": 1}, {"d": "0001-01-01", "v": "é"}))
+    harness.commit(("delete", "a", {"id": 1}))
+    stream = harness.open(start)
+    try:
+        txns, _ = transactions(read(stream, 3))
+    finally:
+        stream.close()
+    kinds = {
+        c.kind
+        for t in txns
+        for (_, _, old, new, _) in t["changes"]
+        for cells in (old, new)
+        if cells is not None
+        for c in cells
+    }
+    assert kinds <= {"value", "null", "unchanged"} and "value" in kinds
+
+
 # The capture ------------------------------------------------------------------------------------
 
 
@@ -584,13 +609,186 @@ def test_postgres_items_build_units_in_the_spool(private_pg_database):
     assert units[-1].end_lsn == txns[-1]["end"]
 
 
+# Backfill's reads and the append snapshot (D2 step 4) ---------------------------------------------
+
+
+def test_backfill_reads_name_a_table_by_id_until_it_is_gone(harness):
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    (found,) = harness.adapter.relation_name(harness.session, rid)
+    assert ".".join(found) == harness.qualified("a")
+    columns = harness.adapter.columns(harness.session, rid)
+    assert [c[0] for c in columns] == ["id", "v"]
+    assert all(len(c) == 4 and isinstance(c[3], str) for c in columns)
+    assert harness.adapter.key(harness.session, rid) == ["id"]
+    assert (
+        harness.adapter.row_security_refusal(harness.session, harness.qualified("a"), rid) is None
+    )
+    harness.drop_table("a")
+    assert harness.adapter.relation_name(harness.session, rid) == []
+
+
+def test_the_primary_position_moves_past_each_commit(harness):
+    harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    before = harness.adapter.primary_position(harness.session)
+    assert isinstance(before, core.Position)
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}))
+    assert harness.adapter.primary_position(harness.session).lsn > before.lsn
+
+
+def test_an_append_snapshot_reads_the_rows_committed_before_its_position(harness):
+    needs(harness, "identity_full")  # an append table (PostgreSQL: REPLICA IDENTITY FULL)
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"], identity="full")
+    harness.commit(("insert", "a", {"id": 1, "v": "x"}), ("insert", "a", {"id": 2, "v": None}))
+    config = harness.config()
+    # The append start reads backfill's size limit (CDC_APPEND_SNAPSHOT_MAX_BYTES).
+    config = SimpleNamespace(**vars(config), append_snapshot_max_bytes=1 << 30)
+    assert harness.adapter.append_refusal(harness.session, config, rid) is None
+    assert harness.adapter.table_refusal(harness.session, config, rid) is None
+    before = harness.adapter.primary_position(harness.session)
+    snap = harness.adapter.begin_snapshot(config, label=f"{harness.tag}_snap", wait=10)
+    try:
+        assert isinstance(snap, core.SourceSnapshot)
+        assert snap.position.lsn >= before.lsn
+        harness.commit(("insert", "a", {"id": 3, "v": "after"}))  # after the cut: not read
+        snap.attach()
+        assert snap.refusal(rid) is None
+        assert snap.size(rid) >= 0
+        columns = [SimpleNamespace(name="id"), SimpleNamespace(name="v")]
+        namespace, name = harness.qualified("a").split(".")
+        with snap.guarded(harness.session, (rid, namespace, name)):
+            with snap.rows(columns, namespace, name) as cursor:
+                snap.batch_timeout(10)
+                rows = sorted(cursor.fetchmany(100))
+        assert rows == [("1", "x"), ("2", None)]
+        snap.commit()
+    finally:
+        snap.close()
+
+
+def test_read_replica_steps_are_offered_only_by_a_kind_with_standby(harness):
+    if "standby" in harness.capabilities:
+        for step in ("identify", "open", "export", "replay", "server", "session_of"):
+            assert callable(getattr(harness.adapter.standby, step))
+        for step in ("read", "diagnostics", "adopted_warning"):  # 4c: ingest's, bootstrap's
+            assert callable(getattr(harness.adapter.replica, step))
+    else:
+        for namespace in ("standby", "replica"):
+            with pytest.raises(SourceMismatch, match="read-replica mode isn't available"):
+                getattr(harness.adapter, namespace)
+
+
+# Ingest's and bootstrap's reads (D2 step 4c) ----------------------------------------------------
+
+
+def test_live_columns_give_position_name_type_and_count_until_the_table_is_gone(harness):
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    rows = harness.adapter.live_columns(harness.session, rid)
+    assert [r[1] for r in rows] == ["id", "v"]
+    positions = [r[0] for r in rows]
+    assert positions == sorted(positions) and len(set(positions)) == 2
+    assert {r[3] for r in rows} == {2}  # the relation's column count, on every row
+    harness.drop_table("a")
+    assert harness.adapter.live_columns(harness.session, rid) == []  # gone: no row
+
+
+def test_the_label_guard_never_raises_and_is_cores_guard(harness):
+    from cdc_flight.core.ops.source_label import Guard
+
+    assert isinstance(harness.adapter.label_guard(harness.session), Guard)
+
+
+def test_the_source_binding_is_the_kinds_binding_and_an_int_major(harness):
+    binding, major = harness.adapter.source_binding(harness.config())
+    log_format = harness.adapter.log_format
+    assert binding is None if log_format is None else isinstance(binding, log_format.binding)
+    assert type(major) is int
+
+
+def test_observed_captures_are_a_list_for_display(harness):
+    config = harness.config()
+    found = harness.adapter.observed_captures(harness.session, config.slot, config.slot, 1)
+    assert isinstance(found, list)
+
+
+def test_the_pgoutput_verify_inputs_are_postgresqls_only(harness):
+    if harness.adapter.kind == "postgres":
+        assert callable(harness.adapter.pgoutput.extensions)
+    else:
+        with pytest.raises(SourceMismatch, match="PostgreSQL's"):
+            harness.adapter.pgoutput
+
+
+def test_faults_have_k2s_shape(harness):
+    faults = harness.adapter.faults
+    for caught in (faults.STOPPED, faults.DRIVER_ERROR):  # what an `except` clause takes
+        assert isinstance(caught, type) or all(isinstance(c, type) for c in caught)
+    assert faults.recovery_conflict(ValueError(), None) is False
+    assert faults.database_dropped(ValueError()) is False
+    assert faults.in_use(ValueError()) is False  # since 4d: delete-source's retry-later
+
+
+# Table membership's reads (D2 step 4e) ---------------------------------------------------------
+
+
+def test_resolve_finds_a_table_by_name_and_its_relation_id_comes_first(harness):
+    # No TOAST-capable column: PostgreSQL's validate_table refuses one without REPLICA IDENTITY FULL.
+    rid = harness.create_table("a", [("id", "int"), ("n", "int")], ["id"])
+    namespace, name = harness.qualified("a").split(".")
+    found = harness.adapter.resolve(harness.session, namespace, name)
+    assert found is not None and found[0] == rid  # core reads only found[0]
+    assert harness.adapter.resolve(harness.session, namespace, "no_such_table") is None
+    info = harness.adapter.validate_table(harness.session, harness.qualified("a"), found)
+    assert info["oid"] == rid and list(info["keys"]) == ["id"]
+
+
+def test_source_types_name_each_live_column_with_the_kinds_type_ids(harness):
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    types = harness.adapter.source_types(harness.session, [rid])
+    assert set(types[rid]) == {"id", "v"}
+    assert all(len(pair) == 2 for pair in types[rid].values())
+
+
+def test_a_keyed_table_is_refused_for_append_add_whatever_the_capture_set(harness):
+    rid = harness.create_table("a", [("id", "int"), ("v", "text")], ["id"])
+    namespace, name = harness.qualified("a").split(".")
+    found = harness.adapter.resolve(harness.session, namespace, name)
+    text = harness.adapter.append_add_refusal(
+        harness.session, harness.config().publication, harness.qualified("a"), found, where=""
+    )
+    assert "add it keyed, not in append mode" in text
+    assert isinstance(harness.adapter.captured(harness.session, harness.config().publication, rid),
+                      bool)  # fmt: skip
+
+
+def test_a_table_outside_the_capture_set_gets_the_owners_remedy(harness):
+    """D2 step 4f: keyed add-table's text when `captured` is False. A kind that captures every
+    table never reaches it."""
+    rid = harness.create_table("a", [("id", "int"), ("n", "int")], ["id"])
+    capture_set = harness.config().publication
+    if harness.adapter.kind == "memory":  # captures every table: the remedy is never reached
+        assert harness.adapter.captured(harness.session, capture_set, rid) is True
+        return
+    # Pure (no session): the harness's own tables are in its publication, so ask directly.
+    text = harness.adapter.capture_add_remedy(capture_set, harness.qualified("a"), where="")
+    assert text.startswith("not in the publication; ask the DBA to run: ")
+
+
+def test_capture_objects_have_delete_sources_shape(harness):
+    found = harness.adapter.capture_objects(harness.session, harness.config())
+    assert {"database", "can_replicate", "slots", "publication", "heartbeat"} <= set(found)
+    assert isinstance(found["slots"], dict)
+    for plugin_db_active_retained in found["slots"].values():
+        assert len(plugin_db_active_retained) == 4
+
+
 # No production caller --------------------------------------------------------------------------
 
 
 def test_the_adapter_methods_wired_in_r8_have_no_production_caller():
     """ensure_capture, drop_capture and describe exist only on the composite PostgresAdapter,
-    which no module under src imports (commands import the capability modules they use;
-    test_authority pins that no command reaches it): this suite is their only caller."""
+    which only core/kinds.py's registry factory imports, and nothing under src builds one yet
+    (commands import the capability modules they use; test_authority pins that no command
+    reaches it): this suite is their only caller."""
     importers = []
     for path in (ROOT / "src/cdc_flight").rglob("*.py"):
         if path.parts[-3:] == ("sources", "postgres", "adapter.py"):
@@ -603,4 +801,4 @@ def test_the_adapter_methods_wired_in_r8_have_no_production_caller():
                 names = [a.name for a in node.names]
             if any(n.startswith("cdc_flight.sources.postgres.adapter") for n in names):
                 importers.append(str(path.relative_to(ROOT)))
-    assert importers == []
+    assert importers == ["src/cdc_flight/core/kinds.py"]

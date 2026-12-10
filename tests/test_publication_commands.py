@@ -25,6 +25,7 @@ from cdc_flight.core.backfill import generation_spec_text as text
 from cdc_flight.core.backfill import publication_commands as pub
 from cdc_flight.core.backfill.generation_spec import IllegalTransition, InvariantViolation
 from cdc_flight.core.log.ingest import run_once
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -58,7 +59,7 @@ class Ready:
             self.apply.start_from_log(self.table, accept_incomplete=True)
         drive(backfill, self.table, ingest, log, until="waiting_for_marker")
         for _ in range(50):
-            assert run_once(ingest, log).status == "drained"
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
             try:
                 result = backfill.run_table(self.table, fault=at("after_catch_up"))
             except Stop:
@@ -379,7 +380,7 @@ class Retired:
     def __init__(self, stores, schema_source):  # noqa: F811
         from test_table_hold import add_to_publication, ingest_once, recreate
 
-        from cdc_flight.membership import add_table
+        from cdc_flight.core.actions.membership import add_table
 
         source, ingest, log, backfill, apply = schema_source
         self.stores, self.backfill = stores, backfill
@@ -390,7 +391,12 @@ class Retired:
         recreate(source, "t_type")
         add_to_publication(source, ingest, "t_type")
         ingest_once(ingest, log)
-        assert add_table(log, apply, source.con, ingest.publication, self.table).status == "adopted"
+        assert (
+            add_table(
+                log, apply, source.con, ingest.publication, self.table, adapter=PostgresAdapter()
+            ).status
+            == "adopted"
+        )
         self.relation_id, _ = backfill.registered(self.table)
         assert self.relation_id != self.old_id
         drive(backfill, self.table, ingest, log, until="waiting_for_marker")

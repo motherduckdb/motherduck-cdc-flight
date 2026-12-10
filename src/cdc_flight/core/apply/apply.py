@@ -942,7 +942,7 @@ class Apply:
             "AND c.schema_name=apply_state.schema_name AND c.table_name=apply_state.table_name "
             f"AND c.column_name='{deletes_mode.DELETED}')}} "
             "FROM {m}apply_state WHERE relation_id=(SELECT relation_id FROM r)),"
-            "(SELECT {'cut':cut_lsn,'reason':reason} FROM {s}key_changes "
+            "(SELECT {'cut':cut_lsn,'reason':reason,'detail':detail} FROM {s}key_changes "
             "WHERE relation_id=(SELECT relation_id FROM r) "
             "AND version=(SELECT coalesce(key_version,0)+1 FROM {m}apply_state "
             "WHERE relation_id=(SELECT relation_id FROM r))),"
@@ -950,7 +950,7 @@ class Apply:
             "FROM {s}retention_pins WHERE owner='table:'||(SELECT relation_id FROM r)),"
             # An append table's catalog hold (catalog_checks): the first key change with a
             # reason past its generation's version (epoch transitions' rows have none).
-            "(SELECT {'cut':cut_lsn,'reason':reason} FROM {s}key_changes "
+            "(SELECT {'cut':cut_lsn,'reason':reason,'detail':detail} FROM {s}key_changes "
             "WHERE relation_id=(SELECT relation_id FROM r) AND reason IS NOT NULL "
             "AND version>(SELECT coalesce(key_version,0) FROM {m}apply_state "
             "WHERE relation_id=(SELECT relation_id FROM r)) ORDER BY version LIMIT 1),"
@@ -964,7 +964,9 @@ class Apply:
         ).fetchone()
         relation_id, source, key, state, change, pin, append_hold, skip, releases, maps = row
         # The next key change's cut, and its catalog reason (catalog_checks; None: a key).
-        cut, cut_reason = (change["cut"], change["reason"]) if change else (None, None)
+        cut, cut_reason, cut_detail = (
+            (change["cut"], change["reason"], change["detail"]) if change else (None, None, None)
+        )
         if relation_id is None:
             raise ApplyError(f"{table} is not registered; run preflight and ingest first")
         current = held = None
@@ -985,6 +987,7 @@ class Apply:
             held=held,
             cut=cut,
             cut_reason=cut_reason,
+            cut_detail=cut_detail,
             append_hold=append_hold,
             pin=pin,
             skip=self._skip_set(skip),
@@ -1378,6 +1381,7 @@ class Apply:
                             if retire
                             else None,
                             hidden=exclusion.names,
+                            kind=self.reader.kind,
                         )
                         if not retire:
                             _back_below_the_level(columns, current)
@@ -1405,8 +1409,9 @@ class Apply:
                     usable,
                     current["keys"],
                     names,
-                    float_keys=mapping().float_keys(columns, current["keys"]),
+                    float_keys=mapping(self.reader.kind).float_keys(columns, current["keys"]),
                     soft=current.get("soft", False),
+                    kind=self.reader.kind,
                 )
                 return usable, columns, images, blocked
             except Blocked as exc:
@@ -1645,18 +1650,17 @@ class Apply:
         retired = _retired_in_batch(columns)
         columns = list(columns) + retired
         position = {c.name: i for i, c in enumerate(columns)}
+        cast_sql = mapping(self.reader.kind).cast_sql
         source = (
             "(SELECT "
-            + ",".join(
-                f"{mapping().cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(columns)
-            )
+            + ",".join(f"{cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(columns))
             + ",_s_op,_s_known,_s_complete,_s_lsn,_s_ts FROM read_parquet(?))"
         )
         on = " AND ".join(f"m.{quoted(k)}=s.c{position[k]}" for k in keys)
         live = f" AND {deletes_mode.LIVE}" if soft else ""
         if precheck and defer is not None:
             raw_on = " AND ".join(
-                f"m.{quoted(k)}={mapping().cast_sql(f'r.c{position[k]}', columns[position[k]].dtype)}"
+                f"m.{quoted(k)}={cast_sql(f'r.c{position[k]}', columns[position[k]].dtype)}"
                 for k in keys
             )
             # The staged key cells are the fold's canonical text, as the images' keys.

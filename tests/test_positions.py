@@ -66,7 +66,8 @@ def test_the_eight_sites_call_the_helper():
         # seam's B1); the append import session's B (the snapshot, since B3).
         "sources/postgres/chunks.py": 2,
         "sources/postgres/snapshot.py": 1,
-        "delete_source.py": 1,
+        # delete-source's retained-WAL read (capture_objects, since G2d).
+        "sources/postgres/capture_objects.py": 1,
         "sources/postgres/epoch.py": 3,
     }
     helper = re.compile(r"\b(current_sql|flush_sql|slots_now|current_lsn)\(")

@@ -29,6 +29,7 @@ from cdc_flight.core.ops import ops_apply, ops_compact, ops_ingest
 from cdc_flight.core.ops.ops import write_audit
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
 from cdc_flight.sources.postgres import slots as slot_obs
+from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import check, query
 
 
@@ -189,11 +190,11 @@ def test_a_real_ingest_run_and_a_lost_slot_both_reach_cdc_ops(stores, pg_phase1,
     # complete unit. With a time or byte flush, other sessions' empty transactions (sent
     # by PostgreSQL 13) could make that first append an open unit's chunk alone.
     config = replace(config, flush_seconds=60, batch_bytes=50 * 1024 * 1024)
-    log, info = bootstrap_log(stores[0].con, config, create_objects=True)
+    log, info = bootstrap_log(stores[0].con, config, create_objects=True, adapter=PostgresAdapter())
     config = log.config  # the IngestConfig2 recorded at bootstrap
     source.execute("INSERT INTO items VALUES (424242,'needle-value','note')")
     seen, before = {}, log.checkpoint()
-    result = run_once(config, log, observe=seen)
+    result = run_once(config, log, observe=seen, adapter=PostgresAdapter())
     seen.update(status=result.status, transactions=result.transactions, chunks=result.chunks)
     assert ops_ingest.report_ingest(ops_db, config, seen) == "written"
     status = row(ops_db, "ingest_status")[0]
@@ -227,15 +228,17 @@ def test_a_real_ingest_run_and_a_lost_slot_both_reach_cdc_ops(stores, pg_phase1,
             raise RuntimeError("injected")
 
     with pytest.raises(RuntimeError):
-        run_once(config, log, observe=seen, fault=crash)
+        run_once(config, log, observe=seen, fault=crash, adapter=PostgresAdapter())
     assert seen["checkpoint"] == log.checkpoint() > before
     # The slot is lost: the run fails in slot_health, and the Dive still sees it.
     query(source.con, "SELECT pg_drop_replication_slot(%s)", [config.slot])
     seen = {}
     with pytest.raises(Exception) as raised:
-        run_once(config, log, observe=seen)
+        run_once(config, log, observe=seen, adapter=PostgresAdapter())
     seen.update(status="failed", error=type(raised.value).__name__, step="preflight")
-    ingest_module.observe_after_failure(config, config.slot, seen)  # as the CLI does
+    ingest_module.observe_after_failure(
+        config, config.slot, seen, adapter=PostgresAdapter()
+    )  # as the CLI does
     ops_ingest.report_ingest(ops_db, config, seen)
     status = row(ops_db, "ingest_status")[0]
     # Refused before the lease: the run's status part stays the last leased run's,
@@ -295,7 +298,9 @@ def test_apply_backfill_and_compaction_snapshots(stores, tmp_path, ops_db):
     assert third["state"] == "needs_action" and third["held_since"] is not None
     # Backfill: every generation of the mirror (the log-only starts here), as the
     # backfill Flight leaves the mirror after its initialize.
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     assert ops_apply.report_backfill(ops_db, h.config, "b1") == "written"
     assert len(row(ops_db, "backfill_status")) == 4
     # A run that knows a generation's chunk estimate records it; a later run of the
@@ -421,7 +426,9 @@ def test_failed_apply_and_backfill_runs_are_recorded(stores, tmp_path, ops_db):
     assert [(r["run_id"], r["table_name"], r["status"], r["error"], r["step"]) for r in runs] == [
         ("run-x", None, "failed", "CatalogException", "attach")
     ]
-    Backfill(h.store.con, BackfillConfig(**vars_of(h.config))).initialize()
+    Backfill(
+        h.store.con, BackfillConfig(**vars_of(h.config)), adapter=PostgresAdapter()
+    ).initialize()
     ops_apply.report_backfill(
         ops_db, h.config, "run-b", table="public.items", status="failed", error="OperationalError"
     )
@@ -677,7 +684,9 @@ def test_a_failed_run_on_a_deleted_source_records_its_lifecycle(stores, tmp_path
     failed = dict(run_id="f", status="failed", error="SourceDeleted", step="preflight")
     from cdc_flight.core.log import ingest as ingest_module
 
-    ingest_module.observe_after_failure(cfg, "deleted:phase2", failed)  # reads nothing
+    ingest_module.observe_after_failure(
+        cfg, "deleted:phase2", failed, adapter=PostgresAdapter()
+    )  # reads nothing
     assert failed["lifecycle"] == "deleting_or_deleted" and "slots" not in failed
     assert ops_ingest.report_ingest(ops_db, cfg, failed) == "written"
     status = row(ops_db, "ingest_status")[0]
