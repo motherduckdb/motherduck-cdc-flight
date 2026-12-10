@@ -341,7 +341,9 @@ scripts/deploy_flights.py ~/cdc/shop.toml`). The plan's first line says which co
 - **The source file** (TOML, [`deploy_flights.example.toml`](deploy_flights.example.toml)
   shows every key) names the organization, the source, the package commit, the CA and
   the Flights secrets. It holds names only; a value that looks like a credential is
-  refused. Keep real files outside the repository: they name your organization.
+  refused, and so is any line that looks like one, comments included, because each
+  `--apply` saves a copy of the file in MotherDuck ([below](#the-deploy-file-in-motherduck)).
+  Keep real files outside the repository: they name your organization.
 - **`source_database_type`** (a top-level key) is the source's database type. `"postgres"` is
   the only type this release supports. Leave it out for PostgreSQL: an absent key means
   `postgres`, so existing files work unchanged. The type sets the file's connection section
@@ -360,20 +362,27 @@ scripts/deploy_flights.py ~/cdc/shop.toml`). The plan's first line says which co
   backfill's config and the epoch Flight's `OWNER`, so deploy the notifier first. Then every Flight is
   read back: source, requirements, config, secrets, size, runtime, schedule, chart, owner,
   no grantees. A second run plans `unchanged` for all.
+- **The deploy file's copy:** after a clean read-back, and before `cdc_ops.flights`, the
+  `--apply` saves the deploy file in the table `cdc_deploy.deploy_files`
+  ([below](#the-deploy-file-in-motherduck)).
 - **`cdc_ops.flights`:** after a clean read-back, the source's rows there are replaced with
   each Flight's id, name, version and package, in one transaction, so the Dive and agents
   find the Flights by source and command ([operations.md](operations.md#tables)). The JSON
   line's `registry` says `written`, `skipped:no_database` (`cdc_ops` doesn't exist: create
-  it, then plan and apply again; the script never creates it), `skipped:read_back_failed`, or
-  `failed:<exception type>` (then `result` is `registry_failed` and the exit code 1; the
-  Flights themselves are deployed, so apply again). An all-`unchanged` apply writes it too.
+  it, then plan and apply again; the script never creates it), `skipped:read_back_failed`,
+  `skipped:deploy_file_failed` (the deploy file's copy couldn't be saved:
+  [below](#the-deploy-file-in-motherduck)), or `failed:<exception type>` (then `result` is
+  `registry_failed` and the exit code 1; the Flights themselves are deployed, so apply
+  again). An all-`unchanged` apply writes it too.
 - **Release levels:** after a clean read-back, each deployed Flight's release is recorded in
   the source's change log (`cdc_internal.<source>.releases`), as that Flight's own run would
   record it, so a feature gated on every Flight's release (such as dropped-column handling)
   activates with the deploy instead of waiting for each on-demand Flight to run. The JSON
   line's `releases` says `written`, `skipped:no_store` (the source has no change log yet:
-  its first preflight creates it), `skipped:read_back_failed`, or `failed:<exception type>`
-  (then `result` is `releases_failed` and the exit code 1; apply again).
+  its first preflight creates it), `skipped:read_back_failed`, `skipped:deploy_file_failed`,
+  `skipped:registry_failed` (an earlier step failed: apply again), or
+  `failed:<exception type>` (then `result` is `releases_failed` and the exit code 1; apply
+  again).
 - **Refusals:** a token signed in to another organization than the file's `org`
   (checked with `md_user_info()` before anything else); a missing Flights secret (by
   name); a same-named Flight someone else owns; a Flight with grantees; a same-named
@@ -439,6 +448,57 @@ Config is each Flight's declared template with `CDC_SOURCE_ID`, `CDC_DSN_ENV`,
 `[postgres] heartbeat_writer = "external"` (a read replica (standby) as the source), and for preflight `CDC_TABLES` and
 `CDC_CREATE_OBJECTS`; the action Flights take theirs in `OWNER` (`heartbeat_writer` likewise,
 only when external).
+
+### The deploy file in MotherDuck
+
+Each `--apply` saves a copy of the deploy file in MotherDuck, so an agent with no disk of its
+own can fetch it, edit it, plan and apply it.
+
+- **Where:** the table `cdc_deploy.deploy_files`, in the MotherDuck database `cdc_deploy`.
+  Only the Flights' owner reads it: never share the database `cdc_deploy`. It isn't the
+  database `cdc_ops`, which is shared to the Dive's readers, because the deploy file names
+  hosts, secret names and your comments. The deploy tool never creates the database:
+  [setup.md](setup.md#7-the-flights), step 7, creates it once.
+- **What:** the deploy file's exact text, comments and layout kept, as revision 1, 2, … of
+  the source's deploy file. Each revision also keeps the CA certificate files the deploy file
+  names (`pg_ca_file`, or the source database type's CA file), the approved plan digest it
+  was applied with, the package, the deploy tool's release, and when and by whom it was
+  applied. Every revision is kept until the
+  source is deleted: the delete-source Flight removes them
+  ([operations.md](operations.md#the-delete-source-flight)), so export the deploy file first
+  if you want to keep it.
+- **When:** after every Flight reads back cleanly, and before the `cdc_ops.flights` rows. An
+  `--apply` whose deploy file and CA files are identical to the latest revision saves no new
+  revision. The JSON line's `deploy_file` says `written:revision N`, `unchanged:revision N`,
+  `skipped:no_database` (the database `cdc_deploy` doesn't exist: the `--apply` still
+  deploys the Flights and writes `cdc_ops.flights`), `skipped:read_back_failed`, or
+  `failed:<exception type>`. With `failed:<exception type>`, `result` is
+  `deploy_file_failed`, the exit code is 1, and
+  `cdc_ops.flights` isn't written (`registry` `skipped:deploy_file_failed`): the Flights are
+  deployed, so apply again.
+- **The plan compares** the deploy file with the latest saved revision, in one line before
+  the digest. The line isn't in the digest, so it never changes one. The JSON line's
+  `deploy_file_drift` says `first`, `same:revision N`, `differs:revision N`, `no_database` or
+  `unreadable:<exception type>`.
+  - Identical: the line says so, and that the `--apply` saves no new revision. If the ingest
+    Flight's live schedule then differs from the file's, a second line says the schedule was
+    changed outside the deploy file (for example in the MotherDuck UI) and that this
+    `--apply` sets it back.
+  - Different: the line counts the changed lines and names the revision the `--apply` saves,
+    then a unified diff of the saved revision and the deploy file follows (in the plan only,
+    not with `--apply`). A changed CA certificate file is named by its path.
+- **Fetching it:** `cdc-flight-deploy file <source>` prints the latest saved revision of the
+  source's deploy file, unchanged; `--revision N` prints an older one. `--out DIR` writes
+  `DIR/<source>.toml` and its CA certificate files at their saved paths, so the deploy file
+  plans as it did; it writes nothing into a folder that already has those files. It only
+  reads: plan and apply the exported deploy file as any other. Rolling back is exporting
+  an older revision, then planning and applying it; an older revision keeps its own
+  `package`, and an installed deploy tool deploys only its own release, so run that
+  release's tool or set `package` first.
+
+  ```sh
+  uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy file shop --out ~/cdc
+  ```
 
 ## PostgreSQL TLS (verify-full)
 

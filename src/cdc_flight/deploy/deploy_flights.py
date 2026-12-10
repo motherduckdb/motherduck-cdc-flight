@@ -8,9 +8,11 @@ Without --apply it only prints the plan: each Flight is `create`, `update: <fiel
 `unchanged`, `opted out` or `REFUSE: <why>`, and the plan's digest. With --apply --expect
 <digest> it recomputes the plan, whose digest must equal the approved one, creates and updates the Flights in dependency order (apply before
 ingest, backfill and compact before the action Flights, which bake their ids), then reads
-every Flight back. After a clean read-back it replaces the source's rows in
-`cdc_ops.flights` (each Flight's id), which it never creates. A second run plans
-`unchanged` for all.
+every Flight back. After a clean read-back it saves the source file's text as a revision in
+`cdc_deploy.deploy_files` (deploy_store), then replaces the source's rows in
+`cdc_ops.flights` (each Flight's id); it creates neither database. A second run plans
+`unchanged` for all. run() does all of it in process and prints nothing (main() prints its
+Report), for a caller that holds the file's text (load_source_text) and its own connection.
 
 - MotherDuck SQL functions (MD_CREATE_FLIGHT, MD_UPDATE_FLIGHT, MD_GET_FLIGHT, ...) over a
   `md:` connection with the token from the environment (motherduck_token). The token, DSNs
@@ -37,6 +39,7 @@ import argparse
 import ast
 import dataclasses
 import datetime
+import difflib
 import hashlib
 import importlib
 import json
@@ -54,7 +57,7 @@ from cdc_flight.core.ops import ops_cleanup
 from cdc_flight.core.runtime import flight_schedules, run_logs
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import DEFAULT_DATABASE, identifier
-from cdc_flight.deploy import build_flight, origin
+from cdc_flight.deploy import build_flight, deploy_store, origin
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS
 from cdc_flight.sources.postgres import ssh_tunnel
 
@@ -109,6 +112,48 @@ STORE_KIND_UNREADABLE = (
     "refused: couldn't read the database type of source {source}'s store ({error}); retry"
 )
 HEADER_TYPE = ", source database type {kind}"
+# The deploy file in MotherDuck (deploy_store). Owner-facing, approved by the user on
+# 2026-12-10: every name says what kind of object it is, and each line says what the --apply does.
+CREDENTIAL_LINE = (
+    "line {n} looks like a credential (comments too): a copy of the deploy file is saved in the "
+    "MotherDuck table cdc_deploy.deploy_files, so the file must hold secret names only, never "
+    "values"
+)
+# The plan's deploy-file lines (outside the digest): this file against the latest revision.
+SAVED_BY = "saved in the table cdc_deploy.deploy_files by the --apply of {date}, by {user}"
+DEPLOY_FILE_NO_DATABASE = (
+    "deploy file: the MotherDuck database cdc_deploy doesn't exist, so this --apply won't save a "
+    "copy of the deploy file. Create the database first (docs/setup.md, step 7)."
+)
+DEPLOY_FILE_FIRST = (
+    "deploy file: this --apply saves the deploy file as revision 1 of source {source}'s deploy "
+    "file, in the table cdc_deploy.deploy_files."
+)
+DEPLOY_FILE_SAME = (
+    "deploy file: identical to revision {n} of source {source}'s deploy file (" + SAVED_BY + "); "
+    "this --apply saves no new revision."
+)
+DEPLOY_FILE_DIFFERS = (
+    "deploy file: differs in {lines} from revision {n} of source {source}'s deploy file ("
+    + SAVED_BY
+    + "); this --apply saves it as revision {next}."
+)
+DEPLOY_FILE_CA_DIFFERS = (
+    "deploy file: the same lines as revision {n} of source {source}'s deploy file, but the CA "
+    "certificate file {path} it names has changed (" + SAVED_BY + "); this --apply saves it as "
+    "revision {next}."
+)
+# {name}: the ingest Flight's name (cdc-<source>-ingest unless [flights.ingest] name sets one).
+LIVE_SCHEDULE_CHANGED = (
+    "the ingest Flight {name} runs on schedule {live}, but revision {n} of the deploy file set "
+    "{applied}: the schedule was changed outside the deploy file (for example in the MotherDuck "
+    "UI). This --apply sets it back to {applied}; to keep {live}, set [ingest] schedule in the "
+    "deploy file."
+)
+DEPLOY_FILE_UNREADABLE = (
+    "deploy file: couldn't read the table cdc_deploy.deploy_files ({error}), so this plan can't "
+    "compare the deploy file with its saved revisions."
+)
 INGEST_SCHEDULE = "*/3 * * * *"
 # [ingest] schedule: the bounds on the gap between ingest runs, in minutes. Faster, runs overlap
 # (the lease makes the later one busy, still billed); slower, the source keeps its WAL (or
@@ -165,6 +210,10 @@ SECRET_LIKE = re.compile(r"password\s*=|postgres(ql)?://|://[^/\s]*@", re.I)
 TOKEN_LIKE = re.compile(
     r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.|\bAKIA[0-9A-Z]{16}\b|[A-Za-z0-9_-]{64,}"
 )
+
+
+# A run of separator characters only, as in a comment ruler: removed before the raw scan.
+RULER = re.compile(r"[-_=#*~]{8,}")
 
 
 class SourceError(ValueError):
@@ -232,6 +281,10 @@ class Source:
     # its spec's validated section fields (for a type other than postgres, whose are the fields above).
     kind: str = kinds.POSTGRES
     settings: dict = dataclasses.field(default_factory=dict)
+    # The file as written (comments and layout kept) and its CA files' normalized PEMs by the
+    # relative path it names them with: what the apply stores in cdc_deploy (deploy_store).
+    text: str = dataclasses.field(default="", compare=False, repr=False)
+    ca_files: dict = dataclasses.field(default_factory=dict, compare=False, repr=False)
 
     @property
     def spec(self):
@@ -343,11 +396,53 @@ def other_kind_keys(raw, kind):
 
 
 def load_source(path):
-    """The validated source file. Pure: no network, no checkout reads."""
+    """The validated source file at `path`, its CA files read relative to it. Pure: no
+    network, no checkout reads."""
+    path = Path(path)
+    return load_source_text(path.read_text(), lambda rel: (path.parent / rel).read_text())
+
+
+def scan_text(text, exempt=()):
+    """Refuse a line of the raw file that looks like a credential, comments included (S1): the
+    file is stored in MotherDuck as written. `exempt`: the parsed values the key walk allows
+    (a host key, Flight names), removed from each line before the scan only where quoted as a
+    TOML string, so a short name can't erase part of a token elsewhere on the line."""
+    for n, line in enumerate(text.splitlines(), 1):
+        for value in exempt:  # only the quoted value, as the key assigns it
+            line = line.replace(f'"{value}"', '""').replace(f"'{value}'", "''")
+        line = RULER.sub(" ", line)  # a comment's ruler (----) isn't a token
+        if (
+            SECRET_LIKE.search(line)
+            or TOKEN_LIKE.search(line)
+            or any(mark in line for mark in PRIVATE_KEY_MARKS)
+        ):
+            raise SourceError(CREDENTIAL_LINE.format(n=n))
+
+
+def load_source_text(file_text, read_ca):
+    """The validated source file from its text. `read_ca(relative path)` returns the text of a
+    CA file the file names (raising OSError when it can't), or is a {relative path: PEM} dict
+    (an exported revision's ca_files). Pure: no network."""
+    if isinstance(read_ca, dict):
+        stored = read_ca
+
+        def read_ca(rel):
+            if rel not in stored:
+                raise FileNotFoundError(2, "No such file or directory")
+            return stored[rel]
+
     try:
-        raw = tomllib.loads(Path(path).read_text())
+        raw = tomllib.loads(file_text)
     except tomllib.TOMLDecodeError as exc:
         raise SourceError(f"not valid TOML: {exc}") from None
+    ca_files = {}
+
+    def read_ca_file(value, key):
+        found = ca_file(value, read_ca, key)
+        if found is not None:
+            ca_files[value] = found[0]
+        return found
+
     kind = source_kind(raw)
     spec = kind.deploy()
     other_kind_keys(raw, kind)
@@ -377,6 +472,9 @@ def load_source(path):
             _no_secret(value, where)
 
     walk(raw, "")
+    exempt = [raw["ssh"].get("host_key")] if isinstance(raw.get("ssh"), dict) else []
+    exempt += [t.get("name") for t in flights.values() if isinstance(t, dict)]
+    scan_text(file_text, [v for v in exempt if isinstance(v, str) and v])
 
     def text(value, where, default=None):
         if value is None:
@@ -436,7 +534,7 @@ def load_source(path):
             if pg_ca not in cas.CAS:
                 raise SourceError(f"pg_ca: unknown CA {pg_ca!r}; known: {sorted(cas.CAS)}")
         pg_ca_file = (
-            ca_file(raw.get("pg_ca_file"), path)[0]
+            read_ca_file(raw.get("pg_ca_file"), "pg_ca_file")[0]
             if "pg_ca_file" in spec.top_level_keys and raw.get("pg_ca_file") is not None
             else None
         )
@@ -444,8 +542,8 @@ def load_source(path):
             raise SourceError("pg_ca and pg_ca_file are exclusive: name one CA")
         fields = spec.validate(raw.get(kind.section, {}))
         if spec.ca_file_key and fields.get(spec.ca_file_key) is not None:
-            fields["ca_pem"] = ca_file(
-                fields[spec.ca_file_key], path, f"{kind.section}.{spec.ca_file_key}"
+            fields["ca_pem"] = read_ca_file(
+                fields[spec.ca_file_key], f"{kind.section}.{spec.ca_file_key}"
             )
         source_secrets = spec.secret_names(fields)
         package_secret = text(raw.get("secrets", {}).get("package"), "secrets.package", "")
@@ -542,23 +640,24 @@ def load_source(path):
         logs_days=logs_days(raw.get("logs", {}).get("days")),
         kind=kind.name,
         settings=fields,
+        text=file_text,
+        ca_files=ca_files,
     )
 
 
-def ca_file(value, source_path, key="pg_ca_file"):
+def ca_file(value, read_ca, key="pg_ca_file"):
     """The CA file a deploy file names (`key`: pg_ca_file, or a type's DeploySpec.ca_file_key such
-    as mysql.ca_file; a path relative to the deploy file): (normalized PEM, its sha256)
-    (core.tls.cas.check_file), or None. Read here, never kept in the parsed TOML, so the
-    credential walk sees only the path."""
+    as mysql.ca_file; a path relative to the deploy file, read by `read_ca`): (normalized PEM,
+    its sha256) (core.tls.cas.check_file), or None. Read here, never kept in the parsed TOML,
+    so the credential walk sees only the path."""
     if value is None:
         return None
     if not isinstance(value, str) or not value:
         raise SourceError(f"{key} must be a path")
     from cdc_flight.core.tls import cas
 
-    file = Path(source_path).parent / value
     try:
-        text = file.read_text()
+        text = read_ca(value)
     except OSError as exc:
         raise SourceError(f"{key}: {exc.strerror}") from None
     try:
@@ -928,6 +1027,21 @@ class MD:
             pass
         return "written"
 
+    def deploy_file(self, source):
+        """('no_database', None), or ('ok', the source's latest stored revision or None):
+        deploy_store, read only."""
+        store = deploy_store.Store(self.con)
+        if not store.attach():
+            return "no_database", None
+        return "ok", store.latest(source)
+
+    def store_deploy_file(self, src, plan_digest, version, user):
+        """Store the applied file as the source's next revision (deploy_store.Store.store),
+        in its own transaction."""
+        return deploy_store.Store(self.con).store(
+            src.source, src.org, src.text, src.ca_files, plan_digest, src.package, version, user
+        )
+
     def notify_flight_id(self, database="cdc_ops"):
         """The deployed notifier's Flight id (scripts/deploy_notifier.py), or "" when there
         is none or no cdc_ops. Read only."""
@@ -1291,6 +1405,8 @@ class Step:
     # A consequence the owner approves with the plan (in its digest): the source's deletes
     # default changing on a deployed apply Flight (DELETES_TO_HARD, DELETES_TO_SOFT).
     warning: str = ""
+    # With `schedule` in fields: the live cron ('none' when unscheduled), for D4.
+    live_schedule: str | None = None
 
     def line(self):
         what = self.action
@@ -1524,9 +1640,10 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
                 )  # fmt: skip
             )
             continue
-        note = ""
+        note, live = "", None
         if "schedule" in fields:
-            note = f"schedule {now['schedule'] or 'none'} -> {d.schedule or 'none'}"
+            live = now["schedule"] or "none"
+            note = f"schedule {live} -> {d.schedule or 'none'}"
         warning = ""
         if command == "apply":
             before, after = baked_deletes(now["source_code"]), baked_deletes(d.source_code)
@@ -1543,6 +1660,7 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
                 content=content(d),
                 note=note,
                 warning=warning,
+                live_schedule=live,
             )
         )
     return steps
@@ -1639,6 +1757,10 @@ def apply(md, src, version, expect, *, adopt=False, disable_ingest=False, reuse=
     return done
 
 
+# run()'s `apply` flag shadows apply() there.
+apply_plan = apply
+
+
 def quoted_name(name):
     return '"' + name.replace('"', '""') + '"'
 
@@ -1701,6 +1823,235 @@ def connect():
     return duckdb.connect("md:")
 
 
+@dataclasses.dataclass
+class Report:
+    """What a plan or an apply reports: the plan's text lines and the JSON summary main()
+    prints last, and the exit code."""
+
+    lines: list
+    summary: dict
+    code: int
+
+
+class _Lines(list):
+    """The Report's lines, each passed to `emit` as it's added (main() prints them before an
+    apply starts, so a refused or failing apply still shows its plan)."""
+
+    def __init__(self, emit):
+        super().__init__()
+        self.emit = emit
+
+    def append(self, line):
+        super().append(line)
+        if self.emit is not None:
+            self.emit(line)
+
+    def __iadd__(self, more):
+        for line in more:
+            self.append(line)
+        return self
+
+
+def deploy_file_drift(md, src, steps, *, diff):
+    """The plan's deploy-file lines (D0–D5; outside the digest) and the JSON's
+    `deploy_file_drift`: this file against the latest revision stored in cdc_deploy. With
+    `diff`, D3 is followed by a unified diff of the two texts and the CA files that changed."""
+    try:
+        status, last = md.deploy_file(src.source)
+    except Exception as exc:  # a plan never fails on it; the apply's store reports its own
+        name = type(exc).__name__
+        return [DEPLOY_FILE_UNREADABLE.format(error=name)], f"unreadable:{name}"
+    if status == "no_database":
+        return [DEPLOY_FILE_NO_DATABASE], "no_database"
+    if last is None:
+        return [DEPLOY_FILE_FIRST.format(source=src.source)], "first"
+    when = dict(source=src.source, n=last.revision, date=last.applied_at, user=last.applied_by)
+    changed = difflib.unified_diff(
+        last.toml.splitlines(),
+        src.text.splitlines(),
+        f"revision {last.revision}",
+        "this file",
+        lineterm="",
+        n=1,
+    )
+    changed = list(changed)
+    # Changed lines, not diff lines: an edited line is one change (its - and + pair).
+    opcodes = difflib.SequenceMatcher(None, last.toml.splitlines(), src.text.splitlines())
+    k = sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in opcodes.get_opcodes() if op != "equal")
+    cas = [
+        f"CA file {path}: " + ("added" if path not in last.ca_files else
+                               "removed" if path not in src.ca_files else "changed")
+        for path in sorted(set(last.ca_files) | set(src.ca_files))
+        if last.ca_files.get(path) != src.ca_files.get(path)
+    ]  # fmt: skip
+    if changed or cas:
+        if changed:
+            count = f"{k} line" if k == 1 else f"{k} lines"
+            lines = [DEPLOY_FILE_DIFFERS.format(lines=count, next=last.revision + 1, **when)]
+        else:  # the same lines; a CA file it names differs
+            paths = sorted(set(last.ca_files) | set(src.ca_files))
+            paths = [p for p in paths if last.ca_files.get(p) != src.ca_files.get(p)]
+            lines = [
+                DEPLOY_FILE_CA_DIFFERS.format(path=", ".join(paths), next=last.revision + 1, **when)
+            ]
+        if diff:
+            lines += ["  " + d for d in changed] + ["  " + c for c in cas]
+        return lines, f"differs:revision {last.revision}"
+    lines = [DEPLOY_FILE_SAME.format(**when)]
+    for step in steps:
+        if step.command == "ingest" and step.live_schedule is not None:
+            lines.append(
+                LIVE_SCHEDULE_CHANGED.format(
+                    name=step.name,
+                    live=step.live_schedule,
+                    n=last.revision,
+                    applied=schedule_of(src, "ingest"),
+                )
+            )
+    return lines, f"same:revision {last.revision}"
+
+
+def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_ingest=False,
+        reuse_ids=(), diff=None, emit=None):  # fmt: skip
+    """Plan, or with `apply` apply the plan whose digest is `expect`, for the loaded source
+    file `src` (load_source, load_source_text) at release or pin `version`, over `md` (MD
+    over the deploy tool's md: connection, or a Flight's own). Prints nothing: main() prints
+    the Report's lines, then its summary as the JSON line. A refusal raises SystemExit with
+    its message, as main() reports it. `diff`: follow a changed deploy file's line with the
+    unified diff against its saved revision (default: in a plan, not in an apply). The diff
+    shows the file's text (hosts, comments): pass False wherever readers other than the
+    owner see the lines. `emit(line)`: called with each line as it's added, so a caller that
+    prints them (main()) shows the plan before the apply starts, and before any refusal."""
+    lines = _Lines(emit)
+    user = preconditions(md, src)
+    reuse = deleted_check(md, src, list(reuse_ids))
+    # The notifier's id, for the kicks; part of the desired config, so in the plan digest.
+    src = dataclasses.replace(src, notify_flight=md.notify_flight_id())
+    steps = plan(md, src, version, adopt=adopt, disable_ingest=disable_ingest)
+    if origin.checkout_root() is None:
+        head = f"source {src.source} in {src.org}, release {version} (installed package)"
+    else:
+        head = f"source {src.source} in {src.org} at {src.package[:12]} (version {version})"
+    lines.append(head + HEADER_TYPE.format(kind=src.kind) + ":")
+    if src.ssh is not None:
+        s = src.ssh
+        _, blob = ssh_tunnel.parse_host_key(s["host_key"])
+        lines.append(
+            f"  ssh: {s['user']}@{s['host']}:{s['port']}, host key {ssh_tunnel.fingerprint(blob)}"
+        )
+    if src.pg_ca_file is not None:
+        from cdc_flight.sources.postgres import ca as cas
+
+        pem, sha = cas.normalize_pem(src.pg_ca_file)
+        _, _, warnings = cas.check_file(pem)
+        lines.append(f"  pg_ca_file: {cas.summary(pem, sha)}")
+        for warning in warnings:
+            lines.append(f"  pg_ca_file: warning: {warning}")
+    for step in steps:
+        lines.append("  " + step.line())
+    refused = [s for s in steps if s.action == "REFUSE"]
+    for line in alert_lines(src.alerts):
+        lines.append("  " + line)
+    if reuse:
+        lines.append(f"  clear deleted-source record for {reuse}")
+    drift, drift_state = deploy_file_drift(md, src, steps, diff=not apply if diff is None else diff)
+    lines += ["  " + line for line in drift]
+    the_digest = digest(src.org, steps, src.alerts, reuse, src.kind)
+    lines.append(f"plan digest: {the_digest}")
+    summary = dict(source=src.source, org=src.org, package=src.package, digest=the_digest,
+                   plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields) for s in steps],
+                   alerts=alert_lines(src.alerts), deploy_file_drift=drift_state)  # fmt: skip
+    if reuse:
+        summary["clear_deleted_source"] = reuse
+    if refused or not apply:
+        summary["result"] = "refused" if refused else "plan"
+        return Report(lines, summary, 1 if refused else 0)
+    summary["applied"] = apply_plan(
+        md, src, version, expect, adopt=adopt, disable_ingest=disable_ingest, reuse=reuse
+    )
+    ok, rows = read_back(md, src, version)
+    summary.update(read_back=rows, result="ok" if ok else "read_back_failed")
+    # The deploy file (cdc_deploy), only from a clean read-back, and before the registry: a
+    # registry row never lacks its file (MotherDuck writes one database per transaction).
+    summary["deploy_file"] = "skipped:read_back_failed"
+    if ok:
+        try:
+            summary["deploy_file"] = md.store_deploy_file(src, expect, version, user)
+        except Exception as exc:
+            summary.update(deploy_file=f"failed:{type(exc).__name__}", result="deploy_file_failed")
+            ok = False
+    # The Flight ids for the Dive and agents (cdc_ops.flights), only from a clean read-back.
+    summary["registry"] = (
+        "skipped:read_back_failed" if summary["deploy_file"] == "skipped:read_back_failed"
+        else "skipped:deploy_file_failed"
+    )  # fmt: skip
+    if ok:
+        try:
+            summary["registry"] = md.register(
+                src.source,
+                registry_rows(src, rows),
+                src.package,
+                version,
+                user,
+                src.alerts,
+                reuse=bool(reuse),
+            )
+        except Exception as exc:
+            summary.update(registry=f"failed:{type(exc).__name__}", result="registry_failed")
+            ok = False
+    # Each deployed Flight's release level, so a gated feature activates on the deploy
+    # (releases.record_deployed); only from a clean read-back, only the Flights read back.
+    summary["releases"] = {
+        "read_back_failed": "skipped:read_back_failed",
+        "deploy_file_failed": "skipped:deploy_file_failed",
+        "registry_failed": "skipped:registry_failed",
+    }.get(summary["result"], "skipped")
+    if ok:
+        try:
+            from cdc_flight.core.ops.releases import LOG_READERS
+
+            # An opted-out log reader is declared not deployed only when it has no Flight:
+            # one left from an earlier deploy may still run (an older build would refuse a
+            # format-3 store), so the format-3 cutover's gate keeps waiting for it.
+            skipped = [s for s in steps if s.action == "opted out" and s.command in LOG_READERS]
+            opted_out = tuple(s.command for s in skipped if s.flight_id is None)
+            waiting = [s.command for s in skipped if s.flight_id is not None]
+            if waiting:
+                summary["format3_gate"] = (
+                    "may wait for " + ", ".join(waiting) + ": opted out, but its Flight exists; "
+                    "unless it already runs release level 5, redeploy it with this release or "
+                    "delete it"
+                )
+            summary["releases"] = md.record_releases(src.source, rows, absent=opted_out)
+        except Exception as exc:
+            summary.update(releases=f"failed:{type(exc).__name__}", result="releases_failed")
+            ok = False
+    # The alerts view (docs/alerting.md): derived from the tables, so best effort; a failure
+    # is reported and never fails the deploy (the notifier installs it too).
+    summary["alerts_view"] = "skipped"
+    if summary["registry"] == "written":
+        try:
+            summary["alerts_view"] = md.install_alerts_view()
+        except Exception as exc:
+            summary["alerts_view"] = f"failed:{type(exc).__name__}"
+    if summary["registry"] == "skipped:no_database":
+        lines.append(
+            "cdc_ops doesn't exist: create it (docs/setup.md, step 7), then plan and apply "
+            "again (an all-unchanged apply writes the rows)"
+        )
+    return Report(lines, summary, 0 if ok else 1)
+
+
+def resolve_version(src, file_name, *, check_index=True):
+    """The version a deploy of `src` builds (build_flight.release_version). With
+    `check_index`, a release must be installable from PyPI before a plan; a caller running
+    that very release installed (a Flight) passes False. ValueError says why not."""
+    version = build_flight.release_version(src.package, file_name)
+    if check_index and build_flight.released(src.package):
+        build_flight.on_pypi(src.package)
+    return version
+
+
 def main(argv=None, md=None, version=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
@@ -1739,118 +2090,24 @@ def main(argv=None, md=None, version=None):
         raise SystemExit(f"{args.source_file}: {exc.strerror}") from None
     try:
         if version is None:
-            version = build_flight.release_version(src.package, args.source_file.name)
-        if build_flight.released(src.package):
+            version = resolve_version(src, args.source_file.name)
+        elif build_flight.released(src.package):
             build_flight.on_pypi(src.package)  # a release must be installable before a plan
     except ValueError as exc:
         raise SystemExit(str(exc)) from None
-    md = md or MD(connect())
-    user = preconditions(md, src)
-    reuse = deleted_check(md, src, args.reuse_deleted_source)
-    # The notifier's id, for the kicks; part of the desired config, so in the plan digest.
-    src = dataclasses.replace(src, notify_flight=md.notify_flight_id())
-    steps = plan(md, src, version, adopt=args.adopt, disable_ingest=args.disable_ingest)
-    if origin.checkout_root() is None:
-        head = f"source {src.source} in {src.org}, release {version} (installed package)"
-    else:
-        head = f"source {src.source} in {src.org} at {src.package[:12]} (version {version})"
-    print(head + HEADER_TYPE.format(kind=src.kind) + ":")
-    if src.ssh is not None:
-        s = src.ssh
-        _, blob = ssh_tunnel.parse_host_key(s["host_key"])
-        print(
-            f"  ssh: {s['user']}@{s['host']}:{s['port']}, host key {ssh_tunnel.fingerprint(blob)}"
-        )
-    if src.pg_ca_file is not None:
-        from cdc_flight.sources.postgres import ca as cas
-
-        pem, sha = cas.normalize_pem(src.pg_ca_file)
-        _, _, warnings = cas.check_file(pem)
-        print(f"  pg_ca_file: {cas.summary(pem, sha)}")
-        for warning in warnings:
-            print(f"  pg_ca_file: warning: {warning}")
-    for step in steps:
-        print("  " + step.line())
-    refused = [s for s in steps if s.action == "REFUSE"]
-    for line in alert_lines(src.alerts):
-        print("  " + line)
-    if reuse:
-        print(f"  clear deleted-source record for {reuse}")
-    print(f"plan digest: {digest(src.org, steps, src.alerts, reuse, src.kind)}")
-    summary = dict(source=src.source, org=src.org, package=src.package, digest=digest(src.org, steps, src.alerts, reuse, src.kind),
-                   plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields) for s in steps],
-                   alerts=alert_lines(src.alerts))  # fmt: skip
-    if reuse:
-        summary["clear_deleted_source"] = reuse
-    if refused or not args.apply:
-        summary["result"] = "refused" if refused else "plan"
-        print(json.dumps(summary))
-        return 1 if refused else 0
-    summary["applied"] = apply(
-        md,
+    report = run(
+        md or MD(connect()),
         src,
         version,
-        args.expect,
+        apply=args.apply,
+        expect=args.expect,
         adopt=args.adopt,
         disable_ingest=args.disable_ingest,
-        reuse=reuse,
+        reuse_ids=args.reuse_deleted_source,
+        emit=print,
     )
-    ok, rows = read_back(md, src, version)
-    summary.update(read_back=rows, result="ok" if ok else "read_back_failed")
-    # The Flight ids for the Dive and agents (cdc_ops.flights), only from a clean read-back.
-    summary["registry"] = "skipped:read_back_failed"
-    if ok:
-        try:
-            summary["registry"] = md.register(
-                src.source,
-                registry_rows(src, rows),
-                src.package,
-                version,
-                user,
-                src.alerts,
-                reuse=bool(reuse),
-            )
-        except Exception as exc:
-            summary.update(registry=f"failed:{type(exc).__name__}", result="registry_failed")
-            ok = False
-    # Each deployed Flight's release level, so a gated feature activates on the deploy
-    # (releases.record_deployed); only from a clean read-back, only the Flights read back.
-    summary["releases"] = "skipped:read_back_failed"
-    if ok:
-        try:
-            from cdc_flight.core.ops.releases import LOG_READERS
-
-            # An opted-out log reader is declared not deployed only when it has no Flight:
-            # one left from an earlier deploy may still run (an older build would refuse a
-            # format-3 store), so the format-3 cutover's gate keeps waiting for it.
-            skipped = [s for s in steps if s.action == "opted out" and s.command in LOG_READERS]
-            opted_out = tuple(s.command for s in skipped if s.flight_id is None)
-            waiting = [s.command for s in skipped if s.flight_id is not None]
-            if waiting:
-                summary["format3_gate"] = (
-                    "may wait for " + ", ".join(waiting) + ": opted out, but its Flight exists; "
-                    "unless it already runs release level 5, redeploy it with this release or "
-                    "delete it"
-                )
-            summary["releases"] = md.record_releases(src.source, rows, absent=opted_out)
-        except Exception as exc:
-            summary.update(releases=f"failed:{type(exc).__name__}", result="releases_failed")
-            ok = False
-    # The alerts view (docs/alerting.md): derived from the tables, so best effort; a failure
-    # is reported and never fails the deploy (the notifier installs it too).
-    summary["alerts_view"] = "skipped"
-    if summary["registry"] == "written":
-        try:
-            summary["alerts_view"] = md.install_alerts_view()
-        except Exception as exc:
-            summary["alerts_view"] = f"failed:{type(exc).__name__}"
-    if summary["registry"] == "skipped:no_database":
-        print(
-            "cdc_ops doesn't exist: create it (docs/setup.md, step 7), then plan and apply "
-            "again (an all-unchanged apply writes the rows)"
-        )
-    print(json.dumps(summary))
-    return 0 if ok else 1
+    print(json.dumps(report.summary))
+    return report.code
 
 
 if __name__ == "__main__":

@@ -102,6 +102,7 @@ CORE_NEUTRAL_FILES = {
         "log/unit_progress.py",
         "ops/__init__.py",
         "ops/audits.py",
+        "ops/deploy_cleanup.py",
         "ops/hold_codes.py",
         "ops/label_cli.py",
         "ops/ops_apply.py",

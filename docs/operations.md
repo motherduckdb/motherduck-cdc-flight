@@ -389,6 +389,16 @@ viewers. Freshness is about a minute; the action Flights run `CREATE SNAPSHOT` a
 each run. The operations Dive over this share is in [dive.md](dive.md); the runbooks it
 supports are in [runbooks.md](runbooks.md).
 
+Create the MotherDuck database `cdc_deploy` once too (`CREATE DATABASE IF NOT EXISTS
+cdc_deploy`), and never share it. Its one table, `cdc_deploy.deploy_files`, is written by
+`cdc-flight-deploy flights --apply` (`scripts/deploy_flights.py --apply`); the delete-source
+Flight removes a deleted source's rows. `cdc-flight-deploy file` reads it: one row per
+revision of each source's deploy file (`source_id`, `revision`), with the deploy file's exact text and its sha256, the CA
+certificate files it names (`ca_files`, JSON), the approved `plan_digest`, `package`,
+`package_version`, `applied_at` and `applied_by`. Every revision is kept until the
+delete-source Flight removes the source's rows. See
+[flights.md](flights.md#the-deploy-file-in-motherduck).
+
 ## Read replica sources
 
 A source captured from a **read replica (standby)** has its own diagnostics (`ingest_status.standby`,
@@ -642,6 +652,16 @@ uv run python scripts/build_flight.py delete-source out/delete_source.py --packa
   Flight again (`already`) continues it. The source disappears from the Dive; its deletion
   stays in the audit. The deletion's own run writes no log lines (the tombstone is in by
   then): its audit row has the result.
+- **Its rows in the MotherDuck database `cdc_deploy` go too,** after its `cdc_ops` rows: every
+  saved revision of the source's deploy file (the table `cdc_deploy.deploy_files`) and setup's
+  records of the source (the tables `cdc_deploy.setup` and `cdc_deploy.setup_runs`). To keep
+  a copy of the deploy file, run `cdc-flight-deploy file <source> --out <folder>` before the
+  real run ([flights.md](flights.md#the-deploy-file-in-motherduck)). The dry run counts the
+  rows per table (`deploy_rows`). The real run's result says `deploy_cleanup` (`done`,
+  `partial:<Type>`, or `skipped:<why>`, such as `skipped:no_database` when the database
+  `cdc_deploy` doesn't exist) and `deploy_rows_removed` per table. Each table is one
+  statement; a `partial` cleanup leaves the source deleted, and running the Flight again
+  (`already`) continues it.
 - **The secret:** a role with `REPLICATION` that owns the publication and the heartbeat. Use
   `max_runtime_sec` 600 (the deploy's default). `deploy_flights.py` refuses less than 300: the
   run waits up to 120 s for the ingest lease, turns off its Flights' schedules (up to 40 s), then removes the

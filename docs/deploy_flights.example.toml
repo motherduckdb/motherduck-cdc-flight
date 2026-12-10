@@ -1,6 +1,7 @@
 # A source file for scripts/deploy_flights.py (docs/flights.md, "Deploy a source's Flights").
-# Names only: never a password, DSN or token. Keep real files outside the repository: they
-# name your organization.
+# Names only: never a password, DSN or token, in comments either (each --apply saves a copy of
+# this file in the MotherDuck table cdc_deploy.deploy_files). Keep real files outside the
+# repository: they name your organization.
 
 org = "my-org"                 # must equal md_user_info()'s org_name for the token used
 source = "shop"                # CDC_SOURCE_ID: lowercase letters, digits, underscores
