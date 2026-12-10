@@ -1145,3 +1145,118 @@ def check(
         )
     finally:
         con.close()
+
+
+# Report mode (the Setup Flight's `check`, at stop B): the public items' ids. The server ones are
+# the setup checklist's ids, so a failing one sends setup back to stop A.
+REPORT_SERVER_ITEMS = ("wal_level", "wal_cap", "slots", "senders")
+REPORT_ITEMS = ("version", "encoding", *REPORT_SERVER_ITEMS, "tables", "rehearsal")
+
+
+def _report_table(con, name, *, identity_default):
+    """One configured table's owner-only report: its key, replica identity, TOAST-capable
+    columns, row-level security and, if preflight would refuse it, the reason."""
+    row = dict(table=name, ok=False, reason=None, keys=None, identity=None, toast=None)
+    found = resolve(con, *table_name(name))
+    if not found:
+        return dict(row, reason="missing")
+    row["identity"] = {"d": "default", "n": "nothing", "f": "full", "i": "index"}.get(found[2])
+    if found[3]:
+        row["keys"] = catalog_key(con, found[0]) or []
+        row["toast"] = bool(
+            query(
+                con,
+                "SELECT count(*) FROM pg_attribute WHERE attrelid=%s AND attnum>0 "
+                "AND NOT attisdropped AND attgenerated='' AND attstorage!='p'",
+                [found[0]],
+            )[0][0]
+        )
+    try:
+        validate_table(con, name, found, identity_default=identity_default)
+    except TableInvalid as exc:
+        return dict(row, reason=exc.reason, detail=str(exc))
+    except PreflightError as exc:
+        return dict(row, reason="invalid", detail=str(exc))
+    return dict(row, ok=True)
+
+
+def _report_server(con, slot):
+    """The public server items: (id, ok, value), every value a setting or a count."""
+    version = int(query(con, "SHOW server_version_num")[0][0])
+    slots_max, slots_used, has_slot = query(
+        con,
+        "SELECT current_setting('max_replication_slots')::int,count(*),"
+        "coalesce(bool_or(slot_name=%s),false) FROM pg_replication_slots",
+        [slot],
+    )[0]
+    senders_max, senders_used = query(
+        con, "SELECT current_setting('max_wal_senders')::int,count(*) FROM pg_stat_replication"
+    )[0]
+    wal_level = query(con, "SHOW wal_level")[0][0]
+    wal_cap = query(con, "SHOW max_slot_wal_keep_size")[0][0]
+    encoding = query(con, "SHOW server_encoding")[0][0]
+    return [
+        dict(id="version", ok=version >= 130000, value=str(version // 10000)),
+        dict(id="encoding", ok=encoding == "UTF8", value=encoding),
+        dict(id="wal_level", ok=wal_level == "logical", value=wal_level),
+        dict(id="wal_cap", ok=wal_cap != "-1", value=wal_cap),
+        # Free for this source's slot: one free, or the slot already exists.
+        dict(
+            id="slots",
+            ok=has_slot or slots_used < slots_max,
+            value=f"{slots_max - slots_used}/{slots_max}",
+        ),
+        dict(
+            id="senders",
+            ok=senders_used < senders_max,
+            value=f"{senders_max - senders_used}/{senders_max}",
+        ),
+    ]
+
+
+def report(config, *, identity_default=True):
+    """Report mode: what the first preflight would find, creating nothing.
+
+    It runs preflight's rehearsal (every check, including whether the role could create what's
+    missing, but nothing created: no slot, heartbeat or publication), then reads the server
+    settings and each configured table, each reported on its own rather than stopping at the
+    first refusal. Returns {"status": "report", "ready", "check": [{id, ok, value}], "full":
+    {...}}. `check` is public-safe: ids and settings or counts, never a name or an address.
+    `full` is the owner's: the rehearsal's message, each table's facts, and the address the
+    server sees this Flight connect from (`client_addr`).
+
+    `identity_default`: a new source is deployed by the current release, whose Flights all
+    run releases.IDENTITY_DEFAULT, so a TOAST-capable table may keep the default identity.
+    Read-replica mode is refused: its rehearsal would create the standby slot."""
+    if config.heartbeat_writer == "external":
+        raise PreflightError("report mode is for a primary; a read replica isn't supported")
+    try:
+        check(
+            config,
+            create_objects=True,
+            rehearse=True,
+            identity_default=identity_default,
+        )
+        rehearsal = None
+    except PreflightError as exc:
+        rehearsal = str(exc)
+    con = connect(config)
+    try:
+        items = _report_server(con, config.slot)
+        tables = [
+            _report_table(con, name, identity_default=identity_default) for name in config.tables
+        ]
+        client = query(con, "SELECT host(inet_client_addr())")[0][0]
+    finally:
+        con.close()
+    good = sum(t["ok"] for t in tables)
+    items += [
+        dict(id="tables", ok=bool(tables) and good == len(tables), value=f"{good}/{len(tables)}"),
+        dict(id="rehearsal", ok=rehearsal is None, value=None),
+    ]
+    return dict(
+        status="report",
+        ready=all(i["ok"] for i in items if i["id"] != "wal_cap"),
+        check=items,
+        full=dict(rehearsal=rehearsal, tables=tables, client_addr=client),
+    )
