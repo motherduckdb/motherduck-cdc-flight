@@ -52,9 +52,33 @@ HEARTBEAT_DBA = (
     "LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE; "
     "DELETE FROM {table} WHERE id IN ({mine}); "
     "IF NOT EXISTS (SELECT 1 FROM pg_publication_tables WHERE schemaname = '{schema}' "
-    "AND tablename = '{name}' AND pubname <> '{publication}') AND NOT EXISTS (SELECT 1 FROM "
+    "AND tablename = '{name}'{other}) AND NOT EXISTS (SELECT 1 FROM "
     "{table} WHERE id NOT LIKE 'backfill:%') THEN DROP TABLE {table}; END IF; END IF; END $$;"
 )
+
+
+def _marker_list(source_id):
+    return ", ".join(f"'{i}'" for i in (source_id, f"external:{source_id}"))
+
+
+def heartbeat_dba_line(heartbeat, source_id, publication=None):
+    """The DBA's statement for a source's heartbeat table (one shared rule, used by delete-source
+    and setup's discard): delete this source's marker rows, then drop the table only if no
+    publication (other than `publication`, when given) includes it and no rows remain other than
+    backfill's. One DO block, under the table's lock; a missing table is no error. `heartbeat`
+    is `schema.table` (identifiers checked by the caller's config)."""
+    schema, name = table_name(heartbeat)
+    other = f" AND pubname <> '{publication}'" if publication else ""
+    return HEARTBEAT_DBA.format(
+        table=f'"{schema}"."{name}"', schema=schema, name=name, mine=_marker_list(source_id),
+        other=other,
+    )  # fmt: skip
+
+
+def heartbeat_delete_line(heartbeat, source_id):
+    """The DBA's statement when another source uses the heartbeat: this source's rows only."""
+    schema, name = table_name(heartbeat)
+    return f'DELETE FROM "{schema}"."{name}" WHERE id IN ({_marker_list(source_id)});'
 
 
 @dataclass(frozen=True)
@@ -146,8 +170,6 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
     )
     schema, name = table_name(config.heartbeat)
     shared = found.get("heartbeat_shared") or {}
-    ids = [config.source_id, f"external:{config.source_id}"]
-    mine = ", ".join(f"'{i}'" for i in ids)
     if heartbeat and (shared.get("publications") or shared.get("rows") != 0):
         # Another source uses it (its publication includes the table, or it holds other
         # rows): never dropped. Only this source's marker rows go, by the DBA (the role has
@@ -157,7 +179,7 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
             drop.append(dict(kind="heartbeat", name=config.heartbeat, source_id=config.source_id,
                              publication=config.publication, shared=True))  # fmt: skip
         else:
-            dba.append(f'DELETE FROM "{schema}"."{name}" WHERE id IN ({mine});')
+            dba.append(heartbeat_delete_line(config.heartbeat, config.source_id))
     elif heartbeat:
         ours, can = created["heartbeat"], bool(heartbeat[0][0])
         if ours and can:
@@ -166,10 +188,7 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
                              publication=config.publication, shared=False))  # fmt: skip
         else:
             # The DBA's form keeps the same guard: drop only if nothing else uses the table.
-            dba.append(HEARTBEAT_DBA.format(
-                table=f'"{schema}"."{name}"', schema=schema, name=name, mine=mine,
-                publication=config.publication,
-            ))  # fmt: skip
+            dba.append(heartbeat_dba_line(config.heartbeat, config.source_id, config.publication))
     if config.heartbeat_writer == "external":
         # A standby source: it owns only its slot on the standby. The heartbeat
         # job, publication and table are the DBA's, on the primary; never assumed ours.

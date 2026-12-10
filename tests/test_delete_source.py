@@ -753,3 +753,25 @@ def test_the_dba_line_keeps_the_guard_when_another_source_appears_later(stores, 
         query(source.con, line)  # run again with the table gone: no error
     finally:
         query(source.con, f'DROP PUBLICATION IF EXISTS "{pub}"')
+
+
+def test_the_heartbeat_dba_lines_are_one_shared_rule():
+    """delete-source and setup's discard share these (one rule for a shared heartbeat)."""
+    line = ds.heartbeat_dba_line("public.md_cdc_heartbeat", "shop", "md_cdc_shop_pub")
+    assert line.startswith(
+        'DO $$ BEGIN IF to_regclass(\'"public"."md_cdc_heartbeat"\') IS NOT NULL'
+    )
+    assert 'LOCK TABLE "public"."md_cdc_heartbeat" IN ACCESS EXCLUSIVE MODE' in line
+    assert "id IN ('shop', 'external:shop')" in line and "pubname <> 'md_cdc_shop_pub'" in line
+    assert "id NOT LIKE 'backfill:%'" in line and line.endswith("END $$;")
+    # After the source's own publication is gone (setup's discard), no exclusion is needed.
+    assert (
+        "pubname"
+        not in ds.heartbeat_dba_line("public.md_cdc_heartbeat", "shop")
+        .split("pg_publication_tables")[1]
+        .split(")")[0]
+        .split("tablename")[1]
+    )
+    assert ds.heartbeat_delete_line("public.md_cdc_heartbeat", "shop") == (
+        "DELETE FROM \"public\".\"md_cdc_heartbeat\" WHERE id IN ('shop', 'external:shop');"
+    )
