@@ -51,8 +51,9 @@ experimental release without official support. How to work in the repository is 
   on PostgreSQL 16+, qualified on self-managed 16, 17 and 18 and on RDS for PostgreSQL 16.15 and 17.11
   ([docs/read-replica.md](docs/read-replica.md)).
 - **Performance**: measured on F16 in us-east-1 ([docs/performance.md](docs/performance.md)). TPC-C on
-  format 2 sustains 4,500 tpmC on a 2-minute schedule, and 5,000 with little margin. The default ingest
-  schedule is `*/3`, and `[ingest] schedule` changes it.
+  format 3 with 0.4.1 drains about 203 transactions a second (147 on 0.4.0) and, on a 2-minute schedule,
+  sustains 4,500 tpmC and holds 5,000 at the edge. The default ingest schedule is `*/3`, and
+  `[ingest] schedule` changes it.
 - **Guards**: authority and budget registries checked against the code
   ([dev-docs/authority.md](dev-docs/authority.md)); typed state transitions with checked row counts; bounded
   invariant audits; `tests/test_docs.py` for links, doc paths cited from code and the frozen pins.

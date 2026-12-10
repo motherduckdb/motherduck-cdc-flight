@@ -11,12 +11,13 @@ Every figure is from an F16 Flight in us-east-1, against an RDS for PostgreSQL 1
 region. Figures marked "(laptop)" are the exception.
 
 **Two kinds of measurement:**
-- **End to end, TPC-C (2026-11-09):** the current change-log format, on the deployed ingest and
-  apply Flights. These are the current throughput figures.
+- **End to end, TPC-C (2026-12-07):** the format-3 change log (what every source writes once all its
+  Flights run 0.2.0 or later) on 0.4.1's code, on the deployed ingest and apply Flights with the
+  package install. These are the current throughput figures. The format-2 run of 2026-11-09 is kept
+  below for comparison.
 - **Per component (2026-11-05 and 2026-11-06):** ingest per row size, apply, backfill and storage.
-  These used the earlier change-log format; the current format drains TPC-C about 1.5× faster than
-  the earlier one did. Use them for relative costs (row size, mirror size, single-row against
-  batched), not as current ceilings.
+  These used the format-1 change log; formats 2 and 3 drain TPC-C about 1.4–1.5× faster. Use them for
+  relative costs (row size, mirror size, single-row against batched), not as current ceilings.
 
 **Flight size: use F16 for ingest and apply.** Every number on this page is from an F16 (2 vCPU
 by quota), and ingest is CPU-bound there. Smaller sizes weren't measured. At F4 (0.5 vCPU), ingest
@@ -25,17 +26,48 @@ figure.
 
 ## End to end: TPC-C on the scheduled Flights
 
-Measured on 2026-11-09 on the scheduled F16 ingest and apply Flights. The source is an RDS for
-PostgreSQL 16 database in the same region, driven by a TPC-C load generator (32 workers, 8 tables).
-tpmC is the load generator's delivered rate.
+Measured on 2026-12-07 on the scheduled F16 ingest and apply Flights, running 0.4.1's code with the
+package install. The source is an RDS for PostgreSQL 16 database in the same region, driven by a TPC-C
+load generator (32 workers, 8 tables). tpmC is the load generator's delivered rate.
 
-**Drain: about 221 transactions/s.** A 5-minute backlog with no ingest, then one timed run (10,747
-transactions in 48.6 s of streaming). Only one
-drain was timed, so run-to-run variance isn't measured.
+**Drain: about 203 transactions/s** (202.3–206.4 over four runs; about 3.3 ms of CPU per transaction). Each
+run is a 5-minute backlog with no ingest, then one timed ingest run (about 10,700 transactions in about
+53 s of streaming). On 0.4.0 the same drain ran at about 147 transactions/s (about 5.6 ms of CPU per
+transaction): ingest checked each format-3 chunk on a slow row-by-row path, and 0.4.1 moved that check
+to the fast columnar path that format 2 uses ([CHANGELOG.md](../CHANGELOG.md)). The drain is still about
+8% below format 2's (221 transactions/s, below). That matches format 3's extra work per change, the
+column-exclusion and redaction steps when chunks are built: replaying one captured TPC-C backlog through both
+formats off the Flight, 0.4.1's format 3 used 1.08–1.14× format 2's CPU per transaction.
 
-**Sustained load on a 2-minute ingest schedule (`*/2`).** A load holds if each judged ingest run
-finishes within its gate (110 s, or 120 s for the burst test), the slot lag doesn't keep growing, and
-the applies succeed.
+**Sustained load on a 2-minute ingest schedule (`*/2`).** A load holds if both judged ingest runs (the
+second and fourth after the load starts) finish within 110 s, no run is skipped as busy, the slot lag
+doesn't keep growing, and the applies succeed.
+
+| Delivered load | Judged ingest runs | Apply run wall | Slot lag | Result |
+| --- | --- | --- | --- | --- |
+| 3,446 tpmC | 67.0 s, 97.3 s | 55–62 s | 770 → 202 MB | **sustained** (0.4.0: not sustained) |
+| 4,491 tpmC | 87.0 s, 91.9 s | 59–95 s | 393 → 356 MB | **sustained** |
+| 4,927 tpmC | 102.4 s, 105.7 s | 89–125 s | 538 → 357 MB | **sustained, at the edge** |
+
+- **4,500 tpmC is sustained** on a 2-minute schedule.
+- **5,000 tpmC holds at the edge.** Its second judged run used 105.7 of its 110 s, and the run that
+  took the load's tail ran 120 s. Every run started on time and ended before the next one. The
+  ceiling on `*/2` is about 5,000 tpmC, against about 3,000 on 0.4.0.
+- **The default ingest schedule is `*/3`,** for headroom: each run's fixed setup (package install,
+  connect, attach) is spread over 180 s instead of 120 s. The ceiling and the apply lag at `*/3`
+  aren't measured. The ceiling should be above `*/2`'s, and the apply lag about 3–5.5 minutes (about
+  2–4 on `*/2`). Data is up to a minute staler, and each slot retains about 1.5× the WAL between
+  runs, far under `max_slot_wal_keep_size`.
+
+### For comparison: format 2 (2026-11-09)
+
+The same source and load generator, on the format-2 change log, before the package install.
+
+**Drain: about 221 transactions/s.** One timed run (10,747 transactions in 48.6 s of streaming), so
+run-to-run variance isn't measured.
+
+**Sustained load on `*/2`.** Each judged ingest run had to finish within 110 s (120 s for the burst
+test), with the slot lag not growing and the applies succeeding.
 
 | Delivered load | Ingest run wall | Apply run wall | Result |
 | --- | --- | --- | --- |
@@ -43,18 +75,11 @@ the applies succeed.
 | 4,554 tpmC | 82–87 s | 44–52 s | **sustained** |
 | 4,953 tpmC, over a 26-minute window | 84–107 s; 114 s for the run that drained a WAL burst | 48–56 s | **sustained, with little margin** |
 
-- **4,500 tpmC is sustained** on a 2-minute schedule.
-- **5,000 tpmC is near the limit.** It held over one 26-minute window across two source WAL bursts,
-  with the slot lag back near its starting level after each. The run that drained the first burst
-  took 114 of its 120 s; a step judged on a shorter window failed on slot lag. The estimated
-  ceiling on `*/2` is about 5,300–5,500 tpmC.
-- **The default ingest schedule is `*/3`,** for headroom: each run's fixed setup (package install,
-  connect, attach) is spread over 180 s instead of 120 s. The ceiling and the apply lag at `*/3`
-  aren't measured. The ceiling should be above `*/2`'s, and the apply lag about 3–5.5 minutes (about
-  2–4 on `*/2`). Data is up to a minute staler, and each slot retains about 1.5× the WAL between
-  runs, far under `max_slot_wal_keep_size`.
-- **The package install adds about 1 s per ingest run at the median.** These runs predate it, and
-  5,000 tpmC hasn't been re-tested with it. See [flights.md](flights.md#package-install).
+- 5,000 tpmC held over one 26-minute window across two source WAL bursts, with the slot lag back near
+  its starting level after each. The run that drained the first burst took 114 of its 120 s; a step
+  judged on a shorter window failed on slot lag. The estimated ceiling was about 5,300–5,500 tpmC.
+- These runs predate the package install, which adds about 1 s per ingest run at the median
+  ([flights.md](flights.md#package-install)).
 
 ## Environment and method
 
@@ -237,4 +262,4 @@ for the current format. For an OLTP mix, the TPC-C results at the top are the be
 - Flight sizes other than F16.
 - On the current format: 10 KB rows, and sources with more than 50 tables changing at once (the
   apply cost per page grows with the number of tables).
-- The `*/3` schedule's ceiling, and 5,000 tpmC with the package install.
+- The `*/3` schedule's ceiling on 0.4.1.
