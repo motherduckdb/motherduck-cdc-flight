@@ -46,8 +46,8 @@ def _line(kind, text):
 def plan_lines(*, steps, slot, ingest_cron, backfills, rls_opt_in=(), check=(), deploy_file=None):
     """The public plan lines.
 
-    - steps: the deploy plan's steps, dicts with command, action and fields (run()'s summary
-      `plan`); a Flight's `name` isn't shown, its role is.
+    - steps: the deploy plan's steps, dicts with command, action and fields, and optionally changes
+      and warnings (run()'s summary `plan`); a Flight's `name` isn't shown, its role is.
     - slot: the replication slot preflight creates (or None if it exists already).
     - ingest_cron: the ingest Flight's schedule once turned on.
     - backfills: ordered (schema.table, estimated rows or None, deferred: bool).
@@ -60,8 +60,15 @@ def plan_lines(*, steps, slot, ingest_cron, backfills, rls_opt_in=(), check=(), 
         what = step["action"]
         if what == "update" and step.get("fields"):
             what = "update: " + ", ".join(step["fields"])
+        if step.get("changes"):
+            # Baked-setting markers (never values): "run logs 7 days -> off", "SSH tunnel off -> on".
+            what += f" ({'; '.join(step['changes'])})"
         if step["command"] == "ingest":
             what += f" (schedule {ingest_cron}, on after preflight)"
+        for warning in step.get("warnings") or ():
+            # A plan warning is in the digest, so the owner sees it before approving: e.g. the
+            # password-only secret's "set it before the first run" (names the secret, no value).
+            what += f"; warning: {warning}"
         out.append(_line("flight", f"{role(step['command'])}: {what}"))
     if slot:
         out.append(

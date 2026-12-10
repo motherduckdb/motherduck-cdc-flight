@@ -72,3 +72,20 @@ def test_plan_lines():
     assert not any("cdc-shop-" in line for line in lines)
     for line in lines:
         assert line.split(": ", 1)[0] in plan_text.KINDS
+
+
+def test_plan_lines_carry_changes_and_warnings():
+    w3 = (
+        "these Flights read only a password from the Flights secret cdc_shop_pg (key PASSWORD): "
+        "set it before the first run"
+    )
+    steps = [
+        {"command": "preflight", "name": "cdc-shop-preflight", "action": "create", "fields": [], "warnings": [w3]},
+        {"command": "apply", "name": "cdc-shop-apply", "action": "update", "fields": ["source_code"],
+         "changes": ["run logs 7 days -> off"]},
+    ]  # fmt: skip
+    lines = plan_text.plan_lines(steps=steps, slot=None, ingest_cron="*/3 * * * *", backfills=[])
+    assert lines == [
+        f'flight: the "Preflight" Flight: create; warning: {w3}',
+        'flight: the "Apply" Flight: update: source_code (run logs 7 days -> off)',
+    ]
