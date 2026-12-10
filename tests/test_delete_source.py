@@ -872,3 +872,31 @@ def test_a_busy_heartbeat_leaves_the_dba_its_statement(stores, populated, pg_dsn
     [line] = [d for d in done["dba"] if d.startswith("DO $$")]
     query(source.con, line)  # the DBA runs it once the table is free: dropped
     assert not heartbeat(source, ingest)
+
+
+@pytest.mark.parametrize(
+    "source_id, publication",
+    [("shop'; DROP TABLE x; --", None), ("shop", "pub' OR 'x"), ("Shop", None)],
+)
+def test_the_heartbeat_statement_checks_every_name(source_id, publication):
+    with pytest.raises(ValueError):
+        capture_objects.heartbeat_statement("public.md_cdc_heartbeat", source_id, publication)
+
+
+@LOCAL
+@PG
+def test_a_full_notice_list_still_reads_the_outcome(stores, populated, pg_dsn, monkeypatch):  # noqa: F811
+    """psycopg2 caps notices at 50, dropping the oldest: the outcome is read from a cleared list."""
+    source, _, ingest, log, _ = populated
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    monkeypatch.setattr(capture_objects, "HEARTBEAT_LOCK_TIMEOUT", "200ms")
+    for i in range(60):  # fill the connection's notice list to its cap
+        query(source.con, f"DO $$ BEGIN RAISE NOTICE 'filler {i}'; END $$")
+    assert len(source.con.notices) == 50
+    holder = psycopg2.connect(pg_dsn)
+    try:
+        holder.cursor().execute(f"LOCK TABLE {ingest.heartbeat} IN ROW EXCLUSIVE MODE")
+        assert heartbeat_drop(source, ingest) == "kept: busy"
+    finally:
+        holder.rollback()
+        holder.close()

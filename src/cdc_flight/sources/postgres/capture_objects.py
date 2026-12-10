@@ -8,7 +8,7 @@ capture (preflight, ingest, epoch, table-membership) never reach these drops.
 
 from psycopg2 import sql
 
-from cdc_flight.core.runtime.config import table_name
+from cdc_flight.core.runtime.config import identifier, table_name
 from cdc_flight.sources.postgres.connect import query
 from cdc_flight.sources.postgres.faults import in_use  # noqa: F401 (moved to faults in D2 step 4d)
 from cdc_flight.sources.postgres.positions import current_lsn, role_of
@@ -139,9 +139,13 @@ def heartbeat_statement(heartbeat, source_id, publication=None):
     and setup's discard): delete this source's marker rows, then drop the table only if no
     publication (other than `publication`, when given) includes it and no rows remain other than
     backfill's. One DO block, under the table's lock; a missing table is no error. `heartbeat`
-    is `schema.table` (identifiers checked by the caller's config). core.actions.delete_source
-    .heartbeat_dba_line reaches it through the adapter."""
+    is `schema.table`. Every name is checked here, the one place that writes this SQL, whichever
+    caller asks (delete-source, setup's discard). core.actions.delete_source.heartbeat_dba_line
+    reaches it through the adapter."""
     schema, name = table_name(heartbeat)
+    identifier(source_id)
+    if publication:
+        identifier(publication)
     other = f" AND pubname <> '{publication}'" if publication else ""
     return HEARTBEAT_DBA.format(
         table=f'"{schema}"."{name}"', schema=schema, name=name, mine=_marker_list(source_id),
@@ -153,11 +157,10 @@ def drop_heartbeat(pg, item):
     """This source's heartbeat, by the one shared rule: the same guarded DO block the DBA is
     given (heartbeat_statement), run here. Its NOTICE says what happened:
     'dropped', 'kept: in use', 'kept: busy' (the lock timed out), or 'absent'."""
-    before = len(pg.notices)
-    query(pg, heartbeat_statement(item["name"], item["source_id"], item["publication"]))
-    said = [
-        n.split(HEARTBEAT_NOTICE, 1)[1].strip()
-        for n in pg.notices[before:]
-        if HEARTBEAT_NOTICE in n
-    ]
+    statement = heartbeat_statement(item["name"], item["source_id"], item["publication"])
+    # psycopg2 keeps at most 50 notices, dropping the oldest: an index taken before the statement
+    # can point past the end. Cleared first, every notice left is this statement's.
+    del pg.notices[:]
+    query(pg, statement)
+    said = [n.split(HEARTBEAT_NOTICE, 1)[1].strip() for n in pg.notices if HEARTBEAT_NOTICE in n]
     return said[-1] if said else "absent"
