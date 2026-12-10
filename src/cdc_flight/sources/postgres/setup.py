@@ -466,16 +466,19 @@ BEGIN
 END
 $md_cdc$;"""
 
+# pg_publication_tables is filtered by a scalar subquery, not a join: the planner pushes it down to
+# this one publication, so a concurrent DROP PUBLICATION elsewhere can't make
+# pg_get_publication_tables raise for a publication that's gone.
 _EXTRA_TABLES = """SELECT count(*) = 0 AS md_cdc_pub_fits
-  FROM pg_publication_tables p, md_cdc_setup_input i
- WHERE i.kind = 'publication' AND p.pubname = i.a
+  FROM pg_publication_tables p
+ WHERE p.pubname = (SELECT a FROM md_cdc_setup_input WHERE kind = 'publication')
    AND (p.schemaname, p.tablename) NOT IN (SELECT schema_name, table_name FROM md_cdc_setup_tables
                                            WHERE decision LIKE 'keyed%')
    AND (p.schemaname, p.tablename) NOT IN (SELECT a, b FROM md_cdc_setup_input WHERE kind = 'heartbeat')"""
 
 _SUMMARY = """SELECT p.schemaname AS schema_name, p.tablename AS table_name, 'published' AS state
-  FROM pg_publication_tables p, md_cdc_setup_input i
- WHERE i.kind = 'publication' AND p.pubname = i.a ORDER BY 1, 2;"""
+  FROM pg_publication_tables p
+ WHERE p.pubname = (SELECT a FROM md_cdc_setup_input WHERE kind = 'publication') ORDER BY 1, 2;"""
 
 
 def dba_script_pieces(answers):

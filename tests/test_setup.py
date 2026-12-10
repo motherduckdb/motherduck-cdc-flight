@@ -715,3 +715,21 @@ def test_a_non_superuser_admin_runs_the_whole_script(pg_source):
     assert [r[0] for r in cur.fetchall()] == ["items", "md_cdc_heartbeat", "orders"]
     cur.execute("SELECT rolreplication, rolsuper FROM pg_roles WHERE rolname = %s", [role])
     assert cur.fetchone() == (True, False)
+
+
+def test_every_publication_tables_read_names_one_publication():
+    """pg_publication_tables calls pg_get_publication_tables per publication it scans; a filter
+    that can't be pushed down (a join) lets a concurrent DROP PUBLICATION elsewhere raise. Every
+    read names this source's publication directly: the PL/pgSQL variable or a scalar subquery."""
+    script = pg_setup.dba_script(answers())
+    reads = [m.start() for m in re.finditer(r"FROM pg_publication_tables p", script)]
+    assert len(reads) == 4
+    for start in reads:
+        clause = script[start : start + 220]
+        assert (
+            "p.pubname = v_pub" in clause
+            or "p.pubname = (SELECT a FROM md_cdc_setup_input WHERE kind = 'publication')" in clause
+        ), clause
+        assert not clause.startswith(
+            "FROM pg_publication_tables p, md_cdc_setup_input i\n WHERE i.kind = 'publication'"
+        )
