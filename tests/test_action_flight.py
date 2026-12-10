@@ -286,7 +286,7 @@ def test_the_flight_declares_only_the_action_inputs():
         "CDC_PREVIEW_ID",
         "CDC_REQUEST_ID",
     }
-    actions = ("table-action", "table-membership", "quarantine", "epoch", "delete-source")
+    actions = ("table-action", "table-membership", "quarantine", "epoch", "delete-source", "setup")
     pipeline = {k for c, ks in FLIGHT_CONFIG.items() if c not in actions for k in ks}
     assert not keys & pipeline and not keys & OWNER_ONLY
     assert set(af.KEYS) == keys

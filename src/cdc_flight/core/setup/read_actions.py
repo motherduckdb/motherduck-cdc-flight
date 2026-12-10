@@ -1,0 +1,271 @@
+"""The Setup Flight's read side: bootstrap, reach, check, status and discard (draft joins once the
+setup library lands). Pure core: every MotherDuck object change outside cdc_deploy and cdc_ops
+(databases, the share, the Dive, a Flight) is a `Deploy` step the entry passes in
+(deploy/setup_flight.py), and PostgreSQL is reached only through the adapter's TLS probe, passed
+in the same way.
+
+Each action returns an Outcome: the full result (the owner's, for cdc_deploy.setup_runs and the
+run's log) and, when the source's public progress changes, its `cdc_ops.setup` update, which the
+entry runs through public.py.
+"""
+
+import json
+from dataclasses import dataclass, field
+
+from cdc_flight.core.actions.action_types import Refused
+from cdc_flight.core.setup import store
+
+# The approved texts (verbatim). `{...}` fields are filled in the full result only.
+TLS_REFUSED = (
+    "Setup can't continue for the PostgreSQL server {host} of source {source}: {why}. Setup "
+    "verifies every connection against the CA of Amazon RDS and Aurora, or of Supabase. To capture "
+    "this server, set the source up by hand with your server's CA file: follow the manual setup "
+    "guide (docs/setup.md), and give the source's Flights your CA file with the pg_ca_file setting "
+    '(docs/flights.md, "A CA file"). No Flight was created for this source.'
+)
+TLS_DISCARD = " To remove its setup records, ask the agent to discard the setup."
+WHY_UNTRUSTED = "its TLS certificate isn't signed by the {ca} CA, so MotherDuck can't verify it"
+CA_NAMES = {"rds": "Amazon RDS", "aurora": "Amazon RDS", "supabase": "Supabase"}
+DISCARD_REFUSED = (
+    'Setup has already deployed {source}\'s Flights. Use the "Delete source" action instead.'
+)
+DISCARD_DRY_RUN = (
+    'Discarding the setup of {source} deletes its "Preflight" Flight and its setup records in the '
+    "MotherDuck database cdc_deploy. None of the source's other Flights were deployed, and nothing "
+    "was captured. Your PostgreSQL database keeps what the setup script created; to remove it, a "
+    "DBA runs: {dba}."
+)
+DISCARD_DONE = (
+    'The setup of {source} is discarded: its "Preflight" Flight and its setup records in cdc_deploy '
+    "are deleted. The table cdc_ops.audit keeps a record. {left}"
+)
+LEFT_DEFAULT_ROLE = (
+    "Your PostgreSQL database still has the publication {publication}, this source's rows in the "
+    "heartbeat table public.md_cdc_heartbeat, and the database role {role}, until a DBA runs: "
+    "{dba}. The DBA lines drop the heartbeat table only if no other source uses it. The DBA lines "
+    "drop the role cdc_{source} too; if you gave that role to another source, skip those lines."
+)
+LEFT_NAMED_ROLE = (
+    "Your PostgreSQL database still has the publication {publication}, this source's rows in the "
+    "heartbeat table public.md_cdc_heartbeat, and the database role {role}. You named that role, "
+    "so setup leaves it and its grants in place, because another source may use it."
+)
+# The server checklist items report mode shares with the setup checklist: failing, they send
+# setup back to stop A.
+SERVER_ITEMS = ("wal_level", "slots", "senders")
+
+
+@dataclass
+class Outcome:
+    full: dict
+    public: dict | None = None  # the cdc_ops.setup update, or None
+    clear: bool = False  # discard: delete the cdc_ops.setup row
+
+
+@dataclass
+class Deploy:
+    """The deploy-side steps (deploy/setup_flight.py). Each returns plain data."""
+
+    bootstrap: object = None  # (visibility, org) -> {"created": [...], "already": [...]}
+    secret_present: object = None  # (secret_name) -> bool
+    create_preflight: object = None  # (source_id, draft) -> flight id
+    run_report: object = None  # (flight id) -> report dict, or None while it runs
+    delete_flight: object = None  # (flight id, name) -> "deleted" | "missing" | "skipped:<why>"
+    registered: object = None  # (source_id) -> bool: a `source` row exists in its store
+    egress: object = None  # (region) -> tuple of IPv4 addresses, or None
+    tls_probe: object = None  # (host, port, ca_pem) -> the source kind's reach probe
+    extra: dict = field(default_factory=dict)
+
+
+@dataclass
+class Context:
+    con: object  # the Flight's own MotherDuck connection
+    run_id: str
+    user: str  # current_user
+    deploy: Deploy
+    lease_ttl_s: int = 660
+
+
+def _draft(ctx, source_id):
+    draft = store.latest_draft(ctx.con, source_id)
+    if draft is None:
+        raise Refused(f"no setup draft for {source_id}; run draft first")
+    return draft
+
+
+def _answer(draft, key, default=None):
+    return (draft.get("answers") or {}).get(key, default)
+
+
+def bootstrap(ctx, inputs, *, org, owns_flight):
+    """Stop 0: cdc_ops, cdc_deploy, the share and the empty Dive, idempotent and add-only."""
+    if not owns_flight:
+        raise Refused("current_user doesn't own this Setup Flight")
+    if inputs.confirm != f"BOOTSTRAP {org}":
+        raise Refused(f"CDC_CONFIRM must be exactly BOOTSTRAP {org}")
+    made = ctx.deploy.bootstrap(inputs.visibility, org)
+    status = "done" if made.get("created") else "already"
+    return Outcome(dict(status=status, action="bootstrap", detail="", **made))
+
+
+def reach(ctx, inputs):
+    """After stop A: a TLS probe with no login, against the provider's CA."""
+    draft = _draft(ctx, inputs.source_id)
+    host, port = _answer(draft, "host"), _answer(draft, "port", 5432)
+    ca_pem = "".join((draft.get("ca_files") or {}).values()) or None
+    probe = ctx.deploy.tls_probe(host, port, ca_pem)
+    code = probe["code"]
+    reach_public = {k: probe[k] for k in ("tcp", "tls", "name_match")}
+    full = dict(status="done", action="reach", code=code, reach=reach_public, host=host, port=port)
+    if code == "reach_ok":
+        update = dict(stop="b_database", state="waiting", code=code, next_actor="dba")
+    else:
+        update = dict(stop="a_server", state="failed", code=code, next_actor="admin")
+        if code == "reach_untrusted":
+            ca = CA_NAMES.get(_answer(draft, "provider"), "Amazon RDS")
+            full["text"] = (
+                TLS_REFUSED.format(
+                    host=host, source=inputs.source_id, why=WHY_UNTRUSTED.format(ca=ca)
+                )
+                + TLS_DISCARD
+            )
+    return Outcome(full, dict(update, reach=reach_public))
+
+
+def _classify(report, egress_item):
+    """check's verdict from report mode's items: (code, stop, next_actor, failing_items)."""
+    items = {i["id"]: i for i in report["check"]}
+    failing_server = [i for i in SERVER_ITEMS if not items.get(i, {}).get("ok", True)]
+    if failing_server:
+        return "check_failed", "a_server", "admin", failing_server
+    if not items.get("slot_leftover", {}).get("ok", True):
+        return "slot_leftover", "b_database", "dba", []
+    if not report.get("ready"):
+        return "check_failed", "b_database", "dba", []
+    return "check_ok", "c_approval", "owner", []
+
+
+def check(ctx, inputs, *, decide):
+    """After stop B: create (or update) the source's Preflight Flight and run it in report mode.
+    Its id stays in cdc_deploy: no cdc_ops.flights row until start."""
+    draft = _draft(ctx, inputs.source_id)
+    secret = _answer(draft, "secret") or f"cdc_{inputs.source_id}_pg"
+    if not ctx.deploy.secret_present(secret):
+        update = dict(
+            stop="b_database", state="waiting", code="secret_missing", next_actor="dba",
+            secret_name=secret, secret_present=False,
+        )  # fmt: skip
+        full = dict(status="refused", action="check", code="secret_missing", detail=secret)
+        return Outcome(full, update)
+    decided = dict(
+        draft_sha256=draft["draft_sha256"],
+        preflight_flight_id=draft.get("preflight_flight_id"),
+    )
+    if inputs.dry_run:
+        decide(decided)
+        would = "update" if decided["preflight_flight_id"] else "create"
+        return Outcome(
+            dict(
+                status="would",
+                action="check",
+                detail=f'{would} the "Preflight" Flight',
+                confirm=None,
+            )
+        )
+    decide(decided)  # spends the preview, or refuses
+    flight_id = ctx.deploy.create_preflight(inputs.source_id, draft)
+    store.set_preflight_flight(ctx.con, inputs.source_id, draft["draft_sha256"], flight_id)
+    report = ctx.deploy.run_report(flight_id)
+    if report is None:
+        update = dict(stop="b_database", state="running", code="check_waiting", next_actor="owner")
+        return Outcome(dict(status="waiting", action="check", code="check_waiting"), update)
+    if report.get("status") != "report":
+        update = dict(stop="b_database", state="failed", code="check_failed", next_actor="dba")
+        full = dict(status="done", action="check", code="check_failed", report=report)
+        return Outcome(full, update)
+    region = _answer(draft, "region")
+    listed = ctx.deploy.egress(region) if region else None
+    client = (report.get("full") or {}).get("client_addr")
+    egress = dict(
+        id="egress", ok=True, value="match" if listed and client in listed else "unlisted"
+    )
+    code, stop, actor, failing = _classify(report, egress)
+    items = [*report["check"], egress]
+    full = dict(status="done", action="check", code=code, report=report, egress=egress["value"])
+    update = dict(
+        stop=stop, state="ok" if code == "check_ok" else "failed", code=code, next_actor=actor,
+        check=items, failing_items=failing, secret_name=secret, secret_present=True,
+    )  # fmt: skip
+    return Outcome(full, update)
+
+
+def status(ctx, inputs, *, rows):
+    """Where setup stands. `rows`: {source_id: public body} from cdc_ops.setup. With CDC_BACK_TO=A
+    (the person said the script stopped on server settings), setup goes back to stop A with the
+    checklist ids given."""
+    if inputs.back_to == "A":
+        update = dict(
+            stop="a_server", state="waiting", code="back_to_a", next_actor="admin",
+            failing_items=list(inputs.items),
+        )  # fmt: skip
+        return Outcome(dict(status="done", action="status", code="back_to_a"), update)
+    if inputs.source_id is not None:
+        body = rows.get(inputs.source_id)
+        if body is None:
+            raise Refused(f"no setup for {inputs.source_id}")
+        return Outcome(dict(status="done", action="status", setups={inputs.source_id: body}))
+    return Outcome(dict(status="done", action="status", setups=rows))
+
+
+def _dba_lines(source_id, draft, heartbeat_line):
+    publication = f"md_cdc_{source_id}_pub"
+    lines = [f'DROP PUBLICATION IF EXISTS "{publication}";', heartbeat_line]
+    role = _answer(draft, "role")
+    default_role = role in (None, f"cdc_{source_id}")
+    if default_role:
+        lines.append(role_dba_block(f"cdc_{source_id}"))
+    return publication, role or f"cdc_{source_id}", default_role, " ".join(lines)
+
+
+def role_dba_block(role):
+    """The default role's guarded drop (placeholder until its final wording is approved)."""
+    return f"<the guarded block that drops the role {role}>"
+
+
+def discard(ctx, inputs, *, decide, heartbeat_line):
+    """The exit for a setup abandoned before it registered the source: delete the Preflight
+    Flight and the setup records. Refused once the source is registered."""
+    source = inputs.source_id
+    if inputs.confirm != f"DISCARD {source}":
+        raise Refused(f"CDC_CONFIRM must be exactly DISCARD {source}")
+    if ctx.deploy.registered(source):
+        return Outcome(
+            dict(status="refused", action="discard", detail=DISCARD_REFUSED.format(source=source))
+        )
+    draft = store.latest_draft(ctx.con, source)
+    if draft is None:
+        return Outcome(dict(status="already", action="discard", detail=""), clear=True)
+    publication, role, default_role, dba = _dba_lines(source, draft, heartbeat_line)
+    flight = draft.get("preflight_flight_id")
+    decided = dict(draft_sha256=draft["draft_sha256"], preflight_flight_id=flight)
+    if inputs.dry_run:
+        decide(decided)
+        text = DISCARD_DRY_RUN.format(source=source, dba=dba)
+        return Outcome(
+            dict(status="would", action="discard", detail=text, confirm=f"DISCARD {source}")
+        )
+    decide(decided)
+    deleted = ctx.deploy.delete_flight(flight, f"cdc-{source}-preflight") if flight else None
+    store.delete_source(ctx.con, source)
+    left = (LEFT_DEFAULT_ROLE if default_role else LEFT_NAMED_ROLE).format(
+        publication=publication, role=role, dba=dba, source=source
+    )
+    full = dict(
+        status="done", action="discard", code="discard_ok",
+        detail=DISCARD_DONE.format(source=source, left=left), preflight_flight=deleted,
+    )  # fmt: skip
+    return Outcome(full, clear=True)
+
+
+def dumps(value):
+    return json.dumps(value, sort_keys=True, default=str)

@@ -163,3 +163,10 @@ def release_lease(con, source_id, holder, database=DATABASE):
         )
     except duckdb.Error:
         pass
+
+
+def delete_source(con, source_id, database=DATABASE):
+    """discard: the source's drafts, runs, previews and lease. The discard's own run is recorded
+    after this, and cdc_ops.audit keeps the public record."""
+    for table in ("setup", "setup_runs", "setup_previews", "setup_leases"):
+        con.execute(f"DELETE FROM {prefix(database)}{table} WHERE source_id = ?", [source_id])

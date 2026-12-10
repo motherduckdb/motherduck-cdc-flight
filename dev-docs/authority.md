@@ -30,3 +30,31 @@ against the code. Neither is shipped in a Flight.
 Credentials aren't narrowed yet: every Flight runs with its owner's MotherDuck token, and
 the PostgreSQL role is whatever its secret holds. Adding a secret read, a DDL statement, a
 trigger target or a budget means updating these files in the same PR.
+
+## The Setup Flight
+
+The Setup Flight (`setup`) is one per org, owner-only, with no schedule, no RUN grants and no
+Flights secret. It's the one command that reaches part of the deploy package: its `check` creates
+the source's "Preflight" Flight through `deploy_flights` (the deploy's own create step for that
+Flight), and its `bootstrap` creates `cdc_ops`, `cdc_deploy`, the `cdc_ops` share and the empty
+operations Dive through `deploy_dive`. That brings PostgreSQL modules into its reach that it never
+runs, so the scan holds it to these rules instead of the non-source commands':
+
+- **No PostgreSQL credentials.** Its authority names no `pg_dsn` or `ssh_key`, its config declares no
+  DSN variable, and its stub bakes no OWNER, so no secret is attached to it. Its one PostgreSQL I/O
+  is `reach`'s probe (connect kind `tls_probe`): a TCP connection, PostgreSQL's SSLRequest and a
+  verify-full TLS handshake, then close. No driver, no startup message, no login.
+- **Pinned reach.** The TLS modules and the driver modules it reaches are pinned, with a reason
+  each (`SETUP_TLS_MODULES`, `SETUP_DRIVER_MODULES` in `tests/test_authority.py`), as equality
+  both ways: a new one fails, and a dropped one needs the edit. Every PostgreSQL site in its reach is
+  `not_executed` for it with a reason, except the probe, and a test checks that over
+  `authority.json`. Another test runs every action with every PostgreSQL driver's connect patched
+  to raise.
+- **Computed imports.** `deploy_flights` and `build_flight` import an action command's `Owner`
+  module by name, from `build_flight.ACTION_COMMANDS`. Those three sites are pinned by module,
+  function and the argument's exact shape (`f"cdc_flight.{ACTION_COMMANDS[<name>]}"`). Every
+  `ACTION_COMMANDS` module joins the reach of a command that reaches one of them, so a new entry
+  is scanned automatically. Any other computed import fails as before.
+- **What it changes.** It creates databases, a share, a Dive and the Preflight Flight, updates the
+  Preflight Flight, runs it (a trigger to a Flight it created itself, source `created`), and
+  `discard` deletes it. Each Flight it changes is checked by name and owner first.

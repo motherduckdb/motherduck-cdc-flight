@@ -372,6 +372,44 @@
       ],
       "granted": "the owner's MotherDuck token; the PostgreSQL role in the secret OWNER.dsn_env names",
       "enforced": "owner-only (no RUN grants); a typed confirmation; it drops only objects its own preflight recorded as created"
+    },
+    "setup": {
+      "secrets": [
+        "config",
+        "flight_id",
+        "motherduck_token",
+        "run_id"
+      ],
+      "postgres": {
+        "connect": "tls_probe",
+        "ddl": []
+      },
+      "motherduck": {
+        "databases": {
+          "ops": "write",
+          "deploy": "write"
+        },
+        "create": [
+          "DATABASE",
+          "DIVE",
+          "FLIGHT",
+          "SHARE"
+        ]
+      },
+      "triggers": [
+        {
+          "target": "preflight",
+          "source": "created",
+          "key": "preflight"
+        }
+      ],
+      "network": [
+        "postgres",
+        "motherduck",
+        "pypi_install"
+      ],
+      "granted": "the owner's MotherDuck token; no PostgreSQL credentials (its stub attaches no Flights secret)",
+      "enforced": "owner-only (no RUN grants); bootstrap's typed confirmation and owner check; every other change behind a 15-minute single-use preview in cdc_deploy and a per-source lease; check's Preflight Flight is recorded in cdc_deploy, never in cdc_ops.flights"
     }
   },
   "principals": {
@@ -379,7 +417,8 @@
       "starts": [
         "table-action",
         "table-membership",
-        "quarantine"
+        "quarantine",
+        "setup"
       ],
       "as": "the viewer",
       "enforced": "the Flights are owner-only, so only the owner's Dive session can start them; other viewers see a read-only Dive (docs/dive.md)"
@@ -416,7 +455,10 @@
         "quarantine",
         "table-action",
         "table-membership"
-      ]
+      ],
+      "not_executed": {
+        "setup": "setup parses its inputs with core.setup.inputs.parse"
+      }
     },
     {
       "kind": "env",
@@ -431,7 +473,10 @@
         "quarantine",
         "table-action",
         "table-membership"
-      ]
+      ],
+      "not_executed": {
+        "setup": "setup reads its run id in its own entry (deploy.setup_flight.main)"
+      }
     },
     {
       "kind": "env",
@@ -444,6 +489,7 @@
         "delete-source",
         "epoch",
         "quarantine",
+        "setup",
         "table-action",
         "table-membership"
       ]
@@ -459,6 +505,7 @@
         "delete-source",
         "epoch",
         "quarantine",
+        "setup",
         "table-action",
         "table-membership"
       ]
@@ -479,6 +526,7 @@
         "ingest",
         "preflight",
         "quarantine",
+        "setup",
         "table-action",
         "table-membership"
       ]
@@ -499,6 +547,7 @@
         "ingest",
         "preflight",
         "quarantine",
+        "setup",
         "table-action",
         "table-membership"
       ]
@@ -521,6 +570,7 @@
         "ingest": "only backfill_main builds the backfill chain",
         "preflight": "only backfill_main builds the backfill chain",
         "quarantine": "only backfill_main builds the backfill chain",
+        "setup": "setup builds no backfill chain",
         "table-action": "only backfill_main builds the backfill chain",
         "table-membership": "only backfill_main builds the backfill chain"
       }
@@ -544,6 +594,7 @@
         "ingest": "only backfill_main builds the backfill chain",
         "preflight": "only backfill_main builds the backfill chain",
         "quarantine": "only backfill_main builds the backfill chain",
+        "setup": "setup builds no backfill chain",
         "table-action": "only backfill_main builds the backfill chain",
         "table-membership": "only backfill_main builds the backfill chain"
       }
@@ -567,7 +618,10 @@
         "table-action",
         "table-membership"
       ],
-      "note": "deletes blank CDC_ keys only"
+      "note": "deletes blank CDC_ keys only",
+      "not_executed": {
+        "setup": "setup's entry runs before blank_to_unset; its parse treats blank as unset itself"
+      }
     },
     {
       "kind": "env",
@@ -578,7 +632,8 @@
       "effect": "reads",
       "commands": [
         "backfill",
-        "ingest"
+        "ingest",
+        "setup"
       ],
       "not_executed": {
         "apply": "only the ingest and backfill chains (and backfill_main) read typed config",
@@ -609,6 +664,7 @@
         "epoch": "only the ingest and backfill chains read a Flight id",
         "preflight": "only the ingest and backfill chains read a Flight id",
         "quarantine": "only the ingest and backfill chains read a Flight id",
+        "setup": "setup reads no Flight id from config",
         "table-action": "only the ingest and backfill chains read a Flight id",
         "table-membership": "only the ingest and backfill chains read a Flight id"
       }
@@ -631,6 +687,7 @@
         "ingest": "only the backfill chain reads integer config",
         "preflight": "only the backfill chain reads integer config",
         "quarantine": "only the backfill chain reads integer config",
+        "setup": "setup reads no integer setting from config",
         "table-action": "only the backfill chain reads integer config",
         "table-membership": "only the backfill chain reads integer config"
       }
@@ -651,6 +708,7 @@
         "ingest",
         "preflight",
         "quarantine",
+        "setup",
         "table-action",
         "table-membership"
       ]
@@ -671,6 +729,7 @@
         "ingest",
         "preflight",
         "quarantine",
+        "setup",
         "table-action",
         "table-membership"
       ]
@@ -693,6 +752,7 @@
         "ingest": "only backfill_main builds a BackfillConfig",
         "preflight": "only backfill_main builds a BackfillConfig",
         "quarantine": "only backfill_main builds a BackfillConfig",
+        "setup": "setup builds no source config and has no PostgreSQL secret",
         "table-action": "only backfill_main builds a BackfillConfig",
         "table-membership": "only backfill_main builds a BackfillConfig"
       }
@@ -715,6 +775,7 @@
         "delete-source": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
         "epoch": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
         "quarantine": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
+        "setup": "setup builds no source config and has no PostgreSQL secret",
         "table-action": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env",
         "table-membership": "only preflight and ingest build an IngestConfig; action Flights read OWNER.dsn_env"
       }
@@ -728,7 +789,10 @@
       "effect": "reads",
       "commands": [
         "delete-source"
-      ]
+      ],
+      "not_executed": {
+        "setup": "loaded only for its Owner class's fields (deploy_flights' owner_values and depends); setup never runs it"
+      }
     },
     {
       "kind": "env",
@@ -739,7 +803,10 @@
       "effect": "reads",
       "commands": [
         "epoch"
-      ]
+      ],
+      "not_executed": {
+        "setup": "loaded only for its Owner class's fields (deploy_flights' owner_values and depends); setup never runs it"
+      }
     },
     {
       "kind": "env",
@@ -750,7 +817,10 @@
       "effect": "reads",
       "commands": [
         "table-membership"
-      ]
+      ],
+      "not_executed": {
+        "setup": "loaded only for its Owner class's fields (deploy_flights' owner_values and depends); setup never runs it"
+      }
     },
     {
       "kind": "env",
@@ -771,7 +841,8 @@
         "table-membership"
       ],
       "not_executed": {
-        "preflight": "preflight never opens the change log, so it records no release level (releases.LOG_READERS)"
+        "preflight": "preflight never opens the change log, so it records no release level (releases.LOG_READERS)",
+        "setup": "setup reads and writes no change log, so it records no release level"
       }
     },
     {
@@ -788,7 +859,8 @@
         "table-membership"
       ],
       "not_executed": {
-        "compact": "compact never calls Apply.initialize (it initializes retention only)"
+        "compact": "compact never calls Apply.initialize (it initializes retention only)",
+        "setup": "setup creates no mirror"
       }
     },
     {
@@ -805,7 +877,8 @@
         "table-membership"
       ],
       "not_executed": {
-        "compact": "compact never calls Apply.initialize (it initializes retention only)"
+        "compact": "compact never calls Apply.initialize (it initializes retention only)",
+        "setup": "setup creates no mirror"
       }
     },
     {
@@ -825,6 +898,7 @@
         "ingest": "not its entry function",
         "preflight": "not its entry function",
         "quarantine": "not its entry function",
+        "setup": "another command's entry function",
         "table-action": "not its entry function",
         "table-membership": "not its entry function"
       }
@@ -846,6 +920,7 @@
         "ingest": "not its entry function",
         "preflight": "not its entry function",
         "quarantine": "not its entry function",
+        "setup": "another command's entry function",
         "table-action": "not its entry function",
         "table-membership": "not its entry function"
       }
@@ -867,6 +942,7 @@
         "epoch": "only the preflight command creates the log database (cli.main checks args.command)",
         "ingest": "only the preflight command creates the log database (cli.main checks args.command)",
         "quarantine": "only the preflight command creates the log database (cli.main checks args.command)",
+        "setup": "another command's entry function (preflight and ingest)",
         "table-action": "only the preflight command creates the log database (cli.main checks args.command)",
         "table-membership": "only the preflight command creates the log database (cli.main checks args.command)"
       }
@@ -884,6 +960,7 @@
         "delete-source": "opens the existing store; only preflight's bootstrap creates it (open_log create=True)",
         "epoch": "opens the existing store; only preflight's bootstrap creates it (open_log create=True)",
         "ingest": "opens the existing store; only preflight's bootstrap creates it (open_log create=True)",
+        "setup": "setup creates no change-log store",
         "table-membership": "opens the existing store; only preflight's bootstrap creates it (open_log create=True)"
       }
     },
@@ -933,7 +1010,10 @@
       "commands": [
         "delete-source"
       ],
-      "note": "the heartbeat table, if this source created it"
+      "note": "the heartbeat table, if this source created it",
+      "not_executed": {
+        "setup": "reached through an action module deploy_flights loads for its Owner fields; setup has no PostgreSQL credentials and never runs it"
+      }
     },
     {
       "kind": "pg_write",
@@ -943,7 +1023,10 @@
       "effect": "executes",
       "commands": [
         "delete-source"
-      ]
+      ],
+      "not_executed": {
+        "setup": "reached through an action module deploy_flights loads for its Owner fields; setup has no PostgreSQL credentials and never runs it"
+      }
     },
     {
       "kind": "pg_write",
@@ -953,7 +1036,10 @@
       "effect": "executes",
       "commands": [
         "delete-source"
-      ]
+      ],
+      "not_executed": {
+        "setup": "reached through an action module deploy_flights loads for its Owner fields; setup has no PostgreSQL credentials and never runs it"
+      }
     },
     {
       "kind": "pg_write",
@@ -984,7 +1070,8 @@
       ],
       "not_executed": {
         "ingest": "the ingest and preflight Flights never run the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
-        "preflight": "the ingest and preflight Flights never run the new-epoch CLI subcommand; recover and skip are the epoch Flight's"
+        "preflight": "the ingest and preflight Flights never run the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
+        "setup": "reached through an action module deploy_flights loads for its Owner fields; setup has no PostgreSQL credentials and never runs it"
       }
     },
     {
@@ -1000,6 +1087,7 @@
       "note": "every new slot, from three call paths: preflight.check with create_objects (bootstrap, primary); standby.create_standby_slot (external mode, with create_objects, under the bounded wait); epoch._recreate (the new-epoch path: recover and skip)",
       "not_executed": {
         "ingest": "calls preflight.check without create_objects and never runs the new-epoch CLI subcommand (recover and skip are the epoch Flight's)",
+        "setup": "reached through an action module deploy_flights loads for its Owner fields; setup has no PostgreSQL credentials and never runs it",
         "table-membership": "calls preflight.check without create_objects and never runs the new-epoch path"
       }
     },
@@ -1016,6 +1104,7 @@
       "note": "from epoch._drop_quietly (the new-epoch path's cleanup), and from create_slot itself: a new slot that fails its trial decode (PostgreSQL's decoding race) is dropped and created again, on every create path",
       "not_executed": {
         "ingest": "never runs the new-epoch CLI subcommand; recover and skip are the epoch Flight's",
+        "setup": "reached through an action module deploy_flights loads for its Owner fields; setup has no PostgreSQL credentials and never runs it",
         "table-membership": "never runs the new-epoch path"
       }
     },
@@ -1068,6 +1157,7 @@
       "not_executed": {
         "epoch": "without create_objects the plan is only printed for the DBA",
         "ingest": "without create_objects the plan is only printed for the DBA",
+        "setup": "reached through an action module deploy_flights loads for its Owner fields; setup has no PostgreSQL credentials and never runs it",
         "table-membership": "without create_objects the plan is only printed for the DBA"
       }
     },
@@ -1083,6 +1173,7 @@
       "not_executed": {
         "epoch": "without create_objects the plan is only printed for the DBA",
         "ingest": "without create_objects the plan is only printed for the DBA",
+        "setup": "reached through an action module deploy_flights loads for its Owner fields; setup has no PostgreSQL credentials and never runs it",
         "table-membership": "without create_objects the plan is only printed for the DBA"
       }
     },
@@ -1098,6 +1189,7 @@
       "not_executed": {
         "epoch": "without create_objects the plan is only printed for the DBA",
         "ingest": "without create_objects the plan is only printed for the DBA",
+        "setup": "reached through an action module deploy_flights loads for its Owner fields; setup has no PostgreSQL credentials and never runs it",
         "table-membership": "without create_objects the plan is only printed for the DBA"
       }
     },
@@ -1124,7 +1216,10 @@
         "ingest",
         "preflight",
         "table-membership"
-      ]
+      ],
+      "not_executed": {
+        "setup": "setup opens no SSH tunnel: deploy_flights only checks a draft's tunnel settings"
+      }
     },
     {
       "kind": "pg_write",
@@ -1171,7 +1266,8 @@
         "compact": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain",
         "delete-source": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain",
         "preflight": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain",
-        "quarantine": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain"
+        "quarantine": "no trigger target: no *_FLIGHT_ID config, Owner *_flight setting or chain",
+        "setup": "setup starts the Preflight Flight with its own MD_RUN_FLIGHT (deploy.setup_flight run_report), never through the chain"
       }
     },
     {
@@ -1193,7 +1289,10 @@
         "table-action",
         "table-membership"
       ],
-      "note": "the run log rows' tags, only when the stub baked logs on"
+      "note": "the run log rows' tags, only when the stub baked logs on",
+      "not_executed": {
+        "setup": "setup writes no run_logs rows: its full result goes to cdc_deploy.setup_runs"
+      }
     },
     {
       "kind": "env",
@@ -1214,7 +1313,10 @@
         "table-action",
         "table-membership"
       ],
-      "note": "the run log rows' tags, only when the stub baked logs on"
+      "note": "the run log rows' tags, only when the stub baked logs on",
+      "not_executed": {
+        "setup": "setup writes no run_logs rows: its full result goes to cdc_deploy.setup_runs"
+      }
     },
     {
       "kind": "env",
@@ -1226,7 +1328,10 @@
       "commands": [
         "delete-source"
       ],
-      "note": "its own id, which the schedule step skips"
+      "note": "its own id, which the schedule step skips",
+      "not_executed": {
+        "setup": "loaded only for its Owner class's fields (deploy_flights' owner_values and depends); setup never runs it"
+      }
     },
     {
       "kind": "update_flight",
@@ -1237,7 +1342,266 @@
       "commands": [
         "delete-source"
       ],
-      "note": "turns off the schedules of its deleted source's Flights (schedule_cron := ''), after checking each one's name and owner; deletes none"
+      "note": "turns off the schedules of its deleted source's Flights (schedule_cron := ''), after checking each one's name and owner; deletes none",
+      "not_executed": {
+        "setup": "setup reads a Flight's name and owner through flight_schedules' lookup only (discard); it turns off no schedule"
+      }
+    },
+    {
+      "kind": "delete_flight",
+      "module": "deploy.setup_flight",
+      "function": "make_delete_flight.delete_flight",
+      "token": "MD_DELETE_FLIGHT",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "discard deletes the source's \"Preflight\" Flight that check created, by its id kept in cdc_deploy, after checking its name and owner"
+    },
+    {
+      "kind": "env",
+      "module": "core.setup.inputs",
+      "function": "parse",
+      "token": "<key>",
+      "slot": "config",
+      "effect": "reads",
+      "commands": [
+        "setup"
+      ],
+      "note": "the Setup Flight's declared keys (core.setup.inputs.KEYS), each checked before any connection"
+    },
+    {
+      "kind": "env",
+      "module": "deploy.deploy_dive",
+      "function": "token",
+      "token": "MOTHERDUCK_TOKEN",
+      "slot": "motherduck_token",
+      "effect": "reads",
+      "commands": [],
+      "not_executed": {
+        "setup": "the CLI's own connection; setup passes its Flight connection to create_database and dive_statements"
+      }
+    },
+    {
+      "kind": "env",
+      "module": "deploy.deploy_dive",
+      "function": "token",
+      "token": "motherduck_token",
+      "slot": "motherduck_token",
+      "effect": "reads",
+      "commands": [],
+      "not_executed": {
+        "setup": "the CLI's own connection; setup passes its Flight connection to create_database and dive_statements"
+      }
+    },
+    {
+      "kind": "env",
+      "module": "deploy.deploy_flights",
+      "function": "connect",
+      "token": "MOTHERDUCK_TOKEN",
+      "slot": "motherduck_token",
+      "effect": "reads",
+      "commands": [],
+      "not_executed": {
+        "setup": "the CLI's own connection; setup builds MD() over its Flight connection"
+      }
+    },
+    {
+      "kind": "env",
+      "module": "deploy.deploy_flights",
+      "function": "connect",
+      "token": "motherduck_token",
+      "slot": "motherduck_token",
+      "effect": "reads",
+      "commands": [],
+      "not_executed": {
+        "setup": "the CLI's own connection; setup builds MD() over its Flight connection"
+      }
+    },
+    {
+      "kind": "env",
+      "module": "deploy.setup_flight",
+      "function": "_self_owner",
+      "token": "MOTHERDUCK_FLIGHT_ID",
+      "slot": "flight_id",
+      "effect": "reads",
+      "commands": [
+        "setup"
+      ],
+      "note": "bootstrap checks that current_user owns this Setup Flight"
+    },
+    {
+      "kind": "env",
+      "module": "deploy.setup_flight",
+      "function": "main",
+      "token": "<k>",
+      "slot": "config",
+      "effect": "reads",
+      "commands": [
+        "setup"
+      ],
+      "note": "the keys parse() accepted (inputs.supplied, all CDC_ config keys), recorded in the owner-only cdc_deploy.setup_runs"
+    },
+    {
+      "kind": "env",
+      "module": "deploy.setup_flight",
+      "function": "main",
+      "token": "MOTHERDUCK_FLIGHT_RUN_ID",
+      "slot": "run_id",
+      "effect": "reads",
+      "commands": [
+        "setup"
+      ]
+    },
+    {
+      "kind": "md_create",
+      "module": "deploy.deploy_dive",
+      "function": "check_share_database",
+      "token": "SHARE",
+      "effect": "message",
+      "commands": [],
+      "note": "the share's CREATE SHARE statement, in a refusal"
+    },
+    {
+      "kind": "md_create",
+      "module": "deploy.deploy_dive",
+      "function": "create_database",
+      "token": "DATABASE",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "bootstrap: cdc_ops and cdc_deploy, IF NOT EXISTS"
+    },
+    {
+      "kind": "md_create",
+      "module": "deploy.deploy_dive",
+      "function": "dive_statements",
+      "token": "DIVE",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "bootstrap: the empty operations Dive, only when no Dive has its title"
+    },
+    {
+      "kind": "md_create",
+      "module": "deploy.deploy_dive",
+      "function": "main",
+      "token": "DATABASE",
+      "effect": "executes",
+      "commands": [],
+      "not_executed": {
+        "setup": "the CLI's entry (cdc-flight-deploy dive); setup calls create_database and dive_statements"
+      }
+    },
+    {
+      "kind": "md_create",
+      "module": "deploy.deploy_dive",
+      "function": "main",
+      "token": "DIVE",
+      "effect": "executes",
+      "commands": [],
+      "not_executed": {
+        "setup": "the CLI's entry (cdc-flight-deploy dive); setup calls create_database and dive_statements"
+      }
+    },
+    {
+      "kind": "md_create",
+      "module": "deploy.deploy_flights",
+      "function": "MD.create",
+      "token": "FLIGHT",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "check creates the source's \"Preflight\" Flight from the stored draft (no cdc_ops.flights row until start)"
+    },
+    {
+      "kind": "md_create",
+      "module": "deploy.deploy_store",
+      "function": "Store.ensure",
+      "token": "DATABASE",
+      "effect": "executes",
+      "commands": [],
+      "not_executed": {
+        "setup": "setup doesn't call deploy_store; bootstrap creates cdc_deploy through deploy_dive.create_database"
+      }
+    },
+    {
+      "kind": "md_create",
+      "module": "deploy.setup_flight",
+      "function": "make_bootstrap.bootstrap",
+      "token": "SHARE",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "bootstrap: the share cdc_ops, with the visibility named (RESTRICTED + HIDDEN, or ORGANIZATION + DISCOVERABLE), only when none exists"
+    },
+    {
+      "kind": "pg_write",
+      "module": "core.setup.read_actions",
+      "function": "_dba_lines",
+      "token": "drop_publication",
+      "effect": "message",
+      "commands": [],
+      "note": "discard's DBA lines, printed for the owner"
+    },
+    {
+      "kind": "run_flight",
+      "module": "deploy.setup_flight",
+      "function": "make_run_report.run_report",
+      "token": "MD_RUN_FLIGHT",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "check runs the Preflight Flight it created (by the id it read back) with CDC_CREATE_OBJECTS=report"
+    },
+    {
+      "kind": "tls_probe",
+      "module": "sources.postgres.probe",
+      "function": "tls_probe",
+      "token": "SSLRequest",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "reach: a TCP connection, PostgreSQL's SSLRequest and a verify-full TLS handshake, then close; no driver, no startup message, no login, no credentials"
+    },
+    {
+      "kind": "update_dive",
+      "module": "deploy.deploy_dive",
+      "function": "dive_statements",
+      "token": "MD_UPDATE_DIVE",
+      "effect": "executes",
+      "commands": [],
+      "not_executed": {
+        "setup": "bootstrap calls dive_statements only when no Dive has the title, so only its create statement runs"
+      }
+    },
+    {
+      "kind": "update_dive",
+      "module": "deploy.deploy_dive",
+      "function": "main",
+      "token": "MD_UPDATE_DIVE",
+      "effect": "executes",
+      "commands": [],
+      "not_executed": {
+        "setup": "the CLI's entry (cdc-flight-deploy dive)"
+      }
+    },
+    {
+      "kind": "update_flight",
+      "module": "deploy.deploy_flights",
+      "function": "MD.update",
+      "token": "MD_UPDATE_FLIGHT",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "check updates the source's existing \"Preflight\" Flight (owner checked) from the stored draft"
     }
   ]
 }

@@ -16,6 +16,7 @@ ACTORS = ("owner", "admin", "dba")
 CODES = (
     "draft_ok",
     "discard_ok",
+    "ca_unknown",
     "answers_refused",
     "reach_ok",
     "reach_tcp_failed",
@@ -120,7 +121,7 @@ def reach(value):
 
 
 def progress(value):
-    """start's progress (PR 3): Flights by role, the slot, the ingest Flight, the backfills."""
+    """start's progress: Flights by role, the slot, the ingest Flight, the backfills."""
     if value is None:
         return None
     return dict(
@@ -180,7 +181,7 @@ def body(previous, update, *, at):
 
 
 def plan_lines(lines):
-    """start's dry run (PR 3): each "<kind>: <text>" with a known kind. The text is built by
+    """start's dry run: each "<kind>: <text>" with a known kind. The text is built by
     start from public parts; here only the kind is checked."""
     out = []
     for line in lines or ():

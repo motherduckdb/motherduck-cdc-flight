@@ -89,6 +89,7 @@ def main():
             "quarantine",
             "epoch",
             "delete-source",
+            "setup",
         ],
     )
     parser.add_argument("--create-objects", action="store_true")
@@ -137,6 +138,8 @@ def main():
         return epoch_main(args)
     if args.command == "delete-source":
         return delete_source_main(args)
+    if args.command == "setup":
+        return setup_main()
     # Flights declare every key with a "" default; "" means unset.
     blank_to_unset()
     required()
@@ -471,6 +474,17 @@ def delete_source_main(args):
     require_token()
     adapter = kinds.resolved().adapter()  # the source kind's adapter: the capture objects
     raise SystemExit(delete_source_flight.main(owner, adapter=adapter))
+
+
+def setup_main():
+    """The Setup Flight (one per org): every input is run config, checked before any connection;
+    no OWNER, no PostgreSQL secret. `reach` reaches PostgreSQL through the adapter (a TLS probe
+    with no login)."""
+    from cdc_flight.deploy import setup_flight
+
+    require_token()
+    adapter = kinds.resolved().adapter()
+    raise SystemExit(setup_flight.main(adapter=adapter))
 
 
 def flush_logs(con, command, config, run_id, result, started, **tags):
