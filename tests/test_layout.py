@@ -183,7 +183,7 @@ CAPABILITIES = {
 MEMBER_TARGETS = {
     f"sources.postgres.{name}"
     for name in ("append_add", "capture", "capture_objects", "catalog", "chunks", "connect",
-                 "epoch", "faults", "marker", "positions", "preflight", "reads", "retention",
+                 "epoch", "faults", "marker", "positions", "preflight", "probe", "reads", "retention",
                  "session", "slots", "snapshot", "stream")
 }  # fmt: skip
 # A member target outside the restriction, with its reason.

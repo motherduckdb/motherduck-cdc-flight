@@ -69,6 +69,13 @@ class PostgresAdapter:
 
         return check(config, **options)
 
+    def tls_probe(self, host, port, ca_pem=None):
+        """The Setup Flight's `reach`: TCP, the SSLRequest and a verify-full handshake, with no
+        login (probe.tls_probe)."""
+        from cdc_flight.sources.postgres.probe import tls_probe
+
+        return tls_probe(host, port, ca_pem)
+
     def ensure_capture(self, session, config, *, create):
         """The run's capture object (the slot `config.slot`): "present" if it exists, else
         "created" (capture.create_slot, with its trial decode) when `create`, else "missing".

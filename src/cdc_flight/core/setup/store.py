@@ -1,0 +1,165 @@
+"""The Setup Flight's owner-only records in `cdc_deploy`: its drafts, its runs,
+its previews and its per-source lease. `cdc_deploy` is never shared and the Dive never reads it;
+only the owner's token writes it.
+
+The DDL lives here, in core: deploy/deploy_store.py (the deploy file's table) and
+core/ops/deploy_cleanup.py (delete-source's cleanup) name the same tables. Every statement binds
+its values; a TIMESTAMPTZ is read as text.
+"""
+
+import hashlib
+import json
+
+import duckdb
+
+from cdc_flight.core.runtime.config import quoted
+
+DATABASE = "cdc_deploy"
+TABLES = {
+    # Append-only drafts, one per (source, sha256 of its canonical content).
+    "setup": "source_id VARCHAR, draft_sha256 VARCHAR, created_at TIMESTAMPTZ, created_by VARCHAR, "
+    "answers VARCHAR, toml VARCHAR, ca_files VARCHAR, script VARCHAR, script_sha256 VARCHAR, "
+    "checklist VARCHAR, preflight_flight_id VARCHAR, PRIMARY KEY(source_id, draft_sha256)",
+    # Every run's full inputs and result (the owner's record; cdc_ops gets public.py's).
+    "setup_runs": "run_id VARCHAR PRIMARY KEY, source_id VARCHAR, action VARCHAR, "
+    'dry_run BOOLEAN, inputs VARCHAR, result VARCHAR, "at" TIMESTAMPTZ, "by" VARCHAR',
+    # action_base's previews, plus the source they're for.
+    "setup_previews": "id VARCHAR PRIMARY KEY, source_id VARCHAR, action VARCHAR, "
+    "inputs_hash VARCHAR, created_at TIMESTAMPTZ, used_at TIMESTAMPTZ, used_by VARCHAR, "
+    "actor VARCHAR, decided VARCHAR",
+    "setup_leases": "source_id VARCHAR PRIMARY KEY, holder VARCHAR, until TIMESTAMPTZ",
+}
+
+
+def prefix(database=DATABASE):
+    return f"{quoted(database)}.main."
+
+
+def ensure(con, database=DATABASE):
+    """Create the setup tables that are missing. The database itself is bootstrap's to create."""
+    for table, columns in TABLES.items():
+        con.execute(f"CREATE TABLE IF NOT EXISTS {prefix(database)}{table} ({columns})")
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def draft_sha256(answers, toml, ca_files, script):
+    """The draft's identity: sha256 of the canonical JSON of {answers, toml, ca_files, script}."""
+    content = dict(answers=answers, toml=toml, ca_files=ca_files, script=script)
+    return hashlib.sha256(canonical(content).encode()).hexdigest()
+
+
+DRAFT_COLUMNS = (
+    "source_id, draft_sha256, CAST(created_at AS VARCHAR), created_by, answers, toml, ca_files, "
+    "script, script_sha256, checklist, preflight_flight_id"
+)
+DRAFT_FIELDS = (
+    "source_id",
+    "draft_sha256",
+    "created_at",
+    "created_by",
+    "answers",
+    "toml",
+    "ca_files",
+    "script",
+    "script_sha256",
+    "checklist",
+    "preflight_flight_id",
+)
+
+
+def add_draft(con, source_id, by, *, answers, toml, ca_files, script, checklist, database=DATABASE):
+    """Store a draft unless the same one is stored: (draft_sha256, written)."""
+    digest = draft_sha256(answers, toml, ca_files, script)
+    written = con.execute(
+        f"INSERT INTO {prefix(database)}setup (source_id, draft_sha256, created_at, created_by, "
+        "answers, toml, ca_files, script, script_sha256, checklist) "
+        "VALUES (?, ?, current_timestamp, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+        [
+            source_id,
+            digest,
+            by,
+            canonical(answers),
+            toml,
+            canonical(ca_files),
+            script,
+            hashlib.sha256(script.encode()).hexdigest(),
+            canonical(checklist),
+        ],
+    ).fetchone()
+    return digest, bool(written and written[0])
+
+
+def latest_draft(con, source_id, database=DATABASE):
+    """The source's newest draft as a dict (JSON columns decoded), or None."""
+    row = con.execute(
+        f"SELECT {DRAFT_COLUMNS} FROM {prefix(database)}setup WHERE source_id = ? "
+        "ORDER BY created_at DESC, draft_sha256 LIMIT 1",
+        [source_id],
+    ).fetchone()
+    if row is None:
+        return None
+    draft = dict(zip(DRAFT_FIELDS, row))
+    for key in ("answers", "ca_files", "checklist"):
+        draft[key] = json.loads(draft[key] or "null")
+    return draft
+
+
+def set_preflight_flight(con, source_id, digest, flight_id, database=DATABASE):
+    """check's Preflight Flight, kept on its draft (never a cdc_ops.flights row: C1)."""
+    con.execute(
+        f"UPDATE {prefix(database)}setup SET preflight_flight_id = ? "
+        "WHERE source_id = ? AND draft_sha256 = ?",
+        [flight_id, source_id, digest],
+    )
+
+
+def record_run(con, run_id, source_id, action, dry_run, inputs, result, by, database=DATABASE):
+    """The run's full record: owner-only. A repeated run id replaces its row."""
+    con.execute(
+        f"INSERT OR REPLACE INTO {prefix(database)}setup_runs "
+        '(run_id, source_id, action, dry_run, inputs, result, "at", "by") '
+        "VALUES (?, ?, ?, ?, ?, ?, current_timestamp, ?)",
+        [run_id, source_id, action, dry_run, canonical(inputs), canonical(result), by],
+    )
+
+
+def take_lease(con, source_id, holder, ttl_s, database=DATABASE):
+    """The per-source setup lease: True when this run holds it (free, expired or already its
+    own), False when another holder's is live. A concurrent taker's conflict reads as False."""
+    table = f"{prefix(database)}setup_leases"
+    try:
+        con.execute("BEGIN TRANSACTION")
+        row = con.execute(
+            f"SELECT holder, until > current_timestamp FROM {table} WHERE source_id = ?",
+            [source_id],
+        ).fetchone()
+        if row is not None and row[0] != holder and row[1]:
+            con.execute("ROLLBACK")
+            return False
+        con.execute(
+            f"INSERT OR REPLACE INTO {table} (source_id, holder, until) "
+            "VALUES (?, ?, current_timestamp + to_seconds(?))",
+            [source_id, holder, int(ttl_s)],
+        )
+        con.execute("COMMIT")
+        return True
+    except duckdb.TransactionException:
+        try:
+            con.execute("ROLLBACK")
+        except duckdb.Error:
+            pass
+        return False
+
+
+def release_lease(con, source_id, holder, database=DATABASE):
+    """Best effort: drop this run's lease (an expired one lapses by itself)."""
+    try:
+        con.execute(
+            f"DELETE FROM {prefix(database)}setup_leases WHERE source_id = ? AND holder = ?",
+            [source_id, holder],
+        )
+    except duckdb.Error:
+        pass
