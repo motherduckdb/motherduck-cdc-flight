@@ -17,6 +17,8 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   secret). Switching a deployed source between the forms is a warning in the plan.
 - **The plan's SSH line no longer names the bastion's host or user:** it shows
   `ssh: through a bastion host, host key <fingerprint>`.
+- **A blank `CDC_DSN_ENV` means the default variable `CDC_PG_DSN`,** as an unset one does; before, a blank
+  value made the Flight report its Flights secret as missing.
 
 ## 0.4.2
 

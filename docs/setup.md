@@ -271,8 +271,8 @@ clients"):
 - or, in the password-only form ([flights.md](flights.md#the-two-forms-of-the-connection)), only the
   role's password:
   `https://app.motherduck.com/org/<slug>/settings/secrets?action=create&type=flights&name=cdc_pg&params=PASSWORD`.
-  The deploy file then names the host, port, database and user (step 7). The host is the endpoint's
-  host name, never an IP address: the server certificate names a host name, and setup refuses an IP.
+  The deploy file then names the host, port, database and user (step 7). Use the host name the
+  server's certificate names (setup refuses an IP address).
 
 The Flights install the package anonymously, from PyPI (a release) or GitHub (a commit),
 so no install token is needed.

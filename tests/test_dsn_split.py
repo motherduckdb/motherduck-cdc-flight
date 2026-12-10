@@ -311,3 +311,22 @@ def test_a_bracketed_ipv6_literal_is_a_host(tmp_path):
     path = split_file(tmp_path)
     path.write_text(path.read_text().replace('"db.example.com"', '"[2001:db8::1]"'))
     assert df.load_source(path).settings["connect"]["host"] == "2001:db8::1"
+
+
+def test_the_key_refusals_are_the_approved_texts():
+    assert pg.KEY_CHARACTERS.format(key="postgres.key", variable="<secret>_<key>") == (
+        "In the deploy file, postgres.key must be letters, digits and _ (the Flight reads the "
+        "environment variable <secret>_<key>)"
+    )
+    assert pg.KEY_CHARACTERS.format(
+        key="postgres.membership_key", variable="<membership_secret>_<membership_key>"
+    ) == (
+        "In the deploy file, postgres.membership_key must be letters, digits and _ (the Flight "
+        "reads the environment variable <membership_secret>_<membership_key>)"
+    )
+    with pytest.raises(ValueError) as exc:
+        my.validate(dict(secret="s", host="h", user="u", key="PASS-WORD", server_id=7))
+    assert str(exc.value) == (
+        "In the deploy file, mysql.key must be letters, digits and _ (the Flight reads the "
+        "environment variable <secret>_<key>)"
+    )

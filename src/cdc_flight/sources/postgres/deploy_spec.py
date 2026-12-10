@@ -59,8 +59,10 @@ MEMBERSHIP_USER = (
     "In the deploy file, postgres.membership_user needs postgres.membership_secret: the read-only "
     "database role's Flights secret, holding its password"
 )
-# Draft for the user: the split form's key must make a usable variable name.
-KEY_CHARACTERS = "{key} must be letters, digits and _ (the variable is {variable})"
+KEY_CHARACTERS = (
+    "In the deploy file, {key} must be letters, digits and _ (the Flight reads the environment "
+    "variable {variable})"
+)
 SSLMODES = ("verify-full", "verify-ca", "require")
 
 

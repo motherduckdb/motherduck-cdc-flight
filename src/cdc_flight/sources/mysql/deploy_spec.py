@@ -72,7 +72,8 @@ def validate(table):
             raise ValueError(SPLIT_KEY)
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,126}", f"{secret}_{key}"):
             raise ValueError(
-                "mysql.key must be letters, digits and _ (the variable is <secret>_<key>)"
+                "In the deploy file, mysql.key must be letters, digits and _ (the Flight reads "
+                "the environment variable <secret>_<key>)"
             )
     elif not isinstance(key, str) or not re.fullmatch(
         r"[A-Za-z][A-Za-z0-9_]{0,126}_DSN", f"{secret}_{key}"
