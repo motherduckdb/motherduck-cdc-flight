@@ -1075,3 +1075,13 @@ def test_a_for_all_tables_publication_keeps_the_heartbeat(pg_dsn):
         assert capture_objects.drop_object(con, item) == "kept: in use"
         query(con, "DROP PUBLICATION everything")
         assert capture_objects.drop_object(con, item) == "dropped"
+
+
+@pytest.mark.parametrize("publication", ["x'; DROP TABLE y; --", "Pub", "a b"])
+def test_the_predicate_checks_the_publication_itself(publication):
+    """The publication is written into SQL text: users_predicates refuses a non-identifier
+    whatever its caller checked."""
+    with pytest.raises(ValueError):
+        capture_objects.users_predicates("public.md_cdc_heartbeat", publication)
+    with pytest.raises(ValueError):
+        capture_objects.users_predicates("public.x'; DROP", "pub")

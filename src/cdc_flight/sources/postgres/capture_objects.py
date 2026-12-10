@@ -50,8 +50,11 @@ OTHER_ROWS = "SELECT count(*) FROM {} WHERE id <> ALL(%s) AND id NOT LIKE 'backf
 
 
 def _literals(heartbeat, publication):
-    """The predicate's {table} and {ours} literals (names checked by the callers)."""
+    """The predicate's {table} and {ours} literals. Both names are checked here, where they're
+    written into SQL text, whatever the caller checked."""
     schema, name = table_name(heartbeat)
+    if publication:
+        identifier(publication)
     return f"""'"{schema}"."{name}"'""", f"'{publication or ''}'"
 
 
