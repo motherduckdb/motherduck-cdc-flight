@@ -500,7 +500,9 @@ def scan(module, text):
     def check(node, where):
         if isinstance(node, ast.Call):
             func = ast.unparse(node.func)
-            if func == "socket.create_connection" and module.startswith("sources."):
+            if func in ("socket.create_connection", "socket.socket") and module.startswith(
+                "sources."
+            ):
                 # A source connection outside the drivers: the Setup Flight's reach probe.
                 sites.add(("tls_probe", module, where, "SSLRequest"))
             if func.endswith(ENV_CALLS) and node.args:

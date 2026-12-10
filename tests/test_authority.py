@@ -16,6 +16,7 @@ from authority_scan import (
     _cli_roots,
     _imports,
     _source,
+    action_command_modules,
     adapter_class,
     adapter_moves,
     adapter_registry,
@@ -1027,3 +1028,45 @@ def test_canary_a_new_action_command_joins_setups_reach(monkeypatch):
     grown = authority_scan.closure((), given={"__init__", "cli"}, entry=_cli_roots("setup"))
     assert grown & drivers != set(SETUP_DRIVER_MODULES)
     assert extra in grown & drivers
+
+
+PINNED = 'importlib.import_module(f"cdc_flight.{build_flight.ACTION_COMMANDS[command]}")'
+
+
+@pytest.mark.parametrize(
+    "module, function, call, refused",
+    [
+        # The pinned shape in a pinned function: followed, not refused.
+        ("deploy.deploy_flights", "owner_values", PINNED, False),
+        # Another argument in a pinned function: refused.
+        (
+            "deploy.deploy_flights",
+            "owner_values",
+            'importlib.import_module(f"cdc_flight.{c}")',
+            True,
+        ),
+        # The pinned shape in a function that isn't pinned: refused.
+        ("deploy.deploy_flights", "helper", PINNED, True),
+        # The pinned shape in a module that isn't pinned: refused.
+        ("deploy.deploy_dive", "owner_values", PINNED, True),
+    ],
+)
+def test_canary_only_the_pinned_computed_imports_are_followed(module, function, call, refused):
+    source = f"import importlib\n\ndef {function}(command):\n    {call}\n"
+    assert dynamic_imports(source, module) == ([4] if refused else [])
+
+
+def test_canary_a_computed_action_commands_table_is_refused():
+    source = "ACTION_COMMANDS = dict(table_action='core.actions.action_flight')\n"
+    with pytest.raises(ValueError, match="dict literal"):
+        action_command_modules(lambda name: source)
+
+
+@pytest.mark.parametrize(
+    "line", ["socket.create_connection((host, port))", "socket.socket().connect((host, port))"]
+)
+def test_canary_a_source_socket_is_a_tls_probe_site(line):
+    source = f"import socket\n\ndef probe(host, port):\n    {line}\n"
+    assert ("tls_probe", "sources.postgres.x", "probe", "SSLRequest") in scan(
+        "sources.postgres.x", source
+    )
