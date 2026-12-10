@@ -41,6 +41,12 @@ def test_a_good_body_round_trips():
     assert set(body) == {"v", *public.BODY_FIELDS}
 
 
+def test_registered_passes_through_and_defaults_to_false():
+    assert public.body(None, GOOD, at="t")["registered"] is False
+    later = public.body(None, dict(GOOD, registered=True), at="t")
+    assert public.body(later, dict(stop="failed", state="failed"), at="t")["registered"] is True
+
+
 def test_an_unknown_field_is_dropped_never_copied():
     body = public.body(None, dict(GOOD, host=HOST, answers={"host": HOST}), at="t")
     assert HOST not in json.dumps(body)

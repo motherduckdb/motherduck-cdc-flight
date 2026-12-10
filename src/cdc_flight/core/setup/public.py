@@ -153,6 +153,7 @@ BODY_FIELDS = (
     "failing_items",
     "release",
     "progress",
+    "registered",
 )
 
 
@@ -177,6 +178,8 @@ def body(previous, update, *, at):
         "failing_items": failing_items(merged.get("failing_items")),
         "release": _shape("release", merged.get("release"), RELEASE),
         "progress": progress(merged.get("progress")),
+        # Set by start once preflight registers the source; kept on done and failed.
+        "registered": bool(merged.get("registered")),
     }
 
 
