@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Q from './queries';
-import { NEXT, REACH_LABEL, WAL_WARNING } from './setup/text';
+import { NEXT, REACH_LABEL, REACH_TIMED_OUT, WAL_WARNING } from './setup/text';
 import type { StubAnswer } from '../runtime/query-stub';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -19,6 +19,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { SetupCards, SetupPage } from './src/setup/view';
 import { ActionContext } from './src/action';
 const SCREENS = { cards: SetupCards, page: SetupPage };
+export { REACH_TIMEOUT_MS as reachTimeout } from './src/setup/view';
+export { PREVIEW_TIMEOUT_MS as previewTimeout } from './src/action';
 const owner = { open: () => {}, blocked: () => null, readOnly: null, flights: { '*': { setup: 'setup-flight' } }, flightsLoading: false, holdBusy: () => {}, afterRun: () => {} };
 const viewer = { ...owner, blocked: () => 'Read-only: you are not the owner.', readOnly: 'Read-only: you are not the owner.' };
 export const render = (name, who) => renderToStaticMarkup(h(ActionContext.Provider, { value: who === 'owner' ? owner : viewer }, h(SCREENS[name])));
@@ -28,7 +30,7 @@ const out = esbuild.buildSync({
   bundle: true, write: false, format: 'cjs', platform: 'node', jsx: 'automatic', logLevel: 'silent',
   alias: { '@motherduck/react-sql-query': resolve(root, 'runtime', 'query-stub.tsx') },
 });
-const mod = { exports: {} as { render: (name: string, who: string) => string } };
+const mod = { exports: {} as { render: (name: string, who: string) => string; reachTimeout: number; previewTimeout: number } };
 new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
 
 const row = (source: string, over: Record<string, unknown>) => ({
@@ -50,6 +52,12 @@ function render(name: 'cards' | 'page', who: 'owner' | 'viewer', setup: StubAnsw
   g.__diveState = { view: name === 'page' ? 'setup' : 'overview', source };
   return mod.exports.render(name, who).replace(/<[^>]+>/g, ' ').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
 }
+
+test('reach\'s wait for its run is bounded like the panel\'s preview', () => {
+  assert.equal(mod.exports.reachTimeout, mod.exports.previewTimeout);
+  assert.equal(mod.exports.reachTimeout, 3 * 60_000);
+  assert.equal(REACH_TIMED_OUT, 'The connection test didn’t finish within 3 minutes. Test the connection again; the "Setup" Flight’s run log is in MotherDuck.');
+});
 
 test('the Overview: a card per open setup, a failed one too; none once done and synced', () => {
   const html = render('cards', 'viewer', { data: ROWS });

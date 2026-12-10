@@ -10,7 +10,7 @@ import { guideRows, PASTED_SECRET_RULE, RULES, setupRows, setupSql } from './age
 import { flightIn, mergeFlights, ORG_WIDE, sourceIds } from './flights.ts';
 import { resultView } from './panel.ts';
 import * as Q from './queries.ts';
-import { buttonsFor, doneList, nextStep, planGroups, reachConfig, setupRow, stopIndex, walWarning } from './setup/model.ts';
+import { buttonsFor, doneList, nextStep, planGroups, reachConfig, reachFact, setupRow, stopIndex, walWarning } from './setup/model.ts';
 import { checkWould, failedText, NEXT, REACH_FAILED, reachFailed, reachPassed, STOP_REGISTERED, STOP_UNREGISTERED, WAL_WARNING } from './setup/text.ts';
 
 /** A setupStatus row (src/queries.ts), as the query returns it. */
@@ -192,4 +192,19 @@ test('the setup guide: its scope and the pasted-secret rule first, the walkthrou
   assert.ok(guideRows('shop', { table_action: 'a' }).some((r) => r.value === PASTED_SECRET_RULE));
   // a source's guide never lists the Setup Flight's actions (they're in the setup guide)
   assert.ok(!guideRows('shop', { table_action: 'a', setup: 's' }).some((r) => r.name === 'setup' || r.value.startsWith('setup Flight')));
+});
+
+test('the reach line: reach\'s own code, else the recorded booleans; a later code never mislabels them', () => {
+  const fact = (over: Record<string, unknown>) => reachFact(setupRow(row(over)));
+  const passed = { reach_tcp: true, reach_tls: true, reach_name_match: true };
+  assert.equal(fact({}), null);
+  assert.equal(fact({ code: 'check_ok', ...passed }), reachPassed('shop'));
+  // a name failure under a later code reads as the name failure, never the firewall text
+  assert.equal(fact({ stop: 'a_server', code: 'draft_ok', reach_tcp: true, reach_tls: true, reach_name_match: false }), REACH_FAILED.reach_name_mismatch);
+  assert.equal(fact({ code: 'draft_ok', reach_tcp: false, reach_tls: null, reach_name_match: null }), REACH_FAILED.reach_tcp_failed);
+  // TLS failed without reach's code: no TLS or an untrusted CA can't be told apart, so no line
+  assert.equal(fact({ code: 'draft_ok', reach_tcp: true, reach_tls: false, reach_name_match: null }), null);
+  // reach's own code decides when it is the row's last result
+  assert.equal(fact({ code: 'reach_untrusted', reach_tcp: true, reach_tls: false, reach_name_match: null }), reachFailed('reach_untrusted', 'Amazon RDS'));
+  assert.equal(fact({ code: 'reach_no_tls', reach_tcp: true, reach_tls: false, reach_name_match: null }), REACH_FAILED.reach_no_tls);
 });

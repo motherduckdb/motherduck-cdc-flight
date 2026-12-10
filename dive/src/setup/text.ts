@@ -24,6 +24,8 @@ export const STATE_LABEL: Record<string, string> = { waiting: 'Waiting', running
 /** reach's button and its in-flight line (the button's label is the spec's; DRAFT). */
 export const REACH_LABEL = 'Test the connection';
 export const REACH_RUNNING = 'Testing the connection from MotherDuck';
+/** reach's run didn't report finished in time (APPROVED). */
+export const REACH_TIMED_OUT = 'The connection test didn’t finish within 3 minutes. Test the connection again; the "Setup" Flight’s run log is in MotherDuck.';
 
 /** reach passed (APPROVED). */
 export const reachPassed = (source: string) =>

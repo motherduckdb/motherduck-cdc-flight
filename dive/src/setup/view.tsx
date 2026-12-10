@@ -4,7 +4,7 @@
 // started; never the owner-only setup store, which isn't shared.
 import { useContext, useEffect, useRef, useState } from 'react';
 import { useFlightRun, useRunFlight, useSQLQuery } from '@motherduck/react-sql-query';
-import { ActionButton, AUDIT_POLL_MS, AUDIT_WAIT_MS, useActions, type ActionSpec } from '../action';
+import { ActionButton, AUDIT_POLL_MS, AUDIT_WAIT_MS, PREVIEW_TIMEOUT_MS, useActions, type ActionSpec } from '../action';
 import { ACTIONS, MESSAGES, newRequestId, outcomeOf, type Outcome } from '../actions';
 import { setupSql, SETUP_SUMMARY } from '../agent';
 import { flightIn } from '../flights';
@@ -15,8 +15,8 @@ import * as Q from '../queries';
 import { GuidePanel, OpsDatabase } from '../screens/agent';
 import { auditNext } from '../panel';
 import { caps, card, CARD, INK, MONO, MUTED, PAGE, pill, RULE, STATUS } from '../theme';
-import { buttonsFor, nextStep, reachConfig, setupRow, stopIndex, STOPS, type SetupRow } from './model';
-import { ACTOR, checkWould, NEXT_ACTOR, NO_SETUP, OPEN_SETUP, OPEN_SOURCE, reachFailed, REACH_FAILED, REACH_LABEL, REACH_RUNNING, reachPassed, settingUp, STATE_LABEL, startWould, STOP_LABELS } from './text';
+import { buttonsFor, nextStep, reachConfig, reachFact, setupRow, stopIndex, STOPS, type SetupRow } from './model';
+import { ACTOR, checkWould, NEXT_ACTOR, NO_SETUP, OPEN_SETUP, OPEN_SOURCE, reachFailed, REACH_LABEL, REACH_RUNNING, REACH_TIMED_OUT, reachPassed, settingUp, STATE_LABEL, startWould, STOP_LABELS } from './text';
 
 /**
  * Every source's setup. An ops db from before the Setup Flight has no cdc_ops.setup: the
@@ -122,14 +122,10 @@ export function SetupPage() {
 /** What the row records: reach's result, check's items, the last update. Non-identifying
  * values only (the public body never holds a host, database or user). */
 function Facts({ r }: { r: SetupRow }) {
-  const reach = r.reach;
+  const reach = reachFact(r);
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, borderTop: `1px solid ${RULE}`, paddingTop: 12 }}>
-      {reach ? (
-        <p style={{ margin: 0, fontSize: 13 }}>
-          {reach.tcp && reach.tls && reach.nameMatch ? reachPassed(r.source) : reachFailed(r.code, r.caLabel) ?? REACH_FAILED.reach_tcp_failed}
-        </p>
-      ) : null}
+      {reach ? <p style={{ margin: 0, fontSize: 13 }}>{reach}</p> : null}
       {r.checks?.length ? (
         <dl style={{ margin: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '6px 18px' }}>
           {r.checks.map((c) => (
@@ -172,6 +168,9 @@ function Buttons({ r }: { r: SetupRow }) {
  * Setup Flight once, waits for it, re-reads the share, and shows the run's audit row by its
  * request id (as the panel does), then every screen re-reads the setup row.
  */
+/** reach's wait for its run to finish, like the panel's preview (PREVIEW_TIMEOUT_MS). */
+export const REACH_TIMEOUT_MS = PREVIEW_TIMEOUT_MS;
+
 export function ReachButton({ source, caLabel = null }: { source: string; caLabel?: string | null }) {
   const { readOnly, blocked, flights, holdBusy, afterRun } = useActions();
   const flightId = flightIn(flights, null, 'setup');
@@ -209,6 +208,17 @@ export function ReachButton({ source, caLabel = null }: { source: string; caLabe
     afterRun();
   }, [run, done, audit.isSuccess, audit.isError, audit.data, attempt, source, caLabel, holdBusy, afterRun]);
   useEffect(() => () => holdBusy(false), [holdBusy]);
+  // A run that never reports finished releases the page after REACH_TIMEOUT_MS (as the
+  // panel's preview does); its audit wait (AUDIT_WAIT_MS) is bounded by auditNext.
+  useEffect(() => {
+    if (!run || done) return;
+    const t = setTimeout(() => {
+      settled.current = run.requestId;
+      setText(REACH_TIMED_OUT);
+      holdBusy(false);
+    }, REACH_TIMEOUT_MS);
+    return () => clearTimeout(t);
+  }, [run, done, holdBusy]);
 
   if (readOnly) return null;
   // the Setup Flight's checks: owner, registered, nothing else running (as "Check the database")

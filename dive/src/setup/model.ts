@@ -2,7 +2,7 @@
 // read it, its place on the four stops, the next step's text, a failed start's text,
 // the plan lines by kind, and reach's one-run config. No React, so it tests without a runtime.
 import { FLIGHT_KEYS, REQUEST_ID } from '../actions.ts';
-import { DONE_ITEMS, FAILED_STEP, NEXT, PLAN_KIND, failedText } from './text.ts';
+import { DONE_ITEMS, FAILED_STEP, NEXT, PLAN_KIND, REACH_FAILED, failedText, reachFailed, reachPassed } from './text.ts';
 
 export type Check = { id: string; ok: boolean; value: string | null };
 export type Progress = { flights: boolean; slot: boolean; ingestOn: boolean; backfills: string[] };
@@ -157,6 +157,22 @@ export function planGroups(lines: string[] | null | undefined): { kind: string; 
     g.lines.push(text);
   }
   return out;
+}
+
+/**
+ * The row's connection-test line: reach's own code when the row's last result is reach's;
+ * otherwise read from the recorded booleans, so a later code never mislabels them. A failed
+ * TLS step without reach's code (no TLS, or an untrusted CA: the booleans can't tell) shows
+ * no line.
+ */
+export function reachFact(r: SetupRow): string | null {
+  const x = r.reach;
+  if (!x) return null;
+  if (x.tcp && x.tls && x.nameMatch) return reachPassed(r.source);
+  if (r.code?.startsWith('reach_')) return reachFailed(r.code, r.caLabel);
+  if (x.tcp === false) return REACH_FAILED.reach_tcp_failed;
+  if (x.tls && x.nameMatch === false) return REACH_FAILED.reach_name_mismatch;
+  return null;
 }
 
 /** reach's one run (no dry run, no preview): every key the Setup Flight defines, blank
