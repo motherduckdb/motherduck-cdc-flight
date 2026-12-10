@@ -392,8 +392,7 @@ DECLARE
   v_provider text := (SELECT a FROM md_cdc_setup_input WHERE kind = 'provider');
   r record;
 BEGIN
-  -- Only when the role lacks replication: on 16+ a CREATEROLE admin may not ALTER a REPLICATION
-  -- role, so an unconditional ALTER would make every re-run fail.
+  -- Only when the role lacks replication: a re-run then needs no replication privilege.
   IF v_provider IN ('rds', 'aurora') THEN
     IF NOT EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
                    JOIN pg_roles c ON c.oid = m.member
