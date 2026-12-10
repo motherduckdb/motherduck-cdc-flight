@@ -1243,8 +1243,22 @@ def slot_leftover_text(config):
     return SLOT_LEFTOVER.format(slot=config.slot, source=config.source_id, drop=drop)
 
 
+def published_tables(con, config):
+    """The publication's member tables, minus the heartbeat, as schema.table names: what the DBA
+    script published after its phase 1 decisions."""
+    rows = query(
+        con,
+        "SELECT schemaname,tablename FROM pg_publication_tables WHERE pubname=%s "
+        "ORDER BY schemaname,tablename",
+        [config.publication],
+    )
+    heartbeat = table_name(config.heartbeat)
+    return tuple(f"{s}.{t}" for s, t in rows if (s, t) != heartbeat)
+
+
 def report(config, *, identity_default=True):
-    """Report mode: what the first preflight would find, creating nothing.
+    """Report mode: what the first preflight would find, creating nothing. For a source not yet
+    registered (the Setup Flight's check): a registered source's slot always reads as leftover.
 
     It runs preflight's rehearsal (every check, including whether the role could create what's
     missing, but nothing created: no slot, heartbeat or publication), then reads the server
@@ -1256,9 +1270,18 @@ def report(config, *, identity_default=True):
 
     `identity_default`: a new source is deployed by the current release, whose Flights all
     run releases.IDENTITY_DEFAULT, so a TOAST-capable table may keep the default identity.
-    Read-replica mode is refused: its rehearsal would create the standby slot."""
+    Read-replica mode is refused: its rehearsal would create the standby slot.
+
+    With no configured tables (the Setup Flight's provisional deploy file), it reports on the
+    publication's tables, minus the heartbeat."""
     if config.heartbeat_writer == "external":
         raise PreflightError("report mode is for a primary; a read replica isn't supported")
+    if not config.tables:
+        con = connect(config)
+        try:
+            config = replace(config, tables=published_tables(con, config))
+        finally:
+            con.close()
     try:
         check(
             config,

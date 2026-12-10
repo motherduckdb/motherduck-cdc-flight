@@ -848,7 +848,8 @@ def config_values(src, command, ids):
         return values
     sets = {"CDC_SOURCE_ID": src.source, **src.spec.config_values(src, command)}
     if command == "preflight":
-        sets["CDC_TABLES"] = json.dumps(list(src.tables))
+        if src.tables:  # none only in the Setup Flight's provisional file: CDC_TABLES unset
+            sets["CDC_TABLES"] = json.dumps(list(src.tables))
         if src.create_objects:
             sets["CDC_CREATE_OBJECTS"] = "1"
     if command == "ingest":

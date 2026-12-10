@@ -395,7 +395,11 @@ def test_the_deploy_cli_never_reads_a_file_without_tables(tmp_path):
 
     text = deploy_file_text(parse(ANSWERS), org=ORG, package="0.5.0", tables=(), for_check=True)
     assert "tables =" not in text
-    deploy_flights.load_source_text(text, {}, for_check=True)
+    src = deploy_flights.load_source_text(text, {}, for_check=True)
+    # Its Preflight Flight's CDC_TABLES stays unset ("" is unset; "[]" would be refused), so report
+    # mode reports on the publication's tables.
+    config = deploy_flights.desired(src, "preflight", {}, "0.5.0").config
+    assert config["CDC_TABLES"] == "" and config["CDC_CREATE_OBJECTS"] == "1"
     with pytest.raises(deploy_flights.SourceError, match="preflight.tables"):
         deploy_flights.load_source_text(text, {})
     path = tmp_path / "shop.toml"

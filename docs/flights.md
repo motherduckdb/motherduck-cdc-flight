@@ -699,7 +699,7 @@ The other keys are optional:
   `CDC_HEARTBEAT_INTERVAL_SECONDS` (default 60) declares the DBA job's interval, for the
   diagnostics' freshness display only. See [read-replica.md](read-replica.md).
 - Ingest: `CDC_CHAIN_APPLY` (`0` disables chaining).
-- Preflight: `CDC_CREATE_OBJECTS`, blank, `1` or `report`; any other value is refused before any connection.
+- Preflight: `CDC_CREATE_OBJECTS`, blank (or `0`), `1` or `report`; any other value is refused before any connection.
   `1` creates the slot, publication and heartbeat. `report` runs every check and creates nothing: no slot,
   publication or heartbeat, and no MotherDuck store or `cdc_ops` row. It prints one JSON line to the run's own
   log: public items (`version`, `encoding`, `wal_level`, `wal_cap`, `slots`, `senders`, `slot_leftover`, `tables`,

@@ -329,12 +329,13 @@ REPORT = "report"
 
 
 def create_objects_mode():
-    """CDC_CREATE_OBJECTS: unset, "1" (create what's missing) or "report". Anything else is
-    refused before any connection, so a typo never falls through to creating objects."""
+    """CDC_CREATE_OBJECTS: unset, "0" (the same as unset), "1" (create what's missing) or "report".
+    Anything else is refused before any connection, so a typo never falls through to creating
+    objects."""
     value = os.getenv("CDC_CREATE_OBJECTS")
-    if value not in (None, "", "1", REPORT):
-        raise SystemExit('CDC_CREATE_OBJECTS must be blank, "1" or "report"')
-    return value or None
+    if value not in (None, "", "0", "1", REPORT):
+        raise SystemExit('CDC_CREATE_OBJECTS must be blank, "0", "1" or "report"')
+    return None if value in (None, "", "0") else value
 
 
 def preflight_report(config, *, adapter):
