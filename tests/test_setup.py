@@ -701,6 +701,14 @@ def test_a_non_superuser_admin_runs_the_whole_script(pg_source):
         assert gates["applied"], gates
     finally:
         cur.execute("RESET ROLE")
+    # The same admin runs it again: "safe to run again" holds for a non-superuser admin too.
+    cur = _fresh(con)
+    cur.execute(f"SET ROLE {admin}")
+    try:
+        again = _run(cur, pg_setup.dba_script_pieces(a))
+        assert again["applied"] and again["md_cdc_new_role"] is False, again
+    finally:
+        cur.execute("RESET ROLE")
     cur.execute(
         "SELECT tablename FROM pg_publication_tables WHERE pubname = 'md_cdc_shop_pub' ORDER BY 1"
     )

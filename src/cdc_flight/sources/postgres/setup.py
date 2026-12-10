@@ -213,8 +213,16 @@ BEGIN
   -- Giving the role replication: RDS and Aurora grant rds_replication (this admin needs it WITH
   -- ADMIN OPTION); elsewhere the REPLICATION attribute (a superuser, or on 16+ an admin with
   -- CREATEROLE and REPLICATION itself).
+  -- Not needed when the role already has replication (a re-run). Supabase isn't gated here: its
+  -- postgres role creates replication roles through supautils, which vanilla rules don't predict,
+  -- so phase 2's own error stops it if it can't.
   INSERT INTO md_cdc_setup_existing (item, ok, detail) VALUES ('replication_grant',
-    coalesce(CASE WHEN (SELECT a FROM md_cdc_setup_input WHERE kind = 'provider') IN ('rds', 'aurora') THEN
+    coalesce(EXISTS (SELECT 1 FROM pg_roles c WHERE c.rolname = v_role
+                       AND (c.rolreplication
+                            OR EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+                                       WHERE m.member = c.oid AND g.rolname = 'rds_replication')))
+             OR (SELECT a FROM md_cdc_setup_input WHERE kind = 'provider') = 'supabase', false)
+    OR coalesce(CASE WHEN (SELECT a FROM md_cdc_setup_input WHERE kind = 'provider') IN ('rds', 'aurora') THEN
            EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'rds_replication')
            AND ((SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
                 OR pg_has_role(current_user, (SELECT oid FROM pg_roles WHERE rolname = 'rds_replication'),
@@ -367,7 +375,13 @@ _ROLE = """DO $md_cdc$
 DECLARE v_role text := (SELECT a FROM md_cdc_setup_input WHERE kind = 'role');
 BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = v_role) THEN
-    EXECUTE format('CREATE ROLE %I LOGIN', v_role);
+    IF (SELECT a FROM md_cdc_setup_input WHERE kind = 'provider') IN ('rds', 'aurora') THEN
+      EXECUTE format('CREATE ROLE %I LOGIN', v_role);
+    ELSE
+      -- One statement, as Supabase's own guide does (and what PostgreSQL 16+ lets a CREATEROLE
+      -- admin with REPLICATION do).
+      EXECUTE format('CREATE ROLE %I LOGIN REPLICATION', v_role);
+    END IF;
   END IF;
 END
 $md_cdc$;"""
@@ -378,9 +392,15 @@ DECLARE
   v_provider text := (SELECT a FROM md_cdc_setup_input WHERE kind = 'provider');
   r record;
 BEGIN
+  -- Only when the role lacks replication: on 16+ a CREATEROLE admin may not ALTER a REPLICATION
+  -- role, so an unconditional ALTER would make every re-run fail.
   IF v_provider IN ('rds', 'aurora') THEN
-    EXECUTE format('GRANT rds_replication TO %I', v_role);
-  ELSE
+    IF NOT EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
+                   JOIN pg_roles c ON c.oid = m.member
+                   WHERE c.rolname = v_role AND g.rolname = 'rds_replication') THEN
+      EXECUTE format('GRANT rds_replication TO %I', v_role);
+    END IF;
+  ELSIF NOT (SELECT rolreplication FROM pg_roles WHERE rolname = v_role) THEN
     EXECUTE format('ALTER ROLE %I REPLICATION', v_role);
   END IF;
   EXECUTE format('GRANT CONNECT ON DATABASE %I TO %I', current_database(), v_role);
