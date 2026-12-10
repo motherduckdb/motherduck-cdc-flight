@@ -3,6 +3,19 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## 0.4.2
+
+- **Fixed: a source with a CA certificate file (`pg_ca_file`) couldn't run its PostgreSQL Flights.** Since
+  0.3.0, the deploy tool baked the CA certificate file's sha256 into those Flights where the package's commit
+  belongs, so each one refused to start (`version_check failed`) and exited 1. Sources with a built-in CA
+  certificate (`pg_ca`) and MySQL sources weren't affected. After upgrading, plan and apply each affected source
+  once: the plan shows `update: source_code` for its PostgreSQL Flights (preflight, ingest, backfill,
+  table-membership, epoch and delete-source).
+- **Known issue:** if two sources in the same PostgreSQL database share the heartbeat table
+  public.md_cdc_heartbeat (the default), the "Delete source" action drops it, or tells a DBA to, and that breaks
+  the other source's ingest Flight. Until a fix ships, keep the table: delete only the deleted source's row
+  (`DELETE FROM public.md_cdc_heartbeat WHERE id = '<source>'`).
+
 ## 0.4.1
 
 A performance fix for every PostgreSQL source, and a configurable ingest Flight schedule. It also carries groundwork
