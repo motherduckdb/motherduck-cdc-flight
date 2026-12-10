@@ -71,7 +71,7 @@ def test_the_owner_facing_texts():
         "deploy file: identical to revision 2 of source shop's deploy file (saved in the table "
         "cdc_deploy.deploy_files by the --apply of D, by U); this --apply saves no new revision."
     )
-    assert df.DEPLOY_FILE_DIFFERS.format(k=4, next=3, **when) == (
+    assert df.DEPLOY_FILE_DIFFERS.format(lines="4 lines", next=3, **when) == (
         "deploy file: differs in 4 lines from revision 2 of source shop's deploy file (saved in "
         "the table cdc_deploy.deploy_files by the --apply of D, by U); this --apply saves it as "
         "revision 3."
@@ -373,7 +373,25 @@ def test_a_failed_save_skips_the_registry_by_type_only(tmp_path, capsys):
     assert code == 1 and s["result"] == "deploy_file_failed"
     assert s["deploy_file"] == "failed:RuntimeError" and "secret detail" not in out
     assert s["registry"] == "skipped:deploy_file_failed" and md.registered == []
-    assert s["releases"] == "skipped" and md.recorded == []
+    assert s["releases"] == "skipped:deploy_file_failed" and md.recorded == []
+
+
+def test_a_failed_registry_names_why_releases_were_skipped(tmp_path, capsys):
+    md = t.FakeMD()
+    md.registry = RuntimeError("x")
+    s = summary(t.run(md, t.source_file(tmp_path), "--apply", capsys=capsys)[1])
+    assert s["result"] == "registry_failed" and s["releases"] == "skipped:registry_failed"
+
+
+def test_a_one_line_edit_is_one_changed_line(tmp_path, capsys):
+    md, path = t.FakeMD(), t.source_file(tmp_path)
+    assert t.run(md, path, "--apply", capsys=capsys)[0] == 0
+    path.write_text(path.read_text().replace("days = 7 ", "days = 8 ", 1))
+    _, out, _ = plan(md, path, capsys)
+    assert "deploy file: differs in 1 line from revision 1" in out
+    path.write_text(path.read_text() + "# one\n# two\n")
+    _, out, _ = plan(md, path, capsys)
+    assert "deploy file: differs in 3 lines from revision 1" in out
 
 
 def test_a_missing_cdc_deploy_still_registers(tmp_path, capsys):
@@ -459,7 +477,8 @@ def test_export_out_round_trips_to_the_same_plan(tmp_path, capsys, roots):
     assert str(exc.value.code) == deploy_file.EXISTS.format(path=out / "shop.toml")
 
 
-@pytest.mark.parametrize("rel", ["../ca.pem", "/etc/ca.pem", "a/../../ca.pem"])
+@pytest.mark.parametrize("rel", ["../ca.pem", "/etc/ca.pem", "a/../../ca.pem", "shop.toml",
+                                 "./shop.toml"])  # fmt: skip
 def test_export_out_refuses_a_ca_path_outside_the_folder_before_writing(tmp_path, capsys, rel):
     c = con()
     deploy_store.Store(c).store("shop", "o", "a = 1\n", {rel: "P"}, "d", t.SHA, "v", "u")

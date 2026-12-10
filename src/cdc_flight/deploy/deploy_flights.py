@@ -134,7 +134,7 @@ DEPLOY_FILE_SAME = (
     "this --apply saves no new revision."
 )
 DEPLOY_FILE_DIFFERS = (
-    "deploy file: differs in {k} lines from revision {n} of source {source}'s deploy file ("
+    "deploy file: differs in {lines} from revision {n} of source {source}'s deploy file ("
     + SAVED_BY
     + "); this --apply saves it as revision {next}."
 )
@@ -1875,7 +1875,9 @@ def deploy_file_drift(md, src, steps, *, diff):
         n=1,
     )
     changed = list(changed)
-    k = sum(1 for d in changed[2:] if d[:1] in "+-")
+    # Changed lines, not diff lines: an edited line is one change (its - and + pair).
+    opcodes = difflib.SequenceMatcher(None, last.toml.splitlines(), src.text.splitlines())
+    k = sum(max(i2 - i1, j2 - j1) for op, i1, i2, j1, j2 in opcodes.get_opcodes() if op != "equal")
     cas = [
         f"CA file {path}: " + ("added" if path not in last.ca_files else
                                "removed" if path not in src.ca_files else "changed")
@@ -1884,7 +1886,8 @@ def deploy_file_drift(md, src, steps, *, diff):
     ]  # fmt: skip
     if changed or cas:
         if changed:
-            lines = [DEPLOY_FILE_DIFFERS.format(k=k, next=last.revision + 1, **when)]
+            count = f"{k} line" if k == 1 else f"{k} lines"
+            lines = [DEPLOY_FILE_DIFFERS.format(lines=count, next=last.revision + 1, **when)]
         else:  # the same lines; a CA file it names differs
             paths = sorted(set(last.ca_files) | set(src.ca_files))
             paths = [p for p in paths if last.ca_files.get(p) != src.ca_files.get(p)]
@@ -1998,9 +2001,11 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
             ok = False
     # Each deployed Flight's release level, so a gated feature activates on the deploy
     # (releases.record_deployed); only from a clean read-back, only the Flights read back.
-    summary["releases"] = (
-        "skipped:read_back_failed" if summary["result"] == "read_back_failed" else "skipped"
-    )
+    summary["releases"] = {
+        "read_back_failed": "skipped:read_back_failed",
+        "deploy_file_failed": "skipped:deploy_file_failed",
+        "registry_failed": "skipped:registry_failed",
+    }.get(summary["result"], "skipped")
     if ok:
         try:
             from cdc_flight.core.ops.releases import LOG_READERS

@@ -51,10 +51,15 @@ def targets(saved, out):
     """{path to write: text} for --out: the deploy file, then its CA files. SystemExit names
     the first path that leaves `out` or already exists."""
     root = out.resolve()
-    files = {out / f"{saved.source_id}.toml": saved.toml}
+    deploy = out / f"{saved.source_id}.toml"
+    files = {deploy: saved.toml}
     for rel, pem in sorted(saved.ca_files.items()):
         target = (out / rel).resolve()
-        if Path(rel).is_absolute() or not target.is_relative_to(root) or target == root:
+        if (
+            Path(rel).is_absolute()
+            or not target.is_relative_to(root)
+            or target in (root, deploy.resolve())  # never in place of the deploy file
+        ):
             raise SystemExit(OUTSIDE.format(path=rel, dir=out))
         files[out / rel] = pem
     for path in files:

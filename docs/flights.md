@@ -369,16 +369,20 @@ scripts/deploy_flights.py ~/cdc/shop.toml`). The plan's first line says which co
   each Flight's id, name, version and package, in one transaction, so the Dive and agents
   find the Flights by source and command ([operations.md](operations.md#tables)). The JSON
   line's `registry` says `written`, `skipped:no_database` (`cdc_ops` doesn't exist: create
-  it, then plan and apply again; the script never creates it), `skipped:read_back_failed`, or
-  `failed:<exception type>` (then `result` is `registry_failed` and the exit code 1; the
-  Flights themselves are deployed, so apply again). An all-`unchanged` apply writes it too.
+  it, then plan and apply again; the script never creates it), `skipped:read_back_failed`,
+  `skipped:deploy_file_failed` (the deploy file's copy couldn't be saved:
+  [below](#the-deploy-file-in-motherduck)), or `failed:<exception type>` (then `result` is
+  `registry_failed` and the exit code 1; the Flights themselves are deployed, so apply
+  again). An all-`unchanged` apply writes it too.
 - **Release levels:** after a clean read-back, each deployed Flight's release is recorded in
   the source's change log (`cdc_internal.<source>.releases`), as that Flight's own run would
   record it, so a feature gated on every Flight's release (such as dropped-column handling)
   activates with the deploy instead of waiting for each on-demand Flight to run. The JSON
   line's `releases` says `written`, `skipped:no_store` (the source has no change log yet:
-  its first preflight creates it), `skipped:read_back_failed`, or `failed:<exception type>`
-  (then `result` is `releases_failed` and the exit code 1; apply again).
+  its first preflight creates it), `skipped:read_back_failed`, `skipped:deploy_file_failed`,
+  `skipped:registry_failed` (an earlier step failed: apply again), or
+  `failed:<exception type>` (then `result` is `releases_failed` and the exit code 1; apply
+  again).
 - **Refusals:** a token signed in to another organization than the file's `org`
   (checked with `md_user_info()` before anything else); a missing Flights secret (by
   name); a same-named Flight someone else owns; a Flight with grantees; a same-named
@@ -457,8 +461,9 @@ own can fetch it, edit it, plan and apply it.
   [setup.md](setup.md#7-the-flights), step 7, creates it once.
 - **What:** the deploy file's exact text, comments and layout kept, as revision 1, 2, … of
   the source's deploy file. Each revision also keeps the CA certificate files the deploy file
-  names (`pg_ca_file`), the approved plan digest it was applied with, the package, the deploy
-  tool's release, and when and by whom it was applied. Every revision is kept until the
+  names (`pg_ca_file`, or the source database type's CA file), the approved plan digest it
+  was applied with, the package, the deploy tool's release, and when and by whom it was
+  applied. Every revision is kept until the
   source is deleted: the delete-source Flight removes them
   ([operations.md](operations.md#the-delete-source-flight)), so export the deploy file first
   if you want to keep it.
@@ -487,7 +492,9 @@ own can fetch it, edit it, plan and apply it.
   `DIR/<source>.toml` and its CA certificate files at their saved paths, so the deploy file
   plans as it did; it writes nothing into a folder that already has those files. It only
   reads: plan and apply the exported deploy file as any other. Rolling back is exporting
-  an older revision, then planning and applying it.
+  an older revision, then planning and applying it; an older revision keeps its own
+  `package`, and an installed deploy tool deploys only its own release, so run that
+  release's tool or set `package` first.
 
   ```sh
   uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy file shop --out ~/cdc
