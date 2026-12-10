@@ -733,3 +733,50 @@ def test_every_publication_tables_read_names_one_publication():
         assert not clause.startswith(
             "FROM pg_publication_tables p, md_cdc_setup_input i\n WHERE i.kind = 'publication'"
         )
+
+
+def _function_scan_loops(plan):
+    """Actual Loops of each Function Scan on pg_get_publication_tables in an EXPLAIN JSON plan."""
+    import json
+
+    found = []
+
+    def walk(node):
+        if node.get("Node Type") == "Function Scan" and "pg_get_publication_tables" in json.dumps(
+            node
+        ):
+            found.append(node.get("Actual Loops"))
+        for child in node.get("Plans", []):
+            walk(child)
+
+    walk(plan[0]["Plan"])
+    return found
+
+
+def test_the_publication_filter_reaches_pg_get_publication_tables_once(pg_source):
+    """The pushdown the script's reads rely on, on this server's major: with several
+    publications, pg_get_publication_tables runs once for the scalar-subquery filter and for a
+    parameter (generic plan, as the PL/pgSQL variable v_pub gets), never per publication."""
+    con, cur, role, _ = pg_source
+    for i in range(4):
+        cur.execute(f"CREATE TABLE public.pub_t{i} (id int PRIMARY KEY)")
+        cur.execute(f"CREATE PUBLICATION pub_p{i} FOR TABLE public.pub_t{i}")
+    cur.execute(
+        "CREATE TEMP TABLE md_cdc_setup_input (kind text NOT NULL, a text NOT NULL, b text)"
+    )
+    cur.execute(
+        "INSERT INTO md_cdc_setup_input (kind, a, b) VALUES ('publication', 'pub_p2', NULL)"
+    )
+    cur.execute(
+        "EXPLAIN (ANALYZE, FORMAT JSON) SELECT p.tablename FROM pg_publication_tables p "
+        "WHERE p.pubname = (SELECT a FROM md_cdc_setup_input WHERE kind = 'publication')"
+    )
+    assert _function_scan_loops(cur.fetchone()[0]) == [1]
+    cur.execute("SET plan_cache_mode = force_generic_plan")
+    cur.execute(
+        "PREPARE pub_one(text) AS SELECT p.tablename FROM pg_publication_tables p WHERE p.pubname = $1"
+    )
+    cur.execute("EXPLAIN (ANALYZE, FORMAT JSON) EXECUTE pub_one('pub_p2')")
+    assert _function_scan_loops(cur.fetchone()[0]) == [1]
+    cur.execute("DEALLOCATE pub_one")
+    cur.execute("RESET plan_cache_mode")
