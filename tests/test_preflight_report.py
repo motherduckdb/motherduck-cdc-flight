@@ -6,10 +6,12 @@ its one JSON line keeps names and addresses out of the public items."""
 import io
 import json
 import sys
+import uuid
 from contextlib import redirect_stdout
 
 import psycopg2
 import pytest
+from conftest import private_database
 from psycopg2.extensions import parse_dsn
 
 from cdc_flight import cli
@@ -31,10 +33,12 @@ ITEMS = [
 ]
 
 
-def config(dsn, tables, **extra):
+def config(dsn, tables, slot=None, **extra):
+    """Each test's own slot name: slot names are cluster-wide, so two tests sharing one would see
+    each other's slot across their private databases."""
     return IngestConfig(
         "rpt",
-        "md_cdc_rpt",
+        slot or f"md_cdc_rpt_{uuid.uuid4().hex[:8]}",
         "md_cdc_rpt_pub",
         tuple(tables),
         heartbeat="public.md_cdc_heartbeat",
@@ -57,10 +61,14 @@ def run(con, *statements):
 
 
 def server_objects(con):
-    """What report mode must never change: every slot, every publication and its tables, and the
-    heartbeat table (whether it exists, and its rows)."""
+    """What report mode must never change: this database's slots, every publication and its tables,
+    and the heartbeat table (whether it exists, and its rows). Only this database's slots: a test
+    running beside it in another private database has its own."""
     with con.cursor() as cur:
-        cur.execute("SELECT slot_name,plugin,database FROM pg_replication_slots ORDER BY 1")
+        cur.execute(
+            "SELECT slot_name,plugin,database FROM pg_replication_slots "
+            "WHERE database = current_database() ORDER BY 1"
+        )
         slots = cur.fetchall()
         cur.execute(
             "SELECT p.pubname,p.puballtables,p.pubinsert,p.pubupdate,p.pubdelete,p.pubtruncate,"
@@ -123,14 +131,15 @@ def test_report_mode_reports_every_item_and_creates_nothing(private_pg_database)
 @pytest.mark.postgres
 def test_a_source_ready_at_stop_b_reports_ready_and_still_creates_no_slot(private_pg_database):
     con = admin(private_pg_database)
+    cfg = config(private_pg_database, ["public.orders", "public.lines"])
     try:
         dba_script(con)
         before = server_objects(con)
-        out = preflight.report(config(private_pg_database, ["public.orders", "public.lines"]))
+        out = preflight.report(cfg)
         after = server_objects(con)
     finally:
         con.close()
-    assert after == before and not [s for s in after[0] if s[0] == "md_cdc_rpt"]
+    assert after == before and not [s for s in after[0] if s[0] == cfg.slot]
     assert out["ready"] is True, out
     assert out["full"]["rehearsal"] is None
     slots = next(i for i in out["check"] if i["id"] == "slots")
@@ -146,7 +155,7 @@ def test_a_leftover_slot_fails_until_dropped_then_preflight_creates_its_own(priv
     cfg = config(private_pg_database, ["public.orders", "public.lines"])
     try:
         dba_script(con)
-        run(con, "SELECT pg_create_logical_replication_slot('md_cdc_rpt','pgoutput')")
+        run(con, f"SELECT pg_create_logical_replication_slot('{cfg.slot}','pgoutput')")
         before = server_objects(con)
         out = preflight.report(cfg)
         assert server_objects(con) == before
@@ -154,19 +163,19 @@ def test_a_leftover_slot_fails_until_dropped_then_preflight_creates_its_own(priv
         assert items["slot_leftover"] == dict(id="slot_leftover", ok=False, value="exists")
         assert out["ready"] is False
         assert out["full"]["slot_leftover"] == (
-            "A replication slot md_cdc_rpt already exists on your PostgreSQL server, left by an "
+            f"A replication slot {cfg.slot} already exists on your PostgreSQL server, left by an "
             "earlier setup of rpt. Setup won't reuse it, because nothing would ever drop it. A DBA "
             "checks that nothing reads it and drops it: SELECT pg_drop_replication_slot(slot_name) "
-            "FROM pg_replication_slots WHERE slot_name = 'md_cdc_rpt' AND NOT active; Then run the "
+            f"FROM pg_replication_slots WHERE slot_name = '{cfg.slot}' AND NOT active; Then run the "
             "check again."
         )
-        assert "md_cdc_rpt" not in json.dumps(out["check"])
+        assert cfg.slot not in json.dumps(out["check"])
         # Without the check, preflight would adopt it: created.slot stays false.
         assert (
             preflight.check(cfg, create_objects=True, identity_default=True).created.get("slot")
             is None
         )
-        run(con, "SELECT pg_drop_replication_slot('md_cdc_rpt')")
+        run(con, f"SELECT pg_drop_replication_slot('{cfg.slot}')")
         out = preflight.report(cfg)
         assert {i["id"]: i for i in out["check"]}["slot_leftover"]["ok"] is True
         assert "slot_leftover" not in out["full"]
@@ -176,6 +185,30 @@ def test_a_leftover_slot_fails_until_dropped_then_preflight_creates_its_own(priv
         }
     finally:
         con.close()
+
+
+@pytest.mark.postgres
+def test_a_leftover_slot_in_another_database_counts_too(pg_dsn, private_pg_database):
+    """Slot names are cluster-wide: a slot with the source's name in another database of the same
+    server blocks this source's slot just the same, so report mode fails slot_leftover for it."""
+    con = admin(private_pg_database)
+    cfg = config(private_pg_database, ["public.orders", "public.lines"])
+    try:
+        dba_script(con)
+        with private_database(pg_dsn, "cdc_p0_other") as other_dsn:
+            other = admin(other_dsn)
+            try:
+                run(other, f"SELECT pg_create_logical_replication_slot('{cfg.slot}','pgoutput')")
+                before = server_objects(con)
+                out = preflight.report(cfg)
+                assert server_objects(con) == before
+            finally:
+                other.close()
+    finally:
+        con.close()
+    items = {i["id"]: i for i in out["check"]}
+    assert items["slot_leftover"] == dict(id="slot_leftover", ok=False, value="exists")
+    assert out["ready"] is False
 
 
 @pytest.mark.postgres
