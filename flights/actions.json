@@ -186,7 +186,7 @@
         "bootstrap": {"required": ["CDC_CONFIRM", "CDC_VISIBILITY"], "optional": [], "preview": "exempt", "confirm": "one_run",
           "literal": "BOOTSTRAP {org}", "triggers": null, "decision_fields": []},
         "draft": {"required": ["CDC_SOURCE_ID", "CDC_ANSWERS"], "optional": [], "preview": "previewed", "confirm": "none",
-          "triggers": null, "decision_fields": []},
+          "triggers": null, "decision_fields": ["draft_sha256"]},
         "reach": {"required": ["CDC_SOURCE_ID"], "optional": [], "preview": "none", "confirm": "none",
           "triggers": null, "decision_fields": []},
         "check": {"required": ["CDC_SOURCE_ID"], "optional": [], "preview": "previewed", "confirm": "none",

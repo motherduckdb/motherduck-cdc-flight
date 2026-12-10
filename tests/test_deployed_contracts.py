@@ -29,7 +29,7 @@ SSH = dict(
 # alert_rules.HOLD_KIND as needs_resync: only the embedded alert_rules differs.
 # Changed again when ops_schema gained the Setup Flight's cdc_ops.setup table (TABLES_V2 and
 # PER_SOURCE): only the embedded ops_schema differs, in the same 0.5.0 notifier redeploy.
-NOTIFIER_SOURCE_SHA256 = "6a444bbc3fa1d1480860017ee948d539e405a95f2a0082bd75fc3c946eaec063"
+NOTIFIER_SOURCE_SHA256 = "22ca3e9946b84a69f4a8aa37e393f4929a235615cc66ea2d45631ddbbcb711fa"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"

@@ -24,6 +24,8 @@ from cdc_flight.core.actions.action_base import (
     NO_PREVIEW,
     PREVIEW_MINUTES,
     InputError,
+    envelope,
+    run_id_from,
     whois,
 )
 from cdc_flight.core.actions.action_types import Refused
@@ -423,9 +425,16 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
     try:
         inputs = setup_inputs.parse(environ)
     except InputError as exc:
+        # Refused before any connection: no audit row, so this line is its only record.
         action = environ.get("CDC_ACTION", "")
-        out = dict(status="refused", action=action if action in setup_inputs.ACTIONS else None,
-                   detail=str(exc), run_id=None)  # fmt: skip
+        out = envelope(
+            dict(
+                status="refused",
+                action=action if action in setup_inputs.ACTIONS else None,
+                detail=str(exc),
+                run_id=run_id_from(environ, new=False),
+            )
+        )
         print(json.dumps(out))
         return EXIT["refused"]
     try:

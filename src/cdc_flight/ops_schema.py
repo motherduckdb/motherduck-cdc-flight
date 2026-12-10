@@ -312,8 +312,8 @@ PER_SOURCE = {
     "alert_state": "source_id = ?",
     # No source_id: every alert key's second '|' field is its source (digest keys never match).
     "alert_outbox": "split_part(alert_key, '|', 2) = ?",
-    "flights": "source_id = ?",
     "setup": "source_id = ?",
+    "flights": "source_id = ?",
     "run_logs": "source_id = ?",
 }
 # Tables with per-source rows that delete-source keeps, and why.
