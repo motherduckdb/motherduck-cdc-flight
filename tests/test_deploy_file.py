@@ -144,6 +144,15 @@ def test_rulers_host_keys_and_flight_names_pass_the_scan(tmp_path):
         df.load_source(path)
 
 
+@pytest.mark.parametrize("name", ["e", "J", "a", "cdc-x"])
+def test_a_short_exempt_name_never_hides_a_token(name):
+    """Exempt values are removed only where quoted: a Flight named "e" can't erase the letters
+    of a JWT in a comment."""
+    with pytest.raises(df.SourceError, match="looks like a credential"):
+        df.scan_text(f"# token {JWT}\n", [name])
+    df.scan_text(f'name = "{name}"\n', [name])
+
+
 def test_the_example_and_the_plan_of_a_clean_file_pass(tmp_path, capsys):
     df.load_source(t.source_file(tmp_path))
     assert t.run(t.FakeMD(), t.source_file(tmp_path), capsys=capsys)[0] == 0
@@ -162,6 +171,18 @@ def test_load_source_text_with_stored_ca_files_equals_the_file_on_disk(tmp_path,
     assert again == on_disk and again.ca_files == on_disk.ca_files
     with pytest.raises(df.SourceError, match="pg_ca_file: No such file"):
         df.load_source_text(on_disk.text, {})
+
+
+def test_a_refused_apply_still_prints_its_plan_first(tmp_path, capsys):
+    """A stale --expect refuses, but only after the recomputed plan and its digest are shown."""
+    md, path = t.FakeMD(), t.source_file(tmp_path)
+    with pytest.raises(SystemExit, match="plan differs"):
+        df.main([str(path), "--apply", "--expect", "stale"], md=md, version=t.VERSION)
+    out = capsys.readouterr().out
+    assert "cdc-shop-preflight" in out and re.search(r"^plan digest: \w+$", out, re.M)
+    assert md.calls.count("flights") >= 1 and not any(
+        isinstance(c, tuple) and c[0] == "create" for c in md.calls
+    )
 
 
 def test_run_prints_nothing_and_main_prints_its_report(tmp_path, capsys):

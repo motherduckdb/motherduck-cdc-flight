@@ -405,10 +405,11 @@ def load_source(path):
 def scan_text(text, exempt=()):
     """Refuse a line of the raw file that looks like a credential, comments included (S1): the
     file is stored in MotherDuck as written. `exempt`: the parsed values the key walk allows
-    (a host key, Flight names), removed from each line before the scan."""
+    (a host key, Flight names), removed from each line before the scan only where quoted as a
+    TOML string, so a short name can't erase part of a token elsewhere on the line."""
     for n, line in enumerate(text.splitlines(), 1):
-        for value in exempt:
-            line = line.replace(value, "")
+        for value in exempt:  # only the quoted value, as the key assigns it
+            line = line.replace(f'"{value}"', '""').replace(f"'{value}'", "''")
         line = RULER.sub(" ", line)  # a comment's ruler (----) isn't a token
         if (
             SECRET_LIKE.search(line)
@@ -1832,6 +1833,25 @@ class Report:
     code: int
 
 
+class _Lines(list):
+    """The Report's lines, each passed to `emit` as it's added (main() prints them before an
+    apply starts, so a refused or failing apply still shows its plan)."""
+
+    def __init__(self, emit):
+        super().__init__()
+        self.emit = emit
+
+    def append(self, line):
+        super().append(line)
+        if self.emit is not None:
+            self.emit(line)
+
+    def __iadd__(self, more):
+        for line in more:
+            self.append(line)
+        return self
+
+
 def deploy_file_drift(md, src, steps, *, diff):
     """The plan's deploy-file lines (D0–D5; outside the digest) and the JSON's
     `deploy_file_drift`: this file against the latest revision stored in cdc_deploy. With
@@ -1889,7 +1909,7 @@ def deploy_file_drift(md, src, steps, *, diff):
 
 
 def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_ingest=False,
-        reuse_ids=(), diff=None):  # fmt: skip
+        reuse_ids=(), diff=None, emit=None):  # fmt: skip
     """Plan, or with `apply` apply the plan whose digest is `expect`, for the loaded source
     file `src` (load_source, load_source_text) at release or pin `version`, over `md` (MD
     over the deploy tool's md: connection, or a Flight's own). Prints nothing: main() prints
@@ -1897,8 +1917,9 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
     its message, as main() reports it. `diff`: follow a changed deploy file's line with the
     unified diff against its saved revision (default: in a plan, not in an apply). The diff
     shows the file's text (hosts, comments): pass False wherever readers other than the
-    owner see the lines."""
-    lines = []
+    owner see the lines. `emit(line)`: called with each line as it's added, so a caller that
+    prints them (main()) shows the plan before the apply starts, and before any refusal."""
+    lines = _Lines(emit)
     user = preconditions(md, src)
     reuse = deleted_check(md, src, list(reuse_ids))
     # The notifier's id, for the kicks; part of the desired config, so in the plan digest.
@@ -2078,9 +2099,8 @@ def main(argv=None, md=None, version=None):
         adopt=args.adopt,
         disable_ingest=args.disable_ingest,
         reuse_ids=args.reuse_deleted_source,
+        emit=print,
     )
-    for line in report.lines:
-        print(line)
     print(json.dumps(report.summary))
     return report.code
 
