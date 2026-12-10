@@ -58,7 +58,13 @@ class PostgresAdapter:
 
         return current_position(session, config)
 
-    def preflight(self, config, **options):
+    def preflight(self, config, *, report=False, **options):
+        """`report`: the Setup Flight's report mode (preflight.report): every check, nothing
+        created, and a report instead of a registration."""
+        if report:
+            from cdc_flight.sources.postgres.preflight import report as preflight_report
+
+            return preflight_report(config, **options)
         from cdc_flight.sources.postgres.preflight import check
 
         return check(config, **options)

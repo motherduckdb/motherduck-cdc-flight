@@ -1128,6 +1128,15 @@
     },
     {
       "kind": "pg_write",
+      "module": "sources.postgres.preflight",
+      "function": "slot_leftover_text",
+      "token": "drop_slot",
+      "effect": "message",
+      "commands": [],
+      "note": "the DBA's guarded drop for a leftover slot, in report mode's owner-only report"
+    },
+    {
+      "kind": "pg_write",
       "module": "sources.postgres.standby",
       "function": "adopted_slot_warning",
       "token": "drop_slot",
