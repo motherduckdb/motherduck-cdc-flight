@@ -148,7 +148,7 @@ def _inputs(answers):
     )
     return (
         "CREATE TEMP TABLE md_cdc_setup_input (kind text NOT NULL, a text NOT NULL, b text);\n"
-        f"INSERT INTO md_cdc_setup_input VALUES\n  {values};"
+        f"INSERT INTO md_cdc_setup_input (kind, a, b) VALUES\n  {values};"
     )
 
 
@@ -192,7 +192,7 @@ DECLARE
 BEGIN
   SELECT * INTO r FROM pg_roles WHERE rolname = v_role;
   IF FOUND THEN
-    INSERT INTO md_cdc_setup_existing VALUES ('role',
+    INSERT INTO md_cdc_setup_existing (item, ok, detail) VALUES ('role',
       NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolbypassrls) AND r.rolcanlogin
         AND NOT EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
                         WHERE m.member = r.oid AND g.rolname <> 'rds_replication'),
@@ -201,7 +201,7 @@ BEGIN
   END IF;
   SELECT * INTO r FROM pg_publication WHERE pubname = v_pub;
   IF FOUND THEN
-    INSERT INTO md_cdc_setup_existing VALUES ('publication',
+    INSERT INTO md_cdc_setup_existing (item, ok, detail) VALUES ('publication',
       NOT r.puballtables AND r.pubviaroot AND r.pubinsert AND r.pubupdate AND r.pubdelete AND r.pubtruncate,
       'it exists: it must not be FOR ALL TABLES, and must publish insert, update, delete and truncate '
       'through partition roots');
@@ -211,7 +211,7 @@ BEGIN
                       ', ' ORDER BY attnum) INTO v_cols
       FROM pg_attribute
      WHERE attrelid = format('%I.%I', v_hb_schema, v_hb_table)::regclass AND attnum > 0 AND NOT attisdropped;
-    INSERT INTO md_cdc_setup_existing VALUES ('heartbeat',
+    INSERT INTO md_cdc_setup_existing (item, ok, detail) VALUES ('heartbeat',
       v_cols = 'id text not null, marker text not null'
         AND EXISTS (SELECT 1 FROM pg_index i WHERE i.indrelid = format('%I.%I', v_hb_schema, v_hb_table)::regclass
                     AND i.indisprimary AND i.indnatts = 1
