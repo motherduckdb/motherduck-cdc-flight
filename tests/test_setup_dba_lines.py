@@ -121,3 +121,22 @@ def test_the_dollar_tag_never_appears_in_the_role_name(role):
     tag = statement.split(" ", 2)[1]
     assert tag.startswith("$md_cdc_") and tag.endswith("$") and tag not in role
     assert statement.rstrip().endswith(f"END {tag};")
+
+
+@pytest.mark.postgres
+def test_a_role_name_with_both_quote_kinds_round_trips(private_pg_database):
+    """Inside the EXECUTE strings the name is identifier-quoted first ("" for "), then
+    literal-quoted ('' for '), so a name with both drops exactly that role."""
+    con = admin(private_pg_database)
+    name = f'o\'brien "the" role {uuid.uuid4().hex[:6]}'
+    quoted = '"' + name.replace('"', '""') + '"'
+    try:
+        run(con, f"CREATE ROLE {quoted}")
+        run(con, pg_setup.role_drop_statement(name))
+        assert not role_exists(con, name)
+    finally:
+        with con.cursor() as cur:
+            cur.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", [name])
+            if cur.fetchone():
+                cur.execute(f"DROP ROLE {quoted}")
+        con.close()
