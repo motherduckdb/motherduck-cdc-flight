@@ -362,6 +362,11 @@ scripts/deploy_flights.py ~/cdc/shop.toml`). The plan's first line says which co
   backfill's config and the epoch Flight's `OWNER`, so deploy the notifier first. Then every Flight is
   read back: source, requirements, config, secrets, size, runtime, schedule, chart, owner,
   no grantees. A second run plans `unchanged` for all.
+  When a Flight's source code changes, the plan names each baked setting this --apply changes
+  with it (the package, run logs, CA certificate, SSH tunnel, dropped-column mode, owner
+  settings), so a setting change can't pass as a package upgrade. Turning off a Flight's run
+  logs or its SSH tunnel is a warning in the plan's digest: approving the plan approves it.
+  The JSON line's steps list them as `changes` and `warnings`.
 - **The deploy file's copy:** after a clean read-back, and before `cdc_ops.flights`, the
   `--apply` saves the deploy file in the table `cdc_deploy.deploy_files`
   ([below](#the-deploy-file-in-motherduck)).
