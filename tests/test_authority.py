@@ -656,6 +656,11 @@ NOT_REACHED = {
     "core.ops.ops_init": "explicit ops schema initialization, run by an operator",
     "core.apply.type_identity": "the pre-deploy type identity report, run by an operator",
     "source": "a real-PostgreSQL test fixture",
+    # First-time setup's generators: pure, until the Setup Flight imports them.
+    "core.setup": "first-time setup's package; no Flight runs setup yet",
+    "core.setup.answers": "the setup form's answers; no Flight runs setup yet",
+    "core.setup.egress": "the Flight egress table for setup; no Flight runs setup yet",
+    "sources.postgres.setup": "PostgreSQL's setup checklist and DBA script; no Flight runs setup yet",
     "store": "the executable protocol model, for tests",
     # MySQL's deploy pieces, until the adapter registers the kind in core.kinds (which then reaches
     # them from every command, and these entries go stale).
