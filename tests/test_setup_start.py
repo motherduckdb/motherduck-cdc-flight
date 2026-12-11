@@ -753,6 +753,8 @@ def test_starts_two_applies_end_to_end_over_one_md():
     assert _ingest(md) is None  # unscheduled until preflight is ready
     [held] = md.files["shop"]
     assert held.toml.startswith(HELD_MARK + "\n") and "enabled = false" in held.toml
+    # The mark is the held copy's alone: once, as its first line; never in the owner's file.
+    assert held.toml.count(HELD_MARK) == 1 and HELD_MARK not in draft["toml"]
     # The held revision, exported, plans to the digest the owner approved.
     exported = deploy_flights.load_source_text(held.toml, {})
     md2, _ = _shop_setup()
@@ -804,6 +806,11 @@ def test_a_failure_between_the_applies_leaves_the_self_describing_held_revision(
         ("[ingest]\nenabled = false\n", "doesn't enable the ingest Flight once"),
         ("[logs]\nenabled = true\n", "has no \\[ingest\\] section"),
         ("[ingest]\nenabled = true\n[ingest2]\n[ingest]\nenabled = true\n", "more than one"),
+        (
+            __import__("cdc_flight.deploy.setup_file", fromlist=["x"]).HELD_MARK
+            + "\n[ingest]\nenabled = true\n",
+            "already setup's held step",
+        ),
     ],
 )
 def test_hold_ingest_is_strict(text, message):

@@ -82,7 +82,7 @@ def deploy_file_text(answers, *, org, package, tables, for_check=False):
         "enabled = true",
         "",
     ]
-    return HELD_MARK + "\n" + "\n".join(lines)
+    return "\n".join(lines)
 
 
 # The held text's first line, so a revision saved from it says what it is when exported with
@@ -114,6 +114,8 @@ def hold_ingest(toml):
     exactly the ingest Flight's schedule. The deploy side also checks, by parsing both, that the
     loaded sources differ only in ingest_enabled. Both texts are saved as revisions: the held one
     says what it is."""
+    if HELD_MARK in toml:
+        raise SetupFileError("not setup's deploy file: it's already setup's held step")
     lines = toml.split("\n")
     if sum(line.strip() == "[ingest]" for line in lines) > 1:
         raise SetupFileError("not setup's deploy file: it has more than one [ingest] section")
