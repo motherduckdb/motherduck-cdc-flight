@@ -68,8 +68,10 @@ def deploy_file_text(answers, *, org, package, tables, for_check=False):
         *(["tables = [" + ", ".join(_q(n) for n in names) + "]"] if names else []),
         "create_objects = true",
         "",
+        # On: setup's start holds the schedule off for its first apply (disable_ingest) and turns
+        # it on with a second apply of this same file once preflight is ready.
         "[ingest]",
-        "enabled = false",
+        "enabled = true",
         "",
         "[destructive]",
         "enabled = true",
