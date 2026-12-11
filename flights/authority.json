@@ -1479,24 +1479,13 @@
     {
       "kind": "run_flight",
       "module": "deploy.setup_flight",
-      "function": "_run_and_read",
+      "function": "<module>",
       "token": "MD_RUN_FLIGHT",
       "effect": "executes",
       "commands": [
         "setup"
       ],
-      "note": "start runs the source's Preflight Flight it deployed (its id from cdc_ops.flights for this source, owned by this run's user), as deployed"
-    },
-    {
-      "kind": "run_flight",
-      "module": "deploy.setup_flight",
-      "function": "make_trigger_backfill.trigger_backfill",
-      "token": "MD_RUN_FLIGHT",
-      "effect": "executes",
-      "commands": [
-        "setup"
-      ],
-      "note": "start runs the source's Backfill Flight it deployed once per keyed table, with CDC_BACKFILL_TABLE"
+      "note": "RUN_FLIGHT_SQL, start's one run statement: it runs the source's Preflight Flight it deployed (as deployed) and its Backfill Flight once per keyed table (CDC_BACKFILL_TABLE), each by the id cdc_ops.flights holds for this source"
     },
     {
       "kind": "tls_probe",

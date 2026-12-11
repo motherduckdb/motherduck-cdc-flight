@@ -365,6 +365,29 @@ def deploy_steps(
 
 # ---- start's deploy-side steps -----------------------------------------------------------------
 
+# Every MotherDuck statement start sends itself, as one named constant each, listed in
+# START_STATEMENTS with sample parameters, so a check against real MotherDuck can bind each one
+# (the deploy's own statements are deploy_flights.MD's).
+RUN_FLIGHT_SQL = (
+    "SELECT run_number FROM MD_RUN_FLIGHT(flight_id := ?::UUID, "
+    "config := map(?::VARCHAR[], ?::VARCHAR[]))"
+)
+RUN_STATUS_SQL = (
+    "SELECT status::VARCHAR FROM MD_GET_FLIGHT_RUN(flight_id := ?::UUID, run_number := ?)"
+)
+RUN_LOG_SQL = (
+    "SELECT line FROM MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?) "
+    "ORDER BY line_number DESC"
+)
+FLIGHT_OF_SQL = "SELECT flight_id FROM {ops}.main.flights WHERE source_id = ? AND command = ?"
+_SAMPLE_ID = "00000000-0000-0000-0000-000000000000"
+START_STATEMENTS = {
+    "run_flight": (RUN_FLIGHT_SQL, [_SAMPLE_ID, ["CDC_BACKFILL_TABLE"], ["public.t"]]),
+    "run_status": (RUN_STATUS_SQL, [_SAMPLE_ID, 1]),
+    "run_log": (RUN_LOG_SQL, [_SAMPLE_ID, 1]),
+    "flight_of": (FLIGHT_OF_SQL, ["shop", "preflight"]),
+}
+
 # start's wait for the deployed Preflight Flight's run (a budget): inside the Flight's runtime,
 # after the deploy.
 START_PREFLIGHT_WAIT_S = 300
@@ -474,10 +497,7 @@ def make_apply(con, run_id, source_id_of_run, user):
 
 
 def _flight_of(con, source_id, command):
-    row = con.execute(
-        f"SELECT flight_id FROM {quoted(OPS)}.main.flights WHERE source_id = ? AND command = ?",
-        [source_id, command],
-    ).fetchone()
+    row = con.execute(FLIGHT_OF_SQL.format(ops=quoted(OPS)), [source_id, command]).fetchone()
     return row[0] if row else None
 
 
@@ -485,28 +505,17 @@ def _run_and_read(con, flight_id, config, *, wait, poll, statuses):
     """Run a Flight with `config` and read its last JSON line whose status is in `statuses`. The
     MD run functions take the Flight's id and the run's number, not its run id."""
     keys, values = list(config), [config[k] for k in config]
-    number = con.execute(
-        "SELECT run_number FROM MD_RUN_FLIGHT(flight_id := ?::UUID, "
-        "config := map(?::VARCHAR[], ?::VARCHAR[]))",
-        [flight_id, keys, values],
-    ).fetchone()[0]
+    number = con.execute(RUN_FLIGHT_SQL, [flight_id, keys, values]).fetchone()[0]
     deadline = time.monotonic() + wait
     state = None
     while time.monotonic() < deadline:
-        state = con.execute(
-            "SELECT status::VARCHAR FROM MD_GET_FLIGHT_RUN(flight_id := ?::UUID, run_number := ?)",
-            [flight_id, number],
-        ).fetchone()[0]
+        state = con.execute(RUN_STATUS_SQL, [flight_id, number]).fetchone()[0]
         if state not in ("PENDING", "RUNNING", "QUEUED"):
             break
         time.sleep(poll)
     else:
         return dict(status="still_running")
-    for (line,) in con.execute(
-        "SELECT line FROM MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?) "
-        "ORDER BY line_number DESC",
-        [flight_id, number],
-    ).fetchall():
+    for (line,) in con.execute(RUN_LOG_SQL, [flight_id, number]).fetchall():
         try:
             value = json.loads(line)
         except (TypeError, ValueError):
@@ -541,12 +550,8 @@ def make_trigger_backfill(con):
         flight = _flight_of(con, source_id, "backfill")
         if flight is None:
             return False
-        row = con.execute(
-            "SELECT run_id FROM MD_RUN_FLIGHT(flight_id := ?::UUID, "
-            "config := map(['CDC_BACKFILL_TABLE']::VARCHAR[], [?]::VARCHAR[]))",
-            [flight, table],
-        ).fetchone()
-        return bool(row and row[0])
+        row = con.execute(RUN_FLIGHT_SQL, [flight, ["CDC_BACKFILL_TABLE"], [table]]).fetchone()
+        return bool(row and row[0] is not None)
 
     return trigger_backfill
 
