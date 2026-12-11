@@ -212,6 +212,22 @@ def test_a_leftover_slot_in_another_database_counts_too(pg_dsn, private_pg_datab
 
 
 @pytest.mark.postgres
+def test_with_no_tables_it_reports_on_the_publications_tables(private_pg_database):
+    """The Setup Flight's provisional deploy file names no tables: report mode reports on the
+    publication's members, minus the heartbeat, and still creates nothing."""
+    con = admin(private_pg_database)
+    try:
+        dba_script(con)
+        before = server_objects(con)
+        out = preflight.report(config(private_pg_database, []))
+        assert server_objects(con) == before
+    finally:
+        con.close()
+    assert sorted(t["table"] for t in out["full"]["tables"]) == ["public.lines", "public.orders"]
+    assert out["ready"] is True, out
+
+
+@pytest.mark.postgres
 def test_missing_objects_are_reported_never_created(private_pg_database):
     """Before the DBA script's second part: no heartbeat, no publication. A superuser could create
     them, so the rehearsal passes, but report mode still creates nothing."""
@@ -264,13 +280,13 @@ def test_the_adapter_routes_report_mode(monkeypatch):
     assert seen == [{}]
 
 
-@pytest.mark.parametrize("value", [None, "", "1", "report"])
-def test_create_objects_accepts_blank_1_or_report(monkeypatch, value):
+@pytest.mark.parametrize("value", [None, "", "0", "1", "report"])
+def test_create_objects_accepts_blank_0_1_or_report(monkeypatch, value):
     if value is None:
         monkeypatch.delenv("CDC_CREATE_OBJECTS", raising=False)
     else:
         monkeypatch.setenv("CDC_CREATE_OBJECTS", value)
-    assert cli.create_objects_mode() == (value or None)
+    assert cli.create_objects_mode() == (None if value in (None, "", "0") else value)
 
 
 def preflight_env(monkeypatch, create_objects):
@@ -293,12 +309,12 @@ def no_connection(monkeypatch):
     monkeypatch.setattr(PostgresAdapter, "preflight", refuse)
 
 
-@pytest.mark.parametrize("value", ["yes", "Report", "report ", "2", "true", "0"])
+@pytest.mark.parametrize("value", ["yes", "Report", "report ", "2", "true", "00"])
 def test_any_other_create_objects_value_is_refused_before_any_connection(monkeypatch, value):
     """A typo never falls through to creating objects, or to a normal preflight run."""
     preflight_env(monkeypatch, value)
     no_connection(monkeypatch)
-    with pytest.raises(SystemExit, match='blank, "1" or "report"'):
+    with pytest.raises(SystemExit, match='blank, "0", "1" or "report"'):
         cli.main()
 
 

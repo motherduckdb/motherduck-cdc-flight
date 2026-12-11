@@ -26,6 +26,7 @@ EXPECTED = {
     "alert_observations",  # written only by the notifier, created empty here
     "run_logs",  # written only when a stub baked logs on, created empty here
     "deleted_sources",  # written only by delete-source, created empty here
+    "setup",  # written only by the Setup Flight, created empty here
 }
 CONFIG = SimpleNamespace(database="memory", source_id="fresh")
 

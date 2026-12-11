@@ -89,6 +89,7 @@ def main():
             "quarantine",
             "epoch",
             "delete-source",
+            "setup",
         ],
     )
     parser.add_argument("--create-objects", action="store_true")
@@ -137,6 +138,8 @@ def main():
         return epoch_main(args)
     if args.command == "delete-source":
         return delete_source_main(args)
+    if args.command == "setup":
+        return setup_main()
     # Flights declare every key with a "" default; "" means unset.
     blank_to_unset()
     required()
@@ -326,12 +329,13 @@ REPORT = "report"
 
 
 def create_objects_mode():
-    """CDC_CREATE_OBJECTS: unset, "1" (create what's missing) or "report". Anything else is
-    refused before any connection, so a typo never falls through to creating objects."""
+    """CDC_CREATE_OBJECTS: unset, "0" (the same as unset), "1" (create what's missing) or "report".
+    Anything else is refused before any connection, so a typo never falls through to creating
+    objects."""
     value = os.getenv("CDC_CREATE_OBJECTS")
-    if value not in (None, "", "1", REPORT):
-        raise SystemExit('CDC_CREATE_OBJECTS must be blank, "1" or "report"')
-    return value or None
+    if value not in (None, "", "0", "1", REPORT):
+        raise SystemExit('CDC_CREATE_OBJECTS must be blank, "0", "1" or "report"')
+    return None if value in (None, "", "0") else value
 
 
 def preflight_report(config, *, adapter):
@@ -471,6 +475,17 @@ def delete_source_main(args):
     require_token()
     adapter = kinds.resolved().adapter()  # the source kind's adapter: the capture objects
     raise SystemExit(delete_source_flight.main(owner, adapter=adapter))
+
+
+def setup_main():
+    """The Setup Flight (one per org): every input is run config, checked before any connection;
+    no OWNER, no PostgreSQL secret. `reach` reaches PostgreSQL through the adapter (a TLS probe
+    with no login)."""
+    from cdc_flight.deploy import setup_flight
+
+    require_token()
+    adapter = kinds.resolved().adapter()
+    raise SystemExit(setup_flight.main(adapter=adapter))
 
 
 def flush_logs(con, command, config, run_id, result, started, **tags):

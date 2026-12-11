@@ -123,6 +123,10 @@ CORE_NEUTRAL_FILES = {
         "setup/__init__.py",
         "setup/answers.py",
         "setup/egress.py",
+        "setup/inputs.py",
+        "setup/public.py",
+        "setup/read_actions.py",
+        "setup/store.py",
     )
 }
 DIVE_FILES = {"dive/index.html", "dive/gallery.html", "dive/queries.snapshot.json"}

@@ -191,7 +191,8 @@ def test_the_flight_declares_only_its_inputs_and_owner_settings_are_validated():
     pipeline = {
         k
         for c, ks in FLIGHT_CONFIG.items()
-        if c not in ("table-action", "table-membership", "quarantine", "epoch", "delete-source")
+        if c
+        not in ("table-action", "table-membership", "quarantine", "epoch", "delete-source", "setup")
         for k in ks
     }
     assert not keys & pipeline and not keys & OWNER_ONLY

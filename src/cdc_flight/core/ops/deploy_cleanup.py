@@ -3,7 +3,8 @@ delete-source's dry run, removed by its real run once the source reads `deleted`
 (delete_source_flight.py), after its cdc_ops rows (ops_cleanup.py).
 
 - `deploy_files` holds every saved revision of the source's deploy file (the deploy tool's
-  deploy_store); `setup` and `setup_runs` are setup's owner records. A table that doesn't
+  deploy_store); `setup`, `setup_runs`, `setup_previews` and `setup_leases` are the Setup Flight's owner records
+  (core/setup/store.py). A table that doesn't
   exist is skipped, and so is a missing database. An owner who wants to keep the deploy file exports it first
   (`cdc-flight-deploy file <source>`).
 - One autocommit DELETE per table, each idempotent: a cut keeps what was removed, and a later
@@ -26,6 +27,8 @@ PER_SOURCE = {
     "deploy_files": "source_id = ?",
     "setup": "source_id = ?",
     "setup_runs": "source_id = ?",
+    "setup_previews": "source_id = ?",
+    "setup_leases": "source_id = ?",
 }
 
 

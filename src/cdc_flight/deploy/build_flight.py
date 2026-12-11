@@ -38,7 +38,10 @@ ENTRY = {
     "quarantine": "quarantine_main",
     "epoch": "epoch_main",
     "delete-source": "delete_source_main",
+    "setup": "setup_main",
 }
+# Org-wide commands: one Flight per org, never part of a source's deploy, with no OWNER.
+ORG_COMMANDS = frozenset({"setup"})
 # Action Flights carry the owner's settings in the stub (OWNER), never in config.
 # Each action command's Owner class (module, class name): its settings are the flags.
 ACTION_COMMANDS = {

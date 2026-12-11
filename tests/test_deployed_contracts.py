@@ -27,9 +27,13 @@ SSH = dict(
 # byte-identical. Every organization redeploys its notifier after upgrading (the release notes say so).
 # Changed again after 0.4.1 when the invalid-cell hold codes (zero_date, undecodable_text) joined
 # alert_rules.HOLD_KIND as needs_resync: only the embedded alert_rules differs.
-NOTIFIER_SOURCE_SHA256 = "23167f32d24d9f10a51251b132c8c71d6067cf5229da0c8201b318dd1e25f590"
-STUBS_SHA256 = "32d349c5f552d0c1636d876f9831fdfd765beb4be02f7bf23d2790785d763c08"
-STUBS_BUILT = 37
+# Changed again when ops_schema gained the Setup Flight's cdc_ops.setup table (TABLES_V2 and
+# PER_SOURCE): only the embedded ops_schema differs, in the same 0.5.0 notifier redeploy.
+NOTIFIER_SOURCE_SHA256 = "22ca3e9946b84a69f4a8aa37e393f4929a235615cc66ea2d45631ddbbcb711fa"
+# Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
+# byte-identical.
+STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"
+STUBS_BUILT = 39
 # Variants a command refuses (not its setting): pinned too, so acceptance can't drift.
 STUBS_REFUSED = [
     "backfill|dropped_columns|ValueError",
@@ -45,6 +49,8 @@ STUBS_REFUSED = [
     "preflight|dropped_columns|ValueError",
     "quarantine|deletes|ValueError",
     "quarantine|dropped_columns|ValueError",
+    "setup|deletes|ValueError",
+    "setup|dropped_columns|ValueError",
     "table-membership|deletes|TypeError",
     "table-membership|dropped_columns|TypeError",
 ]

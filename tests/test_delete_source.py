@@ -7,6 +7,7 @@ import contextlib
 import json
 import time
 import uuid
+from types import SimpleNamespace
 
 import psycopg2
 import pytest
@@ -1085,3 +1086,28 @@ def test_the_predicate_checks_the_publication_itself(publication):
         capture_objects.users_predicates("public.md_cdc_heartbeat", publication)
     with pytest.raises(ValueError):
         capture_objects.users_predicates("public.x'; DROP", "pub")
+
+
+class _PartitionedHeartbeat:
+    """An adapter whose capture objects report a partitioned heartbeat table."""
+
+    def capture_objects(self, pg, config):
+        return dict(
+            database="db", can_replicate=True, slots={}, publication=[], heartbeat=[(True,)],
+            heartbeat_shared=dict(publications=[ds.PARTITIONED], rows=0),
+        )  # fmt: skip
+
+    def heartbeat_statement(self, heartbeat, source_id, publication=None):
+        return PostgresAdapter().heartbeat_statement(heartbeat, source_id, publication)
+
+
+def test_a_partitioned_heartbeat_dry_run_says_so():
+    """The approved wording, and the marker both sides use."""
+    config = SimpleNamespace(
+        heartbeat="public.md_cdc_heartbeat", source_id="shop", publication="pub", slot="s",
+        heartbeat_writer="self",
+    )  # fmt: skip
+    created = dict(slot=False, publication=False, heartbeat=True)
+    observed = ds.observe(None, config, 1, "s", None, created, adapter=_PartitionedHeartbeat())
+    assert observed["heartbeat"] == "would keep: partitioned"
+    assert f"'{ds.PARTITIONED}'" in capture_objects.USERS
