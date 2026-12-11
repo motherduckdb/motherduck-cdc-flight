@@ -19,6 +19,7 @@ never decoded.
 
 import logging
 import re
+import time
 
 import psycopg2
 import psycopg2.errors
@@ -31,6 +32,9 @@ from cdc_flight.sources.postgres.positions import PRIMARY, current_lsn
 logger = logging.getLogger(__name__)
 
 ATTEMPTS = 3
+# Seconds to wait before recreating, times the attempt number (0.5 s, then 1 s): DDL that
+# straddled the slot's consistent point gets to commit, so the next slot starts after it.
+RETRY_PAUSE = 0.5
 # Bounds the trial decode on a busy source; the range is a few milliseconds of WAL.
 PEEK_CHANGES = 10000
 # PostgreSQL's elog text (relcache.c), which is never translated; its SQLSTATE is XX000. The
@@ -108,6 +112,7 @@ def create_slot(con, name, *, publication, role=PRIMARY):
                 raise
             if attempt == ATTEMPTS:
                 raise SlotUnusable(UNUSABLE) from None
+            time.sleep(RETRY_PAUSE * attempt)
             if attribute:
                 logger.warning(
                     "slot %s was unusable at creation (PostgreSQL decoding race); recreated", name

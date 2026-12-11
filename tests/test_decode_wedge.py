@@ -33,6 +33,14 @@ RACE_BY_VERSION = {
 }
 
 
+@pytest.fixture(autouse=True)
+def pauses(monkeypatch):
+    """create_slot's pauses between attempts, recorded instead of slept."""
+    seen = []
+    monkeypatch.setattr(capture.time, "sleep", seen.append)
+    return seen
+
+
 def race_error():
     return psycopg2.errors.InternalError_(RACE)
 
@@ -406,3 +414,17 @@ def test_only_create_slot_counts_the_unmapped_file_form(wording):
     )
     assert not capture.creation_wedge(psycopg2.errors.UndefinedObject(message))  # another SQLSTATE
     assert not capture.creation_wedge(psycopg2.errors.InternalError_("another internal error"))
+
+
+def test_each_recreate_waits_longer_and_the_last_attempt_never_waits(monkeypatch, pauses):
+    """A pause lets the DDL that straddled the slot's consistent point commit first."""
+    fake = Fake([psycopg2.errors.InternalError_(UNMAPPED["16+"])] * 3)
+    monkeypatch.setattr(capture, "query", fake.query)
+    with pytest.raises(SlotUnusable):
+        capture.create_slot(None, "s1", publication="pub")
+    assert pauses == [capture.RETRY_PAUSE, 2 * capture.RETRY_PAUSE]
+    pauses.clear()
+    fake = Fake([race_error(), None])
+    monkeypatch.setattr(capture, "query", fake.query)
+    capture.create_slot(None, "s1", publication="pub")
+    assert pauses == [capture.RETRY_PAUSE]  # one recreate, one pause; none after success
