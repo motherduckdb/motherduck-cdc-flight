@@ -79,6 +79,7 @@ class FakeMDCon:
         self.secrets = {"cdc_shop_pg"}
         self.report = report
         self.log_lines = []  # lines between "starting" and the report, oldest first
+        self.run_states = []  # statuses MD_GET_FLIGHT_RUN returns before SUCCEEDED
         self.statements = []
         self.no_self_flight = False
 
@@ -129,6 +130,8 @@ class FakeMDCon:
             assert sql.startswith("SELECT flight_id, run_number FROM MD_RUN_FLIGHT(flight_id := ?")
             self.runs.append((params, sql))
             return Result([(uuid.UUID(params[0]), len(self.runs))])
+        if "MD_GET_FLIGHT_RUN" in sql and self.run_states:
+            return Result([(self.run_states.pop(0),)])
         if "MD_GET_FLIGHT_RUN" in sql:
             assert "(flight_id := ?::UUID, run_number := ?)" in sql
             assert params == [self.runs[-1][0][0], len(self.runs)]
@@ -609,3 +612,30 @@ def test_run_report_reads_the_newest_json_line_by_line_number(tmp_path):
     report = setup_flight.make_run_report(con, wait=5, poll=0)(str(uuid.uuid4()))
     assert report == dict(status="report", tables=["public.b"])
     assert len(con.runs) == 1
+
+
+@pytest.mark.parametrize(
+    "states",
+    [
+        ["PENDING", "RUNNING"],
+        ["STARTING", "RUNNING"],  # a status MotherDuck might add: still running
+        ["RUN_STATUS_PENDING", "RUN_STATUS_RUNNING"],  # an older client's prefix
+    ],
+)
+def test_run_report_waits_until_a_terminal_status(tmp_path, states):
+    """The log is read only once the run is SUCCEEDED, FAILED or CANCELLED; any other status is
+    still running, so an unknown one never reads the log early."""
+    con = FakeMDCon(tmp_path, report=dict(status="report", tables=[]))
+    con.run_states = list(states)
+    report = setup_flight.make_run_report(con, wait=5, poll=0)(str(uuid.uuid4()))
+    assert report == dict(status="report", tables=[])
+    assert con.run_states == []
+    reads = [s for s in con.statements if "MD_GET_FLIGHT_LOGS" in s]
+    assert len(reads) == 1
+
+
+def test_run_report_returns_none_while_an_unknown_status_lasts(tmp_path):
+    con = FakeMDCon(tmp_path)
+    con.run_states = ["STARTING"] * 1000
+    assert setup_flight.make_run_report(con, wait=0.05, poll=0.01)(str(uuid.uuid4())) is None
+    assert not any("MD_GET_FLIGHT_LOGS" in s for s in con.statements)
