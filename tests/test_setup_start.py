@@ -1031,6 +1031,22 @@ def test_start_statements_on_cdc_ops_bind_to_its_real_tables():
     con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
     for name, cols in {**ops_schema.APPLY, **ops_schema.FLIGHTS}.items():
         con.execute(f"CREATE TABLE {setup_flight.OPS}.main.{name} ({cols})")
-    for key in ("backfill_seen", "since", "flight_of"):
-        sql, params = setup_flight.START_STATEMENTS[key]
-        con.execute(sql.replace("{ops}", setup_flight.OPS), params).fetchall()
+    ops = setup_flight.OPS
+    con.execute(
+        f"INSERT INTO {ops}.main.apply_status (source_id, relation_id, schema_name, table_name, "
+        "state) VALUES ('shop',1,'public','orders','applying'), ('shop',2,'public','t','not_started')"
+    )
+    con.execute(
+        f"INSERT INTO {ops}.main.flights (source_id, command, flight_id) VALUES "
+        "('shop','preflight','00000000-0000-0000-0000-000000000001'), "
+        "('shop','ingest','00000000-0000-0000-0000-000000000002')"
+    )
+
+    def run(key, params=None):
+        sql, sample = setup_flight.START_STATEMENTS[key]
+        return con.execute(sql.replace("{ops}", ops), params or sample).fetchall()
+
+    assert run("backfill_seen") == [("public.orders",)]
+    assert run("flight_of") == [("00000000-0000-0000-0000-000000000001",)]
+    assert run("since", ["2000-01-01 00:00:00+00"]) == [(True,)]
+    assert run("since", ["2999-01-01 00:00:00+00"]) == [(False,)]
