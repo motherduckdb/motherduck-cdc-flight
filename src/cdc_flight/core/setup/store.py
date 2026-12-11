@@ -154,6 +154,42 @@ def current(con, source_id, database=DATABASE):
     return stored, flight
 
 
+# start's record of the Flights it creates (name before, id after), in a row of its own per run.
+START_CREATED = "start_created"
+
+
+def started(con, source_id, database=DATABASE):
+    """What real start runs did for this source: {ran, reached_preflight, flights}. `ran`: a start
+    began to deploy (it records each Flight before creating it). `flights`: each
+    Flight any start created or began to create, as {name, flight_id} (id None if its creation
+    didn't finish). `reached_preflight` is true unless every start that ran stopped at the deploy
+    (a start whose own record is missing, a crash, counts as having reached it: the guarded slot
+    drop is harmless if there's no slot)."""
+    rows = con.execute(
+        f"SELECT action, result FROM {prefix(database)}setup_runs WHERE source_id = ? "
+        "AND NOT dry_run AND action IN ('start', ?)",
+        [source_id, START_CREATED],
+    ).fetchall()
+    flights, codes, created_runs = {}, [], 0
+    for action, result in rows:
+        value = json.loads(result or "{}")
+        if action == START_CREATED:
+            created_runs += 1
+            for entry in value.get("created") or ():
+                if entry.get("flight_id") or entry["name"] not in flights:
+                    flights[entry["name"]] = entry.get("flight_id")
+        elif value.get("status") not in ("refused", "busy"):
+            # A refused or busy start changed nothing; only a start that rolled forward counts.
+            codes.append(value.get("code"))
+    ran = created_runs > 0
+    reached = ran and (len(codes) < created_runs or any(c != "start_failed_deploy" for c in codes))
+    return dict(
+        ran=ran,
+        reached_preflight=reached,
+        flights=[dict(name=n, flight_id=i) for n, i in sorted(flights.items())],
+    )
+
+
 def record_run(con, run_id, source_id, action, dry_run, inputs, result, by, database=DATABASE):
     """The run's full record: owner-only. A repeated run id replaces its row."""
     con.execute(

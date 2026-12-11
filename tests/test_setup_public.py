@@ -80,7 +80,6 @@ def test_an_unknown_field_is_dropped_never_copied():
         ("check", [dict(id="host", ok=True, value="x")]),
         ("check", [dict(id="rehearsal", ok=False, value="refused: shopdb.public.t")]),
         ("check", [dict(id="tables", ok="yes", value="1/2")]),
-        ("progress", dict(flights=[HOST])),
         ("progress", dict(backfills=["shopdb"])),
     ],
 )
@@ -133,3 +132,11 @@ def test_only_starts_dry_run_carries_confirm_and_plan_lines():
     with pytest.raises(PublicValueError):
         public.audit_result(dict(full, plan_lines=[f"host: {HOST}"]))
     assert "confirm" not in public.audit_result(dict(full, action="check", code="check_ok"))
+
+
+def test_progress_carries_only_a_bool_for_the_flights():
+    """start's full result lists the Flights by role; the public body says only whether they're
+    deployed, so no name of any kind reaches it from there."""
+    shown = public.progress(dict(flights=[HOST, "ingest"], slot=True))
+    assert shown["flights"] is True and HOST not in str(shown)
+    assert public.progress(dict(flights=[]))["flights"] is False

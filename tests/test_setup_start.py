@@ -1,0 +1,1076 @@
+"""setup's `start` (core/setup/write_actions.py): the plan, its approval, and the roll forward, against
+a fake Deploy. The deploy-side steps themselves are tested with the entry."""
+
+import pytest
+
+from cdc_flight.core.actions.action_types import Refused
+from cdc_flight.core.setup import inputs as setup_inputs
+from cdc_flight.core.setup import plan_text, public, write_actions
+from cdc_flight.core.setup.read_actions import Context
+
+SHA = "a" * 64
+SCRIPT_SHA = "b" * 64
+DRAFT = dict(
+    draft_sha256=SHA, script_sha256=SCRIPT_SHA, toml="org = 'o'\n",
+    answers=dict(rls_opt_in=[["public", "shared"]]),
+)  # fmt: skip
+STEPS = [
+    dict(command="preflight", name="cdc-shop-preflight", action="update", fields=["config"]),
+    dict(command="ingest", name="cdc-shop-ingest", action="create", fields=[]),
+    dict(command="table-action", name="cdc-shop-table-action", action="create", fields=[]),
+]
+INGEST_ON = [
+    dict(command="preflight", name="cdc-shop-preflight", action="unchanged", fields=[]),
+    dict(command="ingest", name="cdc-shop-ingest", action="update", fields=["schedule"]),
+    dict(command="table-action", name="cdc-shop-table-action", action="unchanged", fields=[]),
+]
+
+
+class Deploy:
+    def __init__(self, **over):
+        self.calls = []
+        self.second = over.pop("second", INGEST_ON)
+        self.apply_results = over.pop("apply_results", ["ok", "ok"])
+        self.preflight = over.pop("preflight", dict(status="ready", slot_created=True))
+        self.backfill_ok = over.pop("backfill_ok", True)
+        self.is_registered = over.pop("registered", True)
+        self.refused = over.pop("refused", [])
+        self.left = over.pop("left", None)  # seconds left per call, or None: no limit
+        self.time_left = None if self.left is None else (lambda: self.left.pop(0))
+        assert not over
+
+    def plan(self, source, draft, *, disable_ingest):
+        self.calls.append(("plan", disable_ingest))
+        steps = STEPS if disable_ingest else self.second
+        return dict(
+            digest="first-digest" if disable_ingest else "ingest-digest", steps=steps, refused=self.refused,
+            deploy_file="deploy file: first apply stores revision 1", ingest_cron="*/3 * * * *",
+            slot="md_cdc_shop", tables=["public.orders", "public.shared"],
+        )  # fmt: skip
+
+    def apply(self, source, draft, *, expect, disable_ingest):
+        self.calls.append(("apply", expect, disable_ingest))
+        n = 1 if disable_ingest else 2
+        return dict(result=self.apply_results.pop(0), deploy_file=f"written:revision {n}")
+
+    def run_preflight(self, source, wait=None):
+        self.calls.append(("preflight", wait))
+        return self.preflight
+
+    def registered(self, source):
+        return self.is_registered
+
+    def trigger_backfill(self, source, table):
+        self.calls.append(("backfill", table))
+        return ("backfill-flight", len(self.calls)) if self.backfill_ok else None
+
+    def wait_started(self, run, wait):
+        self.calls.append(("wait_started", run[1], wait))
+        return True
+
+    def mark_running(self, source, progress, registered=False):
+        self.calls.append(("running", progress["ingest_on"], registered))
+
+
+def _ctx(deploy, monkeypatch, draft=DRAFT):
+    monkeypatch.setattr(write_actions, "_draft", lambda ctx, source: dict(draft))
+    return Context(con=None, run_id="r", user="owner_a", deploy=deploy)
+
+
+def _inputs(**env):
+    base = {"CDC_ACTION": "start", "CDC_SOURCE_ID": "shop"}
+    base.update(env)
+    return setup_inputs.parse(base)
+
+
+def _decider():
+    seen = []
+
+    def decide(decided):
+        seen.append(decided)
+
+    return decide, seen
+
+
+def test_the_dry_run_is_the_plan(monkeypatch):
+    deploy = Deploy()
+    ctx = _ctx(deploy, monkeypatch)
+    decide, seen = _decider()
+    out = write_actions.start(ctx, _inputs(CDC_DRY_RUN="1"), decide=decide, body={"check": []})
+    wrapper = plan_text.wrapper_digest("first-digest", SHA, SCRIPT_SHA, "owner_a")
+    assert out.full["status"] == "would" and out.full["confirm"] == wrapper
+    assert seen == [dict(draft_sha256=SHA, wrapper=wrapper)]
+    assert out.public == dict(
+        stop="c_approval", state="waiting", code="plan_ready", next_actor="owner"
+    )
+    assert deploy.calls == [("plan", True)]  # a dry run changes nothing
+    # The public audit result carries the confirm and the plan lines, nothing else of the plan.
+    audited = public.audit_result(dict(out.full, run_id="6f1c0a52-3c1e-4b8e-9d0a-2f6a1c9b7e10"))
+    assert audited["confirm"] == wrapper and any(
+        x.startswith("rls: public.shared") for x in audited["plan_lines"]
+    )
+    assert not any("cdc-shop-" in line for line in audited["plan_lines"])
+    # The one approval covers both applies, and the plan says so.
+    assert any(
+        x.startswith("deploy_file: ") and x.endswith(write_actions.HELD_PLAN)
+        for x in audited["plan_lines"]
+    )
+
+
+def test_the_real_run_needs_the_exact_confirm(monkeypatch):
+    ctx = _ctx(Deploy(), monkeypatch)
+    decide, seen = _decider()
+    wrong = "c" * 64
+    with pytest.raises(Refused, match="the plan changed"):
+        write_actions.start(
+            ctx, _inputs(CDC_PREVIEW_ID="6f1c0a52-3c1e-4b8e-9d0a-2f6a1c9b7e10", CDC_CONFIRM=wrong),
+            decide=decide,
+        )  # fmt: skip
+    assert seen == []  # the preview isn't spent by a wrong confirmation
+
+
+def _real(ctx):
+    wrapper = plan_text.wrapper_digest("first-digest", SHA, SCRIPT_SHA, "owner_a")
+    decide, _ = _decider()
+    env = dict(CDC_PREVIEW_ID="6f1c0a52-3c1e-4b8e-9d0a-2f6a1c9b7e10", CDC_CONFIRM=wrapper)
+    return write_actions.start(ctx, _inputs(**env), decide=decide)
+
+
+def test_the_happy_path_rolls_forward_in_order(monkeypatch):
+    deploy = Deploy()
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["status"] == "done" and out.full["code"] == "start_ok"
+    assert (
+        out.full["plan_digest"] == "first-digest"
+        and out.full["ingest_plan_digest"] == "ingest-digest"
+    )
+    order = [c for c in deploy.calls if c[0] != "running"]
+    assert order == [
+        ("plan", True), ("apply", "first-digest", True), ("preflight", None), ("plan", False),
+        ("apply", "ingest-digest", False), ("backfill", "public.orders"),
+        # One backfill in flight: the next is triggered once the previous run has started.
+        ("wait_started", 10, 60), ("backfill", "public.shared"),
+    ]  # fmt: skip
+    assert out.public["stop"] == "done" and out.public["registered"] is True
+    assert out.full["progress"]["flights"] == ["preflight", "ingest", "table_action"]
+    # The public body carries a bool for the Flights (the Dive's model reads it so).
+    body = public.body({}, out.public, at="2026-12-11T00:00:00Z")
+    assert body["progress"] == dict(
+        flights=True, slot=True, ingest_on=True, backfills=["public.orders", "public.shared"],
+    )  # fmt: skip
+
+
+def test_preflight_not_ready_never_turns_ingest_on(monkeypatch):
+    deploy = Deploy(preflight=dict(status="refused", slot_created=False), registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["code"] == "start_failed_preflight"
+    assert ("plan", False) not in deploy.calls and not any(c[0] == "backfill" for c in deploy.calls)
+    assert out.public["registered"] is False
+    assert out.full["detail"].endswith("ask the agent beside this Dive to discard the setup.")
+    assert "holds WAL" not in out.full["detail"]
+
+
+def test_a_slot_without_ingest_warns_about_wal(monkeypatch):
+    deploy = Deploy(preflight=dict(status="failed", slot_created=True), registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert "The slot holds WAL on your server" in out.full["detail"]
+    assert out.public["progress"]["slot"] is True and out.public["progress"]["ingest_on"] is False
+
+
+def test_a_second_plan_beyond_the_ingest_schedule_stops_before_applying(monkeypatch):
+    drift = [dict(INGEST_ON[0], action="update", fields=["source_code"]), INGEST_ON[1]]
+    deploy = Deploy(second=drift)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["code"] == "start_failed_ingest"
+    assert ("apply", "ingest-digest", False) not in deploy.calls
+    assert out.public["progress"]["ingest_on"] is False and out.public["registered"] is True
+    assert out.full["detail"].endswith('use the "Delete source" action.')
+    assert "holds WAL" in out.full["detail"]
+
+
+def test_a_failed_deploy_stops_first(monkeypatch):
+    deploy = Deploy(apply_results=["registry_failed"], registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["code"] == "start_failed_deploy"
+    assert not any(c[0] == "preflight" for c in deploy.calls)
+    assert out.public["progress"]["flights"] == []
+
+
+def test_preconditions(monkeypatch):
+    decide, _ = _decider()
+    ctx = _ctx(Deploy(), monkeypatch, draft=dict(DRAFT, toml=None))
+    with pytest.raises(Refused, match="run check first"):
+        write_actions.start(ctx, _inputs(CDC_DRY_RUN="1"), decide=decide)
+    ctx = _ctx(Deploy(), monkeypatch)
+    with pytest.raises(Refused, match="isn't the current one"):
+        write_actions.start(ctx, _inputs(CDC_DRY_RUN="1", CDC_DRAFT_SHA256="d" * 64), decide=decide)
+    with pytest.raises(Refused, match="set up already"):
+        write_actions.start(ctx, _inputs(CDC_DRY_RUN="1"), decide=decide, body={"stop": "done"})
+    out = write_actions.start(
+        _ctx(Deploy(refused=["a Flight of that name is someone else's"]), monkeypatch),
+        _inputs(CDC_DRY_RUN="1"), decide=decide,
+    )  # fmt: skip
+    assert out.full["status"] == "refused"
+
+
+@pytest.mark.parametrize(
+    "env, message",
+    [
+        (dict(CDC_DRY_RUN="1", CDC_CONFIRM="a" * 64), "real run only"),
+        (dict(CDC_PREVIEW_ID="6f1c0a52-3c1e-4b8e-9d0a-2f6a1c9b7e10"), "confirm digest"),
+        (dict(CDC_DRY_RUN="1", CDC_DRAFT_SHA256="xyz"), "CDC_DRAFT_SHA256"),
+    ],
+)
+def test_start_inputs(env, message):
+    with pytest.raises(setup_inputs.InputError, match=message):
+        _inputs(**env)
+
+
+def test_a_new_sources_plan_carries_the_password_warning_into_the_plan_lines():
+    """The real deploy plan of setup's own deploy file (the password-only form) for a new source:
+    its first create step carries the "set it before the first run" warning, and the public plan
+    lines show it, naming the secret and never a value."""
+    from test_deploy_flights import FakeMD
+
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import origin, setup_flight
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(
+        answers, org="my-org", package=origin.version(), tables=[("public", "orders")]
+    )
+    md = FakeMD(org="my-org", secrets=("cdc_shop_pg",))
+    planned = setup_flight.make_plan(None, md=md)(
+        "shop", dict(toml=toml, ca_files={}), disable_ingest=True
+    )
+    assert not planned["refused"]
+    warned = [w for s in planned["steps"] for w in s["warnings"]]
+    assert (
+        len(warned) == 1 and "read only a password from the Flights secret cdc_shop_pg" in warned[0]
+    )
+    lines = plan_text.plan_lines(
+        steps=planned["steps"], slot=planned["slot"], ingest_cron=planned["ingest_cron"],
+        backfills=[(t, None, False) for t in planned["tables"]],
+    )  # fmt: skip
+    assert sum("; warning: these Flights read only a password" in line for line in lines) == 1
+    assert not any("db.example.com" in line for line in lines)
+    assert planned["ingest_cron"] == "*/3 * * * *" and planned["tables"] == ["public.orders"]
+
+
+# --- discard after a failed start --------------------------------------------------------------
+
+
+def _deploy_db():
+    import duckdb
+
+    from cdc_flight.core.setup import store
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_deploy")
+    store.ensure(con)
+    return con
+
+
+def test_started_reads_what_start_did():
+    from cdc_flight.core.setup import store
+
+    con = _deploy_db()
+    assert store.started(con, "shop") == dict(ran=False, reached_preflight=False, flights=[])
+    # A refused start changed nothing.
+    store.record_run(
+        con, "r0", "shop", "start", False, {}, dict(status="refused", action="start"), "u"
+    )
+    assert store.started(con, "shop")["ran"] is False
+    # A start that created two Flights (the second's id not recorded) and failed at the deploy.
+    created = [
+        dict(name="cdc-shop-preflight", flight_id="f1"),
+        dict(name="cdc-shop-apply", flight_id=None),
+    ]
+    store.record_run(
+        con, "r1:created", "shop", store.START_CREATED, False, {}, dict(created=created), "u"
+    )
+    store.record_run(
+        con,
+        "r1",
+        "shop",
+        "start",
+        False,
+        {},
+        dict(status="failed", code="start_failed_deploy"),
+        "u",
+    )
+    got = store.started(con, "shop")
+    assert got["ran"] is True and got["reached_preflight"] is False
+    assert got["flights"] == [
+        dict(name="cdc-shop-apply", flight_id=None), dict(name="cdc-shop-preflight", flight_id="f1")
+    ]  # fmt: skip
+    # A second start that crashed with no record of its own: counted as having reached preflight.
+    store.record_run(con, "r2:created", "shop", store.START_CREATED, False, {},
+                     dict(created=[dict(name="cdc-shop-apply", flight_id="f2")]), "u")  # fmt: skip
+    got = store.started(con, "shop")
+    assert got["reached_preflight"] is True
+    assert dict(name="cdc-shop-apply", flight_id="f2") in got["flights"]
+
+
+class DiscardDeploy:
+    def __init__(self, store_state="would drop"):
+        self.calls, self.store_state = [], store_state
+
+    def registered(self, source):
+        return False
+
+    def slot_drop_statement(self, slot):
+        return f"SLOT({slot});"
+
+    def publication_drop_statement(self, publication):
+        return f"PUB({publication});"
+
+    def heartbeat_statement(self, heartbeat, source_id, publication=None):
+        return "HB;"
+
+    def role_drop_statement(self, role):
+        return f"ROLE({role});"
+
+    def delete_flight(self, fid, name):
+        self.calls.append(("delete", fid, name))
+        return "deleted"
+
+    def delete_flight_named(self, name):
+        self.calls.append(("delete_named", name))
+        return "deleted"
+
+    def delete_registry(self, source):
+        self.calls.append(("registry", source))
+        return 3
+
+    def drop_empty_store(self, source, *, dry_run):
+        self.calls.append(("store", dry_run))
+        return self.store_state if dry_run else "dropped"
+
+
+def _discard(monkeypatch, *, dry_run, began, deploy=None):
+    from cdc_flight.core.setup import read_actions, store
+
+    deploy = deploy or DiscardDeploy()
+    draft = dict(draft_sha256=SHA, answers={})
+    monkeypatch.setattr(store, "current", lambda con, source: (dict(draft), "pf1"))
+    monkeypatch.setattr(store, "started", lambda con, source: began)
+    monkeypatch.setattr(
+        store, "delete_source", lambda con, source: deploy.calls.append(("records",))
+    )
+    env = {"CDC_ACTION": "discard", "CDC_SOURCE_ID": "shop", "CDC_CONFIRM": "DISCARD shop"}
+    env.update(
+        {"CDC_DRY_RUN": "1"}
+        if dry_run
+        else {"CDC_PREVIEW_ID": "6f1c0a52-3c1e-4b8e-9d0a-2f6a1c9b7e10"}
+    )
+    decide, seen = _decider()
+    ctx = Context(con=None, run_id="r", user="owner_a", deploy=deploy)
+    return read_actions.discard(ctx, setup_inputs.parse(env), decide=decide), deploy, seen
+
+
+BEGAN = dict(
+    ran=True, reached_preflight=True,
+    flights=[dict(name="cdc-shop-ingest", flight_id="f2"), dict(name="cdc-shop-apply", flight_id=None)],
+)  # fmt: skip
+
+
+def test_discard_after_a_failed_start_dry_run_says_what_it_deletes(monkeypatch):
+    out, deploy, seen = _discard(monkeypatch, dry_run=True, began=BEGAN)
+    assert out.full["status"] == "would"
+    assert out.full["detail"] == (
+        'Discarding the setup of shop deletes the Flights setup deployed for it (the "Preflight" '
+        'Flight, the "Apply" Flight, the "Ingest" Flight), their run history, and its setup records '
+        "in the MotherDuck database cdc_deploy, and the empty change-log schema cdc_internal.shop. "
+        "No changes were captured into MotherDuck. Setup's preflight may have created the "
+        "replication slot md_cdc_shop on your PostgreSQL server; if it exists, it holds WAL until a "
+        "DBA drops it. Your PostgreSQL database also keeps what the setup script created. To remove "
+        "it, a DBA runs: SLOT(md_cdc_shop);\nPUB(md_cdc_shop_pub);\nHB;\nROLE(cdc_shop);."
+    )
+    # The preview binds the exact Flights it will delete.
+    assert seen[0]["started_flights"] == [
+        "cdc-shop-apply=None", "cdc-shop-ingest=f2", "cdc-shop-preflight=pf1"
+    ]  # fmt: skip
+    assert [c for c in deploy.calls if c[0] != "store"] == []  # a dry run deletes nothing
+
+
+def test_discard_after_a_failed_start_deletes_exactly_the_recorded_flights(monkeypatch):
+    out, deploy, _ = _discard(monkeypatch, dry_run=False, began=BEGAN)
+    assert out.full["code"] == "discard_ok" and out.clear
+    assert sorted(c for c in deploy.calls if c[0].startswith("delete")) == [
+        ("delete", "f2", "cdc-shop-ingest"), ("delete", "pf1", "cdc-shop-preflight"),
+        ("delete_named", "cdc-shop-apply"),
+    ]  # fmt: skip
+    assert ("registry", "shop") in deploy.calls and ("store", False) in deploy.calls
+    assert out.full["detail"].startswith(
+        "The setup of shop is discarded: the Flights setup deployed for it and its setup records in "
+        "cdc_deploy are deleted, and so is the empty change-log schema cdc_internal.shop. The table "
+        "cdc_ops.audit keeps a record. The replication slot md_cdc_shop may still exist on your "
+        "PostgreSQL server; if it does, it holds WAL until a DBA drops it. Your PostgreSQL database "
+        "still has the publication md_cdc_shop_pub,"
+    )
+
+
+def test_discard_after_a_start_that_stopped_at_the_deploy_has_no_slot_sentence(monkeypatch):
+    began = dict(BEGAN, reached_preflight=False)
+    out, _, _ = _discard(monkeypatch, dry_run=True, began=began, deploy=DiscardDeploy("absent"))
+    assert "replication slot" not in out.full["detail"] and "SLOT(" not in out.full["detail"]
+    assert "change-log schema" not in out.full["detail"]
+
+
+def test_discard_before_any_start_is_unchanged(monkeypatch):
+    out, deploy, _ = _discard(
+        monkeypatch, dry_run=True, began=dict(ran=False, reached_preflight=False, flights=[])
+    )
+    assert out.full["detail"].startswith(
+        'Discarding the setup of shop deletes its "Preflight" Flight and its setup records'
+    )
+    assert "SLOT(" not in out.full["detail"]
+
+
+def test_the_role_order_is_the_deploys():
+    from cdc_flight.core.setup import read_actions
+    from cdc_flight.deploy import deploy_flights
+
+    assert read_actions.COMMAND_ORDER == tuple(deploy_flights.ORDER)
+
+
+class RunCon:
+    """A connection that answers start's run statements: a run number, then the statuses given,
+    then the log lines."""
+
+    def __init__(self, statuses, lines):
+        self.statuses, self.lines, self.sent = list(statuses), lines, []
+
+    def execute(self, sql, params=None):
+        from cdc_flight.deploy import setup_flight
+
+        self.sent.append(sql)
+        if sql == setup_flight.RUN_FLIGHT_SQL:
+            self.result = [(7,)]
+        elif sql == setup_flight.RUN_STATUS_SQL:
+            self.result = [(self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0],)]
+        elif sql == setup_flight.RUN_LOG_SQL:
+            self.result = [(line,) for line in self.lines]
+        else:
+            raise AssertionError(sql)
+        return self
+
+    def fetchone(self):
+        return self.result[0]
+
+    def fetchall(self):
+        return self.result
+
+
+@pytest.mark.parametrize("pending", [None, "PENDING", "RUN_STATUS_RUNNING", "SOMETHING_NEW"])
+def test_start_waits_for_a_terminal_status(pending):
+    """start's run helper reads on only at SUCCEEDED, FAILED or CANCELLED (with or without the
+    RUN_STATUS_ prefix); anything else, unknown or NULL included, is still running."""
+    from cdc_flight.deploy import setup_flight
+
+    con = RunCon([pending, pending, "RUN_STATUS_SUCCEEDED"], ['{"status": "ready"}'])
+    got = setup_flight._run_and_read(con, "f", {}, wait=5, poll=0, statuses=("ready",))
+    assert got == {"status": "ready"}
+    assert con.sent.count(setup_flight.RUN_STATUS_SQL) == 3
+    still = RunCon([pending], [])
+    assert setup_flight._run_and_read(
+        still, "f", {}, wait=0.05, poll=0.01, statuses=("ready",)
+    ) == {"status": "still_running"}
+
+
+def test_start_records_each_flight_it_creates_before_the_registry():
+    """D4: start's apply, over the deploy tests' FakeMD, records each Flight's name before creating
+    it and its id after, in this run's ':created' row; discard reads them back with
+    store.started, every one with its id."""
+    from test_deploy_flights import FakeMD
+
+    from cdc_flight.core.setup import store
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import origin, setup_flight
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    class ShopMD(FakeMD):
+        def __init__(self):
+            super().__init__(org="my-org", secrets=("cdc_shop_pg",))
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(
+        answers, org="my-org", package=origin.version(), tables=[("public", "orders")]
+    )
+    draft = dict(toml=toml, ca_files={})
+    planned = setup_flight.make_plan(None, md=ShopMD())("shop", draft, disable_ingest=True)
+    con = _deploy_db()
+    applied = setup_flight.make_apply(con, "run-1", "shop", "owner", md=ShopMD())(
+        "shop", draft, expect=planned["digest"], disable_ingest=True
+    )
+    assert applied["result"] == "ok", applied
+    started = store.started(con, "shop")
+    assert started["ran"] is True
+    names = [f["name"] for f in started["flights"]]
+    assert len(names) == len(planned["steps"]) and all(f["flight_id"] for f in started["flights"])
+    assert sorted(names) == sorted(f"cdc-shop-{s['command']}" for s in planned["steps"])
+
+
+@pytest.mark.parametrize("stage", ["after_initialize", "before_register", "after_register"])
+def test_a_failed_first_preflight_is_discardable_and_the_source_provisions_again(
+    monkeypatch, stage
+):
+    """D5, on a local store: the first preflight (bootstrap) fails at `stage`. Before registration
+    the source isn't registered and discard's store step drops the empty schema, after which the
+    same source id provisions cleanly (no "incomplete bootstrap" refusal). After registration the
+    source counts as registered, so discard refuses and the store is kept."""
+    from dataclasses import replace
+
+    import duckdb
+    from test_format2_protocol import config
+    from test_format3_protocol import binding as binding3
+
+    from cdc_flight.core.actions.delete_source import registered as has_source_row
+    from cdc_flight.core.log import bootstrap as provisioning
+    from cdc_flight.deploy import setup_flight
+    from cdc_flight.sources.postgres import preflight
+    from cdc_flight.sources.postgres import stream as pg_stream
+    from cdc_flight.sources.postgres.adapter import PostgresAdapter
+    from cdc_flight.sources.postgres.preflight import SourceInfo
+
+    monkeypatch.setattr(pg_stream, "source_binding", lambda cfg: (binding3(), 16))
+
+    def check(configured, **kwargs):
+        if kwargs.get("rehearse"):
+            return None
+        return SourceInfo(("system", 1), 98765, [], 900, [], created={"slot": True})
+
+    monkeypatch.setattr(preflight, "check", check)
+
+    def fail(current):
+        if current == stage:
+            raise RuntimeError(stage)
+
+    with duckdb.connect() as con:
+        cfg = replace(config(), database="memory")
+        with pytest.raises(RuntimeError, match=stage):
+            provisioning.bootstrap_log(
+                con, cfg, create_objects=True, fault=fail, adapter=PostgresAdapter()
+            )
+
+        def registered():
+            have = con.execute(
+                "SELECT 1 FROM duckdb_tables() WHERE database_name = 'memory' AND schema_name = ? "
+                "AND table_name = 'source'",
+                [cfg.source_id],
+            ).fetchall()
+            prefix = f'"memory"."{cfg.source_id}".'
+            return bool(have) and has_source_row(
+                lambda sql: con.execute(sql.replace("{s}", prefix))
+            )
+
+        drop = setup_flight.make_drop_empty_store(con, "memory")
+        if stage == "after_register":
+            assert registered() is True
+            assert drop(cfg.source_id, dry_run=True) == "kept: registered"
+            return
+        assert registered() is False
+        assert drop(cfg.source_id, dry_run=True) == "would drop"
+        assert drop(cfg.source_id, dry_run=False) == "dropped"
+        assert drop(cfg.source_id, dry_run=False) == "absent"
+        log, _ = provisioning.bootstrap_log(
+            con, cfg, create_objects=True, adapter=PostgresAdapter()
+        )
+        assert registered() is True and log.checkpoint() == 98765
+
+
+def test_a_deploy_that_fails_at_the_registry_keeps_its_record_of_the_flights():
+    """D5, the deploy's fault point: the Flights are created and read back, then the registry write
+    fails. start's apply reports it (not ok), and every created Flight is in the run's record,
+    so discard can delete them though no registry row names them."""
+    from test_deploy_flights import FakeMD
+
+    from cdc_flight.core.setup import store
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import origin, setup_flight
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    class FailingRegistry(FakeMD):
+        def __init__(self):
+            super().__init__(org="my-org", secrets=("cdc_shop_pg",))
+            self.registry = RuntimeError("injected before the registry write")
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(
+        answers, org="my-org", package=origin.version(), tables=[("public", "orders")]
+    )
+    draft = dict(toml=toml, ca_files={})
+    planned = setup_flight.make_plan(None, md=FailingRegistry())("shop", draft, disable_ingest=True)
+    con = _deploy_db()
+    applied = setup_flight.make_apply(con, "run-2", "shop", "owner", md=FailingRegistry())(
+        "shop", draft, expect=planned["digest"], disable_ingest=True
+    )
+    assert applied["result"] != "ok"
+    flights = store.started(con, "shop")["flights"]
+    assert len(flights) == len(planned["steps"]) and all(f["flight_id"] for f in flights)
+
+
+def test_start_runs_only_a_flight_it_deployed(monkeypatch):
+    """A registry id is run only if MotherDuck still shows it with the deployed name and this user
+    as owner (as discard's delete checks): a stale or tampered row can't make start run another
+    Flight."""
+    from cdc_flight.core.runtime import flight_schedules
+    from cdc_flight.deploy import setup_flight
+
+    class Con:
+        def execute(self, sql, params=None):
+            assert sql.startswith("SELECT flight_id FROM")
+            self.row = ("f-1",)
+            return self
+
+        def fetchone(self):
+            return self.row
+
+    for shown, expect in [
+        (("cdc-shop-backfill", "owner_a", "ACTIVE"), "f-1"),
+        (("cdc-shop-backfill", "someone_else", "ACTIVE"), None),
+        (("cdc-other-backfill", "owner_a", "ACTIVE"), None),
+    ]:
+        monkeypatch.setattr(flight_schedules, "_get", lambda con, fid, shown=shown: shown)
+        assert setup_flight._flight_of(Con(), "shop", "backfill", "owner_a") == expect
+
+    def gone(con, fid):
+        raise RuntimeError("Flight not found")
+
+    monkeypatch.setattr(flight_schedules, "_get", gone)
+    assert setup_flight._flight_of(Con(), "shop", "backfill", "owner_a") is None
+
+
+def test_the_slot_drop_touches_only_this_databases_pgoutput_slot(pg_dsn):
+    """Slot names are cluster-wide: discard's guarded slot drop, run in another database, leaves a
+    same-named slot alone; run in the slot's own database, it drops it."""
+    import uuid
+
+    import psycopg2
+    from conftest import private_database
+
+    from cdc_flight.sources.postgres.capture_objects import slot_drop_statement
+
+    slot = f"md_cdc_t{uuid.uuid4().hex[:10]}"
+    with (
+        private_database(pg_dsn, "cdc_p0_slot_a") as dsn_a,
+        private_database(pg_dsn, "cdc_p0_slot_b") as dsn_b,
+    ):
+        a = psycopg2.connect(dsn_a)
+        a.autocommit = True
+        b = psycopg2.connect(dsn_b)
+        b.autocommit = True
+        try:
+            a.cursor().execute("SELECT pg_create_logical_replication_slot(%s, 'pgoutput')", [slot])
+            b.cursor().execute(slot_drop_statement(slot))  # another database: kept
+            cur = a.cursor()
+            cur.execute("SELECT count(*) FROM pg_replication_slots WHERE slot_name = %s", [slot])
+            assert cur.fetchone()[0] == 1
+            cur.execute(slot_drop_statement(slot))  # its own database: dropped
+            cur.execute("SELECT count(*) FROM pg_replication_slots WHERE slot_name = %s", [slot])
+            assert cur.fetchone()[0] == 0
+        finally:
+            a.close()
+            b.close()
+
+
+def test_a_deploy_refusal_in_the_plan_is_a_refusal_not_an_escape():
+    """The deploy's refusals are SystemExit (a missing Flights secret here): make_plan returns them
+    as `refused`, so start records the run instead of escaping main's handling."""
+    from test_deploy_flights import FakeMD
+
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import origin, setup_flight
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(
+        answers, org="my-org", package=origin.version(), tables=[("public", "orders")]
+    )
+    planned = setup_flight.make_plan(None, md=FakeMD(org="my-org", secrets=()))(
+        "shop", dict(toml=toml, ca_files={}), disable_ingest=True
+    )
+    assert planned["digest"] is None and planned["steps"] == []
+    assert len(planned["refused"]) == 1 and "cdc_shop_pg" in planned["refused"][0]
+
+
+def _shop_setup():
+    from test_deploy_flights import FakeMD
+
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import origin
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    class ShopMD(FakeMD):
+        def __init__(self):
+            super().__init__(org="my-org", secrets=("cdc_shop_pg",))
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(
+        answers, org="my-org", package=origin.version(), tables=[("public", "orders")]
+    )
+    return ShopMD(), dict(toml=toml, ca_files={})
+
+
+def _ingest(md):
+    [flight] = [f for f in md.flights_.values() if f["summary"]["flight_name"] == "cdc-shop-ingest"]
+    return flight["summary"]["schedule_cron"]
+
+
+def test_starts_two_applies_end_to_end_over_one_md():
+    """Over ONE FakeMD: the held plan's apply creates the ingest Flight with no schedule and saves
+    the held revision (its first line says what it is; exported, it plans to the same digest);
+    the real file's plan is then exactly the ingest Flight's schedule update, and its apply turns
+    ingest on and saves the real file as the latest revision."""
+    from cdc_flight.deploy import deploy_flights, origin, setup_flight
+    from cdc_flight.deploy.setup_file import HELD_MARK
+
+    md, draft = _shop_setup()
+    con = _deploy_db()
+    plan = setup_flight.make_plan(None, md=md)
+    apply = setup_flight.make_apply(con, "run-e2e", "shop", "owner", md=md)
+
+    first = plan("shop", draft, disable_ingest=True)
+    assert first["ingest_cron"] == "*/3 * * * *"  # plan_lines show the real cron
+    assert apply("shop", draft, expect=first["digest"], disable_ingest=True)["result"] == "ok"
+    assert _ingest(md) is None  # unscheduled until preflight is ready
+    [held] = md.files["shop"]
+    assert held.toml.startswith(HELD_MARK + "\n") and "enabled = false" in held.toml
+    # The mark is the held copy's alone: once, as its first line; never in the owner's file.
+    assert held.toml.count(HELD_MARK) == 1 and HELD_MARK not in draft["toml"]
+    # The held revision, exported, plans to the digest the owner approved.
+    exported = deploy_flights.load_source_text(held.toml, {})
+    md2, _ = _shop_setup()
+    assert (
+        deploy_flights.run(md2, exported, origin.version(), apply=False, diff=False).summary[
+            "digest"
+        ]
+        == first["digest"]
+    )
+
+    second = plan("shop", draft, disable_ingest=False)
+    changed = [s for s in second["steps"] if s["action"] != "unchanged"]
+    assert [(s["command"], s["action"], s["fields"]) for s in changed] == [
+        ("ingest", "update", ["schedule"])
+    ]
+    assert apply("shop", draft, expect=second["digest"], disable_ingest=False)["result"] == "ok"
+    assert _ingest(md) == "*/3 * * * *"
+    assert [r.toml for r in md.files["shop"]] == [held.toml, draft["toml"]]
+
+
+def test_a_failure_between_the_applies_leaves_the_self_describing_held_revision():
+    """start fails after the held apply (preflight not ready): the latest saved revision is the
+    held copy, whose first line says it isn't the owner's file; the registry rows exist (discard
+    removes them). A later start's real apply saves the real file."""
+    from cdc_flight.deploy import setup_flight
+    from cdc_flight.deploy.setup_file import HELD_MARK
+
+    md, draft = _shop_setup()
+    con = _deploy_db()
+    first = setup_flight.make_plan(None, md=md)("shop", draft, disable_ingest=True)
+    setup_flight.make_apply(con, "r1", "shop", "owner", md=md)(
+        "shop", draft, expect=first["digest"], disable_ingest=True
+    )
+    # ... preflight fails here: the exported latest revision is the held copy, and says so.
+    latest = md.files["shop"][-1]
+    assert latest.toml.splitlines()[0] == HELD_MARK
+    assert md.registered and md.registered[-1][0] == "shop"
+    # A fresh start: its held plan is unchanged, then the real apply saves the real file.
+    again = setup_flight.make_plan(None, md=md)("shop", draft, disable_ingest=False)
+    setup_flight.make_apply(con, "r2", "shop", "owner", md=md)(
+        "shop", draft, expect=again["digest"], disable_ingest=False
+    )
+    assert md.files["shop"][-1].toml == draft["toml"] and _ingest(md) == "*/3 * * * *"
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("[ingest]\nenabled = false\n", "doesn't enable the ingest Flight once"),
+        ("[logs]\nenabled = true\n", "has no \\[ingest\\] section"),
+        ("[ingest]\nenabled = true\n[ingest2]\n[ingest]\nenabled = true\n", "more than one"),
+        (
+            __import__("cdc_flight.deploy.setup_file", fromlist=["x"]).HELD_MARK
+            + "\n[ingest]\nenabled = true\n",
+            "already setup's held step",
+        ),
+    ],
+)
+def test_hold_ingest_is_strict(text, message):
+    from cdc_flight.deploy.setup_file import SetupFileError, hold_ingest
+
+    with pytest.raises(SetupFileError, match=message):
+        hold_ingest(text)
+
+
+def test_hold_ingest_touches_only_the_ingest_section():
+    """Only [ingest]'s enabled changes: a [logs] or [destructive] `enabled = true` stays."""
+    from cdc_flight.deploy.setup_file import HELD_MARK, hold_ingest
+
+    text = (
+        "a = 1\n[logs]\nenabled = true\n[ingest]\nenabled = true\n[destructive]\nenabled = true\n"
+    )
+    assert hold_ingest(text) == HELD_MARK + "\n" + text.replace(
+        "[ingest]\nenabled = true", "[ingest]\nenabled = false"
+    )
+
+
+def test_a_hand_edited_file_whose_held_copy_differs_more_is_refused(monkeypatch):
+    """Canary: if the held transform ever changed more than ingest.enabled, start refuses."""
+    from cdc_flight.deploy import setup_file, setup_flight
+
+    md, draft = _shop_setup()
+    monkeypatch.setattr(
+        setup_file, "hold_ingest",
+        lambda toml: toml.replace("enabled = true", "enabled = false"),  # also turns [destructive] off
+    )  # fmt: skip
+    with pytest.raises(Refused, match="differs from the draft's beyond the ingest Flight"):
+        setup_flight.make_plan(None, md=md)("shop", draft, disable_ingest=True)
+
+
+def test_preflight_waits_only_for_the_runs_time_left(monkeypatch):
+    """The preflight wait is the run's time left minus what the rest of start needs."""
+    deploy = Deploy(left=[400, 400, 400, 400])
+    _real(_ctx(deploy, monkeypatch))
+    assert ("preflight", 400 - write_actions.RESERVE_S) in deploy.calls
+
+
+def test_no_time_left_for_preflight_stops_with_a_recorded_failure(monkeypatch):
+    deploy = Deploy(left=[write_actions.RESERVE_S + 10], registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["code"] == "start_failed_preflight" and out.public["state"] == "failed"
+    assert not any(c[0] == "preflight" for c in deploy.calls)
+    assert "no time left to wait for preflight" in out.full["detail"]
+
+
+def test_no_time_left_for_the_next_backfill_stops_with_a_recorded_failure(monkeypatch):
+    deploy = Deploy(left=[400, 5])
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["code"] == "start_failed_backfill" and out.public["state"] == "failed"
+    assert out.public["progress"]["backfills"] == ["public.orders"]
+    assert "no time left to start the backfill of public.shared" in out.full["detail"]
+
+
+def test_preflight_still_running_says_it_may_still_finish(monkeypatch):
+    deploy = Deploy(preflight=dict(status="still_running", slot_created=True), registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert (
+        "preflight was still running when this run's wait ended; it may still finish"
+        in (out.full["detail"])
+    )
+
+
+def test_a_failure_between_the_applies_names_the_held_revision(monkeypatch):
+    deploy = Deploy(preflight=dict(status="failed", slot_created=True), registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["held_revision"] == "1"
+    assert write_actions.HELD_NOTE.format(n="1") in out.full["detail"]
+    # Once the ingest Flight is on, the real file is the latest revision: no note.
+    on = Deploy(apply_results=["ok", "ok"], backfill_ok=False)
+    assert "held step" not in _real(_ctx(on, monkeypatch)).full["detail"]
+
+
+def test_a_failed_deploy_with_nothing_done_leaves_out_already_done(monkeypatch):
+    deploy = Deploy(apply_results=["failed"], registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["detail"].startswith("Setup stopped at the deploy: the deploy ended failed. ")
+    assert "Already done" not in out.full["detail"] and "nothing" not in out.full["detail"]
+
+
+@pytest.mark.parametrize(
+    "statuses, started", [(["PENDING", "QUEUED", "RUN_STATUS_RUNNING"], True), (["PENDING"], False)]
+)
+def test_wait_started_waits_until_a_run_leaves_pending(statuses, started):
+    from cdc_flight.deploy import setup_flight
+
+    con = RunCon(statuses, [])
+    assert setup_flight.make_wait_started(con, poll=0)(("f", 7), wait=0.05) is started
+
+
+def test_preflight_wait_never_exceeds_its_budget(monkeypatch):
+    from cdc_flight.deploy import setup_flight
+
+    seen = []
+    monkeypatch.setattr(setup_flight, "_flight_of", lambda *a: "f")
+    monkeypatch.setattr(
+        setup_flight,
+        "_run_and_read",
+        lambda con, f, c, *, wait, poll, statuses: seen.append(wait) or {},
+    )
+    run = setup_flight.make_run_preflight(None, "owner", wait=300)
+    run("shop")
+    run("shop", wait=1000)
+    run("shop", wait=90)
+    assert seen == [300, 300, 90]
+
+
+def test_the_held_text_passes_the_deploys_own_credential_scan(monkeypatch):
+    """The held text (HELD_MARK line included) is what's loaded, so the deploy's raw-line
+    credential scan runs on it: a scan hit in the held text refuses the plan."""
+    from cdc_flight.deploy import deploy_flights, setup_file, setup_flight
+
+    md, draft = _shop_setup()
+    scanned = []
+    real_scan = deploy_flights.scan_text
+    monkeypatch.setattr(
+        deploy_flights, "scan_text", lambda t, e=(): scanned.append(t) or real_scan(t, e)
+    )
+    setup_flight.make_plan(None, md=md)("shop", draft, disable_ingest=True)
+    assert any(t.startswith(setup_file.HELD_MARK) for t in scanned)
+
+
+# ---- status's fail-safe for start's backfills ---------------------------------------------------
+
+
+def _done_body(code="start_ok", unconfirmed=()):
+    from cdc_flight.core.setup import public
+
+    update = dict(
+        stop="done", state="ok", code=code, next_actor="owner", registered=True,
+        progress=dict(flights=True, slot=True, ingest_on=True, backfills=["public.orders", "public.shared"]),
+        unconfirmed=list(unconfirmed),
+    )  # fmt: skip
+    return public.body({}, update, at="2026-12-11 00:00:00+00")
+
+
+class StatusDeploy:
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def backfills_unconfirmed(self, source, tables, *, since):
+        self.asked.append((source, tuple(tables), since))
+        return self.answer
+
+
+def _status(deploy, body):
+    from cdc_flight.core.setup import read_actions
+
+    ctx = Context(con=None, run_id="r", user="owner_a", deploy=read_actions.Deploy(**{
+        "backfills_unconfirmed": deploy.backfills_unconfirmed,
+    }))  # fmt: skip
+    inputs = setup_inputs.parse({"CDC_ACTION": "status", "CDC_SOURCE_ID": "shop"})
+    return read_actions.status(ctx, inputs, rows={"shop": body})
+
+
+def test_status_flags_a_backfill_that_never_started():
+    from cdc_flight.core.setup import public, read_actions
+
+    deploy = StatusDeploy(["public.shared"])
+    out = _status(deploy, _done_body())
+    assert deploy.asked == [("shop", ("public.orders", "public.shared"), "2026-12-11 00:00:00+00")]
+    assert (
+        out.full["code"] == "backfill_unconfirmed" and out.public["code"] == "backfill_unconfirmed"
+    )
+    assert out.public["unconfirmed"] == ["public.shared"]
+    assert out.full["detail"] == read_actions.BACKFILL_UNCONFIRMED.format(table="public.shared")
+    assert public.body(_done_body(), out.public, at="x")["unconfirmed"] == ["public.shared"]
+
+
+def test_status_waits_30_minutes_and_says_nothing_when_all_started():
+    assert _status(StatusDeploy(None), _done_body()).public is None  # under 30 minutes
+    assert _status(StatusDeploy([]), _done_body()).public is None  # all started
+
+
+def test_status_clears_the_flag_once_every_backfill_started():
+    deploy = StatusDeploy([])
+    out = _status(deploy, _done_body("backfill_unconfirmed", ["public.shared"]))
+    assert deploy.asked[0][2] is None  # no age check once flagged
+    assert out.public == dict(code="start_ok", unconfirmed=[]) and out.full["code"] == "start_ok"
+
+
+def test_backfills_unconfirmed_reads_apply_status(monkeypatch):
+    """On a local DuckDB with a cdc_ops.apply_status table: a table with no row, or not_started,
+    is unconfirmed; any other state counts as started."""
+    import duckdb
+
+    from cdc_flight import ops_schema
+    from cdc_flight.deploy import setup_flight
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
+    # The real cdc_ops DDL (ops_schema), so a renamed column fails here.
+    con.execute(
+        f"CREATE TABLE {setup_flight.OPS}.main.apply_status ({ops_schema.APPLY['apply_status']})"
+    )
+    con.execute(
+        f"INSERT INTO {setup_flight.OPS}.main.apply_status "
+        "(source_id, relation_id, schema_name, table_name, state) VALUES "
+        "('shop',1,'public','orders','applying'), ('shop',2,'public','shared','not_started'), "
+        "('other',3,'public','items','applying')"
+    )
+    monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
+    check = setup_flight.make_backfills_unconfirmed(con)
+    tables = ["public.orders", "public.shared", "public.items"]
+    assert check("shop", tables) == ["public.shared", "public.items"]
+    assert check("shop", tables, since="2999-01-01 00:00:00+00") is None
+    assert check("shop", tables, since="2000-01-01 00:00:00+00") == [
+        "public.shared",
+        "public.items",
+    ]
+
+
+def test_start_statements_on_cdc_ops_bind_to_its_real_tables():
+    """The START_STATEMENTS that read cdc_ops tables (not MD_* functions, so the remote binding
+    check doesn't DESCRIBE them) bind here against ops_schema's own DDL."""
+    import duckdb
+
+    from cdc_flight import ops_schema
+    from cdc_flight.deploy import setup_flight
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
+    for name, cols in {**ops_schema.APPLY, **ops_schema.FLIGHTS}.items():
+        con.execute(f"CREATE TABLE {setup_flight.OPS}.main.{name} ({cols})")
+    ops = setup_flight.OPS
+    con.execute(
+        f"INSERT INTO {ops}.main.apply_status (source_id, relation_id, schema_name, table_name, "
+        "state) VALUES ('shop',1,'public','orders','applying'), ('shop',2,'public','t','not_started')"
+    )
+    con.execute(
+        f"INSERT INTO {ops}.main.flights (source_id, command, flight_id) VALUES "
+        "('shop','preflight','00000000-0000-0000-0000-000000000001'), "
+        "('shop','ingest','00000000-0000-0000-0000-000000000002')"
+    )
+
+    def run(key, params=None):
+        sql, sample = setup_flight.START_STATEMENTS[key]
+        return con.execute(sql.replace("{ops}", ops), params or sample).fetchall()
+
+    assert run("backfill_seen") == [("public.orders",)]
+    assert run("flight_of") == [("00000000-0000-0000-0000-000000000001",)]
+    assert run("since", ["2000-01-01 00:00:00+00"]) == [(True,)]
+    assert run("since", ["2999-01-01 00:00:00+00"]) == [(False,)]
+
+
+def test_hold_ingest_of_setups_own_file_adds_exactly_the_mark_and_the_one_value():
+    """On deploy_file_text's real output: no mark in the owner's file; the held copy is it with
+    HELD_MARK as a new first line and only [ingest]'s enabled changed."""
+    from cdc_flight.deploy.setup_file import HELD_MARK, hold_ingest
+
+    _, draft = _shop_setup()
+    real = draft["toml"]
+    held = hold_ingest(real)
+    assert HELD_MARK not in real and held.count(HELD_MARK) == 1
+    first, rest = held.split("\n", 1)
+    assert first == HELD_MARK
+    changed = [(a, b) for a, b in zip(real.split("\n"), rest.split("\n"), strict=True) if a != b]
+    assert changed == [("enabled = true", "enabled = false")]
+    start = real.split("\n").index("[ingest]")
+    assert rest.split("\n").index("enabled = false") > start

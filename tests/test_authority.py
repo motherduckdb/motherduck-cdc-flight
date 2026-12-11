@@ -399,9 +399,10 @@ def test_trigger_targets_match_config_owner_settings_and_the_runtime_id():
         for c in s["commands"]
     }
     # The Setup Flight creates the source's "Preflight" Flight (MD.create, executed for setup) and
-    # runs it in report mode: its only trigger, to a Flight it made itself.
+    # runs it in report mode; start deploys the source's Flights and runs the Preflight and Backfill
+    # Flights it made: its only triggers, each to a Flight it created itself.
     creators = {
-        c: {"preflight"}
+        c: {"preflight", "backfill"}
         for s in AUTHORITY["sites"]
         if s["kind"] == "md_create" and s["token"] == "FLIGHT" and s["effect"] == "executes"
         for c in s["commands"]

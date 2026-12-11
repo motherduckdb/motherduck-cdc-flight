@@ -127,6 +127,8 @@ CORE_NEUTRAL_FILES = {
         "setup/public.py",
         "setup/read_actions.py",
         "setup/store.py",
+        "setup/plan_text.py",
+        "setup/write_actions.py",
     )
 }
 DIVE_FILES = {"dive/index.html", "dive/gallery.html", "dive/queries.snapshot.json"}

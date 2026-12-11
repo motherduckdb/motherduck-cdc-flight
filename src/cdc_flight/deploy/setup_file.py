@@ -60,19 +60,76 @@ def deploy_file_text(answers, *, org, package, tables, for_check=False):
         )
     lines += [
         "",
+        # The password-only form: the connection is named here, and the secret's one key,
+        # PASSWORD, holds only the password the person typed into MotherDuck's secret form.
         "[postgres]",
         f"secret = {_q(answers.secret)}",
-        'key = "DSN"',
+        f"host = {_q(answers.host)}",
+        f"port = {answers.port}",
+        f"database = {_q(answers.database)}",
+        f"user = {_q(answers.role)}",
         "",
         "[preflight]",
         *(["tables = [" + ", ".join(_q(n) for n in names) + "]"] if names else []),
         "create_objects = true",
         "",
+        # On: setup's start holds the schedule off for its first apply (disable_ingest) and turns
+        # it on with a second apply of this same file once preflight is ready.
         "[ingest]",
-        "enabled = false",
+        "enabled = true",
         "",
         "[destructive]",
         "enabled = true",
         "",
     ]
     return "\n".join(lines)
+
+
+# The held text's first line, so a revision saved from it says what it is when exported with
+# `cdc-flight-deploy file` (owner-facing: the draft wording pending the user's approval).
+HELD_MARK = (
+    "# Setup's held step: this file was applied with the ingest Flight off until preflight passed. "
+    "It isn't your deploy file: running setup's start again applies your file, with the ingest "
+    "Flight on."
+)
+
+
+def _ingest_bounds(lines):
+    """(start, end) of the [ingest] table's lines (header excluded), or None."""
+    start = None
+    for i, line in enumerate(lines):
+        header = line.strip()
+        if header.startswith("[") and header.endswith("]"):
+            if start is not None:
+                return start, i
+            if header == "[ingest]":
+                start = i + 1
+    return (start, len(lines)) if start is not None else None
+
+
+def hold_ingest(toml):
+    """Setup's deploy file with the ingest Flight's schedule held off: start's first apply. A
+    exact, section-scoped transform: HELD_MARK as a new first line, and the `enabled` key inside
+    [ingest] set to false; nothing else changes. A second apply of the real file then changes
+    exactly the ingest Flight's schedule. The deploy side also checks, by parsing both, that the
+    loaded sources differ only in ingest_enabled. Both texts are saved as revisions: the held one
+    says what it is."""
+    if HELD_MARK in toml:
+        raise SetupFileError("not setup's deploy file: it's already setup's held step")
+    lines = toml.split("\n")
+    if sum(line.strip() == "[ingest]" for line in lines) > 1:
+        raise SetupFileError("not setup's deploy file: it has more than one [ingest] section")
+    bounds = _ingest_bounds(lines)
+    if bounds is None:
+        raise SetupFileError("not setup's deploy file: it has no [ingest] section")
+    hits = [
+        i
+        for i in range(*bounds)
+        if lines[i].split("#")[0].strip().replace(" ", "") == "enabled=true"
+    ]
+    if len(hits) != 1:
+        raise SetupFileError(
+            "not setup's deploy file: its [ingest] section doesn't enable the ingest Flight once"
+        )
+    lines[hits[0]] = "enabled = false"
+    return HELD_MARK + "\n" + "\n".join(lines)

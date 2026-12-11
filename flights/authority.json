@@ -401,6 +401,11 @@
           "target": "preflight",
           "source": "created",
           "key": "preflight"
+        },
+        {
+          "target": "backfill",
+          "source": "created",
+          "key": "backfill"
         }
       ],
       "network": [
@@ -1461,6 +1466,15 @@
       "note": "discard's DBA line for the source's own publication, printed for the owner (never executed)"
     },
     {
+      "kind": "pg_write",
+      "module": "sources.postgres.capture_objects",
+      "function": "slot_drop_statement",
+      "token": "drop_slot",
+      "effect": "message",
+      "commands": [],
+      "note": "discard's DBA line after a failed start: the guarded drop of the slot setup's preflight may have created, printed for the owner (never executed)"
+    },
+    {
       "kind": "run_flight",
       "module": "deploy.setup_flight",
       "function": "make_run_report.run_report",
@@ -1470,6 +1484,17 @@
         "setup"
       ],
       "note": "check runs the Preflight Flight it created (by the id it read back) with CDC_CREATE_OBJECTS=report"
+    },
+    {
+      "kind": "run_flight",
+      "module": "deploy.setup_flight",
+      "function": "<module>",
+      "token": "MD_RUN_FLIGHT",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "RUN_FLIGHT_SQL, start's one run statement: it runs the source's Preflight Flight it deployed (as deployed) and its Backfill Flight once per keyed table (CDC_BACKFILL_TABLE), each by the id cdc_ops.flights holds for this source"
     },
     {
       "kind": "tls_probe",

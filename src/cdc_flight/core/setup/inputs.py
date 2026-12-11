@@ -7,6 +7,9 @@ Each action has its own preview rule:
 - `reach` and `status`: one run, no preview.
 - `draft`, `check` and `discard`: a dry run, then the real run with CDC_PREVIEW_ID (the dry run's
   run id) within 15 minutes, spent once. `discard` sends its confirmation on both runs.
+- `start`: its dry run is the plan; the real run sends the dry run's confirm digest
+  (CDC_CONFIRM, real run only) with its preview. CDC_DRAFT_SHA256 is optional: blank takes the
+  source's latest draft.
 """
 
 import json
@@ -40,7 +43,9 @@ ACTIONS = {
     "check": (("CDC_SOURCE_ID",), (), "previewed"),
     "status": ((), ("CDC_SOURCE_ID", "CDC_BACK_TO", "CDC_ITEMS"), "none"),
     "discard": (("CDC_SOURCE_ID", "CDC_CONFIRM"), (), "previewed"),
+    "start": (("CDC_SOURCE_ID",), ("CDC_DRAFT_SHA256", "CDC_CONFIRM"), "previewed"),
 }
+SHA256 = re.compile(r"[0-9a-f]{64}")
 SOURCE_ID = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 MAX_ANSWERS = 16 * 1024
 
@@ -57,6 +62,7 @@ class SetupInputs:
     answers: dict | None = field(default=None, repr=False)
     back_to: str | None = None
     items: tuple = ()
+    draft_sha256: str | None = None
     supplied: tuple = ()  # the keys given, by name only (the public audit's `fields`)
 
 
@@ -131,6 +137,15 @@ def parse(environ):
     if back_to is not None and source is None:
         raise InputError("CDC_BACK_TO needs CDC_SOURCE_ID")
     items = _items(raw["CDC_ITEMS"]) if raw["CDC_ITEMS"] else ()
+    draft_sha = raw["CDC_DRAFT_SHA256"] or None
+    if draft_sha is not None and not SHA256.fullmatch(draft_sha):
+        raise InputError("CDC_DRAFT_SHA256 must be a draft's sha256 (64 lowercase hex)")
+    if action == "start":
+        # real_run_only: the dry run returns the digest; only the real run sends it.
+        if dry_run and raw["CDC_CONFIRM"]:
+            raise InputError("CDC_CONFIRM is sent on start's real run only; leave it blank")
+        if not dry_run and not SHA256.fullmatch(raw["CDC_CONFIRM"]):
+            raise InputError("CDC_CONFIRM must be the dry run's confirm digest (64 lowercase hex)")
     supplied = tuple(sorted(k for k in KEYS if raw[k] != ""))
     return SetupInputs(
         action,
@@ -143,5 +158,6 @@ def parse(environ):
         answers,
         back_to,
         items,
+        draft_sha,
         supplied,
     )

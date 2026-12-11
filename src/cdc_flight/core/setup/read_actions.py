@@ -27,10 +27,11 @@ TLS_REFUSED = (
 TLS_DISCARD = " To remove its setup records, ask the agent to discard the setup."
 WHY_CA_UNKNOWN = "setup has no CA to verify a self-managed server's certificate against"
 # The org slug fills <slug> when the answers carry it; otherwise the agent fills it from the
-# org's URL. Today's secret holds the role's DSN (key DSN).
+# org's URL. The secret holds only the role's password (key PASSWORD): the deploy file names the
+# connection (the password-only form).
 SECRET_LINK = (
     "https://app.motherduck.com/org/{slug}/settings/secrets?action=create&type=flights"
-    "&name={secret}&params=DSN"
+    "&name={secret}&params=PASSWORD"
 )
 WHY_UNTRUSTED = "its TLS certificate isn't signed by the {ca} CA, so MotherDuck can't verify it"
 CA_NAMES = {"rds": "Amazon RDS", "aurora": "Amazon RDS", "supabase": "Supabase"}
@@ -47,6 +48,33 @@ DISCARD_DONE = (
     'The setup of {source} is discarded: its "Preflight" Flight and its setup records in cdc_deploy '
     "are deleted. The table cdc_ops.audit keeps a record. {left}"
 )
+# After a failed start (start ran; preflight never registered the source): approved texts,
+# verbatim, with their optional clauses.
+DISCARD_STARTED_DRY_RUN = (
+    "Discarding the setup of {source} deletes the Flights setup deployed for it ({flights}), their "
+    "run history, and its setup records in the MotherDuck database cdc_deploy{schema}. No changes "
+    "were captured into MotherDuck.{slot} Your PostgreSQL database also keeps what the setup "
+    "script created. To remove it, a DBA runs: {dba}."
+)
+SCHEMA_DRY_RUN = ", and the empty change-log schema {database}.{source}"
+SLOT_DRY_RUN = (
+    " Setup's preflight may have created the replication slot md_cdc_{source} on your PostgreSQL "
+    "server; if it exists, it holds WAL until a DBA drops it."
+)
+DISCARD_STARTED_DONE = (
+    "The setup of {source} is discarded: the Flights setup deployed for it and its setup records "
+    "in cdc_deploy are deleted{schema}. The table cdc_ops.audit keeps a record.{slot} {left}"
+)
+SCHEMA_DONE = ", and so is the empty change-log schema {database}.{source}"
+SLOT_DONE = (
+    " The replication slot md_cdc_{source} may still exist on your PostgreSQL server; if it does, "
+    "it holds WAL until a DBA drops it."
+)
+# The deploy's Flight order (deploy_flights.ORDER; a test holds them equal): roles are listed in it.
+COMMAND_ORDER = (
+    "preflight", "apply", "ingest", "backfill", "compact", "table-action", "table-membership",
+    "quarantine", "epoch", "delete-source",
+)  # fmt: skip
 LEFT_DEFAULT_ROLE = (
     "Your PostgreSQL database still has the publication {publication}, this source's rows in the "
     "heartbeat table public.md_cdc_heartbeat, and the database role {role}, until a DBA runs: "
@@ -65,7 +93,9 @@ SERVER_ITEMS = ("wal_level", "slots", "senders")
 DECISION_FIELDS = {
     "draft": ("draft_sha256",),
     "check": ("draft_sha256", "preflight_flight_id"),
-    "discard": ("draft_sha256", "preflight_flight_id"),
+    "discard": ("draft_sha256", "preflight_flight_id", "started_flights"),
+    # start: the draft and the wrapper digest (core/setup/write_actions.py).
+    "start": ("draft_sha256", "wrapper"),
 }
 
 
@@ -99,6 +129,23 @@ class Deploy:
     publication_drop_statement: object = None  # (publication) -> SQL
     heartbeat_statement: object = None  # (heartbeat, source_id, publication) -> SQL
     role_drop_statement: object = None  # (role) -> SQL
+    # start's steps (core/setup/write_actions.py).
+    plan: object = None  # (source_id, draft, *, disable_ingest) -> the plan's digest, steps, ...
+    apply: object = None  # (source_id, draft, *, expect, disable_ingest) -> the apply's summary
+    run_preflight: object = None  # (source_id, wait=None) -> preflight's result, slot_created
+    trigger_backfill: object = None  # (source_id, "schema.table") -> the run, or None
+    wait_started: object = None  # (run, wait) -> bool: the run left PENDING/QUEUED in time
+    # status: start's backfills with no sign of starting, or None if `since` is under 30 min ago.
+    backfills_unconfirmed: object = None  # (source_id, tables, *, since) -> list | None
+    time_left: object = None  # () -> seconds left in this run (None in tests: no limit)
+    mark_running: object = None  # (source_id, progress, registered=False) -> None
+    # discard after a failed start.
+    slot_drop_statement: object = None  # (slot) -> SQL, the DBA's guarded drop (printed)
+    delete_registry: object = None  # (source_id) -> rows deleted from cdc_ops.flights
+    delete_flight_named: object = None  # (name) -> "deleted" | "missing" | "skipped:<why>"
+    drop_empty_store: object = (
+        None  # (source_id, *, dry_run) -> "absent" | "kept: registered" | ...
+    )
     extra: dict = field(default_factory=dict)
 
 
@@ -312,21 +359,56 @@ def status(ctx, inputs, *, rows):
         body = rows.get(inputs.source_id)
         if body is None:
             raise Refused(f"no setup for {inputs.source_id}")
-        return Outcome(dict(status="done", action="status", setups={inputs.source_id: body}))
+        full = dict(status="done", action="status", setups={inputs.source_id: body})
+        return _backfills_check(ctx, inputs.source_id, body, full) or Outcome(full)
     return Outcome(dict(status="done", action="status", setups=rows))
+
+
+# status's fail-safe for start's backfills (pending the user's wording): a backfill run that
+# couldn't claim its table's generation ends "busy" and nothing triggers it again.
+BACKFILL_UNCONFIRMED = (
+    "The backfill of {table} hasn't started yet. If it doesn't start within the hour, use the "
+    '"Resync" action on {table}.'
+)
+
+
+def _backfills_check(ctx, source_id, body, full):
+    """After start is done: the tables it triggered a backfill for that show no sign of starting
+    in cdc_ops.apply_status (no row, or not_started) once start has been done 30 minutes. Sets
+    code backfill_unconfirmed with those tables, and back to start_ok once they've all started.
+    None when there's nothing to check or nothing changes."""
+    if body.get("stop") != "done" or body.get("code") not in ("start_ok", "backfill_unconfirmed"):
+        return None
+    tables = list((body.get("progress") or {}).get("backfills") or ())
+    if not tables or ctx.deploy.backfills_unconfirmed is None:
+        return None
+    since = body.get("at") if body.get("code") == "start_ok" else None
+    unconfirmed = ctx.deploy.backfills_unconfirmed(source_id, tables, since=since)
+    if unconfirmed is None:  # start finished less than 30 minutes ago
+        return None
+    if unconfirmed:
+        detail = " ".join(BACKFILL_UNCONFIRMED.format(table=t) for t in unconfirmed)
+        update = dict(code="backfill_unconfirmed", unconfirmed=unconfirmed, next_actor="owner")
+        full = dict(full, code="backfill_unconfirmed", unconfirmed=unconfirmed, detail=detail)
+        return Outcome(full, update)
+    if body.get("code") == "backfill_unconfirmed":
+        return Outcome(dict(full, code="start_ok"), dict(code="start_ok", unconfirmed=[]))
+    return None
 
 
 HEARTBEAT = "public.md_cdc_heartbeat"
 
 
-def _dba_lines(ctx, source_id, draft):
-    """discard's DBA lines, in order: the publication, the heartbeat block (this source's rows; the
-    table only if nothing else uses it) and, for the default role only, its guarded drop. The SQL
-    comes from the source kind's adapter: core holds none."""
+def _dba_lines(ctx, source_id, draft, *, slot=False):
+    """discard's DBA lines, in order: after a failed start that reached preflight, the slot's
+    guarded drop; the publication, the heartbeat block (this source's rows; the table only if
+    nothing else uses it) and, for the default role only, its guarded drop. The SQL comes from the
+    source kind's adapter: core holds none."""
     publication = f"md_cdc_{source_id}_pub"
     role = _answer(draft, "role") or f"cdc_{source_id}"
     default_role = role == f"cdc_{source_id}"
-    lines = [
+    lines = [ctx.deploy.slot_drop_statement(f"md_cdc_{source_id}")] if slot else []
+    lines += [
         ctx.deploy.publication_drop_statement(publication),
         ctx.deploy.heartbeat_statement(HEARTBEAT, source_id, None),
     ]
@@ -335,9 +417,21 @@ def _dba_lines(ctx, source_id, draft):
     return publication, role, default_role, "\n".join(lines)
 
 
+def _roles(source_id, names):
+    """The Flights by role, in the deploy's order: 'the "Preflight" Flight, the "Ingest" Flight'."""
+    from cdc_flight.core.setup.plan_text import role
+
+    prefix = f"cdc-{source_id}-"
+    commands = {n[len(prefix) :] if n.startswith(prefix) else n for n in names}
+    ordered = [c for c in COMMAND_ORDER if c in commands]
+    ordered += sorted(commands - set(COMMAND_ORDER))
+    return ", ".join(role(c) for c in ordered)
+
+
 def discard(ctx, inputs, *, decide):
-    """The exit for a setup abandoned before it registered the source: delete the Preflight
-    Flight and the setup records. Refused once the source is registered."""
+    """The exit for a setup abandoned before it registered the source: delete the Flights setup
+    created (check's Preflight Flight, and every Flight a failed start recorded), any registry rows,
+    an empty change-log schema, and the setup records. Refused once the source is registered."""
     source = inputs.source_id
     if inputs.confirm != f"DISCARD {source}":
         raise Refused(f"CDC_CONFIRM must be exactly DISCARD {source}")
@@ -348,8 +442,62 @@ def discard(ctx, inputs, *, decide):
     draft, flight = store.current(ctx.con, source)
     if draft is None:
         return Outcome(dict(status="already", action="discard", detail=""), clear=True)
-    publication, role, default_role, dba = _dba_lines(ctx, source, draft)
-    decided = _decided("discard", draft)
+    began = store.started(ctx.con, source)
+    flights = {f["name"]: f["flight_id"] for f in began["flights"]}
+    if flight:
+        flights.setdefault(f"cdc-{source}-preflight", flight)
+    publication, role, default_role, dba = _dba_lines(
+        ctx, source, draft, slot=began["reached_preflight"]
+    )
+    decided = dict(
+        _decided("discard", dict(draft, started_flights=None)),
+        started_flights=sorted(f"{n}={i}" for n, i in flights.items()) if began["ran"] else None,
+    )
+    if not began["ran"]:
+        return _discard_before_start(ctx, inputs, decide, decided, flight, publication, role,
+                                     default_role, dba)  # fmt: skip
+    from cdc_flight.core.runtime.config import DEFAULT_DATABASE
+
+    fill = dict(source=source, database=DEFAULT_DATABASE)
+    slot = began["reached_preflight"]
+    if inputs.dry_run:
+        decide(decided)
+        store_state = ctx.deploy.drop_empty_store(source, dry_run=True)
+        text = DISCARD_STARTED_DRY_RUN.format(
+            source=source, flights=_roles(source, flights),
+            schema=SCHEMA_DRY_RUN.format(**fill) if store_state == "would drop" else "",
+            slot=SLOT_DRY_RUN.format(**fill) if slot else "", dba=dba,
+        )  # fmt: skip
+        return Outcome(
+            dict(status="would", action="discard", detail=text, confirm=f"DISCARD {source}")
+        )
+    decide(decided)
+    deleted = {
+        name: (ctx.deploy.delete_flight(fid, name) if fid else ctx.deploy.delete_flight_named(name))
+        for name, fid in flights.items()
+    }
+    registry = ctx.deploy.delete_registry(source)
+    store_state = ctx.deploy.drop_empty_store(source, dry_run=False)
+    store.delete_source(ctx.con, source)
+    left = (LEFT_DEFAULT_ROLE if default_role else LEFT_NAMED_ROLE).format(
+        publication=publication, role=role, dba=dba, source=source
+    )
+    text = DISCARD_STARTED_DONE.format(
+        source=source, schema=SCHEMA_DONE.format(**fill) if store_state == "dropped" else "",
+        slot=SLOT_DONE.format(**fill) if slot else "", left=left,
+    )  # fmt: skip
+    full = dict(
+        status="done", action="discard", code="discard_ok", detail=text, flights=deleted,
+        registry_rows=registry, store=store_state,
+    )  # fmt: skip
+    return Outcome(full, clear=True)
+
+
+def _discard_before_start(
+    ctx, inputs, decide, decided, flight, publication, role, default_role, dba
+):  # fmt: skip
+    """No start ran: only check's Preflight Flight and the setup records."""
+    source = inputs.source_id
     if inputs.dry_run:
         decide(decided)
         text = DISCARD_DRY_RUN.format(source=source, dba=dba)

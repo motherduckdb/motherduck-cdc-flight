@@ -33,7 +33,7 @@ from cdc_flight.core.ops import ops
 from cdc_flight.core.runtime.config import quoted
 from cdc_flight.core.runtime.flightlog import Run
 from cdc_flight.core.setup import inputs as setup_inputs
-from cdc_flight.core.setup import public, read_actions, store
+from cdc_flight.core.setup import public, read_actions, store, write_actions
 
 logger = logging.getLogger(__name__)
 
@@ -49,7 +49,7 @@ REPORT_POLL_S = 10
 # of these). run_report waits until the status is one of them: any other value, including one
 # MotherDuck adds later, counts as still running. Older clients prefix RUN_STATUS_.
 RUN_TERMINAL = ("SUCCEEDED", "FAILED", "CANCELLED")
-LEASED = ("draft", "reach", "check", "discard")
+LEASED = ("draft", "reach", "check", "discard", "start")
 ORG_DIVE_STEP = (
     "Make the operations Dive viewable by your org in the MotherDuck UI (the Dive's share "
     "settings); the cdc_ops share is already visible to the org. Where the MotherDuck connector's "
@@ -336,9 +336,13 @@ def make_finalize(con, user, org):
 
 def deploy_steps(
     con, user, *, tls_probe, org, heartbeat_statement=None, publication_drop_statement=None,
-    role_drop_statement=None, create_preflight=None, egress=None,
+    role_drop_statement=None, create_preflight=None, egress=None, run_id=None, source_id=None,
+    slot_drop_statement=None, started=None,
 ):  # fmt: skip
+    """`started`: the run's time.monotonic() at its start, for start's time_left."""
     from cdc_flight.core.setup import egress as egress_table
+
+    started = time.monotonic() if started is None else started
 
     return read_actions.Deploy(
         bootstrap=make_bootstrap(con),
@@ -355,7 +359,399 @@ def deploy_steps(
         heartbeat_statement=heartbeat_statement,
         publication_drop_statement=publication_drop_statement,
         role_drop_statement=role_drop_statement,
+        plan=make_plan(con),
+        apply=make_apply(con, run_id, source_id, user),
+        run_preflight=make_run_preflight(con, user),
+        trigger_backfill=make_trigger_backfill(con, user),
+        wait_started=make_wait_started(con),
+        backfills_unconfirmed=make_backfills_unconfirmed(con),
+        time_left=lambda: MAX_RUNTIME_S - RUNTIME_MARGIN_S - (time.monotonic() - started),
+        mark_running=make_mark_running(con, user),
+        slot_drop_statement=slot_drop_statement,
+        delete_registry=make_delete_registry(con),
+        delete_flight_named=make_delete_flight_named(con, user),
+        drop_empty_store=make_drop_empty_store(con),
     )
+
+
+# ---- start's deploy-side steps -----------------------------------------------------------------
+
+# Every MotherDuck statement start sends itself, as one named constant each, listed in
+# START_STATEMENTS with sample parameters, so a check against real MotherDuck can bind each one
+# (the deploy's own statements are deploy_flights.MD's).
+RUN_FLIGHT_SQL = (
+    "SELECT run_number FROM MD_RUN_FLIGHT(flight_id := ?::UUID, "
+    "config := map(?::VARCHAR[], ?::VARCHAR[]))"
+)
+RUN_STATUS_SQL = (
+    "SELECT status::VARCHAR FROM MD_GET_FLIGHT_RUN(flight_id := ?::UUID, run_number := ?)"
+)
+RUN_LOG_SQL = (
+    "SELECT line FROM MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?) "
+    "ORDER BY line_number DESC"
+)
+FLIGHT_OF_SQL = "SELECT flight_id FROM {ops}.main.flights WHERE source_id = ? AND command = ?"
+# status's fail-safe: the tables apply has seen started (a row that isn't not_started).
+BACKFILL_SEEN_SQL = (
+    "SELECT schema_name || '.' || table_name FROM {ops}.main.apply_status "
+    "WHERE source_id = ? AND state IS DISTINCT FROM 'not_started'"
+)
+SINCE_SQL = "SELECT current_timestamp - CAST(? AS TIMESTAMPTZ) >= INTERVAL 30 MINUTE"
+_SAMPLE_ID = "00000000-0000-0000-0000-000000000000"
+START_STATEMENTS = {
+    "run_flight": (RUN_FLIGHT_SQL, [_SAMPLE_ID, ["CDC_BACKFILL_TABLE"], ["public.t"]]),
+    "run_status": (RUN_STATUS_SQL, [_SAMPLE_ID, 1]),
+    "run_log": (RUN_LOG_SQL, [_SAMPLE_ID, 1]),
+    "flight_of": (FLIGHT_OF_SQL, ["shop", "preflight"]),
+    "backfill_seen": (BACKFILL_SEEN_SQL, ["shop"]),
+    "since": (SINCE_SQL, ["2026-12-11 00:00:00+00"]),
+}
+
+# start's wait for the deployed Preflight Flight's run (a budget): inside the Flight's runtime,
+# after the deploy.
+START_PREFLIGHT_WAIT_S = 300
+START_POLL_S = 10
+# What start keeps back from the Flight's max_runtime for writing its result (time_left).
+RUNTIME_MARGIN_S = 30
+# A run that hasn't left these statuses hasn't started its work yet.
+RUN_WAITING = ("PENDING", "QUEUED")
+
+
+def _loaded(draft, *, held=False):
+    """(the deploy file's text, its loaded source) for the draft: the real file, or with `held`
+    its held copy (setup_file.hold_ingest: the ingest Flight's schedule off). The held copy is
+    checked by parsing both: the loaded sources must differ only in ingest_enabled (and the text
+    that carries it), or start refuses. The held text itself is what's planned, applied and saved."""
+    import dataclasses
+
+    from cdc_flight.deploy import deploy_flights
+    from cdc_flight.deploy.setup_file import SetupFileError, hold_ingest
+
+    ca_files = draft.get("ca_files") or {}
+    real = deploy_flights.load_source_text(draft["toml"], ca_files)
+    if not held:
+        return draft["toml"], real
+    try:
+        text = hold_ingest(draft["toml"])
+    except SetupFileError as exc:
+        raise Refused(str(exc)) from None
+    src = deploy_flights.load_source_text(text, ca_files)
+    same = dataclasses.replace(src, ingest_enabled=real.ingest_enabled, text=real.text)
+    if src.ingest_enabled is not False or same != real:
+        raise Refused("the held deploy file differs from the draft's beyond the ingest Flight")
+    return text, src
+
+
+def _source_matches(src, source_id):
+    if src.source != source_id:
+        raise Refused("the draft is for another source")
+
+
+def make_plan(con, md=None):
+    """`md`: the MD to plan over (default: deploy_flights.MD over `con`)."""
+
+    def plan(source_id, draft, *, disable_ingest):
+        """The deploy plan of the draft's file (with `disable_ingest`, its held copy: the ingest
+        Flight created or kept with no schedule), with no file diff (its text names hosts): the
+        digest, the steps as structured values, refusals, the one-line deploy-file status, the
+        real file's ingest cron, the slot and the keyed tables."""
+        from cdc_flight.deploy import deploy_flights, origin
+
+        _, real = _loaded(draft)
+        _, src = _loaded(draft, held=disable_ingest)
+        _source_matches(src, source_id)
+        try:
+            report = deploy_flights.run(
+                md or deploy_flights.MD(con), src, origin.version(), apply=False, diff=False,
+            )  # fmt: skip
+        except SystemExit as exc:
+            # The deploy's refusals (a missing Flights secret, another org, a deleted source)
+            # are SystemExit: returned as a refusal, so the run is recorded like any other.
+            return dict(
+                digest=None, steps=[], refused=[str(exc)], deploy_file=None,
+                ingest_cron=real.ingest_schedule, slot=src.slot, tables=list(src.tables),
+            )  # fmt: skip
+        steps = report.summary["plan"]
+        refused = [line.split("REFUSE: ", 1)[1] for line in report.lines if "REFUSE: " in line]
+        status = [ln.strip() for ln in report.lines if ln.strip().startswith("deploy file:")]
+        return dict(
+            digest=report.summary["digest"],
+            steps=[
+                dict(
+                    command=x["command"],
+                    action=x["action"],
+                    fields=list(x.get("fields") or []),
+                    changes=list(x.get("changes") or []),
+                    warnings=list(x.get("warnings") or []),
+                )
+                for x in steps
+            ],  # fmt: skip
+            refused=refused,
+            deploy_file=status[0] if status else None,
+            # The real file's cron: plan_lines show it "on after preflight" (never the held none).
+            ingest_cron=real.ingest_schedule,
+            slot=src.slot,
+            tables=list(src.tables),
+        )
+
+    return plan
+
+
+class _RecordingMD:
+    """An MD for start's apply: each Flight's name is recorded before it's created, and its id
+    after (D4), in this run's setup_runs row, so discard can find every Flight even if the apply
+    stops before the registry write. It wraps one MD instance and passes everything else on."""
+
+    def __init__(self, inner, note):
+        self._inner, self._note = inner, note
+
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
+
+    def create(self, d):
+        self._note(d.name, None)
+        self._inner.create(d)
+        made = [f for f in self._inner.flights(owner_only=True) if f["flight_name"] == d.name]
+        self._note(d.name, made[0]["flight_id"] if len(made) == 1 else None)
+
+
+def make_apply(con, run_id, source_id_of_run, user, md=None):
+    """`md`: the MD to apply over (default deploy_flights.MD over `con`)."""
+    created = []
+
+    def note(name, flight_id):
+        for entry in created:
+            if entry["name"] == name:
+                entry["flight_id"] = flight_id
+                break
+        else:
+            created.append(dict(name=name, flight_id=flight_id))
+        # Its own row (the run id plus ":created"), so the run's final record, whatever it
+        # says, never overwrites it: discard reads every start's created Flights from here.
+        store.record_run(
+            con, f"{run_id}:created", source_id_of_run, store.START_CREATED, False, {},
+            dict(created=created), user,
+        )  # fmt: skip
+
+    def apply(source_id, draft, *, expect, disable_ingest):
+        """Apply exactly the approved plan (its digest), as `cdc-flight-deploy flights --apply
+        --expect` does: the file (the held copy with `disable_ingest`), then the registry. Both
+        copies are saved as revisions; the held one says what it is. Returns the summary."""
+        from cdc_flight.deploy import deploy_flights, origin
+
+        _, src = _loaded(draft, held=disable_ingest)
+        _source_matches(src, source_id)
+        try:
+            report = deploy_flights.run(
+                _RecordingMD(md or deploy_flights.MD(con), note), src, origin.version(),
+                apply=True, expect=expect, diff=False,
+            )  # fmt: skip
+        except SystemExit as exc:
+            return dict(result="refused", detail=str(exc), created=list(created))
+        return dict(report.summary, created=list(created))
+
+    return apply
+
+
+def _flight_of(con, source_id, command, user):
+    """The registry's id for this source's Flight, only if MotherDuck still shows that id with the
+    deployed name and this user as owner (as discard's delete checks): so start runs only a Flight
+    it deployed itself. None otherwise."""
+    from cdc_flight.core.runtime.flight_schedules import _get
+
+    row = con.execute(FLIGHT_OF_SQL.format(ops=quoted(OPS)), [source_id, command]).fetchone()
+    if not row:
+        return None
+    try:
+        name, owner, _ = _get(con, row[0])
+    except Exception:
+        return None
+    if name != f"cdc-{source_id}-{command}" or owner != user:
+        return None
+    return row[0]
+
+
+def _run_and_read(con, flight_id, config, *, wait, poll, statuses):
+    """Run a Flight with `config` and read its last JSON line whose status is in `statuses`. The
+    MD run functions take the Flight's id and the run's number, not its run id."""
+    keys, values = list(config), [config[k] for k in config]
+    number = con.execute(RUN_FLIGHT_SQL, [flight_id, keys, values]).fetchone()[0]
+    deadline = time.monotonic() + wait
+    state = None
+    while time.monotonic() < deadline:
+        state = con.execute(RUN_STATUS_SQL, [flight_id, number]).fetchone()[0]
+        # Terminal statuses only (RUN_TERMINAL); NULL and any other value count as running.
+        if (state or "").removeprefix("RUN_STATUS_") in RUN_TERMINAL:
+            break
+        time.sleep(poll)
+    else:
+        return dict(status="still_running")
+    for (line,) in con.execute(RUN_LOG_SQL, [flight_id, number]).fetchall():
+        try:
+            value = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(value, dict) and value.get("status") in statuses:
+            return value
+    return dict(status="failed", run_state=state)
+
+
+def make_run_preflight(con, user, *, wait=START_PREFLIGHT_WAIT_S, poll=START_POLL_S):
+    budget = wait
+
+    def run_preflight(source_id, wait=None):
+        """Run the source's deployed Preflight Flight as deployed (it creates the slot and
+        registers the source) and read its result line, waiting at most START_PREFLIGHT_WAIT_S
+        (or `wait`, start's time left, if less). `slot_created` is true when it got past its
+        refusals: a refusal creates nothing; past that point the slot may exist."""
+        flight = _flight_of(con, source_id, "preflight", user)
+        if flight is None:
+            return dict(
+                status="failed", detail="no registered Preflight Flight", slot_created=False
+            )
+        limit = budget if wait is None else max(0, min(budget, wait))
+        result = _run_and_read(
+            con, flight, {}, wait=limit, poll=poll, statuses=("ready", "refused", "failed")
+        )
+        return dict(result, slot_created=result.get("status") not in ("refused",))
+
+    return run_preflight
+
+
+def make_trigger_backfill(con, user):
+    def trigger_backfill(source_id, table):
+        """Start the backfill Flight for one table; it re-triggers itself until published.
+        Returns the run (flight id, run number), or None when it didn't start."""
+        flight = _flight_of(con, source_id, "backfill", user)
+        if flight is None:
+            return None
+        row = con.execute(RUN_FLIGHT_SQL, [flight, ["CDC_BACKFILL_TABLE"], [table]]).fetchone()
+        return (flight, row[0]) if row and row[0] is not None else None
+
+    return trigger_backfill
+
+
+def make_wait_started(con, *, poll=START_POLL_S):
+    def wait_started(run, wait):
+        """Wait (at most `wait` seconds) until a triggered run has left PENDING/QUEUED, so start
+        triggers the next backfill only once this one is under way. True when it has."""
+        flight, number = run
+        deadline = time.monotonic() + wait
+        while True:
+            state = con.execute(RUN_STATUS_SQL, [flight, number]).fetchone()[0]
+            if state and state.removeprefix("RUN_STATUS_") not in RUN_WAITING:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(poll)
+
+    return wait_started
+
+
+def make_backfills_unconfirmed(con):
+    def backfills_unconfirmed(source_id, tables, *, since=None):
+        """The tables (of `tables`) apply hasn't seen started; None when `since` (start's done
+        time) is under 30 minutes ago."""
+        if since is not None and not con.execute(SINCE_SQL, [since]).fetchone()[0]:
+            return None
+        if not _attach(con, OPS):
+            return list(tables)
+        sql = BACKFILL_SEEN_SQL.format(ops=quoted(OPS))
+        seen = {row[0] for row in con.execute(sql, [source_id]).fetchall()}
+        return [t for t in tables if t not in seen]
+
+    return backfills_unconfirmed
+
+
+def make_mark_running(con, user):
+    def mark_running(source_id, progress, registered=False):
+        update = dict(stop="c_running", state="running", code=None, next_actor="owner",
+                      progress=progress, registered=registered)  # fmt: skip
+        write_public(con, source_id, update, user=user)
+
+    return mark_running
+
+
+# ---- discard after a failed start ---------------------------------------------------------------
+
+
+def make_delete_flight_named(con, user):
+    def delete_flight_named(name):
+        """A Flight a failed start began to create but whose id wasn't recorded: deleted by name,
+        only when exactly one Flight has that name and it's this user's."""
+        from cdc_flight.deploy import deploy_flights
+
+        named = [
+            f for f in deploy_flights.MD(con).flights(owner_only=False) if f["flight_name"] == name
+        ]
+        if not named:
+            return "missing"
+        if len(named) != 1 or named[0]["owner_name"] != user:
+            return "skipped:owner"
+        return make_delete_flight(con, user)(named[0]["flight_id"], name)
+
+    return delete_flight_named
+
+
+def make_delete_registry(con):
+    def delete_registry(source_id):
+        """A failed start's registry rows for this source (the deploy writes them after its
+        read-back). Returns how many there were."""
+        if not _attach(con, OPS):
+            return 0
+        table = f"{quoted(OPS)}.main.flights"
+        n = con.execute(f"SELECT count(*) FROM {table} WHERE source_id = ?", [source_id]).fetchone()
+        con.execute(f"DELETE FROM {table} WHERE source_id = ?", [source_id])
+        return n[0]
+
+    return delete_registry
+
+
+def make_drop_empty_store(con, database=None):
+    """`database`: the change-log database (default cdc_internal)."""
+
+    def drop_empty_store(source_id, *, dry_run):
+        """The source's change-log schema, dropped only when its `source` table has no row (the
+        store a preflight began but never registered), checked in the same transaction, and only
+        that schema. Returns "absent", "kept: registered", "would drop" or "dropped"."""
+        from cdc_flight.core.runtime.config import DEFAULT_DATABASE
+
+        db = database or DEFAULT_DATABASE
+        if not _attach(con, db):
+            return "absent"
+        schema = f"{quoted(db)}.{quoted(source_id)}"
+        exists = con.execute(
+            "SELECT count(*) FROM duckdb_schemas() WHERE database_name = ? AND schema_name = ?",
+            [db, source_id],
+        ).fetchone()[0]
+        if not exists:
+            return "absent"
+        con.execute("BEGIN")
+        try:
+            has_table = con.execute(
+                "SELECT count(*) FROM duckdb_tables() WHERE database_name = ? AND schema_name = ? "
+                "AND table_name = 'source'",
+                [db, source_id],
+            ).fetchone()[0]
+            rows = (
+                con.execute(f"SELECT count(*) FROM {schema}.source").fetchone()[0]
+                if has_table
+                else 0
+            )
+            if rows:
+                con.execute("ROLLBACK")
+                return "kept: registered"
+            if dry_run:
+                con.execute("ROLLBACK")
+                return "would drop"
+            con.execute(f"DROP SCHEMA {schema} CASCADE")
+            con.execute("COMMIT")
+            return "dropped"
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+
+    return drop_empty_store
 
 
 # ---- previews, in cdc_deploy -----------------------------------------------------------------
@@ -525,6 +921,10 @@ def _act(con, ctx, inputs, environ, run_id, actor, org, user, held):
         return read_actions.draft(ctx, inputs, decide=decide)
     if inputs.action == "discard":
         return read_actions.discard(ctx, inputs, decide=decide)
+    if inputs.action == "start":
+        return write_actions.start(
+            ctx, inputs, decide=decide, body=setup_rows(con).get(inputs.source_id)
+        )
     raise Refused(f"{inputs.action} isn't available in this release")
 
 
@@ -535,6 +935,7 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
     names the current draft and the Preflight Flight; then the public body and the audit row; then
     one snapshot of cdc_ops. An exception after a side effect is recorded as status failed, with
     its type only."""
+    started = time.monotonic()
     environ = os.environ if environ is None else environ
     run = Run()
     try:
@@ -569,7 +970,9 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
             heartbeat_statement=adapter.heartbeat_statement,
             publication_drop_statement=adapter.publication_drop_statement,
             role_drop_statement=adapter.role_drop_statement, org=org,
-            create_preflight=create_preflight, egress=egress,
+            slot_drop_statement=adapter.slot_drop_statement,
+            create_preflight=create_preflight, egress=egress, run_id=run_id,
+            source_id=inputs.source_id, started=started,
         )  # fmt: skip
         ctx = read_actions.Context(con, run_id, user, steps, LEASE_TTL_S)
         try:
