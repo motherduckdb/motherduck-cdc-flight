@@ -365,3 +365,44 @@ def test_recover_slot_takes_a_slot_that_cant_decode_and_nothing_restarts_from_th
                 apply.start_from_log(f"{source.schema}.{name}", accept_incomplete=True)
     finally:
         drop_slot(source, new_slot)
+
+
+# The race's pg_class form at creation ("could not map filenode/filenumber ... to relation OID") -----
+
+UNMAPPED = {
+    "13-15": 'could not map filenode "base/16384/1155297" to relation OID',
+    "16+": 'could not map filenumber "base/16384/1155297" to relation OID',
+}
+
+
+@pytest.mark.parametrize("wording", sorted(UNMAPPED))
+def test_a_new_slot_that_hits_the_unmapped_file_form_is_recreated(monkeypatch, caplog, wording):
+    fake = Fake([psycopg2.errors.InternalError_(UNMAPPED[wording]), None])
+    monkeypatch.setattr(capture, "query", fake.query)
+    capture.create_slot(None, "s1", publication="pub")
+    assert kinds(fake) == ["create", "peek", "drop", "create", "peek"]
+    assert "a relation file without its catalog row); recreated" in caplog.text
+
+
+def test_three_unmapped_file_failures_raise_slot_unusable(monkeypatch):
+    fake = Fake([psycopg2.errors.InternalError_(UNMAPPED["16+"])] * 3)
+    monkeypatch.setattr(capture, "query", fake.query)
+    with pytest.raises(SlotUnusable, match="three times in a row"):
+        capture.create_slot(None, "s1", publication="pub")
+    assert kinds(fake) == ["create", "peek", "drop"] * 3
+
+
+@pytest.mark.parametrize("wording", sorted(UNMAPPED))
+def test_only_create_slot_counts_the_unmapped_file_form(wording):
+    """On an established slot (ingest's stream, Recover slot's gate) the text can have other causes:
+    race(), race_message() and the stream's _race stay the attribute wording only (frozen v0.4.0)."""
+    message = UNMAPPED[wording]
+    assert capture.creation_wedge(psycopg2.errors.InternalError_(message))
+    assert not capture.race(psycopg2.errors.InternalError_(message))
+    assert not capture.race_message("XX000", message)
+    assert not replication._race(Result(b"XX000", message.encode()))
+    assert capture.RACE_TEXT.pattern == (
+        r"catalog is missing \d+ attribute\(s\) for rel(?:id|ation OID) \d+"
+    )
+    assert not capture.creation_wedge(psycopg2.errors.UndefinedObject(message))  # another SQLSTATE
+    assert not capture.creation_wedge(psycopg2.errors.InternalError_("another internal error"))
