@@ -401,6 +401,11 @@
           "target": "preflight",
           "source": "created",
           "key": "preflight"
+        },
+        {
+          "target": "backfill",
+          "source": "created",
+          "key": "backfill"
         }
       ],
       "network": [
@@ -1470,6 +1475,28 @@
         "setup"
       ],
       "note": "check runs the Preflight Flight it created (by the id it read back) with CDC_CREATE_OBJECTS=report"
+    },
+    {
+      "kind": "run_flight",
+      "module": "deploy.setup_flight",
+      "function": "_run_and_read",
+      "token": "MD_RUN_FLIGHT",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "start runs the source's Preflight Flight it deployed (its id from cdc_ops.flights for this source, owned by this run's user), as deployed"
+    },
+    {
+      "kind": "run_flight",
+      "module": "deploy.setup_flight",
+      "function": "make_trigger_backfill.trigger_backfill",
+      "token": "MD_RUN_FLIGHT",
+      "effect": "executes",
+      "commands": [
+        "setup"
+      ],
+      "note": "start runs the source's Backfill Flight it deployed once per keyed table, with CDC_BACKFILL_TABLE"
     },
     {
       "kind": "tls_probe",

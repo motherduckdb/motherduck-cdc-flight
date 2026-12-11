@@ -11,7 +11,7 @@ The approval (the setup interface, sections 2 and 3):
   the confirmation, with the public plan lines.
 - The real run recomputes everything from the preview's draft and refuses on any difference, a
   newer draft, or a stale or spent preview.
-- Two applies (d8's conditions): the first with the ingest Flight's schedule held off; after
+- Two applies (the setup interface's conditions on start): the first with the ingest Flight's schedule held off; after
   preflight is ready, a second plan of the same draft must be exactly one update, the ingest
   Flight's schedule from none to the file's cron, or start stops before applying it.
 """
@@ -32,7 +32,6 @@ FIX_AND_REPLAN = (
 )
 STOP_DELETE = ' To stop instead, use the "Delete source" action.'
 STOP_DISCARD = " To stop instead, ask the agent beside this Dive to discard the setup."
-DECISION_FIELDS = ("draft_sha256", "wrapper")
 
 
 def _plan(ctx, source_id, draft, *, disable_ingest):

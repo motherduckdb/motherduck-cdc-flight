@@ -66,6 +66,8 @@ DECISION_FIELDS = {
     "draft": ("draft_sha256",),
     "check": ("draft_sha256", "preflight_flight_id"),
     "discard": ("draft_sha256", "preflight_flight_id"),
+    # start: the draft and the wrapper digest (core/setup/write_actions.py).
+    "start": ("draft_sha256", "wrapper"),
 }
 
 
@@ -99,6 +101,12 @@ class Deploy:
     publication_drop_statement: object = None  # (publication) -> SQL
     heartbeat_statement: object = None  # (heartbeat, source_id, publication) -> SQL
     role_drop_statement: object = None  # (role) -> SQL
+    # start's steps (core/setup/write_actions.py).
+    plan: object = None  # (source_id, draft, *, disable_ingest) -> the plan's digest, steps, ...
+    apply: object = None  # (source_id, draft, *, expect, disable_ingest) -> the apply's summary
+    run_preflight: object = None  # (source_id) -> preflight's result, with slot_created
+    trigger_backfill: object = None  # (source_id, "schema.table") -> bool: the run started
+    mark_running: object = None  # (source_id, progress, registered=False) -> None
     extra: dict = field(default_factory=dict)
 
 

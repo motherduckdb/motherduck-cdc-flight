@@ -41,7 +41,7 @@ class Deploy:
         self.calls.append(("plan", disable_ingest))
         steps = STEPS if disable_ingest else self.second
         return dict(
-            digest="P1" if disable_ingest else "P2", steps=steps, refused=self.refused,
+            digest="first-digest" if disable_ingest else "ingest-digest", steps=steps, refused=self.refused,
             deploy_file="deploy file: first apply stores revision 1", ingest_cron="*/3 * * * *",
             slot="md_cdc_shop", tables=["public.orders", "public.shared"],
         )  # fmt: skip
@@ -90,7 +90,7 @@ def test_the_dry_run_is_the_plan(monkeypatch):
     ctx = _ctx(deploy, monkeypatch)
     decide, seen = _decider()
     out = write_actions.start(ctx, _inputs(CDC_DRY_RUN="1"), decide=decide, body={"check": []})
-    wrapper = plan_text.wrapper_digest("P1", SHA, SCRIPT_SHA, "owner_a")
+    wrapper = plan_text.wrapper_digest("first-digest", SHA, SCRIPT_SHA, "owner_a")
     assert out.full["status"] == "would" and out.full["confirm"] == wrapper
     assert seen == [dict(draft_sha256=SHA, wrapper=wrapper)]
     assert out.public == dict(
@@ -118,7 +118,7 @@ def test_the_real_run_needs_the_exact_confirm(monkeypatch):
 
 
 def _real(ctx):
-    wrapper = plan_text.wrapper_digest("P1", SHA, SCRIPT_SHA, "owner_a")
+    wrapper = plan_text.wrapper_digest("first-digest", SHA, SCRIPT_SHA, "owner_a")
     decide, _ = _decider()
     env = dict(CDC_PREVIEW_ID="6f1c0a52-3c1e-4b8e-9d0a-2f6a1c9b7e10", CDC_CONFIRM=wrapper)
     return write_actions.start(ctx, _inputs(**env), decide=decide)
@@ -128,11 +128,14 @@ def test_the_happy_path_rolls_forward_in_order(monkeypatch):
     deploy = Deploy()
     out = _real(_ctx(deploy, monkeypatch))
     assert out.full["status"] == "done" and out.full["code"] == "start_ok"
-    assert out.full["plan_digest"] == "P1" and out.full["ingest_plan_digest"] == "P2"
+    assert (
+        out.full["plan_digest"] == "first-digest"
+        and out.full["ingest_plan_digest"] == "ingest-digest"
+    )
     order = [c for c in deploy.calls if c[0] != "running"]
     assert order == [
-        ("plan", True), ("apply", "P1", True), ("preflight",), ("plan", False),
-        ("apply", "P2", False), ("backfill", "public.orders"), ("backfill", "public.shared"),
+        ("plan", True), ("apply", "first-digest", True), ("preflight",), ("plan", False),
+        ("apply", "ingest-digest", False), ("backfill", "public.orders"), ("backfill", "public.shared"),
     ]  # fmt: skip
     assert out.public["stop"] == "done" and out.public["registered"] is True
     assert out.public["progress"] == dict(
@@ -164,7 +167,7 @@ def test_a_second_plan_beyond_the_ingest_schedule_stops_before_applying(monkeypa
     deploy = Deploy(second=drift)
     out = _real(_ctx(deploy, monkeypatch))
     assert out.full["code"] == "start_failed_ingest"
-    assert ("apply", "P2", False) not in deploy.calls
+    assert ("apply", "ingest-digest", False) not in deploy.calls
     assert out.public["progress"]["ingest_on"] is False and out.public["registered"] is True
     assert out.full["detail"].endswith('use the "Delete source" action.')
     assert "holds WAL" in out.full["detail"]
