@@ -1057,3 +1057,20 @@ def test_start_statements_on_cdc_ops_bind_to_its_real_tables():
     assert run("flight_of") == [("00000000-0000-0000-0000-000000000001",)]
     assert run("since", ["2000-01-01 00:00:00+00"]) == [(True,)]
     assert run("since", ["2999-01-01 00:00:00+00"]) == [(False,)]
+
+
+def test_hold_ingest_of_setups_own_file_adds_exactly_the_mark_and_the_one_value():
+    """On deploy_file_text's real output: no mark in the owner's file; the held copy is it with
+    HELD_MARK as a new first line and only [ingest]'s enabled changed."""
+    from cdc_flight.deploy.setup_file import HELD_MARK, hold_ingest
+
+    _, draft = _shop_setup()
+    real = draft["toml"]
+    held = hold_ingest(real)
+    assert HELD_MARK not in real and held.count(HELD_MARK) == 1
+    first, rest = held.split("\n", 1)
+    assert first == HELD_MARK
+    changed = [(a, b) for a, b in zip(real.split("\n"), rest.split("\n"), strict=True) if a != b]
+    assert changed == [("enabled = true", "enabled = false")]
+    start = real.split("\n").index("[ingest]")
+    assert rest.split("\n").index("enabled = false") > start
