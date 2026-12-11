@@ -65,9 +65,21 @@ class DeleteResult:
     retained_bytes: int | None = None
 
 
+# A source is registered when its store's `source` row exists: delete-source's boundary, and the
+# Setup Flight's (discard is refused from then on, and "Delete source" is the exit).
+REGISTERED = "SELECT count(*) FROM {s}source WHERE id=1"
+
+
+def registered(execute):
+    """Whether the store `execute` runs against ({s} its prefix) has its source row."""
+    return bool(execute(REGISTERED).fetchone()[0])
+
+
 def source_row(log):
     """(epoch, real slot, lifecycle, created flags, previous slots) of the registered
     source. The previous slots are those the recovers replaced."""
+    if not registered(log.execute):
+        raise RuntimeError("source is not registered")
     row = log.execute(
         "SELECT epoch,coalesce(deleted_slot_name,slot_name,json_extract_string(binding,'$.slot')),"
         "lifecycle,created_slot,created_publication,created_heartbeat,"
@@ -75,8 +87,6 @@ def source_row(log):
         "WHERE e.reason='slot_lost' AND e.previous_slot_name IS NOT NULL) "
         "FROM {s}source WHERE id=1"
     ).fetchone()
-    if row is None:
-        raise RuntimeError("source is not registered")
     epoch, slot, lifecycle, *flags, previous = row
     created = dict(zip(("slot", "publication", "heartbeat"), (bool(f) for f in flags)))
     return epoch, slot, lifecycle, created, sorted(previous or ())

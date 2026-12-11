@@ -2,6 +2,7 @@
 src/, whatever cdc_flight the environment has installed (an editable install may point at
 another checkout)."""
 
+import ast
 import subprocess
 import sys
 from pathlib import Path
@@ -39,6 +40,22 @@ def test_a_shim_is_only_a_shim():
 
 
 def test_nothing_in_a_flight_imports_the_deploy_tools():
+    """Only the org-wide Setup Flight's entry (cli.setup_main) imports the deploy package: its
+    check and bootstrap create Flights, a share and the Dive (dev-docs/authority.md)."""
     runtime = [p for p in src_files() if dotted(p).split(".")[0] != "deploy"]
     users = [rel(p) for p in runtime if "cdc_flight.deploy" in p.read_text()]
-    assert users == []
+    assert users == ["cli.py"]
+    tree = ast.parse((ROOT / "src/cdc_flight/cli.py").read_text())
+    where = sorted(
+        fn.name
+        for fn in ast.walk(tree)
+        if isinstance(fn, ast.FunctionDef)
+        for node in ast.walk(fn)
+        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("cdc_flight.deploy")
+    )
+    module_level = [
+        n
+        for n in tree.body
+        if isinstance(n, ast.ImportFrom) and "cdc_flight.deploy" in (n.module or "")
+    ]
+    assert where == ["setup_main"] and module_level == []

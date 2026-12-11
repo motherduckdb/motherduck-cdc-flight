@@ -39,7 +39,8 @@ SQL = "to_json(p)->>'source_kind'"
 # Whether the column exists (ingest adds it once, under its lease).
 PRESENT_SQL = "list_contains(json_keys(to_json(p)),'source_kind')"
 
-# The Flight commands (build_flight.ENTRY's keys; tests/test_kinds.py holds them equal).
+# A source's Flight commands (build_flight.ENTRY's keys but the org-wide ORG_COMMANDS;
+# tests/test_kinds.py holds them equal).
 COMMANDS = frozenset(
     {
         "preflight",

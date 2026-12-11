@@ -27,10 +27,13 @@ def _q(value):
     return json.dumps(value, ensure_ascii=False)
 
 
-def deploy_file_text(answers, *, org, package, tables):
-    """The source file's text. `tables` is the keyed tables as (schema, table) pairs."""
+def deploy_file_text(answers, *, org, package, tables, for_check=False):
+    """The source file's text. `tables` is the keyed tables as (schema, table) pairs.
+
+    `for_check`: the Setup Flight's provisional file for its check, with no tables line when
+    `tables` is empty (load_source_text(..., for_check=True) reads it; the deploy CLI refuses it)."""
     names = [f"{s}.{t}" for s, t in tables]
-    if not names:
+    if not names and not for_check:
         raise SetupFileError("no keyed table: nothing to capture")
     bad = [i for i, n in enumerate(names) if not _TABLE.fullmatch(n)]
     if bad:
@@ -62,7 +65,7 @@ def deploy_file_text(answers, *, org, package, tables):
         'key = "DSN"',
         "",
         "[preflight]",
-        "tables = [" + ", ".join(_q(n) for n in names) + "]",
+        *(["tables = [" + ", ".join(_q(n) for n in names) + "]"] if names else []),
         "create_objects = true",
         "",
         "[ingest]",

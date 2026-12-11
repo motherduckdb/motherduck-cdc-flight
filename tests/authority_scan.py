@@ -39,6 +39,12 @@ PG_TOKENS = (
 # psycopg2's sql.SQL is PostgreSQL-only, so a write verb in its template is a PG write.
 PG_VERB = re.compile(r"^\s*(INSERT|UPDATE|DELETE|CREATE|DROP|ALTER|TRUNCATE)\s+(\w+)", re.I)
 MD_CREATE = re.compile(r"\bCREATE\s+(DATABASE|SCHEMA)\b", re.I)
+# MotherDuck objects the Setup Flight creates (md_create, by object type): a share, a Dive, a Flight.
+MD_CREATE_OBJECTS = (
+    ("SHARE", re.compile(r"\bCREATE\s+(OR\s+REPLACE\s+)?SHARE\b", re.I)),
+    ("DIVE", re.compile(r"\bMD_CREATE_DIVE\b")),
+    ("FLIGHT", re.compile(r"\bMD_CREATE_FLIGHT\b")),
+)
 ENV_CALLS = ("getenv", "environ.get", "environ.pop", "environ.setdefault")
 # chain.py's typed config readers: (environ, key, ...).
 CONFIG_READERS = ("flag", "integer", "flight_id")
@@ -286,6 +292,9 @@ def closure(roots, source=_source, *, given=(), entry=()):
                 pending |= _kinds_imports(tree, set(registry))
             else:
                 pending |= set(_imports(tree))
+            if any(m == name for m, _ in ACTION_IMPORT_SITES):
+                # A pinned computed import can load any action command's Owner module.
+                pending |= set(action_command_modules(source))
         builds, used = adapter_uses(tree)
         if builds and registry:
             for (module, _), (module_level, _) in classes.items():
@@ -491,6 +500,11 @@ def scan(module, text):
     def check(node, where):
         if isinstance(node, ast.Call):
             func = ast.unparse(node.func)
+            if func in ("socket.create_connection", "socket.socket") and module.startswith(
+                "sources."
+            ):
+                # A source connection outside the drivers: the Setup Flight's reach probe.
+                sites.add(("tls_probe", module, where, "SSLRequest"))
             if func.endswith(ENV_CALLS) and node.args:
                 env(where, node.args[0])
             elif func.split(".")[-1] in CONFIG_READERS and len(node.args) >= 2:
@@ -516,6 +530,13 @@ def scan(module, text):
                 sites.add(("run_flight", module, where, "MD_RUN_FLIGHT"))
             if "MD_UPDATE_FLIGHT" in node.value:
                 sites.add(("update_flight", module, where, "MD_UPDATE_FLIGHT"))
+            for token, pattern in MD_CREATE_OBJECTS:
+                if pattern.search(node.value):
+                    sites.add(("md_create", module, where, token))
+            if re.search(r"\bMD_UPDATE_DIVE_(CONTENT|METADATA)\b", node.value):
+                sites.add(("update_dive", module, where, "MD_UPDATE_DIVE"))
+            if "MD_DELETE_FLIGHT" in node.value:
+                sites.add(("delete_flight", module, where, "MD_DELETE_FLIGHT"))
 
     visit(tree, "<module>")
     return sites
@@ -534,12 +555,80 @@ def scan_all(modules=None, source=_source):
     return sites
 
 
-def dynamic_imports(text):
-    """Calls that import a module by a computed name (invisible to the closure)."""
+IMPORT_CALLS = ("importlib.import_module", "__import__", "import_module")
+# The computed imports the scan follows instead of refusing (the Setup Flight reaches the deploy
+# package; dev-docs/authority.md): each loads one action command's Owner module, by exactly
+# `f"cdc_flight.{ACTION_COMMANDS[<name>]}"`, and every ACTION_COMMANDS module joins the reach of a
+# command that reaches one of these modules (closure, below). Pinned by (module, function) and the
+# argument's AST shape, never a line number: a moved line still matches, a changed argument doesn't.
+ACTION_IMPORT_SITES = frozenset(
+    {
+        ("deploy.build_flight", "owner_settings"),
+        ("deploy.deploy_flights", "owner_values"),
+        ("deploy.deploy_flights", "depends"),
+    }
+)
+
+
+def _is_action_module_name(arg):
+    """`f"cdc_flight.{ACTION_COMMANDS[<name>]}"` (ACTION_COMMANDS bare or as an attribute)."""
+    if not isinstance(arg, ast.JoinedStr) or len(arg.values) != 2:
+        return False
+    prefix, field = arg.values
+    if not (isinstance(prefix, ast.Constant) and prefix.value == "cdc_flight."):
+        return False
+    if not (
+        isinstance(field, ast.FormattedValue) and field.conversion == -1 and not field.format_spec
+    ):
+        return False
+    target = field.value
+    if not (isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Name)):
+        return False
+    table = target.value
+    return (isinstance(table, ast.Name) and table.id == "ACTION_COMMANDS") or (
+        isinstance(table, ast.Attribute) and table.attr == "ACTION_COMMANDS"
+    )
+
+
+def dynamic_imports(text, module=None):
+    """Calls that import a module by a computed name (invisible to the closure), except the
+    pinned ACTION_IMPORT_SITES in `module`."""
     tree = ast.parse(text)
+    pinned = set()
+    for fn in ast.walk(tree):
+        if (
+            isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef))
+            and (
+                module,
+                fn.name,
+            )
+            in ACTION_IMPORT_SITES
+        ):
+            for node in ast.walk(fn):
+                if (
+                    isinstance(node, ast.Call)
+                    and ast.unparse(node.func) in IMPORT_CALLS
+                    and len(node.args) == 1
+                    and not node.keywords
+                    and _is_action_module_name(node.args[0])
+                ):
+                    pinned.add(id(node))
     return [
         node.lineno
         for node in ast.walk(tree)
         if isinstance(node, ast.Call)
-        and ast.unparse(node.func) in ("importlib.import_module", "__import__", "import_module")
+        and ast.unparse(node.func) in IMPORT_CALLS
+        and id(node) not in pinned
     ]
+
+
+def action_command_modules(source=_source):
+    """build_flight.ACTION_COMMANDS' modules, read from its module-level dict literal."""
+    tree = ast.parse(source("deploy.build_flight"))
+    for node in tree.body:
+        targets = node.targets if isinstance(node, ast.Assign) else []
+        if any(isinstance(t, ast.Name) and t.id == "ACTION_COMMANDS" for t in targets):
+            if not isinstance(node.value, ast.Dict):
+                raise ValueError("build_flight.ACTION_COMMANDS must be a dict literal")
+            return frozenset(v.value for v in node.value.values)
+    raise ValueError("build_flight.ACTION_COMMANDS is missing")

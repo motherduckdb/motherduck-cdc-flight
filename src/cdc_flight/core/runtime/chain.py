@@ -122,6 +122,20 @@ FLIGHT_CONFIG = {
         "CDC_REQUEST_ID",
     ),
     # Delete a source (delete_source_flight.py): destructive.
+    # The Setup Flight: one per org, its keys all run inputs (deploy/setup_flight.py).
+    "setup": (
+        "CDC_ACTION",
+        "CDC_DRY_RUN",
+        "CDC_PREVIEW_ID",
+        "CDC_REQUEST_ID",
+        "CDC_SOURCE_ID",
+        "CDC_CONFIRM",
+        "CDC_ANSWERS",
+        "CDC_VISIBILITY",
+        "CDC_DRAFT_SHA256",
+        "CDC_BACK_TO",
+        "CDC_ITEMS",
+    ),
     "delete-source": (
         "CDC_ACTION",
         "CDC_EXPECTED_EPOCH",

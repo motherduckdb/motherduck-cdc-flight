@@ -1,0 +1,19 @@
+flowchart TD
+  validate{Check the inputs}:::check
+  validate -->|refused| invalid(Refused: an input is missing, malformed or not used):::transform
+  validate -->|ok| whois[Look up who started this run]:::query
+  whois --> lease{Take the source's setup lease}:::check
+  lease -->|busy| busy(Busy: another setup run holds this source):::transform
+  lease -->|ok| act{Run the action}:::switch
+  act -->|bootstrap| bootstrap[Create cdc_ops, cdc_deploy, the share and the Dive, if missing]:::load
+  act -->|reach| reach[Probe TLS to the server, with no login]:::extract
+  act -->|check| check[Create the Preflight Flight and run it in report mode]:::flight
+  act -->|status| status[Read the setup rows]:::query
+  act -->|discard| discard[Delete the Preflight Flight and the setup records]:::load
+  bootstrap --> record
+  reach --> record
+  check --> record
+  status --> record
+  discard --> record
+  record[Record the full result in cdc_deploy, owner only]:::load
+  record --> public[Write the public progress and the audit row to cdc_ops]:::load

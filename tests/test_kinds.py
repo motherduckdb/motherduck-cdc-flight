@@ -41,7 +41,8 @@ def test_each_registered_name_is_its_kinds_name():
 def test_the_commands_are_build_flights_entry_points():
     from cdc_flight.deploy import build_flight
 
-    assert kinds.COMMANDS == set(build_flight.ENTRY)
+    # The org-wide Setup Flight isn't a source's command.
+    assert kinds.COMMANDS == set(build_flight.ENTRY) - build_flight.ORG_COMMANDS
 
 
 def test_the_factories_build_the_kinds_parts():

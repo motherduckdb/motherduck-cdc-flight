@@ -18,7 +18,7 @@ an AI agent, or another MCP client. The Dive's buttons use the same API
 - [Finding a source's action Flights](#finding-a-sources-action-flights)
 - [Running a Flight and reading its result](#running-a-flight-and-reading-its-result)
 - [Inputs every action Flight takes](#inputs-every-action-flight-takes)
-- [The five Flights and their actions](#the-five-flights-and-their-actions)
+- [The action Flights and their actions](#the-action-flights-and-their-actions)
 - [Confirmations](#confirmations)
 - [The preview: dry run, then real run](#the-preview-dry-run-then-real-run)
 - [Results](#results)
@@ -139,7 +139,7 @@ Then read the result. There are two places:
 - **Config is visible to the whole org.** Table names and LSNs are fine; nothing secret goes in
   config.
 
-## The five Flights and their actions
+## The action Flights and their actions
 
 Formats: a table is `schema.table`. A state is `live`, `paused`, `needs_action` or
 `needs_resync`. An LSN is `X/Y` in hex, in any case. An epoch is an integer from 1.
@@ -207,6 +207,27 @@ PostgreSQL.
 | Action | Inputs | Confirmation (both runs) | Effect |
 | --- | --- | --- | --- |
 | `delete-source` | `CDC_EXPECTED_EPOCH`, `CDC_CONFIRM` | `DELETE <source>` | Stops capturing the source for good and drops the PostgreSQL objects this code created. The mirrors and the change log are kept. The result lists what was dropped and the DDL left for the DBA. |
+
+### `setup`
+
+The Setup Flight: one per org (`cdc-setup`), not per source, owner-only, with no schedule and
+no PostgreSQL secret. Keys: `CDC_ACTION`, `CDC_SOURCE_ID`, `CDC_CONFIRM`, `CDC_ANSWERS`,
+`CDC_VISIBILITY`, `CDC_DRAFT_SHA256`, `CDC_BACK_TO`, `CDC_ITEMS`, plus the framework keys.
+Its previews live in `cdc_deploy`, which only the owner reads; each run's full result goes there
+too, and only a redacted copy (codes and states, never a host, database or user) reaches
+`cdc_ops`. Each action has its own preview rule.
+
+| Action | Inputs | Preview | Confirmation | Effect |
+| --- | --- | --- | --- | --- |
+| `bootstrap` | `CDC_CONFIRM`, `CDC_VISIBILITY` (`owner` or `org`) | none: one real run | `BOOTSTRAP <org>` | Creates `cdc_ops`, `cdc_deploy`, the `cdc_ops` share and the empty operations Dive, each only if missing. Refused unless the run's user owns the Flight. |
+| `draft` | `CDC_SOURCE_ID`, `CDC_ANSWERS` (the setup form, as a JSON object) | dry run, then real run | – | Stores the answers and the generated checklist, DBA script and deploy file. Not in this release yet. |
+| `reach` | `CDC_SOURCE_ID` | none: one run | – | Tests that MotherDuck reaches the PostgreSQL server: TCP, then a TLS handshake checked against the provider's CA. No login. |
+| `check` | `CDC_SOURCE_ID` | dry run, then real run | – | Creates (or updates) the source's "Preflight" Flight and runs it in report mode, which creates nothing; reports what the first preflight would find. |
+| `status` | optional `CDC_SOURCE_ID`; `CDC_BACK_TO` (`A`) with `CDC_ITEMS` (checklist ids) | none: one run | – | Where setup stands, for one source or all. With `CDC_BACK_TO`, sends the source back to the server step with those checklist items. |
+| `discard` | `CDC_SOURCE_ID`, `CDC_CONFIRM` | dry run, then real run | `DISCARD <source>`, on both runs | Deletes the source's "Preflight" Flight and its setup records, before the source is registered; then "Delete source" is the exit instead. |
+
+Statuses: `would`, `done`, `already`, `refused`, `busy` (another setup run holds the source's
+lease), `waiting` (the "Preflight" Flight's report isn't in yet) and `failed`.
 
 ## Confirmations
 

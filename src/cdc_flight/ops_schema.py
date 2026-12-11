@@ -266,6 +266,14 @@ DELETED_SOURCES = {
 NOT_DELETED = "NOT EXISTS (SELECT 1 FROM {o}deleted_sources d WHERE d.source_id = ?)"
 
 
+# The Setup Flight's public progress, one row per source being set up: a JSON body (v 1) that
+# core/setup/public.py builds from closed values only (no host, database, user or address).
+# The owner's full record is in cdc_deploy. Removed by delete-source and by setup's discard.
+SETUP = {
+    "setup": "source_id VARCHAR PRIMARY KEY,body VARCHAR,updated_at TIMESTAMPTZ,updated_by VARCHAR"
+}
+
+
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
@@ -279,6 +287,7 @@ TABLES_V2 = {
     **AUDIT,
     **RUN_LOGS,
     **DELETED_SOURCES,
+    **SETUP,
 }
 
 
@@ -303,6 +312,7 @@ PER_SOURCE = {
     "alert_state": "source_id = ?",
     # No source_id: every alert key's second '|' field is its source (digest keys never match).
     "alert_outbox": "split_part(alert_key, '|', 2) = ?",
+    "setup": "source_id = ?",
     "flights": "source_id = ?",
     "run_logs": "source_id = ?",
 }

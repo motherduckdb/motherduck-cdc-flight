@@ -45,6 +45,7 @@ RELEASE_UNSTAMPED = {
     "compact": "key-agnostic: expiry only holds a mirror needs_resync and expires pins",
     "epoch": "key-agnostic: holds mirrors and moves the source epoch",
     "delete-source": "key-agnostic: retires the whole source",
+    "setup": "reads and writes no change log: it sets a source up before its store exists",
 }
 
 

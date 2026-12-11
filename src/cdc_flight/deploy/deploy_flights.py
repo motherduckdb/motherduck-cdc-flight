@@ -419,10 +419,15 @@ def scan_text(text, exempt=()):
             raise SourceError(CREDENTIAL_LINE.format(n=n))
 
 
-def load_source_text(file_text, read_ca):
+def load_source_text(file_text, read_ca, *, for_check=False):
     """The validated source file from its text. `read_ca(relative path)` returns the text of a
     CA file the file names (raising OSError when it can't), or is a {relative path: PEM} dict
-    (an exported revision's ca_files). Pure: no network."""
+    (an exported revision's ca_files). Pure: no network.
+
+    `for_check`: the Setup Flight's provisional file for its check, which may name no tables (the
+    Preflight Flight's report mode then reports on the publication's tables). Only a caller's
+    argument: no file key sets it, and load_source (the deploy CLI) never passes it, so a file
+    that's deployed still needs its tables."""
     if isinstance(read_ca, dict):
         stored = read_ca
 
@@ -573,7 +578,7 @@ def load_source_text(file_text, read_ca):
         tables = pre.get("tables", [])
         if (
             not isinstance(tables, list)
-            or not tables
+            or (not tables and not for_check)
             or not all(isinstance(t, str) and re.fullmatch(r"[^.\s]+\.[^.\s]+", t) for t in tables)
         ):
             raise SourceError("preflight.tables must be a non-empty list of schema.table")
@@ -843,7 +848,8 @@ def config_values(src, command, ids):
         return values
     sets = {"CDC_SOURCE_ID": src.source, **src.spec.config_values(src, command)}
     if command == "preflight":
-        sets["CDC_TABLES"] = json.dumps(list(src.tables))
+        if src.tables:  # none only in the Setup Flight's provisional file: CDC_TABLES unset
+            sets["CDC_TABLES"] = json.dumps(list(src.tables))
         if src.create_objects:
             sets["CDC_CREATE_OBJECTS"] = "1"
     if command == "ingest":
