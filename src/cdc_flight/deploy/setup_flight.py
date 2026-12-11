@@ -45,6 +45,10 @@ LEASE_TTL_S = MAX_RUNTIME_S + 60
 # check's wait for the Preflight Flight's report.
 REPORT_WAIT_S = 420
 REPORT_POLL_S = 10
+# A run's terminal statuses (MotherDuck's Flights docs; a real run reads PENDING, RUNNING, then one
+# of these). run_report waits until the status is one of them: any other value, including one
+# MotherDuck adds later, counts as still running. Older clients prefix RUN_STATUS_.
+RUN_TERMINAL = ("SUCCEEDED", "FAILED", "CANCELLED")
 LEASED = ("draft", "reach", "check", "discard")
 ORG_DIVE_STEP = (
     "Make the operations Dive viewable by your org in the MotherDuck UI (the Dive's share "
@@ -218,7 +222,8 @@ def make_run_report(con, *, wait=REPORT_WAIT_S, poll=REPORT_POLL_S):
                 "run_number := ?)",
                 run,
             ).fetchone()[0]
-            if state not in ("PENDING", "RUNNING", "QUEUED"):
+            # A NULL status (none yet) counts as running, as any unknown one does.
+            if (state or "").removeprefix("RUN_STATUS_") in RUN_TERMINAL:
                 break
             time.sleep(poll)
         else:
