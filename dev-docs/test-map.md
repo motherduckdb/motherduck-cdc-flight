@@ -291,7 +291,7 @@ selection, use the fixed allowlist in [the testing policy](testing.md).
 
 ## Routine validation and historical compaction evidence
 
-The full routine suite follows the [31-case remote budget](testing.md). On
+The full routine suite follows the [32-case remote budget](testing.md). On
 MotherDuck, `test_compaction_drops_days_and_keeps_the_ledger_bounded` exercises the
 real compaction driver; retained retention tests also prove strict pin equality,
 physical DROP rollback and pin/drop serialization. The other compaction cases

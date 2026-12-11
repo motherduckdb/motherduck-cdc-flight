@@ -66,7 +66,7 @@ both folds, and the differential tests hold the two folds equal; the format-2 go
 
 ```sh
 uv sync --dev
-uv run pytest -q                       # local checks; the 31 remote cases skip
+uv run pytest -q                       # local checks; the 32 remote cases skip
 
 docker compose up -d --wait           # isolated Postgres 16, localhost:55432
 export CDC_TEST_PG_DSN='host=127.0.0.1 port=55432 dbname=cdc_phase0 user=postgres password=phase0-local-only'
@@ -76,7 +76,7 @@ python3 scripts/md_suite.py artifacts/md-suite.log
 For a local pytest run on an idle machine, use eight workers by default
 (`uv run pytest -q -n 8`). Use fewer workers when the machine is shared or under load.
 
-The full routine suite runs exactly 31 MotherDuck cases on four workers and, at the
+The full routine suite runs exactly 32 MotherDuck cases on four workers and, at the
 same time, the local/PostgreSQL phase on six workers with MotherDuck disabled. That phase keeps
 the nightly tests and excludes opt-in benchmarks. It runs without the PR shard or partial
 selection. The suite has a hard ten-minute run budget: soft stop at nine
