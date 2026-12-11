@@ -519,7 +519,8 @@ def _run_and_read(con, flight_id, config, *, wait, poll, statuses):
     state = None
     while time.monotonic() < deadline:
         state = con.execute(RUN_STATUS_SQL, [flight_id, number]).fetchone()[0]
-        if state not in ("PENDING", "RUNNING", "QUEUED"):
+        # Terminal statuses only (RUN_TERMINAL); NULL and any other value count as running.
+        if (state or "").removeprefix("RUN_STATUS_") in RUN_TERMINAL:
             break
         time.sleep(poll)
     else:

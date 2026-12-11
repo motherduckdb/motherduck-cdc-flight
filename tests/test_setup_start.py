@@ -422,3 +422,47 @@ def test_the_role_order_is_the_deploys():
     from cdc_flight.deploy import deploy_flights
 
     assert read_actions.COMMAND_ORDER == tuple(deploy_flights.ORDER)
+
+
+class RunCon:
+    """A connection that answers start's run statements: a run number, then the statuses given,
+    then the log lines."""
+
+    def __init__(self, statuses, lines):
+        self.statuses, self.lines, self.sent = list(statuses), lines, []
+
+    def execute(self, sql, params=None):
+        from cdc_flight.deploy import setup_flight
+
+        self.sent.append(sql)
+        if sql == setup_flight.RUN_FLIGHT_SQL:
+            self.result = [(7,)]
+        elif sql == setup_flight.RUN_STATUS_SQL:
+            self.result = [(self.statuses.pop(0) if len(self.statuses) > 1 else self.statuses[0],)]
+        elif sql == setup_flight.RUN_LOG_SQL:
+            self.result = [(line,) for line in self.lines]
+        else:
+            raise AssertionError(sql)
+        return self
+
+    def fetchone(self):
+        return self.result[0]
+
+    def fetchall(self):
+        return self.result
+
+
+@pytest.mark.parametrize("pending", [None, "PENDING", "RUN_STATUS_RUNNING", "SOMETHING_NEW"])
+def test_start_waits_for_a_terminal_status(pending):
+    """start's run helper reads on only at SUCCEEDED, FAILED or CANCELLED (with or without the
+    RUN_STATUS_ prefix); anything else, unknown or NULL included, is still running."""
+    from cdc_flight.deploy import setup_flight
+
+    con = RunCon([pending, pending, "RUN_STATUS_SUCCEEDED"], ['{"status": "ready"}'])
+    got = setup_flight._run_and_read(con, "f", {}, wait=5, poll=0, statuses=("ready",))
+    assert got == {"status": "ready"}
+    assert con.sent.count(setup_flight.RUN_STATUS_SQL) == 3
+    still = RunCon([pending], [])
+    assert setup_flight._run_and_read(
+        still, "f", {}, wait=0.05, poll=0.01, statuses=("ready",)
+    ) == {"status": "still_running"}
