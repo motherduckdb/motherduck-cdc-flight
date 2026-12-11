@@ -456,20 +456,21 @@ class _RecordingMD:
     and its id after (D4), in this run's setup_runs row, so discard can find every Flight even
     if the apply stops before the registry write."""
 
-    def __new__(cls, con, note):
+    def __new__(cls, con, note, base=None):
         from cdc_flight.deploy import deploy_flights
 
-        class Recording(deploy_flights.MD):
+        class Recording(base or deploy_flights.MD):
             def create(self, d):
                 note(d.name, None)
                 super().create(d)
                 made = [f for f in self.flights(owner_only=True) if f["flight_name"] == d.name]
                 note(d.name, made[0]["flight_id"] if len(made) == 1 else None)
 
-        return Recording(con)
+        return Recording(con) if base is None else Recording()
 
 
-def make_apply(con, run_id, source_id_of_run, user):
+def make_apply(con, run_id, source_id_of_run, user, md_base=None):
+    """`md_base`: the MD class to record over (default deploy_flights.MD over `con`)."""
     created = []
 
     def note(name, flight_id):
@@ -495,7 +496,7 @@ def make_apply(con, run_id, source_id_of_run, user):
         _source_matches(src, source_id)
         try:
             report = deploy_flights.run(
-                _RecordingMD(con, note), src, origin.version(), apply=True, expect=expect,
+                _RecordingMD(con, note, md_base), src, origin.version(), apply=True, expect=expect,
                 diff=False, disable_ingest=disable_ingest,
             )  # fmt: skip
         except SystemExit as exc:
@@ -610,19 +611,22 @@ def make_delete_registry(con):
     return delete_registry
 
 
-def make_drop_empty_store(con):
+def make_drop_empty_store(con, database=None):
+    """`database`: the change-log database (default cdc_internal)."""
+
     def drop_empty_store(source_id, *, dry_run):
         """The source's change-log schema, dropped only when its `source` table has no row (the
         store a preflight began but never registered), checked in the same transaction, and only
         that schema. Returns "absent", "kept: registered", "would drop" or "dropped"."""
         from cdc_flight.core.runtime.config import DEFAULT_DATABASE
 
-        if not _attach(con, DEFAULT_DATABASE):
+        db = database or DEFAULT_DATABASE
+        if not _attach(con, db):
             return "absent"
-        schema = f"{quoted(DEFAULT_DATABASE)}.{quoted(source_id)}"
+        schema = f"{quoted(db)}.{quoted(source_id)}"
         exists = con.execute(
             "SELECT count(*) FROM duckdb_schemas() WHERE database_name = ? AND schema_name = ?",
-            [DEFAULT_DATABASE, source_id],
+            [db, source_id],
         ).fetchone()[0]
         if not exists:
             return "absent"
@@ -631,7 +635,7 @@ def make_drop_empty_store(con):
             has_table = con.execute(
                 "SELECT count(*) FROM duckdb_tables() WHERE database_name = ? AND schema_name = ? "
                 "AND table_name = 'source'",
-                [DEFAULT_DATABASE, source_id],
+                [db, source_id],
             ).fetchone()[0]
             rows = (
                 con.execute(f"SELECT count(*) FROM {schema}.source").fetchone()[0]

@@ -466,3 +466,141 @@ def test_start_waits_for_a_terminal_status(pending):
     assert setup_flight._run_and_read(
         still, "f", {}, wait=0.05, poll=0.01, statuses=("ready",)
     ) == {"status": "still_running"}
+
+
+def test_start_records_each_flight_it_creates_before_the_registry():
+    """D4: start's apply, over the deploy tests' FakeMD, records each Flight's name before creating
+    it and its id after, in this run's ':created' row; discard reads them back with
+    store.started, every one with its id."""
+    from test_deploy_flights import FakeMD
+
+    from cdc_flight.core.setup import store
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import origin, setup_flight
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    class ShopMD(FakeMD):
+        def __init__(self):
+            super().__init__(org="my-org", secrets=("cdc_shop_pg",))
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(
+        answers, org="my-org", package=origin.version(), tables=[("public", "orders")]
+    )
+    draft = dict(toml=toml, ca_files={})
+    planned = setup_flight.make_plan(None, md=ShopMD())("shop", draft, disable_ingest=True)
+    con = _deploy_db()
+    applied = setup_flight.make_apply(con, "run-1", "shop", "owner", md_base=ShopMD)(
+        "shop", draft, expect=planned["digest"], disable_ingest=True
+    )
+    assert applied["result"] == "ok", applied
+    started = store.started(con, "shop")
+    assert started["ran"] is True
+    names = [f["name"] for f in started["flights"]]
+    assert len(names) == len(planned["steps"]) and all(f["flight_id"] for f in started["flights"])
+    assert sorted(names) == sorted(f"cdc-shop-{s['command']}" for s in planned["steps"])
+
+
+@pytest.mark.parametrize("stage", ["after_initialize", "before_register", "after_register"])
+def test_a_failed_first_preflight_is_discardable_and_the_source_provisions_again(
+    monkeypatch, stage
+):
+    """D5, on a local store: the first preflight (bootstrap) fails at `stage`. Before registration
+    the source isn't registered and discard's store step drops the empty schema, after which the
+    same source id provisions cleanly (no "incomplete bootstrap" refusal). After registration the
+    source counts as registered, so discard refuses and the store is kept."""
+    from dataclasses import replace
+
+    import duckdb
+    from test_format2_protocol import config
+    from test_format3_protocol import binding as binding3
+
+    from cdc_flight.core.actions.delete_source import registered as has_source_row
+    from cdc_flight.core.log import bootstrap as provisioning
+    from cdc_flight.deploy import setup_flight
+    from cdc_flight.sources.postgres import preflight
+    from cdc_flight.sources.postgres import stream as pg_stream
+    from cdc_flight.sources.postgres.adapter import PostgresAdapter
+    from cdc_flight.sources.postgres.preflight import SourceInfo
+
+    monkeypatch.setattr(pg_stream, "source_binding", lambda cfg: (binding3(), 16))
+
+    def check(configured, **kwargs):
+        if kwargs.get("rehearse"):
+            return None
+        return SourceInfo(("system", 1), 98765, [], 900, [], created={"slot": True})
+
+    monkeypatch.setattr(preflight, "check", check)
+
+    def fail(current):
+        if current == stage:
+            raise RuntimeError(stage)
+
+    with duckdb.connect() as con:
+        cfg = replace(config(), database="memory")
+        with pytest.raises(RuntimeError, match=stage):
+            provisioning.bootstrap_log(
+                con, cfg, create_objects=True, fault=fail, adapter=PostgresAdapter()
+            )
+
+        def registered():
+            have = con.execute(
+                "SELECT 1 FROM duckdb_tables() WHERE database_name = 'memory' AND schema_name = ? "
+                "AND table_name = 'source'",
+                [cfg.source_id],
+            ).fetchall()
+            prefix = f'"memory"."{cfg.source_id}".'
+            return bool(have) and has_source_row(
+                lambda sql: con.execute(sql.replace("{s}", prefix))
+            )
+
+        drop = setup_flight.make_drop_empty_store(con, "memory")
+        if stage == "after_register":
+            assert registered() is True
+            assert drop(cfg.source_id, dry_run=True) == "kept: registered"
+            return
+        assert registered() is False
+        assert drop(cfg.source_id, dry_run=True) == "would drop"
+        assert drop(cfg.source_id, dry_run=False) == "dropped"
+        assert drop(cfg.source_id, dry_run=False) == "absent"
+        log, _ = provisioning.bootstrap_log(
+            con, cfg, create_objects=True, adapter=PostgresAdapter()
+        )
+        assert registered() is True and log.checkpoint() == 98765
+
+
+def test_a_deploy_that_fails_at_the_registry_keeps_its_record_of_the_flights():
+    """D5, the deploy's fault point: the Flights are created and read back, then the registry write
+    fails. start's apply reports it (not ok), and every created Flight is in the run's record,
+    so discard can delete them though no registry row names them."""
+    from test_deploy_flights import FakeMD
+
+    from cdc_flight.core.setup import store
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import origin, setup_flight
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    class FailingRegistry(FakeMD):
+        def __init__(self):
+            super().__init__(org="my-org", secrets=("cdc_shop_pg",))
+            self.registry = RuntimeError("injected before the registry write")
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(
+        answers, org="my-org", package=origin.version(), tables=[("public", "orders")]
+    )
+    draft = dict(toml=toml, ca_files={})
+    planned = setup_flight.make_plan(None, md=FailingRegistry())("shop", draft, disable_ingest=True)
+    con = _deploy_db()
+    applied = setup_flight.make_apply(con, "run-2", "shop", "owner", md_base=FailingRegistry)(
+        "shop", draft, expect=planned["digest"], disable_ingest=True
+    )
+    assert applied["result"] != "ok"
+    flights = store.started(con, "shop")["flights"]
+    assert len(flights) == len(planned["steps"]) and all(f["flight_id"] for f in flights)
