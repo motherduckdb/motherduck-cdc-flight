@@ -337,9 +337,12 @@ def make_finalize(con, user, org):
 def deploy_steps(
     con, user, *, tls_probe, org, heartbeat_statement=None, publication_drop_statement=None,
     role_drop_statement=None, create_preflight=None, egress=None, run_id=None, source_id=None,
-    slot_drop_statement=None,
+    slot_drop_statement=None, started=None,
 ):  # fmt: skip
+    """`started`: the run's time.monotonic() at its start, for start's time_left."""
     from cdc_flight.core.setup import egress as egress_table
+
+    started = time.monotonic() if started is None else started
 
     return read_actions.Deploy(
         bootstrap=make_bootstrap(con),
@@ -360,6 +363,9 @@ def deploy_steps(
         apply=make_apply(con, run_id, source_id, user),
         run_preflight=make_run_preflight(con, user),
         trigger_backfill=make_trigger_backfill(con, user),
+        wait_started=make_wait_started(con),
+        backfills_unconfirmed=make_backfills_unconfirmed(con),
+        time_left=lambda: MAX_RUNTIME_S - RUNTIME_MARGIN_S - (time.monotonic() - started),
         mark_running=make_mark_running(con, user),
         slot_drop_statement=slot_drop_statement,
         delete_registry=make_delete_registry(con),
@@ -385,18 +391,30 @@ RUN_LOG_SQL = (
     "ORDER BY line_number DESC"
 )
 FLIGHT_OF_SQL = "SELECT flight_id FROM {ops}.main.flights WHERE source_id = ? AND command = ?"
+# status's fail-safe: the tables apply has seen started (a row that isn't not_started).
+BACKFILL_SEEN_SQL = (
+    "SELECT schema_name || '.' || table_name FROM {ops}.main.apply_status "
+    "WHERE source_id = ? AND state IS DISTINCT FROM 'not_started'"
+)
+SINCE_SQL = "SELECT current_timestamp - CAST(? AS TIMESTAMPTZ) >= INTERVAL 30 MINUTE"
 _SAMPLE_ID = "00000000-0000-0000-0000-000000000000"
 START_STATEMENTS = {
     "run_flight": (RUN_FLIGHT_SQL, [_SAMPLE_ID, ["CDC_BACKFILL_TABLE"], ["public.t"]]),
     "run_status": (RUN_STATUS_SQL, [_SAMPLE_ID, 1]),
     "run_log": (RUN_LOG_SQL, [_SAMPLE_ID, 1]),
     "flight_of": (FLIGHT_OF_SQL, ["shop", "preflight"]),
+    "backfill_seen": (BACKFILL_SEEN_SQL, ["shop"]),
+    "since": (SINCE_SQL, ["2026-12-11 00:00:00+00"]),
 }
 
 # start's wait for the deployed Preflight Flight's run (a budget): inside the Flight's runtime,
 # after the deploy.
 START_PREFLIGHT_WAIT_S = 300
 START_POLL_S = 10
+# What start keeps back from the Flight's max_runtime for writing its result (time_left).
+RUNTIME_MARGIN_S = 30
+# A run that hasn't left these statuses hasn't started its work yet.
+RUN_WAITING = ("PENDING", "QUEUED")
 
 
 def _loaded(draft, *, held=False):
@@ -579,17 +597,21 @@ def _run_and_read(con, flight_id, config, *, wait, poll, statuses):
 
 
 def make_run_preflight(con, user, *, wait=START_PREFLIGHT_WAIT_S, poll=START_POLL_S):
-    def run_preflight(source_id):
+    budget = wait
+
+    def run_preflight(source_id, wait=None):
         """Run the source's deployed Preflight Flight as deployed (it creates the slot and
-        registers the source) and read its result line. `slot_created` is true when it got past
-        its refusals: a refusal creates nothing; past that point the slot may exist."""
+        registers the source) and read its result line, waiting at most START_PREFLIGHT_WAIT_S
+        (or `wait`, start's time left, if less). `slot_created` is true when it got past its
+        refusals: a refusal creates nothing; past that point the slot may exist."""
         flight = _flight_of(con, source_id, "preflight", user)
         if flight is None:
             return dict(
                 status="failed", detail="no registered Preflight Flight", slot_created=False
             )
+        limit = budget if wait is None else max(0, min(budget, wait))
         result = _run_and_read(
-            con, flight, {}, wait=wait, poll=poll, statuses=("ready", "refused", "failed")
+            con, flight, {}, wait=limit, poll=poll, statuses=("ready", "refused", "failed")
         )
         return dict(result, slot_created=result.get("status") not in ("refused",))
 
@@ -599,14 +621,46 @@ def make_run_preflight(con, user, *, wait=START_PREFLIGHT_WAIT_S, poll=START_POL
 def make_trigger_backfill(con, user):
     def trigger_backfill(source_id, table):
         """Start the backfill Flight for one table; it re-triggers itself until published.
-        True when the run started."""
+        Returns the run (flight id, run number), or None when it didn't start."""
         flight = _flight_of(con, source_id, "backfill", user)
         if flight is None:
-            return False
+            return None
         row = con.execute(RUN_FLIGHT_SQL, [flight, ["CDC_BACKFILL_TABLE"], [table]]).fetchone()
-        return bool(row and row[0] is not None)
+        return (flight, row[0]) if row and row[0] is not None else None
 
     return trigger_backfill
+
+
+def make_wait_started(con, *, poll=START_POLL_S):
+    def wait_started(run, wait):
+        """Wait (at most `wait` seconds) until a triggered run has left PENDING/QUEUED, so start
+        triggers the next backfill only once this one is under way. True when it has."""
+        flight, number = run
+        deadline = time.monotonic() + wait
+        while True:
+            state = con.execute(RUN_STATUS_SQL, [flight, number]).fetchone()[0]
+            if state and state.removeprefix("RUN_STATUS_") not in RUN_WAITING:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(poll)
+
+    return wait_started
+
+
+def make_backfills_unconfirmed(con):
+    def backfills_unconfirmed(source_id, tables, *, since=None):
+        """The tables (of `tables`) apply hasn't seen started; None when `since` (start's done
+        time) is under 30 minutes ago."""
+        if since is not None and not con.execute(SINCE_SQL, [since]).fetchone()[0]:
+            return None
+        if not _attach(con, OPS):
+            return list(tables)
+        sql = BACKFILL_SEEN_SQL.format(ops=quoted(OPS))
+        seen = {row[0] for row in con.execute(sql, [source_id]).fetchall()}
+        return [t for t in tables if t not in seen]
+
+    return backfills_unconfirmed
 
 
 def make_mark_running(con, user):
@@ -881,6 +935,7 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
     names the current draft and the Preflight Flight; then the public body and the audit row; then
     one snapshot of cdc_ops. An exception after a side effect is recorded as status failed, with
     its type only."""
+    started = time.monotonic()
     environ = os.environ if environ is None else environ
     run = Run()
     try:
@@ -917,7 +972,7 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
             role_drop_statement=adapter.role_drop_statement, org=org,
             slot_drop_statement=adapter.slot_drop_statement,
             create_preflight=create_preflight, egress=egress, run_id=run_id,
-            source_id=inputs.source_id,
+            source_id=inputs.source_id, started=started,
         )  # fmt: skip
         ctx = read_actions.Context(con, run_id, user, steps, LEASE_TTL_S)
         try:

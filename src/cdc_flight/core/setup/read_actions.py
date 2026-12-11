@@ -132,8 +132,12 @@ class Deploy:
     # start's steps (core/setup/write_actions.py).
     plan: object = None  # (source_id, draft, *, disable_ingest) -> the plan's digest, steps, ...
     apply: object = None  # (source_id, draft, *, expect, disable_ingest) -> the apply's summary
-    run_preflight: object = None  # (source_id) -> preflight's result, with slot_created
-    trigger_backfill: object = None  # (source_id, "schema.table") -> bool: the run started
+    run_preflight: object = None  # (source_id, wait=None) -> preflight's result, slot_created
+    trigger_backfill: object = None  # (source_id, "schema.table") -> the run, or None
+    wait_started: object = None  # (run, wait) -> bool: the run left PENDING/QUEUED in time
+    # status: start's backfills with no sign of starting, or None if `since` is under 30 min ago.
+    backfills_unconfirmed: object = None  # (source_id, tables, *, since) -> list | None
+    time_left: object = None  # () -> seconds left in this run (None in tests: no limit)
     mark_running: object = None  # (source_id, progress, registered=False) -> None
     # discard after a failed start.
     slot_drop_statement: object = None  # (slot) -> SQL, the DBA's guarded drop (printed)
@@ -355,8 +359,41 @@ def status(ctx, inputs, *, rows):
         body = rows.get(inputs.source_id)
         if body is None:
             raise Refused(f"no setup for {inputs.source_id}")
-        return Outcome(dict(status="done", action="status", setups={inputs.source_id: body}))
+        full = dict(status="done", action="status", setups={inputs.source_id: body})
+        return _backfills_check(ctx, inputs.source_id, body, full) or Outcome(full)
     return Outcome(dict(status="done", action="status", setups=rows))
+
+
+# status's fail-safe for start's backfills (pending the user's wording): a backfill run that
+# couldn't claim its table's generation ends "busy" and nothing triggers it again.
+BACKFILL_UNCONFIRMED = (
+    "The backfill of {table} hasn't started yet. If it doesn't start within the hour, use the "
+    '"Resync" action on {table}.'
+)
+
+
+def _backfills_check(ctx, source_id, body, full):
+    """After start is done: the tables it triggered a backfill for that show no sign of starting
+    in cdc_ops.apply_status (no row, or not_started) once start has been done 30 minutes. Sets
+    code backfill_unconfirmed with those tables, and back to start_ok once they've all started.
+    None when there's nothing to check or nothing changes."""
+    if body.get("stop") != "done" or body.get("code") not in ("start_ok", "backfill_unconfirmed"):
+        return None
+    tables = list((body.get("progress") or {}).get("backfills") or ())
+    if not tables or ctx.deploy.backfills_unconfirmed is None:
+        return None
+    since = body.get("at") if body.get("code") == "start_ok" else None
+    unconfirmed = ctx.deploy.backfills_unconfirmed(source_id, tables, since=since)
+    if unconfirmed is None:  # start finished less than 30 minutes ago
+        return None
+    if unconfirmed:
+        detail = " ".join(BACKFILL_UNCONFIRMED.format(table=t) for t in unconfirmed)
+        update = dict(code="backfill_unconfirmed", unconfirmed=unconfirmed, next_actor="owner")
+        full = dict(full, code="backfill_unconfirmed", unconfirmed=unconfirmed, detail=detail)
+        return Outcome(full, update)
+    if body.get("code") == "backfill_unconfirmed":
+        return Outcome(dict(full, code="start_ok"), dict(code="start_ok", unconfirmed=[]))
+    return None
 
 
 HEARTBEAT = "public.md_cdc_heartbeat"

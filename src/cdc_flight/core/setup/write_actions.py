@@ -24,7 +24,16 @@ from cdc_flight.core.setup.read_actions import Outcome, _answer, _draft
 
 # R3-T2 (approved owner text). The full result carries it filled in; the public body carries the
 # code and progress, from which the Dive builds the same text.
-STOPPED = "Setup stopped at {step}: {reason}. Already done: {done}."
+STOPPED = "Setup stopped at {step}: {reason}."
+ALREADY_DONE = (
+    " Already done: {done}."  # left out when nothing was done (pending the user's wording)
+)
+# After a failure between the two applies, the held revision is the latest saved one (pending the
+# user's wording).
+HELD_NOTE = (
+    " The deploy file saved as revision {n} is setup's held step, with the ingest Flight off; "
+    "running start again applies your file."
+)
 WAL = " The slot holds WAL on your server until the ingest Flight reads it, so don't leave it long."
 FIX_AND_REPLAN = (
     " Fix the cause, then I'll show you the plan again to approve; what's already done shows as "
@@ -32,6 +41,22 @@ FIX_AND_REPLAN = (
 )
 STOP_DELETE = ' To stop instead, use the "Delete source" action.'
 STOP_DISCARD = " To stop instead, ask the agent beside this Dive to discard the setup."
+
+
+# How many backfill runs start lets start at once: it triggers the next only once the previous
+# one has left PENDING (bounded). One place to change if the user sets a cap.
+BACKFILLS_IN_FLIGHT = 1
+BACKFILL_START_WAIT_S = 60
+# The run's time (the Flight's max_runtime): what preflight's wait leaves for the second apply and
+# the triggers, and the least wait worth starting.
+RESERVE_S = 120
+MIN_PREFLIGHT_WAIT_S = 60
+MIN_BACKFILL_WAIT_S = 15
+
+
+def _left(ctx):
+    """Seconds left in this run (None: no limit, as in tests without one)."""
+    return None if ctx.deploy.time_left is None else ctx.deploy.time_left()
 
 
 def _plan(ctx, source_id, draft, *, disable_ingest):
@@ -56,8 +81,20 @@ def _lines(draft, planned, check_items):
         backfills=[(t, None, False) for t in planned["tables"]],
         rls_opt_in=rls,
         check=check_items,
-        deploy_file=planned.get("deploy_file"),
+        deploy_file=_held_file_line(planned.get("deploy_file")),
     )
+
+
+# The plan's deploy-file line says the approval covers both applies: setup's held step, then the
+# owner's file (pending the user's wording).
+HELD_PLAN = (
+    "; this approval covers two applies: setup's held step (the ingest Flight off) first, then "
+    "your file once preflight passes, each saved as a revision"
+)
+
+
+def _held_file_line(status):
+    return None if not status else status.rstrip() + HELD_PLAN
 
 
 def start(ctx, inputs, *, decide, body=None):
@@ -100,11 +137,24 @@ def _done_text(progress):
         done.append("the ingest Flight on")
     if progress["backfills"]:
         done.append("backfills of " + ", ".join(progress["backfills"]))
-    return ", ".join(done) or "nothing"
+    return ", ".join(done)
 
 
-def _stopped(source_id, step, code, reason, progress, registered, extra):
-    text = STOPPED.format(step=step, reason=reason, done=_done_text(progress))
+def _held_revision(applied):
+    """The held revision's number from the first apply's summary ("written:revision N"), or None."""
+    status = str((applied or {}).get("deploy_file") or "")
+    if status.startswith("written:revision "):
+        return status.rsplit(" ", 1)[1]
+    return None
+
+
+def _stopped(source_id, step, code, reason, progress, registered, extra, held=None):
+    text = STOPPED.format(step=step, reason=reason)
+    done = _done_text(progress)
+    if done:
+        text += ALREADY_DONE.format(done=done)
+    if held and not progress["ingest_on"]:
+        text += HELD_NOTE.format(n=held)
     if progress["slot"] and not progress["ingest_on"]:
         text += WAL
     text += FIX_AND_REPLAN + (STOP_DELETE if registered else STOP_DISCARD)
@@ -117,7 +167,8 @@ def _stopped(source_id, step, code, reason, progress, registered, extra):
 
 
 def _roll(ctx, inputs, draft, planned):
-    """The real run, after the approval: roll forward step by step."""
+    """The real run, after the approval: roll forward step by step, each wait bounded by the
+    run's time left."""
     source = inputs.source_id
     progress = dict(flights=[], slot=False, ingest_on=False, backfills=[])
     extra = dict(plan_digest=planned["digest"], draft_sha256=draft["draft_sha256"])
@@ -128,16 +179,29 @@ def _roll(ctx, inputs, draft, planned):
         reason = f"the deploy ended {applied.get('result')}"
         return _stopped(source, "the deploy", "start_failed_deploy", reason, progress,
                         ctx.deploy.registered(source), dict(extra, deploy=applied))  # fmt: skip
+    held = _held_revision(applied)
+    extra["held_revision"] = held
     progress["flights"] = [s["command"].replace("-", "_") for s in planned["steps"]]
     ctx.deploy.mark_running(source, dict(progress))
 
-    ready = ctx.deploy.run_preflight(source)
+    left = _left(ctx)
+    wait = None if left is None else left - RESERVE_S
+    if wait is not None and wait < MIN_PREFLIGHT_WAIT_S:
+        reason = "this run had no time left to wait for preflight"
+        return _stopped(source, "preflight", "start_failed_preflight", reason, progress,
+                        ctx.deploy.registered(source), extra, held)  # fmt: skip
+    ready = ctx.deploy.run_preflight(source, wait=wait)
     registered = ctx.deploy.registered(source)
     progress["slot"] = bool(ready.get("slot_created")) or registered
     if ready.get("status") != "ready":
-        reason = f"preflight ended {ready.get('status')}"
+        status = ready.get("status")
+        reason = (
+            "preflight was still running when this run's wait ended; it may still finish"
+            if status == "still_running"
+            else f"preflight ended {status}"
+        )
         return _stopped(source, "preflight", "start_failed_preflight", reason, progress,
-                        registered, dict(extra, preflight=ready))  # fmt: skip
+                        registered, dict(extra, preflight=ready), held)  # fmt: skip
     ctx.deploy.mark_running(source, dict(progress), registered=True)
 
     second = _plan(ctx, source, draft, disable_ingest=False)
@@ -152,22 +216,32 @@ def _roll(ctx, inputs, draft, planned):
     if not expected:
         reason = "the plan to turn the ingest Flight on was more than that one change"
         return _stopped(source, "the ingest Flight", "start_failed_ingest", reason, progress,
-                        True, dict(extra, second_plan=second["steps"]))  # fmt: skip
+                        True, dict(extra, second_plan=second["steps"]), held)  # fmt: skip
     turned = ctx.deploy.apply(source, draft, expect=second["digest"], disable_ingest=False)
     if turned.get("result") != "ok":
         reason = f"turning the ingest Flight on ended {turned.get('result')}"
         return _stopped(source, "the ingest Flight", "start_failed_ingest", reason, progress,
-                        True, dict(extra, ingest_plan_digest=second["digest"]))  # fmt: skip
+                        True, dict(extra, ingest_plan_digest=second["digest"]), held)  # fmt: skip
     progress["ingest_on"] = True
     extra["ingest_plan_digest"] = second["digest"]
     ctx.deploy.mark_running(source, dict(progress), registered=True)
 
+    in_flight = []
     for table in planned["tables"]:
-        started = ctx.deploy.trigger_backfill(source, table)
-        if not started:
+        while len(in_flight) >= BACKFILLS_IN_FLIGHT:
+            left = _left(ctx)
+            if left is not None and left < MIN_BACKFILL_WAIT_S:
+                reason = f"this run had no time left to start the backfill of {table}"
+                return _stopped(source, "the backfills", "start_failed_backfill", reason,
+                                progress, True, extra)  # fmt: skip
+            wait = BACKFILL_START_WAIT_S if left is None else min(BACKFILL_START_WAIT_S, left)
+            ctx.deploy.wait_started(in_flight.pop(0), wait=wait)
+        handle = ctx.deploy.trigger_backfill(source, table)
+        if not handle:
             reason = f"the backfill of {table} didn't start"
             return _stopped(source, "the backfills", "start_failed_backfill", reason, progress,
                             True, extra)  # fmt: skip
+        in_flight.append(handle)
         progress["backfills"].append(table)
         ctx.deploy.mark_running(source, dict(progress), registered=True)
 

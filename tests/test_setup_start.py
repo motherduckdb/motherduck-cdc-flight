@@ -35,6 +35,8 @@ class Deploy:
         self.backfill_ok = over.pop("backfill_ok", True)
         self.is_registered = over.pop("registered", True)
         self.refused = over.pop("refused", [])
+        self.left = over.pop("left", None)  # seconds left per call, or None: no limit
+        self.time_left = None if self.left is None else (lambda: self.left.pop(0))
         assert not over
 
     def plan(self, source, draft, *, disable_ingest):
@@ -48,10 +50,11 @@ class Deploy:
 
     def apply(self, source, draft, *, expect, disable_ingest):
         self.calls.append(("apply", expect, disable_ingest))
-        return dict(result=self.apply_results.pop(0))
+        n = 1 if disable_ingest else 2
+        return dict(result=self.apply_results.pop(0), deploy_file=f"written:revision {n}")
 
-    def run_preflight(self, source):
-        self.calls.append(("preflight",))
+    def run_preflight(self, source, wait=None):
+        self.calls.append(("preflight", wait))
         return self.preflight
 
     def registered(self, source):
@@ -59,7 +62,11 @@ class Deploy:
 
     def trigger_backfill(self, source, table):
         self.calls.append(("backfill", table))
-        return self.backfill_ok
+        return ("backfill-flight", len(self.calls)) if self.backfill_ok else None
+
+    def wait_started(self, run, wait):
+        self.calls.append(("wait_started", run[1], wait))
+        return True
 
     def mark_running(self, source, progress, registered=False):
         self.calls.append(("running", progress["ingest_on"], registered))
@@ -103,6 +110,11 @@ def test_the_dry_run_is_the_plan(monkeypatch):
         x.startswith("rls: public.shared") for x in audited["plan_lines"]
     )
     assert not any("cdc-shop-" in line for line in audited["plan_lines"])
+    # The one approval covers both applies, and the plan says so.
+    assert any(
+        x.startswith("deploy_file: ") and x.endswith(write_actions.HELD_PLAN)
+        for x in audited["plan_lines"]
+    )
 
 
 def test_the_real_run_needs_the_exact_confirm(monkeypatch):
@@ -134,15 +146,18 @@ def test_the_happy_path_rolls_forward_in_order(monkeypatch):
     )
     order = [c for c in deploy.calls if c[0] != "running"]
     assert order == [
-        ("plan", True), ("apply", "first-digest", True), ("preflight",), ("plan", False),
-        ("apply", "ingest-digest", False), ("backfill", "public.orders"), ("backfill", "public.shared"),
+        ("plan", True), ("apply", "first-digest", True), ("preflight", None), ("plan", False),
+        ("apply", "ingest-digest", False), ("backfill", "public.orders"),
+        # One backfill in flight: the next is triggered once the previous run has started.
+        ("wait_started", 10, 60), ("backfill", "public.shared"),
     ]  # fmt: skip
     assert out.public["stop"] == "done" and out.public["registered"] is True
-    assert out.public["progress"] == dict(
-        flights=["preflight", "ingest", "table_action"], slot=True, ingest_on=True,
-        backfills=["public.orders", "public.shared"],
+    assert out.full["progress"]["flights"] == ["preflight", "ingest", "table_action"]
+    # The public body carries a bool for the Flights (the Dive's model reads it so).
+    body = public.body({}, out.public, at="2026-12-11T00:00:00Z")
+    assert body["progress"] == dict(
+        flights=True, slot=True, ingest_on=True, backfills=["public.orders", "public.shared"],
     )  # fmt: skip
-    public.body({}, out.public, at="2026-12-11T00:00:00Z")  # the public body accepts it
 
 
 def test_preflight_not_ready_never_turns_ingest_on(monkeypatch):
@@ -821,3 +836,182 @@ def test_a_hand_edited_file_whose_held_copy_differs_more_is_refused(monkeypatch)
     )  # fmt: skip
     with pytest.raises(Refused, match="differs from the draft's beyond the ingest Flight"):
         setup_flight.make_plan(None, md=md)("shop", draft, disable_ingest=True)
+
+
+def test_preflight_waits_only_for_the_runs_time_left(monkeypatch):
+    """The preflight wait is the run's time left minus what the rest of start needs."""
+    deploy = Deploy(left=[400, 400, 400, 400])
+    _real(_ctx(deploy, monkeypatch))
+    assert ("preflight", 400 - write_actions.RESERVE_S) in deploy.calls
+
+
+def test_no_time_left_for_preflight_stops_with_a_recorded_failure(monkeypatch):
+    deploy = Deploy(left=[write_actions.RESERVE_S + 10], registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["code"] == "start_failed_preflight" and out.public["state"] == "failed"
+    assert not any(c[0] == "preflight" for c in deploy.calls)
+    assert "no time left to wait for preflight" in out.full["detail"]
+
+
+def test_no_time_left_for_the_next_backfill_stops_with_a_recorded_failure(monkeypatch):
+    deploy = Deploy(left=[400, 5])
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["code"] == "start_failed_backfill" and out.public["state"] == "failed"
+    assert out.public["progress"]["backfills"] == ["public.orders"]
+    assert "no time left to start the backfill of public.shared" in out.full["detail"]
+
+
+def test_preflight_still_running_says_it_may_still_finish(monkeypatch):
+    deploy = Deploy(preflight=dict(status="still_running", slot_created=True), registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert (
+        "preflight was still running when this run's wait ended; it may still finish"
+        in (out.full["detail"])
+    )
+
+
+def test_a_failure_between_the_applies_names_the_held_revision(monkeypatch):
+    deploy = Deploy(preflight=dict(status="failed", slot_created=True), registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["held_revision"] == "1"
+    assert write_actions.HELD_NOTE.format(n="1") in out.full["detail"]
+    # Once the ingest Flight is on, the real file is the latest revision: no note.
+    on = Deploy(apply_results=["ok", "ok"], backfill_ok=False)
+    assert "held step" not in _real(_ctx(on, monkeypatch)).full["detail"]
+
+
+def test_a_failed_deploy_with_nothing_done_leaves_out_already_done(monkeypatch):
+    deploy = Deploy(apply_results=["failed"], registered=False)
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["detail"].startswith("Setup stopped at the deploy: the deploy ended failed. ")
+    assert "Already done" not in out.full["detail"] and "nothing" not in out.full["detail"]
+
+
+@pytest.mark.parametrize(
+    "statuses, started", [(["PENDING", "QUEUED", "RUN_STATUS_RUNNING"], True), (["PENDING"], False)]
+)
+def test_wait_started_waits_until_a_run_leaves_pending(statuses, started):
+    from cdc_flight.deploy import setup_flight
+
+    con = RunCon(statuses, [])
+    assert setup_flight.make_wait_started(con, poll=0)(("f", 7), wait=0.05) is started
+
+
+def test_preflight_wait_never_exceeds_its_budget(monkeypatch):
+    from cdc_flight.deploy import setup_flight
+
+    seen = []
+    monkeypatch.setattr(setup_flight, "_flight_of", lambda *a: "f")
+    monkeypatch.setattr(
+        setup_flight,
+        "_run_and_read",
+        lambda con, f, c, *, wait, poll, statuses: seen.append(wait) or {},
+    )
+    run = setup_flight.make_run_preflight(None, "owner", wait=300)
+    run("shop")
+    run("shop", wait=1000)
+    run("shop", wait=90)
+    assert seen == [300, 300, 90]
+
+
+def test_the_held_text_passes_the_deploys_own_credential_scan(monkeypatch):
+    """The held text (HELD_MARK line included) is what's loaded, so the deploy's raw-line
+    credential scan runs on it: a scan hit in the held text refuses the plan."""
+    from cdc_flight.deploy import deploy_flights, setup_file, setup_flight
+
+    md, draft = _shop_setup()
+    scanned = []
+    real_scan = deploy_flights.scan_text
+    monkeypatch.setattr(
+        deploy_flights, "scan_text", lambda t, e=(): scanned.append(t) or real_scan(t, e)
+    )
+    setup_flight.make_plan(None, md=md)("shop", draft, disable_ingest=True)
+    assert any(t.startswith(setup_file.HELD_MARK) for t in scanned)
+
+
+# ---- status's fail-safe for start's backfills ---------------------------------------------------
+
+
+def _done_body(code="start_ok", unconfirmed=()):
+    from cdc_flight.core.setup import public
+
+    update = dict(
+        stop="done", state="ok", code=code, next_actor="owner", registered=True,
+        progress=dict(flights=True, slot=True, ingest_on=True, backfills=["public.orders", "public.shared"]),
+        unconfirmed=list(unconfirmed),
+    )  # fmt: skip
+    return public.body({}, update, at="2026-12-11 00:00:00+00")
+
+
+class StatusDeploy:
+    def __init__(self, answer):
+        self.answer, self.asked = answer, []
+
+    def backfills_unconfirmed(self, source, tables, *, since):
+        self.asked.append((source, tuple(tables), since))
+        return self.answer
+
+
+def _status(deploy, body):
+    from cdc_flight.core.setup import read_actions
+
+    ctx = Context(con=None, run_id="r", user="owner_a", deploy=read_actions.Deploy(**{
+        "backfills_unconfirmed": deploy.backfills_unconfirmed,
+    }))  # fmt: skip
+    inputs = setup_inputs.parse({"CDC_ACTION": "status", "CDC_SOURCE_ID": "shop"})
+    return read_actions.status(ctx, inputs, rows={"shop": body})
+
+
+def test_status_flags_a_backfill_that_never_started():
+    from cdc_flight.core.setup import public, read_actions
+
+    deploy = StatusDeploy(["public.shared"])
+    out = _status(deploy, _done_body())
+    assert deploy.asked == [("shop", ("public.orders", "public.shared"), "2026-12-11 00:00:00+00")]
+    assert (
+        out.full["code"] == "backfill_unconfirmed" and out.public["code"] == "backfill_unconfirmed"
+    )
+    assert out.public["unconfirmed"] == ["public.shared"]
+    assert out.full["detail"] == read_actions.BACKFILL_UNCONFIRMED.format(table="public.shared")
+    assert public.body(_done_body(), out.public, at="x")["unconfirmed"] == ["public.shared"]
+
+
+def test_status_waits_30_minutes_and_says_nothing_when_all_started():
+    assert _status(StatusDeploy(None), _done_body()).public is None  # under 30 minutes
+    assert _status(StatusDeploy([]), _done_body()).public is None  # all started
+
+
+def test_status_clears_the_flag_once_every_backfill_started():
+    deploy = StatusDeploy([])
+    out = _status(deploy, _done_body("backfill_unconfirmed", ["public.shared"]))
+    assert deploy.asked[0][2] is None  # no age check once flagged
+    assert out.public == dict(code="start_ok", unconfirmed=[]) and out.full["code"] == "start_ok"
+
+
+def test_backfills_unconfirmed_reads_apply_status(monkeypatch):
+    """On a local DuckDB with a cdc_ops.apply_status table: a table with no row, or not_started,
+    is unconfirmed; any other state counts as started."""
+    import duckdb
+
+    from cdc_flight.deploy import setup_flight
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
+    con.execute(
+        f"CREATE TABLE {setup_flight.OPS}.main.apply_status "
+        "(source_id VARCHAR, schema_name VARCHAR, table_name VARCHAR, state VARCHAR)"
+    )
+    con.execute(
+        f"INSERT INTO {setup_flight.OPS}.main.apply_status VALUES "
+        "('shop','public','orders','applying'), ('shop','public','shared','not_started'), "
+        "('other','public','items','applying')"
+    )
+    monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
+    check = setup_flight.make_backfills_unconfirmed(con)
+    tables = ["public.orders", "public.shared", "public.items"]
+    assert check("shop", tables) == ["public.shared", "public.items"]
+    assert check("shop", tables, since="2999-01-01 00:00:00+00") is None
+    assert check("shop", tables, since="2000-01-01 00:00:00+00") == [
+        "public.shared",
+        "public.items",
+    ]
