@@ -7,7 +7,14 @@ X" (13: "catalog is missing N attribute(s) for relid X"), when another session c
 then alters it, in two transactions, while the slot is built. So create_slot decodes the new slot
 once, read-only, up to the WAL position read right after it was created (where the race's changes
 are), and recreates it under the same name when that decode hits the race, up to ATTEMPTS times. The
-append copies' temporary export-snapshot slots aren't made here: they're never decoded.
+same family shows through pg_class instead: 'could not map filenode (13 to 15) / filenumber (16+)
+"base/..." to relation OID', when another session creates or rewrites a table around the slot's
+consistent point. A just-created slot that hits either is recreated (CREATION_WEDGE_TEXT, used only
+here): no reader has used it, so nothing is lost. Elsewhere (ingest's stream, Recover slot's gate)
+only the attribute wording counts as the race (race, race_message): on an established slot the
+filenumber error can have other causes, and calling it the race there would point the owner at a
+destructive recovery. The append copies' temporary export-snapshot slots aren't made here: they're
+never decoded.
 """
 
 import logging
@@ -31,6 +38,10 @@ PEEK_CHANGES = 10000
 # say "pg_attribute catalog is missing 3 attribute(s) for relation OID 16999".
 RACE_SQLSTATE = "XX000"
 RACE_TEXT = re.compile(r"catalog is missing \d+ attribute\(s\) for rel(?:id|ation OID) \d+")
+# The same race seen through pg_class (reorderbuffer.c's elog, also XX000, never translated): a
+# committed change whose relation file has no pg_class row in the new slot's snapshot. Matched only
+# for a slot create_slot just made (creation_wedge), never on an established slot.
+CREATION_WEDGE_TEXT = re.compile(r'could not map file(?:node|number) "[^"]*" to relation OID')
 
 UNUSABLE = (
     "PostgreSQL created a replication slot that can't decode (a known PostgreSQL race with "
@@ -50,6 +61,16 @@ def race(exc):
         return False
     diag = getattr(exc, "diag", None)
     return race_message(RACE_SQLSTATE, (diag and diag.message_primary) or str(exc))
+
+
+def creation_wedge(exc):
+    """True when a just-created slot's trial decode hit the race's pg_class form (XX000 with
+    CREATION_WEDGE_TEXT). Only create_slot asks: race() and race_message() don't match it."""
+    if not isinstance(exc, psycopg2.errors.InternalError_):
+        return False
+    diag = getattr(exc, "diag", None)
+    primary = (diag and diag.message_primary) or str(exc)
+    return CREATION_WEDGE_TEXT.search(primary or "") is not None
 
 
 def _identifier(name):
@@ -82,13 +103,21 @@ def create_slot(con, name, *, publication, role=PRIMARY):
             trial_decode(con, name, publication, role)
             return
         except psycopg2.Error as exc:
-            if not _drop_after_failure(con, name) or not race(exc):
+            attribute, unmapped = race(exc), creation_wedge(exc)
+            if not _drop_after_failure(con, name) or not (attribute or unmapped):
                 raise
             if attempt == ATTEMPTS:
                 raise SlotUnusable(UNUSABLE) from None
-            logger.warning(
-                "slot %s was unusable at creation (PostgreSQL decoding race); recreated", name
-            )
+            if attribute:
+                logger.warning(
+                    "slot %s was unusable at creation (PostgreSQL decoding race); recreated", name
+                )
+            else:
+                logger.warning(
+                    "slot %s was unusable at creation (PostgreSQL decoding race: a relation file "
+                    "without its catalog row); recreated",
+                    name,
+                )
 
 
 def _drop_after_failure(con, name):

@@ -43,6 +43,9 @@ CAN_REPLICATE = (
 )
 
 TOMBSTONE = "deleted:{}"
+# The heartbeat users' marker for a partition or partitioned heartbeat (PostgreSQL's
+# capture_objects.USERS emits it in place of a publication name; a test holds them equal).
+PARTITIONED = "(partitioned)"
 
 
 def heartbeat_dba_line(heartbeat, source_id, publication=None, *, adapter):
@@ -145,7 +148,9 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
     if heartbeat:
         # The dry run states the outcome (the drop repeats these checks under the lock).
         others, rows = shared.get("publications") or [], shared.get("rows")
-        if others:
+        if PARTITIONED in others:  # a publication of an ancestor would include it
+            heartbeat_outcome = "would keep: partitioned"
+        elif others:
             heartbeat_outcome = "would keep: in publication " + ", ".join(others)
         elif rows != 0:
             heartbeat_outcome = "would keep: " + (
