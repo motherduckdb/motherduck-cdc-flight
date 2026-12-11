@@ -78,6 +78,7 @@ class FakeMDCon:
         self.shares, self.dives, self.runs, self.deleted = [], [], [], []
         self.secrets = {"cdc_shop_pg"}
         self.report = report
+        self.log_lines = []  # lines between "starting" and the report, oldest first
         self.statements = []
         self.no_self_flight = False
 
@@ -122,14 +123,22 @@ class FakeMDCon:
         if "MD_GET_FLIGHT(" in sql:
             return Result([(OWNER,)] if "owner_name FROM" in sql and "flight_name" not in sql
                           else [("cdc-shop-preflight", OWNER, "ACTIVE")])  # fmt: skip
+        # A run is (flight_id, run_number), as on MotherDuck: neither MD_GET_FLIGHT_RUN nor
+        # MD_GET_FLIGHT_LOGS takes run_id (the remote binding test DESCRIBEs the real texts).
         if "MD_RUN_FLIGHT" in sql:
-            run = str(uuid.uuid4())
+            assert sql.startswith("SELECT flight_id, run_number FROM MD_RUN_FLIGHT(flight_id := ?")
             self.runs.append((params, sql))
-            return Result([(run,)])
+            return Result([(uuid.UUID(params[0]), len(self.runs))])
         if "MD_GET_FLIGHT_RUN" in sql:
+            assert "(flight_id := ?::UUID, run_number := ?)" in sql
+            assert params == [self.runs[-1][0][0], len(self.runs)]
             return Result([("SUCCEEDED",)])
         if "MD_GET_FLIGHT_LOGS" in sql:
-            return Result([("starting",), (json.dumps(self.report),)])
+            assert "(flight_id := ?::UUID, run_number := ?)" in sql
+            assert sql.endswith("ORDER BY line_number DESC")
+            assert params == [self.runs[-1][0][0], len(self.runs)]
+            lines = list(enumerate(["starting", *self.log_lines, json.dumps(self.report)]))
+            return Result([(line,) for _, line in sorted(lines, reverse=True)])
         if "MD_DELETE_FLIGHT" in sql:
             self.deleted.append(params[0])
             return Result([(1,)])
@@ -590,3 +599,13 @@ def test_a_spent_preview_releases_the_lease(md):
     assert (code, out["status"]) == (2, "refused")
     code, out, _ = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_DRY_RUN="1"))
     assert (code, out["status"]) == (0, "would"), out
+
+
+def test_run_report_reads_the_newest_json_line_by_line_number(tmp_path):
+    """The log is read newest line first by line_number, never by the line's text: an older
+    report-shaped line (a text that sorts after the newest) doesn't win."""
+    con = FakeMDCon(tmp_path, report=dict(status="report", tables=["public.b"]))
+    con.log_lines = [json.dumps(dict(status="refused", detail="zzz older"))]
+    report = setup_flight.make_run_report(con, wait=5, poll=0)(str(uuid.uuid4()))
+    assert report == dict(status="report", tables=["public.b"])
+    assert len(con.runs) == 1

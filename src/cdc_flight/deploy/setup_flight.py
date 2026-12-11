@@ -203,24 +203,31 @@ def make_delete_flight(con, user):
 def make_run_report(con, *, wait=REPORT_WAIT_S, poll=REPORT_POLL_S):
     def run_report(flight_id):
         """Run the Preflight Flight with CDC_CREATE_OBJECTS=report and read its one JSON line
-        back from the run's log. None if it hasn't finished within `wait`."""
-        run = con.execute(
-            "SELECT run_id FROM MD_RUN_FLIGHT(flight_id := ?::UUID, "
+        back from the run's log. None if it hasn't finished within `wait`. A run is named by
+        (flight_id, run_number): MD_GET_FLIGHT_RUN and MD_GET_FLIGHT_LOGS take no run_id."""
+        flight, number = con.execute(
+            "SELECT flight_id, run_number FROM MD_RUN_FLIGHT(flight_id := ?::UUID, "
             "config := MAP {'CDC_CREATE_OBJECTS': 'report'})",
             [flight_id],
-        ).fetchone()[0]
+        ).fetchone()
+        run = [str(flight), int(number)]
         deadline = time.monotonic() + wait
         while time.monotonic() < deadline:
             state = con.execute(
-                "SELECT status::VARCHAR FROM MD_GET_FLIGHT_RUN(run_id := ?::UUID)", [str(run)]
+                "SELECT status::VARCHAR FROM MD_GET_FLIGHT_RUN(flight_id := ?::UUID, "
+                "run_number := ?)",
+                run,
             ).fetchone()[0]
             if state not in ("PENDING", "RUNNING", "QUEUED"):
                 break
             time.sleep(poll)
         else:
             return None
+        # Newest line first, by line_number: the report is the run's last JSON line.
         for (line,) in con.execute(
-            "SELECT line FROM MD_GET_FLIGHT_LOGS(run_id := ?::UUID) ORDER BY 1 DESC", [str(run)]
+            "SELECT line FROM MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?) "
+            "ORDER BY line_number DESC",
+            run,
         ).fetchall():
             try:
                 value = json.loads(line)

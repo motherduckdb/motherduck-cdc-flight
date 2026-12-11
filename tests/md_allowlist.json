@@ -153,5 +153,10 @@
     "nodeid": "tests/test_exclusion_md.py::test_column_exclusion_end_to_end[motherduck]",
     "observed_seconds": 11.71,
     "reason": "Column exclusion end to end: action, redaction, drop, one-way door, hold, resync."
+  },
+  {
+    "nodeid": "tests/test_md_bindings.py::test_setup_md_statements_bind",
+    "observed_seconds": 0.32,
+    "reason": "Every MD_* statement the Setup Flight's path sends binds in MotherDuck (DESCRIBE only)."
   }
 ]
