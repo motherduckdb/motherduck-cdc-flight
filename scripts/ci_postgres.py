@@ -118,6 +118,7 @@ CORE_NEUTRAL_FILES = {
         "runtime/flightlog.py",
         "runtime/logredact.py",
         "runtime/run_logs.py",
+        "runtime/source_connect.py",
         # First-time setup's pure generators (the PostgreSQL script lives in sources/postgres).
         "setup/__init__.py",
         "setup/answers.py",

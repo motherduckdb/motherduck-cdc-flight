@@ -268,6 +268,11 @@ clients"):
   `https://app.motherduck.com/org/<slug>/settings/secrets?action=create&type=flights&name=cdc_pg&params=DSN`.
   A Flight reads it as `cdc_pg_DSN`. With the optional read-only role, a second secret
   (for example `cdc_pg_ro`, key `DSN`) holds that role's DSN.
+- or, in the password-only form ([flights.md](flights.md#the-two-forms-of-the-connection)), only the
+  role's password:
+  `https://app.motherduck.com/org/<slug>/settings/secrets?action=create&type=flights&name=cdc_pg&params=PASSWORD`.
+  The deploy file then names the host, port, database and user (step 7). Use the host name the
+  server's certificate names (setup refuses an IP address).
 
 The Flights install the package anonymously, from PyPI (a release) or GitHub (a commit),
 so no install token is needed.
@@ -436,7 +441,9 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
      (installed from PyPI), or the full SHA of a commit merged to `main` (installed from
      GitHub); `pg_ca = "rds-global"` (any RDS region), or `pg_ca_file = "<path>"` for another
      provider's CA file ([flights.md](flights.md#a-ca-file---pg-ca-file));
-   - `[postgres]`: `secret = "cdc_pg"`, `key = "DSN"` (the role's secret from step 4),
+   - `[postgres]`: `secret = "cdc_pg"`, `key = "DSN"` (the role's secret from step 4); or, in the
+     password-only form, `secret = "cdc_pg"` with `host`, `port`, `database` and `user` (the
+     secret's key is then `PASSWORD`),
      `membership_secret` only for the optional read-only role (7.5), and
      `publication`, `heartbeat` or `slot` only if step 6 kept other names;
    - leave `[secrets]` commented out (the anonymous install), unless the Flights install

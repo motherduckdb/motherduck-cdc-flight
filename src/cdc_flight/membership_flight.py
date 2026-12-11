@@ -468,11 +468,13 @@ def main(owner, environ=None, *, adapter):
 
     def pg():
         nonlocal pg_con
+        from cdc_flight.core.runtime import source_connect
         from cdc_flight.sources.postgres.preflight import connect
 
-        dsn = environ.get(owner.dsn_env, "")
+        dsn = source_connect.dsn(environ, owner.dsn_env)
         if not dsn:
-            raise SystemExit(f"the Flight's PostgreSQL secret ({owner.dsn_env}) is not set")
+            needed = source_connect.describe() or owner.dsn_env
+            raise SystemExit(f"the Flight's PostgreSQL secret ({needed}) is not set")
         pg_con = connect(owner.ingest_config(dsn))
         return pg_con
 

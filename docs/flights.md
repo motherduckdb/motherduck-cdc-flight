@@ -322,6 +322,29 @@ secret.
 
 Never put the DSN in config. Config is visible to everyone who can run the Flight.
 
+### The two forms of the connection
+
+The deploy file names a source's connection in one of two forms:
+
+- **A whole DSN in the Flights secret:** `[postgres] secret` with `key = "DSN"` (the default). The
+  secret's one key, `DSN`, holds a libpq connection string with the host, database, user and password.
+- **Only the password in the Flights secret:** `[postgres] host`, `port` (default 5432), `database` and
+  `user` in the deploy file, and `key = "PASSWORD"` (the default in this form). The secret's one key,
+  `PASSWORD`, holds only the database role's password, and its prefilled link ends `&params=PASSWORD`.
+  - The deploy bakes the host, port, database, user and `sslmode` into each PostgreSQL Flight's source
+    code (`SOURCE_CONNECT`), and the Flight reads only the password from the Flights secret.
+  - `sslmode` is `verify-full` with a CA certificate (`pg_ca` or `pg_ca_file`). Otherwise it's the deploy
+    file's `sslmode` (`verify-full`, `verify-ca` or `require`), default `require`.
+  - The optional read-only database role (`membership_secret`) takes its own `membership_user`, and its
+    Flights secret holds only its password.
+  - A MySQL source takes the same keys without `database`: `[mysql] host`, `port` (default 3306) and
+    `user`.
+
+In the password-only form, `CDC_DSN_ENV` must stay blank: a run that sets it is refused, so nobody who can
+only run a Flight can point it at another variable. Switching a deployed source between the two forms is a
+warning in the plan, and so is a new source in the password-only form: set the Flights secret's key first.
+The plan names a changed host, port, database, user or `sslmode`, never their values.
+
 ## Deploy a source's Flights
 
 `cdc-flight-deploy flights` creates or updates all of a source's Flights from one source

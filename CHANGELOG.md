@@ -10,6 +10,15 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   the table, or told a DBA to, and that broke the other source's ingest Flight. Now it deletes only the deleted
   source's rows, and drops the table only when no other publication includes it and no other rows remain; the SQL
   lines it prints for a DBA keep the same check.
+- **The Flights secret can hold only the password.** A source's deploy file can name its connection
+  (`[postgres] host`, `port`, `database` and `user`; MySQL: `host`, `port` and `user`), and its Flights secret
+  then holds only the database role's password (key `PASSWORD`). The deploy bakes the connection into each
+  source Flight's source code. A deploy file without these keys deploys exactly as before (the whole DSN in the
+  secret). Switching a deployed source between the forms is a warning in the plan.
+- **The plan's SSH line no longer names the bastion's host or user:** it shows
+  `ssh: through a bastion host, host key <fingerprint>`.
+- **A blank `CDC_DSN_ENV` means the default variable `CDC_PG_DSN`,** as an unset one does; before, a blank
+  value made the Flight report its Flights secret as missing.
 
 ## 0.4.2
 

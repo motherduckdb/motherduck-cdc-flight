@@ -145,8 +145,10 @@ class IngestConfig:
     @classmethod
     def from_env(cls):
         source = identifier(os.environ["CDC_SOURCE_ID"])
-        secret_key = os.getenv("CDC_DSN_ENV", "CDC_PG_DSN")
-        dsn = os.environ.get(secret_key, "")
+        from cdc_flight.core.runtime import source_connect
+
+        secret_key = os.getenv("CDC_DSN_ENV") or "CDC_PG_DSN"
+        dsn = source_connect.dsn(os.environ, secret_key)
         if not dsn:
             raise ValueError("Postgres secret environment variable is missing")
         return cls(
@@ -269,8 +271,10 @@ class BackfillConfig(ApplyConfig):
     @classmethod
     def from_env(cls):
         source = identifier(os.environ["CDC_SOURCE_ID"])
-        secret_key = os.getenv("CDC_DSN_ENV", "CDC_PG_DSN")
-        dsn = os.environ.get(secret_key, "")
+        from cdc_flight.core.runtime import source_connect
+
+        secret_key = os.getenv("CDC_DSN_ENV") or "CDC_PG_DSN"
+        dsn = source_connect.dsn(os.environ, secret_key)
         if not dsn:
             raise ValueError("Postgres secret environment variable is missing")
         return cls(

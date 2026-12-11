@@ -14,6 +14,13 @@ pg_ca = "rds-global"           # verify-full TLS for the PostgreSQL Flights (omi
 [postgres]
 secret = "cdc_pg"              # the MotherDuck Flights secret holding the replication role's DSN
 key = "DSN"                    # its key: Flights read the variable cdc_pg_DSN
+# The password-only form (docs/flights.md, "The two forms of the connection"): instead of key = "DSN",
+# name the connection here; the secret's one key, PASSWORD, holds only the password.
+# host = "db.example.com"
+# port = 5432
+# database = "shop"
+# user = "cdc_shop"
+# sslmode = "require"           # verify-full with pg_ca or pg_ca_file (and then always)
 # membership_secret = "cdc_pg_ro"  # optional: table-membership's own read-only role
 # membership_key = "DSN"           # (docs/operations.md, two roles); every other Flight keeps `secret`
 # publication = "shop_pub"     # default md_cdc_<source>_pub (set it if the DBA script used another)
