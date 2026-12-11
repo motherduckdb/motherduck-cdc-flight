@@ -1466,6 +1466,15 @@
       "note": "discard's DBA line for the source's own publication, printed for the owner (never executed)"
     },
     {
+      "kind": "pg_write",
+      "module": "sources.postgres.capture_objects",
+      "function": "slot_drop_statement",
+      "token": "drop_slot",
+      "effect": "message",
+      "commands": [],
+      "note": "discard's DBA line after a failed start: the guarded drop of the slot setup's preflight may have created, printed for the owner (never executed)"
+    },
+    {
       "kind": "run_flight",
       "module": "deploy.setup_flight",
       "function": "make_run_report.run_report",

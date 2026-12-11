@@ -233,6 +233,22 @@ def drop_heartbeat(pg, item):
 # never executed: the Setup Flight has no PostgreSQL credentials.
 
 
+_SLOT = re.compile(r"[a-z0-9_]{1,63}")
+
+
+def slot_drop_statement(slot):
+    """The Setup Flight's discard after a failed start: the DBA's guarded drop of a slot setup's
+    preflight may have created (printed, never run). It drops only an unused slot of that exact
+    name; a missing one drops nothing. Slot names are lowercase identifiers by construction
+    (md_cdc_<source>), refused otherwise."""
+    if not _SLOT.fullmatch(slot):
+        raise ValueError("a slot name is a lowercase identifier")
+    return (
+        "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots "
+        f"WHERE slot_name = '{slot}' AND NOT active;"
+    )
+
+
 def publication_drop_statement(publication):
     """The source's own publication."""
     quoted = '"' + publication.replace('"', '""') + '"'

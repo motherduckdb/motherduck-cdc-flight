@@ -195,7 +195,7 @@
           "requires": {"CDC_BACK_TO": ["CDC_ITEMS=slots", "CDC_SOURCE_ID=shop"], "CDC_ITEMS": ["CDC_BACK_TO=A", "CDC_SOURCE_ID=shop"]},
           "triggers": null, "decision_fields": []},
         "discard": {"required": ["CDC_SOURCE_ID", "CDC_CONFIRM"], "optional": [], "preview": "previewed", "confirm": "both_runs",
-          "literal": "DISCARD {source}", "triggers": null, "decision_fields": ["draft_sha256", "preflight_flight_id"]},
+          "literal": "DISCARD {source}", "triggers": null, "decision_fields": ["draft_sha256", "preflight_flight_id", "started_flights"]},
         "start": {"required": ["CDC_SOURCE_ID"], "optional": ["CDC_DRAFT_SHA256", "CDC_CONFIRM"], "preview": "previewed", "confirm": "real_run_only",
           "literal": "{wrapper}", "triggers": null, "decision_fields": ["draft_sha256", "wrapper"]}
       }

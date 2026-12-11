@@ -244,3 +244,181 @@ def test_a_new_sources_plan_carries_the_password_warning_into_the_plan_lines():
     assert sum("; warning: these Flights read only a password" in line for line in lines) == 1
     assert not any("db.example.com" in line for line in lines)
     assert planned["ingest_cron"] == "*/3 * * * *" and planned["tables"] == ["public.orders"]
+
+
+# --- discard after a failed start --------------------------------------------------------------
+
+
+def _deploy_db():
+    import duckdb
+
+    from cdc_flight.core.setup import store
+
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_deploy")
+    store.ensure(con)
+    return con
+
+
+def test_started_reads_what_start_did():
+    from cdc_flight.core.setup import store
+
+    con = _deploy_db()
+    assert store.started(con, "shop") == dict(ran=False, reached_preflight=False, flights=[])
+    # A refused start changed nothing.
+    store.record_run(
+        con, "r0", "shop", "start", False, {}, dict(status="refused", action="start"), "u"
+    )
+    assert store.started(con, "shop")["ran"] is False
+    # A start that created two Flights (the second's id not recorded) and failed at the deploy.
+    created = [
+        dict(name="cdc-shop-preflight", flight_id="f1"),
+        dict(name="cdc-shop-apply", flight_id=None),
+    ]
+    store.record_run(
+        con, "r1:created", "shop", store.START_CREATED, False, {}, dict(created=created), "u"
+    )
+    store.record_run(
+        con,
+        "r1",
+        "shop",
+        "start",
+        False,
+        {},
+        dict(status="failed", code="start_failed_deploy"),
+        "u",
+    )
+    got = store.started(con, "shop")
+    assert got["ran"] is True and got["reached_preflight"] is False
+    assert got["flights"] == [
+        dict(name="cdc-shop-apply", flight_id=None), dict(name="cdc-shop-preflight", flight_id="f1")
+    ]  # fmt: skip
+    # A second start that crashed with no record of its own: counted as having reached preflight.
+    store.record_run(con, "r2:created", "shop", store.START_CREATED, False, {},
+                     dict(created=[dict(name="cdc-shop-apply", flight_id="f2")]), "u")  # fmt: skip
+    got = store.started(con, "shop")
+    assert got["reached_preflight"] is True
+    assert dict(name="cdc-shop-apply", flight_id="f2") in got["flights"]
+
+
+class DiscardDeploy:
+    def __init__(self, store_state="would drop"):
+        self.calls, self.store_state = [], store_state
+
+    def registered(self, source):
+        return False
+
+    def slot_drop_statement(self, slot):
+        return f"SLOT({slot});"
+
+    def publication_drop_statement(self, publication):
+        return f"PUB({publication});"
+
+    def heartbeat_statement(self, heartbeat, source_id, publication=None):
+        return "HB;"
+
+    def role_drop_statement(self, role):
+        return f"ROLE({role});"
+
+    def delete_flight(self, fid, name):
+        self.calls.append(("delete", fid, name))
+        return "deleted"
+
+    def delete_flight_named(self, name):
+        self.calls.append(("delete_named", name))
+        return "deleted"
+
+    def delete_registry(self, source):
+        self.calls.append(("registry", source))
+        return 3
+
+    def drop_empty_store(self, source, *, dry_run):
+        self.calls.append(("store", dry_run))
+        return self.store_state if dry_run else "dropped"
+
+
+def _discard(monkeypatch, *, dry_run, began, deploy=None):
+    from cdc_flight.core.setup import read_actions, store
+
+    deploy = deploy or DiscardDeploy()
+    draft = dict(draft_sha256=SHA, answers={})
+    monkeypatch.setattr(store, "current", lambda con, source: (dict(draft), "pf1"))
+    monkeypatch.setattr(store, "started", lambda con, source: began)
+    monkeypatch.setattr(
+        store, "delete_source", lambda con, source: deploy.calls.append(("records",))
+    )
+    env = {"CDC_ACTION": "discard", "CDC_SOURCE_ID": "shop", "CDC_CONFIRM": "DISCARD shop"}
+    env.update(
+        {"CDC_DRY_RUN": "1"}
+        if dry_run
+        else {"CDC_PREVIEW_ID": "6f1c0a52-3c1e-4b8e-9d0a-2f6a1c9b7e10"}
+    )
+    decide, seen = _decider()
+    ctx = Context(con=None, run_id="r", user="owner_a", deploy=deploy)
+    return read_actions.discard(ctx, setup_inputs.parse(env), decide=decide), deploy, seen
+
+
+BEGAN = dict(
+    ran=True, reached_preflight=True,
+    flights=[dict(name="cdc-shop-ingest", flight_id="f2"), dict(name="cdc-shop-apply", flight_id=None)],
+)  # fmt: skip
+
+
+def test_discard_after_a_failed_start_dry_run_says_what_it_deletes(monkeypatch):
+    out, deploy, seen = _discard(monkeypatch, dry_run=True, began=BEGAN)
+    assert out.full["status"] == "would"
+    assert out.full["detail"] == (
+        'Discarding the setup of shop deletes the Flights setup deployed for it (the "Preflight" '
+        'Flight, the "Apply" Flight, the "Ingest" Flight), their run history, and its setup records '
+        "in the MotherDuck database cdc_deploy, and the empty change-log schema cdc_internal.shop. "
+        "No changes were captured into MotherDuck. Setup's preflight may have created the "
+        "replication slot md_cdc_shop on your PostgreSQL server; if it exists, it holds WAL until a "
+        "DBA drops it. Your PostgreSQL database also keeps what the setup script created. To remove "
+        "it, a DBA runs: SLOT(md_cdc_shop);\nPUB(md_cdc_shop_pub);\nHB;\nROLE(cdc_shop);."
+    )
+    # The preview binds the exact Flights it will delete.
+    assert seen[0]["started_flights"] == [
+        "cdc-shop-apply=None", "cdc-shop-ingest=f2", "cdc-shop-preflight=pf1"
+    ]  # fmt: skip
+    assert [c for c in deploy.calls if c[0] != "store"] == []  # a dry run deletes nothing
+
+
+def test_discard_after_a_failed_start_deletes_exactly_the_recorded_flights(monkeypatch):
+    out, deploy, _ = _discard(monkeypatch, dry_run=False, began=BEGAN)
+    assert out.full["code"] == "discard_ok" and out.clear
+    assert sorted(c for c in deploy.calls if c[0].startswith("delete")) == [
+        ("delete", "f2", "cdc-shop-ingest"), ("delete", "pf1", "cdc-shop-preflight"),
+        ("delete_named", "cdc-shop-apply"),
+    ]  # fmt: skip
+    assert ("registry", "shop") in deploy.calls and ("store", False) in deploy.calls
+    assert out.full["detail"].startswith(
+        "The setup of shop is discarded: the Flights setup deployed for it and its setup records in "
+        "cdc_deploy are deleted, and so is the empty change-log schema cdc_internal.shop. The table "
+        "cdc_ops.audit keeps a record. The replication slot md_cdc_shop may still exist on your "
+        "PostgreSQL server; if it does, it holds WAL until a DBA drops it. Your PostgreSQL database "
+        "still has the publication md_cdc_shop_pub,"
+    )
+
+
+def test_discard_after_a_start_that_stopped_at_the_deploy_has_no_slot_sentence(monkeypatch):
+    began = dict(BEGAN, reached_preflight=False)
+    out, _, _ = _discard(monkeypatch, dry_run=True, began=began, deploy=DiscardDeploy("absent"))
+    assert "replication slot" not in out.full["detail"] and "SLOT(" not in out.full["detail"]
+    assert "change-log schema" not in out.full["detail"]
+
+
+def test_discard_before_any_start_is_unchanged(monkeypatch):
+    out, deploy, _ = _discard(
+        monkeypatch, dry_run=True, began=dict(ran=False, reached_preflight=False, flights=[])
+    )
+    assert out.full["detail"].startswith(
+        'Discarding the setup of shop deletes its "Preflight" Flight and its setup records'
+    )
+    assert "SLOT(" not in out.full["detail"]
+
+
+def test_the_role_order_is_the_deploys():
+    from cdc_flight.core.setup import read_actions
+    from cdc_flight.deploy import deploy_flights
+
+    assert read_actions.COMMAND_ORDER == tuple(deploy_flights.ORDER)

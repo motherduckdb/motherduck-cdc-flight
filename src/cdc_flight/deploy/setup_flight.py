@@ -337,6 +337,7 @@ def make_finalize(con, user, org):
 def deploy_steps(
     con, user, *, tls_probe, org, heartbeat_statement=None, publication_drop_statement=None,
     role_drop_statement=None, create_preflight=None, egress=None, run_id=None, source_id=None,
+    slot_drop_statement=None,
 ):  # fmt: skip
     from cdc_flight.core.setup import egress as egress_table
 
@@ -360,6 +361,10 @@ def deploy_steps(
         run_preflight=make_run_preflight(con),
         trigger_backfill=make_trigger_backfill(con),
         mark_running=make_mark_running(con, user),
+        slot_drop_statement=slot_drop_statement,
+        delete_registry=make_delete_registry(con),
+        delete_flight_named=make_delete_flight_named(con, user),
+        drop_empty_store=make_drop_empty_store(con),
     )
 
 
@@ -474,9 +479,11 @@ def make_apply(con, run_id, source_id_of_run, user):
                 break
         else:
             created.append(dict(name=name, flight_id=flight_id))
+        # Its own row (the run id plus ":created"), so the run's final record, whatever it
+        # says, never overwrites it: discard reads every start's created Flights from here.
         store.record_run(
-            con, run_id, source_id_of_run, "start", False, {},
-            dict(status="running", action="start", created=created), user,
+            con, f"{run_id}:created", source_id_of_run, store.START_CREATED, False, {},
+            dict(created=created), user,
         )  # fmt: skip
 
     def apply(source_id, draft, *, expect, disable_ingest):
@@ -565,6 +572,85 @@ def make_mark_running(con, user):
         write_public(con, source_id, update, user=user)
 
     return mark_running
+
+
+# ---- discard after a failed start ---------------------------------------------------------------
+
+
+def make_delete_flight_named(con, user):
+    def delete_flight_named(name):
+        """A Flight a failed start began to create but whose id wasn't recorded: deleted by name,
+        only when exactly one Flight has that name and it's this user's."""
+        from cdc_flight.deploy import deploy_flights
+
+        named = [
+            f for f in deploy_flights.MD(con).flights(owner_only=False) if f["flight_name"] == name
+        ]
+        if not named:
+            return "missing"
+        if len(named) != 1 or named[0]["owner_name"] != user:
+            return "skipped:owner"
+        return make_delete_flight(con, user)(named[0]["flight_id"], name)
+
+    return delete_flight_named
+
+
+def make_delete_registry(con):
+    def delete_registry(source_id):
+        """A failed start's registry rows for this source (the deploy writes them after its
+        read-back). Returns how many there were."""
+        if not _attach(con, OPS):
+            return 0
+        table = f"{quoted(OPS)}.main.flights"
+        n = con.execute(f"SELECT count(*) FROM {table} WHERE source_id = ?", [source_id]).fetchone()
+        con.execute(f"DELETE FROM {table} WHERE source_id = ?", [source_id])
+        return n[0]
+
+    return delete_registry
+
+
+def make_drop_empty_store(con):
+    def drop_empty_store(source_id, *, dry_run):
+        """The source's change-log schema, dropped only when its `source` table has no row (the
+        store a preflight began but never registered), checked in the same transaction, and only
+        that schema. Returns "absent", "kept: registered", "would drop" or "dropped"."""
+        from cdc_flight.core.runtime.config import DEFAULT_DATABASE
+
+        if not _attach(con, DEFAULT_DATABASE):
+            return "absent"
+        schema = f"{quoted(DEFAULT_DATABASE)}.{quoted(source_id)}"
+        exists = con.execute(
+            "SELECT count(*) FROM duckdb_schemas() WHERE database_name = ? AND schema_name = ?",
+            [DEFAULT_DATABASE, source_id],
+        ).fetchone()[0]
+        if not exists:
+            return "absent"
+        con.execute("BEGIN")
+        try:
+            has_table = con.execute(
+                "SELECT count(*) FROM duckdb_tables() WHERE database_name = ? AND schema_name = ? "
+                "AND table_name = 'source'",
+                [DEFAULT_DATABASE, source_id],
+            ).fetchone()[0]
+            rows = (
+                con.execute(f"SELECT count(*) FROM {schema}.source").fetchone()[0]
+                if has_table
+                else 0
+            )
+            if rows:
+                con.execute("ROLLBACK")
+                return "kept: registered"
+            if dry_run:
+                con.execute("ROLLBACK")
+                return "would drop"
+            con.execute(f"DROP SCHEMA {schema} CASCADE")
+            con.execute("COMMIT")
+            return "dropped"
+        except Exception:
+            con.execute("ROLLBACK")
+            raise
+
+    return drop_empty_store
 
 
 # ---- previews, in cdc_deploy -----------------------------------------------------------------
@@ -782,6 +868,7 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
             heartbeat_statement=adapter.heartbeat_statement,
             publication_drop_statement=adapter.publication_drop_statement,
             role_drop_statement=adapter.role_drop_statement, org=org,
+            slot_drop_statement=adapter.slot_drop_statement,
             create_preflight=create_preflight, egress=egress, run_id=run_id,
             source_id=inputs.source_id,
         )  # fmt: skip
