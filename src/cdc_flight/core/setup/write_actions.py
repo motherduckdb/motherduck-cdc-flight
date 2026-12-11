@@ -1,0 +1,180 @@
+"""The Setup Flight's write side: `start`. Its dry run is the plan the owner approves; its real run
+deploys the source's Flights, runs preflight, turns the ingest Flight's schedule on and starts the
+backfills, in that order, rolling forward on a failure (R3-T2).
+
+Pure core, like read_actions: every MotherDuck change (the deploy, a Flight run) is a `Deploy`
+step the entry passes in.
+
+The approval (the setup interface, sections 2 and 3):
+- The dry run plans the latest draft's deploy file (check's revision), binds the plan digest to
+  the draft, the DBA script and the owner (plan_text.wrapper_digest), and returns that digest as
+  the confirmation, with the public plan lines.
+- The real run recomputes everything from the preview's draft and refuses on any difference, a
+  newer draft, or a stale or spent preview.
+- Two applies (d8's conditions): the first with the ingest Flight's schedule held off; after
+  preflight is ready, a second plan of the same draft must be exactly one update, the ingest
+  Flight's schedule from none to the file's cron, or start stops before applying it.
+"""
+
+from __future__ import annotations
+
+from cdc_flight.core.actions.action_types import Refused
+from cdc_flight.core.setup import plan_text
+from cdc_flight.core.setup.read_actions import Outcome, _answer, _draft
+
+# R3-T2 (approved owner text). The full result carries it filled in; the public body carries the
+# code and progress, from which the Dive builds the same text.
+STOPPED = "Setup stopped at {step}: {reason}. Already done: {done}."
+WAL = " The slot holds WAL on your server until the ingest Flight reads it, so don't leave it long."
+FIX_AND_REPLAN = (
+    " Fix the cause, then I'll show you the plan again to approve; what's already done shows as "
+    "unchanged."
+)
+STOP_DELETE = ' To stop instead, use the "Delete source" action.'
+STOP_DISCARD = " To stop instead, ask the agent beside this Dive to discard the setup."
+DECISION_FIELDS = ("draft_sha256", "wrapper")
+
+
+def _plan(ctx, source_id, draft, *, disable_ingest):
+    """The deploy plan of this draft's file: a dict with digest, steps, refused, deploy_file,
+    ingest_cron, slot and tables (deploy/setup_flight.py's `plan` step)."""
+    return ctx.deploy.plan(source_id, draft, disable_ingest=disable_ingest)
+
+
+def _approval(ctx, inputs, draft, planned):
+    wrapper = plan_text.wrapper_digest(
+        planned["digest"], draft["draft_sha256"], draft["script_sha256"], ctx.user
+    )
+    return dict(draft_sha256=draft["draft_sha256"], wrapper=wrapper), wrapper
+
+
+def _lines(draft, planned, check_items):
+    rls = [f"{s}.{t}" for s, t in (_answer(draft, "rls_opt_in") or [])]
+    return plan_text.plan_lines(
+        steps=planned["steps"],
+        slot=planned["slot"],
+        ingest_cron=planned["ingest_cron"],
+        backfills=[(t, None, False) for t in planned["tables"]],
+        rls_opt_in=rls,
+        check=check_items,
+        deploy_file=planned.get("deploy_file"),
+    )
+
+
+def start(ctx, inputs, *, decide, body=None):
+    """`body`: the source's public cdc_ops.setup row (its check items for the plan lines)."""
+    body = body or {}
+    if body.get("stop") == "done":
+        raise Refused(f"{inputs.source_id} is set up already")
+    draft = _draft(ctx, inputs.source_id)
+    if inputs.draft_sha256 and inputs.draft_sha256 != draft["draft_sha256"]:
+        raise Refused("that draft isn't the current one; run start's dry run again")
+    if not draft.get("toml"):
+        raise Refused("run check first: the deploy file comes from a passing check")
+    planned = _plan(ctx, inputs.source_id, draft, disable_ingest=True)
+    if planned["refused"]:
+        full = dict(status="refused", action="start", detail="; ".join(planned["refused"]))
+        return Outcome(full)
+    decided, wrapper = _approval(ctx, inputs, draft, planned)
+    if inputs.dry_run:
+        decide(decided)
+        full = dict(
+            status="would", action="start", code="plan_ready", confirm=wrapper,
+            plan_lines=_lines(draft, planned, body.get("check") or []),
+            plan_digest=planned["digest"], draft_sha256=draft["draft_sha256"],
+        )  # fmt: skip
+        update = dict(stop="c_approval", state="waiting", code="plan_ready", next_actor="owner")
+        return Outcome(full, update)
+    if inputs.confirm != wrapper:
+        raise Refused("the plan changed since its preview; run start's dry run again")
+    decide(decided)  # spends the preview, or refuses (a newer draft changes `decided`)
+    return _roll(ctx, inputs, draft, planned)
+
+
+def _done_text(progress):
+    done = []
+    if progress["flights"]:
+        done.append("the Flights")
+    if progress["slot"]:
+        done.append("the slot")
+    if progress["ingest_on"]:
+        done.append("the ingest Flight on")
+    if progress["backfills"]:
+        done.append("backfills of " + ", ".join(progress["backfills"]))
+    return ", ".join(done) or "nothing"
+
+
+def _stopped(source_id, step, code, reason, progress, registered, extra):
+    text = STOPPED.format(step=step, reason=reason, done=_done_text(progress))
+    if progress["slot"] and not progress["ingest_on"]:
+        text += WAL
+    text += FIX_AND_REPLAN + (STOP_DELETE if registered else STOP_DISCARD)
+    full = dict(status="failed", action="start", code=code, detail=text, **extra)
+    update = dict(
+        stop="failed", state="failed", code=code, next_actor="owner",
+        registered=registered, progress=progress,
+    )  # fmt: skip
+    return Outcome(full, update)
+
+
+def _roll(ctx, inputs, draft, planned):
+    """The real run, after the approval: roll forward step by step."""
+    source = inputs.source_id
+    progress = dict(flights=[], slot=False, ingest_on=False, backfills=[])
+    extra = dict(plan_digest=planned["digest"], draft_sha256=draft["draft_sha256"])
+    ctx.deploy.mark_running(source, dict(progress))
+
+    applied = ctx.deploy.apply(source, draft, expect=planned["digest"], disable_ingest=True)
+    if applied.get("result") != "ok":
+        reason = f"the deploy ended {applied.get('result')}"
+        return _stopped(source, "the deploy", "start_failed_deploy", reason, progress,
+                        ctx.deploy.registered(source), dict(extra, deploy=applied))  # fmt: skip
+    progress["flights"] = [s["command"].replace("-", "_") for s in planned["steps"]]
+    ctx.deploy.mark_running(source, dict(progress))
+
+    ready = ctx.deploy.run_preflight(source)
+    registered = ctx.deploy.registered(source)
+    progress["slot"] = bool(ready.get("slot_created")) or registered
+    if ready.get("status") != "ready":
+        reason = f"preflight ended {ready.get('status')}"
+        return _stopped(source, "preflight", "start_failed_preflight", reason, progress,
+                        registered, dict(extra, preflight=ready))  # fmt: skip
+    ctx.deploy.mark_running(source, dict(progress), registered=True)
+
+    second = _plan(ctx, source, draft, disable_ingest=False)
+    ingest_only = [s for s in second["steps"] if s["action"] != "unchanged"]
+    expected = (
+        len(ingest_only) == 1
+        and ingest_only[0]["command"] == "ingest"
+        and ingest_only[0]["action"] == "update"
+        and ingest_only[0].get("fields") == ["schedule"]
+        and not second["refused"]
+    )
+    if not expected:
+        reason = "the plan to turn the ingest Flight on was more than that one change"
+        return _stopped(source, "the ingest Flight", "start_failed_ingest", reason, progress,
+                        True, dict(extra, second_plan=second["steps"]))  # fmt: skip
+    turned = ctx.deploy.apply(source, draft, expect=second["digest"], disable_ingest=False)
+    if turned.get("result") != "ok":
+        reason = f"turning the ingest Flight on ended {turned.get('result')}"
+        return _stopped(source, "the ingest Flight", "start_failed_ingest", reason, progress,
+                        True, dict(extra, ingest_plan_digest=second["digest"]))  # fmt: skip
+    progress["ingest_on"] = True
+    extra["ingest_plan_digest"] = second["digest"]
+    ctx.deploy.mark_running(source, dict(progress), registered=True)
+
+    for table in planned["tables"]:
+        started = ctx.deploy.trigger_backfill(source, table)
+        if not started:
+            reason = f"the backfill of {table} didn't start"
+            return _stopped(source, "the backfills", "start_failed_backfill", reason, progress,
+                            True, extra)  # fmt: skip
+        progress["backfills"].append(table)
+        ctx.deploy.mark_running(source, dict(progress), registered=True)
+
+    full = dict(status="done", action="start", code="start_ok", progress=progress, **extra)
+    update = dict(
+        stop="done", state="ok", code="start_ok", next_actor="owner",
+        registered=True, progress=progress,
+    )  # fmt: skip
+    return Outcome(full, update)
