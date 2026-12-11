@@ -399,11 +399,29 @@ START_PREFLIGHT_WAIT_S = 300
 START_POLL_S = 10
 
 
-def _loaded(draft):
-    """The draft's deploy file, loaded by the deploy's own validation."""
-    from cdc_flight.deploy import deploy_flights
+def _loaded(draft, *, held=False):
+    """(the deploy file's text, its loaded source) for the draft: the real file, or with `held`
+    its held copy (setup_file.hold_ingest: the ingest Flight's schedule off). The held copy is
+    checked by parsing both: the loaded sources must differ only in ingest_enabled (and the text
+    that carries it), or start refuses. The held text itself is what's planned, applied and saved."""
+    import dataclasses
 
-    return deploy_flights.load_source_text(draft["toml"], draft.get("ca_files") or {})
+    from cdc_flight.deploy import deploy_flights
+    from cdc_flight.deploy.setup_file import SetupFileError, hold_ingest
+
+    ca_files = draft.get("ca_files") or {}
+    real = deploy_flights.load_source_text(draft["toml"], ca_files)
+    if not held:
+        return draft["toml"], real
+    try:
+        text = hold_ingest(draft["toml"])
+    except SetupFileError as exc:
+        raise Refused(str(exc)) from None
+    src = deploy_flights.load_source_text(text, ca_files)
+    same = dataclasses.replace(src, ingest_enabled=real.ingest_enabled, text=real.text)
+    if src.ingest_enabled is not False or same != real:
+        raise Refused("the held deploy file differs from the draft's beyond the ingest Flight")
+    return text, src
 
 
 def _source_matches(src, source_id):
@@ -415,17 +433,26 @@ def make_plan(con, md=None):
     """`md`: the MD to plan over (default: deploy_flights.MD over `con`)."""
 
     def plan(source_id, draft, *, disable_ingest):
-        """The deploy plan of the draft's file, with no file diff (its text names hosts): the
+        """The deploy plan of the draft's file (with `disable_ingest`, its held copy: the ingest
+        Flight created or kept with no schedule), with no file diff (its text names hosts): the
         digest, the steps as structured values, refusals, the one-line deploy-file status, the
-        ingest Flight's cron, the slot and the keyed tables."""
+        real file's ingest cron, the slot and the keyed tables."""
         from cdc_flight.deploy import deploy_flights, origin
 
-        src = _loaded(draft)
+        _, real = _loaded(draft)
+        _, src = _loaded(draft, held=disable_ingest)
         _source_matches(src, source_id)
-        report = deploy_flights.run(
-            md or deploy_flights.MD(con), src, origin.version(), apply=False, diff=False,
-            disable_ingest=disable_ingest,
-        )  # fmt: skip
+        try:
+            report = deploy_flights.run(
+                md or deploy_flights.MD(con), src, origin.version(), apply=False, diff=False,
+            )  # fmt: skip
+        except SystemExit as exc:
+            # The deploy's refusals (a missing Flights secret, another org, a deleted source)
+            # are SystemExit: returned as a refusal, so the run is recorded like any other.
+            return dict(
+                digest=None, steps=[], refused=[str(exc)], deploy_file=None,
+                ingest_cron=real.ingest_schedule, slot=src.slot, tables=list(src.tables),
+            )  # fmt: skip
         steps = report.summary["plan"]
         refused = [line.split("REFUSE: ", 1)[1] for line in report.lines if "REFUSE: " in line]
         status = [ln.strip() for ln in report.lines if ln.strip().startswith("deploy file:")]
@@ -443,7 +470,8 @@ def make_plan(con, md=None):
             ],  # fmt: skip
             refused=refused,
             deploy_file=status[0] if status else None,
-            ingest_cron=src.ingest_schedule,
+            # The real file's cron: plan_lines show it "on after preflight" (never the held none).
+            ingest_cron=real.ingest_schedule,
             slot=src.slot,
             tables=list(src.tables),
         )
@@ -452,25 +480,25 @@ def make_plan(con, md=None):
 
 
 class _RecordingMD:
-    """deploy_flights.MD for start's apply: each Flight's name is recorded before it's created,
-    and its id after (D4), in this run's setup_runs row, so discard can find every Flight even
-    if the apply stops before the registry write."""
+    """An MD for start's apply: each Flight's name is recorded before it's created, and its id
+    after (D4), in this run's setup_runs row, so discard can find every Flight even if the apply
+    stops before the registry write. It wraps one MD instance and passes everything else on."""
 
-    def __new__(cls, con, note, base=None):
-        from cdc_flight.deploy import deploy_flights
+    def __init__(self, inner, note):
+        self._inner, self._note = inner, note
 
-        class Recording(base or deploy_flights.MD):
-            def create(self, d):
-                note(d.name, None)
-                super().create(d)
-                made = [f for f in self.flights(owner_only=True) if f["flight_name"] == d.name]
-                note(d.name, made[0]["flight_id"] if len(made) == 1 else None)
+    def __getattr__(self, name):
+        return getattr(self._inner, name)
 
-        return Recording(con) if base is None else Recording()
+    def create(self, d):
+        self._note(d.name, None)
+        self._inner.create(d)
+        made = [f for f in self._inner.flights(owner_only=True) if f["flight_name"] == d.name]
+        self._note(d.name, made[0]["flight_id"] if len(made) == 1 else None)
 
 
-def make_apply(con, run_id, source_id_of_run, user, md_base=None):
-    """`md_base`: the MD class to record over (default deploy_flights.MD over `con`)."""
+def make_apply(con, run_id, source_id_of_run, user, md=None):
+    """`md`: the MD to apply over (default deploy_flights.MD over `con`)."""
     created = []
 
     def note(name, flight_id):
@@ -489,15 +517,16 @@ def make_apply(con, run_id, source_id_of_run, user, md_base=None):
 
     def apply(source_id, draft, *, expect, disable_ingest):
         """Apply exactly the approved plan (its digest), as `cdc-flight-deploy flights --apply
-        --expect` does: the file, then the registry. Returns the summary."""
+        --expect` does: the file (the held copy with `disable_ingest`), then the registry. Both
+        copies are saved as revisions; the held one says what it is. Returns the summary."""
         from cdc_flight.deploy import deploy_flights, origin
 
-        src = _loaded(draft)
+        _, src = _loaded(draft, held=disable_ingest)
         _source_matches(src, source_id)
         try:
             report = deploy_flights.run(
-                _RecordingMD(con, note, md_base), src, origin.version(), apply=True, expect=expect,
-                diff=False, disable_ingest=disable_ingest,
+                _RecordingMD(md or deploy_flights.MD(con), note), src, origin.version(),
+                apply=True, expect=expect, diff=False,
             )  # fmt: skip
         except SystemExit as exc:
             return dict(result="refused", detail=str(exc), created=list(created))

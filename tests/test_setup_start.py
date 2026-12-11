@@ -493,7 +493,7 @@ def test_start_records_each_flight_it_creates_before_the_registry():
     draft = dict(toml=toml, ca_files={})
     planned = setup_flight.make_plan(None, md=ShopMD())("shop", draft, disable_ingest=True)
     con = _deploy_db()
-    applied = setup_flight.make_apply(con, "run-1", "shop", "owner", md_base=ShopMD)(
+    applied = setup_flight.make_apply(con, "run-1", "shop", "owner", md=ShopMD())(
         "shop", draft, expect=planned["digest"], disable_ingest=True
     )
     assert applied["result"] == "ok", applied
@@ -598,7 +598,7 @@ def test_a_deploy_that_fails_at_the_registry_keeps_its_record_of_the_flights():
     draft = dict(toml=toml, ca_files={})
     planned = setup_flight.make_plan(None, md=FailingRegistry())("shop", draft, disable_ingest=True)
     con = _deploy_db()
-    applied = setup_flight.make_apply(con, "run-2", "shop", "owner", md_base=FailingRegistry)(
+    applied = setup_flight.make_apply(con, "run-2", "shop", "owner", md=FailingRegistry())(
         "shop", draft, expect=planned["digest"], disable_ingest=True
     )
     assert applied["result"] != "ok"
@@ -668,3 +668,156 @@ def test_the_slot_drop_touches_only_this_databases_pgoutput_slot(pg_dsn):
         finally:
             a.close()
             b.close()
+
+
+def test_a_deploy_refusal_in_the_plan_is_a_refusal_not_an_escape():
+    """The deploy's refusals are SystemExit (a missing Flights secret here): make_plan returns them
+    as `refused`, so start records the run instead of escaping main's handling."""
+    from test_deploy_flights import FakeMD
+
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import origin, setup_flight
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(
+        answers, org="my-org", package=origin.version(), tables=[("public", "orders")]
+    )
+    planned = setup_flight.make_plan(None, md=FakeMD(org="my-org", secrets=()))(
+        "shop", dict(toml=toml, ca_files={}), disable_ingest=True
+    )
+    assert planned["digest"] is None and planned["steps"] == []
+    assert len(planned["refused"]) == 1 and "cdc_shop_pg" in planned["refused"][0]
+
+
+def _shop_setup():
+    from test_deploy_flights import FakeMD
+
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import origin
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    class ShopMD(FakeMD):
+        def __init__(self):
+            super().__init__(org="my-org", secrets=("cdc_shop_pg",))
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(
+        answers, org="my-org", package=origin.version(), tables=[("public", "orders")]
+    )
+    return ShopMD(), dict(toml=toml, ca_files={})
+
+
+def _ingest(md):
+    [flight] = [f for f in md.flights_.values() if f["summary"]["flight_name"] == "cdc-shop-ingest"]
+    return flight["summary"]["schedule_cron"]
+
+
+def test_starts_two_applies_end_to_end_over_one_md():
+    """Over ONE FakeMD: the held plan's apply creates the ingest Flight with no schedule and saves
+    the held revision (its first line says what it is; exported, it plans to the same digest);
+    the real file's plan is then exactly the ingest Flight's schedule update, and its apply turns
+    ingest on and saves the real file as the latest revision."""
+    from cdc_flight.deploy import deploy_flights, origin, setup_flight
+    from cdc_flight.deploy.setup_file import HELD_MARK
+
+    md, draft = _shop_setup()
+    con = _deploy_db()
+    plan = setup_flight.make_plan(None, md=md)
+    apply = setup_flight.make_apply(con, "run-e2e", "shop", "owner", md=md)
+
+    first = plan("shop", draft, disable_ingest=True)
+    assert first["ingest_cron"] == "*/3 * * * *"  # plan_lines show the real cron
+    assert apply("shop", draft, expect=first["digest"], disable_ingest=True)["result"] == "ok"
+    assert _ingest(md) is None  # unscheduled until preflight is ready
+    [held] = md.files["shop"]
+    assert held.toml.startswith(HELD_MARK + "\n") and "enabled = false" in held.toml
+    # The held revision, exported, plans to the digest the owner approved.
+    exported = deploy_flights.load_source_text(held.toml, {})
+    md2, _ = _shop_setup()
+    assert (
+        deploy_flights.run(md2, exported, origin.version(), apply=False, diff=False).summary[
+            "digest"
+        ]
+        == first["digest"]
+    )
+
+    second = plan("shop", draft, disable_ingest=False)
+    changed = [s for s in second["steps"] if s["action"] != "unchanged"]
+    assert [(s["command"], s["action"], s["fields"]) for s in changed] == [
+        ("ingest", "update", ["schedule"])
+    ]
+    assert apply("shop", draft, expect=second["digest"], disable_ingest=False)["result"] == "ok"
+    assert _ingest(md) == "*/3 * * * *"
+    assert [r.toml for r in md.files["shop"]] == [held.toml, draft["toml"]]
+
+
+def test_a_failure_between_the_applies_leaves_the_self_describing_held_revision():
+    """start fails after the held apply (preflight not ready): the latest saved revision is the
+    held copy, whose first line says it isn't the owner's file; the registry rows exist (discard
+    removes them). A later start's real apply saves the real file."""
+    from cdc_flight.deploy import setup_flight
+    from cdc_flight.deploy.setup_file import HELD_MARK
+
+    md, draft = _shop_setup()
+    con = _deploy_db()
+    first = setup_flight.make_plan(None, md=md)("shop", draft, disable_ingest=True)
+    setup_flight.make_apply(con, "r1", "shop", "owner", md=md)(
+        "shop", draft, expect=first["digest"], disable_ingest=True
+    )
+    # ... preflight fails here: the exported latest revision is the held copy, and says so.
+    latest = md.files["shop"][-1]
+    assert latest.toml.splitlines()[0] == HELD_MARK
+    assert md.registered and md.registered[-1][0] == "shop"
+    # A fresh start: its held plan is unchanged, then the real apply saves the real file.
+    again = setup_flight.make_plan(None, md=md)("shop", draft, disable_ingest=False)
+    setup_flight.make_apply(con, "r2", "shop", "owner", md=md)(
+        "shop", draft, expect=again["digest"], disable_ingest=False
+    )
+    assert md.files["shop"][-1].toml == draft["toml"] and _ingest(md) == "*/3 * * * *"
+
+
+@pytest.mark.parametrize(
+    "text, message",
+    [
+        ("[ingest]\nenabled = false\n", "doesn't enable the ingest Flight once"),
+        ("[logs]\nenabled = true\n", "has no \\[ingest\\] section"),
+        ("[ingest]\nenabled = true\n[ingest2]\n[ingest]\nenabled = true\n", "more than one"),
+    ],
+)
+def test_hold_ingest_is_strict(text, message):
+    from cdc_flight.deploy.setup_file import SetupFileError, hold_ingest
+
+    with pytest.raises(SetupFileError, match=message):
+        hold_ingest(text)
+
+
+def test_hold_ingest_touches_only_the_ingest_section():
+    """Only [ingest]'s enabled changes: a [logs] or [destructive] `enabled = true` stays."""
+    from cdc_flight.deploy.setup_file import HELD_MARK, hold_ingest
+
+    text = (
+        "a = 1\n[logs]\nenabled = true\n[ingest]\nenabled = true\n[destructive]\nenabled = true\n"
+    )
+    assert hold_ingest(text) == HELD_MARK + "\n" + text.replace(
+        "[ingest]\nenabled = true", "[ingest]\nenabled = false"
+    )
+
+
+def test_a_hand_edited_file_whose_held_copy_differs_more_is_refused(monkeypatch):
+    """Canary: if the held transform ever changed more than ingest.enabled, start refuses."""
+    from cdc_flight.deploy import setup_file, setup_flight
+
+    md, draft = _shop_setup()
+    monkeypatch.setattr(
+        setup_file, "hold_ingest",
+        lambda toml: toml.replace("enabled = true", "enabled = false"),  # also turns [destructive] off
+    )  # fmt: skip
+    with pytest.raises(Refused, match="differs from the draft's beyond the ingest Flight"):
+        setup_flight.make_plan(None, md=md)("shop", draft, disable_ingest=True)
