@@ -27,10 +27,11 @@ TLS_REFUSED = (
 TLS_DISCARD = " To remove its setup records, ask the agent to discard the setup."
 WHY_CA_UNKNOWN = "setup has no CA to verify a self-managed server's certificate against"
 # The org slug fills <slug> when the answers carry it; otherwise the agent fills it from the
-# org's URL. Today's secret holds the role's DSN (key DSN).
+# org's URL. The secret holds only the role's password (key PASSWORD): the deploy file names the
+# connection (the password-only form).
 SECRET_LINK = (
     "https://app.motherduck.com/org/{slug}/settings/secrets?action=create&type=flights"
-    "&name={secret}&params=DSN"
+    "&name={secret}&params=PASSWORD"
 )
 WHY_UNTRUSTED = "its TLS certificate isn't signed by the {ca} CA, so MotherDuck can't verify it"
 CA_NAMES = {"rds": "Amazon RDS", "aurora": "Amazon RDS", "supabase": "Supabase"}

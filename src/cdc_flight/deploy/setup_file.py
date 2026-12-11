@@ -60,9 +60,14 @@ def deploy_file_text(answers, *, org, package, tables, for_check=False):
         )
     lines += [
         "",
+        # The password-only form: the connection is named here, and the secret's one key,
+        # PASSWORD, holds only the password the person typed into MotherDuck's secret form.
         "[postgres]",
         f"secret = {_q(answers.secret)}",
-        'key = "DSN"',
+        f"host = {_q(answers.host)}",
+        f"port = {answers.port}",
+        f"database = {_q(answers.database)}",
+        f"user = {_q(answers.role)}",
         "",
         "[preflight]",
         *(["tables = [" + ", ".join(_q(n) for n in names) + "]"] if names else []),

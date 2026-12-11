@@ -406,7 +406,9 @@ def _source_matches(src, source_id):
         raise Refused("the draft is for another source")
 
 
-def make_plan(con):
+def make_plan(con, md=None):
+    """`md`: the MD to plan over (default: deploy_flights.MD over `con`)."""
+
     def plan(source_id, draft, *, disable_ingest):
         """The deploy plan of the draft's file, with no file diff (its text names hosts): the
         digest, the steps as structured values, refusals, the one-line deploy-file status, the
@@ -416,7 +418,7 @@ def make_plan(con):
         src = _loaded(draft)
         _source_matches(src, source_id)
         report = deploy_flights.run(
-            deploy_flights.MD(con), src, origin.version(), apply=False, diff=False,
+            md or deploy_flights.MD(con), src, origin.version(), apply=False, diff=False,
             disable_ingest=disable_ingest,
         )  # fmt: skip
         steps = report.summary["plan"]

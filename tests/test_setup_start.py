@@ -209,3 +209,38 @@ def test_preconditions(monkeypatch):
 def test_start_inputs(env, message):
     with pytest.raises(setup_inputs.InputError, match=message):
         _inputs(**env)
+
+
+def test_a_new_sources_plan_carries_the_password_warning_into_the_plan_lines():
+    """The real deploy plan of setup's own deploy file (the password-only form) for a new source:
+    its first create step carries the "set it before the first run" warning, and the public plan
+    lines show it, naming the secret and never a value."""
+    from test_deploy_flights import FakeMD
+
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import origin, setup_flight
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(
+        answers, org="my-org", package=origin.version(), tables=[("public", "orders")]
+    )
+    md = FakeMD(org="my-org", secrets=("cdc_shop_pg",))
+    planned = setup_flight.make_plan(None, md=md)(
+        "shop", dict(toml=toml, ca_files={}), disable_ingest=True
+    )
+    assert not planned["refused"]
+    warned = [w for s in planned["steps"] for w in s["warnings"]]
+    assert (
+        len(warned) == 1 and "read only a password from the Flights secret cdc_shop_pg" in warned[0]
+    )
+    lines = plan_text.plan_lines(
+        steps=planned["steps"], slot=planned["slot"], ingest_cron=planned["ingest_cron"],
+        backfills=[(t, None, False) for t in planned["tables"]],
+    )  # fmt: skip
+    assert sum("; warning: these Flights read only a password" in line for line in lines) == 1
+    assert not any("db.example.com" in line for line in lines)
+    assert planned["ingest_cron"] == "*/3 * * * *" and planned["tables"] == ["public.orders"]

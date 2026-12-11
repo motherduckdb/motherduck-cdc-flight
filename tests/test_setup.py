@@ -248,7 +248,10 @@ def test_the_deploy_file_text():
     )
     raw = tomllib.loads(text)
     assert raw["org"] == "My Org" and raw["source"] == "shop" and raw["pg_ca"] == "rds-global"
-    assert raw["postgres"] == {"secret": "cdc_shop_pg", "key": "DSN"}
+    assert raw["postgres"] == {
+        "secret": "cdc_shop_pg", "host": "db.example.com", "port": 5432, "database": "shop",
+        "user": "cdc_shop",
+    }  # fmt: skip
     assert raw["preflight"] == {"tables": ["public.orders", "sales.items"], "create_objects": True}
     assert raw["ingest"] == {"enabled": True} and raw["destructive"] == {"enabled": True}
     assert "pg_ca" not in tomllib.loads(
