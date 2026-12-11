@@ -620,6 +620,7 @@ def test_run_report_reads_the_newest_json_line_by_line_number(tmp_path):
         ["PENDING", "RUNNING"],
         ["STARTING", "RUNNING"],  # a status MotherDuck might add: still running
         ["RUN_STATUS_PENDING", "RUN_STATUS_RUNNING"],  # an older client's prefix
+        [None, "RUNNING"],  # a NULL status: none yet, still running
     ],
 )
 def test_run_report_waits_until_a_terminal_status(tmp_path, states):

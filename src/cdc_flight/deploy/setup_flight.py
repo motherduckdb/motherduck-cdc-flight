@@ -222,7 +222,8 @@ def make_run_report(con, *, wait=REPORT_WAIT_S, poll=REPORT_POLL_S):
                 "run_number := ?)",
                 run,
             ).fetchone()[0]
-            if state.removeprefix("RUN_STATUS_") in RUN_TERMINAL:
+            # A NULL status (none yet) counts as running, as any unknown one does.
+            if (state or "").removeprefix("RUN_STATUS_") in RUN_TERMINAL:
                 break
             time.sleep(poll)
         else:
