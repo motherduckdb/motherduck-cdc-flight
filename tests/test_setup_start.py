@@ -993,18 +993,20 @@ def test_backfills_unconfirmed_reads_apply_status(monkeypatch):
     is unconfirmed; any other state counts as started."""
     import duckdb
 
+    from cdc_flight import ops_schema
     from cdc_flight.deploy import setup_flight
 
     con = duckdb.connect()
     con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
+    # The real cdc_ops DDL (ops_schema), so a renamed column fails here.
     con.execute(
-        f"CREATE TABLE {setup_flight.OPS}.main.apply_status "
-        "(source_id VARCHAR, schema_name VARCHAR, table_name VARCHAR, state VARCHAR)"
+        f"CREATE TABLE {setup_flight.OPS}.main.apply_status ({ops_schema.APPLY['apply_status']})"
     )
     con.execute(
-        f"INSERT INTO {setup_flight.OPS}.main.apply_status VALUES "
-        "('shop','public','orders','applying'), ('shop','public','shared','not_started'), "
-        "('other','public','items','applying')"
+        f"INSERT INTO {setup_flight.OPS}.main.apply_status "
+        "(source_id, relation_id, schema_name, table_name, state) VALUES "
+        "('shop',1,'public','orders','applying'), ('shop',2,'public','shared','not_started'), "
+        "('other',3,'public','items','applying')"
     )
     monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
     check = setup_flight.make_backfills_unconfirmed(con)
@@ -1015,3 +1017,20 @@ def test_backfills_unconfirmed_reads_apply_status(monkeypatch):
         "public.shared",
         "public.items",
     ]
+
+
+def test_start_statements_on_cdc_ops_bind_to_its_real_tables():
+    """The START_STATEMENTS that read cdc_ops tables (not MD_* functions, so the remote binding
+    check doesn't DESCRIBE them) bind here against ops_schema's own DDL."""
+    import duckdb
+
+    from cdc_flight import ops_schema
+    from cdc_flight.deploy import setup_flight
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
+    for name, cols in {**ops_schema.APPLY, **ops_schema.FLIGHTS}.items():
+        con.execute(f"CREATE TABLE {setup_flight.OPS}.main.{name} ({cols})")
+    for key in ("backfill_seen", "since", "flight_of"):
+        sql, params = setup_flight.START_STATEMENTS[key]
+        con.execute(sql.replace("{ops}", setup_flight.OPS), params).fetchall()
