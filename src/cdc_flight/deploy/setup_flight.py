@@ -358,8 +358,8 @@ def deploy_steps(
         role_drop_statement=role_drop_statement,
         plan=make_plan(con),
         apply=make_apply(con, run_id, source_id, user),
-        run_preflight=make_run_preflight(con),
-        trigger_backfill=make_trigger_backfill(con),
+        run_preflight=make_run_preflight(con, user),
+        trigger_backfill=make_trigger_backfill(con, user),
         mark_running=make_mark_running(con, user),
         slot_drop_statement=slot_drop_statement,
         delete_registry=make_delete_registry(con),
@@ -506,9 +506,22 @@ def make_apply(con, run_id, source_id_of_run, user, md_base=None):
     return apply
 
 
-def _flight_of(con, source_id, command):
+def _flight_of(con, source_id, command, user):
+    """The registry's id for this source's Flight, only if MotherDuck still shows that id with the
+    deployed name and this user as owner (as discard's delete checks): so start runs only a Flight
+    it deployed itself. None otherwise."""
+    from cdc_flight.core.runtime.flight_schedules import _get
+
     row = con.execute(FLIGHT_OF_SQL.format(ops=quoted(OPS)), [source_id, command]).fetchone()
-    return row[0] if row else None
+    if not row:
+        return None
+    try:
+        name, owner, _ = _get(con, row[0])
+    except Exception:
+        return None
+    if name != f"cdc-{source_id}-{command}" or owner != user:
+        return None
+    return row[0]
 
 
 def _run_and_read(con, flight_id, config, *, wait, poll, statuses):
@@ -536,12 +549,12 @@ def _run_and_read(con, flight_id, config, *, wait, poll, statuses):
     return dict(status="failed", run_state=state)
 
 
-def make_run_preflight(con, *, wait=START_PREFLIGHT_WAIT_S, poll=START_POLL_S):
+def make_run_preflight(con, user, *, wait=START_PREFLIGHT_WAIT_S, poll=START_POLL_S):
     def run_preflight(source_id):
         """Run the source's deployed Preflight Flight as deployed (it creates the slot and
         registers the source) and read its result line. `slot_created` is true when it got past
         its refusals: a refusal creates nothing; past that point the slot may exist."""
-        flight = _flight_of(con, source_id, "preflight")
+        flight = _flight_of(con, source_id, "preflight", user)
         if flight is None:
             return dict(
                 status="failed", detail="no registered Preflight Flight", slot_created=False
@@ -554,11 +567,11 @@ def make_run_preflight(con, *, wait=START_PREFLIGHT_WAIT_S, poll=START_POLL_S):
     return run_preflight
 
 
-def make_trigger_backfill(con):
+def make_trigger_backfill(con, user):
     def trigger_backfill(source_id, table):
         """Start the backfill Flight for one table; it re-triggers itself until published.
         True when the run started."""
-        flight = _flight_of(con, source_id, "backfill")
+        flight = _flight_of(con, source_id, "backfill", user)
         if flight is None:
             return False
         row = con.execute(RUN_FLIGHT_SQL, [flight, ["CDC_BACKFILL_TABLE"], [table]]).fetchone()

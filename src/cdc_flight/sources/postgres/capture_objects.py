@@ -238,14 +238,16 @@ _SLOT = re.compile(r"[a-z0-9_]{1,63}")
 
 def slot_drop_statement(slot):
     """The Setup Flight's discard after a failed start: the DBA's guarded drop of a slot setup's
-    preflight may have created (printed, never run). It drops only an unused slot of that exact
-    name; a missing one drops nothing. Slot names are lowercase identifiers by construction
+    preflight may have created (printed, never run). It drops only an unused pgoutput slot of that
+    exact name in the database it runs in; a missing one drops nothing. Slot names are lowercase identifiers by construction
     (md_cdc_<source>), refused otherwise."""
     if not _SLOT.fullmatch(slot):
         raise ValueError("a slot name is a lowercase identifier")
+    # Slot names are cluster-wide: only this database's logical slot of that name, unused.
     return (
         "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots "
-        f"WHERE slot_name = '{slot}' AND NOT active;"
+        f"WHERE slot_name = '{slot}' AND database = current_database() "
+        "AND plugin = 'pgoutput' AND NOT active;"
     )
 
 

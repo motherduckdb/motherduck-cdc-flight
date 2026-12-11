@@ -604,3 +604,67 @@ def test_a_deploy_that_fails_at_the_registry_keeps_its_record_of_the_flights():
     assert applied["result"] != "ok"
     flights = store.started(con, "shop")["flights"]
     assert len(flights) == len(planned["steps"]) and all(f["flight_id"] for f in flights)
+
+
+def test_start_runs_only_a_flight_it_deployed(monkeypatch):
+    """A registry id is run only if MotherDuck still shows it with the deployed name and this user
+    as owner (as discard's delete checks): a stale or tampered row can't make start run another
+    Flight."""
+    from cdc_flight.core.runtime import flight_schedules
+    from cdc_flight.deploy import setup_flight
+
+    class Con:
+        def execute(self, sql, params=None):
+            assert sql.startswith("SELECT flight_id FROM")
+            self.row = ("f-1",)
+            return self
+
+        def fetchone(self):
+            return self.row
+
+    for shown, expect in [
+        (("cdc-shop-backfill", "owner_a", "ACTIVE"), "f-1"),
+        (("cdc-shop-backfill", "someone_else", "ACTIVE"), None),
+        (("cdc-other-backfill", "owner_a", "ACTIVE"), None),
+    ]:
+        monkeypatch.setattr(flight_schedules, "_get", lambda con, fid, shown=shown: shown)
+        assert setup_flight._flight_of(Con(), "shop", "backfill", "owner_a") == expect
+
+    def gone(con, fid):
+        raise RuntimeError("Flight not found")
+
+    monkeypatch.setattr(flight_schedules, "_get", gone)
+    assert setup_flight._flight_of(Con(), "shop", "backfill", "owner_a") is None
+
+
+def test_the_slot_drop_touches_only_this_databases_pgoutput_slot(pg_dsn):
+    """Slot names are cluster-wide: discard's guarded slot drop, run in another database, leaves a
+    same-named slot alone; run in the slot's own database, it drops it."""
+    import uuid
+
+    import psycopg2
+    from conftest import private_database
+
+    from cdc_flight.sources.postgres.capture_objects import slot_drop_statement
+
+    slot = f"md_cdc_t{uuid.uuid4().hex[:10]}"
+    with (
+        private_database(pg_dsn, "cdc_p0_slot_a") as dsn_a,
+        private_database(pg_dsn, "cdc_p0_slot_b") as dsn_b,
+    ):
+        a = psycopg2.connect(dsn_a)
+        a.autocommit = True
+        b = psycopg2.connect(dsn_b)
+        b.autocommit = True
+        try:
+            a.cursor().execute("SELECT pg_create_logical_replication_slot(%s, 'pgoutput')", [slot])
+            b.cursor().execute(slot_drop_statement(slot))  # another database: kept
+            cur = a.cursor()
+            cur.execute("SELECT count(*) FROM pg_replication_slots WHERE slot_name = %s", [slot])
+            assert cur.fetchone()[0] == 1
+            cur.execute(slot_drop_statement(slot))  # its own database: dropped
+            cur.execute("SELECT count(*) FROM pg_replication_slots WHERE slot_name = %s", [slot])
+            assert cur.fetchone()[0] == 0
+        finally:
+            a.close()
+            b.close()
