@@ -219,8 +219,10 @@ CATCHUP_OOM = (
 
 
 # A claim whose transaction kept conflicting with other writes to the mirror until the run's
-# deadline (owner-facing, in the run's result and logs: pending the user's wording).
-MIRROR_BUSY = "{table}: the mirror stayed busy with other writes; nothing started"
+# deadline (owner-facing, in the run's result and logs; the user's approved wording, 2026-12-12).
+MIRROR_BUSY = (
+    "{table}: the MotherDuck mirror database stayed busy with other writes; nothing started"
+)
 
 
 class _Claimed(Exception):

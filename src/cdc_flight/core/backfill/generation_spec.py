@@ -296,7 +296,7 @@ class Site:
 # no stale entry, the same number of write statements.
 INVENTORY: Mapping[str, Site] = {
     "core.backfill.backfill:Backfill._start": Site(("create",), "spec", 2),
-    "core.backfill.append_backfill:start": Site(("create_append",), "spec", 2),
+    "core.backfill.append_backfill:start.write": Site(("create_append",), "spec", 2),
     "core.backfill.generation_commands:acquire": Site(("acquire",), "spec", 1),
     "core.backfill.generation_commands:release": Site(("release",), "spec", 1),
     "core.backfill.generation_commands:GUARD": Site(("guard",), "spec", 1),

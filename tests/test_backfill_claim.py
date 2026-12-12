@@ -128,5 +128,9 @@ def test_the_busy_result_says_which_part_stayed_busy(three, monkeypatch):  # noq
     backfill.close()
 
 
-def test_mirror_busy_names_no_other_run():
-    assert "already has" not in backfill_mod.MIRROR_BUSY
+def test_mirror_busy_is_the_approved_wording():
+    """Word for word (the user's approval, 2026-12-12); the CLI adds the rerun hint."""
+    assert backfill_mod.MIRROR_BUSY.format(table="public.orders") == (
+        "public.orders: the MotherDuck mirror database stayed busy with other writes; "
+        "nothing started"
+    )

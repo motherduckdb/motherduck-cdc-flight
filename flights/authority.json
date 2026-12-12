@@ -800,6 +800,16 @@
     },
     {
       "kind": "md_create",
+      "module": "core.backfill.backfill",
+      "function": "Backfill.mirror_schema",
+      "token": "SCHEMA",
+      "effect": "executes",
+      "commands": [
+        "backfill"
+      ]
+    },
+    {
+      "kind": "md_create",
       "module": "cli",
       "function": "apply_main",
       "token": "DATABASE",
