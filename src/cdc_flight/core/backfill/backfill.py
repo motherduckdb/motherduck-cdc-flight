@@ -77,6 +77,7 @@ from cdc_flight.core.log.retention import (
     generation_owner,
     is_conflict,
 )
+from cdc_flight.core.log.retention_common import initializing
 from cdc_flight.core.ops.releases import deletes_ready, identity_default_from
 from cdc_flight.core.runtime.config import quoted, table_name
 
@@ -215,6 +216,20 @@ CATCHUP_OOM = (
     'folding this page; use the "Resync" action on a larger MotherDuck instance, or when '
     "the source's write load is lower"
 )
+
+
+# A claim whose transaction kept conflicting with other writes to the mirror until the run's
+# deadline (owner-facing, in the run's result and logs: pending the user's wording).
+MIRROR_BUSY = "{table}: the mirror stayed busy with other writes; nothing started"
+
+
+class _Claimed(Exception):
+    """Backfill._claim: another generation holds the table's claim."""
+
+
+class _NotAClaim(Exception):
+    """Backfill._claim: a non-conflict error from the claim's transaction, passed through
+    initializing unretried."""
 
 
 class Backfill(SqlWrite, Apply):
@@ -484,35 +499,68 @@ class Backfill(SqlWrite, Apply):
         soft = self.soft_wanted(relation_id, schema, name)
         if soft:
             deletes_mode.raise_reader(self.execute)
+        self.mirror_schema(schema, deadline=deadline)
         self.pin_generation(table, relation_id, generation, epoch, low, deadline)
         if fault:
             fault("after_pin")
-        try:
-            self._start(
-                relation_id,
-                generation,
-                epoch,
-                low,
-                staging,
-                keys,
-                columns,
-                current,
-                version,
-                writer,
-                types,
-                ExclusionState(excluded).to_json(generation) if excluded else None,
+        self._claim(
+            table, relation_id, generation,
+            lambda: self._start(
+                relation_id, generation, epoch, low, staging, keys, columns, current, version,
+                writer, types, ExclusionState(excluded).to_json(generation) if excluded else None,
                 soft=soft,
-            )
-        except (duckdb.ConstraintException, duckdb.TransactionException) as exc:
-            if isinstance(exc, duckdb.TransactionException) and not is_conflict(exc):
-                raise  # possibly raised by a COMMIT that took effect: keep the pin
-            # Another run claimed the table (seen as a key or write conflict). The
-            # transaction did not commit, so the pin protects nothing. Any other error
-            # may follow a commit whose response was lost: the pin then stays, and
-            # the sweep removes it if no generation appears within the lease TTL.
-            self._release_quietly(generation_owner(generation), generation)
-            raise ApplyError(f"{table} already has an active backfill") from exc
+            ),
+            deadline=deadline,
+        )  # fmt: skip
         return self.generation(generation)
+
+    def mirror_schema(self, schema, *, deadline=None):
+        """The mirror's schema for a table, created on its own before the pin: a new source's
+        first backfills of tables in one schema would otherwise both create it inside their
+        claims, and the loser's catalog conflict would read as a claim. Retried as initialize's
+        conflicts are, so a schema conflict never holds a pin."""
+        sql = f"CREATE SCHEMA IF NOT EXISTS {self.mirror}.{quoted(schema)}"
+        initializing(lambda: self.con.execute(sql), deadline=deadline)
+
+    def _claim(self, table, relation_id, generation, write, *, deadline=None):
+        """Run `write` (one mirror transaction: the claim, the generation and its staging table)
+        after the pin, retrying a conflict with the same generation id and pin.
+        - A ConstraintException (the claim's key), or another generation shown by `active`
+          before a retry: another run's claim. The pin is released (the transaction didn't
+          commit, so it protects nothing) and the run reports the active backfill, which the
+          chain then resumes.
+        - This generation's own claim, found after a conflict: the claim.
+        - A write-write conflict with no other claim (a concurrent catalog write): retried, with
+          initialize's back-off, until the run's deadline; then the pin is released and the run
+          reports the mirror busy, nothing started.
+        - Any other error may follow a commit whose response was lost: the pin stays, and the
+          sweep removes it if no generation appears within the lease TTL."""
+
+        def attempt():
+            try:
+                write()
+            except duckdb.ConstraintException as exc:
+                raise _Claimed(exc) from exc
+            except duckdb.TransactionException as exc:
+                if not is_conflict(exc):
+                    raise _NotAClaim(exc) from exc
+                current = self.active(relation_id)
+                if current and current["generation_id"] == generation:
+                    return  # this generation's own claim committed
+                if current:
+                    raise _Claimed(exc) from exc
+                raise  # a conflict on something else: initializing retries it
+
+        try:
+            initializing(attempt, deadline=deadline)
+        except _NotAClaim as wrapped:
+            raise wrapped.args[0] from None  # keep the pin
+        except _Claimed as claimed:
+            self._release_quietly(generation_owner(generation), generation)
+            raise ApplyError(f"{table} already has an active backfill") from claimed.args[0]
+        except duckdb.TransactionException as exc:
+            self._release_quietly(generation_owner(generation), generation)
+            raise LeaseBusy(MIRROR_BUSY.format(table=table)) from exc
 
     def pin_generation(self, table, relation_id, generation, epoch, low, deadline):
         """Sweep stale pins, then register the generation's pin at L. Guard conflicts are
@@ -1351,8 +1399,9 @@ class Backfill(SqlWrite, Apply):
         if gen is None:
             try:
                 gen = self.start(table, fault=fault, deadline=deadline)
-            except LeaseBusy:
-                return BackfillResult(table, "", "busy")
+            except LeaseBusy as exc:
+                # Nothing started: the retention guard, or the mirror (MIRROR_BUSY), stayed busy.
+                return BackfillResult(table, "", "busy", detail=str(exc))
             except WaitingForIngest as exc:
                 # Nothing started; the chain re-triggers this start (chain.after_backfill).
                 return BackfillResult(table, "", "waiting_for_ingest", detail=str(exc))
