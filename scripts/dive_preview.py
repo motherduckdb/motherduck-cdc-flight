@@ -507,8 +507,19 @@ SETUP_ROWS = [
         ),
     ),  # fmt: skip
 ]
-# Sources whose ingest has reported (a done setup drops off once it has).
-SETUP_INGESTED = ["setup_done"]
+# A done setup whose backfill hasn't started (status's fail-safe): it stays on the Overview.
+SETUP_ROWS.append(
+    (
+        "setup_unconfirmed",
+        _body(
+            "done", "ok", "backfill_unconfirmed", secret_present=True, check=_CHECKED, **_REACHED,
+            registered=True, unconfirmed=["public.orders"],
+            progress={"flights": True, "slot": True, "ingest_on": True, "backfills": ["public.orders"]},
+        ),
+    )
+)  # fmt: skip
+# Sources whose ingest has reported (a done setup drops off once it has, unless a backfill hasn't started).
+SETUP_INGESTED = ["setup_done", "setup_unconfirmed"]
 
 # cdc_ops.setup as the Setup Flight's store defines it. Remove the CREATE once the Setup Flight's
 # store (core/setup/store.py) creates the table in the schema the test writes.

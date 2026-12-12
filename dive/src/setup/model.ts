@@ -2,7 +2,7 @@
 // read it, its place on the four stops, the next step's text, a failed start's text,
 // the plan lines by kind, and reach's one-run config. No React, so it tests without a runtime.
 import { FLIGHT_KEYS, REQUEST_ID } from '../actions.ts';
-import { DONE_ITEMS, FAILED_STEP, NEXT, PLAN_KIND, REACH_FAILED, failedText, reachFailed, reachPassed } from './text.ts';
+import { DONE_ITEMS, FAILED_STEP, NEXT, PLAN_KIND, REACH_FAILED, backfillUnconfirmed, failedText, reachFailed, reachPassed } from './text.ts';
 
 export type Check = { id: string; ok: boolean; value: string | null };
 export type Progress = { flights: boolean; slot: boolean; ingestOn: boolean; backfills: string[] };
@@ -27,6 +27,8 @@ export type SetupRow = {
   registered: boolean;
   /** the provider's CA ("Amazon RDS", "Supabase"), from the draft */
   caLabel: string | null;
+  /** done, code backfill_unconfirmed: the tables whose backfill hasn't started */
+  unconfirmed: string[];
   ingestSeen: boolean;
   /** on the Overview and its page: until done with ingest reported (the query decides) */
   shown: boolean;
@@ -73,6 +75,7 @@ export function setupRow(r: Record<string, unknown>): SetupRow {
       : null,
     registered: Boolean(r.registered),
     caLabel: str(r.ca_label),
+    unconfirmed: list(r.unconfirmed),
     ingestSeen: Boolean(r.ingest_seen),
     shown: r.shown == null ? true : Boolean(r.shown),
   };
@@ -139,7 +142,9 @@ export function nextStep(r: SetupRow): string {
       return fill(r.secretPresent ? NEXT.b_secret : NEXT.b_no_secret, r);
     case 'c_approval': return NEXT.c_approval;
     case 'c_running': return NEXT.c_running;
-    case 'done': return r.ingestSeen ? NEXT.done : NEXT.done_waiting;
+    case 'done':
+      if (r.code === 'backfill_unconfirmed' && r.unconfirmed.length) return r.unconfirmed.map(backfillUnconfirmed).join(' ');
+      return r.ingestSeen ? NEXT.done : NEXT.done_waiting;
     default: return NEXT.unknown;
   }
 }

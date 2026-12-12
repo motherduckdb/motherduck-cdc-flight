@@ -2722,6 +2722,10 @@ def test_the_setup_view_reads_each_setup_row(tmp_path):
     by = {r["source_id"]: r for r in rows}
     assert sorted(by) == sorted(source for source, _ in dive_preview.SETUP_ROWS)
     assert [s for s, r in by.items() if not r["shown"]] == ["setup_done"]
+    # done and synced, but a backfill it started hasn't: still shown, with the tables
+    assert by["setup_unconfirmed"]["shown"] and by["setup_unconfirmed"]["ingest_seen"]
+    assert by["setup_unconfirmed"]["unconfirmed"] == ["public.orders"]
+    assert by["setup_done"]["unconfirmed"] == []
     assert by["setup_done"]["ingest_seen"] and not by["setup_failed"]["ingest_seen"]
     assert by["setup_failed_wal"]["shown"] and by["setup_failed"]["shown"]
     assert json.loads(by["setup_failed_wal"]["progress"]) == {
@@ -2729,7 +2733,11 @@ def test_the_setup_view_reads_each_setup_row(tmp_path):
     }  # fmt: skip
     assert by["setup_back_a"]["failing_items"] == ["slots"]
     # registered once preflight registered the source; a missing key reads false
-    assert [s for s, r in by.items() if r["registered"]] == ["setup_done", "setup_failed"]
+    assert [s for s, r in by.items() if r["registered"]] == [
+        "setup_done",
+        "setup_failed",
+        "setup_unconfirmed",
+    ]
     assert {r["ca_label"] for r in by.values()} == {"Amazon RDS"}
     assert by["setup_back_a"]["code"] == "back_to_a" and by["setup_back_a"]["stop"] == "a_server"
     assert (by["setup_a_name"]["reach_tls"], by["setup_a_name"]["reach_name_match"]) == (

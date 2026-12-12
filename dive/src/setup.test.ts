@@ -11,14 +11,14 @@ import { flightIn, mergeFlights, ORG_WIDE, sourceIds } from './flights.ts';
 import { resultView } from './panel.ts';
 import * as Q from './queries.ts';
 import { buttonsFor, doneList, nextStep, planGroups, reachConfig, reachFact, setupRow, stopIndex, walWarning } from './setup/model.ts';
-import { checkWould, failedText, NEXT, REACH_FAILED, reachFailed, reachPassed, STOP_REGISTERED, STOP_UNREGISTERED, WAL_WARNING } from './setup/text.ts';
+import { backfillUnconfirmed, checkWould, failedText, NEXT, REACH_FAILED, reachFailed, reachPassed, STOP_REGISTERED, STOP_UNREGISTERED, WAL_WARNING } from './setup/text.ts';
 
 /** A setupStatus row (src/queries.ts), as the query returns it. */
 const row = (over: Record<string, unknown>) => ({
   source_id: 'shop', stop: 's0_answers', state: 'waiting', code: null, at_s: 1765400000, updated_by: 'owner@example.com',
   next_actor: 'owner', next_cli: null, secret_name: 'cdc_shop_pg', secret_present: false,
   reach_tcp: null, reach_tls: null, reach_name_match: null, checks: null, failing_items: [], release: '0.5.0',
-  progress: null, registered: false, ca_label: 'Amazon RDS', ingest_seen: false, shown: true, ...over,
+  progress: null, registered: false, ca_label: 'Amazon RDS', unconfirmed: [], ingest_seen: false, shown: true, ...over,
 });
 
 /** The states the Setup page shows (scripts/dive_preview.py has the same). */
@@ -207,4 +207,13 @@ test('the reach line: reach\'s own code, else the recorded booleans; a later cod
   // reach's own code decides when it is the row's last result
   assert.equal(fact({ code: 'reach_untrusted', reach_tcp: true, reach_tls: false, reach_name_match: null }), reachFailed('reach_untrusted', 'Amazon RDS'));
   assert.equal(fact({ code: 'reach_no_tls', reach_tcp: true, reach_tls: false, reach_name_match: null }), REACH_FAILED.reach_no_tls);
+});
+
+test('a done setup whose backfills haven\'t started: the approved line once per table', () => {
+  const r = setupRow(row({ stop: 'done', state: 'ok', code: 'backfill_unconfirmed', ingest_seen: true, unconfirmed: ['public.orders', 'public.items'] }));
+  assert.deepEqual(r.unconfirmed, ['public.orders', 'public.items']);
+  assert.equal(nextStep(r), `${backfillUnconfirmed('public.orders')} ${backfillUnconfirmed('public.items')}`);
+  assert.equal(backfillUnconfirmed('public.orders'), 'The backfill of the table public.orders hasn’t started yet. If it doesn’t start within the hour, use the "Resync" action on it.');
+  // once they've started, status sets start_ok again: the done text
+  assert.equal(nextStep(setupRow(row({ stop: 'done', state: 'ok', code: 'start_ok', ingest_seen: true }))), NEXT.done);
 });

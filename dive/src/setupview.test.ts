@@ -36,13 +36,14 @@ new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.e
 const row = (source: string, over: Record<string, unknown>) => ({
   source_id: source, stop: 's0_answers', state: 'waiting', code: null, at_s: 1765400000, updated_by: 'alice@example.com',
   next_actor: 'owner', next_cli: null, secret_name: null, secret_present: false, reach_tcp: null, reach_tls: null,
-  reach_name_match: null, checks: null, failing_items: [], release: '0.5.0', progress: null, registered: false, ca_label: 'Amazon RDS', ingest_seen: false, shown: true, ...over,
+  reach_name_match: null, checks: null, failing_items: [], release: '0.5.0', progress: null, registered: false, ca_label: 'Amazon RDS', unconfirmed: [], ingest_seen: false, shown: true, ...over,
 });
 const ROWS = [
   row('setup_b_secret', { stop: 'b_database', code: 'reach_ok', secret_name: 'cdc_setup_b_secret_pg', secret_present: true, reach_tcp: true, reach_tls: true, reach_name_match: true }),
   row('setup_c', { stop: 'c_approval', code: 'check_ok', secret_present: true, checks: JSON.stringify([{ id: 'wal_level', ok: true, value: 'logical' }]) }),
   row('setup_failed_wal', { stop: 'failed', state: 'failed', code: 'start_failed_preflight', progress: JSON.stringify({ flights: true, slot: true, ingest_on: false, backfills: [] }) }),
   row('setup_done', { stop: 'done', state: 'ok', code: 'start_ok', ingest_seen: true, shown: false }),
+  row('setup_unconfirmed', { stop: 'done', state: 'ok', code: 'backfill_unconfirmed', ingest_seen: true, shown: true, unconfirmed: ['public.orders'] }),
 ];
 
 function render(name: 'cards' | 'page', who: 'owner' | 'viewer', setup: StubAnswer, source = 'setup_b_secret'): string {
@@ -63,6 +64,7 @@ test('the Overview: a card per open setup, a failed one too; none once done and 
   const html = render('cards', 'viewer', { data: ROWS });
   for (const s of ['setup_b_secret', 'setup_c', 'setup_failed_wal']) assert.match(html, new RegExp(`Setting up ${s}`));
   assert.doesNotMatch(html, /Setting up setup_done/);
+  assert.match(html, /Setting up setup_unconfirmed.*The backfill of the table public\.orders hasn’t started yet\./);
   assert.ok(html.includes(WAL_WARNING));
   assert.match(html, /Open setup/);
   // the setup guide only for the owner
