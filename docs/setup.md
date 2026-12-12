@@ -174,8 +174,7 @@ If `start` stops partway, it says what's already done:
 > Flight's start action again applies your file.> <If the slot exists and the ingest Flight is off: The slot holds
 > WAL on your server until the ingest Flight reads it, so don't leave it long.> Fix the cause, then I'll show you
 > the plan again to approve; what's already done shows as unchanged. <Once preflight has registered the source: To
-> stop instead, use the "Delete source" action. Before that: To stop instead, ask the agent beside this Dive to
-> discard the setup.>
+> stop instead, use the "Delete source" action. Before that: To stop instead, discard the setup.>
 
 Then the source appears on the operations Dive's Overview, and its tables fill as the backfills finish.
 
