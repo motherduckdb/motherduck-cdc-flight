@@ -605,7 +605,7 @@ def apply_main(args):
             con.execute("SET TimeZone='UTC'")
             apply = ApplyRun(con, config)
             try:
-                apply.initialize()
+                apply.initialize(deadline=started + config.runtime_seconds)
             except NotSetUp:
                 if args.command != "apply":
                     raise
@@ -785,7 +785,7 @@ def backfill_main(args):
             backfill.requested_types = os.getenv("CDC_BACKFILL_TYPES", "") or None
             if backfill.requested_types not in (None, "native", "text"):
                 raise SystemExit("CDC_BACKFILL_TYPES must be native or text")
-            backfill.initialize()
+            backfill.initialize(deadline=started + config.runtime_seconds)
             record_release(backfill.execute, "backfill", os.environ)  # D5: Flight only
             if abandon:
                 generation = backfill.abandon(table)

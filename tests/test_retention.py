@@ -390,15 +390,18 @@ def test_initialize_is_catalog_checked_and_idempotent(stores, tmp_path):
     assert retention.floor() is None and retention.pins() == {}
 
 
-def test_initialize_retries_once_after_a_concurrent_initializer():
-    """A conflicting concurrent initializer: the first transaction fails with a
-    write-write conflict, the retry re-reads the catalog and finishes. Only one retry,
-    and only for a conflict.
+def test_initialize_retries_a_concurrent_initializers_conflicts(monkeypatch):
+    """A conflicting concurrent initializer: each attempt fails with a write-write conflict
+    until the other run commits; every retry re-reads the catalog, then finishes. Only a
+    conflict is retried (retention_common.initializing; tests/test_initialize_race.py stages
+    a real held race and pins the back-off).
 
-    The conflict is injected. Locally DuckDB treats another connection's uncommitted
-    CREATE TABLE as existing for IF NOT EXISTS, and Retention never creates the schema
-    (the race the ingest-log test stages), so a real race can't be staged here.
+    The conflict is injected here, at Retention2's own initialize (its format-2 check first).
     """
+    from cdc_flight.core.log import retention_common
+
+    slept = []
+    monkeypatch.setattr(retention_common, "_init_sleep", slept.append)
     con = duckdb.connect()
     con.execute('CREATE SCHEMA "memory"."rt"')
     # A format-2 store's protocol row: Retention2 initializes only there.
@@ -425,14 +428,13 @@ def test_initialize_retries_once_after_a_concurrent_initializer():
         return retention, reads
 
     conflict = duckdb.TransactionException("Catalog write-write conflict on create")
-    with pytest.raises(duckdb.TransactionException, match="conflict"):
-        make([conflict, conflict])[0].initialize()  # a second conflict is reported
     with pytest.raises(duckdb.TransactionException, match="other"):
         make([duckdb.TransactionException("other")])[0].initialize()  # not a conflict
-    retention, reads = make([conflict])
+    assert slept == []
+    retention, reads = make([conflict, conflict, conflict])
     retention.initialize()
-    # One catalog read for the format-2 check, then the first attempt and its one retry.
-    assert len(reads) == 3
+    # One catalog read for the format-2 check, then three conflicting attempts and the fourth.
+    assert len(reads) == 5 and len(slept) == 3
     assert retention.statements(retention.catalog()) == []
     assert con.execute('SELECT count(*) FROM "memory"."rt".retention').fetchone() == (1,)
 

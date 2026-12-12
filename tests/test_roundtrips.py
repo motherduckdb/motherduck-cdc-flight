@@ -1007,9 +1007,12 @@ def test_mirror_initialize_upgrades_an_older_store(mirror):
     assert mirror.take() == ["read:unit_position", "read:retention_protocol"]
 
 
-def test_mirror_initialize_retries_once_after_a_concurrent_initializer(con, tmp_path):
+def test_mirror_initialize_retries_after_a_concurrent_initializer(con, tmp_path, monkeypatch):
     """Another initializer's uncommitted CREATE conflicts with ours; it commits before
     the retry re-reads the catalog, which then finds nothing missing."""
+    from cdc_flight.core.log import retention_common
+
+    monkeypatch.setattr(retention_common, "_init_sleep", lambda seconds: None)
     attach_mirror(con, tmp_path)
     registered_log(con)
     config = ApplyConfig("rt", ("public.items",), database="rt")
