@@ -198,7 +198,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    Flights can reach port 22 outbound. Transport only: no log format or fold-rule change.
 14. **Row-level security** (**done**). A table whose policies would hide rows from the replication role reads
    as fewer rows (or as empty) without an error. Source connections turn that into an error, and preflight
-   refuses such tables before a backfill (docs/setup.md, Row-level security). A table still qualifies when the role is exempt (it owns the table
+   refuses such tables before a backfill (docs/setup-manual.md, Row-level security). A table still qualifies when the role is exempt (it owns the table
    without `FORCE ROW LEVEL SECURITY`, or has `BYPASSRLS`) or has its own policy that reads every row; a table
    already published is reported, not refused.
 
@@ -239,7 +239,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      state. A transaction-id cutoff must also handle in-flight transactions and wraparound, and a filtered
      read may not use an index.
 18. **Easier first-time setup** (0.5.0). Upgrades are a single command since 0.3.0 (`cdc-flight-deploy`), but a
-   first setup ([docs/setup.md](docs/setup.md)) still stops nine times for a person: server settings and a
+   first setup ([docs/setup-manual.md](docs/setup-manual.md)) still stops nine times for a person: server settings and a
    reboot, the DBA script's role part (and the `.env` line), the MotherDuck secrets, choosing the tables, the
    DBA script's second part, approving the Flights' plan, preflight and ingest, the backfills, and the
    Dive. The goal is a short form plus the database steps that only its admin can take. The design should

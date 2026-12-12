@@ -11,6 +11,7 @@ what ships.
 """
 
 import ast
+import io
 import os
 import re
 import uuid
@@ -21,7 +22,7 @@ import pytest
 import srcscan
 
 from cdc_flight.core.runtime import flight_schedules
-from cdc_flight.deploy import deploy_dive, deploy_flights, setup_flight
+from cdc_flight.deploy import deploy_dive, deploy_flights, setup_cli, setup_flight
 
 ZERO = "00000000-0000-0000-0000-000000000000"
 # Every name the recorded statements carry starts with this, so a bind that ever did work could
@@ -144,6 +145,20 @@ def _deploy_flights_calls():
     return con.calls
 
 
+def _setup_cli_calls():
+    """cdc-flight-deploy setup's own statements: one dry run, through main."""
+    con = Recorder(
+        [
+            ("MD_RUN_FLIGHT", Result([(uuid.UUID(ZERO), 1)])),
+            ("MD_GET_FLIGHT_RUN", Result([("SUCCEEDED", 0)])),
+            ("MD_GET_FLIGHT_LOGS", Result([('{"status": "would", "run_id": "r"}',)])),
+            ("cdc_ops.main.flights", Result([(ZERO,)])),
+        ]
+    )
+    setup_cli.main(["start", "--source", PROBE], con=con, out=io.StringIO(), sleep=lambda s: None)
+    return con.calls
+
+
 def _start_statements():
     """The `start` action's own statements, when that action is present."""
     table = getattr(setup_flight, "START_STATEMENTS", {})
@@ -162,6 +177,7 @@ SOURCES = {
     "dive_statements": _dive_statements,
     "deploy_flights": _deploy_flights_calls,
     "start": _start_statements,
+    "setup_cli": _setup_cli_calls,
 }
 
 
@@ -175,6 +191,8 @@ SETUP_PATH_FILES = (
     "src/cdc_flight/deploy/deploy_dive.py",
     "src/cdc_flight/deploy/deploy_flights.py",
     "src/cdc_flight/core/runtime/flight_schedules.py",
+    # cdc-flight-deploy setup, the Setup Flight's client: the same MD_ functions, from a terminal
+    "src/cdc_flight/deploy/setup_cli.py",
     # recursively (srcscan.src_files): a flat glob would miss a subpackage
     *(str(p.relative_to(ROOT)) for p in srcscan.src_files(srcscan.SRC / "core" / "setup")),
 )
@@ -193,6 +211,8 @@ COVERED = {
     ("deploy_flights", "MD.create"): "deploy_flights",
     ("deploy_flights", "MD.update"): "deploy_flights",
     ("flight_schedules", "_get"): "flight_schedules",
+    # its statements are module-level constants (RUN, STATE, LAST_LINES)
+    ("setup_cli", "<module>"): "setup_cli",
 }
 # (file stem, enclosing function) -> why the Setup Flight never runs it.
 NOT_ON_SETUP_PATH = {

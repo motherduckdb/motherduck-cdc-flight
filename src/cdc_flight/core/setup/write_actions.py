@@ -39,7 +39,7 @@ FIX_AND_REPLAN = (
     "unchanged."
 )
 STOP_DELETE = ' To stop instead, use the "Delete source" action.'
-STOP_DISCARD = " To stop instead, ask the agent beside this Dive to discard the setup."
+STOP_DISCARD = " To stop instead, discard the setup."
 
 
 # How many triggered backfill runs may be still waiting to start (PENDING/QUEUED) at once: start

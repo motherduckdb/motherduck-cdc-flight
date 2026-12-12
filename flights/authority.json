@@ -37,7 +37,7 @@
         "github_install"
       ],
       "granted": "the owner's MotherDuck token (every database the owner can write); the PostgreSQL role in the DSN secret",
-      "enforced": "the DDL runs only with CDC_CREATE_OBJECTS=1, and only for missing objects; the role's grants (docs/setup.md, the DBA script) limit it further"
+      "enforced": "the DDL runs only with CDC_CREATE_OBJECTS=1, and only for missing objects; the role's grants (docs/setup-manual.md, the DBA script) limit it further"
     },
     "ingest": {
       "secrets": [

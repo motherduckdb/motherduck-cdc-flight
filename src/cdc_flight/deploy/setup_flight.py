@@ -146,7 +146,7 @@ def make_bootstrap(con):
             created.append("dive")
         out = dict(created=created, already=already, share=url, dive_visibility=visibility)
         if visibility == "org":
-            # No SQL function shares a Dive with the org: the owner's one UI step (setup.md 10.3).
+            # No SQL function shares a Dive with the org: the owner's one UI step (setup-manual.md 10.3).
             out["next_steps"] = [ORG_DIVE_STEP]
         return out
 

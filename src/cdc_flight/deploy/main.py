@@ -4,6 +4,7 @@
     cdc-flight-deploy dive --share md:_share/cdc_ops/<id> [--expect-user <owner> --apply]
     cdc-flight-deploy notifier <notifier>.toml [--apply --expect <digest>]
     cdc-flight-deploy file <source> [--revision N] [--out DIR]
+    cdc-flight-deploy setup <action> [--source <id>] ...
 
 Each subcommand takes exactly its script's flags (scripts/deploy_flights.py, deploy_dive.py,
 deploy_notifier.py) and prints the same plan; `file` prints or writes out a source's deploy
@@ -21,12 +22,13 @@ COMMANDS = {
     "dive": ("deploy_dive", "the operations Dive"),
     "notifier": ("deploy_notifier", "the notifier"),
     "file": ("deploy_file", "a source's saved deploy file (print or --out)"),
+    "setup": ("setup_cli", 'set up a source with the org\'s "Setup" Flight'),
 }
 
 
 def usage():
     lines = [
-        "usage: cdc-flight-deploy {flights,dive,notifier,file} ...",
+        "usage: cdc-flight-deploy {flights,dive,notifier,file,setup} ...",
         "",
         "Plan and apply a source's Flights, the operations Dive or the notifier, or export a "
         f"source's saved deploy file, from this release ({origin.version()}).",

@@ -164,7 +164,7 @@ def test_preflight_not_ready_never_turns_ingest_on(monkeypatch):
     assert out.full["code"] == "start_failed_preflight"
     assert ("plan", False) not in deploy.calls and not any(c[0] == "backfill" for c in deploy.calls)
     assert out.public["registered"] is False
-    assert out.full["detail"].endswith("ask the agent beside this Dive to discard the setup.")
+    assert out.full["detail"].endswith(" To stop instead, discard the setup.")
     assert "holds WAL" not in out.full["detail"]
 
 

@@ -276,7 +276,7 @@ def test_bake_repeats_only_identically():
 
 @pytest.mark.parametrize("kind", ["ed25519", "rsa", "rsa3072", "ecdsa", "ecdsa384"])
 def test_a_key_is_read_once_and_removed_from_the_environment(kind):
-    """Ed25519 (the default), and the types setup.md offers for stricter policies."""
+    """Ed25519 (the default), and the types setup-manual.md offers for stricter policies."""
     pem = {
         "ed25519": ed25519_pem,
         "rsa": lambda: pem_of(paramiko.RSAKey.generate(2048)),
@@ -696,7 +696,7 @@ def test_a_classical_key_exchange_is_reported_and_warned(monkeypatch, capsys):
     assert "kex=curve25519-sha256@libssh.org\n" in capsys.readouterr().err
     assert ssh_tunnel.kex_warning() == (
         "the SSH tunnel's key exchange (curve25519-sha256@libssh.org) isn't post-quantum: an "
-        "OpenSSH 9.9 or later bastion uses mlkem768x25519-sha256 (docs/setup.md, Bastion host)"
+        "OpenSSH 9.9 or later bastion uses mlkem768x25519-sha256 (docs/setup-manual.md, Bastion host)"
     )
 
 
@@ -706,7 +706,7 @@ def test_without_a_tunnel_there_is_no_kex_warning():
 
 @pytest.mark.parametrize("kind", ["ecdsa384", "rsa3072"])
 def test_the_stricter_key_types_authenticate(monkeypatch, kind):
-    """setup.md's alternatives to Ed25519 work end to end, not just load."""
+    """setup-manual.md's alternatives to Ed25519 work end to end, not just load."""
     key = (
         paramiko.ECDSAKey.generate(bits=384)
         if kind == "ecdsa384"

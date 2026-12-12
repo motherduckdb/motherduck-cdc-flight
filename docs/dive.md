@@ -508,7 +508,7 @@ Run this as the owner of `cdc_ops` and its Flights, only with approval:
    `uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy dive …` (or after
    `pip install`). The release ships the bundled Dive. It prints the plan and connects to nothing.
    From a checkout, bundle first (`cd dive && npm ci && npm run bundle`, Node.js 22, or a `node:22`
-   container, [setup.md](setup.md#tools)) and run `uv run python scripts/deploy_dive.py` instead.
+   container, [setup-manual.md](setup-manual.md#tools)) and run `uv run python scripts/deploy_dive.py` instead.
 3. Deploy: `cdc-flight-deploy dive --share … --expect-user <owner> --apply`.
    - **The action Flights need no flag** when `deploy_flights.py --apply` has written the
      source's rows to `cdc_ops.flights`: the Dive reads them at runtime.

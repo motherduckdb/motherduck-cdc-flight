@@ -60,7 +60,7 @@ def test_the_owner_facing_texts():
     )
     assert df.DEPLOY_FILE_NO_DATABASE == (
         "deploy file: the MotherDuck database cdc_deploy doesn't exist, so this --apply won't "
-        "save a copy of the deploy file. Create the database first (docs/setup.md, step 7)."
+        "save a copy of the deploy file. Create the database first (docs/setup-manual.md, step 7)."
     )
     assert df.DEPLOY_FILE_FIRST.format(source="shop") == (
         "deploy file: this --apply saves the deploy file as revision 1 of source shop's deploy "
@@ -93,7 +93,7 @@ def test_the_owner_facing_texts():
     )
     assert deploy_file.NO_DATABASE == (
         "the MotherDuck database cdc_deploy doesn't exist, so no deploy file has been saved yet "
-        "(docs/setup.md, step 7)"
+        "(docs/setup-manual.md, step 7)"
     )
     assert deploy_file.NO_FILE.format(source="shop") == (
         "the table cdc_deploy.deploy_files has no saved deploy file for source shop: the "

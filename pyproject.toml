@@ -102,6 +102,11 @@ markers = [
 [tool.ruff]
 line-length = 100
 
+[tool.ruff.format]
+# docs/setup.md publishes the Setup Flight's stub exactly as build_flight.stub generates it, for
+# copying; tests/test_docs.py holds it equal, so ruff mustn't reformat that block.
+exclude = ["docs/setup.md"]
+
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
 

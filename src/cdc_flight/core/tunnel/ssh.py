@@ -95,7 +95,7 @@ POST_QUANTUM_KEX = (
 )
 KEX_WARNING = (
     "the SSH tunnel's key exchange ({kex}) isn't post-quantum: an OpenSSH 9.9 or later bastion "
-    "uses mlkem768x25519-sha256 (docs/setup.md, Bastion host)"
+    "uses mlkem768x25519-sha256 (docs/setup-manual.md, Bastion host)"
 )
 
 
