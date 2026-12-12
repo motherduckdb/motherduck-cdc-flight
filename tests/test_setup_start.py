@@ -147,9 +147,7 @@ def test_the_happy_path_rolls_forward_in_order(monkeypatch):
     order = [c for c in deploy.calls if c[0] != "running"]
     assert order == [
         ("plan", True), ("apply", "first-digest", True), ("preflight", None), ("plan", False),
-        ("apply", "ingest-digest", False), ("backfill", "public.orders"),
-        # One backfill in flight: the next is triggered once the previous run has started.
-        ("wait_started", 10, 60), ("backfill", "public.shared"),
+        ("apply", "ingest-digest", False), ("backfill", "public.orders"), ("backfill", "public.shared"),
     ]  # fmt: skip
     assert out.public["stop"] == "done" and out.public["registered"] is True
     assert out.full["progress"]["flights"] == ["preflight", "ingest", "table_action"]
@@ -860,7 +858,22 @@ def test_no_time_left_for_preflight_stops_with_a_recorded_failure(monkeypatch):
     assert "no time left to wait for preflight" in out.full["detail"]
 
 
+def test_backfills_beyond_the_cap_wait_for_the_oldest_to_start(monkeypatch):
+    """BACKFILLS_IN_FLIGHT runs may wait to start at once; the next waits for the oldest."""
+    assert write_actions.BACKFILLS_IN_FLIGHT == 2  # the user's ruling
+    monkeypatch.setattr(write_actions, "BACKFILLS_IN_FLIGHT", 1)
+    deploy = Deploy()
+    _real(_ctx(deploy, monkeypatch))
+    tail = [c for c in deploy.calls if c[0] in ("backfill", "wait_started")]
+    assert tail == [
+        ("backfill", "public.orders"),
+        ("wait_started", 10, 60),
+        ("backfill", "public.shared"),
+    ]
+
+
 def test_no_time_left_for_the_next_backfill_stops_with_a_recorded_failure(monkeypatch):
+    monkeypatch.setattr(write_actions, "BACKFILLS_IN_FLIGHT", 1)
     deploy = Deploy(left=[400, 5])
     out = _real(_ctx(deploy, monkeypatch))
     assert out.full["code"] == "start_failed_backfill" and out.public["state"] == "failed"
@@ -1074,3 +1087,29 @@ def test_hold_ingest_of_setups_own_file_adds_exactly_the_mark_and_the_one_value(
     assert changed == [("enabled = true", "enabled = false")]
     start = real.split("\n").index("[ingest]")
     assert rest.split("\n").index("enabled = false") > start
+
+
+def test_the_owner_texts_are_the_approved_wording():
+    """The user's approved wording (2026-12-12), word for word."""
+    from cdc_flight.core.setup import read_actions
+    from cdc_flight.deploy.setup_file import HELD_MARK
+
+    assert HELD_MARK == (
+        "# Setup's held step: this deploy file was applied with the ingest Flight off until "
+        "preflight passed, so `[ingest] enabled` is false here. Your approved file has `enabled = "
+        'true`: run the "Setup" Flight\'s start action again to apply it, or set `enabled = true` '
+        "before applying this one."
+    )
+    assert "\n" not in HELD_MARK  # one TOML comment line
+    assert write_actions.HELD_NOTE.format(n=3) == (
+        " The deploy file saved as revision 3 is setup's held step, with the ingest Flight off; "
+        'running the "Setup" Flight\'s start action again applies your file.'
+    )
+    assert write_actions.HELD_PLAN == (
+        "; this approval covers two applies: setup's held step (the ingest Flight off) first, "
+        "then your deploy file once preflight passes, each saved as a revision"
+    )
+    assert read_actions.BACKFILL_UNCONFIRMED.format(table="public.orders") == (
+        "The backfill of the table public.orders hasn't started yet. If it doesn't start within "
+        'the hour, use the "Resync" action on it.'
+    )

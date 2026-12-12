@@ -86,11 +86,12 @@ def deploy_file_text(answers, *, org, package, tables, for_check=False):
 
 
 # The held text's first line, so a revision saved from it says what it is when exported with
-# `cdc-flight-deploy file` (owner-facing: the draft wording pending the user's approval).
+# `cdc-flight-deploy file` (owner-facing; the user's approved wording, 2026-12-12).
 HELD_MARK = (
-    "# Setup's held step: this file was applied with the ingest Flight off until preflight passed. "
-    "It isn't your deploy file: running setup's start again applies your file, with the ingest "
-    "Flight on."
+    "# Setup's held step: this deploy file was applied with the ingest Flight off until preflight "
+    "passed, so `[ingest] enabled` is false here. Your approved file has `enabled = true`: run the "
+    '"Setup" Flight\'s start action again to apply it, or set `enabled = true` before applying '
+    "this one."
 )
 
 

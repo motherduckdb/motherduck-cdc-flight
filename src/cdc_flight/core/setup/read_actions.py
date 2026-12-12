@@ -364,11 +364,11 @@ def status(ctx, inputs, *, rows):
     return Outcome(dict(status="done", action="status", setups=rows))
 
 
-# status's fail-safe for start's backfills (pending the user's wording): a backfill run that
-# couldn't claim its table's generation ends "busy" and nothing triggers it again.
+# status's fail-safe for start's backfills (the user's approved wording, 2026-12-12): a backfill
+# run that couldn't claim its table's generation ends "busy" and nothing triggers it again.
 BACKFILL_UNCONFIRMED = (
-    "The backfill of {table} hasn't started yet. If it doesn't start within the hour, use the "
-    '"Resync" action on {table}.'
+    "The backfill of the table {table} hasn't started yet. If it doesn't start within the hour, "
+    'use the "Resync" action on it.'
 )
 
 

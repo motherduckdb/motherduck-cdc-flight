@@ -25,14 +25,13 @@ from cdc_flight.core.setup.read_actions import Outcome, _answer, _draft
 # R3-T2 (approved owner text). The full result carries it filled in; the public body carries the
 # code and progress, from which the Dive builds the same text.
 STOPPED = "Setup stopped at {step}: {reason}."
-ALREADY_DONE = (
-    " Already done: {done}."  # left out when nothing was done (pending the user's wording)
-)
-# After a failure between the two applies, the held revision is the latest saved one (pending the
-# user's wording).
+# Left out when nothing was done (the user's ruling, 2026-12-12).
+ALREADY_DONE = " Already done: {done}."
+# After a failure between the two applies, the held revision is the latest saved one (the user's
+# approved wording, 2026-12-12).
 HELD_NOTE = (
     " The deploy file saved as revision {n} is setup's held step, with the ingest Flight off; "
-    "running start again applies your file."
+    'running the "Setup" Flight\'s start action again applies your file.'
 )
 WAL = " The slot holds WAL on your server until the ingest Flight reads it, so don't leave it long."
 FIX_AND_REPLAN = (
@@ -43,9 +42,11 @@ STOP_DELETE = ' To stop instead, use the "Delete source" action.'
 STOP_DISCARD = " To stop instead, ask the agent beside this Dive to discard the setup."
 
 
-# How many backfill runs start lets start at once: it triggers the next only once the previous
-# one has left PENDING (bounded). One place to change if the user sets a cap.
-BACKFILLS_IN_FLIGHT = 1
+# How many triggered backfill runs may be still waiting to start (PENDING/QUEUED) at once: start
+# triggers the next only once the oldest has left PENDING (bounded), staggering the generation
+# claims. Two, like bulk resync (the user's ruling, 2026-12-12). It limits simultaneous starts,
+# not how many backfills run once started.
+BACKFILLS_IN_FLIGHT = 2
 BACKFILL_START_WAIT_S = 60
 # The run's time (the Flight's max_runtime): what preflight's wait leaves for the second apply and
 # the triggers, and the least wait worth starting.
@@ -86,10 +87,10 @@ def _lines(draft, planned, check_items):
 
 
 # The plan's deploy-file line says the approval covers both applies: setup's held step, then the
-# owner's file (pending the user's wording).
+# owner's file (the user's approved wording, 2026-12-12).
 HELD_PLAN = (
     "; this approval covers two applies: setup's held step (the ingest Flight off) first, then "
-    "your file once preflight passes, each saved as a revision"
+    "your deploy file once preflight passes, each saved as a revision"
 )
 
 
