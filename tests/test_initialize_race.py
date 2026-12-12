@@ -84,7 +84,9 @@ def test_the_back_off_grows_and_stops_at_the_deadline(monkeypatch):
     jitter = 1 + retention_common.INIT_JITTER
     steps = [0.5, 1, 2, 4] + [5] * (len(slept) - 4)
     assert all(b <= s <= b * jitter for s, b in zip(slept, steps, strict=True))
-    assert 55 < sum(slept) <= retention_common.INIT_DEADLINE_S
+    # It stops when the next wait wouldn't fit: within one largest wait of the deadline.
+    deadline = retention_common.INIT_DEADLINE_S
+    assert deadline - 5 * jitter < sum(slept) <= deadline
     slept.clear()
     with pytest.raises(duckdb.TransactionException):
         initializing(conflict, deadline=clock[0] + 3)
