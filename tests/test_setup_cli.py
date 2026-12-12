@@ -280,7 +280,8 @@ def test_a_refused_run_says_so_without_echoing_the_error():
     with pytest.raises(SystemExit) as e:
         cli(["reach", "--source", "shop"], Refusing([]))
     assert str(e.value) == (
-        "setup: MotherDuck didn't start the run (RuntimeError). A very long answers file can "
+        'setup: MotherDuck didn\'t start the run of the "Setup" Flight (RuntimeError). A very long '
+        "answers file can "
         "exceed MotherDuck's limit on a run's config."
     )
     assert "db.example.internal" not in str(e.value)

@@ -131,7 +131,7 @@ def run(con, flight_id, values, *, wait_s=900, sleep=time.sleep, clock=time.mono
         run_id, number = con.execute(RUN, [flight_id, keys, [values[k] for k in keys]]).fetchone()
     except Exception as exc:  # its message may quote the config, answers included
         raise SetupError(
-            f"setup: MotherDuck didn't start the run ({type(exc).__name__}). A very long answers "
+            f'setup: MotherDuck didn\'t start the run of the "Setup" Flight ({type(exc).__name__}). A very long answers '
             "file can exceed MotherDuck's limit on a run's config."
         ) from None
     run_id = str(run_id)
