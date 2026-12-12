@@ -26,9 +26,9 @@ upgrading.
   [docs/read-replica.md](docs/read-replica.md).
 - **Each `--apply` saves the deploy file in MotherDuck.** The deploy tool saves a copy of the source's deploy
   file, with its CA certificate files, in the table `cdc_deploy.deploy_files`: a new revision whenever the file
-  changes. `cdc-flight-deploy file <source>` prints the latest revision (`--revision N` an older one), and `--out
-  DIR` writes it to a folder ready to plan, so a lost deploy file can be recovered and a deploy rolled back. As
-  the Flights' owner, create the MotherDuck database `cdc_deploy` once
+  changes. `cdc-flight-deploy file <source>` prints the latest revision (`--revision N` an older one), and
+  `--out DIR` writes it to a folder ready to plan, so a lost deploy file can be recovered and a deploy rolled
+  back. As the Flights' owner, create the MotherDuck database `cdc_deploy` once
   ([docs/upgrading.md](docs/upgrading.md#upgrading-to-050-the-deploy-file-in-motherduck)); until it exists, an
   `--apply` still deploys the Flights. The deploy file's comments are now scanned for credentials too.
 - **The plan names what an update changes inside each Flight.** When a Flight's source code changes, the plan
@@ -48,7 +48,7 @@ upgrading.
 - **Fixed: Flight runs setting up the same store at once could fail.** When two runs created a store's missing
   tables or columns together (the first runs after an upgrade that adds mirror columns, or a new source's first
   backfills), one failed with a catalog write-write conflict. Two first backfills of tables in the same schema
-  could also fail with "<table> already has an active backfill" though no other backfill existed, leaving the
+  could also fail with `<table> already has an active backfill` though no other backfill existed, leaving the
   table unbackfilled. Now each waits for the other's change (up to a minute) and goes on.
 - **Fixed: the "Delete source" action could drop a heartbeat table another source uses.** If two sources in the
   same PostgreSQL database shared the heartbeat table public.md_cdc_heartbeat (the default), deleting one dropped
