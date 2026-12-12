@@ -225,6 +225,7 @@ too, and only a redacted copy (codes and states, never a host, database or user)
 | `check` | `CDC_SOURCE_ID` | dry run, then real run | – | Creates (or updates) the source's "Preflight" Flight and runs it in report mode, which creates nothing; reports what the first preflight would find. |
 | `status` | optional `CDC_SOURCE_ID`; `CDC_BACK_TO` (`A`) with `CDC_ITEMS` (checklist ids) | none: one run | – | Where setup stands, for one source or all. With `CDC_BACK_TO`, sends the source back to the server step with those checklist items. |
 | `discard` | `CDC_SOURCE_ID`, `CDC_CONFIRM` | dry run, then real run | `DISCARD <source>`, on both runs | Deletes the source's "Preflight" Flight and its setup records, before the source is registered; then "Delete source" is the exit instead. |
+| `start` | `CDC_SOURCE_ID`; optional `CDC_DRAFT_SHA256` (blank: the latest draft) | dry run (the plan), then real run | the dry run's confirm digest (`observed.confirm`), on the real run only | The dry run plans the source's deploy file and returns the plan lines and the digest that approves them. The real run deploys the source's Flights, runs preflight, turns the ingest Flight's schedule on, and starts each table's backfill, in that order; a failure stops there and says what's already done. |
 
 Statuses: `would`, `done`, `already`, `refused`, `busy` (another setup run holds the source's
 lease), `waiting` (the "Preflight" Flight's report isn't in yet) and `failed`.

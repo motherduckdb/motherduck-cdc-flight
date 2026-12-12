@@ -183,6 +183,9 @@ class Probe:
     def role_drop_statement(self, role):
         return pg_setup.role_drop_statement(role)
 
+    def slot_drop_statement(self, slot):
+        return pg_setup.slot_drop_statement(slot)
+
     def tls_probe(self, host, port, ca_pem=None):
         self.calls.append((host, port))
         ok = self.code == "reach_ok"

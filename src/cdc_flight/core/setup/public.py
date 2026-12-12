@@ -35,6 +35,8 @@ CODES = (
     "start_failed_preflight",
     "start_failed_ingest",
     "start_failed_backfill",
+    # status: a backfill start triggered hasn't started 30 minutes after start finished.
+    "backfill_unconfirmed",
 )
 STATUSES = ("done", "already", "would", "refused", "busy", "waiting", "failed")
 ACTIONS = ("bootstrap", "draft", "reach", "check", "status", "discard", "start")
@@ -122,14 +124,12 @@ def reach(value):
 
 
 def progress(value):
-    """start's progress: Flights by role, the slot, the ingest Flight, the backfills."""
+    """start's progress: whether the Flights are deployed (the Dive's model reads a bool; the
+    roles stay in the full result), the slot, the ingest Flight, the backfills."""
     if value is None:
         return None
     return dict(
-        flights=[
-            _shape("progress.flights", f, IDENTIFIER, optional=False)
-            for f in value.get("flights") or ()
-        ],  # fmt: skip
+        flights=_bool("progress.flights", bool(value.get("flights"))),
         slot=_bool("progress.slot", bool(value.get("slot"))),
         ingest_on=_bool("progress.ingest_on", bool(value.get("ingest_on"))),
         backfills=[
@@ -156,6 +156,7 @@ BODY_FIELDS = (
     "progress",
     "registered",
     "ca_label",
+    "unconfirmed",
 )
 
 
@@ -182,6 +183,10 @@ def body(previous, update, *, at):
         "progress": progress(merged.get("progress")),
         # Set by start once preflight registers the source; kept on done and failed.
         "registered": bool(merged.get("registered")),
+        # status's fail-safe: start's backfills with no sign of starting (backfill_unconfirmed).
+        "unconfirmed": [
+            _shape("unconfirmed", t, TABLE, optional=False) for t in merged.get("unconfirmed") or ()
+        ],
         # The provider CA's name, for the reach_untrusted text: one of a closed set.
         "ca_label": (
             None

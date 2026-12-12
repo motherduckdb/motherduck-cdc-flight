@@ -76,6 +76,7 @@ def literal(flight, action):
         unit_end_lsn=lsn_text(END),
         to_lsn=lsn_text(parse_lsn("0/5a")),
         digest="0123456789ab",
+        wrapper="c" * 64,  # setup start's confirm: a 64-hex digest
         dropped_columns="retire",
         deletes="soft",
         org="my-org",

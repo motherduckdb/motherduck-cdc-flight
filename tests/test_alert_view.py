@@ -146,6 +146,28 @@ def test_unscheduled_ingest_never_alerts(db):
     assert db.rules() == []
 
 
+def test_a_source_mid_setup_start_is_quiet(db):
+    """Setup's start, between its first apply and turning the ingest Flight on: every Flight is
+    registered (cdc_ops.flights), ingest's schedule is 'none', and preflight hasn't reported, so
+    there's no status row at all. No rule fires, however long preflight takes; the same holds an
+    hour later. Then start turns ingest on with a second apply: counted from that deploy, so it
+    isn't late either."""
+    commands = ("preflight", "apply", "backfill", "compact", "table-action", "table-membership",
+                "quarantine", "epoch", "delete-source")  # fmt: skip
+    for i, command in enumerate(commands):
+        db.add(
+            "flights", source_id="s", command=command, flight_id=f"f{i}", written_at=ago(minutes=60)
+        )
+    deploy(db, schedule="none", interval_s=None, at=ago(minutes=60))
+    assert db.rules("s") == []
+    db.con.execute(
+        "UPDATE flights SET schedule = '*/3 * * * *', interval_s = 180, written_at = ? "
+        "WHERE command = 'ingest'",
+        [ago(minutes=1)],
+    )
+    assert db.rules("s") == []
+
+
 def test_never_succeeded_counts_from_the_deploy(db):
     deploy(db, at=ago(minutes=5))
     ingest(db, ok=None)

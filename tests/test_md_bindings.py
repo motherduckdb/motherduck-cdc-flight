@@ -184,6 +184,8 @@ COVERED = {
     ("setup_flight", "make_delete_flight.delete_flight"): "delete_flight",
     ("setup_flight", "make_run_report.run_report"): "run_report",
     ("setup_flight", "_self_owner"): "self_owner",
+    # start's own statements, module-level constants it lists in START_STATEMENTS.
+    ("setup_flight", "<module>"): "start",
     ("deploy_dive", "dive_statements"): "dive_statements",
     ("deploy_flights", "MD.flights"): "deploy_flights",
     ("deploy_flights", "MD.state"): "deploy_flights",

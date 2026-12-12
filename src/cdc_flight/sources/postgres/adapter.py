@@ -82,6 +82,13 @@ class PostgresAdapter:
 
         return publication_drop_statement(publication)
 
+    def slot_drop_statement(self, slot):
+        """The Setup Flight's discard after a failed start: the DBA's guarded drop of the slot
+        setup's preflight may have created (printed)."""
+        from cdc_flight.sources.postgres.capture_objects import slot_drop_statement
+
+        return slot_drop_statement(slot)
+
     def role_drop_statement(self, role):
         """The Setup Flight's discard: the DBA's guarded drop of the default role (printed)."""
         from cdc_flight.sources.postgres.capture_objects import role_drop_statement
