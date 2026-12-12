@@ -60,13 +60,9 @@ class Deploy:
     def registered(self, source):
         return self.is_registered
 
-    def trigger_backfill(self, source, table):
-        self.calls.append(("backfill", table))
+    def trigger_backfill(self, source, table, queue=()):
+        self.calls.append(("backfill", table, tuple(queue)))
         return ("backfill-flight", len(self.calls)) if self.backfill_ok else None
-
-    def wait_started(self, run, wait):
-        self.calls.append(("wait_started", run[1], wait))
-        return True
 
     def mark_running(self, source, progress, registered=False):
         self.calls.append(("running", progress["ingest_on"], registered))
@@ -147,8 +143,11 @@ def test_the_happy_path_rolls_forward_in_order(monkeypatch):
     order = [c for c in deploy.calls if c[0] != "running"]
     assert order == [
         ("plan", True), ("apply", "first-digest", True), ("preflight", None), ("plan", False),
-        ("apply", "ingest-digest", False), ("backfill", "public.orders"), ("backfill", "public.shared"),
+        ("apply", "ingest-digest", False),
+        # Two lanes (BACKFILLS_IN_FLIGHT), one table each: no queue.
+        ("backfill", "public.orders", ()), ("backfill", "public.shared", ()),
     ]  # fmt: skip
+    assert out.full["lanes"] == [["public.orders"], ["public.shared"]]
     assert out.public["stop"] == "done" and out.public["registered"] is True
     assert out.full["progress"]["flights"] == ["preflight", "ingest", "table_action"]
     # The public body carries a bool for the Flights (the Dive's model reads it so).
@@ -858,29 +857,6 @@ def test_no_time_left_for_preflight_stops_with_a_recorded_failure(monkeypatch):
     assert "no time left to wait for preflight" in out.full["detail"]
 
 
-def test_backfills_beyond_the_cap_wait_for_the_oldest_to_start(monkeypatch):
-    """BACKFILLS_IN_FLIGHT runs may wait to start at once; the next waits for the oldest."""
-    assert write_actions.BACKFILLS_IN_FLIGHT == 2  # the user's ruling
-    monkeypatch.setattr(write_actions, "BACKFILLS_IN_FLIGHT", 1)
-    deploy = Deploy()
-    _real(_ctx(deploy, monkeypatch))
-    tail = [c for c in deploy.calls if c[0] in ("backfill", "wait_started")]
-    assert tail == [
-        ("backfill", "public.orders"),
-        ("wait_started", 10, 60),
-        ("backfill", "public.shared"),
-    ]
-
-
-def test_no_time_left_for_the_next_backfill_stops_with_a_recorded_failure(monkeypatch):
-    monkeypatch.setattr(write_actions, "BACKFILLS_IN_FLIGHT", 1)
-    deploy = Deploy(left=[400, 5])
-    out = _real(_ctx(deploy, monkeypatch))
-    assert out.full["code"] == "start_failed_backfill" and out.public["state"] == "failed"
-    assert out.public["progress"]["backfills"] == ["public.orders"]
-    assert "no time left to start the backfill of public.shared" in out.full["detail"]
-
-
 def test_preflight_still_running_says_it_may_still_finish(monkeypatch):
     deploy = Deploy(preflight=dict(status="still_running", slot_created=True), registered=False)
     out = _real(_ctx(deploy, monkeypatch))
@@ -905,16 +881,6 @@ def test_a_failed_deploy_with_nothing_done_leaves_out_already_done(monkeypatch):
     out = _real(_ctx(deploy, monkeypatch))
     assert out.full["detail"].startswith("Setup stopped at the deploy: the deploy ended failed. ")
     assert "Already done" not in out.full["detail"] and "nothing" not in out.full["detail"]
-
-
-@pytest.mark.parametrize(
-    "statuses, started", [(["PENDING", "QUEUED", "RUN_STATUS_RUNNING"], True), (["PENDING"], False)]
-)
-def test_wait_started_waits_until_a_run_leaves_pending(statuses, started):
-    from cdc_flight.deploy import setup_flight
-
-    con = RunCon(statuses, [])
-    assert setup_flight.make_wait_started(con, poll=0)(("f", 7), wait=0.05) is started
 
 
 def test_preflight_wait_never_exceeds_its_budget(monkeypatch):
@@ -967,8 +933,8 @@ class StatusDeploy:
     def __init__(self, answer):
         self.answer, self.asked = answer, []
 
-    def backfills_unconfirmed(self, source, tables, *, since):
-        self.asked.append((source, tuple(tables), since))
+    def backfills_unconfirmed(self, source, lanes, *, since):
+        self.asked.append((source, tuple(tuple(lane) for lane in lanes), since))
         return self.answer
 
 
@@ -987,7 +953,10 @@ def test_status_flags_a_backfill_that_never_started():
 
     deploy = StatusDeploy(["public.shared"])
     out = _status(deploy, _done_body())
-    assert deploy.asked == [("shop", ("public.orders", "public.shared"), "2026-12-11 00:00:00+00")]
+    # The lanes status rebuilds from progress.backfills (plan order).
+    assert deploy.asked == [
+        ("shop", (("public.orders",), ("public.shared",)), "2026-12-11 00:00:00+00")
+    ]
     assert (
         out.full["code"] == "backfill_unconfirmed" and out.public["code"] == "backfill_unconfirmed"
     )
@@ -1008,9 +977,8 @@ def test_status_clears_the_flag_once_every_backfill_started():
     assert out.public == dict(code="start_ok", unconfirmed=[]) and out.full["code"] == "start_ok"
 
 
-def test_backfills_unconfirmed_reads_apply_status(monkeypatch):
-    """On a local DuckDB with a cdc_ops.apply_status table: a table with no row, or not_started,
-    is unconfirmed; any other state counts as started."""
+def _ops_store():
+    """A local DuckDB with cdc_ops built from ops_schema's real DDL (a renamed column fails here)."""
     import duckdb
 
     from cdc_flight import ops_schema
@@ -1018,40 +986,61 @@ def test_backfills_unconfirmed_reads_apply_status(monkeypatch):
 
     con = duckdb.connect()
     con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
-    # The real cdc_ops DDL (ops_schema), so a renamed column fails here.
+    for name, cols in {**ops_schema.APPLY, **ops_schema.BACKFILL, **ops_schema.FLIGHTS}.items():
+        con.execute(f"CREATE TABLE {setup_flight.OPS}.main.{name} ({cols})")
+    return con, setup_flight.OPS
+
+
+def test_the_lane_rule_flags_only_an_idle_lanes_current_table():
+    from cdc_flight.deploy.setup_flight import lane_rule
+
+    lanes = [["a.1", "a.3", "a.5"], ["a.2", "a.4"]]
+    # Lane 1 is busy on a.3 (it ran lately): its queued a.5 isn't flagged. Lane 2 started a.2,
+    # which has stopped, and nothing ran lately: its current table a.4 is.
+    seen = {"a.1": (True, False), "a.3": (True, True), "a.2": (True, False)}
+    assert lane_rule(lanes, seen) == ["a.4"]
+    # Every table started: nothing to flag, busy or not.
+    done = {t: (True, False) for lane in lanes for t in lane}
+    assert lane_rule(lanes, done) == []
+    # Nothing ran at all: each lane's head.
+    assert lane_rule(lanes, {}) == ["a.1", "a.2"]
+
+
+def test_backfills_unconfirmed_reads_cdc_ops(monkeypatch):
+    """On cdc_ops's real tables: started = an apply_status row that isn't not_started, or a
+    generation in backfill_status; a lane runs = a backfill_runs row in the last 30 minutes."""
+    from cdc_flight.deploy import setup_flight
+
+    con, ops = _ops_store()
     con.execute(
-        f"CREATE TABLE {setup_flight.OPS}.main.apply_status ({ops_schema.APPLY['apply_status']})"
+        f"INSERT INTO {ops}.main.apply_status (source_id, relation_id, schema_name, table_name, "
+        "state) VALUES ('shop',1,'public','orders','applying'), ('shop',2,'public','b','not_started')"
     )
     con.execute(
-        f"INSERT INTO {setup_flight.OPS}.main.apply_status "
-        "(source_id, relation_id, schema_name, table_name, state) VALUES "
-        "('shop',1,'public','orders','applying'), ('shop',2,'public','shared','not_started'), "
-        "('other',3,'public','items','applying')"
+        f"INSERT INTO {ops}.main.backfill_status (source_id, generation_id, table_name) VALUES "
+        "('shop','g1','public.c')"
+    )
+    con.execute(
+        f"INSERT INTO {ops}.main.backfill_runs (source_id, run_id, written_at, table_name) VALUES "
+        "('shop','r1',current_timestamp,'public.c'), "
+        "('shop','r0',current_timestamp - INTERVAL 2 HOUR,'public.orders')"
     )
     monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
     check = setup_flight.make_backfills_unconfirmed(con)
-    tables = ["public.orders", "public.shared", "public.items"]
-    assert check("shop", tables) == ["public.shared", "public.items"]
-    assert check("shop", tables, since="2999-01-01 00:00:00+00") is None
-    assert check("shop", tables, since="2000-01-01 00:00:00+00") == [
-        "public.shared",
-        "public.items",
-    ]
+    # Lane 1 (orders, then b): orders started, ran 2 h ago; idle, so b is flagged. Lane 2 (c, d):
+    # c is running now, so d waits its turn.
+    lanes = [["public.orders", "public.b"], ["public.c", "public.d"]]
+    assert check("shop", lanes) == ["public.b"]
+    assert check("shop", lanes, since="2999-01-01 00:00:00+00") is None
+    assert check("shop", lanes, since="2000-01-01 00:00:00+00") == ["public.b"]
 
 
 def test_start_statements_on_cdc_ops_bind_to_its_real_tables():
     """The START_STATEMENTS that read cdc_ops tables (not MD_* functions, so the remote binding
     check doesn't DESCRIBE them) bind here against ops_schema's own DDL."""
-    import duckdb
-
-    from cdc_flight import ops_schema
     from cdc_flight.deploy import setup_flight
 
-    con = duckdb.connect()
-    con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
-    for name, cols in {**ops_schema.APPLY, **ops_schema.FLIGHTS}.items():
-        con.execute(f"CREATE TABLE {setup_flight.OPS}.main.{name} ({cols})")
-    ops = setup_flight.OPS
+    con, ops = _ops_store()
     con.execute(
         f"INSERT INTO {ops}.main.apply_status (source_id, relation_id, schema_name, table_name, "
         "state) VALUES ('shop',1,'public','orders','applying'), ('shop',2,'public','t','not_started')"
@@ -1066,7 +1055,9 @@ def test_start_statements_on_cdc_ops_bind_to_its_real_tables():
         sql, sample = setup_flight.START_STATEMENTS[key]
         return con.execute(sql.replace("{ops}", ops), params or sample).fetchall()
 
-    assert run("backfill_seen") == [("public.orders",)]
+    assert run("backfill_seen", ["shop", "shop", "shop", ["public.orders", "public.t"]]) == [
+        ("public.orders", True, False), ("public.t", False, False),
+    ]  # fmt: skip
     assert run("flight_of") == [("00000000-0000-0000-0000-000000000001",)]
     assert run("since", ["2000-01-01 00:00:00+00"]) == [(True,)]
     assert run("since", ["2999-01-01 00:00:00+00"]) == [(False,)]
@@ -1113,3 +1104,62 @@ def test_the_owner_texts_are_the_approved_wording():
         "The backfill of the table public.orders hasn't started yet. If it doesn't start within "
         'the hour, use the "Resync" action on it.'
     )
+
+
+def test_start_splits_the_tables_into_lanes_and_triggers_each_head_with_its_queue(monkeypatch):
+    from cdc_flight.core.setup import read_actions
+
+    assert read_actions.BACKFILLS_IN_FLIGHT == 2  # the user's ruling
+    assert read_actions.lanes_of(["a.1", "a.2", "a.3", "a.4", "a.5"]) == [
+        ["a.1", "a.3", "a.5"], ["a.2", "a.4"],
+    ]  # fmt: skip
+    assert read_actions.lanes_of(["a.1"]) == [["a.1"]]
+    deploy = Deploy()
+    tables = ["public.a", "public.b", "public.c", "public.d", "public.e"]
+    monkeypatch.setattr(Deploy, "plan", _plan_with(Deploy.plan, tables))
+    out = _real(_ctx(deploy, monkeypatch))
+    assert [c for c in deploy.calls if c[0] == "backfill"] == [
+        ("backfill", "public.a", ("public.c", "public.e")),
+        ("backfill", "public.b", ("public.d",)),
+    ]
+    assert out.public["progress"]["backfills"] == tables  # plan order: status rebuilds the lanes
+
+
+def _plan_with(plan, tables):
+    def patched(self, source, draft, *, disable_ingest):
+        return dict(plan(self, source, draft, disable_ingest=disable_ingest), tables=tables)
+
+    return patched
+
+
+def test_a_backfill_flight_from_an_older_release_refuses_the_queue(monkeypatch):
+    """MD rejects an undeclared config key: start stops, naming the old Flight."""
+    deploy = Deploy()
+
+    def refuse(source, table, queue=()):
+        raise Refused("the backfill Flight is from an older release; apply the deploy file again")
+
+    deploy.trigger_backfill = refuse
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["code"] == "start_failed_backfill"
+    assert "older release" in out.full["detail"]
+
+
+def test_trigger_backfill_maps_mds_undeclared_key_refusal(monkeypatch):
+    import duckdb
+
+    from cdc_flight.deploy import setup_flight
+
+    class Con:
+        def execute(self, sql, params=None):
+            assert params[1] == ["CDC_BACKFILL_TABLE", "CDC_BACKFILL_QUEUE"]
+            assert params[2] == ["public.a", "public.c,public.e"]
+            raise duckdb.InvalidInputException(
+                'config key "CDC_BACKFILL_QUEUE" is not defined on this Flight (defined keys: ...)'
+            )
+
+    monkeypatch.setattr(setup_flight, "_flight_of", lambda *a: "f")
+    with pytest.raises(Refused, match="older release"):
+        setup_flight.make_trigger_backfill(Con(), "owner")(
+            "shop", "public.a", ("public.c", "public.e")
+        )

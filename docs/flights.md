@@ -869,6 +869,17 @@ Backfill knobs: `CDC_BACKFILL_RETRIGGER` (`0` disables the chain),
 generation. `CDC_BACKFILL_STALLED_RUNS`, `CDC_BACKFILL_WAITING_RUNS` and
 `CDC_BACKFILL_LAST_PROGRESS` are chain state, set by the loop.
 
+**Lanes.** `CDC_BACKFILL_QUEUE` is a comma-separated list of `schema.table` names to backfill after this
+one, at most 200; "" (the default) means none. The Setup Flight's `start` splits a new source's tables into
+two lanes and starts each lane's first table with the rest as its queue, so at most two backfills run at
+once. When a table's chain ends in any way (published, failed, refused, busy, stalled or waiting), its last
+run starts the queue's next table as a new backfill and passes on the rest. A re-trigger of the same table
+carries the queue unchanged. The handoff skips names that aren't this source's managed tables, and tables that
+already have a backfill generation. A run stopped for the whole source (deleted or being deleted, another
+store, a lost fence, refused config) ends its lane. A run killed at its max runtime hands off nothing, and the
+Setup Flight's `status` then names the lane's next table. A queue passed to a manual run starts one more lane,
+the same as starting that backfill by hand.
+
 ## Updating and rolling back a Flight
 
 Each run creates any tables or columns its code needs. Columns are only ever added, so a

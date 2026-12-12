@@ -257,6 +257,9 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      who can run it, where credentials are typed, and how it resumes after a STOP.
    - **What it needs from MotherDuck:** creating or prefilling Flights secrets from a link or an API, a
      way for the Dive (or a wizard) to start a deploy, and Flight egress addresses a setup tool can show.
+   - **Built:** the Setup Flight's `start` action: one approval plans and applies the deploy with
+     the ingest Flight held off, runs preflight, turns ingest on and starts the backfills, rolling forward
+     on a failure; and discard's exit for a start that failed before registration.
 
 19. **Pluggable sources** (0.4.0, released 2026-12-05), then **MySQL as a source** (0.5.0).
    - **0.4.0:** the code splits into a core and source adapters, with no behaviour change for PostgreSQL.

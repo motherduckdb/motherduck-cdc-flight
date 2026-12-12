@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from cdc_flight.core.actions.action_types import Refused
 from cdc_flight.core.setup import plan_text
-from cdc_flight.core.setup.read_actions import Outcome, _answer, _draft
+from cdc_flight.core.setup.read_actions import Outcome, _answer, _draft, lanes_of
 
 # R3-T2 (approved owner text). The full result carries it filled in; the public body carries the
 # code and progress, from which the Dive builds the same text.
@@ -42,17 +42,10 @@ STOP_DELETE = ' To stop instead, use the "Delete source" action.'
 STOP_DISCARD = " To stop instead, discard the setup."
 
 
-# How many triggered backfill runs may be still waiting to start (PENDING/QUEUED) at once: start
-# triggers the next only once the oldest has left PENDING (bounded), staggering the generation
-# claims. Two, like bulk resync (the user's ruling, 2026-12-12). It limits simultaneous starts,
-# not how many backfills run once started.
-BACKFILLS_IN_FLIGHT = 2
-BACKFILL_START_WAIT_S = 60
 # The run's time (the Flight's max_runtime): what preflight's wait leaves for the second apply and
 # the triggers, and the least wait worth starting.
 RESERVE_S = 120
 MIN_PREFLIGHT_WAIT_S = 60
-MIN_BACKFILL_WAIT_S = 15
 
 
 def _left(ctx):
@@ -227,23 +220,21 @@ def _roll(ctx, inputs, draft, planned):
     extra["ingest_plan_digest"] = second["digest"]
     ctx.deploy.mark_running(source, dict(progress), registered=True)
 
-    in_flight = []
-    for table in planned["tables"]:
-        while len(in_flight) >= BACKFILLS_IN_FLIGHT:
-            left = _left(ctx)
-            if left is not None and left < MIN_BACKFILL_WAIT_S:
-                reason = f"this run had no time left to start the backfill of {table}"
-                return _stopped(source, "the backfills", "start_failed_backfill", reason,
-                                progress, True, extra)  # fmt: skip
-            wait = BACKFILL_START_WAIT_S if left is None else min(BACKFILL_START_WAIT_S, left)
-            ctx.deploy.wait_started(in_flight.pop(0), wait=wait)
-        handle = ctx.deploy.trigger_backfill(source, table)
-        if not handle:
-            reason = f"the backfill of {table} didn't start"
+    lanes = lanes_of(planned["tables"])
+    extra["lanes"] = lanes
+    triggered = set()
+    for lane in lanes:
+        try:
+            started = ctx.deploy.trigger_backfill(source, lane[0], queue=lane[1:])
+            reason = f"the backfill of {lane[0]} didn't start"
+        except Refused as exc:
+            started, reason = None, str(exc)
+        if not started:
             return _stopped(source, "the backfills", "start_failed_backfill", reason, progress,
                             True, extra)  # fmt: skip
-        in_flight.append(handle)
-        progress["backfills"].append(table)
+        triggered.update(lane)
+        # In plan order, so status recomputes the same lanes from it (lanes_of).
+        progress["backfills"] = [t for t in planned["tables"] if t in triggered]
         ctx.deploy.mark_running(source, dict(progress), registered=True)
 
     full = dict(status="done", action="start", code="start_ok", progress=progress, **extra)

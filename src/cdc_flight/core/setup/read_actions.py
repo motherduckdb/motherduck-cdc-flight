@@ -133,10 +133,9 @@ class Deploy:
     plan: object = None  # (source_id, draft, *, disable_ingest) -> the plan's digest, steps, ...
     apply: object = None  # (source_id, draft, *, expect, disable_ingest) -> the apply's summary
     run_preflight: object = None  # (source_id, wait=None) -> preflight's result, slot_created
-    trigger_backfill: object = None  # (source_id, "schema.table") -> the run, or None
-    wait_started: object = None  # (run, wait) -> bool: the run left PENDING/QUEUED in time
-    # status: start's backfills with no sign of starting, or None if `since` is under 30 min ago.
-    backfills_unconfirmed: object = None  # (source_id, tables, *, since) -> list | None
+    trigger_backfill: object = None  # (source_id, "schema.table", queue=()) -> the run, or None
+    # status: each idle lane's current table, or None if `since` is under 30 minutes ago.
+    backfills_unconfirmed: object = None  # (source_id, lanes, *, since) -> list | None
     time_left: object = None  # () -> seconds left in this run (None in tests: no limit)
     mark_running: object = None  # (source_id, progress, registered=False) -> None
     # discard after a failed start.
@@ -364,6 +363,20 @@ def status(ctx, inputs, *, rows):
     return Outcome(dict(status="done", action="status", setups=rows))
 
 
+# How many backfills start's tables run at once (the user's ruling, 2026-12-12: two, like bulk
+# resync). start splits the tables into this many lanes and triggers each lane's first table with
+# the rest as its CDC_BACKFILL_QUEUE; each run hands off to its lane's next table when its chain
+# ends (chain.hand_off). A queue on a manual run can open another lane, the same power as
+# triggering a backfill by hand: the cap is start's lanes.
+BACKFILLS_IN_FLIGHT = 2
+
+
+def lanes_of(tables):
+    """The tables in BACKFILLS_IN_FLIGHT lanes, round-robin in plan order (empty lanes left out)."""
+    lanes = [list(tables[i::BACKFILLS_IN_FLIGHT]) for i in range(BACKFILLS_IN_FLIGHT)]
+    return [lane for lane in lanes if lane]
+
+
 # status's fail-safe for start's backfills (the user's approved wording, 2026-12-12): a backfill
 # run that couldn't claim its table's generation ends "busy" and nothing triggers it again.
 BACKFILL_UNCONFIRMED = (
@@ -383,7 +396,7 @@ def _backfills_check(ctx, source_id, body, full):
     if not tables or ctx.deploy.backfills_unconfirmed is None:
         return None
     since = body.get("at") if body.get("code") == "start_ok" else None
-    unconfirmed = ctx.deploy.backfills_unconfirmed(source_id, tables, since=since)
+    unconfirmed = ctx.deploy.backfills_unconfirmed(source_id, lanes_of(tables), since=since)
     if unconfirmed is None:  # start finished less than 30 minutes ago
         return None
     if unconfirmed:
