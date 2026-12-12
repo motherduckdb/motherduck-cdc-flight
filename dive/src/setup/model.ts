@@ -27,7 +27,7 @@ export type SetupRow = {
   registered: boolean;
   /** the provider's CA ("Amazon RDS", "Supabase"), from the draft */
   caLabel: string | null;
-  /** done, code backfill_unconfirmed: the tables whose backfill hasn't started */
+  /** done: start's backfills apply hasn't seen start, 30 minutes on (the query derives it) */
   unconfirmed: string[];
   ingestSeen: boolean;
   /** on the Overview and its page: until done with ingest reported (the query decides) */
@@ -143,7 +143,8 @@ export function nextStep(r: SetupRow): string {
     case 'c_approval': return NEXT.c_approval;
     case 'c_running': return NEXT.c_running;
     case 'done':
-      if (r.code === 'backfill_unconfirmed' && r.unconfirmed.length) return r.unconfirmed.map(backfillUnconfirmed).join(' ');
+      // derived by the query from apply_status, whether or not status has run
+      if (r.unconfirmed.length) return r.unconfirmed.map(backfillUnconfirmed).join(' ');
       return r.ingestSeen ? NEXT.done : NEXT.done_waiting;
     default: return NEXT.unknown;
   }

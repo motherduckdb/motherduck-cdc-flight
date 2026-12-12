@@ -1038,25 +1038,40 @@ export const logsSetting = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
  * show no setup (src/setup/view.tsx).
  */
 export const setupStatus = (f: Filters) => `
-  SELECT s.source_id, body ->> 'stop' AS stop, body ->> 'state' AS state, body ->> 'code' AS code,
-         ${epochS('s.updated_at')} AS at_s, s.updated_by,
-         body ->> 'next_actor' AS next_actor, body ->> 'next_cli' AS next_cli,
-         body ->> 'secret_name' AS secret_name, (body ->> 'secret_present')::BOOLEAN AS secret_present,
-         (body -> 'reach' ->> 'tcp')::BOOLEAN AS reach_tcp, (body -> 'reach' ->> 'tls')::BOOLEAN AS reach_tls,
-         (body -> 'reach' ->> 'name_match')::BOOLEAN AS reach_name_match,
-         nullif((body -> 'check')::VARCHAR, 'null') AS checks,
-         (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(body -> 'failing_items', '[]'), '["varchar"]')) AS x)) AS failing_items,
-         body ->> 'release' AS release, nullif((body -> 'progress')::VARCHAR, 'null') AS progress,
-         coalesce((body ->> 'registered')::BOOLEAN, false) AS registered, body ->> 'ca_label' AS ca_label,
-         -- start's backfills with no sign of starting (code backfill_unconfirmed), by table
-         coalesce((SELECT list(x) FROM (SELECT unnest(from_json(coalesce(body -> 'unconfirmed', '[]'), '["varchar"]')) AS x)), []::VARCHAR[]) AS unconfirmed,
-         i.source_id IS NOT NULL AS ingest_seen,
-         -- a done setup stays while a backfill it started hasn't (the owner acts on it)
-         NOT ((body ->> 'stop') = 'done' AND i.source_id IS NOT NULL
-              AND coalesce(body ->> 'code', '') <> 'backfill_unconfirmed') AS shown
-  FROM (SELECT *, body::JSON AS body FROM ${T('setup')} WHERE source_id <> ${q(ORG_WIDE)}${bySource(f)}) s
-  LEFT JOIN (SELECT DISTINCT source_id FROM ${T('ingest_status')}) i ON i.source_id = s.source_id
-  ORDER BY s.source_id`;
+  WITH s AS (
+    SELECT *, body::JSON AS body FROM ${T('setup')} WHERE source_id <> ${q(ORG_WIDE)}${bySource(f)}
+  ), started AS (
+    -- a table apply has seen start: the Setup Flight's status uses the same test
+    SELECT source_id, schema_name || '.' || table_name AS t FROM ${T('apply_status')}
+    WHERE state IS DISTINCT FROM 'not_started'
+  ), rows AS (
+    SELECT s.source_id, body ->> 'stop' AS stop, body ->> 'state' AS state, body ->> 'code' AS code,
+           ${epochS('s.updated_at')} AS at_s, s.updated_by,
+           body ->> 'next_actor' AS next_actor, body ->> 'next_cli' AS next_cli,
+           body ->> 'secret_name' AS secret_name, (body ->> 'secret_present')::BOOLEAN AS secret_present,
+           (body -> 'reach' ->> 'tcp')::BOOLEAN AS reach_tcp, (body -> 'reach' ->> 'tls')::BOOLEAN AS reach_tls,
+           (body -> 'reach' ->> 'name_match')::BOOLEAN AS reach_name_match,
+           nullif((body -> 'check')::VARCHAR, 'null') AS checks,
+           (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(body -> 'failing_items', '[]'), '["varchar"]')) AS x)) AS failing_items,
+           body ->> 'release' AS release, nullif((body -> 'progress')::VARCHAR, 'null') AS progress,
+           coalesce((body ->> 'registered')::BOOLEAN, false) AS registered, body ->> 'ca_label' AS ca_label,
+           -- start's backfills with no sign of starting, derived here from public data so the
+           -- card comes and goes without anyone running status: the tables start triggered
+           -- (progress.backfills) that apply_status hasn't seen started, once start has been
+           -- done 30 minutes (status's own rule; a row status already marked needs no wait)
+           CASE WHEN (body ->> 'stop') = 'done' AND (body ->> 'code') IN ('start_ok', 'backfill_unconfirmed')
+                 AND ((body ->> 'code') = 'backfill_unconfirmed'
+                      OR current_timestamp - TRY_CAST((body ->> 'at') AS TIMESTAMPTZ) >= INTERVAL 30 MINUTE)
+                THEN coalesce((SELECT list(x) FROM (SELECT unnest(from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]')) AS x)
+                               WHERE NOT EXISTS (SELECT 1 FROM started WHERE started.source_id = s.source_id AND started.t = x)),
+                              []::VARCHAR[])
+                ELSE []::VARCHAR[] END AS unconfirmed,
+           i.source_id IS NOT NULL AS ingest_seen
+    FROM s LEFT JOIN (SELECT DISTINCT source_id FROM ${T('ingest_status')}) i ON i.source_id = s.source_id
+  )
+  -- a done setup stays while a backfill it started hasn't (the owner acts on it)
+  SELECT *, NOT (stop = 'done' AND ingest_seen AND len(unconfirmed) = 0) AS shown
+  FROM rows ORDER BY source_id`;
 
 /** Each source's newest ingest and apply run, for "Last run's log lines": run ids as
  * run_logs.run_id carries them. */

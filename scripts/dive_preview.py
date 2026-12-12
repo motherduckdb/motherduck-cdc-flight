@@ -512,14 +512,20 @@ SETUP_ROWS.append(
     (
         "setup_unconfirmed",
         _body(
-            "done", "ok", "backfill_unconfirmed", secret_present=True, check=_CHECKED, **_REACHED,
-            registered=True, unconfirmed=["public.orders"],
+            "done", "ok", "start_ok", secret_present=True, check=_CHECKED, **_REACHED, registered=True,
             progress={"flights": True, "slot": True, "ingest_on": True, "backfills": ["public.orders"]},
         ),
     )
 )  # fmt: skip
 # Sources whose ingest has reported (a done setup drops off once it has, unless a backfill hasn't started).
 SETUP_INGESTED = ["setup_done", "setup_unconfirmed"]
+# The backfills apply has seen start (cdc_ops.apply_status): setup_done's started, setup_unconfirmed's
+# didn't, so the Dive derives it as unconfirmed (its start was done more than 30 minutes ago).
+SETUP_STARTED = [("setup_done", "public", "orders")]
+APPLY_ROW = (
+    "INSERT INTO {db}apply_status (source_id, relation_id, schema_name, table_name, state, written_at) "
+    "VALUES ('{source}', {relation}, '{schema}', '{table}', '{state}', now());"
+)
 
 # cdc_ops.setup as the Setup Flight's store defines it. Remove the CREATE once the Setup Flight's
 # store (core/setup/store.py) creates the table in the schema the test writes.
@@ -547,12 +553,22 @@ def setup_sql(db=""):
     return "\n".join(out)
 
 
-SETUP_PREVIEW = setup_sql() + "".join(
-    f"""
+SETUP_PREVIEW = (
+    setup_sql()
+    + "".join(
+        f"""
 INSERT INTO ingest_status BY NAME
   SELECT '{source}' AS source_id, current_timestamp AS written_at, epoch_us(current_timestamp) AS status_as_of,
          '{source}-ingest-0' AS run_id, 'drained' AS status, 1 AS epoch, 4096 AS checkpoint_lsn;"""
-    for source in SETUP_INGESTED
+        for source in SETUP_INGESTED
+    )
+    + "".join(
+        "\n"
+        + APPLY_ROW.format(
+            db="", source=source, relation=9000 + n, schema=schema, table=table, state="live"
+        )
+        for n, (source, schema, table) in enumerate(SETUP_STARTED)
+    )
 )
 
 
