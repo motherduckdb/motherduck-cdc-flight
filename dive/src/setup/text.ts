@@ -112,6 +112,10 @@ export const NEXT: Record<string, string> = {
   unknown: 'This setup is in a state this Dive doesn’t know: ask the agent beside this Dive to run status.',
 };
 
+/** A backfill start triggered but hasn't begun (APPROVED, user 2026-12-12), once per table. */
+export const backfillUnconfirmed = (table: string) =>
+  `The backfill of the table ${table} hasn’t started yet. If it doesn’t start within the hour, use the "Resync" action on it.`;
+
 /** The panels' result lines for the Setup Flight's codes (DRAFT). */
 export const RESULT: Record<string, string> = {
   check_ok: 'The database is ready. Use "Plan and start" to see the plan.',

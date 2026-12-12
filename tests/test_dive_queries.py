@@ -2717,11 +2717,18 @@ def test_the_setup_view_reads_each_setup_row(tmp_path):
                 "INSERT INTO cdc_ops.main.ingest_status (source_id, written_at, status) VALUES (?, now(), 'drained')",
                 [source],
             )
+        for n, (source, schema, table) in enumerate(dive_preview.SETUP_STARTED):
+            row = dict(source=source, relation=n, schema=schema, table=table, state="live")
+            con.execute(dive_preview.APPLY_ROW.format(db="cdc_ops.main.", **row))
     names, rows = read(path, "setupStatus")
     assert names == SNAPSHOT["queries"]["setupStatus"]["columns"]
     by = {r["source_id"]: r for r in rows}
     assert sorted(by) == sorted(source for source, _ in dive_preview.SETUP_ROWS)
     assert [s for s, r in by.items() if not r["shown"]] == ["setup_done"]
+    # done and synced, but a backfill it started hasn't: still shown, with the tables
+    assert by["setup_unconfirmed"]["shown"] and by["setup_unconfirmed"]["ingest_seen"]
+    assert by["setup_unconfirmed"]["unconfirmed"] == ["public.orders"]
+    assert by["setup_done"]["unconfirmed"] == []
     assert by["setup_done"]["ingest_seen"] and not by["setup_failed"]["ingest_seen"]
     assert by["setup_failed_wal"]["shown"] and by["setup_failed"]["shown"]
     assert json.loads(by["setup_failed_wal"]["progress"]) == {
@@ -2729,7 +2736,11 @@ def test_the_setup_view_reads_each_setup_row(tmp_path):
     }  # fmt: skip
     assert by["setup_back_a"]["failing_items"] == ["slots"]
     # registered once preflight registered the source; a missing key reads false
-    assert [s for s, r in by.items() if r["registered"]] == ["setup_done", "setup_failed"]
+    assert [s for s, r in by.items() if r["registered"]] == [
+        "setup_done",
+        "setup_failed",
+        "setup_unconfirmed",
+    ]
     assert {r["ca_label"] for r in by.values()} == {"Amazon RDS"}
     assert by["setup_back_a"]["code"] == "back_to_a" and by["setup_back_a"]["stop"] == "a_server"
     assert (by["setup_a_name"]["reach_tls"], by["setup_a_name"]["reach_name_match"]) == (
@@ -2788,3 +2799,63 @@ def test_the_setup_panels_send_what_the_setup_flight_declares():
     assert {k: v for k, v in reach.items() if v} == {
         "CDC_ACTION": "reach", "CDC_SOURCE_ID": SOURCE, "CDC_REQUEST_ID": "dive-snapshot-request",
     }  # fmt: skip
+
+
+def test_the_setup_view_derives_backfills_that_havent_started(tmp_path):
+    """No one has to run status: a done setup's started tables (progress.backfills) that apply
+    hasn't seen start (cdc_ops.apply_status: no row, or not_started) 30 minutes after start was
+    done appear on the card, and drop off as soon as apply sees them start."""
+    path = tmp_path / "cdc_ops.duckdb"
+    progress = {
+        "flights": True,
+        "slot": True,
+        "ingest_on": True,
+        "backfills": ["public.orders", "public.items"],
+    }
+
+    def body(code, at):
+        return json.dumps(dict(v=1, stop="done", state="ok", code=code, at=at, progress=progress))
+
+    def unconfirmed():
+        by = {r["source_id"]: r for r in read(path, "setupStatus")[1]}
+        return {s: (r["unconfirmed"], r["shown"]) for s, r in by.items()}
+
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        old = "2026-01-01T00:00:00+00:00"
+        recent = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+        rows = [
+            ("old", body("start_ok", old)),  # done long ago, status never ran
+            ("recent", body("start_ok", recent)),  # done 5 minutes ago: not yet
+            (
+                "marked",
+                body("backfill_unconfirmed", "2999-01-01T00:00:00+00:00"),
+            ),  # status marked it
+        ]
+        for source, b in rows:
+            con.execute("INSERT INTO cdc_ops.main.setup VALUES (?, ?, now(), 'x')", [source, b])
+            con.execute(
+                "INSERT INTO cdc_ops.main.ingest_status (source_id, written_at, status) VALUES (?, now(), 'drained')",
+                [source],
+            )
+        # items' backfill row exists but hasn't started: still unconfirmed
+        row = dict(source="old", relation=7, schema="public", table="items", state="not_started")
+        con.execute(dive_preview.APPLY_ROW.format(db="cdc_ops.main.", **row))
+    assert unconfirmed() == {
+        "old": (["public.orders", "public.items"], True),
+        "recent": ([], False),
+        "marked": (["public.orders", "public.items"], True),
+    }
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        con.execute("DELETE FROM cdc_ops.main.apply_status")
+        for n, source in enumerate(("old", "marked")):
+            for m, table in enumerate(("orders", "items")):
+                row = dict(
+                    source=source, relation=10 * n + m, schema="public", table=table, state="live"
+                )
+                con.execute(dive_preview.APPLY_ROW.format(db="cdc_ops.main.", **row))
+    # apply saw them start: the card goes, with no status run
+    assert unconfirmed() == {"old": ([], False), "recent": ([], False), "marked": ([], False)}
+    assert "cdc_deploy" not in SNAPSHOT["queries"]["setupStatus"]["all"]

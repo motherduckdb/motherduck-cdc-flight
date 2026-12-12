@@ -163,14 +163,14 @@ function Buttons({ r }: { r: SetupRow }) {
   );
 }
 
+/** reach's wait for its run to finish, like the panel's preview (PREVIEW_TIMEOUT_MS). */
+export const REACH_TIMEOUT_MS = PREVIEW_TIMEOUT_MS;
+
 /**
  * "Test the connection": reach is one run, with no preview. It runs the
  * Setup Flight once, waits for it, re-reads the share, and shows the run's audit row by its
  * request id (as the panel does), then every screen re-reads the setup row.
  */
-/** reach's wait for its run to finish, like the panel's preview (PREVIEW_TIMEOUT_MS). */
-export const REACH_TIMEOUT_MS = PREVIEW_TIMEOUT_MS;
-
 export function ReachButton({ source, caLabel = null }: { source: string; caLabel?: string | null }) {
   const { readOnly, blocked, flights, holdBusy, afterRun } = useActions();
   const flightId = flightIn(flights, null, 'setup');
