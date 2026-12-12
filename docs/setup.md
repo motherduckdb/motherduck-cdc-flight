@@ -208,7 +208,8 @@ use the operations Dive's "Delete source" action instead.
   and discard. Never create, edit, schedule or delete any other Flight.
 - **Creating the "Setup" Flight is the one exception,** and only for an agent outside the operations Dive: exactly
   one Flight, only after the owner's yes to stop 0's list, from the stub above copied exactly, then checked with
-  `MD_GET_FLIGHT`. If the org already has one (`cdc_ops.flights`, source `*`, command `setup`), use it.
+  `MD_GET_FLIGHT`. If the org already has one, use it: look in `cdc_ops.flights` (source `*`, command
+  `setup`), or, before `bootstrap` has created `cdc_ops`, for a Flight named `cdc-setup` (`MD_LIST_FLIGHTS`).
 - **Passwords:** Never ask for a password, token or connection string, and never accept one. If someone pastes one
   in the chat or a field, don't repeat it, and don't pass it to any tool or Flight. Tell them: "That looks like a
   password. I won't use it. Because it's now in this chat, set a new one: run `\password <role>` again as an
@@ -217,10 +218,20 @@ use the operations Dive's "Delete source" action instead.
 - **Check the answers before `draft`.** Refuse a field that contains `://`, `password=`, `sslpassword=`, a
   `user:…@` form, or several `key=value` pairs separated by spaces, and a host with any `@`, `/` or space. Name the
   field and say it looks like a connection string; never repeat the value.
-- **Every action that changes something is two runs,** as for the source's action Flights
-  ([actions-api.md](actions-api.md)): a dry run, then a real run with its preview id within 15 minutes. Show the
-  owner the dry run whole, and run the real run only after the owner says yes in the chat. Never replay an
-  approval from an earlier chat.
+- **How each action runs** ([actions-api.md](actions-api.md#setup)):
+  - `bootstrap`: one real run, with `CDC_CONFIRM` set to `BOOTSTRAP <org>`; it refuses a dry run.
+  - `reach` and `status`: one run each.
+  - `draft`, `check`, `start` and `discard`: a dry run, then a real run with `CDC_PREVIEW_ID` set to the dry run's
+    run id and the same inputs, within 15 minutes. `start`'s real run also sends `CDC_CONFIRM` set to the digest
+    its dry run returned; `discard` sends `CDC_CONFIRM` set to `DISCARD <source>` on both runs.
+
+  Show the owner each dry run whole, and run the real run only after the owner says yes in the chat. Never replay
+  an approval from an earlier chat.
+- **If the setup script stopped with "the server isn't ready",** run `status` with `CDC_BACK_TO` set to `A` and
+  `CDC_ITEMS` set to the checklist ids of the settings it named (for example `wal_level,slots`), then give the
+  admin the server checklist again.
+- **Use `discard` only when the owner asks to stop,** and only before preflight has registered the source; after
+  that, the operations Dive's "Delete source" action removes the source.
 - **When unsure where setup stands,** run `status` with no source id: it lists every source's stop and who acts
   next.
 

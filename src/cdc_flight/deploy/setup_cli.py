@@ -33,7 +33,6 @@ KEYS = (
 )  # fmt: skip
 # The actions with a dry run the next invocation's --preview spends.
 PREVIEWED = ("check", "start", "discard")
-TERMINAL = ("SUCCEEDED", "FAILED", "CANCELLED")
 # A run's exit code, as every action Flight sets it.
 EXIT = {0: "ok", 2: "refused", 3: "busy"}
 
@@ -49,9 +48,12 @@ STATE = (
     "SELECT status::VARCHAR, exit_code FROM MD_GET_FLIGHT_RUN(flight_id := ?::UUID, "
     "run_number := ?)"
 )
-LAST_LINE = (
-    "SELECT line FROM MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?, "
-    '"limit" := 1, "order" := \'desc\')'
+# The run's newest lines, newest first (as setup_flight's run_report reads them): the result is the
+# first JSON object among them, so a trailing non-JSON line can't hide it.
+TAIL = 20
+LAST_LINES = (
+    "SELECT line FROM MD_GET_FLIGHT_LOGS(flight_id := ?::UUID, run_number := ?) "
+    f"ORDER BY line_number DESC LIMIT {TAIL}"
 )
 
 NO_FLIGHT = (
@@ -122,25 +124,40 @@ def run(con, flight_id, values, *, wait_s=900, sleep=time.sleep, clock=time.mono
     """Start one run, wait for it to end, and return (outcome, result): the outcome from its
     exit code (ok, refused, busy, failed, cancelled, timeout) and its full result, the JSON
     object on its last log line (None when that line isn't one)."""
+    from cdc_flight.deploy.setup_flight import RUN_TERMINAL
+
     keys = list(values)
-    run_id, number = con.execute(RUN, [flight_id, keys, [values[k] for k in keys]]).fetchone()
+    try:
+        run_id, number = con.execute(RUN, [flight_id, keys, [values[k] for k in keys]]).fetchone()
+    except Exception as exc:  # its message may quote the config, answers included
+        raise SetupError(
+            f"setup: MotherDuck didn't start the run ({type(exc).__name__}). A very long answers "
+            "file can exceed MotherDuck's limit on a run's config."
+        ) from None
+    run_id = str(run_id)
     deadline = clock() + wait_s
     status = code = None
     while True:
         status, code = con.execute(STATE, [flight_id, number]).fetchone()
-        if status in TERMINAL or clock() >= deadline:
+        # A NULL status (none yet) counts as running; MotherDuck may prefix it with RUN_STATUS_.
+        status = (status or "").removeprefix("RUN_STATUS_")
+        if status in RUN_TERMINAL or clock() >= deadline:
             break
         sleep(5)
-    if status not in TERMINAL:
+    if status not in RUN_TERMINAL:
         return "timeout", {"run_id": run_id, "run_number": number}
     if status == "CANCELLED":
         return "cancelled", None
-    rows = con.execute(LAST_LINE, [flight_id, number]).fetchall()
-    try:
-        result = json.loads(rows[0][0]) if rows else None
-    except (TypeError, ValueError):
-        result = None
-    if not isinstance(result, dict):
+    result = None
+    for (line,) in con.execute(LAST_LINES, [flight_id, number]).fetchall():
+        try:
+            value = json.loads(line)
+        except (TypeError, ValueError):
+            continue
+        if isinstance(value, dict):
+            result = value
+            break
+    if result is None:
         # the run died before it could print its result (a traceback is its last line)
         return "failed", None
     return EXIT.get(code, "failed"), result

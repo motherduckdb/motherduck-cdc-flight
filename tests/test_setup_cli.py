@@ -40,8 +40,9 @@ class Con:
         status, code, result = self.results[len(self.runs) - 1]
         if sql == setup_cli.STATE:
             return Rows([(status, code)])
-        if sql == setup_cli.LAST_LINE:
-            return Rows([] if result is None else [(json.dumps(result),)])
+        if sql == setup_cli.LAST_LINES:
+            # newest first: the result line, then the run's earlier output
+            return Rows(([] if result is None else [(json.dumps(result),)]) + [("plain output",)])
         raise AssertionError(sql)
 
 
@@ -262,3 +263,24 @@ def test_bootstrap_refuses_a_non_release_install(monkeypatch):
     monkeypatch.setattr(origin, "installed_version", refuse)
     with pytest.raises(SystemExit, match="setup bootstrap: refused: installed from a local path"):
         setup_cli.create_flight(object())
+
+
+def test_a_refused_run_says_so_without_echoing_the_error():
+    """MotherDuck refusing the run (a too-long answers config, say): the error's type only, never
+    its message, which could quote the config."""
+
+    class Refusing(Con):
+        def execute(self, sql, params=None):
+            if sql == setup_cli.RUN:
+                raise RuntimeError(
+                    "Invalid Input Error: config value 'db.example.internal' too long"
+                )
+            return super().execute(sql, params)
+
+    with pytest.raises(SystemExit) as e:
+        cli(["reach", "--source", "shop"], Refusing([]))
+    assert str(e.value) == (
+        "setup: MotherDuck didn't start the run (RuntimeError). A very long answers file can "
+        "exceed MotherDuck's limit on a run's config."
+    )
+    assert "db.example.internal" not in str(e.value)
