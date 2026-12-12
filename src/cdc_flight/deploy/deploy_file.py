@@ -22,7 +22,7 @@ from cdc_flight.deploy import deploy_store
 # Owner-facing, approved by the user on 2026-12-10.
 NO_DATABASE = (
     "the MotherDuck database cdc_deploy doesn't exist, so no deploy file has been saved yet "
-    "(docs/setup.md, step 7)"
+    "(docs/setup-manual.md, step 7)"
 )
 NO_FILE = (
     "the table cdc_deploy.deploy_files has no saved deploy file for source {source}: the "

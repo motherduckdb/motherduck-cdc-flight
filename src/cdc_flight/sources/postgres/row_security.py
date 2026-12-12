@@ -105,7 +105,7 @@ def _table(name):
     return f"{_quote(schema)}.{_quote(table)}"
 
 
-SETUP = "docs/setup.md, Row-level security"
+SETUP = "docs/setup-manual.md, Row-level security"
 
 
 def refusal(name, current, *, named=True):

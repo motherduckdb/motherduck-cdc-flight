@@ -145,7 +145,7 @@ Read [docs/upgrading.md](docs/upgrading.md) before upgrading: soft delete is one
 - Everything in 0.3.0rc1 (below), and since then:
 - **SSH tunnels report their key exchange** in the run log (`kex=…`), and preflight warns when it isn't post-quantum;
   a bastion running OpenSSH 9.9 or later uses `mlkem768x25519-sha256`
-  ([docs/setup.md](docs/setup.md#bastion-host-private-databases)).
+  ([docs/setup-manual.md](docs/setup-manual.md#bastion-host-private-databases)).
 - **Choosing the RDS CA, and TLS key exchange:** docs/flights.md recommends RDS's stronger CAs (`rds-ca-rsa4096-g1`
   or `rds-ca-ecc384-g1`; `rds-global` already includes their roots), and explains that the Flights offer the
   post-quantum group `X25519MLKEM768` first, which the server may choose
@@ -171,7 +171,7 @@ one-way for a source.
 - **SSH tunnels**: a database without a public endpoint can be reached through an SSH bastion host
   (the deploy file's `[ssh]`). The bastion's host key is pinned, the private key lives in a Flights secret, and
   the tunnel's settings are baked into the PostgreSQL Flights like the CA. TLS stays end to end: with `pg_ca` or
-  `pg_ca_file`, `verify-full` checks the database's own name ([docs/setup.md](docs/setup.md#bastion-host-private-databases),
+  `pg_ca_file`, `verify-full` checks the database's own name ([docs/setup-manual.md](docs/setup-manual.md#bastion-host-private-databases),
   [docs/flights.md](docs/flights.md#ssh-tunnel), [docs/limits.md](docs/limits.md#ssh-tunnels)).
 - **Soft deletes**: a table, or a source's default, can keep deleted rows in the mirror, marked
   `_cdc_deleted`, instead of removing them. Set it with the deploy file's `[apply] deletes` or the "Change delete
@@ -183,7 +183,7 @@ one-way for a source.
 - **Row-level security can't make a mirror partial**: source connections read with `row_security = off`, so a
   read that a policy would filter fails instead of returning part of a table. Preflight and add-table refuse a
   table whose policies apply to the CDC role, unless the role is exempt or has its own read-all policy, and a
-  backfill refuses to start on one ([docs/setup.md](docs/setup.md#3-the-dba-script-part-1-the-role-stop)).
+  backfill refuses to start on one ([docs/setup-manual.md](docs/setup-manual.md#3-the-dba-script-part-1-the-role-stop)).
 - **delete-source turns off its source's Flights' schedules**, so they stop running and refusing. It deletes
   none: "Removing leftover Flights" says how ([docs/operations.md](docs/operations.md#removing-leftover-flights)).
 - **Your own CA certificate** (`pg_ca_file = "<path>"` in the deploy file): any provider's database gets

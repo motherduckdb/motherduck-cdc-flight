@@ -328,7 +328,7 @@ def full_statement(name):
 
 
 # Refusals name the exact SQL a human runs with their own client: the agent and the
-# Flights never need admin credentials (docs/setup.md, the DBA script).
+# Flights never need admin credentials (docs/setup-manual.md, the DBA script).
 OWNER = "ask the table's owner (the DBA) to run: "
 OWNERS = "ask the tables' owner (the DBA) to run:\n"
 

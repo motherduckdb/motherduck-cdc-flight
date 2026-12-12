@@ -21,12 +21,16 @@ source file). To move a source to a new release:
    every Flight updated is active once the apply finishes. Before applying, check the ingest
    Flight's line: if the plan changes its schedule from a live cron, someone may have set that
    cron in the MotherDuck UI. Ask the human which to keep, never reset it silently
-   ([setup.md](setup.md#7-the-flights), step 7).
+   ([setup-manual.md](setup-manual.md#7-the-flights), step 7).
 5. **Redeploy the operations Dive** if the release changed it, after the Flights:
    `cdc-flight-deploy dive --share md:_share/cdc_ops/<id> --expect-user <owner> --apply`
    ([dive.md](dive.md)). The notifier, if the release changed it: `cdc-flight-deploy notifier`
    ([alerting.md](alerting.md#deploy-the-notifier)).
-6. **Check the next scheduled run:** its log shows `+ motherduck-cdc-flight==X.Y.Z` and
+6. **Upgrade the "Setup" Flight,** if the org has one: send the stub that
+   [setup.md](setup.md#the-setup-flight) publishes for the new release in place of its source
+   (`update_flight`, or `MD_UPDATE_FLIGHT` with `source_code`), and set its requirements to the new
+   release. It's one per org, outside any source's deploy file.
+7. **Check the next scheduled run:** its log shows `+ motherduck-cdc-flight==X.Y.Z` and
    `version_check ok version=X.Y.Z`, and the Dive shows the source healthy.
 
 **Rolling back** is the same steps with the earlier release, within the limits below: stores only gain
@@ -81,7 +85,7 @@ else changes for the source, and no table is resynced. A new source starts in fo
 
 - **It can't be undone.** After the switch, a Flight running an earlier release refuses the
   source: ingest stops, and the replication slot keeps WAL until ingest runs again, which is
-  a risk to the source database (see `max_slot_wal_keep_size` in [setup.md](setup.md), and the
+  a risk to the source database (see `max_slot_wal_keep_size` in [setup-manual.md](setup-manual.md), and the
   `ingest_failing` and `wal_retained` alerts in [alerting.md](alerting.md)). The way back is
   to deploy this release again, not an earlier one.
 - **Before deploying from an older checkout,** check whether the source has switched. Once

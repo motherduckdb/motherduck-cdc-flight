@@ -316,7 +316,7 @@ secret.
    injected as `cdc_pg_DSN`. A prefilled link opens the form with the name and key
    filled in, never the value:
    `https://app.motherduck.com/org/<org slug>/settings/secrets?action=create&type=flights&name=cdc_pg&params=DSN`
-   ([setup.md](setup.md#4-motherduck-secrets-stop) has the DSN's form).
+   ([setup-manual.md](setup-manual.md#4-motherduck-secrets-stop) has the DSN's form).
 2. Reference the secret from the Flights that read PostgreSQL (`flight_secret_names`).
 3. Set config `CDC_DSN_ENV` to `cdc_pg_DSN`, the variable that holds the DSN.
 
@@ -486,7 +486,7 @@ own can fetch it, edit it, plan and apply it.
   Only the Flights' owner reads it: never share the database `cdc_deploy`. It isn't the
   database `cdc_ops`, which is shared to the Dive's readers, because the deploy file names
   hosts, secret names and your comments. The deploy tool never creates the database:
-  [setup.md](setup.md#7-the-flights), step 7, creates it once.
+  [setup-manual.md](setup-manual.md#7-the-flights), step 7, creates it once.
 - **What:** the deploy file's exact text, comments and layout kept, as revision 1, 2, … of
   the source's deploy file. Each revision also keeps the CA certificate files the deploy file
   names (`pg_ca_file`, or the source database type's CA file), the approved plan digest it
@@ -583,7 +583,7 @@ roots) and `supabase` (Supabase's root). For RDS and Aurora, use `rds-global`.
   different regions served the same file, byte for byte. **Not yet verified against a
   Supabase server's certificate chain:** no connection from a Flight has completed a
   handshake with it (Flights reach a Supabase project only through the paid IPv4 add-on;
-  see [setup.md](setup.md#2-the-human-prepares-the-postgresql-server-stop)). Run
+  see [setup-manual.md](setup-manual.md#2-the-human-prepares-the-postgresql-server-stop)). Run
   `scripts/check_pg_tls.py <ENV_VAR_NAME> supabase` against the project before relying
   on it.
 
@@ -665,7 +665,7 @@ keywords, fail closed.
 ## SSH tunnel
 
 A source whose database has no public endpoint connects through an SSH bastion host
-([setup.md](setup.md#bastion-host-private-databases) has the bastion's configuration). The deploy
+([setup-manual.md](setup-manual.md#bastion-host-private-databases) has the bastion's configuration). The deploy
 file's `[ssh]` section:
 
 - `host`, `port` (default 22) and `user`: the bastion and the tunnel's user.

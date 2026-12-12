@@ -123,7 +123,7 @@ CREDENTIAL_LINE = (
 SAVED_BY = "saved in the table cdc_deploy.deploy_files by the --apply of {date}, by {user}"
 DEPLOY_FILE_NO_DATABASE = (
     "deploy file: the MotherDuck database cdc_deploy doesn't exist, so this --apply won't save a "
-    "copy of the deploy file. Create the database first (docs/setup.md, step 7)."
+    "copy of the deploy file. Create the database first (docs/setup-manual.md, step 7)."
 )
 DEPLOY_FILE_FIRST = (
     "deploy file: this --apply saves the deploy file as revision 1 of source {source}'s deploy "
@@ -181,7 +181,7 @@ class Defaults:
     instance: str | None  # None: MotherDuck's default size (never sent or compared)
 
 
-# The setup table (docs/setup.md, step 5): one place, read by the tests too.
+# The setup table (docs/setup-manual.md, step 5): one place, read by the tests too.
 # delete-source's floor: its lease wait, turning off its Flights' schedules and the cdc_ops
 # cleanup must fit before its audit row is written (docs/operations.md, the delete-source Flight).
 DELETE_SOURCE_MIN_RUNTIME = 300
@@ -988,7 +988,7 @@ class MD:
         alert_settings rows with `alerts` (Source.alerts), in one transaction, then
         snapshot it for share readers. 'written', or
         'skipped:no_database' when MotherDuck confirms the database doesn't exist (a
-        deploy never creates it: docs/setup.md, step 7). `user`: md_user_info()'s username,
+        deploy never creates it: docs/setup-manual.md, step 7). `user`: md_user_info()'s username,
         as audit.token_user records it."""
         from cdc_flight.core.apply.attach import attach_motherduck
         from cdc_flight.core.ops import ops
@@ -2069,7 +2069,7 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
             summary["alerts_view"] = f"failed:{type(exc).__name__}"
     if summary["registry"] == "skipped:no_database":
         lines.append(
-            "cdc_ops doesn't exist: create it (docs/setup.md, step 7), then plan and apply "
+            "cdc_ops doesn't exist: create it (docs/setup-manual.md, step 7), then plan and apply "
             "again (an all-unchanged apply writes the rows)"
         )
     return Report(lines, summary, 0 if ok else 1)

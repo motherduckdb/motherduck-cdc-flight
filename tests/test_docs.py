@@ -526,3 +526,31 @@ def test_canary_the_tree_checks_catch_internal_references():
     assert untracked_md_names("x", "see notes-plan.md and docs/setup.md", tracked) == [
         "x:1: notes-plan.md"
     ]
+
+
+def test_setup_md_publishes_this_releases_setup_flight_stub():
+    """setup.md's "Setup" Flight block is exactly build_flight.stub("setup") for this release
+    (pyproject's version), so an agent with no shell can copy it, and the prose names the stub's
+    own EXPECTED_VERSION. A release's version bump: run scripts/setup_stub.py, which rewrites both."""
+    import tomllib
+
+    from cdc_flight.deploy import build_flight
+
+    version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
+    text = (ROOT / "docs" / "setup.md").read_text()
+    section = text.split('### The "Setup" Flight', 1)[1].split("\n## ", 1)[0]
+    blocks = re.findall(r"```python\n(.*?)```", section, re.S)
+    assert len(blocks) == 1, 'one python block under The "Setup" Flight'
+    assert blocks[0] == build_flight.stub("setup", version, version).rstrip("\n") + "\n"
+    assert f"for this release ({version})" in section
+    # the prose names the version the stub itself pins
+    pinned = re.search(r"^EXPECTED_VERSION = '([^']+)'$", blocks[0], re.M).group(1)
+    assert re.findall(r"for this release \(([^)]*)\)", section) == [pinned]
+    # and the script that rewrites both agrees there's nothing to do
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location("setup_stub", ROOT / "scripts" / "setup_stub.py")
+    setup_stub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(setup_stub)
+    assert setup_stub.render(text, version) == text
+    assert "for this release (9.9.9)" in setup_stub.render(text, "9.9.9")

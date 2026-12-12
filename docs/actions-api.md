@@ -220,7 +220,7 @@ too, and only a redacted copy (codes and states, never a host, database or user)
 | Action | Inputs | Preview | Confirmation | Effect |
 | --- | --- | --- | --- | --- |
 | `bootstrap` | `CDC_CONFIRM`, `CDC_VISIBILITY` (`owner` or `org`) | none: one real run | `BOOTSTRAP <org>` | Creates `cdc_ops`, `cdc_deploy`, the `cdc_ops` share and the empty operations Dive, each only if missing. Refused unless the run's user owns the Flight. |
-| `draft` | `CDC_SOURCE_ID`, `CDC_ANSWERS` (the setup form, as a JSON object) | dry run, then real run | – | Stores the answers and the generated checklist, DBA script and deploy file. Not in this release yet. |
+| `draft` | `CDC_SOURCE_ID`, `CDC_ANSWERS` (the setup form, as a JSON object) | dry run, then real run | – | Stores the answers and the generated checklist, DBA script and deploy file. |
 | `reach` | `CDC_SOURCE_ID` | none: one run | – | Tests that MotherDuck reaches the PostgreSQL server: TCP, then a TLS handshake checked against the provider's CA. No login. |
 | `check` | `CDC_SOURCE_ID` | dry run, then real run | – | Creates (or updates) the source's "Preflight" Flight and runs it in report mode, which creates nothing; reports what the first preflight would find. |
 | `status` | optional `CDC_SOURCE_ID`; `CDC_BACK_TO` (`A`) with `CDC_ITEMS` (checklist ids) | none: one run | – | Where setup stands, for one source or all. With `CDC_BACK_TO`, sends the source back to the server step with those checklist items. |

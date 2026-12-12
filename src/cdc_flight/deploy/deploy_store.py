@@ -3,7 +3,7 @@ applied source file's exact text, kept by revision in the owner-only `cdc_deploy
 
 - `cdc_deploy` is never shared and never read by a Flight or the Dive. It isn't cdc_ops:
   cdc_ops is shared to the Dive's readers, and the file names hosts and secret names.
-- A deploy never creates the database (docs/setup.md, step 7 does, once); `ensure()` with
+- A deploy never creates the database (docs/setup-manual.md, step 7 does, once); `ensure()` with
   `create_database=True` is for a setup tool that the owner approved to create it.
 - `store()` runs in its own transaction, before the registry's: MotherDuck can't write two
   databases in one transaction, and a stored file without its registry rows is harmless

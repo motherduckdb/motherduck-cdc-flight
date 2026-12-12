@@ -26,7 +26,7 @@ key = "DSN"                    # its key: Flights read the variable cdc_pg_DSN
 # publication = "shop_pub"     # default md_cdc_<source>_pub (set it if the DBA script used another)
 # heartbeat = "public.md_cdc_heartbeat"
 # slot = "md_cdc_shop"
-# A read replica (standby) source (docs/setup.md): the DBA's job on the primary writes the
+# A read replica (standby) source (docs/setup-manual.md): the DBA's job on the primary writes the
 # heartbeat, and the backfill Flight must be a package Flight.
 # heartbeat_writer = "external"
 # heartbeat_interval_seconds = 60  # the DBA job's interval (display only)
@@ -67,7 +67,7 @@ enabled = true
 days = 7                       # 1-30; each Flight prunes its source's older rows
 
 # A database without a public endpoint, through an SSH bastion (docs/flights.md, "SSH tunnel";
-# docs/setup.md, "Bastion host (private databases)"):
+# docs/setup-manual.md, "Bastion host (private databases)"):
 # [ssh]
 # host = "bastion.example.com"
 # port = 22

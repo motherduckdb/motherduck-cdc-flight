@@ -1,4 +1,4 @@
-"""The SSH tunnel through OpenSSH configured as docs/setup.md documents (compose profile `ssh`,
+"""The SSH tunnel through OpenSSH configured as docs/setup-manual.md documents (compose profile `ssh`,
 tests/ssh/): a PostgreSQL server only the compose network reaches, verify-full through the
 tunnel, the path proven by the server's own view of its client, and each failure's message.
 

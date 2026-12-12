@@ -120,7 +120,7 @@ that also restricts apply and backfill to its tables.
 
 **Row-level security.** Preflight and add-table refuse a new table that row-level security
 keeps the CDC role from reading in full (`row_security`; see
-[setup.md](setup.md#3-the-dba-script-part-1-the-role-stop)). It isn't a hold: a captured
+[setup-manual.md](setup-manual.md#3-the-dba-script-part-1-the-role-stop)). It isn't a hold: a captured
 table in that state keeps applying its changes, preflight reports it as a warning, and its
 backfill or resync is refused until it's fixed.
 
