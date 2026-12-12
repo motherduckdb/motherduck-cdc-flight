@@ -41,7 +41,7 @@ class Retention2(RetentionBase):
                 )
         return statements
 
-    def initialize(self):
+    def initialize(self, deadline=None):
         if "protocol_v2" not in self.catalog():
             raise store_mismatch(
                 self.con, *self.names,
@@ -53,7 +53,7 @@ class Retention2(RetentionBase):
         if row is None or row[0] not in READABLE or row[1] > READER:
             raise SourceMismatch("unsupported unit retention format")
         kinds.check(row[2])
-        super().initialize()
+        super().initialize(deadline)
 
     def initial_cut(self, epoch):
         """The recorded epoch start, never inferred from a pruned unit inventory."""

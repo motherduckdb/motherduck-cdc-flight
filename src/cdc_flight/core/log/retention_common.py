@@ -6,6 +6,7 @@ Every correctness-critical transaction writes one change-log database only.
 """
 
 import logging
+import random
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -106,6 +107,46 @@ def check_lifecycle(retention):
 
 def is_conflict(exc):
     return isinstance(exc, duckdb.TransactionException) and "conflict" in str(exc).lower()
+
+
+# initialize against a concurrent initializer: the back-off between attempts (the last repeats),
+# its jitter (up to a quarter more), and the most it waits in all unless the run ends sooner.
+INIT_BACKOFF_S = (0.5, 1, 2, 4, 5)
+INIT_JITTER = 0.25
+INIT_DEADLINE_S = 60
+
+
+def _init_sleep(seconds):  # seams: tests replace these, never time's own functions
+    time.sleep(seconds)
+
+
+def _init_clock():
+    return time.monotonic()
+
+
+def initializing(step, *, deadline=None):
+    """Run `step` (re-read the catalog, then create what's missing in one transaction) until it
+    succeeds. Another run creating the same objects at once makes it end in a write-write
+    conflict, and its transaction may take seconds on MotherDuck: retried with back-off and
+    jitter, re-reading the catalog each time, for at most INIT_DEADLINE_S or until `deadline`
+    (a time.monotonic() value: the run's own end), whichever is sooner. Any other error, or a
+    conflict past that, raises at once."""
+    end = _init_clock() + INIT_DEADLINE_S
+    if deadline is not None:
+        end = min(end, deadline)
+    attempt = 0
+    while True:
+        try:
+            return step()
+        except duckdb.TransactionException as exc:
+            if not is_conflict(exc):
+                raise
+            wait = INIT_BACKOFF_S[min(attempt, len(INIT_BACKOFF_S) - 1)]
+            wait *= 1 + INIT_JITTER * random.random()
+            if _init_clock() + wait > end:
+                raise
+            _init_sleep(wait)
+            attempt += 1
 
 
 def retrying(function, attempts=5):
@@ -232,20 +273,18 @@ class RetentionBase:
             )
         return missing
 
-    def initialize(self):
-        """Create whatever is missing, in one transaction (nothing on an existing store)."""
-        for attempt in range(2):
-            try:
-                statements = self.statements(self.catalog())
-                if statements:
-                    with self.transaction():
-                        for statement in statements:
-                            self.execute(statement)
-                return
-            except duckdb.TransactionException as exc:
-                # A concurrent initializer: re-read the catalog and retry once.
-                if attempt or not is_conflict(exc):
-                    raise
+    def initialize(self, deadline=None):
+        """Create whatever is missing, in one transaction (nothing on an existing store), retrying
+        a concurrent initializer's conflict (initializing; `deadline`: the run's end)."""
+
+        def step():
+            statements = self.statements(self.catalog())
+            if statements:
+                with self.transaction():
+                    for statement in statements:
+                        self.execute(statement)
+
+        initializing(step, deadline=deadline)
 
     # Reads ------------------------------------------------------------------
 

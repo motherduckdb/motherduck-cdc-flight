@@ -42,10 +42,10 @@ from cdc_flight.core.log.retention import (
     Retention,
     TableHeld,
     generation_owner,
-    is_conflict,
     refuse_lifecycle,
     table_owner,
 )
+from cdc_flight.core.log.retention_common import initializing
 from cdc_flight.core.ops.releases import deletes_ready
 from cdc_flight.core.runtime.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
 
@@ -597,24 +597,23 @@ class Apply:
                 "unsupported source protocol; recreate and re-backfill",
             ) from exc  # fmt: skip
 
-    def initialize(self):
+    def initialize(self, deadline=None):
         """Create whatever is missing in one mirror transaction (nothing on an existing
         store), then retention's tables in their own: a write transaction touches one
-        database."""
+        database. Another run initializing the same mirror at once (setup's two lanes start a
+        new source's first backfills together; an upgrade adds columns) is retried
+        (retention_common.initializing; `deadline`: the run's end, time.monotonic())."""
         self.check_format()  # a legacy or unknown store refuses before any mirror DDL
-        for attempt in range(2):
-            try:
-                statements = self.mirror_statements(self.mirror_catalog())
-                if statements:
-                    with self.transaction():
-                        for statement in statements:
-                            self.execute(statement)
-                break
-            except duckdb.TransactionException as exc:
-                # A concurrent initializer: re-read the catalog and retry once.
-                if attempt or not is_conflict(exc):
-                    raise
-        self.retention.initialize()
+
+        def step():
+            statements = self.mirror_statements(self.mirror_catalog())
+            if statements:
+                with self.transaction():
+                    for statement in statements:
+                        self.execute(statement)
+
+        initializing(step, deadline=deadline)
+        self.retention.initialize(deadline)
         self._state_columns = {c: c for c in OPTIONAL_STATE}
 
     def _optional_state(self):
