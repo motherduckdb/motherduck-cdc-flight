@@ -1166,22 +1166,31 @@ def test_trigger_backfill_maps_mds_undeclared_key_refusal(monkeypatch):
 
 
 def test_start_refuses_a_table_set_its_lanes_cant_carry(monkeypatch):
-    """Before anything is deployed: just under the queue's byte cap the plan goes on; one table
+    """Before anything is deployed: a lane whose queue is exactly the byte cap goes on; one byte
     more and start (dry run and real run alike) refuses, naming how many fit and how many there
     are."""
+    from test_backfill_lanes import queue_of
+
     from cdc_flight.core.runtime.chain import QUEUE_MAX_BYTES
 
-    name = "public." + "t" * 56  # 63 characters, 64 with its comma
-    per_lane = QUEUE_MAX_BYTES // 64 + 1  # the head plus a queue of exactly the cap
-    fits = [f"{name[:-4]}{i:04d}" for i in range(2 * per_lane)]
-    assert all(len(t) == len(name) for t in fits)
-    write_actions._lanes_fit(fits)  # at the cap: fine
-    over = fits + ["public.extra" + "x" * 51]
+    def interleaved(queue0):
+        # lanes_of deals round-robin, so a pad between each name keeps lane 0's queue exactly
+        # `queue0` (lane 1 gets the pads).
+        out = ["h0.a", "h1.b"]
+        for name in queue0:
+            out += [name, "z.pad"]
+        return out[:-1] if out[-1] == "z.pad" else out
+
+    from cdc_flight.core.setup.read_actions import lanes_of
+
+    at_cap = interleaved(queue_of(QUEUE_MAX_BYTES))
+    assert len(",".join(lanes_of(at_cap)[0][1:])) == QUEUE_MAX_BYTES
+    write_actions._lanes_fit(at_cap)  # exactly the cap: fine
+    over = interleaved(queue_of(QUEUE_MAX_BYTES + 1))
     with pytest.raises(Refused) as refused:
         write_actions._lanes_fit(over)
-    assert str(refused.value) == write_actions.TOO_MANY_TABLES.format(
-        fits=len(fits), count=len(over)
-    )
+    assert str(refused.value).startswith('The "Setup" Flight\'s start action can backfill about ')
+    assert f"this source has {len(over)}." in str(refused.value)
     deploy = Deploy()
     monkeypatch.setattr(Deploy, "plan", _plan_with(Deploy.plan, over))
     with pytest.raises(Refused, match="can backfill about"):

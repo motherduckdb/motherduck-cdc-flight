@@ -75,16 +75,33 @@ def test_a_malformed_or_oversized_queue_is_refused(raw):
 
 
 def test_the_queue_cap_is_in_bytes_well_under_the_probed_config_size():
-    """A probe ran a Flight with a 100 KB config value intact; the cap is 64 KB, at the byte."""
+    """A probe ran a Flight with a 100 KB config value intact; the cap is 64 KB, to the byte:
+    exactly QUEUE_MAX_BYTES parses, one byte more is refused."""
     assert QUEUE_MAX_BYTES <= 100_000 * 2 // 3
-    longest = "s" * 63 + "." + "t" * 63
-    n = (QUEUE_MAX_BYTES + 1) // (len(longest) + 1)  # names that fit, joined by commas
-    assert len(",".join([longest] * n)) <= QUEUE_MAX_BYTES
-    assert parse_queue(",".join([longest] * n), "public.a")
-    over = ",".join([longest] * (n + 1))
-    assert len(over) > QUEUE_MAX_BYTES
+    at_cap = ",".join(queue_of(QUEUE_MAX_BYTES))
+    assert len(at_cap.encode()) == QUEUE_MAX_BYTES
+    assert parse_queue(at_cap, "public.a")
+    over = ",".join(queue_of(QUEUE_MAX_BYTES + 1))
     with pytest.raises(ConfigError, match="at most"):
         parse_queue(over, "public.a")
+
+
+def queue_of(total):
+    """Distinct valid `schema.table` names whose comma-joined length is exactly `total`."""
+    names, length, i = [], 0, 0
+    while length < total:
+        room = total - length - (1 if names else 0)
+        take = min(127, room)
+        if 0 < room - take < 5:  # leave room for one more valid name (and its comma)
+            take = room - 5
+        tag = f"{i:05d}"
+        schema = ("s" + tag + "s" * 57)[: min(63, take - 2)]
+        name = schema + "." + "t" * (take - len(schema) - 1)
+        names.append(name)
+        length += len(name) + (1 if len(names) > 1 else 0)
+        i += 1
+    assert len(",".join(names)) == total and len(set(names)) == len(names)
+    return names
 
 
 def test_hand_off_starts_the_next_managed_table_with_the_rest():
