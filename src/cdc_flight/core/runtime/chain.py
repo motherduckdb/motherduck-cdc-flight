@@ -249,9 +249,10 @@ CARRIED = tuple(k for k in FLIGHT_CONFIG["backfill"] if k not in CHAIN_STATE)
 PROGRESS = re.compile(r"[0-9a-z_:]{0,256}")
 # A queued table name (the same shape setup's public body allows).
 QUEUED = re.compile(r"[A-Za-z_][A-Za-z0-9_$]{0,62}\.[A-Za-z_][A-Za-z0-9_$]{0,62}")
-# A lane's queue is bounded: 200 names of at most 127 characters is under 26 KB, and a probe
-# (2026-12-12) ran a Flight with a 100 KB config value intact (1 MB failed).
-QUEUE_MAX = 200
+# A lane's queue is bounded by its serialized size: a probe (2026-12-12) ran a Flight with a
+# 100 KB config value intact (1 MB failed), so 64 KB leaves a wide margin. Setup's start refuses
+# a plan whose lane would exceed it (queue_fits), before anything is deployed.
+QUEUE_MAX_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -314,13 +315,13 @@ class BackfillChain:
 
 def parse_queue(raw, table):
     """CDC_BACKFILL_QUEUE: comma-separated `schema.table` names. Each must have the table shape,
-    and there may be at most QUEUE_MAX; duplicates and this run's own table are dropped. Config is
+    and the whole value at most QUEUE_MAX_BYTES; duplicates and this run's own table are dropped. Config is
     untrusted: hand_off also keeps only the source's managed tables."""
     if raw == "":
         return ()
     names = [n.strip() for n in raw.split(",")]
-    if len(names) > QUEUE_MAX:
-        raise ConfigError(f"CDC_BACKFILL_QUEUE may name at most {QUEUE_MAX} tables")
+    if len(raw.encode()) > QUEUE_MAX_BYTES:
+        raise ConfigError(f"CDC_BACKFILL_QUEUE may be at most {QUEUE_MAX_BYTES} bytes")
     if not all(QUEUED.fullmatch(n) for n in names):
         raise ConfigError('CDC_BACKFILL_QUEUE must be comma-separated "schema.table" names')
     seen, out = {table}, []
@@ -329,6 +330,11 @@ def parse_queue(raw, table):
             seen.add(name)
             out.append(name)
     return tuple(out)
+
+
+def queue_fits(queue):
+    """A lane's queue (the tables after its first) fits in CDC_BACKFILL_QUEUE."""
+    return len(",".join(queue).encode()) <= QUEUE_MAX_BYTES
 
 
 def hand_off(chain, managed, trigger, started=lambda table: False):

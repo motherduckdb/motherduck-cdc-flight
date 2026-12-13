@@ -1163,3 +1163,29 @@ def test_trigger_backfill_maps_mds_undeclared_key_refusal(monkeypatch):
         setup_flight.make_trigger_backfill(Con(), "owner")(
             "shop", "public.a", ("public.c", "public.e")
         )
+
+
+def test_start_refuses_a_table_set_its_lanes_cant_carry(monkeypatch):
+    """Before anything is deployed: just under the queue's byte cap the plan goes on; one table
+    more and start (dry run and real run alike) refuses, naming how many fit and how many there
+    are."""
+    from cdc_flight.core.runtime.chain import QUEUE_MAX_BYTES
+
+    name = "public." + "t" * 56  # 63 characters, 64 with its comma
+    per_lane = QUEUE_MAX_BYTES // 64 + 1  # the head plus a queue of exactly the cap
+    fits = [f"{name[:-4]}{i:04d}" for i in range(2 * per_lane)]
+    assert all(len(t) == len(name) for t in fits)
+    write_actions._lanes_fit(fits)  # at the cap: fine
+    over = fits + ["public.extra" + "x" * 51]
+    with pytest.raises(Refused) as refused:
+        write_actions._lanes_fit(over)
+    assert str(refused.value) == write_actions.TOO_MANY_TABLES.format(
+        fits=len(fits), count=len(over)
+    )
+    deploy = Deploy()
+    monkeypatch.setattr(Deploy, "plan", _plan_with(Deploy.plan, over))
+    with pytest.raises(Refused, match="can backfill about"):
+        write_actions.start(
+            _ctx(deploy, monkeypatch), _inputs(CDC_DRY_RUN="1"), decide=_decider()[0]
+        )
+    assert not any(c[0] == "apply" for c in deploy.calls)  # nothing deployed

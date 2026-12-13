@@ -9,7 +9,7 @@ from cdc_flight.core.log.retention_common import SourceDeleted
 from cdc_flight.core.runtime import chain as chain_mod
 from cdc_flight.core.runtime.chain import (
     FLIGHT_CONFIG,
-    QUEUE_MAX,
+    QUEUE_MAX_BYTES,
     BackfillChain,
     ConfigError,
     hand_off,
@@ -64,7 +64,7 @@ def test_parse_queue_drops_duplicates_and_its_own_table():
         "public.b;drop",
         "a.b.c",
         "public.b c",
-        ",".join(["s.t"] * (QUEUE_MAX + 1)),
+        ",".join(["s.t"] * (QUEUE_MAX_BYTES // 4 + 1)),  # over the byte cap
     ],
 )
 def test_a_malformed_or_oversized_queue_is_refused(raw):
@@ -72,13 +72,17 @@ def test_a_malformed_or_oversized_queue_is_refused(raw):
         parse_queue(raw, "public.a")
 
 
-def test_the_queue_cap_fits_well_under_the_probed_config_size():
-    """A probe ran a Flight with a 100 KB config value intact; the longest queue is far below."""
-    longest = ",".join([("s" * 63) + "." + ("t" * 63)] * QUEUE_MAX)
-    assert len(longest) < 30_000
-
-
-# ---- the handoff -------------------------------------------------------------------------------
+def test_the_queue_cap_is_in_bytes_well_under_the_probed_config_size():
+    """A probe ran a Flight with a 100 KB config value intact; the cap is 64 KB, at the byte."""
+    assert QUEUE_MAX_BYTES <= 100_000 * 2 // 3
+    longest = "s" * 63 + "." + "t" * 63
+    n = (QUEUE_MAX_BYTES + 1) // (len(longest) + 1)  # names that fit, joined by commas
+    assert len(",".join([longest] * n)) <= QUEUE_MAX_BYTES
+    assert parse_queue(",".join([longest] * n), "public.a")
+    over = ",".join([longest] * (n + 1))
+    assert len(over) > QUEUE_MAX_BYTES
+    with pytest.raises(ConfigError, match="at most"):
+        parse_queue(over, "public.a")
 
 
 def test_hand_off_starts_the_next_managed_table_with_the_rest():
@@ -207,3 +211,30 @@ def test_a_table_level_crash_before_an_outcome_still_hands_off(monkeypatch):
 def test_no_queue_or_an_abandon_hands_off_nothing(monkeypatch):
     assert _lane_next(monkeypatch, result=Result("published"), outcome="stopped", queue=()) == []
     assert _lane_next(monkeypatch, result=None, outcome=None, abandon=True) == []
+
+
+# ---- a failed handoff fails the run --------------------------------------------------------------
+
+
+def test_a_failed_handoff_exits_nonzero_without_reporting_the_table_failed():
+    """The table's own backfill succeeded: its report and alerts stay as they are. The run exits
+    3 with a line naming the handoff and the lane's next table."""
+    code, line = cli.handoff_failure(("handoff_failed", "public.b"), {}, None, "public.a")
+    assert code == 3
+    assert line == dict(status="handoff_failed", table="public.a", next_table="public.b")
+
+
+@pytest.mark.parametrize(
+    "handed, failure, raised",
+    [
+        (None, {}, None),  # no queue, or no handoff due
+        (("handed_off", "public.b"), {}, None),
+        (("empty", None), {}, None),
+        (("no_flight_id", "public.b"), {}, None),
+        # The run already failed or exited for its own reason: that stays its outcome.
+        (("handoff_failed", "public.b"), {"status": "failed", "error": "ApplyError"}, None),
+        (("handoff_failed", "public.b"), {}, SystemExit(3)),
+    ],
+)
+def test_anything_else_keeps_the_runs_own_outcome(handed, failure, raised):
+    assert cli.handoff_failure(handed, failure, raised, "public.a") == (None, None)

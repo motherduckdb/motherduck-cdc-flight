@@ -870,10 +870,12 @@ generation. `CDC_BACKFILL_STALLED_RUNS`, `CDC_BACKFILL_WAITING_RUNS` and
 `CDC_BACKFILL_LAST_PROGRESS` are chain state, set by the loop.
 
 **Lanes.** `CDC_BACKFILL_QUEUE` is a comma-separated list of `schema.table` names to backfill after this
-one, at most 200; "" (the default) means none. The Setup Flight's `start` splits a new source's tables into
+one, at most 64 KB in all; "" (the default) means none. The Setup Flight's `start` splits a new source's tables into
 two lanes and starts each lane's first table with the rest as its queue, so at most two backfills run at
-once. When a table's chain ends in any way (published, failed, refused, busy, stalled or waiting), its last
-run starts the queue's next table as a new backfill and passes on the rest. A re-trigger of the same table
+once; its dry run refuses a table set whose lane wouldn't fit. When a table's chain ends in any way (published, failed, refused, busy, stalled or waiting), its last
+run starts the queue's next table as a new backfill and passes on the rest. If that start fails, the run
+exits 3 with `"status": "handoff_failed"`, naming its table and the next one; its own table's result
+stands. A re-trigger of the same table
 carries the queue unchanged. The handoff skips names that aren't this source's managed tables, and tables that
 already have a backfill generation. A run stopped for the whole source (deleted or being deleted, another
 store, a lost fence, refused config) ends its lane. A run killed at its max runtime hands off nothing, and the

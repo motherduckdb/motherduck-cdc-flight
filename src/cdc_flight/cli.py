@@ -765,6 +765,18 @@ def has_generation(backfill, table):
         return False
 
 
+def handoff_failure(handed, failure, raised, table):
+    """The exit code after the lane's handoff, and its result line. A handoff that failed to
+    start the lane's next table, in a run that ended well otherwise, exits 3 with a
+    `handoff_failed` line naming this table and the next one. The run's own report stays as it
+    was: this table's backfill didn't fail, so it isn't reported or alerted as failed. The Setup
+    Flight's status names the lane's next table after 30 minutes. A run that already failed or
+    exited keeps its own exit."""
+    if not handed or handed[0] != "handoff_failed" or failure or raised is not None:
+        return None, None
+    return 3, dict(status="handoff_failed", table=table, next_table=handed[1])
+
+
 def lane_next(chain, managed, result, outcome, raised, abandon, con, source_stops, started):
     """setup's lanes: exactly one handoff per run, after its final outcome. None when there's no
     queue, the table's own chain re-triggered it (it continues the lane), the run abandoned, or it
@@ -918,10 +930,13 @@ def backfill_main(args):
         # another store or kind, a lost fence, refused config): the lane stops too.
         source_stops = (SystemExit, ConfigError, errors.SourceMismatch, SourceDeleted, FenceLost,
                         ApplyFenceLost)  # fmt: skip
-        lane_next(
+        handed = lane_next(
             chain, managed, result, outcome, raised, abandon, con, source_stops,
             lambda t: has_generation(backfill, t),
         )  # fmt: skip
+        handoff_exit, handoff_line = handoff_failure(handed, failure, raised, table)
+        if handoff_line:
+            print(json.dumps(handoff_line))
         try:
             ops_apply.report_backfill(
                 con,
@@ -963,6 +978,8 @@ def backfill_main(args):
                 mirror=config.mirror_database,
             )
             con.close()
+    if handoff_exit:
+        raise SystemExit(handoff_exit)
 
 
 if __name__ == "__main__":

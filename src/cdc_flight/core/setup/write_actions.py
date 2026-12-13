@@ -19,6 +19,7 @@ The approval (the setup interface, sections 2 and 3):
 from __future__ import annotations
 
 from cdc_flight.core.actions.action_types import Refused
+from cdc_flight.core.runtime.chain import queue_fits
 from cdc_flight.core.setup import plan_text
 from cdc_flight.core.setup.read_actions import Outcome, _answer, _draft, lanes_of
 
@@ -91,6 +92,31 @@ def _held_file_line(status):
     return None if not status else status.rstrip() + HELD_PLAN
 
 
+# start's dry run refuses a table set its lanes can't carry, before anything is deployed
+# (owner-facing; pending the user's wording).
+TOO_MANY_TABLES = (
+    "setup's start can backfill about {fits} of these tables, and this source has {count}. Choose "
+    "fewer tables (run draft again), or set the source up by hand with docs/setup-manual.md."
+)
+
+
+def _lanes_fit(tables):
+    """Refuse when a lane's queue wouldn't fit in CDC_BACKFILL_QUEUE (chain.queue_fits)."""
+    tables = list(tables)
+
+    def ok(n):
+        return all(queue_fits(lane[1:]) for lane in lanes_of(tables[:n]))
+
+    if ok(len(tables)):
+        return
+    # How many of these tables (in plan order) would fit, for the text: a binary search.
+    low, high = 0, len(tables)
+    while low < high:
+        mid = (low + high + 1) // 2
+        low, high = (mid, high) if ok(mid) else (low, mid - 1)
+    raise Refused(TOO_MANY_TABLES.format(fits=low, count=len(tables)))
+
+
 def start(ctx, inputs, *, decide, body=None):
     """`body`: the source's public cdc_ops.setup row (its check items for the plan lines)."""
     body = body or {}
@@ -102,6 +128,7 @@ def start(ctx, inputs, *, decide, body=None):
     if not draft.get("toml"):
         raise Refused("run check first: the deploy file comes from a passing check")
     planned = _plan(ctx, inputs.source_id, draft, disable_ingest=True)
+    _lanes_fit(planned["tables"])
     if planned["refused"]:
         full = dict(status="refused", action="start", detail="; ".join(planned["refused"]))
         return Outcome(full)
