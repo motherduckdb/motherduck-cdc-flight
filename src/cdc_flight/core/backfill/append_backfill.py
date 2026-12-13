@@ -58,7 +58,7 @@ from cdc_flight.core.backfill.backfill import (
 from cdc_flight.core.backfill.generations import ACTIVE
 from cdc_flight.core.errors import ReadFailed
 from cdc_flight.core.log.ingest_common import SourceMismatch
-from cdc_flight.core.log.retention import HistoryDropped, PinMissing, generation_owner, is_conflict
+from cdc_flight.core.log.retention import HistoryDropped, PinMissing
 from cdc_flight.core.runtime.config import quoted, table_name
 
 MODE = "append_snapshot"
@@ -127,10 +127,12 @@ def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
     columns = [c for c in columns if c.name not in excluded]
     generation = uuid.uuid4().hex
     staging = f"{name}__gen_{generation[:12]}"
+    backfill.mirror_schema(schema, deadline=deadline)  # before the pin (Backfill.mirror_schema)
     backfill.pin_generation(table, relation_id, generation, epoch, low, deadline)
     if fault:
         fault("after_pin")
-    try:
+
+    def write():
         with backfill.transaction():
             commands.inserted(
                 backfill,
@@ -157,11 +159,9 @@ def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
             target = f"{backfill.mirror}.{quoted(schema)}.{quoted(staging)}"
             current = dict(target=target, keys=(), schema=schema, capture_mode="append")
             create_mirror_table(backfill.con, backfill.mirror, current, columns)
-    except (duckdb.ConstraintException, duckdb.TransactionException) as exc:
-        if isinstance(exc, duckdb.TransactionException) and not is_conflict(exc):
-            raise
-        backfill._release_quietly(generation_owner(generation), generation)
-        raise ApplyError(f"{table} already has an active backfill") from exc
+
+    # Backfill._claim: a conflict reads as a claim only when another generation holds it.
+    backfill._claim(table, relation_id, generation, write, deadline=deadline)
     return backfill.generation(generation), 1
 
 

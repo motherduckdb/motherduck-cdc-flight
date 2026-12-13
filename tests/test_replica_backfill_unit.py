@@ -296,6 +296,7 @@ def test_an_append_generation_records_the_sources_mode(monkeypatch):
     backfill.start_exclusion = lambda *a: frozenset()  # no excluded columns
     backfill.mirror = "m"
     backfill.con = None
+    backfill.mirror_schema = lambda schema, deadline=None: None
 
     class Txn:
         def __enter__(self):

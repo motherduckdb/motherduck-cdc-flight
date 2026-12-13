@@ -823,9 +823,12 @@ def backfill_main(args):
                             "its chain continues, or rerun with CDC_BACKFILL_START=0 after "
                             "the lease expires"
                             if result.generation
-                            # No generation: the retention guard stayed busy at start.
-                            else "the retention guard stayed busy; nothing started, so "
-                            "rerun with CDC_BACKFILL_START=1",
+                            # No generation: the retention guard or the mirror stayed busy at
+                            # start (the result's detail says which).
+                            else (
+                                result.detail or "the retention guard stayed busy; nothing started"
+                            )
+                            + ", so rerun with CDC_BACKFILL_START=1",
                         )
                     )
                 )
