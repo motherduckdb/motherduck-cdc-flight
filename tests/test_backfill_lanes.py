@@ -1,6 +1,8 @@
 """setup's backfill lanes: CDC_BACKFILL_QUEUE, the handoff to a lane's next table, and the
 one-handoff-per-run rule in the backfill command."""
 
+import json
+
 import pytest
 
 from cdc_flight import cli
@@ -238,3 +240,82 @@ def test_a_failed_handoff_exits_nonzero_without_reporting_the_table_failed():
 )
 def test_anything_else_keeps_the_runs_own_outcome(handed, failure, raised):
     assert cli.handoff_failure(handed, failure, raised, "public.a") == (None, None)
+
+
+def test_the_backfill_command_exits_3_on_a_failed_handoff_and_reports_its_own_table(
+    tmp_path, monkeypatch, capsys
+):
+    """In the command itself: the table publishes, the lane's handoff can't start the next table.
+    The run exits 3 with the `handoff_failed` line, and its report (backfill_runs) says the
+    table's own outcome, published, not failed."""
+    from types import SimpleNamespace
+
+    from test_apply2 import LocalMD
+
+    from cdc_flight.core.backfill import backfill as backfill_mod
+    from cdc_flight.core.backfill import table_set
+    from cdc_flight.core.backfill.backfill import BackfillResult
+    from cdc_flight.core.ops import ops_apply
+
+    for name, value in dict(
+        CDC_SOURCE_ID="lanes", CDC_TABLES="", CDC_DATABASE="lanes_log",
+        CDC_MIRROR_DATABASE="lanes_mirror", CDC_OPS_DATABASE="lanes_ops",
+        CDC_PG_DSN="host=127.0.0.1 port=1 dbname=unused",  # never connected
+        CDC_BACKFILL_QUEUE="public.b,public.c", MOTHERDUCK_FLIGHT_ID=SELF_ID,
+    ).items():  # fmt: skip
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cli.duckdb, "connect", LocalMD(tmp_path))
+
+    class Published:
+        """A Backfill whose table publishes in this run."""
+
+        fold_stats = None
+
+        def __init__(self, con, config, adapter=None):
+            self.requested_types, self.pg = None, None
+
+        def initialize(self, deadline=None):
+            pass
+
+        def execute(self, *a, **k):
+            return SimpleNamespace(fetchall=lambda: [], fetchone=lambda: None)
+
+        def registered(self, table, append_ok=False):
+            return (1, "keyed")
+
+        def active(self, relation_id):
+            return None
+
+        def run_table(self, table, **kw):
+            return BackfillResult(table, "g1", "published", 3, 30, 0)
+
+        def source_position(self):
+            return (1, 0)
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(backfill_mod, "Backfill", Published)
+    monkeypatch.setattr(table_set, "registered", lambda b: [("public.a", True), ("public.b", True)])
+    monkeypatch.setattr(cli, "record_release", lambda *a, **k: None, raising=False)
+    monkeypatch.setattr("cdc_flight.core.ops.releases.record_release", lambda *a, **k: None)
+    monkeypatch.setattr(cli, "has_generation", lambda backfill, table: False)
+    monkeypatch.setattr(cli.explain, "estimate_chunks", lambda *a: None)
+    reports = []
+    monkeypatch.setattr(ops_apply, "report_backfill", lambda *a, **k: reports.append(k))
+    monkeypatch.setattr(cli, "flush_logs", lambda *a, **k: None)
+
+    def fail(con, target, overrides):
+        raise RuntimeError("MD_RUN_FLIGHT failed")
+
+    monkeypatch.setattr(cli, "run_flight", fail)
+    with pytest.raises(SystemExit) as exited:
+        cli.backfill_main(SimpleNamespace(command="backfill", table="public.a", abandon=False))
+    assert exited.value.code == 3
+    lines = [line for line in capsys.readouterr().out.splitlines() if line.startswith("{")]
+    assert json.loads(lines[-1]) == dict(
+        status="handoff_failed", table="public.a", next_table="public.b"
+    )
+    [report] = reports
+    assert report["status"] == "published" and report["table"] == "public.a"
+    assert "error" not in report and report.get("step") is None

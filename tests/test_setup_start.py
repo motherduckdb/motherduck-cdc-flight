@@ -1189,3 +1189,12 @@ def test_start_refuses_a_table_set_its_lanes_cant_carry(monkeypatch):
             _ctx(deploy, monkeypatch), _inputs(CDC_DRY_RUN="1"), decide=_decider()[0]
         )
     assert not any(c[0] == "apply" for c in deploy.calls)  # nothing deployed
+
+
+def test_too_many_tables_is_the_approved_wording():
+    """Word for word (the user's approval, 2026-12-13)."""
+    assert write_actions.TOO_MANY_TABLES.format(fits=1400, count=1500) == (
+        'The "Setup" Flight\'s start action can backfill about 1400 of these tables, and this '
+        "source has 1500. Choose fewer tables (run draft again), or set the source up by hand "
+        "with docs/setup-manual.md."
+    )

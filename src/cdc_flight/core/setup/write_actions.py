@@ -93,10 +93,11 @@ def _held_file_line(status):
 
 
 # start's dry run refuses a table set its lanes can't carry, before anything is deployed
-# (owner-facing; pending the user's wording).
+# (owner-facing; the user's approved wording, 2026-12-13).
 TOO_MANY_TABLES = (
-    "setup's start can backfill about {fits} of these tables, and this source has {count}. Choose "
-    "fewer tables (run draft again), or set the source up by hand with docs/setup-manual.md."
+    'The "Setup" Flight\'s start action can backfill about {fits} of these tables, and this source '
+    "has {count}. Choose fewer tables (run draft again), or set the source up by hand with "
+    "docs/setup-manual.md."
 )
 
 
