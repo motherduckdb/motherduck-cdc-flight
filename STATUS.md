@@ -257,6 +257,12 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      who can run it, where credentials are typed, and how it resumes after a STOP.
    - **What it needs from MotherDuck:** creating or prefilling Flights secrets from a link or an API, a
      way for the Dive (or a wizard) to start a deploy, and Flight egress addresses a setup tool can show.
+   - **Later: a stored backfill queue** (needs a design). Setup's start runs at most two backfills at once,
+     each passing the tables still waiting in its lane to the next run as a setting (`CDC_BACKFILL_QUEUE`, at
+     most 64 KB, so start refuses a source whose tables wouldn't fit). A queue table in the source's store
+     would remove that limit, let a failed handoff resume from where it stopped instead of waiting to be
+     restarted, and let the operations Dive show each lane's progress. It needs a store table, a safe
+     concurrent take of the next table, and the Setup Flight writing to the source's store.
 
 19. **Pluggable sources** (0.4.0, released 2026-12-05), then **MySQL as a source** (0.5.0).
    - **0.4.0:** the code splits into a core and source adapters, with no behaviour change for PostgreSQL.
