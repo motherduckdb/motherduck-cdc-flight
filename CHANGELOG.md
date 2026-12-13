@@ -3,8 +3,53 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
-## Unreleased
+## 0.5.0rc1
 
+A release candidate for 0.5.0. It adds the "Setup" Flight, which takes a new PostgreSQL source from its setup
+answers to running Flights ([docs/setup.md](docs/setup.md)), and each `--apply` now saves the deploy file in
+MotherDuck. Read [docs/upgrading.md](docs/upgrading.md#upgrading-to-050-the-deploy-file-in-motherduck) before
+upgrading.
+
+- **Redeploy the notifier after upgrading.** Its alert rules now know MySQL's two new hold codes, `zero_date` and
+  `undecodable_text`: a value that can't be stored exactly, so the table needs a resync. A PostgreSQL-only
+  organization's alerts don't change, so redeploy it when convenient. Redeploy it before adding a MySQL source.
+- **A guided first-time setup for a PostgreSQL source.** The org's "Setup" Flight takes a new source from a few
+  answers to running Flights in four stops: the owner's answers, the server settings, the DBA's setup script and
+  the password typed into MotherDuck's secret form, then one approval. It stores the answers, generates the
+  server checklist and the DBA script, tests the connection, checks the database, then deploys the source's
+  Flights, runs preflight, turns ingest on and starts the backfills. No step needs a file on your machine, and no
+  setup tool sees the database role's password. An agent drives it: the agent beside the operations Dive,
+  claude.ai with the MotherDuck connector, or `cdc-flight-deploy setup` from a shell. See
+  [docs/setup.md](docs/setup.md).
+- **Setup covers Amazon RDS, Aurora and Supabase.** A self-managed server with its own CA, a bastion host, and a
+  read replica source are set up by hand, with [docs/setup-manual.md](docs/setup-manual.md) and
+  [docs/read-replica.md](docs/read-replica.md).
+- **Each `--apply` saves the deploy file in MotherDuck.** The deploy tool saves a copy of the source's deploy
+  file, with its CA certificate files, in the table `cdc_deploy.deploy_files`: a new revision whenever the file
+  changes. `cdc-flight-deploy file <source>` prints the latest revision (`--revision N` an older one), and
+  `--out DIR` writes it to a folder ready to plan, so a lost deploy file can be recovered and a deploy rolled
+  back. As the Flights' owner, create the MotherDuck database `cdc_deploy` once
+  ([docs/upgrading.md](docs/upgrading.md#upgrading-to-050-the-deploy-file-in-motherduck)); until it exists, an
+  `--apply` still deploys the Flights. The deploy file's comments are now scanned for credentials too.
+- **The plan names what an update changes inside each Flight.** When a Flight's source code changes, the plan
+  lists each setting the `--apply` changes with it (the package, run logs, CA certificate, SSH tunnel,
+  dropped-column mode, owner settings), so a setting change can't pass as a package upgrade. Turning off a
+  Flight's run logs or its SSH tunnel is a warning in the plan: approving the plan approves it.
+- **Fixed: creating a replication slot could fail with `could not map filenode "…" to relation OID`**
+  (`filenumber` on PostgreSQL 16 and later). When another session created or rewrote a table while a new slot was
+  being made, PostgreSQL could leave the slot unable to decode it, and the run failed. Now the new slot is
+  dropped and created again, as for the race 0.4.0 already handles, up to three attempts. An existing slot that
+  reports this error is handled as before.
+- **The change log's key changes gain one nullable column.** Each Flight adds `key_changes.detail` (VARCHAR) to
+  an existing store the first time it runs on 0.5.0. For PostgreSQL sources it stays empty: it holds the column
+  name when a MySQL table is held for a value it can't store. Rolling back to 0.4.x is safe, since earlier
+  releases don't read the column. **Any update order works:** every 0.5.0 Flight adds the column before reading
+  it.
+- **Fixed: Flight runs setting up the same store at once could fail.** When two runs created a store's missing
+  tables or columns together (the first runs after an upgrade that adds mirror columns, or a new source's first
+  backfills), one failed with a catalog write-write conflict. Two first backfills of tables in the same schema
+  could also fail with `<table> already has an active backfill` though no other backfill existed, leaving the
+  table unbackfilled. Now each waits for the other's change (up to a minute) and goes on.
 - **Fixed: the "Delete source" action could drop a heartbeat table another source uses.** If two sources in the
   same PostgreSQL database shared the heartbeat table public.md_cdc_heartbeat (the default), deleting one dropped
   the table, or told a DBA to, and that broke the other source's ingest Flight. Now it deletes only the deleted
