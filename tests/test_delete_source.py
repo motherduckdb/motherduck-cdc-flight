@@ -31,7 +31,7 @@ from cdc_flight.core.log.ingest_log import IngestLog
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.flightlog import Run
-from cdc_flight.sources.postgres import capture_objects
+from cdc_flight.sources.postgres import capture, capture_objects
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.epoch import begin_epoch
 from cdc_flight.sources.postgres.preflight import query
@@ -393,9 +393,14 @@ def test_only_this_sources_slots_are_dropped(stores, populated):  # noqa: F811
     pending, kept = base + "_e7", [base + "2", base + "_e7x", base + "_e8", base + "_e9"]
     reader = None
     try:
-        for name in (pending, base + "2", base + "_e7x", base + "_e9"):
+        for name in (pending, base + "2", base + "_e7x"):
             create_slot(source.con, name)
         create_slot(source.con, base + "_e8", "test_decoding")  # not pgoutput
+        # The reader decodes, so its slot must survive PostgreSQL's decoding race with
+        # concurrent DDL: a reader whose walsender hits it disconnects, the slot turns
+        # droppable between the dry run and the real run, and the preview is rightly
+        # refused. capture.create_slot trial-decodes and recreates the slot on the race.
+        capture.create_slot(source.con, base + "_e9", publication=ingest.publication)
         reader = attach_reader(ingest, base + "_e9")  # a reader attached
         wait_active(source.con, base + "_e9")
         preview = go(populated, dry_run="1", **delete(ingest))
@@ -406,6 +411,7 @@ def test_only_this_sources_slots_are_dropped(stores, populated):  # noqa: F811
             ingest.heartbeat,
         }, preview
         assert not [d for d in preview["dba"] if base + "_e" in d or base + "2" in d], preview
+        wait_active(source.con, base + "_e9")  # still attached: else the refusal is right
         done = go(populated, preview_id=preview["preview_id"], **delete(ingest))
         assert done["status"] == "done", done
         assert confirmed(source, base) is None and confirmed(source, pending) is None
