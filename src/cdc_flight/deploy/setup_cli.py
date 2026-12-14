@@ -12,7 +12,8 @@ It runs the Setup Flight in MotherDuck, as the Flights' owner (motherduck_token 
 environment), and never runs setup's own logic. Each run's full result is read back from the
 run's log and printed, never written anywhere. An action that changes something is two
 invocations: without --preview it's the dry run, which changes nothing and prints the preview
-id (and, for start, the plan and its confirmation); the real run passes them back.
+id (and, for start, the plan and its confirmation); the real run passes them back. With
+--expect-user, it refuses to run as any other MotherDuck user, as the deploy tools do.
 
 No password, token or connection string is ever an argument: the database role's password goes
 only into psql and MotherDuck's secret form.
@@ -192,7 +193,21 @@ def parser():
     p.add_argument(
         "--wait", type=int, default=900, help="seconds to wait for the run (default 900)"
     )
+    p.add_argument(
+        "--expect-user",
+        help="the MotherDuck user the token must be (the Flights' owner): refuse any other",
+    )
     return p
+
+
+def check_user(con, expect_user):
+    """Refuse, before any statement that changes or runs anything, when the token isn't
+    `expect_user`'s (deploy_dive's check and words): a wrong token would act in another org."""
+    if expect_user is None:
+        return
+    user = con.execute("SELECT current_user").fetchone()[0]
+    if user != expect_user:
+        raise SetupError(f"connected as {user!r}, not --expect-user {expect_user!r}: refusing")
 
 
 def check_args(args):
@@ -258,6 +273,7 @@ def main(argv=None, con=None, create=None, out=sys.stdout, sleep=time.sleep):
         from cdc_flight.deploy.deploy_flights import connect
 
         con = connect()
+    check_user(con, args.expect_user)
     flight_id = find_flight(con)
     if flight_id is None:
         if args.action != "bootstrap":
