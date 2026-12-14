@@ -158,7 +158,7 @@ def test_without_the_setup_flight_only_bootstrap_runs():
     created = []
     con = Con([ok({"status": "done"})], flight=None)
 
-    def create(c):
+    def create(c, registered=None):
         created.append(c)
         return FLIGHT
 
@@ -296,3 +296,25 @@ def test_a_refused_run_says_so_without_echoing_the_error():
         "exceed MotherDuck's limit on a run's config."
     )
     assert "db.example.internal" not in str(e.value)
+
+
+def test_releases_order_numerically_with_candidates_before_their_release():
+    """PEP 440's order for the forms the stubs bake (X.Y.Z, X.Y.ZrcN), never string order;
+    anything else (a dev or local version) can't be compared."""
+    order = ["0.4.2", "0.5.0rc1", "0.5.0rc2", "0.5.0rc10", "0.5.0", "0.5.1", "0.10.0", "1.0.0rc1"]
+    keys = [setup_cli.release_key(v) for v in order]
+    assert keys == sorted(keys) and len(set(keys)) == len(keys)
+    assert sorted(order) != order  # string order would get these wrong
+    for other in ("0.5.0.dev3", "0.5.0+local", "0.5", "v0.5.0", "", None):
+        assert setup_cli.release_key(other) is None
+
+
+def test_only_bootstrap_creates_or_changes_the_setup_flight():
+    """Every other action runs the registered Flight as it is: no create, no update."""
+    con = Con([ok({"status": "ok"})])
+
+    def create(c, registered=None):
+        raise AssertionError("an action other than bootstrap reached create_flight")
+
+    code, _ = cli(["status"], con, create=create)
+    assert code == 0 and len(con.runs) == 1

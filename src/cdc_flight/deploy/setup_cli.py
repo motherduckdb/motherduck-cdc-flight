@@ -66,6 +66,20 @@ NO_FLIGHT = (
 )
 
 
+# A release as the stub bakes it (EXPECTED_VERSION): X.Y.Z, or X.Y.ZrcN before X.Y.Z.
+RELEASE = re.compile(r"(\d+)\.(\d+)\.(\d+)(?:rc(\d+))?")
+
+
+def release_key(version):
+    """An orderable key for a release, or None when `version` isn't X.Y.Z or X.Y.ZrcN."""
+    m = RELEASE.fullmatch(version) if isinstance(version, str) else None
+    if m is None:
+        return None
+    major, minor, patch, rc = m.groups()
+    final = rc is None
+    return int(major), int(minor), int(patch), final, int(rc or 0)
+
+
 class SetupError(SystemExit):
     """A refusal before any run: its message names the problem, never a value."""
 
@@ -92,13 +106,22 @@ def find_flight(con):
     return rows[0][0] if rows else None
 
 
-def create_flight(con):
-    """The org's Setup Flight, created from this installed release (setup_flight.definition):
-    owner-only, no schedule, no secret. An existing Flight of that name owned by this user (a
-    bootstrap that stopped before registering it, or one from a release whose bootstrap
-    registered nothing) is reused, never duplicated, and first brought to this release, so the
-    bootstrap that follows is this release's and registers it."""
-    from cdc_flight.deploy import deploy_flights, origin, setup_flight
+def create_flight(con, out=sys.stdout, registered=None):
+    """The org's Setup Flight for `setup bootstrap`, on this installed release
+    (setup_flight.definition): owner-only, no schedule, no secret.
+
+    - `registered` (cdc_ops.flights' id), when this user owns it: that Flight.
+    - Else an existing Flight of that name owned by this user (a bootstrap that stopped before
+      registering it, or one from a release whose bootstrap registered nothing), never
+      duplicated. A registered id that no longer names any Flight (deleted) falls through to
+      this, and the new Flight's bootstrap replaces the row.
+    - Else a new Flight.
+
+    An existing one is first brought to this release, so the bootstrap that follows is this
+    release's and registers it. Never downgrades: one on a newer release, or one whose release
+    can't be compared, is refused unchanged. A registered Flight another user owns is returned
+    unchanged: its bootstrap refuses this user."""
+    from cdc_flight.deploy import baked_changes, deploy_flights, origin, setup_flight
     from cdc_flight.deploy.deploy_flights import MD
 
     try:
@@ -116,7 +139,15 @@ def create_flight(con):
 
     # the release to pin, twice: the Flight runs the CLI's own installed release
     desired = setup_flight.definition(version, version)
-    found = mine()
+    if registered:
+        if registered in {r["flight_id"] for r in md.flights(owner_only=True)}:
+            found = [registered]
+        elif registered in {r["flight_id"] for r in md.flights(owner_only=False)}:
+            return registered
+        else:
+            found = mine()
+    else:
+        found = mine()
     reused = bool(found)
     if not found:
         md.create(desired)
@@ -134,7 +165,28 @@ def create_flight(con):
             )
         fields = deploy_flights.differences(desired, now)
         if fields:
+            baked = baked_changes.baked(now["source_code"]) or {}
+            flight, sha = baked.get("EXPECTED_VERSION"), baked.get("EXPECTED_SHA")
+            theirs, ours = release_key(flight), release_key(version)
+            # A commit pin bakes its checkout's pyproject version, the release it follows, so it
+            # ranks just above that release.
+            label = f"commit {sha[:12]} (version {flight})" if sha else f"release {flight}"
+            if theirs is None or ours is None:
+                raise SetupError(
+                    f"setup bootstrap: can't compare the Flight {setup_flight.NAME}'s {label} "
+                    f"with this client's release {version}, so it wasn't changed; run bootstrap "
+                    f"with a client of the Flight's release, or delete "
+                    f"{setup_flight.NAME}, then run bootstrap again"
+                )
+            if (*theirs, bool(sha)) > (*ours, False):
+                raise SetupError(
+                    f"setup bootstrap: the Flight {setup_flight.NAME} runs {label}, newer than "
+                    f"this client's release {version}; run bootstrap with a newer client, or "
+                    f"delete {setup_flight.NAME}, then run bootstrap again"
+                )
             md.update(found[0], desired, fields)
+            print(f"Updated the Flight {setup_flight.NAME} from {label} to release {version}.",
+                  file=out)  # fmt: skip
     return found[0]
 
 
@@ -277,10 +329,11 @@ def main(argv=None, con=None, create=None, out=sys.stdout, sleep=time.sleep):
 
         con = connect()
     flight_id = find_flight(con)
-    if flight_id is None:
-        if args.action != "bootstrap":
-            raise SetupError(NO_FLIGHT)
-        flight_id = (create or create_flight)(con)
+    if args.action == "bootstrap":
+        # only bootstrap, which the owner confirms, creates or changes the Setup Flight
+        flight_id = create(con, flight_id) if create else create_flight(con, out, flight_id)
+    elif flight_id is None:
+        raise SetupError(NO_FLIGHT)
     common = dict(source=args.source or "", confirm=args.confirm or "")
     if args.action == "bootstrap":
         runs = [config("bootstrap", visibility=args.visibility, confirm=args.confirm)]
