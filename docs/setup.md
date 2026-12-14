@@ -210,6 +210,9 @@ use the operations Dive's "Delete source" action instead.
   one Flight, only after the owner's yes to stop 0's list, from the stub above copied exactly, then checked with
   `MD_GET_FLIGHT`. If the org already has one, use it: look in `cdc_ops.flights` (source `*`, command
   `setup`), or, before `bootstrap` has created `cdc_ops`, for a Flight named `cdc-setup` (`MD_LIST_FLIGHTS`).
+- **Check whose token it is before any run.** With `cdc-flight-deploy setup`, pass `--expect-user` with the owner's
+  MotherDuck user. Through SQL or the MotherDuck connector, check that `md_user_info()` names the owner and the
+  organization stop 0 confirmed.
 - **Passwords:** Never ask for a password, token or connection string, and never accept one. If someone pastes one
   in the chat or a field, don't repeat it, and don't pass it to any tool or Flight. Tell them: "That looks like a
   password. I won't use it. Because it's now in this chat, set a new one: run `\password <role>` again as an
@@ -254,6 +257,8 @@ cdc-flight-deploy setup status
 - `draft` checks the answers file before any run, so a refused field never reaches the Flight's run history.
 - After each dry run, the client prints the exact command that runs it.
 - No password, token or connection string is ever an argument.
+- Pass `--expect-user <your MotherDuck user>`: the client then refuses to run unless the token is that user's, so a
+  token for another user or organization can't set up a source in the wrong place.
 
 ## Manual setup
 

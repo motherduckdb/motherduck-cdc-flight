@@ -28,6 +28,8 @@ class Con:
 
     def execute(self, sql, params=None):
         self.sql.append(sql)
+        if sql == "SELECT current_user":
+            return Rows([("owner",)])
         if sql == setup_cli.FIND:
             if self.flight is None:
                 raise RuntimeError("Catalog Error: Table with name flights does not exist")
@@ -296,3 +298,38 @@ def test_a_refused_run_says_so_without_echoing_the_error():
         "exceed MotherDuck's limit on a run's config."
     )
     assert "db.example.internal" not in str(e.value)
+
+
+def test_expect_user_refuses_another_user_before_anything_runs():
+    """--expect-user, as the deploy tools take it: a token for anyone else (another org's, say)
+    is refused before the Flight is looked up, created or run."""
+    con = Con([ok({"status": "done"})])
+    with pytest.raises(
+        SystemExit, match=r"^connected as 'owner', not --expect-user 'carlin_demo': refusing$"
+    ):
+        cli(["reach", "--source", "shop", "--expect-user", "carlin_demo"], con)
+    assert con.sql == ["SELECT current_user"] and con.runs == []
+    created = []
+    con = Con([], flight=None)
+    with pytest.raises(SystemExit, match="refusing"):
+        cli(
+            [
+                "bootstrap",
+                "--visibility",
+                "owner",
+                "--confirm",
+                "BOOTSTRAP Example",
+                "--expect-user",
+                "x",
+            ],
+            con,
+            create=lambda c: created.append(c),
+        )
+    assert created == [] and con.runs == []
+    # the right user runs as before; without the flag, nothing is checked
+    con = Con([ok({"status": "done"})])
+    assert cli(["reach", "--source", "shop", "--expect-user", "owner"], con)[0] == 0
+    assert con.sql[0] == "SELECT current_user" and len(con.runs) == 1
+    con = Con([ok({"status": "done"})])
+    assert cli(["reach", "--source", "shop"], con)[0] == 0
+    assert "SELECT current_user" not in con.sql
