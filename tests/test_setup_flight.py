@@ -339,10 +339,14 @@ def test_bootstrap_again_registers_a_setup_flight_an_earlier_bootstrap_left_unre
 
 
 def older_setup_flight(md, release):
+    """A Setup Flight from `release`, declaring one config key fewer than this release's (as a
+    release before a new key would): MotherDuck refuses a run that sends an undeclared key."""
     d = setup_flight.definition(release, release)
+    config = dict(d.config)
+    config.pop("CDC_ITEMS")
     return md.fake.add(
         d.name, source_code=d.source_code, requirements_txt=d.requirements_txt,
-        config=dict(d.config), max_runtime_sec=d.max_runtime_sec, metadata={"chart": d.chart},
+        config=config, max_runtime_sec=d.max_runtime_sec, metadata={"chart": d.chart},
     )  # fmt: skip
 
 
@@ -363,6 +367,7 @@ def test_the_cli_brings_an_unregistered_older_setup_flight_to_its_release_then_r
     now = md.fake.state(old)[1]
     new = setup_flight.definition("0.5.0rc2", "0.5.0rc2")
     assert (now["source_code"], now["requirements_txt"]) == (new.source_code, new.requirements_txt)
+    assert now["config"] == new.config and set(new.config) == set(setup_cli.KEYS)
     assert len(md.fake.flights_[old]["versions"]) == 2
     assert setup_cli.create_flight(md.real) == old  # already current: no further version
     assert len(md.fake.flights_[old]["versions"]) == 2
