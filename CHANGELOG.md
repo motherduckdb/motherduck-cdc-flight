@@ -3,6 +3,14 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## Unreleased
+
+- **Setup's start runs at most two backfills at once.** It splits a new source's tables into two lanes. Each
+  backfill starts its lane's next table when it ends, so the rest wait their turn, and a table that fails doesn't
+  hold up the tables behind it. The Setup Flight's `status` names a lane's next table if its lane stops. The
+  backfill Flight declares a new config key, `CDC_BACKFILL_QUEUE` ([docs/flights.md](docs/flights.md)), so plan and
+  apply each source once after upgrading: the plan shows `update: config` for its backfill Flight.
+
 ## 0.5.0rc1
 
 A release candidate for 0.5.0. It adds the "Setup" Flight, which takes a new PostgreSQL source from its setup

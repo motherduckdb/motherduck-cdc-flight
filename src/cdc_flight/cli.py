@@ -25,6 +25,7 @@ from cdc_flight.core.runtime.chain import (
     after_ingest,
     blank_to_unset,
     flag,
+    hand_off,
     kick_notifier,
     notify_flight,
     run_flight,
@@ -750,12 +751,54 @@ def compact_main():
             con.close()
 
 
+def has_generation(backfill, table):
+    """The table already has a backfill generation (any state): a lane skips it. False when it
+    can't tell (the handoff then goes ahead; a second backfill of an active generation resumes
+    it)."""
+    try:
+        relation_id = backfill.registered(table, append_ok=True)[0]
+        row = backfill.execute(
+            "SELECT count(*) FROM {m}generations WHERE relation_id=?", [relation_id]
+        ).fetchone()
+        return bool(row and row[0])
+    except Exception:
+        return False
+
+
+def handoff_failure(handed, failure, raised, table):
+    """The exit code after the lane's handoff, and its result line. A handoff that failed to
+    start the lane's next table, in a run that ended well otherwise, exits 3 with a
+    `handoff_failed` line naming this table and the next one. The run's own report stays as it
+    was: this table's backfill didn't fail, so it isn't reported or alerted as failed. The Setup
+    Flight's status names the lane's next table after 30 minutes. A run that already failed or
+    exited keeps its own exit."""
+    if not handed or handed[0] != "handoff_failed" or failure or raised is not None:
+        return None, None
+    return 3, dict(status="handoff_failed", table=table, next_table=handed[1])
+
+
+def lane_next(chain, managed, result, outcome, raised, abandon, con, source_stops, started):
+    """setup's lanes: exactly one handoff per run, after its final outcome. None when there's no
+    queue, the table's own chain re-triggered it (it continues the lane), the run abandoned, or it
+    stopped for the whole source (`source_stops`) before its table had an outcome. A run killed
+    at max runtime runs none of this: status's idle-lane rule is the backstop."""
+    if not chain.queue or managed is None or abandon or outcome == "triggered":
+        return None
+    if result is None and isinstance(raised, source_stops):
+        return None
+    return hand_off(chain, managed, lambda target, o: run_flight(con, target, o), started)
+
+
 def backfill_main(args):
     """One table per run. Flights pass inputs as config, so the table and the abandon
     flag also come from CDC_BACKFILL_TABLE and CDC_BACKFILL_ABANDON=1. Inside a Flight
     the run re-triggers itself (resume only) until the generation is published,
     failed or idle; see chain.after_backfill."""
+    from cdc_flight.core.apply.apply import FenceLost as ApplyFenceLost
+    from cdc_flight.core.backfill import table_set
     from cdc_flight.core.backfill.backfill import Backfill
+    from cdc_flight.core.log.ingest_common import FenceLost
+    from cdc_flight.core.log.retention_common import SourceDeleted
     from cdc_flight.core.ops import ops_apply
     from cdc_flight.core.ops.releases import record_release
     from cdc_flight.sources.postgres import ca as pg_ca
@@ -776,6 +819,9 @@ def backfill_main(args):
     con = duckdb.connect(f"md:{config.mirror_database}?attach_mode=single")
     started, totals, run_id, failure = time.monotonic(), {}, uuid.uuid4().hex, {}
     run, result, backfill = None, None, None
+    # The lane's handoff (setup's start): the source's managed tables, this run's chain outcome
+    # and any exception, read once in `finally` (lane_next).
+    managed, outcome, raised = None, None, None
     try:
         try:
             con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
@@ -787,6 +833,8 @@ def backfill_main(args):
                 raise SystemExit("CDC_BACKFILL_TYPES must be native or text")
             backfill.initialize(deadline=started + config.runtime_seconds)
             record_release(backfill.execute, "backfill", os.environ)  # D5: Flight only
+            if chain.queue:
+                managed = {name for name, _ in table_set.registered(backfill)}
             if abandon:
                 generation = backfill.abandon(table)
                 print(json.dumps(dict(status="abandoned", table=table, generation=generation)))
@@ -874,9 +922,21 @@ def backfill_main(args):
             )
             raise SystemExit(3)
     except BaseException as exc:
+        raised = exc
         failure = dict(status="failed", error=type(exc).__name__, step=run and run.failed_node)
         raise
     finally:
+        # Stopped for the whole source before the table had an outcome (deleted or deleting,
+        # another store or kind, a lost fence, refused config): the lane stops too.
+        source_stops = (SystemExit, ConfigError, errors.SourceMismatch, SourceDeleted, FenceLost,
+                        ApplyFenceLost)  # fmt: skip
+        handed = lane_next(
+            chain, managed, result, outcome, raised, abandon, con, source_stops,
+            lambda t: has_generation(backfill, t),
+        )  # fmt: skip
+        handoff_exit, handoff_line = handoff_failure(handed, failure, raised, table)
+        if handoff_line:
+            print(json.dumps(handoff_line))
         try:
             ops_apply.report_backfill(
                 con,
@@ -918,6 +978,8 @@ def backfill_main(args):
                 mirror=config.mirror_database,
             )
             con.close()
+    if handoff_exit:
+        raise SystemExit(handoff_exit)
 
 
 if __name__ == "__main__":

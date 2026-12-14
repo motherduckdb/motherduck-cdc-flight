@@ -363,7 +363,6 @@ def deploy_steps(
         apply=make_apply(con, run_id, source_id, user),
         run_preflight=make_run_preflight(con, user),
         trigger_backfill=make_trigger_backfill(con, user),
-        wait_started=make_wait_started(con),
         backfills_unconfirmed=make_backfills_unconfirmed(con),
         time_left=lambda: MAX_RUNTIME_S - RUNTIME_MARGIN_S - (time.monotonic() - started),
         mark_running=make_mark_running(con, user),
@@ -391,10 +390,17 @@ RUN_LOG_SQL = (
     "ORDER BY line_number DESC"
 )
 FLIGHT_OF_SQL = "SELECT flight_id FROM {ops}.main.flights WHERE source_id = ? AND command = ?"
-# status's fail-safe: the tables apply has seen started (a row that isn't not_started).
+# status's fail-safe, per table: started (a generation in backfill_status, or an apply_status row
+# that isn't not_started) and recently run (a backfill_runs row in the last 30 minutes).
 BACKFILL_SEEN_SQL = (
-    "SELECT schema_name || '.' || table_name FROM {ops}.main.apply_status "
-    "WHERE source_id = ? AND state IS DISTINCT FROM 'not_started'"
+    "SELECT u.t, "
+    "EXISTS (SELECT 1 FROM {ops}.main.apply_status a WHERE a.source_id = ? "
+    "AND a.schema_name || '.' || a.table_name = u.t AND a.state IS DISTINCT FROM 'not_started') "
+    "OR EXISTS (SELECT 1 FROM {ops}.main.backfill_status b WHERE b.source_id = ? "
+    "AND b.table_name = u.t), "
+    "EXISTS (SELECT 1 FROM {ops}.main.backfill_runs r WHERE r.source_id = ? "
+    "AND r.table_name = u.t AND r.written_at >= current_timestamp - INTERVAL 30 MINUTE) "
+    "FROM unnest(?::VARCHAR[]) AS u(t)"
 )
 SINCE_SQL = "SELECT current_timestamp - CAST(? AS TIMESTAMPTZ) >= INTERVAL 30 MINUTE"
 _SAMPLE_ID = "00000000-0000-0000-0000-000000000000"
@@ -403,7 +409,7 @@ START_STATEMENTS = {
     "run_status": (RUN_STATUS_SQL, [_SAMPLE_ID, 1]),
     "run_log": (RUN_LOG_SQL, [_SAMPLE_ID, 1]),
     "flight_of": (FLIGHT_OF_SQL, ["shop", "preflight"]),
-    "backfill_seen": (BACKFILL_SEEN_SQL, ["shop"]),
+    "backfill_seen": (BACKFILL_SEEN_SQL, ["shop", "shop", "shop", ["public.t"]]),
     "since": (SINCE_SQL, ["2026-12-11 00:00:00+00"]),
 }
 
@@ -413,8 +419,6 @@ START_PREFLIGHT_WAIT_S = 300
 START_POLL_S = 10
 # What start keeps back from the Flight's max_runtime for writing its result (time_left).
 RUNTIME_MARGIN_S = 30
-# A run that hasn't left these statuses hasn't started its work yet.
-RUN_WAITING = ("PENDING", "QUEUED")
 
 
 def _loaded(draft, *, held=False):
@@ -619,48 +623,56 @@ def make_run_preflight(con, user, *, wait=START_PREFLIGHT_WAIT_S, poll=START_POL
 
 
 def make_trigger_backfill(con, user):
-    def trigger_backfill(source_id, table):
-        """Start the backfill Flight for one table; it re-triggers itself until published.
-        Returns the run (flight id, run number), or None when it didn't start."""
+    def trigger_backfill(source_id, table, queue=()):
+        """Start the backfill Flight for one table, with its lane's other tables as its queue; it
+        re-triggers itself until published, then hands off to the next. Returns the run (flight
+        id, run number), or None when it didn't start. A backfill Flight from before the queue
+        key existed refuses the key (MD rejects an undeclared one): refused, naming that."""
         flight = _flight_of(con, source_id, "backfill", user)
         if flight is None:
             return None
-        row = con.execute(RUN_FLIGHT_SQL, [flight, ["CDC_BACKFILL_TABLE"], [table]]).fetchone()
+        keys, values = ["CDC_BACKFILL_TABLE", "CDC_BACKFILL_QUEUE"], [table, ",".join(queue)]
+        try:
+            row = con.execute(RUN_FLIGHT_SQL, [flight, keys, values]).fetchone()
+        except duckdb.InvalidInputException as exc:
+            if "CDC_BACKFILL_QUEUE" in str(exc) and "not defined" in str(exc):
+                raise Refused(
+                    "the backfill Flight is from an older release; apply the deploy file again"
+                ) from None
+            raise
         return (flight, row[0]) if row and row[0] is not None else None
 
     return trigger_backfill
 
 
-def make_wait_started(con, *, poll=START_POLL_S):
-    def wait_started(run, wait):
-        """Wait (at most `wait` seconds) until a triggered run has left PENDING/QUEUED, so start
-        triggers the next backfill only once this one is under way. True when it has."""
-        flight, number = run
-        deadline = time.monotonic() + wait
-        while True:
-            state = con.execute(RUN_STATUS_SQL, [flight, number]).fetchone()[0]
-            if state and state.removeprefix("RUN_STATUS_") not in RUN_WAITING:
-                return True
-            if time.monotonic() >= deadline:
-                return False
-            time.sleep(poll)
-
-    return wait_started
-
-
 def make_backfills_unconfirmed(con):
-    def backfills_unconfirmed(source_id, tables, *, since=None):
-        """The tables (of `tables`) apply hasn't seen started; None when `since` (start's done
-        time) is under 30 minutes ago."""
+    def backfills_unconfirmed(source_id, lanes, *, since=None):
+        """Per lane, its current table (the first not started) when the lane is idle: no table
+        of it has a backfill run in the last 30 minutes. None when `since` (start's done time)
+        is under 30 minutes ago."""
         if since is not None and not con.execute(SINCE_SQL, [since]).fetchone()[0]:
             return None
+        tables = [t for lane in lanes for t in lane]
         if not _attach(con, OPS):
-            return list(tables)
+            return [lane[0] for lane in lanes]
         sql = BACKFILL_SEEN_SQL.format(ops=quoted(OPS))
-        seen = {row[0] for row in con.execute(sql, [source_id]).fetchall()}
-        return [t for t in tables if t not in seen]
+        rows = con.execute(sql, [source_id, source_id, source_id, tables]).fetchall()
+        seen = {t: (bool(started), bool(recent)) for t, started, recent in rows}
+        return lane_rule(lanes, seen)
 
     return backfills_unconfirmed
+
+
+def lane_rule(lanes, seen):
+    """`seen`: table -> (started, run in the last 30 minutes). A lane's current table is flagged
+    when no table of the lane has run lately (a queued table rightly starts late while its lane
+    is busy)."""
+    out = []
+    for lane in lanes:
+        current = next((t for t in lane if not seen.get(t, (False, False))[0]), None)
+        if current is not None and not any(seen.get(t, (False, False))[1] for t in lane):
+            out.append(current)
+    return out
 
 
 def make_mark_running(con, user):

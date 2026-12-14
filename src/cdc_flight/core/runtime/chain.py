@@ -81,6 +81,9 @@ FLIGHT_CONFIG = {
         "CDC_BACKFILL_STALLED_RUNS",
         "CDC_BACKFILL_WAITING_RUNS",
         "CDC_BACKFILL_LAST_PROGRESS",
+        # The tables still to backfill after this one, in this lane (setup's start): see
+        # BackfillChain.queue and hand_off. "" = no queue.
+        "CDC_BACKFILL_QUEUE",
         NOTIFY_KEY,
     ),
     # An action Flight (action_flight.py) declares only its action's inputs: owner
@@ -244,6 +247,12 @@ CHAIN_STATE = (
 CARRIED = tuple(k for k in FLIGHT_CONFIG["backfill"] if k not in CHAIN_STATE)
 
 PROGRESS = re.compile(r"[0-9a-z_:]{0,256}")
+# A queued table name (the same shape setup's public body allows).
+QUEUED = re.compile(r"[A-Za-z_][A-Za-z0-9_$]{0,62}\.[A-Za-z_][A-Za-z0-9_$]{0,62}")
+# A lane's queue is bounded by its serialized size: a probe (2026-12-12) ran a Flight with a
+# 100 KB config value intact (1 MB failed), so 64 KB leaves a wide margin. Setup's start refuses
+# a plan whose lane would exceed it (queue_fits), before anything is deployed.
+QUEUE_MAX_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -275,6 +284,9 @@ class BackfillChain:
     waiting_runs: int = 0
     last_progress: str = ""
     carried: dict = field(default_factory=dict)
+    # CDC_BACKFILL_QUEUE, validated: the lane's tables after this one, in order. A plain
+    # re-trigger carries it unchanged (it's in `carried`); hand_off passes on the rest.
+    queue: tuple = ()
 
     @classmethod
     def from_env(cls, table, environ=None):
@@ -296,8 +308,70 @@ class BackfillChain:
             # A chain behaves like one long run: the operator's one-off overrides
             # (already validated by this run) carry into every re-triggered run.
             carried={k: environ[k] for k in CARRIED if environ.get(k, "") != ""},
+            queue=parse_queue(environ.get("CDC_BACKFILL_QUEUE", ""), table),
         )
         return chain
+
+
+def parse_queue(raw, table):
+    """CDC_BACKFILL_QUEUE: comma-separated `schema.table` names. Each must have the table shape,
+    and the whole value at most QUEUE_MAX_BYTES; duplicates and this run's own table are dropped. Config is
+    untrusted: hand_off also keeps only the source's managed tables."""
+    if raw == "":
+        return ()
+    names = [n.strip() for n in raw.split(",")]
+    if len(raw.encode()) > QUEUE_MAX_BYTES:
+        raise ConfigError(f"CDC_BACKFILL_QUEUE may be at most {QUEUE_MAX_BYTES} bytes")
+    if not all(QUEUED.fullmatch(n) for n in names):
+        raise ConfigError('CDC_BACKFILL_QUEUE must be comma-separated "schema.table" names')
+    seen, out = {table}, []
+    for name in names:
+        if name not in seen:
+            seen.add(name)
+            out.append(name)
+    return tuple(out)
+
+
+def queue_fits(queue):
+    """A lane's queue (the tables after its first) fits in CDC_BACKFILL_QUEUE."""
+    return len(",".join(queue).encode()) <= QUEUE_MAX_BYTES
+
+
+def hand_off(chain, managed, trigger, started=lambda table: False):
+    """A lane's next table: after this run's final outcome, when the table's own chain didn't
+    re-trigger it, start the queue's first managed table (a new generation) and pass on the
+    rest. Tables that aren't the source's managed tables are dropped (logged), and so are tables
+    that already have a generation (`started`): a duplicated lane (an ambiguous trigger, or a
+    queue on a manual run) then never backfills a table twice. Returns (outcome, table):
+    "empty", "no_flight_id", "handed_off" or "handoff_failed"."""
+    dropped = [t for t in chain.queue if t not in managed]
+    if dropped:
+        emit(event="queue_dropped", count=len(dropped))
+    rest = [t for t in chain.queue if t in managed]
+    while rest and started(rest[0]):
+        emit(event="queue_skipped_started", table=rest[0])
+        rest = rest[1:]
+    if not rest:
+        return "empty", None
+    if not chain.self_flight_id:
+        return "no_flight_id", rest[0]
+    overrides = {
+        **chain.carried,
+        "CDC_BACKFILL_TABLE": rest[0],
+        "CDC_BACKFILL_START": "1",
+        "CDC_BACKFILL_ABANDON": "",
+        "CDC_BACKFILL_STALLED_RUNS": "0",
+        "CDC_BACKFILL_WAITING_RUNS": "0",
+        "CDC_BACKFILL_LAST_PROGRESS": "",
+        "CDC_BACKFILL_QUEUE": ",".join(rest[1:]),
+    }
+    try:
+        run = trigger(chain.self_flight_id, overrides)
+    except Exception as exc:
+        emit(event="queue_handoff_failed", target="backfill", error=type(exc).__name__)
+        return "handoff_failed", rest[0]
+    emit(event="queue_handed_off", target="backfill", run=run, left=len(rest) - 1)
+    return "handed_off", rest[0]
 
 
 def run_flight(con, target, overrides=None):
