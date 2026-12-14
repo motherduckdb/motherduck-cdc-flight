@@ -382,8 +382,12 @@ def test_the_cli_never_reuses_another_flight_named_cdc_setup(md, monkeypatch):
 
     monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0rc2")
     other = md.fake.add(setup_flight.NAME, source_code="print('mine')\n")
-    with pytest.raises(setup_cli.SetupError, match="isn't a Setup Flight"):
+    with pytest.raises(setup_cli.SetupError) as refused:
         setup_cli.create_flight(md.real)
+    assert str(refused.value) == (  # the approved text, word for word
+        "setup bootstrap: the Flight cdc-setup isn't a Setup Flight; rename or delete it, then "
+        "run bootstrap again"
+    )
     assert md.fake.state(other)[1]["source_code"] == "print('mine')\n"
 
 

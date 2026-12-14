@@ -200,11 +200,9 @@ SOURCES = {
 }
 
 
-# One row per (source, command), written by scripts/deploy_flights.py --apply after a
+# One row per (source, command), written only by scripts/deploy_flights.py --apply after a
 # clean read-back: each deployed Flight's id, so the Dive and agents find a source's
-# Flights without knowing their names. A deploy replaces its source's rows. Source '*' holds
-# the org-wide Flights: the notifier's (its deploy) and the Setup Flight's (its bootstrap),
-# each replacing only its own row.
+# Flights without knowing their names. A deploy replaces its source's rows.
 FLIGHTS = {
     "flights": "source_id VARCHAR,command VARCHAR,flight_id VARCHAR,flight_name VARCHAR,"
     "flight_version INTEGER,package VARCHAR,package_version VARCHAR,written_at TIMESTAMPTZ,"
