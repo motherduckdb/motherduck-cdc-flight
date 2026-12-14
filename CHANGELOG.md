@@ -8,6 +8,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 A second release candidate for 0.5.0. In a new organization, 0.5.0rc1's "Setup" Flight couldn't get past its
 `bootstrap` action; this release fixes that. Setup's start now also runs at most two backfills at once.
 
+- **Fixed: setup's `bootstrap` now registers the "Setup" Flight** in `cdc_ops.flights`, where the operations Dive
+  and `cdc-flight-deploy setup` find it. Before, in a new org, every action after `bootstrap` stopped with "No
+  "Setup" Flight is registered", and the Dive's Setup view had no Flight to run. For an org set up with 0.5.0rc1,
+  run `cdc-flight-deploy setup bootstrap` again: it brings the existing "Setup" Flight to the new release and
+  registers it.
 - **`cdc-flight-deploy setup` takes `--expect-user`.** With it, the client refuses to run unless the MotherDuck token
   belongs to that user, as the deploy tools already do.
 - **Setup's start runs at most two backfills at once.** It splits a new source's tables into two lanes. Each
@@ -15,11 +20,6 @@ A second release candidate for 0.5.0. In a new organization, 0.5.0rc1's "Setup" 
   hold up the tables behind it. The Setup Flight's `status` names a lane's next table if its lane stops. The
   backfill Flight declares a new config key, `CDC_BACKFILL_QUEUE` ([docs/flights.md](docs/flights.md)), so plan and
   apply each source once after upgrading: the plan shows `update: config` for its backfill Flight.
-- **Fixed: setup's `bootstrap` now registers the "Setup" Flight** in `cdc_ops.flights`, where the operations Dive
-  and `cdc-flight-deploy setup` find it. Before, in a new org, every action after `bootstrap` stopped with "No
-  "Setup" Flight is registered", and the Dive's Setup view had no Flight to run. For an org set up with 0.5.0rc1,
-  run `cdc-flight-deploy setup bootstrap` again: it brings the existing "Setup" Flight to the new release and
-  registers it.
 
 ## 0.5.0rc1
 
