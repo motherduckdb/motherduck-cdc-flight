@@ -3,6 +3,14 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## Unreleased
+
+- **`cdc-flight-deploy setup bootstrap` never downgrades the "Setup" Flight.** It brings the org's "Setup" Flight
+  to the client's release, whether the Flight is already registered or found by its name, and prints one line when
+  it does. A Flight on a newer release, or on one the client can't compare, is refused and left unchanged: run
+  `bootstrap` with a newer client, or delete `cdc-setup` and run `bootstrap` again. To upgrade an org's "Setup"
+  Flight, run `cdc-flight-deploy setup bootstrap` with the new release's client: no other action changes the Flight.
+
 ## 0.5.0rc2
 
 A second release candidate for 0.5.0. In a new organization, 0.5.0rc1's "Setup" Flight couldn't get past its
