@@ -338,10 +338,11 @@ def test_bootstrap_again_registers_a_setup_flight_an_earlier_bootstrap_left_unre
     assert [r[2] for r in registry(md)] == [other]
 
 
-def older_setup_flight(md, release):
-    """A Setup Flight from `release`, declaring one config key fewer than this release's (as a
-    release before a new key would): MotherDuck refuses a run that sends an undeclared key."""
-    d = setup_flight.definition(release, release)
+def older_setup_flight(md, release, package=None):
+    """A Setup Flight from `release` (or pinned to the commit `package` at that version),
+    declaring one config key fewer than this release's (as a release before a new key would):
+    MotherDuck refuses a run that sends an undeclared key."""
+    d = setup_flight.definition(package or release, release)
     config = dict(d.config)
     config.pop("CDC_ITEMS")
     return md.fake.add(
@@ -362,19 +363,129 @@ def test_the_cli_brings_an_unregistered_older_setup_flight_to_its_release_then_r
     old = older_setup_flight(md, "0.5.0rc1")
     monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0rc2")
     assert setup_cli.find_flight(md.real) is None
-    assert setup_cli.create_flight(md.real) == old
+    printed = io.StringIO()
+    assert setup_cli.create_flight(md.real, out=printed) == old
+    assert printed.getvalue() == (
+        "Updated the Flight cdc-setup from release 0.5.0rc1 to release 0.5.0rc2.\n"
+    )
     assert [f["flight_id"] for f in md.fake.flights(True)] == [old]
     now = md.fake.state(old)[1]
     new = setup_flight.definition("0.5.0rc2", "0.5.0rc2")
     assert (now["source_code"], now["requirements_txt"]) == (new.source_code, new.requirements_txt)
     assert now["config"] == new.config and set(new.config) == set(setup_cli.KEYS)
     assert len(md.fake.flights_[old]["versions"]) == 2
-    assert setup_cli.create_flight(md.real) == old  # already current: no further version
+    printed = io.StringIO()
+    assert setup_cli.create_flight(md.real, out=printed) == old  # current: no further version
+    assert printed.getvalue() == ""
     assert len(md.fake.flights_[old]["versions"]) == 2
     code, out, _ = bootstrap_as(md, old)  # the run of that Flight, now on the new release
     assert (code, out["status"]) == (0, "done") and "registry" in out["created"], out
     assert registry(md) == [("*", "setup", old, setup_flight.NAME, "none")]
     assert setup_cli.find_flight(md.real) == old
+
+
+def test_the_cli_never_downgrades_a_newer_setup_flight(md, monkeypatch):
+    """An older client never brings a newer Setup Flight down to its own release: refused, with
+    both releases named, and the Flight unchanged."""
+    from cdc_flight.deploy import origin, setup_cli
+
+    newer = older_setup_flight(md, "0.5.1")
+    before = md.fake.state(newer)[1]
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0rc2")
+    with pytest.raises(setup_cli.SetupError) as refused:
+        setup_cli.create_flight(md.real)
+    assert str(refused.value) == (  # the approved text, word for word
+        "setup bootstrap: the Flight cdc-setup runs release 0.5.1, newer than this client's "
+        "release 0.5.0rc2; run bootstrap with a newer client, or delete cdc-setup, then "
+        "run bootstrap again"
+    )
+    assert md.fake.state(newer)[1] == before and len(md.fake.flights_[newer]["versions"]) == 1
+
+
+COMMIT = "0123456789abcdef0123456789abcdef01234567"
+
+
+def test_a_commit_pinned_setup_flight_ranks_above_its_versions_release(md, monkeypatch):
+    """A Flight pinned to a merged commit bakes that checkout's version (the release it follows):
+    a client of that same release would be a downgrade and is refused; a later release updates
+    it, saying so."""
+    from cdc_flight.deploy import origin, setup_cli
+
+    pinned = older_setup_flight(md, "0.5.0rc1", package=COMMIT)
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0rc1")
+    with pytest.raises(setup_cli.SetupError) as refused:
+        setup_cli.create_flight(md.real)
+    assert str(refused.value) == (
+        "setup bootstrap: the Flight cdc-setup runs commit 0123456789ab (version 0.5.0rc1), "
+        "newer than this client's release 0.5.0rc1; run bootstrap with a newer client, or "
+        "delete cdc-setup, then run bootstrap again"
+    )
+    assert len(md.fake.flights_[pinned]["versions"]) == 1
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0rc2")
+    printed = io.StringIO()
+    assert setup_cli.create_flight(md.real, out=printed) == pinned
+    assert printed.getvalue() == (
+        "Updated the Flight cdc-setup from commit 0123456789ab (version 0.5.0rc1) to release "
+        "0.5.0rc2.\n"
+    )
+    assert len(md.fake.flights_[pinned]["versions"]) == 2
+
+
+def test_bootstrap_brings_the_registered_setup_flight_to_its_release_too(md, monkeypatch):
+    """A registered Setup Flight goes through the same comparison as one found by name: an older
+    one is updated (saying so), a newer one is refused unchanged. Its id is kept, even after a
+    rename."""
+    from cdc_flight.deploy import origin, setup_cli
+
+    flight = older_setup_flight(md, "0.5.0rc2")
+    md.fake.flights_[flight]["summary"]["flight_name"] = "cdc-setup-renamed"
+    assert bootstrap_as(md, flight)[0] == 0  # registered
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0")
+    printed = io.StringIO()
+    assert setup_cli.create_flight(md.real, printed, setup_cli.find_flight(md.real)) == flight
+    assert printed.getvalue() == (
+        "Updated the Flight cdc-setup from release 0.5.0rc2 to release 0.5.0.\n"
+    )
+    assert md.fake.state(flight)[1]["requirements_txt"].strip() == "motherduck-cdc-flight==0.5.0"
+    assert [f["flight_id"] for f in md.fake.flights(True)] == [flight]
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0rc2")
+    with pytest.raises(setup_cli.SetupError, match="runs release 0.5.0, newer than"):
+        setup_cli.create_flight(md.real, io.StringIO(), flight)
+    assert len(md.fake.flights_[flight]["versions"]) == 2
+
+
+def test_bootstrap_with_a_registered_id_that_names_no_flight_uses_or_creates_one(md, monkeypatch):
+    """The registered Flight was deleted (as a refusal's hint says): bootstrap creates a new one,
+    whose bootstrap replaces the row. One another user owns is returned unchanged: its own
+    bootstrap refuses this user."""
+    from cdc_flight.deploy import origin, setup_cli
+
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0rc2")
+    made = setup_cli.create_flight(md.real, io.StringIO(), str(uuid.uuid4()))
+    assert [f["flight_id"] for f in md.fake.flights(True)] == [made]
+    theirs = md.fake.add(setup_flight.NAME, owner="someone-else")
+    assert setup_cli.create_flight(md.real, io.StringIO(), theirs) == theirs
+    assert len(md.fake.flights_[theirs]["versions"]) == 1
+
+
+def test_the_cli_refuses_a_setup_flight_whose_release_it_cant_compare(md, monkeypatch):
+    from cdc_flight.deploy import origin, setup_cli
+
+    flight = older_setup_flight(md, "0.5.0rc1")
+    version = md.fake.flights_[flight]["versions"][-1]
+    version["source_code"] = version["source_code"].replace(
+        "EXPECTED_VERSION = '0.5.0rc1'", "EXPECTED_VERSION = '0.5.0.dev3'"
+    )
+    assert "EXPECTED_VERSION = '0.5.0.dev3'" in version["source_code"]
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0rc2")
+    with pytest.raises(setup_cli.SetupError) as refused:
+        setup_cli.create_flight(md.real)
+    assert str(refused.value) == (  # the approved text, word for word
+        "setup bootstrap: can't compare the Flight cdc-setup's release 0.5.0.dev3 with this "
+        "client's release 0.5.0rc2, so it wasn't changed; run bootstrap with a client of the "
+        "Flight's release, or delete cdc-setup, then run bootstrap again"
+    )
+    assert len(md.fake.flights_[flight]["versions"]) == 1
 
 
 def test_the_cli_never_reuses_another_flight_named_cdc_setup(md, monkeypatch):
