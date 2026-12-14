@@ -46,7 +46,7 @@ The agent then says what setup creates:
 After the owner says yes, the agent:
 1. creates the "Setup" Flight, if the org doesn't have one yet ([below](#the-setup-flight));
 2. runs its `bootstrap` action, which creates `cdc_ops`, `cdc_deploy`, the `cdc_ops` share and the empty
-   operations Dive;
+   operations Dive, and registers the "Setup" Flight in `cdc_ops.flights`;
 3. runs `draft` with the answers: it stores them in `cdc_deploy` and generates the server checklist, the DBA
    script and the secret link. It connects to nothing.
 
@@ -116,8 +116,8 @@ main()
 
 - **From an agent with the MotherDuck connector:** `create_flight` with that source, then check it with
   `MD_GET_FLIGHT`.
-- **From a terminal:** `cdc-flight-deploy setup bootstrap` creates it from the installed release and runs
-  `bootstrap` ([below](#the-command-line-client)).
+- **From a terminal:** `cdc-flight-deploy setup bootstrap` creates it from the installed release, or brings an
+  existing one to that release, and runs `bootstrap` ([below](#the-command-line-client)).
 - **To upgrade it,** send the stub of the new release in its place (`update_flight`). See
   [upgrading.md](upgrading.md).
 

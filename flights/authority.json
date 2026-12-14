@@ -1361,6 +1361,18 @@
       "kind": "env",
       "module": "deploy.setup_flight",
       "function": "main",
+      "token": "MOTHERDUCK_FLIGHT_ID",
+      "slot": "flight_id",
+      "effect": "reads",
+      "commands": [
+        "setup"
+      ],
+      "note": "bootstrap registers this Setup Flight's own id in cdc_ops.flights (source '*', command 'setup')"
+    },
+    {
+      "kind": "env",
+      "module": "deploy.setup_flight",
+      "function": "main",
       "token": "<k>",
       "slot": "config",
       "effect": "reads",

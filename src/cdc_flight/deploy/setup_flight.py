@@ -107,7 +107,53 @@ def definition(package, version):
 # ---- the deploy-side steps -------------------------------------------------------------------
 
 
-def make_bootstrap(con):
+# The Setup Flight's registry row (spec: one per org, source '*', command 'setup'): the CLI
+# (setup_cli.FIND) and the Dive (flights.ts ORG_WIDE) find the Flight only through it.
+REGISTRY_SOURCE = "*"
+REGISTRY_COMMAND = "setup"
+
+
+def register_self(con, flight_id, user):
+    """Write this Setup Flight's cdc_ops.flights row, or keep it when it already names
+    `flight_id`: True when written. Only the ('*', 'setup') row is touched, never the
+    notifier's ('*', 'notify') row or any source's."""
+    from cdc_flight.deploy import origin
+    from cdc_flight.ops_schema import FLIGHTS
+
+    writer = ops.Ops(con, None, REGISTRY_SOURCE, OPS)
+    writer._schema(FLIGHTS)
+    key = [REGISTRY_SOURCE, REGISTRY_COMMAND]
+    writer.execute("BEGIN TRANSACTION")
+    try:
+        row = writer.execute(
+            "SELECT flight_id FROM {o}flights WHERE source_id = ? AND command = ?", key
+        ).fetchone()
+        if row is not None and row[0] == flight_id:
+            writer.execute("ROLLBACK")
+            return False
+        version = origin.version()
+        writer.execute("DELETE FROM {o}flights WHERE source_id = ? AND command = ?", key)
+        writer.execute(
+            "INSERT INTO {o}flights (source_id, command, flight_id, flight_name, package, "
+            "package_version, written_at, written_by, schedule, interval_s, schedule_since, "
+            "max_runtime_sec) VALUES (?, ?, ?, ?, ?, ?, current_timestamp, ?, 'none', NULL, "
+            "current_timestamp, ?)",
+            [*key, flight_id, NAME, version, version, user, MAX_RUNTIME_S],
+        )
+        writer.execute("COMMIT")
+    except BaseException:
+        try:  # a failed COMMIT or a lost connection has no transaction left to roll back
+            writer.execute("ROLLBACK")
+        except Exception:
+            pass
+        raise
+    return True
+
+
+def make_bootstrap(con, user=None, flight_id=None):
+    """`flight_id`: this run's own Flight (MOTHERDUCK_FLIGHT_ID), registered in cdc_ops.flights;
+    None outside a Flight."""
+
     def bootstrap(visibility, org):
         from cdc_flight.deploy import deploy_dive
 
@@ -118,6 +164,8 @@ def make_bootstrap(con):
                 deploy_dive.create_database(con, database)
         deploy_dive.create_schema(con, OPS)
         store.ensure(con)
+        if flight_id:
+            (created if register_self(con, flight_id, user) else already).append("registry")
         shares = con.execute(
             "SELECT url FROM MD_LIST_DATABASE_SHARES() WHERE name = ?", [OPS]
         ).fetchall()
@@ -337,15 +385,16 @@ def make_finalize(con, user, org):
 def deploy_steps(
     con, user, *, tls_probe, org, heartbeat_statement=None, publication_drop_statement=None,
     role_drop_statement=None, create_preflight=None, egress=None, run_id=None, source_id=None,
-    slot_drop_statement=None, started=None,
+    slot_drop_statement=None, started=None, self_flight=None,
 ):  # fmt: skip
-    """`started`: the run's time.monotonic() at its start, for start's time_left."""
+    """`started`: the run's time.monotonic() at its start, for start's time_left. `self_flight`:
+    this run's own Flight id, which bootstrap registers."""
     from cdc_flight.core.setup import egress as egress_table
 
     started = time.monotonic() if started is None else started
 
     return read_actions.Deploy(
-        bootstrap=make_bootstrap(con),
+        bootstrap=make_bootstrap(con, user, self_flight),
         secret_present=make_secret_present(con),
         create_preflight=create_preflight or make_create_preflight(con, user, org),
         finalize=make_finalize(con, user, org),
@@ -985,6 +1034,7 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
             slot_drop_statement=adapter.slot_drop_statement,
             create_preflight=create_preflight, egress=egress, run_id=run_id,
             source_id=inputs.source_id, started=started,
+            self_flight=environ.get("MOTHERDUCK_FLIGHT_ID") or None,
         )  # fmt: skip
         ctx = read_actions.Context(con, run_id, user, steps, LEASE_TTL_S)
         try:
