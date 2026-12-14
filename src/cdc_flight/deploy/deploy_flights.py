@@ -1003,12 +1003,19 @@ class MD:
         try:
             # A schedule unchanged since the last deploy keeps its schedule_since (kept in
             # SQL: a TIMESTAMPTZ fetched into Python needs pytz).
+            # The org-wide source '*' holds one row per org-wide Flight (the notifier's, the
+            # Setup Flight's): a deploy there replaces only its own commands' rows.
+            scope, scoped = "source_id = ?", [source]
+            if source == "*":
+                commands = sorted({row["command"] for row in rows})
+                scope += f" AND command IN ({', '.join('?' * len(commands)) or 'NULL'})"
+                scoped += commands
             writer.execute(
                 "CREATE OR REPLACE TEMP TABLE cdc_deploy_prev AS SELECT command, schedule, "
-                "schedule_since FROM {o}flights WHERE source_id = ?",
-                [source],
+                "schedule_since FROM {o}flights WHERE " + scope,
+                scoped,
             )
-            writer.execute("DELETE FROM {o}flights WHERE source_id = ?", [source])
+            writer.execute("DELETE FROM {o}flights WHERE " + scope, scoped)
             for row in rows:
                 writer.execute(
                     "INSERT INTO {o}flights (source_id, command, flight_id, flight_name, "

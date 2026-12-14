@@ -12,6 +12,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   hold up the tables behind it. The Setup Flight's `status` names a lane's next table if its lane stops. The
   backfill Flight declares a new config key, `CDC_BACKFILL_QUEUE` ([docs/flights.md](docs/flights.md)), so plan and
   apply each source once after upgrading: the plan shows `update: config` for its backfill Flight.
+- **Fixed: setup's `bootstrap` now registers the "Setup" Flight** in `cdc_ops.flights`, where the operations Dive
+  and `cdc-flight-deploy setup` find it. Before, in a new org, every action after `bootstrap` stopped with "No
+  "Setup" Flight is registered", and the Dive's Setup view had no Flight to run. For an org set up with 0.5.0rc1,
+  run `cdc-flight-deploy setup bootstrap` again: it brings the existing "Setup" Flight to the new release and
+  registers it.
 
 ## 0.5.0rc1
 

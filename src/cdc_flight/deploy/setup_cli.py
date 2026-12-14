@@ -21,6 +21,7 @@ only into psql and MotherDuck's secret form.
 
 import argparse
 import json
+import re
 import sys
 import time
 import uuid
@@ -57,6 +58,9 @@ LAST_LINES = (
     f"ORDER BY line_number DESC LIMIT {TAIL}"
 )
 
+# A Setup Flight's stub (build_flight.stub("setup", ...)): its first line and its command.
+SETUP_STUB = re.compile(r"\A# cdc_flight Flight stub\.(?s:.*)^COMMAND = 'setup'$", re.M)
+
 NO_FLIGHT = (
     'No "Setup" Flight is registered in cdc_ops.flights. Create it first: cdc-flight-deploy '
     'setup bootstrap --visibility owner|org --confirm "BOOTSTRAP <org>".'
@@ -92,8 +96,10 @@ def find_flight(con):
 def create_flight(con):
     """The org's Setup Flight, created from this installed release (setup_flight.definition):
     owner-only, no schedule, no secret. An existing Flight of that name owned by this user (a
-    bootstrap that stopped before registering it) is reused, never duplicated."""
-    from cdc_flight.deploy import origin, setup_flight
+    bootstrap that stopped before registering it, or one from a release whose bootstrap
+    registered nothing) is reused, never duplicated, and first brought to this release, so the
+    bootstrap that follows is this release's and registers it."""
+    from cdc_flight.deploy import deploy_flights, origin, setup_flight
     from cdc_flight.deploy.deploy_flights import MD
 
     try:
@@ -109,15 +115,27 @@ def create_flight(con):
             if r["flight_name"] == setup_flight.NAME
         ]
 
+    # the release to pin, twice: the Flight runs the CLI's own installed release
+    desired = setup_flight.definition(version, version)
     found = mine()
+    reused = bool(found)
     if not found:
-        # the release to pin, twice: the Flight runs the CLI's own installed release
-        md.create(setup_flight.definition(version, version))
+        md.create(desired)
         found = mine()
     if len(found) != 1:
         raise SetupError(
             f"setup bootstrap: expected one Flight named {setup_flight.NAME}, found {len(found)}"
         )
+    if reused:
+        now = deploy_flights.observed(*md.state(found[0]))
+        if SETUP_STUB.search(now["source_code"]) is None:
+            raise SetupError(
+                f"setup bootstrap: the Flight {setup_flight.NAME} isn't a Setup Flight; "
+                "rename or delete it, then run bootstrap again"
+            )
+        fields = deploy_flights.differences(desired, now)
+        if fields:
+            md.update(found[0], desired, fields)
     return found[0]
 
 

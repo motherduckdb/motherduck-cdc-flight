@@ -247,6 +247,17 @@ def test_bootstrap_creates_the_setup_flight_from_the_installed_release(monkeypat
             created.append(d)
             listed.append({"flight_id": FLIGHT, "flight_name": d.name})
 
+        def state(self, flight_id):  # the reused Flight is already on this release
+            d = created[-1]
+            return {"schedule_cron": None}, dict(
+                source_code=d.source_code, requirements_txt=d.requirements_txt, config=d.config,
+                flight_secret_names=[], max_runtime_sec=d.max_runtime_sec,
+                metadata={"chart": d.chart},
+            )  # fmt: skip
+
+        def update(self, flight_id, d, fields):
+            raise AssertionError(f"updated {fields}")
+
     monkeypatch.setattr(deploy_flights, "MD", MD)
     assert setup_cli.create_flight(object()) == FLIGHT
     assert [d.name for d in created] == [setup_flight.NAME]

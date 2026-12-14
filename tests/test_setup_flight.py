@@ -282,6 +282,129 @@ def test_bootstrap_creates_the_databases_share_and_dive_once(md):
     assert len(md.shares) == 1 and len(md.dives) == 1
 
 
+REAL_MD = deploy_flights.MD  # the md fixture patches deploy_flights.MD to FakeMD
+REAL_CONNECT = duckdb.connect  # and duckdb.connect to FakeMDCon
+SNAPSHOT = json.loads((ROOT / "dive" / "queries.snapshot.json").read_text())
+
+
+def registry(md):
+    return md.real.execute(
+        "SELECT source_id, command, flight_id, flight_name, schedule FROM cdc_ops.main.flights "
+        "ORDER BY source_id, command"
+    ).fetchall()
+
+
+def bootstrap_as(md, flight_id):
+    return run(
+        dict(CDC_ACTION="bootstrap", CDC_CONFIRM=f"BOOTSTRAP {ORG}", CDC_VISIBILITY="owner"),
+        MOTHERDUCK_FLIGHT_ID=flight_id,
+    )
+
+
+def test_bootstrap_registers_the_setup_flight_where_the_cli_and_the_dive_find_it(md):
+    """An empty org: bootstrap writes cdc_ops.flights ('*', 'setup', its own Flight id), once.
+    The CLI's next action (draft) finds the Flight through it, and so does the Dive's
+    actionFlights query (dive/src/flights.ts reads flights['*'].setup)."""
+    from cdc_flight.deploy import setup_cli
+
+    flight = str(uuid.uuid4())
+    assert setup_cli.find_flight(md.real) is None  # no cdc_ops yet
+    code, out, _ = bootstrap_as(md, flight)
+    assert (code, out["status"]) == (0, "done"), out
+    assert "registry" in out["created"]
+    assert registry(md) == [("*", "setup", flight, setup_flight.NAME, "none")]
+    code, again, _ = bootstrap_as(md, flight)
+    assert (code, again["status"], again["created"]) == (0, "already", [])
+    assert "registry" in again["already"] and len(registry(md)) == 1
+    assert setup_cli.find_flight(md.real) == flight
+    md.real.execute("DETACH cdc_ops")
+    with REAL_CONNECT() as con:
+        con.execute(f"ATTACH '{md.tmp / 'cdc_ops.duckdb'}' AS ops (READ_ONLY)")
+        rows = con.execute(SNAPSHOT["queries"]["actionFlights"]["all"]).fetchall()
+    assert rows == [("*", "setup", flight)]
+
+
+def test_bootstrap_again_registers_a_setup_flight_an_earlier_bootstrap_left_unregistered(md):
+    """An org bootstrapped by a release that wrote no registry row: running bootstrap again
+    from the same Flight registers it, and a recreated Setup Flight replaces the stale id."""
+    assert bootstrap(md)[0] == 0  # outside a Flight: no id to register
+    assert registry(md) == []
+    flight = str(uuid.uuid4())
+    code, out, _ = bootstrap_as(md, flight)
+    assert (code, out["status"], out["created"]) == (0, "done", ["registry"]), out
+    assert registry(md) == [("*", "setup", flight, setup_flight.NAME, "none")]
+    other = str(uuid.uuid4())
+    assert bootstrap_as(md, other)[1]["created"] == ["registry"]
+    assert [r[2] for r in registry(md)] == [other]
+
+
+def older_setup_flight(md, release):
+    """A Setup Flight from `release`, declaring one config key fewer than this release's (as a
+    release before a new key would): MotherDuck refuses a run that sends an undeclared key."""
+    d = setup_flight.definition(release, release)
+    config = dict(d.config)
+    config.pop("CDC_ITEMS")
+    return md.fake.add(
+        d.name, source_code=d.source_code, requirements_txt=d.requirements_txt,
+        config=config, max_runtime_sec=d.max_runtime_sec, metadata={"chart": d.chart},
+    )  # fmt: skip
+
+
+def test_the_cli_brings_an_unregistered_older_setup_flight_to_its_release_then_registers_it(
+    md, monkeypatch
+):
+    """An org with a cdc-setup Flight on an older stub and no registry row (an earlier release's
+    bootstrap wrote none): `setup bootstrap` from this client finds no row, reuses that Flight
+    after updating it to the client's release, and that release's bootstrap registers it. One
+    Flight, on the new release, under ('*', 'setup')."""
+    from cdc_flight.deploy import origin, setup_cli
+
+    old = older_setup_flight(md, "0.5.0rc1")
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0rc2")
+    assert setup_cli.find_flight(md.real) is None
+    assert setup_cli.create_flight(md.real) == old
+    assert [f["flight_id"] for f in md.fake.flights(True)] == [old]
+    now = md.fake.state(old)[1]
+    new = setup_flight.definition("0.5.0rc2", "0.5.0rc2")
+    assert (now["source_code"], now["requirements_txt"]) == (new.source_code, new.requirements_txt)
+    assert now["config"] == new.config and set(new.config) == set(setup_cli.KEYS)
+    assert len(md.fake.flights_[old]["versions"]) == 2
+    assert setup_cli.create_flight(md.real) == old  # already current: no further version
+    assert len(md.fake.flights_[old]["versions"]) == 2
+    code, out, _ = bootstrap_as(md, old)  # the run of that Flight, now on the new release
+    assert (code, out["status"]) == (0, "done") and "registry" in out["created"], out
+    assert registry(md) == [("*", "setup", old, setup_flight.NAME, "none")]
+    assert setup_cli.find_flight(md.real) == old
+
+
+def test_the_cli_never_reuses_another_flight_named_cdc_setup(md, monkeypatch):
+    from cdc_flight.deploy import origin, setup_cli
+
+    monkeypatch.setattr(origin, "installed_version", lambda: "0.5.0rc2")
+    other = md.fake.add(setup_flight.NAME, source_code="print('mine')\n")
+    with pytest.raises(setup_cli.SetupError) as refused:
+        setup_cli.create_flight(md.real)
+    assert str(refused.value) == (  # the approved text, word for word
+        "setup bootstrap: the Flight cdc-setup isn't a Setup Flight; rename or delete it, then "
+        "run bootstrap again"
+    )
+    assert md.fake.state(other)[1]["source_code"] == "print('mine')\n"
+
+
+def test_the_notifiers_deploy_keeps_the_setup_flights_row_and_the_other_way_round(md):
+    """Both org-wide Flights register under source '*': each write replaces only its own row."""
+    flight = str(uuid.uuid4())
+    assert bootstrap_as(md, flight)[0] == 0
+    notifier = dict(command="notify", id="n-1", name="cdc-notifier", version=1)
+    assert REAL_MD(md.real).register("*", [notifier], "notifier:x", "", OWNER) == "written"
+    assert [r[1:3] for r in registry(md)] == [("notify", "n-1"), ("setup", flight)]
+    assert REAL_MD(md.real).register("*", [dict(notifier, id="n-2")], "notifier:x", "", OWNER)
+    assert [r[1:3] for r in registry(md)] == [("notify", "n-2"), ("setup", flight)]
+    other = str(uuid.uuid4())
+    assert bootstrap_as(md, other)[0] == 0
+    assert [r[1:3] for r in registry(md)] == [("notify", "n-2"), ("setup", other)]
+
+
 def test_bootstrap_refuses_a_wrong_confirmation_before_creating_anything(md):
     code, out, _ = run(
         dict(CDC_ACTION="bootstrap", CDC_CONFIRM="BOOTSTRAP other", CDC_VISIBILITY="org")
