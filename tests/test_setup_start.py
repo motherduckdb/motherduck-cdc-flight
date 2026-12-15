@@ -1438,7 +1438,7 @@ def test_start_stops_with_t9_when_the_slot_still_waits(monkeypatch):
     out = _real(_ctx(deploy, monkeypatch))
     assert len([c for c in deploy.calls if c[0] == "preflight"]) == 2
     detail = out.full["detail"]
-    assert out.public["code"] == "start_failed_preflight"
+    assert out.public["code"] == "start_failed_waiting_for_primary"
     assert detail.startswith(T9)
     assert detail.endswith(write_actions.STOP_DISCARD)
     # No slot was created, so no WAL warning, and T9 replaces the fix-and-replan sentence.
@@ -1461,3 +1461,48 @@ def test_still_running_is_never_tried_again(monkeypatch):
     out = _real(_ctx(deploy, monkeypatch))
     assert len([c for c in deploy.calls if c[0] == "preflight"]) == 1
     assert "it may still finish" in out.full["detail"]
+
+
+# ---- a read replica's texts in start (T10, T11, T18 and the short wait) ----------------------------
+
+REPLICA_DRAFT = dict(DRAFT, answers=dict(DRAFT.get("answers") or {}, mode="replica"))
+
+
+def test_a_read_replicas_plan_names_the_slot_on_the_read_replica():
+    lines = plan_text.plan_lines(
+        steps=[], slot="md_cdc_shop", ingest_cron="*/3 * * * *", backfills=[], replica=True
+    )
+    assert (
+        "slot: creates the slot md_cdc_shop on the read replica, which holds WAL there until the ingest Flight reads it"
+        in lines
+    )
+    primary = plan_text.plan_lines(
+        steps=[], slot="md_cdc_shop", ingest_cron="*/3 * * * *", backfills=[]
+    )
+    assert (
+        "slot: creates the slot md_cdc_shop, which holds WAL until the ingest Flight reads it"
+        in primary
+    )
+
+
+def test_a_read_replicas_failed_start_names_the_slot_on_the_read_replica(monkeypatch):
+    deploy = Deploy(preflight=dict(status="failed", slot_created=True), registered=False)
+    out = _real(_ctx(deploy, monkeypatch, draft=REPLICA_DRAFT))
+    detail = out.full["detail"]
+    assert "possibly the slot md_cdc_shop on the read replica" in detail
+    assert (
+        " If the slot exists, it holds WAL on the read replica until the ingest Flight reads it, so "
+        "don't leave it long." in detail
+    )
+
+
+def test_a_short_slot_wait_blames_starts_time_not_the_primary(monkeypatch):
+    short = dict(WAITING, slot_wait=30)
+    deploy = Deploy(preflight=[short], registered=False, left=[500, 100])
+    out = _real(_ctx(deploy, monkeypatch, draft=REPLICA_DRAFT))
+    assert out.public["code"] == "start_failed_slot_wait_short"
+    assert out.full["detail"].startswith(
+        "Setup stopped at preflight: this run had too little time left to wait for the slot on the "
+        "read replica. Run start again."
+    )
+    assert out.full["detail"].endswith(write_actions.STOP_DISCARD)

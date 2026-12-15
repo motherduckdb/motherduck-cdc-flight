@@ -163,7 +163,7 @@ BEGIN
       has_table_privilege(current_user, v_hb, 'SELECT') AND has_table_privilege(current_user, v_hb, 'INSERT')
         AND has_table_privilege(current_user, v_hb, 'UPDATE'),
       format('This admin can''t write the heartbeat table %s, which %s owns, so the heartbeat job would '
-             'fail. As %s, run: GRANT SELECT, INSERT, UPDATE ON %s TO %s; then run this script again.',
+             'fail. As %s, run: GRANT SELECT, INSERT, UPDATE ON %s TO %I; then run this script again.',
              v_hb, v_owner, v_owner, v_hb, current_user));
   END IF;
   IF to_regclass('cron.job') IS NOT NULL THEN

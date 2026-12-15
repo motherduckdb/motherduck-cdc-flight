@@ -43,7 +43,9 @@ def _line(kind, text):
     return f"{kind}: {text}"
 
 
-def plan_lines(*, steps, slot, ingest_cron, backfills, rls_opt_in=(), check=(), deploy_file=None):
+def plan_lines(
+    *, steps, slot, ingest_cron, backfills, rls_opt_in=(), check=(), deploy_file=None, replica=False
+):
     """The public plan lines.
 
     - steps: the deploy plan's steps, dicts with command, action and fields, and optionally changes
@@ -74,7 +76,11 @@ def plan_lines(*, steps, slot, ingest_cron, backfills, rls_opt_in=(), check=(), 
         out.append(
             _line(
                 "slot",
-                f"creates the slot {slot}, which holds WAL until the ingest Flight reads it",
+                # A read replica's (T10, the user's approved wording, 2026-12-15).
+                f"creates the slot {slot} on the read replica, which holds WAL there until the ingest "
+                "Flight reads it"
+                if replica
+                else f"creates the slot {slot}, which holds WAL until the ingest Flight reads it",
             )
         )
     if backfills:

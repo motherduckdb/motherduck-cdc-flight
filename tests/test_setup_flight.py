@@ -186,6 +186,11 @@ class Probe:
     def slot_drop_statement(self, slot):
         return pg_setup.slot_drop_statement(slot)
 
+    def heartbeat_job_unschedule(self, source_id):
+        from cdc_flight.sources.postgres.heartbeat_job import unschedule_sql
+
+        return unschedule_sql(source_id)
+
     def tls_probe(self, host, port, ca_pem=None):
         self.calls.append((host, port))
         ok = self.code == "reach_ok"
@@ -901,3 +906,34 @@ def test_run_report_returns_none_while_an_unknown_status_lasts(tmp_path):
     con.run_states = ["STARTING"] * 1000
     assert setup_flight.make_run_report(con, wait=0.05, poll=0.01)(str(uuid.uuid4())) is None
     assert not any("MD_GET_FLIGHT_LOGS" in s for s in con.statements)
+
+
+def test_a_read_replicas_discard_lines_are_split_by_host():
+    """T12's headings: the slot on the read replica, then the job, publication, heartbeat and role on
+    the primary. The unschedule is the guarded block (nothing errors without pg_cron)."""
+    from types import SimpleNamespace
+
+    from cdc_flight.core.setup import read_actions
+    from cdc_flight.sources.postgres.heartbeat_job import unschedule_sql
+
+    ctx = SimpleNamespace(deploy=Probe())
+    draft = dict(answers=dict(mode="replica"))
+    _, _, default_role, text = read_actions._dba_lines(ctx, "shop", draft, slot=True)
+    lines = text.split("\n")
+    assert default_role
+    assert lines[0] == (
+        "-- On the read replica, as the CDC role or a role with replication (on RDS, rds_replication):"
+    )
+    assert lines[1].startswith("SELECT pg_drop_replication_slot")
+    at = lines.index("-- On the primary, as the admin that ran the setup script:")
+    primary = "\n".join(lines[at + 1 :])
+    assert primary.startswith(unschedule_sql("shop"))
+    assert primary.index('DROP PUBLICATION IF EXISTS "md_cdc_shop_pub";') < primary.index(
+        "DROP ROLE"
+    )
+    # Before preflight, no slot line and no read replica heading.
+    _, _, _, early = read_actions._dba_lines(ctx, "shop", draft, slot=False)
+    assert early.startswith("-- On the primary, as the admin that ran the setup script:\n")
+    # A primary's lines are unchanged: no headings, no job.
+    _, _, _, primary_mode = read_actions._dba_lines(ctx, "shop", dict(answers={}), slot=True)
+    assert "-- On the" not in primary_mode and "cron" not in primary_mode

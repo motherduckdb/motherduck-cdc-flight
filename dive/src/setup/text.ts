@@ -81,6 +81,9 @@ export const DONE_ITEMS = { flights: 'the Flights', slot: 'the slot', ingest: 't
 /** Before preflight registered the source, the slot may not exist (APPROVED, user 2026-12-15). */
 export const slotPossible = (source: string) => `possibly the slot md_cdc_${source}`;
 export const WAL_WARNING_POSSIBLE = 'If the slot exists, it holds WAL on your server until the ingest Flight reads it, so don’t leave it long.';
+/** A read replica's (T11, T18: APPROVED, user 2026-12-15). */
+export const slotPossibleReplica = (source: string) => `possibly the slot md_cdc_${source} on the read replica`;
+export const WAL_WARNING_POSSIBLE_REPLICA = 'If the slot exists, it holds WAL on the read replica until the ingest Flight reads it, so don’t leave it long.';
 
 /** The failed-start text's WAL sentence (APPROVED): only when the slot exists and the ingest Flight is off. */
 export const WAL_WARNING = 'The slot holds WAL on your server until the ingest Flight reads it, so don’t leave it long.';
@@ -90,9 +93,19 @@ export const WAL_WARNING = 'The slot holds WAL on your server until the ingest F
  * <reason> is in the owner-only result, which the Dive can't read, so the Dive names the
  * step only; "I'll show you the plan again" becomes the page's own button.
  */
-export const failedText = (step: string, done: string, wal: boolean, registered: boolean) =>
-  `Setup stopped at ${step}.${done ? ` Already done: ${done}.` : ''}${wal ? ` ${registered ? WAL_WARNING : WAL_WARNING_POSSIBLE}` : ''} Fix the cause, then use `
+export const failedText = (step: string, done: string, wal: boolean, registered: boolean, replica = false) =>
+  `Setup stopped at ${step}.${done ? ` Already done: ${done}.` : ''}${wal ? ` ${registered ? WAL_WARNING : replica ? WAL_WARNING_POSSIBLE_REPLICA : WAL_WARNING_POSSIBLE}` : ''} Fix the cause, then use `
   + `"Plan and start" again to approve a new plan; what’s already done shows as unchanged. ${registered ? STOP_REGISTERED : STOP_UNREGISTERED}`;
+
+/** A read replica's slot that still waited when start stopped (APPROVED, user 2026-12-15): the
+ * approved agent text (T9) with the page's button for "run start again"; or start's own time cut
+ * the wait short. No slot exists, so no WAL sentence. */
+export const WAITING: Record<string, string> = {
+  start_failed_waiting_for_primary: 'Setup stopped at preflight: the slot on the read replica waits for the primary to log a standby snapshot. Check that the heartbeat job runs on the primary, or have the DBA run SELECT pg_log_standby_snapshot(); there once no transaction is open, then use "Plan and start" again.',
+  start_failed_slot_wait_short: 'Setup stopped at preflight: this run had too little time left to wait for the slot on the read replica. Use "Plan and start" again.',
+};
+export const waitingText = (text: string, done: string, registered: boolean) =>
+  `${text}${done ? ` Already done: ${done}.` : ''} ${registered ? STOP_REGISTERED : STOP_UNREGISTERED}`;
 
 /** The failed start's last sentence, by registration (APPROVED): "Delete source" needs a
  * registered source; before that, the agent discards the setup. */
@@ -103,8 +116,11 @@ export const STOP_UNREGISTERED = 'To stop instead, ask the agent beside this Div
 export const NEXT: Record<string, string> = {
   s0_answers: 'The owner answers the setup questions with the agent beside this Dive, which then drafts the setup.',
   a_server: 'A server admin applies the server checklist (the agent beside this Dive has it) and restarts the server. Then use "Test the connection".',
+  // a read replica's (APPROVED, user 2026-12-15)
+  a_server_replica: 'An admin makes the server checklist’s changes on both instances: the primary and the read replica. Then use "Test the connection".',
   back_to_a: 'Back to the server checklist: {items}. After an admin fixes them, the DBA runs the setup script again.',
   b_no_secret: 'The DBA runs the setup script (the agent beside this Dive has it), then enters the database role’s password in the MotherDuck secret {secret}. This page shows when the secret exists.',
+  b_no_secret_replica: 'The DBA runs the setup script on the primary, then types the role’s password into the secret form for {secret}. This page shows when the secret exists.',
   b_secret: 'The secret {secret} exists. Use "Check the database".',
   check_failed: 'The check found items to fix: {items}. The DBA fixes them (the setup script can be run again), then use "Check the database" again.',
   check_waiting: 'The check is still running. Use "Check the database" again in a minute.',
