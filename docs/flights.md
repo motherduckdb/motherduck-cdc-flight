@@ -729,8 +729,14 @@ The other keys are optional:
   `rehearsal`,
   each a setting or a count, never a name) and a full report for the owner (each table's key, identity, TOAST
   columns and row-level security, and the address the server sees the Flight connect from). It's for a source
-  being set up, on a primary only. `slot_leftover` fails while the source's slot already exists (an earlier
-  setup's): preflight would adopt it without recording that it created it.
+  being set up. `slot_leftover` fails while the source's slot already exists (an earlier
+  setup's): preflight would adopt it without recording that it created it. On a read replica
+  (`CDC_HEARTBEAT_WRITER=external`) the items are read on the replica, which needs PostgreSQL 16 or later, and
+  add `replica` (the host is a standby), `feedback` (`hot_standby_feedback`), `endpoint` (the replica
+  instance's own endpoint), `upstream_slot` (`primary_slot_name`, a warning) and `heartbeat` (the primary's
+  heartbeat job's row arrives on the replica, younger than three heartbeat intervals; a row too old, in
+  the future or unreadable is read again one interval plus 15 seconds later, and passes if it changed).
+  The rehearsal there skips creating the slot.
 - Backfill: covered in the backfill section below.
 
 Every value is validated as untrusted input. A bad value exits with a message naming

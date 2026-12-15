@@ -106,8 +106,13 @@ LEFT_NAMED_ROLE = (
     "so setup leaves it and its grants in place, because another source may use it."
 )
 # The server checklist items report mode shares with the setup checklist: failing, they send
-# setup back to stop A.
-SERVER_ITEMS = ("wal_level", "slots", "senders")
+# setup back to stop A. `version` and `feedback` are a read replica's (version 16 or later there).
+SERVER_ITEMS = ("version", "wal_level", "feedback", "slots", "senders")
+# A read replica's items that mean a wrong answer, not a server setting: the host answered is a
+# primary (`replica`), or a cluster, reader or proxy endpoint, an Aurora reader, or one whose
+# sessions reach different servers (`endpoint`). Failing, they send setup back to the answers:
+# the owner drafts again with the read replica instance's own endpoint.
+ANSWER_ITEMS = ("replica", "endpoint")
 # What a previewed action's preview promises (flights/actions.json's decision_fields).
 DECISION_FIELDS = {
     "draft": ("draft_sha256",),
@@ -294,6 +299,8 @@ def reach(ctx, inputs, *, current_stop=None):
 def _classify(report, egress_item):
     """check's verdict from report mode's items: (code, stop, next_actor, failing_items)."""
     items = {i["id"]: i for i in report["check"]}
+    if any(not items.get(i, {}).get("ok", True) for i in ANSWER_ITEMS):
+        return "check_failed", "s0_answers", "owner", []
     failing_server = [i for i in SERVER_ITEMS if not items.get(i, {}).get("ok", True)]
     if failing_server:
         return "check_failed", "a_server", "admin", failing_server
@@ -359,6 +366,12 @@ def _checked(ctx, inputs, draft, flight_id, secret):
     code, stop, actor, failing = _classify(report, egress)
     items = [*report["check"], egress]
     full = dict(status="done", action="check", code=code, report=report, egress=egress["value"])
+    # A read replica's failing items carry the owner's text (preflight's report, full.texts): the
+    # stop's reason, first the answers', then the heartbeat's.
+    texts = (report.get("full") or {}).get("texts") or {}
+    said = [texts[i] for i in (*ANSWER_ITEMS, "heartbeat") if texts.get(i)]
+    if said:
+        full["text"] = " ".join(said)
     if code == "check_ok":
         # The deploy file, now that the publication's keyed tables are known: a new revision.
         tables = [tuple(t["table"].split(".", 1)) for t in report["full"]["tables"] if t["ok"]]

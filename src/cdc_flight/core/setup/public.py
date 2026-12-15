@@ -41,7 +41,11 @@ CODES = (
 STATUSES = ("done", "already", "would", "refused", "busy", "waiting", "failed")
 ACTIONS = ("bootstrap", "draft", "reach", "check", "status", "discard", "start")
 # The setup checklist's item ids (sources/postgres/setup.py): failing_items and back_to=A.
-CHECKLIST_IDS = ("wal_level", "ipv4", "wal_cap", "slots", "senders", "restart", "network")
+# `version` and `feedback` are a read replica's (check sends them back to stop A).
+CHECKLIST_IDS = (
+    "wal_level", "ipv4", "wal_cap", "slots", "senders", "restart", "network", "version",
+    "feedback",
+)  # fmt: skip
 CA_LABELS = ("Amazon RDS", "Supabase")
 PLAN_KINDS = ("flight", "slot", "schedule", "backfill", "rls", "check", "deploy_file", "dive")
 
@@ -58,6 +62,12 @@ CHECK_VALUES = {
     "tables": _COUNT,
     "rehearsal": None,
     "egress": re.compile(r"match|unlisted"),
+    # A read replica's (preflight's STANDBY_REPORT_ITEMS).
+    "replica": None,
+    "feedback": re.compile(r"on|off"),
+    "endpoint": None,
+    "upstream_slot": None,
+    "heartbeat": re.compile(r"fresh|clock_skew|unknown|stale|missing"),
 }
 IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 SLUG = re.compile(r"[A-Za-z0-9_.-]{1,64}")
