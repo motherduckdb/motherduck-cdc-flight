@@ -18,6 +18,28 @@ runner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runner)
 
 
+# The watchdog's timings in these tests (supervise's soft, force and limit), and its poll step
+# (supervise_all sleeps at most 0.1 s between checks).
+SOFT, FORCE, LIMIT, POLL = 0.4, 0.7, 1.0, 0.1
+# supervise returns by LIMIT + POLL of the test process's own time. A loaded CI runner can stall
+# that process (once, a PG13 shard: 2.008 s for a 0.8 s case), so the bound allows SLACK more;
+# a watchdog that waited for a stuck child would take the child's 30 s.
+SLACK = 3.0
+BOUND = LIMIT + POLL + SLACK
+# Each stuck child prints its pid first: its process group (start_new_session) must be gone.
+PID = "import os; print(os.getpid(), flush=True); "
+
+
+def group_gone(pid, wait=1.0):
+    """The group is gone, or goes within `wait` (a SIGKILLed group can take a moment to reap)."""
+    deadline = time.monotonic() + wait
+    while runner.group_alive(pid):
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.02)
+    return True
+
+
 def run(script, tmp_path):
     log = tmp_path / "child.log"
     start = time.monotonic()
@@ -27,9 +49,9 @@ def run(script, tmp_path):
             env=os.environ.copy(),
             output=output,
             started=start,
-            soft=0.4,
-            force=0.7,
-            limit=1.0,
+            soft=SOFT,
+            force=FORCE,
+            limit=LIMIT,
         )
     return code, cancelled, time.monotonic() - start, log.read_text()
 
@@ -42,17 +64,21 @@ def test_success_is_green_and_a_failed_child_is_not(tmp_path):
 @pytest.mark.parametrize(
     "script",
     [
-        "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)",
-        "import signal,time; signal.signal(signal.SIGTERM, lambda *a: time.sleep(30)); time.sleep(30)",
+        PID + "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)",
+        PID
+        + "import signal,time; signal.signal(signal.SIGTERM, lambda *a: time.sleep(30)); time.sleep(30)",
         # The worker survives its controller; the outer supervisor still owns its group.
-        'import subprocess,sys; subprocess.Popen([sys.executable,"-c","import time; time.sleep(30)"])',
+        PID
+        + 'import subprocess,sys; subprocess.Popen([sys.executable,"-c","import time; time.sleep(30)"])',
     ],
 )
 def test_watchdog_bounds_a_stuck_call_or_teardown_or_orphan(script, tmp_path):
     code, cancelled, elapsed, text = run(script, tmp_path)
     assert code == 124 and cancelled
-    assert elapsed < 2
+    assert elapsed < BOUND, (elapsed, BOUND)
     assert "stop" in text
+    pid = int(text.split()[0])
+    assert group_gone(pid), f"the stuck child's process group {pid} outlived the watchdog"
 
 
 def test_resource_journal_retains_only_unreleased_names(tmp_path):
