@@ -92,10 +92,10 @@ def heartbeat_users(pg, heartbeat, publication, source_id):
 
 
 def observe_objects(pg, config):
-    """Read only: the database, whether this role can replicate, every slot as
-    {name: (plugin, database, active, retained bytes)}, and this role's USAGE on the
-    publication's and the heartbeat table's owners ([] when the object is absent)."""
-    database = query(pg, "SELECT current_database()")[0][0]
+    """Read only: the database, the role this source connects as, whether it can replicate,
+    every slot as {name: (plugin, database, active, retained bytes)}, and this role's USAGE on
+    the publication's and the heartbeat table's owners ([] when the object is absent)."""
+    database, role = query(pg, "SELECT current_database(), current_user")[0]
     replication = query(pg, CAN_REPLICATE)[0][0]
     slots = {
         name: (plugin, db, active, retained)
@@ -122,6 +122,7 @@ def observe_objects(pg, config):
         shared = dict(publications=others, rows=rows)
     return dict(
         database=database,
+        role=role,
         can_replicate=replication,
         slots=slots,
         publication=publication,
