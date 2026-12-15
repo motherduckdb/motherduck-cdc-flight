@@ -67,12 +67,13 @@ BEGIN
     INSERT INTO md_cdc_setup_existing (item, ok, detail) VALUES ('role',
       NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolbypassrls) AND r.rolcanlogin
         AND NOT EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
-                        WHERE m.member = r.oid AND g.rolname <> 'rds_replication')
+                        WHERE m.member = r.oid
+                          AND g.rolname NOT IN ('rds_replication', 'pg_read_all_stats'))
         -- It owns nothing, in any database: the CDC role is only ever granted to.
         AND NOT EXISTS (SELECT 1 FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass
                         AND d.refobjid = r.oid AND d.deptype = 'o'),
       'it exists: it must be a login role with no SUPERUSER, CREATEROLE, CREATEDB or BYPASSRLS, '
-      'no role membership but rds_replication, and no objects of its own');
+      'no role membership but rds_replication or pg_read_all_stats, and no objects of its own');
   ELSE
     INSERT INTO md_cdc_setup_existing (item, ok, detail) VALUES ('role_create',
       coalesce((SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user), false),
