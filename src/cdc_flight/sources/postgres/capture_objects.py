@@ -283,8 +283,13 @@ def role_drop_statement(role):
     """The default role's drop, behind an ownership guard that raises, so the script stops under
     psql's ON_ERROR_STOP if the role owns anything. DROP OWNED then revokes its grants and drops
     the policies that name only it; a privilege left in another database makes DROP ROLE refuse.
-    Only a plain identifier is accepted (the same rule as the heartbeat's names), and the body is
-    dollar-quoted by dollar_quote."""
+    DROP OWNED needs the privileges of the role, which an admin that isn't a superuser (CREATEROLE,
+    or RDS's master user) doesn't have, even for a role it created: so unless the admin already
+    has them, the block first grants the role to the admin. PostgreSQL 16 and later allow that
+    grant only with ADMIN OPTION on the role, which the role's creator has; DROP ROLE needs the
+    same. Any failure rolls the whole block back, the grant included. Only a plain identifier is
+    accepted (the same rule as the heartbeat's names), and the body is dollar-quoted by
+    dollar_quote."""
     if not _ROLE.fullmatch(role or ""):
         raise ValueError("the role to drop must be a plain identifier: [a-z][a-z0-9_]{0,62}")
     name = "'" + role.replace("'", "''") + "'"
@@ -296,6 +301,9 @@ def role_drop_statement(role):
         f"               WHERE r.rolname = {name} AND d.refclassid = 'pg_authid'::regclass"
         " AND d.deptype = 'o') THEN\n"
         f"      RAISE EXCEPTION 'the role % owns objects: not dropping it', {name};\n"
+        "    END IF;\n"
+        f"    IF NOT pg_has_role(current_user, {name}, 'USAGE') THEN\n"
+        f"      EXECUTE format('GRANT %I TO %I', {name}, current_user);\n"
         "    END IF;\n"
         f"    EXECUTE 'DROP OWNED BY {quoted}';\n"
         f"    EXECUTE 'DROP ROLE {quoted}';\n"

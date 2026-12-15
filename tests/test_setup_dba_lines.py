@@ -6,6 +6,7 @@ import uuid
 
 import psycopg2
 import pytest
+from psycopg2.extensions import make_dsn
 
 from cdc_flight.sources.postgres import capture_objects as pg_setup
 
@@ -66,6 +67,79 @@ def test_the_role_block_stops_on_a_role_that_owns_something(role):
     with pytest.raises(psycopg2.errors.RaiseException, match=f"the role {name} owns objects"):
         run(con, pg_setup.role_drop_statement(name))
     assert role_exists(con, name)
+
+
+@pytest.fixture
+def admins(private_pg_database):
+    """Two admins that aren't superusers (CREATEROLE, like RDS's master user): `creator` creates
+    the role as the DBA's setup script does and grants it access; `other` didn't create it."""
+    tag = uuid.uuid4().hex[:8]
+    name, names = f"cdc_dl_{tag}", (f"adm_dl_{tag}", f"adm_dl_{tag}_b")
+    password = uuid.uuid4().hex
+    root = admin(private_pg_database)
+    cons = []
+    try:
+        for login in names:
+            run(root, f"CREATE ROLE \"{login}\" LOGIN CREATEROLE PASSWORD '{password}'")
+            run(root, f'GRANT CREATE ON SCHEMA public TO "{login}"')
+        cons = [
+            admin(make_dsn(private_pg_database, user=login, password=password)) for login in names
+        ]
+        run(
+            cons[0],
+            f'CREATE ROLE "{name}" LOGIN',
+            "CREATE TABLE public.orders(id int PRIMARY KEY)",
+            f'GRANT SELECT ON public.orders TO "{name}"',
+            f'GRANT USAGE ON SCHEMA public TO "{name}"',
+        )
+        yield root, cons[0], cons[1], name
+    finally:
+        for con in cons:
+            con.close()
+        for login in (name, *names):
+            if role_exists(root, login):
+                run(
+                    root,
+                    f'REASSIGN OWNED BY "{login}" TO CURRENT_USER',
+                    f'DROP OWNED BY "{login}"',
+                    f'DROP ROLE "{login}"',
+                )
+        root.close()
+
+
+def member(con, role, of):
+    with con.cursor() as cur:
+        cur.execute(
+            "SELECT count(*) FROM pg_auth_members m JOIN pg_roles r ON r.oid = m.roleid "
+            "JOIN pg_roles g ON g.oid = m.member WHERE r.rolname = %s AND g.rolname = %s",
+            [of, role],
+        )
+        return bool(cur.fetchone()[0])
+
+
+@pytest.mark.postgres
+def test_the_role_block_runs_as_the_admin_that_created_the_role(admins):
+    """DROP OWNED needs the role's privileges, which a CREATEROLE admin doesn't have even for a
+    role it created (on every major): the block grants the role to the admin first."""
+    root, creator, _, name = admins
+    run(creator, pg_setup.role_drop_statement(name))
+    assert not role_exists(root, name)
+    run(creator, pg_setup.role_drop_statement(name))  # again: nothing to drop, no error
+
+
+@pytest.mark.postgres
+def test_the_role_block_as_an_admin_that_cant_drop_it_changes_nothing(admins):
+    """An admin that didn't create the role can't drop it (16+: no ADMIN OPTION; earlier: the
+    creator's grants stay). The block fails as a whole: the role stays, with no grant to the
+    admin left behind."""
+    root, _, other, name = admins
+    with pytest.raises(psycopg2.Error):
+        run(other, pg_setup.role_drop_statement(name))
+    assert role_exists(root, name)
+    with other.cursor() as cur:
+        cur.execute("SELECT current_user")
+        (login,) = cur.fetchone()
+    assert not member(root, login, name)
 
 
 @pytest.mark.postgres
