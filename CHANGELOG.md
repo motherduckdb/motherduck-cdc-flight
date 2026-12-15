@@ -5,6 +5,9 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **Setup covers an Amazon RDS for PostgreSQL read replica (PostgreSQL 16 or later).** The server checklist covers
+  both instances, the DBA script runs on the primary and schedules the heartbeat job, and setup's start creates the
+  slot on the read replica.
 - **The "Delete source" action's DBA lines now drop the database role `cdc_<source>` when the source connects as
   it.** The role's lines come last, after the publication and the heartbeat table, with the same guard as setup's
   discard: they stop if the role still owns anything. A source that connects as another role gets no role lines,

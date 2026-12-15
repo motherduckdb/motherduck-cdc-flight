@@ -21,7 +21,7 @@ rules.
 
 **Not covered here:** a self-managed server (setup verifies every connection against Amazon RDS's or Supabase's
 CA) and a bastion host: set those up by hand with the [manual setup guide](setup-manual.md). A read replica
-source is set up by hand too, with [read-replica.md](read-replica.md): setup asks, and stops there.
+source on Amazon RDS is covered: see [A read replica source](#a-read-replica-source).
 
 ## Stop 0. The answers
 
@@ -33,7 +33,7 @@ The owner answers seven questions. None of them is secret.
 | The server's host name and port | `shop.abc123.us-east-1.rds.amazonaws.com`, `5432` (a host name, never an IP address) |
 | The database | `shop` |
 | Which schemas or tables | `public` (all its tables), or `public.orders, public.customers` |
-| Primary or read replica | `primary` (a read replica stops here: [read-replica.md](read-replica.md)) |
+| Primary or read replica | `primary`, or `replica` with the read replica instance's own endpoint as the host ([A read replica source](#a-read-replica-source)) |
 | The source id | `shop` |
 | Who sees the operations Dive | you only, or your org |
 
@@ -181,6 +181,33 @@ If `start` stops partway, it says what's already done:
 
 Then the source appears on the operations Dive's Overview, and its tables fill as the backfills finish.
 
+## A read replica source
+
+Setup can capture from an Amazon RDS for PostgreSQL read replica (PostgreSQL 16 or later) instead of the
+primary. Answer `replica`, and give the read replica instance's own endpoint as the host, not a cluster, reader
+or proxy endpoint: those may move to another instance. Aurora readers don't support logical decoding, so set up
+an Aurora source from its cluster (writer) endpoint, as a primary.
+
+The Flights connect only to the read replica. Only the DBA works on the primary:
+- **Stop A.** The server checklist covers both instances. One custom parameter group, attached to both, turns on
+  logical replication, preloads `pg_cron` on the primary for the heartbeat job, and turns on
+  `hot_standby_feedback` for the read replica. Reboot the primary, then the read replica, and wait until RDS shows
+  that the read replica's replication resumed (about 3 minutes). The network rule admits the Flights to the read
+  replica.
+- **Stop B.** The DBA runs the setup script on the **primary**: the read replica can't be written, and it receives
+  what the script creates. Besides the role, its grants, the heartbeat table and the publication, the script
+  schedules the pg_cron job `md_cdc_heartbeat_<source>`, which writes the heartbeat table once a minute. Setup's
+  check then reads the read replica's settings and checks that the heartbeat arrives there.
+- **Stop C.** `start` creates the replication slot on the read replica. A slot on a read replica waits for the
+  primary to log a standby snapshot. The heartbeat job keeps the primary active so it logs one, but a transaction
+  left open on the primary makes the slot wait until it ends.
+
+A read replica's promotion or replacement isn't supported: delete the source, then set it up again against the new
+read replica. If recovery conflicts cancel backfills, raise `max_standby_streaming_delay` on the read replica
+([read-replica.md](read-replica.md#backfill-from-a-read-replica)). Diagnostics and runbooks for a read replica
+source are in [read-replica.md](read-replica.md), and so is the setup by hand for what setup doesn't cover: pg_cron
+already serving another database, another scheduler, or a self-managed server.
+
 ## When setup can't continue
 
 Setup verifies every connection against the CA of Amazon RDS and Aurora, or of Supabase. A self-managed server,
@@ -267,4 +294,4 @@ cdc-flight-deploy setup status
 ## Manual setup
 
 The [manual setup guide](setup-manual.md) is the step-by-step path without the "Setup" Flight: for a self-managed
-server with its own CA, a read replica, or a bastion host.
+server with its own CA, a bastion host, or a read replica setup doesn't cover ([read-replica.md](read-replica.md)).
