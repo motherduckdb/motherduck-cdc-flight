@@ -116,6 +116,10 @@ export const NEXT: Record<string, string> = {
 export const backfillUnconfirmed = (table: string) =>
   `The backfill of the table ${table} hasn’t started yet. If it doesn’t start within the hour, use the "Resync" action on it.`;
 
+/** A done setup while start's backfills copy its tables (APPROVED, user 2026-12-15). */
+export const backfillProgress = (n: number, m: number) =>
+  `Setup is done. The backfills are copying the tables: ${n} of ${m} copied.`;
+
 /** The panels' result lines for the Setup Flight's codes (DRAFT). */
 export const RESULT: Record<string, string> = {
   check_ok: 'The database is ready. Use "Plan and start" to see the plan.',

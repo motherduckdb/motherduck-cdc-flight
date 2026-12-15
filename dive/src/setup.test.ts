@@ -11,14 +11,14 @@ import { flightIn, mergeFlights, ORG_WIDE, sourceIds } from './flights.ts';
 import { resultView } from './panel.ts';
 import * as Q from './queries.ts';
 import { buttonsFor, doneList, nextStep, planGroups, reachConfig, reachFact, setupRow, stopIndex, walWarning } from './setup/model.ts';
-import { backfillUnconfirmed, checkWould, failedText, NEXT, REACH_FAILED, reachFailed, reachPassed, STOP_REGISTERED, STOP_UNREGISTERED, WAL_WARNING } from './setup/text.ts';
+import { backfillProgress, backfillUnconfirmed, checkWould, failedText, NEXT, REACH_FAILED, reachFailed, reachPassed, STOP_REGISTERED, STOP_UNREGISTERED, WAL_WARNING } from './setup/text.ts';
 
 /** A setupStatus row (src/queries.ts), as the query returns it. */
 const row = (over: Record<string, unknown>) => ({
   source_id: 'shop', stop: 's0_answers', state: 'waiting', code: null, at_s: 1765400000, updated_by: 'owner@example.com',
   next_actor: 'owner', next_cli: null, secret_name: 'cdc_shop_pg', secret_present: false,
   reach_tcp: null, reach_tls: null, reach_name_match: null, checks: null, failing_items: [], release: '0.5.0',
-  progress: null, registered: false, ca_label: 'Amazon RDS', unconfirmed: [], ingest_seen: false, shown: true, ...over,
+  progress: null, registered: false, ca_label: 'Amazon RDS', unconfirmed: [], ingest_seen: false, backfilled: null, backfills: null, backfilling: false, shown: true, ...over,
 });
 
 /** The states the Setup page shows (scripts/dive_preview.py has the same). */
@@ -207,6 +207,21 @@ test('the reach line: reach\'s own code, else the recorded booleans; a later cod
   // reach's own code decides when it is the row's last result
   assert.equal(fact({ code: 'reach_untrusted', reach_tcp: true, reach_tls: false, reach_name_match: null }), reachFailed('reach_untrusted', 'Amazon RDS'));
   assert.equal(fact({ code: 'reach_no_tls', reach_tcp: true, reach_tls: false, reach_name_match: null }), REACH_FAILED.reach_no_tls);
+});
+
+test('a done setup while start\'s backfills copy: the approved count line, until all are copied', () => {
+  const done = (over: Record<string, unknown>) => nextStep(setupRow(row({ stop: 'done', state: 'ok', code: 'start_ok', ingest_seen: true, backfilling: true, ...over })));
+  assert.equal(backfillProgress(1, 3), 'Setup is done. The backfills are copying the tables: 1 of 3 copied.');
+  assert.equal(done({ backfilled: 1, backfills: 3 }), backfillProgress(1, 3));
+  assert.equal(done({ backfilled: 0, backfills: 2, ingest_seen: false }), backfillProgress(0, 2));
+  // all copied: the done text, and the line never comes back (the count never goes down)
+  assert.equal(done({ backfilled: 3, backfills: 3 }), NEXT.done);
+  assert.equal(done({ backfilled: 0, backfills: 0 }), NEXT.done);
+  assert.equal(done({ backfilled: null, backfills: null }), NEXT.done);
+  // a table that can't be copied (failed, abandoned) leaves no work ahead: settled
+  assert.equal(done({ backfilled: 1, backfills: 2, backfilling: false }), NEXT.done);
+  // a backfill that hasn't started wins: one line, never both
+  assert.equal(done({ backfilled: 1, backfills: 3, unconfirmed: ['public.items'] }), backfillUnconfirmed('public.items'));
 });
 
 test('a done setup whose backfills haven\'t started: the approved line once per table', () => {

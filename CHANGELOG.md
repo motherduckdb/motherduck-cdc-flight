@@ -14,6 +14,12 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   setup's `start`, the view told the owner to use the "Resync" action on a table whose first copy was taking more
   than 30 minutes, and on every table waiting its turn behind another backfill. It now flags a table by the same rule
   as setup's `status`: only the next table of a backfill lane that has had no run in 30 minutes.
+- **The operations Dive's Setup view shows the backfills' progress after setup's `start`.** Once setup is done and
+  while `start`'s backfills are still copying its tables, the view reads "Setup is done. The backfills are copying
+  the tables: {n} of {m} copied." The line goes away once no table is left to copy: every table is copied, or each
+  one that isn't has a failed backfill or was dropped, and no other backfill is running. The source's page shows
+  each such table and what it needs; a resync of one brings the line back until it's copied, and a resync of a
+  table already copied doesn't. A backfill that hasn't started still shows its own line instead.
 
 ## 0.5.0rc2
 
