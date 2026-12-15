@@ -22,9 +22,20 @@ T8 = (
 )
 
 
+# The clock-skew warning (approved 2026-12-15), as check renders it for setup's 60 s interval.
+CLOCK_SKEW_600 = (
+    "The heartbeat job on the primary is running: its row on the read replica changed within 75 "
+    "seconds. But its time differs from the read replica's clock by 600 seconds, so the "
+    "primary's and the read replica's clocks may differ, or the read replica replays that far "
+    "behind. Setup can go on. If the clocks differ, the heartbeat age the operations Dive shows "
+    "for this source is off by the same amount."
+)
+
+
 def test_the_approved_texts_are_verbatim():
     assert standby.PRIMARY_GIVEN == T6
     assert standby.HEARTBEAT_STALE == T8
+    assert standby.CLOCK_SKEW.format(wait=60 + 15, seconds=600) == CLOCK_SKEW_600
 
 
 # The marker --------------------------------------------------------------------------------
@@ -178,7 +189,7 @@ def test_a_changing_marker_still_off_the_clock_passes_with_the_clock_warning(bea
     mark(con, utc(offset))
     item_, text, warning = item(con, cfg, Sleep(lambda: mark(con, utc(offset - 60))))
     assert item_ == dict(id="heartbeat", ok=True, value="clock_skew") and text is None
-    assert warning == standby.CLOCK_SKEW.format(wait=75, seconds=abs(offset - 60))
+    assert warning == CLOCK_SKEW_600.replace("600 seconds", f"{abs(offset - 60)} seconds")
     assert "changed within 75 seconds" in warning
     assert "the primary's and the read replica's clocks may differ" in warning
 
