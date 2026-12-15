@@ -78,6 +78,10 @@ export const FAILED_STEP: Record<string, string> = {
 /** What a failed start had done (the failed-start text's list items, APPROVED words). */
 export const DONE_ITEMS = { flights: 'the Flights', slot: 'the slot', ingest: 'the ingest Flight on', backfills: (tables: string) => `backfills of ${tables}` };
 
+/** Before preflight registered the source, the slot may not exist (APPROVED, user 2026-12-15). */
+export const slotPossible = (source: string) => `possibly the slot md_cdc_${source}`;
+export const WAL_WARNING_POSSIBLE = 'If the slot exists, it holds WAL on your server until the ingest Flight reads it, so don’t leave it long.';
+
 /** The failed-start text's WAL sentence (APPROVED): only when the slot exists and the ingest Flight is off. */
 export const WAL_WARNING = 'The slot holds WAL on your server until the ingest Flight reads it, so don’t leave it long.';
 
@@ -87,7 +91,7 @@ export const WAL_WARNING = 'The slot holds WAL on your server until the ingest F
  * step only; "I'll show you the plan again" becomes the page's own button.
  */
 export const failedText = (step: string, done: string, wal: boolean, registered: boolean) =>
-  `Setup stopped at ${step}.${done ? ` Already done: ${done}.` : ''}${wal ? ` ${WAL_WARNING}` : ''} Fix the cause, then use `
+  `Setup stopped at ${step}.${done ? ` Already done: ${done}.` : ''}${wal ? ` ${registered ? WAL_WARNING : WAL_WARNING_POSSIBLE}` : ''} Fix the cause, then use `
   + `"Plan and start" again to approve a new plan; what’s already done shows as unchanged. ${registered ? STOP_REGISTERED : STOP_UNREGISTERED}`;
 
 /** The failed start's last sentence, by registration (APPROVED): "Delete source" needs a
