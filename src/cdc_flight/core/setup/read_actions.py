@@ -106,8 +106,11 @@ LEFT_NAMED_ROLE = (
     "so setup leaves it and its grants in place, because another source may use it."
 )
 # The server checklist items report mode shares with the setup checklist: failing, they send
-# setup back to stop A. `version` and `feedback` are a read replica's (version 16 or later there).
+# setup back to stop A. `version` and `feedback` are a read replica's (version 16 or later there,
+# the replica checklist's items): on a primary, whose checklist has no version item, a failing
+# version stays at stop B as before.
 SERVER_ITEMS = ("version", "wal_level", "feedback", "slots", "senders")
+REPLICA_ONLY_SERVER_ITEMS = ("version",)
 # A read replica's items that mean a wrong answer, not a server setting: the host answered is a
 # primary (`replica`), or a cluster, reader or proxy endpoint, an Aurora reader, or one whose
 # sessions reach different servers (`endpoint`). Failing, they send setup back to the answers:
@@ -303,7 +306,9 @@ def _classify(report, egress_item):
     items = {i["id"]: i for i in report["check"]}
     if any(not items.get(i, {}).get("ok", True) for i in ANSWER_ITEMS):
         return "check_failed", "s0_answers", "owner", []
-    failing_server = [i for i in SERVER_ITEMS if not items.get(i, {}).get("ok", True)]
+    replica = "replica" in items  # report mode's read-replica items
+    server = [i for i in SERVER_ITEMS if replica or i not in REPLICA_ONLY_SERVER_ITEMS]
+    failing_server = [i for i in server if not items.get(i, {}).get("ok", True)]
     if failing_server:
         return "check_failed", "a_server", "admin", failing_server
     if not items.get("slot_leftover", {}).get("ok", True):

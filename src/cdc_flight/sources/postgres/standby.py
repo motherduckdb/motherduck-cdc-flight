@@ -60,6 +60,13 @@ HEARTBEAT_STALE = (
     "isn't replaying. Check `SELECT jobname, active FROM cron.job;` on the primary, as the admin "
     "that ran the setup script, then run check again."
 )
+# No heartbeat table on the replica, or the role can't read it (approved 2026-12-15): the script's
+# to run (again), not the job's.
+HEARTBEAT_MISSING = (
+    "The read replica has no heartbeat table {heartbeat} that this source's database role can "
+    "read. The setup script creates it on the primary and grants the role SELECT on it. Have the "
+    "DBA run the setup script on the primary again (it's safe to re-run), then run check again."
+)
 # The heartbeat changed within the re-read, but its time is still off the replica's clock.
 CLOCK_SKEW = (
     "The heartbeat job on the primary is running: its row on the read replica changed within "
@@ -110,8 +117,8 @@ def heartbeat_item(con, config, *, sleep):
     changed means the job runs, so the item passes (with CLOCK_SKEW when its time is still off);
     unchanged means stale. Returns (item, text or None, warning or None).
 
-    A missing table, or no SELECT on it, is `missing` with no text and no wait: the rehearsal
-    names that fix (the DBA's script, or the grant), and HEARTBEAT_STALE would blame the job.
+    A missing table, or no SELECT on it, is `missing` with HEARTBEAT_MISSING and no wait: the
+    script is the fix, not the job.
     `sleep=None` (the host isn't a read replica: setup goes back to the answers) skips the wait
     and re-reads at once."""
     interval = config.heartbeat_interval_seconds
@@ -121,7 +128,8 @@ def heartbeat_item(con, config, *, sleep):
         not heartbeat
         or not query(con, "SELECT has_table_privilege(%s,'SELECT')", [heartbeat])[0][0]
     ):
-        return dict(id="heartbeat", ok=False, value="missing"), None, None
+        text = HEARTBEAT_MISSING.format(heartbeat=config.heartbeat)
+        return dict(id="heartbeat", ok=False, value="missing"), text, None
     statement = f"SELECT marker,clock_timestamp() FROM {sql_table(config.heartbeat)} WHERE id=%s"
     key = [f"external:{config.source_id}"]
 

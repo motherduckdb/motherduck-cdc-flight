@@ -34,10 +34,21 @@ CLOCK_SKEW_600 = (
 )
 
 
+# The missing-heartbeat text (approved 2026-12-15), for setup's heartbeat table.
+HEARTBEAT_MISSING_TEXT = (
+    "The read replica has no heartbeat table public.md_cdc_heartbeat that this source's database "
+    "role can read. The setup script creates it on the primary and grants the role SELECT on it. "
+    "Have the DBA run the setup script on the primary again (it's safe to re-run), then run check "
+    "again."
+)
+
+
 def test_the_approved_texts_are_verbatim():
     assert standby.PRIMARY_GIVEN == PRIMARY_GIVEN_TEXT
     assert standby.HEARTBEAT_STALE == HEARTBEAT_TEXT
     assert standby.CLOCK_SKEW.format(wait=60 + 15, seconds=600) == CLOCK_SKEW_600
+    rendered = standby.HEARTBEAT_MISSING.format(heartbeat="public.md_cdc_heartbeat")
+    assert rendered == HEARTBEAT_MISSING_TEXT
 
 
 # The marker --------------------------------------------------------------------------------
@@ -229,7 +240,7 @@ def test_a_missing_or_unreadable_table_is_missing_without_a_wait(beat):
     gone = replace(cfg, heartbeat="public.no_such_table")
     assert item(con, gone, sleep) == (
         dict(id="heartbeat", ok=False, value="missing"),
-        None,  # the rehearsal names that fix: the job isn't to blame
+        HEARTBEAT_MISSING_TEXT.replace("public.md_cdc_heartbeat", "public.no_such_table"),
         None,
     )
     role = f"rpt_{uuid.uuid4().hex[:8]}"
@@ -237,7 +248,11 @@ def test_a_missing_or_unreadable_table_is_missing_without_a_wait(beat):
         cur.execute(f"CREATE ROLE {role}")
         cur.execute(f"SET ROLE {role}")
     try:
-        assert item(con, cfg, sleep)[0] == dict(id="heartbeat", ok=False, value="missing")
+        assert item(con, cfg, sleep) == (
+            dict(id="heartbeat", ok=False, value="missing"),
+            HEARTBEAT_MISSING_TEXT,  # the grant is the script's: not the job's text
+            None,
+        )
     finally:
         with con.cursor() as cur:
             cur.execute("RESET ROLE")
@@ -274,6 +289,23 @@ def report(failing=(), *, texts=None, ready=None):
 )
 def test_check_classifies_a_replicas_items(failing, expected):
     assert read_actions._classify(report(failing), None) == expected
+
+
+def test_on_a_primary_a_failing_version_stays_at_stop_b():
+    """A primary's checklist has no version item: only a read replica's sends it to stop A."""
+    items = [dict(id=i, ok=i != "version", value=None) for i in preflight.REPORT_ITEMS]
+    primary = dict(status="report", ready=False, check=items, full={})
+    assert read_actions._classify(primary, None) == ("check_failed", "b_database", "dba", [])
+    items = [
+        dict(id=i, ok=i not in ("version", "wal_level"), value=None) for i in preflight.REPORT_ITEMS
+    ]
+    primary = dict(status="report", ready=False, check=items, full={})
+    assert read_actions._classify(primary, None) == (
+        "check_failed",
+        "a_server",
+        "admin",
+        ["wal_level"],
+    )
 
 
 def test_failing_server_items_are_checklist_ids_the_public_row_accepts():
