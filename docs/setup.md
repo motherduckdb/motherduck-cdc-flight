@@ -198,7 +198,7 @@ that stopped partway. It's a dry run, then a real run, each with `DISCARD <sourc
 - the Flights setup deployed for the source (the "Preflight" Flight, and any `start` deployed), with their run
   history;
 - the source's setup records in `cdc_deploy`;
-- the empty change-log schema, if `start` created one.
+- the empty change-log schema, if `start` created one;
 - the empty MotherDuck database `<source>_mirror`, if a `start` that stopped partway left one.
 
 It never deletes a Flight setup didn't record. The table `cdc_ops.audit` keeps a record. On PostgreSQL, what the
