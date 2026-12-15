@@ -26,6 +26,13 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   created it. If you already hit this, run the new lines, or run `GRANT "cdc_<source>" TO <admin>;` and then the old
   ones.
 
+- **Code that imports `cdc_flight` itself:** `cdc_flight.bootstrap.source_binding` (the v0.4.0 name) is removed.
+  Use `cdc_flight.sources.postgres.stream.source_binding`; a test that patches the binding read patches it there,
+  as 0.4.1 noted.
+- **Deprecated:** calling the fold functions (`cdc_flight.core.apply.mirror`, `mirror2`, `sql_fold`, `sql_path`) or
+  `cdc_flight.core.adapter.mapping` without a source `kind` still uses PostgreSQL's mapping, now with a
+  DeprecationWarning; 0.6.0 will require `kind`. Pass `kind="postgres"` for 0.4.0 behaviour.
+
 ## 0.5.0rc2
 
 A second release candidate for 0.5.0. In a new organization, 0.5.0rc1's "Setup" Flight couldn't get past its

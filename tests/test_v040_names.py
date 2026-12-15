@@ -36,13 +36,13 @@ def test_a_v040_module_still_has_its_public_names(module):
 
 
 def test_the_frozen_list_covers_v040():
-    # v0.4.0 had 196 modules under src/cdc_flight (68 of them alias shims) and 2205 public names.
+    # v0.4.0 had 196 modules under src/cdc_flight (68 of them alias shims) and 2205 public names;
+    # cdc_flight.bootstrap.source_binding retired at 0.5.0, so 2204 remain pinned.
     assert len(NAMES) == 196
-    assert sum(map(len, NAMES.values())) == 2205
+    assert sum(map(len, NAMES.values())) == 2204
     assert {"LABEL_MAX", "DESCRIPTION_MAX"} <= set(
         NAMES["cdc_flight.sources.postgres.source_label"]
     )
-    assert "source_binding" in NAMES["cdc_flight.bootstrap"]
 
 
 def test_the_password_keys_reexport_is_the_capabilitys():

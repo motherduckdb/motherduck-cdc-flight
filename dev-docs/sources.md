@@ -231,7 +231,8 @@ mirror's `canonical_key`, `descriptor_columns`, `kept_dtype`, `reconcile` and `f
 - Each takes an optional keyword `kind`. Omitting it (`LEGACY`) gets PostgreSQL's mapping, as in 0.4.0.
 - `core.adapter.mapping(None)` is also PostgreSQL's.
 - Core itself always passes the store's kind.
-- Both defaults retire at 0.5.0.
+- Since 0.5.0, an omitted or None `kind` warns (DeprecationWarning, in `core.adapter.mapping`); 0.6.0 makes
+  `kind` required.
 
 ## Conventions every adapter maps into
 

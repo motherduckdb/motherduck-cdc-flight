@@ -374,7 +374,9 @@ def test_kinds_mapping_needs_a_kind_and_the_frozen_shim_keeps_none_as_postgresql
 
     with pytest.raises(ValueError, match="needs the store's kind"):
         kinds.mapping(None)
-    assert adapter.mapping(None) is adapter.mapping(adapter.LEGACY) is kinds.mapping("postgres")
+    with pytest.warns(DeprecationWarning, match="without a source kind"):
+        legacy = (adapter.mapping(None), adapter.mapping(adapter.LEGACY), adapter.mapping())
+    assert legacy[0] is legacy[1] is legacy[2] is kinds.mapping("postgres")
 
 
 @pytest.mark.parametrize(
@@ -437,3 +439,18 @@ def test_canary_a_kind_that_isnt_the_stores_is_found(text):
 def test_canary_a_defaulted_intermediate_is_found():
     text = "def forward(x, *, kind=None):\n    return fold(x, kind=kind)\n"
     assert defaulted_kinds([("core/x.py", text)]) == ["core/x.py:forward"]
+
+
+def test_only_an_omitted_kind_warns():
+    """Since 0.5.0, core.adapter.mapping warns when the kind is omitted (None or LEGACY), the 0.4.0
+    default that 0.6.0 retires. An explicit kind never warns, and core always passes one."""
+    import warnings
+
+    from cdc_flight.core import adapter
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        assert adapter.mapping("postgres") is kinds.mapping("postgres")
+    for kind in (None, adapter.LEGACY):
+        with pytest.warns(DeprecationWarning, match=r"pass kind=\"postgres\""):
+            adapter.mapping(kind)

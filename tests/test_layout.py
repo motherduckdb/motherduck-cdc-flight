@@ -172,11 +172,11 @@ FLAT = {
 
 # A command's view of PostgreSQL from core: exactly the modules (sources.postgres) core imports
 # (pinned both ways below, so a stale entry fails); the closure stops at them. Since D2 step 4f:
-# the adapter (kinds.py's factory), credentials (kinds.py, logredact), deploy_spec (kinds.py),
-# stream (bootstrap's frozen 0.4.0 re-export, until 0.5.0) and types (kinds.py only, since 4g).
+# the adapter (kinds.py's factory), credentials (kinds.py, logredact), deploy_spec (kinds.py)
+# and types (kinds.py only, since 4g).
 CAPABILITIES = {
     f"sources.postgres.{name}"
-    for name in ("adapter", "credentials", "deploy_spec", "stream", "types")
+    for name in ("adapter", "credentials", "deploy_spec", "types")
 }  # fmt: skip
 # What PostgresAdapter's members import (pinned exactly below): each is held to
 # CAPABILITY_IMPORTS too, since the core reaches them through the adapter (D2 step 4f).
@@ -297,7 +297,7 @@ def test_canary_core_reaching_postgresql_fails():
         "core.a": "def f():\n    from cdc_flight import pg_connect\n",
         "core.b": "from cdc_flight.core.c import x\n",
         "core.c": "import psycopg2\n",
-        "core.d": "from cdc_flight.sources.postgres import stream\n",  # a capability: fine
+        "core.d": "from cdc_flight.sources.postgres import types\n",  # a capability: fine
     }
 
     def imports_of(name):
