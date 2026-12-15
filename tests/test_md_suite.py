@@ -6,6 +6,7 @@ import os
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import md_policy
 import pytest
@@ -79,6 +80,29 @@ def test_watchdog_bounds_a_stuck_call_or_teardown_or_orphan(script, tmp_path):
     assert "stop" in text
     pid = int(text.split()[0])
     assert group_gone(pid), f"the stuck child's process group {pid} outlived the watchdog"
+
+
+def test_after_a_stall_past_the_limit_the_killed_child_is_reaped(tmp_path, monkeypatch):
+    """A stall that carries one poll from before the force stop to past the limit: supervise
+    SIGKILLs and returns through the limit branch, and must still reap the child, or its zombie
+    keeps the process group alive. The stall is a module-local shim of md_suite's `time`."""
+    stalled = []
+
+    def sleep(seconds):
+        if not stalled:
+            stalled.append(seconds)
+            seconds = LIMIT + 0.2
+        time.sleep(seconds)
+
+    monkeypatch.setattr(runner, "time", SimpleNamespace(monotonic=time.monotonic, sleep=sleep))
+    script = (
+        PID + "import signal,time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(30)"
+    )
+    code, cancelled, elapsed, text = run(script, tmp_path)
+    assert stalled and code == 124 and cancelled
+    assert LIMIT <= elapsed < BOUND, elapsed
+    assert "forced stop" in text  # the SIGKILL came in the same pass as the limit
+    assert group_gone(int(text.split()[0]), wait=0), "the killed child was left unreaped"
 
 
 def test_resource_journal_retains_only_unreleased_names(tmp_path):
