@@ -2,7 +2,7 @@
 // read it, its place on the four stops, the next step's text, a failed start's text,
 // the plan lines by kind, and reach's one-run config. No React, so it tests without a runtime.
 import { FLIGHT_KEYS, REQUEST_ID } from '../actions.ts';
-import { DONE_ITEMS, FAILED_STEP, NEXT, PLAN_KIND, REACH_FAILED, backfillProgress, backfillUnconfirmed, failedText, reachFailed, reachPassed } from './text.ts';
+import { DONE_ITEMS, FAILED_STEP, NEXT, PLAN_KIND, REACH_FAILED, backfillProgress, backfillUnconfirmed, failedText, reachFailed, reachPassed, slotPossible } from './text.ts';
 
 export type Check = { id: string; ok: boolean; value: string | null };
 export type Progress = { flights: boolean; slot: boolean; ingestOn: boolean; backfills: string[] };
@@ -121,11 +121,12 @@ const fill = (text: string, r: SetupRow) =>
   text.replace('{source}', r.source).replace('{secret}', r.secretName ?? 'for this source').replace('{items}', r.failingItems.length ? r.failingItems.join(', ') : 'see the checks below');
 
 /** The failed-start text's "Already done" list, from start's progress. */
-export function doneList(p: Progress | null): string {
+export function doneList(p: Progress | null, source = '', registered = true): string {
   if (!p) return '';
   const items = [
     ...(p.flights ? [DONE_ITEMS.flights] : []),
-    ...(p.slot ? [DONE_ITEMS.slot] : []),
+    // only a registered source proves preflight created the slot
+    ...(p.slot ? [registered ? DONE_ITEMS.slot : slotPossible(source)] : []),
     ...(p.ingestOn ? [DONE_ITEMS.ingest] : []),
     ...(p.backfills.length ? [DONE_ITEMS.backfills(p.backfills.join(', '))] : []),
   ];
@@ -138,7 +139,7 @@ export const walWarning = (p: Progress | null): boolean => !!p && p.slot && !p.i
 /** The next step's text for a row (the Dive's, from its stop, state and code). */
 export function nextStep(r: SetupRow): string {
   if (r.stop === 'failed' || (r.state === 'failed' && r.code?.startsWith('start_failed_'))) {
-    return failedText(FAILED_STEP[r.code ?? ''] ?? 'a step', doneList(r.progress), walWarning(r.progress), r.registered);
+    return failedText(FAILED_STEP[r.code ?? ''] ?? 'a step', doneList(r.progress, r.source, r.registered), walWarning(r.progress), r.registered);
   }
   switch (r.stop) {
     case 's0_answers': return NEXT.s0_answers;

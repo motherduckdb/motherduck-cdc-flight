@@ -35,6 +35,13 @@ HELD_NOTE = (
     'running the "Setup" Flight\'s start action again applies your file.'
 )
 WAL = " The slot holds WAL on your server until the ingest Flight reads it, so don't leave it long."
+# Before preflight registered the source, the slot may not exist (the user's approved wording,
+# 2026-12-15): only a registered source proves preflight created it.
+SLOT_POSSIBLE = "possibly the slot md_cdc_{source}"
+WAL_POSSIBLE = (
+    " If the slot exists, it holds WAL on your server until the ingest Flight reads it, so don't "
+    "leave it long."
+)
 FIX_AND_REPLAN = (
     " Fix the cause, then I'll show you the plan again to approve; what's already done shows as "
     "unchanged."
@@ -89,7 +96,8 @@ HELD_PLAN = (
 
 
 def _held_file_line(status):
-    return None if not status else status.rstrip() + HELD_PLAN
+    # The status's own final period gives way to the held clause.
+    return None if not status else status.rstrip().removesuffix(".") + HELD_PLAN
 
 
 # start's dry run refuses a table set its lanes can't carry, before anything is deployed
@@ -149,12 +157,12 @@ def start(ctx, inputs, *, decide, body=None):
     return _roll(ctx, inputs, draft, planned)
 
 
-def _done_text(progress):
+def _done_text(progress, source_id, registered):
     done = []
     if progress["flights"]:
         done.append("the Flights")
     if progress["slot"]:
-        done.append("the slot")
+        done.append("the slot" if registered else SLOT_POSSIBLE.format(source=source_id))
     if progress["ingest_on"]:
         done.append("the ingest Flight on")
     if progress["backfills"]:
@@ -172,13 +180,13 @@ def _held_revision(applied):
 
 def _stopped(source_id, step, code, reason, progress, registered, extra, held=None):
     text = STOPPED.format(step=step, reason=reason)
-    done = _done_text(progress)
+    done = _done_text(progress, source_id, registered)
     if done:
         text += ALREADY_DONE.format(done=done)
     if held and not progress["ingest_on"]:
         text += HELD_NOTE.format(n=held)
     if progress["slot"] and not progress["ingest_on"]:
-        text += WAL
+        text += WAL if registered else WAL_POSSIBLE
     text += FIX_AND_REPLAN + (STOP_DELETE if registered else STOP_DISCARD)
     full = dict(status="failed", action="start", code=code, detail=text, **extra)
     update = dict(

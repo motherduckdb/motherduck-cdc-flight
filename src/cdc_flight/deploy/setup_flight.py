@@ -419,6 +419,7 @@ def deploy_steps(
         delete_registry=make_delete_registry(con),
         delete_flight_named=make_delete_flight_named(con, user),
         drop_empty_store=make_drop_empty_store(con),
+        drop_empty_mirror=make_drop_empty_mirror(con),
     )
 
 
@@ -513,6 +514,9 @@ def make_plan(con, md=None):
         _, real = _loaded(draft)
         _, src = _loaded(draft, held=disable_ingest)
         _source_matches(src, source_id)
+        # The slot preflight creates: the file's, else the Flights' default (config: CDC_SLOT);
+        # setup's file names none.
+        slot = src.slot or f"md_cdc_{source_id}"
         try:
             report = deploy_flights.run(
                 md or deploy_flights.MD(con), src, origin.version(), apply=False, diff=False,
@@ -522,7 +526,7 @@ def make_plan(con, md=None):
             # are SystemExit: returned as a refusal, so the run is recorded like any other.
             return dict(
                 digest=None, steps=[], refused=[str(exc)], deploy_file=None,
-                ingest_cron=real.ingest_schedule, slot=src.slot, tables=list(src.tables),
+                ingest_cron=real.ingest_schedule, slot=slot, tables=list(src.tables),
             )  # fmt: skip
         steps = report.summary["plan"]
         refused = [line.split("REFUSE: ", 1)[1] for line in report.lines if "REFUSE: " in line]
@@ -543,7 +547,7 @@ def make_plan(con, md=None):
             deploy_file=status[0] if status else None,
             # The real file's cron: plan_lines show it "on after preflight" (never the held none).
             ingest_cron=real.ingest_schedule,
-            slot=src.slot,
+            slot=slot,
             tables=list(src.tables),
         )
 
@@ -813,6 +817,41 @@ def make_drop_empty_store(con, database=None):
             raise
 
     return drop_empty_store
+
+
+def make_drop_empty_mirror(con):
+    def drop_empty_mirror(source_id, *, dry_run):
+        """The source's mirror database ({source}_mirror: setup's deploy file names none, and the
+        apply Flight creates it on every run, idle or not), dropped only when it holds no table,
+        view, sequence or macro (schemas don't count). Not in one transaction with the check: a
+        database can't be dropped by a transaction that read it. discard has already deleted the
+        source's Flights, so nothing writes to it between the two. A drop MotherDuck refuses (a
+        share on the database, say) keeps it, so discard still finishes: otherwise every rerun
+        would stop at the same drop. Returns "absent", "kept: not empty", "kept: <error type>",
+        "would drop" or "dropped"."""
+        name = f"{source_id}_mirror"
+        if not _attach(con, name):
+            return "absent"
+        objects = con.execute(
+            "SELECT (SELECT count(*) FROM duckdb_tables() WHERE database_name = $1) "
+            "+ (SELECT count(*) FROM duckdb_views() WHERE database_name = $1 AND NOT internal) "
+            "+ (SELECT count(*) FROM duckdb_sequences() WHERE database_name = $1) "
+            "+ (SELECT count(*) FROM duckdb_functions() WHERE database_name = $1 AND NOT internal "
+            "AND function_type IN ('macro', 'table_macro'))",
+            [name],
+        ).fetchone()[0]
+        if objects:
+            return "kept: not empty"
+        if dry_run:
+            return "would drop"
+        try:
+            con.execute(f"DROP DATABASE {quoted(name)}")
+        except duckdb.Error as exc:
+            logging.getLogger(__name__).warning("the mirror database wasn't dropped: %s", exc)
+            return f"kept: {type(exc).__name__}"
+        return "dropped"
+
+    return drop_empty_mirror
 
 
 # ---- previews, in cdc_deploy -----------------------------------------------------------------

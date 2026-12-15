@@ -168,9 +168,16 @@ def test_preflight_not_ready_never_turns_ingest_on(monkeypatch):
 
 
 def test_a_slot_without_ingest_warns_about_wal(monkeypatch):
+    """Before preflight registered the source, the slot may not exist: "possibly the slot" and the
+    conditional WAL sentence."""
     deploy = Deploy(preflight=dict(status="failed", slot_created=True), registered=False)
     out = _real(_ctx(deploy, monkeypatch))
-    assert "The slot holds WAL on your server" in out.full["detail"]
+    assert " Already done: the Flights, possibly the slot md_cdc_shop." in out.full["detail"]
+    assert (
+        " If the slot exists, it holds WAL on your server until the ingest Flight reads it, so "
+        "don't leave it long." in out.full["detail"]
+    )
+    assert "The slot holds WAL" not in out.full["detail"]
     assert out.public["progress"]["slot"] is True and out.public["progress"]["ingest_on"] is False
 
 
@@ -182,6 +189,12 @@ def test_a_second_plan_beyond_the_ingest_schedule_stops_before_applying(monkeypa
     assert ("apply", "ingest-digest", False) not in deploy.calls
     assert out.public["progress"]["ingest_on"] is False and out.public["registered"] is True
     assert out.full["detail"].endswith('use the "Delete source" action.')
+    # registered: preflight created the slot, so the plain item and the approved WAL sentence
+    assert " Already done: the Flights, the slot." in out.full["detail"]
+    assert (
+        " The slot holds WAL on your server until the ingest Flight reads it, so don't leave it "
+        "long." in out.full["detail"]
+    )
     assert "holds WAL" in out.full["detail"]
 
 
@@ -314,8 +327,8 @@ def test_started_reads_what_start_did():
 
 
 class DiscardDeploy:
-    def __init__(self, store_state="would drop"):
-        self.calls, self.store_state = [], store_state
+    def __init__(self, store_state="would drop", mirror_state="would drop"):
+        self.calls, self.store_state, self.mirror_state = [], store_state, mirror_state
 
     def registered(self, source):
         return False
@@ -348,13 +361,20 @@ class DiscardDeploy:
         self.calls.append(("store", dry_run))
         return self.store_state if dry_run else "dropped"
 
+    def drop_empty_mirror(self, source, *, dry_run):
+        self.calls.append(("mirror", dry_run))
+        if self.mirror_state != "would drop":
+            return self.mirror_state
+        return "would drop" if dry_run else "dropped"
 
-def _discard(monkeypatch, *, dry_run, began, deploy=None):
+
+def _discard(monkeypatch, *, dry_run, began, deploy=None, keep_current=False):
     from cdc_flight.core.setup import read_actions, store
 
     deploy = deploy or DiscardDeploy()
     draft = dict(draft_sha256=SHA, answers={})
-    monkeypatch.setattr(store, "current", lambda con, source: (dict(draft), "pf1"))
+    if not keep_current:
+        monkeypatch.setattr(store, "current", lambda con, source: (dict(draft), "pf1"))
     monkeypatch.setattr(store, "started", lambda con, source: began)
     monkeypatch.setattr(
         store, "delete_source", lambda con, source: deploy.calls.append(("records",))
@@ -382,8 +402,8 @@ def test_discard_after_a_failed_start_dry_run_says_what_it_deletes(monkeypatch):
     assert out.full["detail"] == (
         'Discarding the setup of shop deletes the Flights setup deployed for it (the "Preflight" '
         'Flight, the "Apply" Flight, the "Ingest" Flight), their run history, and its setup records '
-        "in the MotherDuck database cdc_deploy, and the empty change-log schema cdc_internal.shop. "
-        "No changes were captured into MotherDuck. Setup's preflight may have created the "
+        "in the MotherDuck database cdc_deploy, and the empty change-log schema cdc_internal.shop, "
+        "and the empty MotherDuck database shop_mirror. No changes were captured into MotherDuck. Setup's preflight may have created the "
         "replication slot md_cdc_shop on your PostgreSQL server; if it exists, it holds WAL until a "
         "DBA drops it. Your PostgreSQL database also keeps what the setup script created. To remove "
         "it, a DBA runs: SLOT(md_cdc_shop);\nPUB(md_cdc_shop_pub);\nHB;\nROLE(cdc_shop);."
@@ -392,7 +412,8 @@ def test_discard_after_a_failed_start_dry_run_says_what_it_deletes(monkeypatch):
     assert seen[0]["started_flights"] == [
         "cdc-shop-apply=None", "cdc-shop-ingest=f2", "cdc-shop-preflight=pf1"
     ]  # fmt: skip
-    assert [c for c in deploy.calls if c[0] != "store"] == []  # a dry run deletes nothing
+    assert [c for c in deploy.calls if c[0] not in ("store", "mirror")] == []  # deletes nothing
+    assert ("mirror", True) in deploy.calls and ("mirror", False) not in deploy.calls
 
 
 def test_discard_after_a_failed_start_deletes_exactly_the_recorded_flights(monkeypatch):
@@ -403,10 +424,11 @@ def test_discard_after_a_failed_start_deletes_exactly_the_recorded_flights(monke
         ("delete_named", "cdc-shop-apply"),
     ]  # fmt: skip
     assert ("registry", "shop") in deploy.calls and ("store", False) in deploy.calls
+    assert ("mirror", False) in deploy.calls and out.full["mirror"] == "dropped"
     assert out.full["detail"].startswith(
         "The setup of shop is discarded: the Flights setup deployed for it and its setup records in "
-        "cdc_deploy are deleted, and so is the empty change-log schema cdc_internal.shop. The table "
-        "cdc_ops.audit keeps a record. The replication slot md_cdc_shop may still exist on your "
+        "cdc_deploy are deleted, and so is the empty change-log schema cdc_internal.shop, and so is "
+        "the empty MotherDuck database shop_mirror. The table cdc_ops.audit keeps a record. The replication slot md_cdc_shop may still exist on your "
         "PostgreSQL server; if it does, it holds WAL until a DBA drops it. Your PostgreSQL database "
         "still has the publication md_cdc_shop_pub,"
     )
@@ -414,9 +436,43 @@ def test_discard_after_a_failed_start_deletes_exactly_the_recorded_flights(monke
 
 def test_discard_after_a_start_that_stopped_at_the_deploy_has_no_slot_sentence(monkeypatch):
     began = dict(BEGAN, reached_preflight=False)
-    out, _, _ = _discard(monkeypatch, dry_run=True, began=began, deploy=DiscardDeploy("absent"))
+    deploy = DiscardDeploy("absent", "absent")
+    out, _, _ = _discard(monkeypatch, dry_run=True, began=began, deploy=deploy)
     assert "replication slot" not in out.full["detail"] and "SLOT(" not in out.full["detail"]
     assert "change-log schema" not in out.full["detail"]
+    assert "_mirror" not in out.full["detail"]
+
+
+@pytest.mark.parametrize("state", ["absent", "kept: not empty"])
+def test_discard_keeps_a_mirror_database_with_tables_and_says_nothing(monkeypatch, state):
+    deploy = DiscardDeploy(mirror_state=state)
+    dry, _, _ = _discard(monkeypatch, dry_run=True, began=BEGAN, deploy=deploy)
+    deploy = DiscardDeploy(mirror_state=state)
+    real, _, _ = _discard(monkeypatch, dry_run=False, began=BEGAN, deploy=deploy)
+    assert "_mirror" not in dry.full["detail"] and "_mirror" not in real.full["detail"]
+    assert real.full["mirror"] == state
+
+
+def test_discard_without_a_preflight_flight_doesnt_name_one(monkeypatch):
+    """check never ran: no "Preflight" Flight to delete, so the text names none."""
+    from cdc_flight.core.setup import store
+
+    monkeypatch.setattr(store, "current", lambda con, source: (dict(draft_sha256=SHA), None))
+    began = dict(ran=False, reached_preflight=False, flights=[])
+    out, _, _ = _discard(monkeypatch, dry_run=True, began=began, keep_current=True)
+    assert out.full["detail"] == (
+        "Discarding the setup of shop deletes its setup records in the MotherDuck database "
+        "cdc_deploy. No Flight was deployed for it, and nothing was captured. Your PostgreSQL "
+        "database keeps what the setup script created; to remove it, a DBA runs: "
+        "PUB(md_cdc_shop_pub);\nHB;\nROLE(cdc_shop);."
+    )
+    out, deploy, _ = _discard(monkeypatch, dry_run=False, began=began, keep_current=True)
+    assert out.full["detail"].startswith(
+        "The setup of shop is discarded: its setup records in cdc_deploy are deleted. The table "
+        "cdc_ops.audit keeps a record. Your PostgreSQL database still has"
+    )
+    assert out.full["preflight_flight"] is None
+    assert not [c for c in deploy.calls if c[0].startswith("delete")]
 
 
 def test_discard_before_any_start_is_unchanged(monkeypatch):
@@ -746,6 +802,18 @@ def test_starts_two_applies_end_to_end_over_one_md():
 
     first = plan("shop", draft, disable_ingest=True)
     assert first["ingest_cron"] == "*/3 * * * *"  # plan_lines show the real cron
+    # setup's file names no slot: the plan shows the one preflight creates, the Flights' default
+    assert "slot" not in draft["toml"] and first["slot"] == "md_cdc_shop"
+    lines = write_actions._lines(draft, first, [])
+    assert (
+        "slot: creates the slot md_cdc_shop, which holds WAL until the ingest Flight reads it"
+        in lines
+    )
+    [file_line] = [x for x in lines if x.startswith("deploy_file: ")]
+    assert file_line == (
+        "deploy_file: deploy file: this --apply saves the deploy file as revision 1 of source "
+        "shop's deploy file, in the table cdc_deploy.deploy_files" + write_actions.HELD_PLAN
+    )
     assert apply("shop", draft, expect=first["digest"], disable_ingest=True)["result"] == "ok"
     assert _ingest(md) is None  # unscheduled until preflight is ready
     [held] = md.files["shop"]
@@ -1207,3 +1275,107 @@ def test_too_many_tables_is_the_approved_wording():
         "source has 1500. Choose fewer tables (run draft again), or set the source up by hand "
         "with docs/setup-manual.md."
     )
+
+
+class _MirrorCon:
+    """A local DuckDB connection standing in for MotherDuck's: DROP DATABASE (MotherDuck-only)
+    becomes a DETACH, recorded."""
+
+    def __init__(self):
+        import duckdb
+
+        self.con, self.dropped = duckdb.connect(), []
+
+    refuse = None  # an exception the next DROP DATABASE raises
+
+    def execute(self, sql, params=None):
+        if sql.startswith("DROP DATABASE "):
+            if self.refuse is not None:
+                raise self.refuse
+            self.dropped.append(sql)
+            return self.con.execute("DETACH " + sql.removeprefix("DROP DATABASE "))
+        return self.con.execute(sql, params) if params is not None else self.con.execute(sql)
+
+
+def test_the_mirror_database_is_dropped_only_when_empty(monkeypatch):
+    """discard's drop of the mirror database a failed start left: {source}_mirror, only with no
+    table or view in it; absent when it doesn't exist."""
+    from cdc_flight.deploy import setup_flight
+
+    con = _MirrorCon()
+    present = set()
+    monkeypatch.setattr(setup_flight, "_attach", lambda c, db: db in present)
+    drop = setup_flight.make_drop_empty_mirror(con)
+    assert drop("shop", dry_run=True) == "absent"
+
+    con.execute("ATTACH ':memory:' AS shop_mirror")
+    present.add("shop_mirror")
+    con.execute("CREATE TABLE shop_mirror.main.orders (id INTEGER)")
+    assert drop("shop", dry_run=False) == "kept: not empty"
+    con.execute("DROP TABLE shop_mirror.main.orders")
+    con.execute("CREATE VIEW shop_mirror.main.v AS SELECT 1 AS x")
+    assert drop("shop", dry_run=False) == "kept: not empty"
+    con.execute("DROP VIEW shop_mirror.main.v")
+    con.execute("CREATE SEQUENCE shop_mirror.main.s")
+    assert drop("shop", dry_run=False) == "kept: not empty"
+    con.execute("DROP SEQUENCE shop_mirror.main.s")
+    con.execute("CREATE MACRO shop_mirror.main.f(x) AS x + 1")
+    assert drop("shop", dry_run=False) == "kept: not empty"
+    con.execute("DROP MACRO shop_mirror.main.f")
+    con.execute("CREATE SCHEMA shop_mirror._cdc")  # an empty schema doesn't count
+    assert con.dropped == []
+
+    # A drop MotherDuck refuses keeps the database, and discard goes on.
+    import duckdb
+
+    con.refuse = duckdb.CatalogException("shared")
+    assert drop("shop", dry_run=False) == "kept: CatalogException" and con.dropped == []
+    con.refuse = None
+
+    assert drop("shop", dry_run=True) == "would drop" and con.dropped == []
+    assert drop("shop", dry_run=False) == "dropped"
+    assert con.dropped == ['DROP DATABASE "shop_mirror"']
+    # another source's mirror is never touched
+    con.execute("ATTACH ':memory:' AS other_mirror")
+    present.add("other_mirror")
+    present.discard("shop_mirror")
+    assert drop("shop", dry_run=False) == "absent" and len(con.dropped) == 1
+
+
+@pytest.mark.motherduck
+def test_the_mirror_drop_on_motherduck():
+    """make_drop_empty_mirror over a real MotherDuck connection, on a scratch database: absent,
+    kept with a table, then would drop, dropped, and gone from MD_ALL_DATABASES()."""
+    import os
+    import uuid
+
+    import duckdb
+
+    if os.getenv("CDC_TEST_MD") != "1":
+        pytest.skip("set CDC_TEST_MD=1 to run real MotherDuck probes")
+    import conftest
+
+    from cdc_flight.deploy import setup_flight
+
+    conftest.md_token()
+    source = "cdc_p0_" + uuid.uuid4().hex[:12]
+    name = f"{source}_mirror"
+
+    def databases(con):
+        return {r[0] for r in con.execute("SELECT alias FROM MD_ALL_DATABASES()").fetchall()}
+
+    with duckdb.connect("md:") as con:
+        drop = setup_flight.make_drop_empty_mirror(con)
+        assert drop(source, dry_run=False) == "absent"
+        conftest.admin_ddl(f'CREATE DATABASE IF NOT EXISTS "{name}"')
+        try:
+            assert setup_flight._attach(con, name)
+            con.execute(f'CREATE TABLE "{name}".main.t (id INTEGER)')
+            assert drop(source, dry_run=False) == "kept: not empty"
+            con.execute(f'DROP TABLE "{name}".main.t')
+            assert drop(source, dry_run=True) == "would drop"
+            assert name in databases(con)
+            assert drop(source, dry_run=False) == "dropped"
+            assert name not in databases(con)
+        finally:
+            conftest.admin_ddl(f'DROP DATABASE IF EXISTS "{name}"')

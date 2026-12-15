@@ -26,12 +26,17 @@ TLS_REFUSED = (
 )
 TLS_DISCARD = " To remove its setup records, ask the agent to discard the setup."
 WHY_CA_UNKNOWN = "setup has no CA to verify a self-managed server's certificate against"
-# The org slug fills <slug> when the answers carry it; otherwise the agent fills it from the
-# org's URL. The secret holds only the role's password (key PASSWORD): the deploy file names the
-# connection (the password-only form).
+# The org slug fills the link when the answers carry it; otherwise SECRET_PATH says where. The
+# secret holds only the role's password (key PASSWORD): the deploy file names the connection (the
+# password-only form).
 SECRET_LINK = (
     "https://app.motherduck.com/org/{slug}/settings/secrets?action=create&type=flights"
     "&name={secret}&params=PASSWORD"
+)
+# With no slug, where to create the secret instead (the user's approved wording, 2026-12-15).
+SECRET_PATH = (
+    "In MotherDuck, open Settings → Secrets → Flights and add a secret named {secret} with one "
+    "key, PASSWORD: the database role's password."
 )
 WHY_UNTRUSTED = "its TLS certificate isn't signed by the {ca} CA, so MotherDuck can't verify it"
 CA_NAMES = {"rds": "Amazon RDS", "aurora": "Amazon RDS", "supabase": "Supabase"}
@@ -48,22 +53,36 @@ DISCARD_DONE = (
     'The setup of {source} is discarded: its "Preflight" Flight and its setup records in cdc_deploy '
     "are deleted. The table cdc_ops.audit keeps a record. {left}"
 )
+# When check never ran, there's no "Preflight" Flight (the user's approved wording, 2026-12-15).
+DISCARD_NO_FLIGHT_DRY_RUN = (
+    "Discarding the setup of {source} deletes its setup records in the MotherDuck database "
+    "cdc_deploy. No Flight was deployed for it, and nothing was captured. Your PostgreSQL database "
+    "keeps what the setup script created; to remove it, a DBA runs: {dba}."
+)
+DISCARD_NO_FLIGHT_DONE = (
+    "The setup of {source} is discarded: its setup records in cdc_deploy are deleted. The table "
+    "cdc_ops.audit keeps a record. {left}"
+)
 # After a failed start (start ran; preflight never registered the source): approved texts,
 # verbatim, with their optional clauses.
 DISCARD_STARTED_DRY_RUN = (
     "Discarding the setup of {source} deletes the Flights setup deployed for it ({flights}), their "
-    "run history, and its setup records in the MotherDuck database cdc_deploy{schema}. No changes "
+    "run history, and its setup records in the MotherDuck database cdc_deploy{schema}{mirror}. No changes "
     "were captured into MotherDuck.{slot} Your PostgreSQL database also keeps what the setup "
     "script created. To remove it, a DBA runs: {dba}."
 )
 SCHEMA_DRY_RUN = ", and the empty change-log schema {database}.{source}"
+# The mirror database a failed start left, dropped only when empty (the user's approved wording,
+# 2026-12-15).
+MIRROR_DRY_RUN = ", and the empty MotherDuck database {source}_mirror"
+MIRROR_DONE = ", and so is the empty MotherDuck database {source}_mirror"
 SLOT_DRY_RUN = (
     " Setup's preflight may have created the replication slot md_cdc_{source} on your PostgreSQL "
     "server; if it exists, it holds WAL until a DBA drops it."
 )
 DISCARD_STARTED_DONE = (
     "The setup of {source} is discarded: the Flights setup deployed for it and its setup records "
-    "in cdc_deploy are deleted{schema}. The table cdc_ops.audit keeps a record.{slot} {left}"
+    "in cdc_deploy are deleted{schema}{mirror}. The table cdc_ops.audit keeps a record.{slot} {left}"
 )
 SCHEMA_DONE = ", and so is the empty change-log schema {database}.{source}"
 SLOT_DONE = (
@@ -145,6 +164,9 @@ class Deploy:
     drop_empty_store: object = (
         None  # (source_id, *, dry_run) -> "absent" | "kept: registered" | ...
     )
+    drop_empty_mirror: object = (
+        None  # (source_id, *, dry_run) -> "absent" | "kept: not empty" | ...
+    )
     extra: dict = field(default_factory=dict)
 
 
@@ -196,7 +218,11 @@ def draft(ctx, inputs, *, decide):
     if answers.source_id != inputs.source_id:
         return _refused_answers("source_id: must equal CDC_SOURCE_ID")
     if answers.provider == "self_managed":
-        text = TLS_REFUSED.format(host=answers.host, source=answers.source_id, why=WHY_CA_UNKNOWN)
+        # The refusal writes the source's public setup row; discard removes it.
+        text = (
+            TLS_REFUSED.format(host=answers.host, source=answers.source_id, why=WHY_CA_UNKNOWN)
+            + TLS_DISCARD
+        )
         update = dict(stop="s0_answers", state="failed", code="ca_unknown", next_actor="owner")
         full = dict(
             status="refused", action="draft", code="ca_unknown", detail="provider", text=text
@@ -213,7 +239,7 @@ def draft(ctx, inputs, *, decide):
         checklist=made["checklist"],
         script=made["script"],
         script_sha256=store.hashlib.sha256(made["script"].encode()).hexdigest(),
-        secret_link=SECRET_LINK.format(slug=slug or "<slug>", secret=answers.secret),
+        secret_link=(SECRET_LINK if slug else SECRET_PATH).format(slug=slug, secret=answers.secret),
         draft_sha256=digest,
     )
     decide(dict(draft_sha256=digest))  # the dry run records its preview; the real run spends it
@@ -476,9 +502,11 @@ def discard(ctx, inputs, *, decide):
     if inputs.dry_run:
         decide(decided)
         store_state = ctx.deploy.drop_empty_store(source, dry_run=True)
+        mirror_state = _drop_mirror(ctx, source, dry_run=True)
         text = DISCARD_STARTED_DRY_RUN.format(
             source=source, flights=_roles(source, flights),
             schema=SCHEMA_DRY_RUN.format(**fill) if store_state == "would drop" else "",
+            mirror=MIRROR_DRY_RUN.format(**fill) if mirror_state == "would drop" else "",
             slot=SLOT_DRY_RUN.format(**fill) if slot else "", dba=dba,
         )  # fmt: skip
         return Outcome(
@@ -491,19 +519,27 @@ def discard(ctx, inputs, *, decide):
     }
     registry = ctx.deploy.delete_registry(source)
     store_state = ctx.deploy.drop_empty_store(source, dry_run=False)
+    mirror_state = _drop_mirror(ctx, source, dry_run=False)
     store.delete_source(ctx.con, source)
     left = (LEFT_DEFAULT_ROLE if default_role else LEFT_NAMED_ROLE).format(
         publication=publication, role=role, dba=dba, source=source
     )
     text = DISCARD_STARTED_DONE.format(
         source=source, schema=SCHEMA_DONE.format(**fill) if store_state == "dropped" else "",
+        mirror=MIRROR_DONE.format(**fill) if mirror_state == "dropped" else "",
         slot=SLOT_DONE.format(**fill) if slot else "", left=left,
     )  # fmt: skip
     full = dict(
         status="done", action="discard", code="discard_ok", detail=text, flights=deleted,
-        registry_rows=registry, store=store_state,
+        registry_rows=registry, store=store_state, mirror=mirror_state,
     )  # fmt: skip
     return Outcome(full, clear=True)
+
+
+def _drop_mirror(ctx, source, *, dry_run):
+    """The mirror database a failed start left, if the deploy can drop it."""
+    drop = ctx.deploy.drop_empty_mirror
+    return "absent" if drop is None else drop(source, dry_run=dry_run)
 
 
 def _discard_before_start(
@@ -513,7 +549,9 @@ def _discard_before_start(
     source = inputs.source_id
     if inputs.dry_run:
         decide(decided)
-        text = DISCARD_DRY_RUN.format(source=source, dba=dba)
+        text = (DISCARD_DRY_RUN if flight else DISCARD_NO_FLIGHT_DRY_RUN).format(
+            source=source, dba=dba
+        )
         return Outcome(
             dict(status="would", action="discard", detail=text, confirm=f"DISCARD {source}")
         )
@@ -525,7 +563,8 @@ def _discard_before_start(
     )
     full = dict(
         status="done", action="discard", code="discard_ok",
-        detail=DISCARD_DONE.format(source=source, left=left), preflight_flight=deleted,
+        detail=(DISCARD_DONE if flight else DISCARD_NO_FLIGHT_DONE).format(source=source, left=left),
+        preflight_flight=deleted,
     )  # fmt: skip
     return Outcome(full, clear=True)
 

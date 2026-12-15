@@ -25,6 +25,12 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   role in place. The lines now first grant the role to the admin running them, which PostgreSQL allows the admin that
   created it. If you already hit this, run the new lines, or run `GRANT "cdc_<source>" TO <admin>;` and then the old
   ones.
+- **Setup's texts match what it did and found.** `draft` without the org's URL slug says where to create the secret
+  (Settings → Secrets → Flights) instead of a link with `<slug>` in it. The DBA script's check of existing objects
+  shows a reason only for a row that doesn't fit. `start`'s plan names the replication slot it creates, and a failed
+  `start` says "possibly the slot" when preflight may not have created one. Discarding a setup that never ran `check`
+  no longer mentions a "Preflight" Flight; it also drops the empty mirror database a failed `start` left, as it does
+  the empty change-log schema. A self-managed server's refusal says how to remove its setup records.
 
 - **Code that imports `cdc_flight` itself:** `cdc_flight.bootstrap.source_binding` (the v0.4.0 name) is removed.
   Use `cdc_flight.sources.postgres.stream.source_binding`; a test that patches the binding read patches it there,

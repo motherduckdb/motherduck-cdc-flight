@@ -118,8 +118,8 @@ main()
   `MD_GET_FLIGHT`.
 - **From a terminal:** `cdc-flight-deploy setup bootstrap` creates it from the installed release, or brings an
   existing one to that release, and runs `bootstrap` ([below](#the-command-line-client)).
-- **To upgrade it,** send the stub of the new release in its place (`update_flight`). See
-  [upgrading.md](upgrading.md).
+- **To upgrade it,** run `cdc-flight-deploy setup bootstrap` with the new release's client: it never downgrades
+  the Flight. See [upgrading.md](upgrading.md).
 
 ## Stop A. The server
 
@@ -168,13 +168,16 @@ in order. A plan's approval lasts 15 minutes and is used once; after that, show 
 
 If `start` stops partway, it says what's already done:
 
-> Setup stopped at <step>: <reason>. <If anything was done: Already done: <the Flights | the slot | the ingest
-> Flight on | backfills of <tables>>.> <If the first of start's two applies was saved and the ingest Flight is off:
-> The deploy file saved as revision <n> is setup's held step, with the ingest Flight off; running the "Setup"
-> Flight's start action again applies your file.> <If the slot exists and the ingest Flight is off: The slot holds
-> WAL on your server until the ingest Flight reads it, so don't leave it long.> Fix the cause, then I'll show you
-> the plan again to approve; what's already done shows as unchanged. <Once preflight has registered the source: To
-> stop instead, use the "Delete source" action. Before that: To stop instead, discard the setup.>
+> Setup stopped at <step>: <reason>. <If anything was done: Already done: <the Flights | the slot, or before
+> preflight has registered the source: possibly the slot md_cdc_<source> | the ingest Flight on | backfills of
+> <tables>>.> <If the first of start's two applies was saved and the ingest Flight is off: The deploy file saved as
+> revision <n> is setup's held step, with the ingest Flight off; running the "Setup" Flight's start action again
+> applies your file.> <If the slot may exist and the ingest Flight is off: once preflight has registered the source:
+> The slot holds WAL on your server until the ingest Flight reads it, so don't leave it long. Before that: If the
+> slot exists, it holds WAL on your server until the ingest Flight reads it, so don't leave it long.> Fix the cause,
+> then I'll show you the plan again to approve; what's already done shows as unchanged. <Once preflight has
+> registered the source: To stop instead, use the "Delete source" action. Before that: To stop instead, discard the
+> setup.>
 
 Then the source appears on the operations Dive's Overview, and its tables fill as the backfills finish.
 
@@ -195,7 +198,8 @@ that stopped partway. It's a dry run, then a real run, each with `DISCARD <sourc
 - the Flights setup deployed for the source (the "Preflight" Flight, and any `start` deployed), with their run
   history;
 - the source's setup records in `cdc_deploy`;
-- the empty change-log schema, if `start` created one.
+- the empty change-log schema, if `start` created one;
+- the empty MotherDuck database `<source>_mirror`, if a `start` that stopped partway left one.
 
 It never deletes a Flight setup didn't record. The table `cdc_ops.audit` keeps a record. On PostgreSQL, what the
 setup script created stays until a DBA drops it, and so does the replication slot `md_cdc_<source>` if `start`
