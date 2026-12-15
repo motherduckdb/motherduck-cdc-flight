@@ -3,6 +3,14 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## Unreleased
+
+- **The "Delete source" action's DBA lines now drop the database role `cdc_<source>` when the source connects as
+  it.** The role's lines come last, after the publication and the heartbeat table, with the same guard as setup's
+  discard: they stop if the role still owns anything. A source that connects as another role gets no role lines,
+  since another source may use that role. For a read replica source, the line that stops the heartbeat job now
+  runs as the admin that scheduled the job, and does nothing if pg_cron or the job is gone.
+
 ## 0.5.0
 
 0.5.0 adds the "Setup" Flight, which takes a new PostgreSQL source from a few answers to running Flights
