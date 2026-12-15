@@ -2,6 +2,7 @@
 
 import logging
 import socket
+import time
 from dataclasses import dataclass, field, replace
 
 import psycopg2
@@ -710,6 +711,7 @@ def check(
     registry=None,
     rehearse=False,
     identity_default=False,
+    rehearse_slot=True,
 ):
     """Validate the source. `slot` is the registered epoch's slot when it differs
     from the configured base name (after a slot-loss epoch transition). `fault` is
@@ -722,7 +724,11 @@ def check(
 
     `rehearse` (with create_objects): every check, including whether this role can create
     the missing objects, then return None before creating anything. A fresh store runs it
-    before writing its bootstrap marker, so a refusal leaves no incomplete bootstrap."""
+    before writing its bootstrap marker, so a refusal leaves no incomplete bootstrap.
+
+    `rehearse_slot` (external mode): False skips the rehearsal's standby slot creation, which
+    can wait for the primary (report mode: setup's `heartbeat` item stands in for that wait's
+    precondition)."""
     if rehearse and not create_objects:
         raise ValueError("rehearse is only for create_objects")
     fault = fault or (lambda stage: None)
@@ -1065,7 +1071,7 @@ def check(
                     + provisioning_plan(con, config, ddl, missing)
                 )
         if rehearse:
-            if external and not slot:
+            if external and not slot and rehearse_slot:
                 # Before the store's bootstrap marker: a timed-out wait
                 # leaves nothing behind, so waiting_for_primary is retryable. Only with
                 # create_objects (rehearse requires it).
@@ -1158,6 +1164,25 @@ REPORT_ITEMS = (
     "tables",
     "rehearsal",
 )
+# On a read replica (external mode): the same items read on the replica, PostgreSQL 16 or later,
+# and the replica's own. `upstream_slot` is a warning (as `wal_cap` is): it never blocks `ready`.
+STANDBY_REPORT_ITEMS = (
+    "version",
+    "encoding",
+    "wal_level",
+    "replica",
+    "feedback",
+    "endpoint",
+    "upstream_slot",
+    "wal_cap",
+    "slots",
+    "senders",
+    "slot_leftover",
+    "tables",
+    "heartbeat",
+    "rehearsal",
+)
+WARNING_ITEMS = ("wal_cap", "upstream_slot")
 
 
 def _report_table(con, name, *, identity_default):
@@ -1187,7 +1212,7 @@ def _report_table(con, name, *, identity_default):
     return dict(row, ok=True)
 
 
-def _report_server(con, slot):
+def _report_server(con, slot, *, min_version=130000):
     """The public server items: (id, ok, value), every value a setting or a count."""
     version = int(query(con, "SHOW server_version_num")[0][0])
     slots_max, slots_used, has_slot = query(
@@ -1203,7 +1228,7 @@ def _report_server(con, slot):
     wal_cap = query(con, "SHOW max_slot_wal_keep_size")[0][0]
     encoding = query(con, "SHOW server_encoding")[0][0]
     return [
-        dict(id="version", ok=version >= 130000, value=str(version // 10000)),
+        dict(id="version", ok=version >= min_version, value=str(version // 10000)),
         dict(id="encoding", ok=encoding == "UTF8", value=encoding),
         dict(id="wal_level", ok=wal_level == "logical", value=wal_level),
         dict(id="wal_cap", ok=wal_cap != "-1", value=wal_cap),
@@ -1256,7 +1281,54 @@ def published_tables(con, config):
     return tuple(f"{s}.{t}" for s, t in rows if (s, t) != heartbeat)
 
 
-def report(config, *, identity_default=True):
+def _report_standby(con, config):
+    """A read replica's own items (external mode), between `wal_level` and `wal_cap`: whether it
+    is one (`replica`), `feedback`, `endpoint` and `upstream_slot`. Returns (items, texts,
+    warnings): texts by item id, for the owner."""
+    from cdc_flight.sources.postgres import standby  # external mode only
+
+    host = parse_dsn(config.dsn).get("host", "")
+    reached = None
+    try:
+        repl = connect(config, replication=True)
+        try:
+            with repl.cursor() as cur:
+                cur.execute("SELECT host(inet_server_addr()),inet_server_port()")
+                reached = cur.fetchone()
+        finally:
+            repl.close()
+    except psycopg2.Error:
+        reached = None  # the rehearsal reports the replication grant
+    texts, warnings = {}, []
+    recovery = standby.in_recovery(con)
+    if not recovery:
+        texts["replica"] = standby.PRIMARY_GIVEN
+    feedback = query(con, "SHOW hot_standby_feedback")[0][0]
+    endpoint, why, warning = standby.endpoint_item(con, host, reached)
+    if why:
+        texts["endpoint"] = why
+    if warning:
+        warnings.append(warning)
+    upstream = bool(query(con, "SHOW primary_slot_name")[0][0])
+    if not upstream:
+        warnings.append(
+            "primary_slot_name is empty on the standby: without a physical slot upstream the "
+            "primary may remove WAL the standby still needs"
+        )
+    items = [
+        dict(id="replica", ok=recovery, value=None),
+        dict(
+            id="feedback",
+            ok=feedback == "on",
+            value=feedback if feedback in ("on", "off") else None,
+        ),
+        endpoint,
+        dict(id="upstream_slot", ok=upstream, value=None),
+    ]
+    return items, texts, warnings
+
+
+def report(config, *, identity_default=True, sleep=time.sleep):
     """Report mode: what the first preflight would find, creating nothing. For a source not yet
     registered (the Setup Flight's check): a registered source's slot always reads as leftover.
 
@@ -1270,12 +1342,16 @@ def report(config, *, identity_default=True):
 
     `identity_default`: a new source is deployed by the current release, whose Flights all
     run releases.IDENTITY_DEFAULT, so a TOAST-capable table may keep the default identity.
-    Read-replica mode is refused: its rehearsal would create the standby slot.
+
+    On a read replica (heartbeat_writer external) it reports STANDBY_REPORT_ITEMS: the
+    rehearsal skips the slot (its creation can wait for the primary), and the `heartbeat`
+    item (the primary's job, seen on the replica) stands in for that wait's precondition. It
+    may re-read the heartbeat once, after one interval plus 15 s (`sleep`). `full` adds
+    `texts` (the owner's text for each failing replica item) and `warnings`.
 
     With no configured tables (the Setup Flight's provisional deploy file), it reports on the
     publication's tables, minus the heartbeat."""
-    if config.heartbeat_writer == "external":
-        raise PreflightError("report mode is for a primary; a read replica isn't supported")
+    external = config.heartbeat_writer == "external"
     if not config.tables:
         con = connect(config)
         try:
@@ -1288,30 +1364,51 @@ def report(config, *, identity_default=True):
             create_objects=True,
             rehearse=True,
             identity_default=identity_default,
+            rehearse_slot=not external,
         )
         rehearsal = None
     except PreflightError as exc:
         rehearsal = str(exc)
+    texts, warnings = {}, []
     con = connect(config)
     try:
-        items = _report_server(con, config.slot)
+        items = _report_server(con, config.slot, min_version=160000 if external else 130000)
+        if external:
+            own, texts, warnings = _report_standby(con, config)
+            at = next(n for n, i in enumerate(items) if i["id"] == "wal_level") + 1
+            items[at:at] = own
         tables = [
             _report_table(con, name, identity_default=identity_default) for name in config.tables
         ]
+        if external:
+            from cdc_flight.sources.postgres import standby
+
+            # On a primary given as the host, setup goes back to the answers: no 75 s wait.
+            heartbeat, text, warning = standby.heartbeat_item(
+                con, config, sleep=sleep if "replica" not in texts else None
+            )
+            if text:
+                texts["heartbeat"] = text
+            if warning:
+                warnings.append(warning)
         client = query(con, "SELECT host(inet_client_addr())")[0][0]
     finally:
         con.close()
     good = sum(t["ok"] for t in tables)
-    items += [
-        dict(id="tables", ok=bool(tables) and good == len(tables), value=f"{good}/{len(tables)}"),
-        dict(id="rehearsal", ok=rehearsal is None, value=None),
-    ]
+    items.append(
+        dict(id="tables", ok=bool(tables) and good == len(tables), value=f"{good}/{len(tables)}")
+    )
+    if external:
+        items.append(heartbeat)
+    items.append(dict(id="rehearsal", ok=rehearsal is None, value=None))
     full = dict(rehearsal=rehearsal, tables=tables, client_addr=client)
+    if external:
+        full.update(texts=texts, warnings=warnings)
     if not next(i["ok"] for i in items if i["id"] == "slot_leftover"):
         full["slot_leftover"] = slot_leftover_text(config)
     return dict(
         status="report",
-        ready=all(i["ok"] for i in items if i["id"] != "wal_cap"),
+        ready=all(i["ok"] for i in items if i["id"] not in WARNING_ITEMS),
         check=items,
         full=full,
     )

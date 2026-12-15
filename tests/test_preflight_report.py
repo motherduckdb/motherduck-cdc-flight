@@ -262,14 +262,22 @@ def test_the_public_items_hold_no_name_or_address(private_pg_database):
         assert item["value"] is None or isinstance(item["value"], str)
 
 
-def test_a_read_replica_is_refused_before_any_connection(monkeypatch):
-    def connect(*a, **k):
-        raise AssertionError("connected")
+@pytest.mark.parametrize("writer, slot", [("self", True), ("external", False)])
+def test_the_rehearsal_skips_the_slot_only_on_a_read_replica(monkeypatch, writer, slot):
+    """On a read replica the slot's creation can wait for the primary: report mode rehearses
+    everything else (its `heartbeat` item stands in for the wait's precondition)."""
 
-    monkeypatch.setattr(preflight, "connect", connect)
-    monkeypatch.setattr(preflight, "check", connect)
-    with pytest.raises(PreflightError, match="read replica"):
-        preflight.report(config("host=h", ["public.t"], heartbeat_writer="external"))
+    class Rehearsed(Exception):
+        pass
+
+    def check(cfg, **options):
+        assert options["rehearse"] and options["create_objects"]
+        assert options["rehearse_slot"] is slot
+        raise Rehearsed
+
+    monkeypatch.setattr(preflight, "check", check)
+    with pytest.raises(Rehearsed):
+        preflight.report(config("host=h", ["public.t"], heartbeat_writer=writer))
 
 
 def test_the_adapter_routes_report_mode(monkeypatch):
