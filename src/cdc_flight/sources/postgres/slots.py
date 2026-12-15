@@ -49,7 +49,8 @@ def _iso(value):
 
 
 def _marker_time(text):
-    """The DBA job's `clock_timestamp()::text`, parsed best effort (None if not a time)."""
+    """The heartbeat job's marker, parsed best effort (None if not a time): heartbeat_job's UTC
+    form (`...Z`), or `clock_timestamp()::text` from a job set up by hand before it."""
     if not isinstance(text, str):
         return None
     candidate = text.strip().replace(" ", "T", 1)

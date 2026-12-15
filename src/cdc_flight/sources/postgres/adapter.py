@@ -90,7 +90,8 @@ class PostgresAdapter:
         return slot_drop_statement(slot)
 
     def role_drop_statement(self, role):
-        """The Setup Flight's discard: the DBA's guarded drop of the default role (printed)."""
+        """The DBA's guarded drop of the default role (printed): setup's discard, and
+        delete-source for a source that connects as it."""
         from cdc_flight.sources.postgres.capture_objects import role_drop_statement
 
         return role_drop_statement(role)
@@ -206,6 +207,12 @@ class PostgresAdapter:
         from cdc_flight.sources.postgres.capture_objects import heartbeat_statement
 
         return heartbeat_statement(heartbeat, source_id, publication)
+
+    def heartbeat_job_unschedule(self, source_id):
+        """The guarded unschedule of the source's pg_cron heartbeat job (heartbeat_job)."""
+        from cdc_flight.sources.postgres.heartbeat_job import unschedule_sql
+
+        return unschedule_sql(source_id)
 
     def drop_capture_object(self, session, item):
         from cdc_flight.sources.postgres.capture_objects import drop_object

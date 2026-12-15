@@ -234,13 +234,22 @@ class MemoryAdapter:
 
     def capture_objects(self, session, config):
         """No capture objects: nothing to drop, nothing left for the DBA."""
-        return dict(database="memory", can_replicate=False, slots={}, publication=[], heartbeat=[])
+        return dict(
+            database="memory", role=None, can_replicate=False, slots={}, publication=[],
+            heartbeat=[],
+        )  # fmt: skip
 
     def drop_capture_object(self, session, item):
         raise AssertionError("a memory source has no capture objects to drop")
 
     def heartbeat_statement(self, heartbeat, source_id, publication=None):
         raise AssertionError("a memory source has no heartbeat table")
+
+    def role_drop_statement(self, role):
+        raise AssertionError("a memory source has no database role")
+
+    def heartbeat_job_unschedule(self, source_id):
+        raise AssertionError("a memory source has no heartbeat job")
 
     # Table membership's reads (D2 step 4e) -------------------------------------------------------
 

@@ -24,6 +24,7 @@ from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.runtime.runtime import _catalog
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.connect import PreflightError
+from cdc_flight.sources.postgres.heartbeat_job import unschedule_sql
 from cdc_flight.sources.postgres.positions import STANDBY
 from cdc_flight.sources.postgres.preflight import FAILOVER_EXTERNAL, FAILOVER_PRIMARY, check
 from cdc_flight.sources.postgres.slots import observed_slots
@@ -275,8 +276,9 @@ def test_external_preflight_creates_only_the_slot_and_records_the_mode(pair, sto
     # primary.
     preview = preview_delete(log.config, log, adapter=PostgresAdapter())
     assert preview["drop"] == [dict(kind="slot", name=pair["slot"])]
-    assert preview["dba"][0].startswith(
-        f"on the primary: SELECT cron.unschedule('md_cdc_heartbeat_{pair['source']}');"
+    assert preview["dba"][0] == (
+        "on the primary, as the admin that scheduled the heartbeat job: "
+        + unschedule_sql(pair["source"])
     )
     assert any(d.startswith("on the primary: DROP PUBLICATION") for d in preview["dba"])
     # The heartbeat table may be shared with other sources: the DBA gets the guarded statement

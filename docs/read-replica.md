@@ -210,8 +210,10 @@ clock and the observation time from the read replica's, so clock skew shows up a
   its runtime cap (`capped`) and backfills wait (`waiting_past_replay`) until a commit arrives.
   Restart the job.
 - **The "Delete source" action:** drops the slot on the read replica and prints the cleanup to run on the
-  primary: `SELECT cron.unschedule('md_cdc_heartbeat_<source>');`, then the publication and the
-  heartbeat table (only if nothing else uses them).
+  primary: first a block that unschedules the heartbeat job `md_cdc_heartbeat_<source>`, to run as the admin
+  that scheduled it (pg_cron unschedules only the caller's own job, and the block does nothing if pg_cron or the
+  job is gone); then the publication, and the heartbeat table only if nothing else uses it; and last the
+  database role `cdc_<source>`, if the source connects as it.
 
 ## Amazon RDS for PostgreSQL
 
