@@ -2859,3 +2859,120 @@ def test_the_setup_view_derives_backfills_that_havent_started(tmp_path):
     # apply saw them start: the card goes, with no status run
     assert unconfirmed() == {"old": ([], False), "recent": ([], False), "marked": ([], False)}
     assert "cdc_deploy" not in SNAPSHOT["queries"]["setupStatus"]["all"]
+
+
+# The shared fixture for the backfills start triggered that haven't started: each case is one
+# source, with start's five tables (lanes t1 t3 t5 and t2 t4) unless it says otherwise.
+# apply: table -> apply_status state; gens: tables with a backfill_status generation (None: a
+# generation whose table the log no longer names); ran: table -> minutes since its newest
+# backfill_runs row (None: a run with no table); then the tables status flags.
+T5 = [f"public.t{n}" for n in range(1, 6)]
+OLD = "2026-01-01T00:00:00+00:00"
+UNCONFIRMED_CASES = {
+    # t1's first snapshot is still running after 30 minutes: no apply row, but a generation and
+    # a run 2 minutes ago. Its lane is busy, so its queued t3 and t5 wait; t2's lane is idle.
+    "long_snapshot": dict(gens=["public.t1"], ran={"public.t1": 2}, flags=["public.t2"]),
+    # Every lane idle: only each lane's first table not started. t2 has a generation while
+    # apply still says not_started: started.
+    "idle_lanes": dict(
+        apply={"public.t1": "live", "public.t3": "not_started", "public.t2": "not_started"},
+        gens=["public.t2"],
+        ran={"public.t1": 120, "public.t2": 90},
+        flags=["public.t3", "public.t4"],
+    ),
+    # In lane order, not plan order: lane 1's current table (t5) comes after lane 2's (t2).
+    "lane_order": dict(
+        apply={"public.t1": "live", "public.t3": "needs_resync"}, flags=["public.t5", "public.t2"]
+    ),
+    "nothing_seen": dict(flags=["public.t1", "public.t2"]),
+    "all_started": dict(apply={t: "live" for t in T5}, flags=[]),
+    # A generation or a run with no table name matches no table, in both.
+    "null_table": dict(gens=[None], ran={None: 1}, tables=["public.t1"], flags=["public.t1"]),
+    # start finished 5 minutes ago: nothing yet.
+    "recent_start": dict(at="recent", flags=[]),
+    # status already marked it: no 30-minute wait, though `at` is in the future.
+    "marked": dict(
+        code="backfill_unconfirmed",
+        at="2999-01-01T00:00:00+00:00",
+        flags=["public.t1", "public.t2"],
+    ),  # fmt: skip
+    "marked_all_started": dict(
+        code="backfill_unconfirmed",
+        at="2999-01-01T00:00:00+00:00",
+        apply={t: "live" for t in T5},
+        flags=[],
+    ),  # fmt: skip
+}
+
+
+def test_the_setup_view_flags_unstarted_backfills_by_status_rule(tmp_path, monkeypatch):
+    """The Dive's setupStatus `unconfirmed` and the Setup Flight's status
+    (read_actions._backfills_check over setup_flight.make_backfills_unconfirmed, the real
+    BACKFILL_SEEN_SQL and lane_rule) flag the same tables, in the same order, on one cdc_ops."""
+    from cdc_flight.core.setup import read_actions
+    from cdc_flight.deploy import setup_flight
+
+    path = tmp_path / "cdc_ops.duckdb"
+    recent = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    bodies = {}
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        for n, (source, case) in enumerate(UNCONFIRMED_CASES.items()):
+            at = case.get("at", OLD)
+            body = dict(
+                v=1, stop="done", state="ok", code=case.get("code", "start_ok"),
+                at=recent if at == "recent" else at,
+                progress=dict(flights=True, slot=True, ingest_on=True,
+                              backfills=case.get("tables", T5)),
+            )  # fmt: skip
+            bodies[source] = body
+            con.execute(
+                "INSERT INTO cdc_ops.main.setup VALUES (?, ?, now(), 'x')",
+                [source, json.dumps(body)],
+            )
+            for m, (table, state) in enumerate(case.get("apply", {}).items()):
+                schema, name = table.split(".")
+                row = dict(
+                    source=source, relation=100 * n + m, schema=schema, table=name, state=state
+                )
+                con.execute(dive_preview.APPLY_ROW.format(db="cdc_ops.main.", **row))
+            for m, table in enumerate(case.get("gens", [])):
+                con.execute(
+                    "INSERT INTO cdc_ops.main.backfill_status (source_id, generation_id, "
+                    "table_name, state, created_at) VALUES (?, ?, ?, 'snapshotting', now())",
+                    [source, f"g{n}-{m}", table],
+                )
+            for m, (table, minutes) in enumerate(case.get("ran", {}).items()):
+                con.execute(
+                    "INSERT INTO cdc_ops.main.backfill_runs (source_id, run_id, written_at, "
+                    "table_name) VALUES (?, ?, current_timestamp - to_minutes(?), ?)",
+                    [source, f"r{n}-{m}", minutes, table],
+                )
+
+    def status(con, source):
+        check = setup_flight.make_backfills_unconfirmed(con)
+        ctx = SimpleNamespace(deploy=SimpleNamespace(backfills_unconfirmed=check))
+        out = read_actions._backfills_check(ctx, source, bodies[source], {})
+        return [] if out is None else out.full.get("unconfirmed", [])
+
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS {setup_flight.OPS} (READ_ONLY)")
+        monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
+        by_status = {source: status(con, source) for source in UNCONFIRMED_CASES}
+    by_dive = {r["source_id"]: r["unconfirmed"] for r in read(path, "setupStatus")[1]}
+    expected = {source: case["flags"] for source, case in UNCONFIRMED_CASES.items()}
+    assert by_status == expected
+    assert by_dive == expected
+
+
+def test_the_dive_runs_as_many_backfill_lanes_as_start():
+    """setupStatus's lanes (queries.ts BACKFILLS_IN_FLIGHT) are start's (read_actions)."""
+    import re
+
+    from cdc_flight.core.setup.read_actions import BACKFILLS_IN_FLIGHT
+
+    text = (ROOT / "dive/src/queries.ts").read_text()
+    found = re.findall(r"^export const BACKFILLS_IN_FLIGHT = (\d+);$", text, re.M)
+    assert found == [str(BACKFILLS_IN_FLIGHT)]
+    assert "% ${BACKFILLS_IN_FLIGHT} AS lane" in text

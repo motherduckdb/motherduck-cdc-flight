@@ -10,6 +10,10 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   it does. A Flight on a newer release, or on one the client can't compare, is refused and left unchanged: run
   `bootstrap` with a newer client, or delete `cdc-setup` and run `bootstrap` again. To upgrade an org's "Setup"
   Flight, run `cdc-flight-deploy setup bootstrap` with the new release's client: no other action changes the Flight.
+- **Fixed: the operations Dive's Setup view no longer says a running or queued backfill hasn't started.** After
+  setup's `start`, the view told the owner to use the "Resync" action on a table whose first copy was taking more
+  than 30 minutes, and on every table waiting its turn behind another backfill. It now flags a table by the same rule
+  as setup's `status`: only the next table of a backfill lane that has had no run in 30 minutes.
 
 ## 0.5.0rc2
 
