@@ -118,8 +118,11 @@ def test_null_or_postgres_is_postgres_and_anything_else_is_refused():
 def test_the_mapping_is_one_instance_per_kind_through_the_registry():
     found = kinds.mapping("postgres")
     assert isinstance(found, PostgresTypes)
-    # The frozen shim keeps 0.4.0's None-is-PostgreSQL; kinds.mapping needs the store's kind.
-    assert core_adapter.mapping(None) is found is core_adapter.mapping(core_adapter.LEGACY)
+    # The frozen shim keeps 0.4.0's None-is-PostgreSQL (with a DeprecationWarning since 0.5.0);
+    # kinds.mapping needs the store's kind.
+    with pytest.warns(DeprecationWarning, match="without a source kind"):
+        legacy = (core_adapter.mapping(None), core_adapter.mapping(core_adapter.LEGACY))
+    assert legacy[0] is found is legacy[1]
     with pytest.raises(ValueError, match="needs the store's kind"):
         kinds.mapping(None)
     with pytest.raises(ValueError, match="unknown source kind 'mysql'"):

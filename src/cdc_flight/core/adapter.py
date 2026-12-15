@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import warnings
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -615,16 +616,24 @@ class _Legacy:
 
 # The default `kind` of the frozen 0.4.0 functions that look a TypeMapping up (D2 step 4h):
 # an outside caller that omits it gets PostgreSQL's mapping, as in 0.4.0. Core always passes
-# the store's kind (tests/test_type_mapping_fold.py). It resolves only in `mapping` below, and
-# retires with that shim at 0.5.0.
+# the store's kind (tests/test_type_mapping_fold.py). It resolves only in `mapping` below,
+# and warns there (DeprecationWarning) from 0.5.0; both retire at 0.6.0.
 LEGACY = _Legacy()
+MAPPING_WITHOUT_KIND = (
+    'a TypeMapping looked up without a source kind gets PostgreSQL\'s mapping; pass kind="postgres" '
+    "(0.6.0 makes kind required)"
+)
 
 
 def mapping(kind=None):
     """A source kind's TypeMapping, one instance per kind, from the kind registry
     (core.kinds.mapping). The frozen 0.4.0 contract: `None` (and LEGACY, its D2 step 4h stand-in
     for an omitted kind) is PostgreSQL, as a store's NULL protocol_v2.source_kind is. Core never
-    calls this with neither: it passes the store's kind."""
+    calls this with neither: it passes the store's kind. Since 0.5.0 that default warns
+    (DeprecationWarning, MAPPING_WITHOUT_KIND); 0.6.0 makes `kind` required."""
     from cdc_flight.core import kinds
 
-    return kinds.mapping(kinds.POSTGRES if kind is None or kind is LEGACY else kind)
+    if kind is None or kind is LEGACY:
+        warnings.warn(MAPPING_WITHOUT_KIND, DeprecationWarning, stacklevel=2)
+        kind = kinds.POSTGRES
+    return kinds.mapping(kind)

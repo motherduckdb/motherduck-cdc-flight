@@ -16,12 +16,6 @@ from cdc_flight.core.runtime import distribution
 from cdc_flight.core.runtime.config import quoted
 from cdc_flight.core.runtime.runtime import _catalog, _configured, open_log
 
-# v0.4.0's name here, before the binding read moved to the stream capability
-# (tests/test_v040_names.py): core's one remaining import of `stream`, which keeps it in
-# test_layout's CAPABILITIES until the name retires at 0.5.0. bootstrap_log calls
-# adapter.source_binding, which calls stream.source_binding at call time, so patch it there.
-from cdc_flight.sources.postgres.stream import source_binding  # noqa: F401, E402
-
 # The stages check() reports after its rehearsal's last one (the objects node).
 OBJECT_STAGES = frozenset({"objects_missing", "after_objects_created", "after_objects_present"})
 

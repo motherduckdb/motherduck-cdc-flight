@@ -222,8 +222,7 @@
 "cdc_flight.bootstrap": [
 "OBJECT_STAGES",
 "bootstrap_log",
-"deployed",
-"source_binding"
+"deployed"
 ],
 "cdc_flight.catalog_checks": [
 "APPEND_REASONS",
