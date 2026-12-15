@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.4.1, released 2026-12-07 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.5.0, released 2026-12-15 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -88,7 +88,7 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
   is per database type (version 3), and `cdc_ops.sources` records each source's type;
 - a Flight whose cron runs unevenly records its longest gap as `interval_s`, so absence alerts wait for it.
 
-**0.5.0, released 2026-12-DD:** guided first-time setup and the deploy file in MotherDuck ([CHANGELOG.md](CHANGELOG.md)):
+**0.5.0, released 2026-12-15:** guided first-time setup and the deploy file in MotherDuck ([CHANGELOG.md](CHANGELOG.md)):
 
 - the "Setup" Flight takes a new PostgreSQL source (Amazon RDS, Aurora, Supabase) from a few answers to running
   Flights, with one approval, at most two backfills at once, and the operations Dive's Setup view (item 18);
