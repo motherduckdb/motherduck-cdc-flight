@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-05. What is built, the open work, and the constraints to preserve. This is an
+Updated 2026-12-15. What is built, the open work, and the constraints to preserve. This is an
 experimental release without official support. How to work in the repository is in
 [DEVELOPING.md](DEVELOPING.md).
 
@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.4.1, released 2026-12-07 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.5.0, released 2026-12-15 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -88,24 +88,29 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
   is per database type (version 3), and `cdc_ops.sources` records each source's type;
 - a Flight whose cron runs unevenly records its longest gap as `interval_s`, so absence alerts wait for it.
 
-**Planned for 0.5.0** (roadmap only: each needs a design first):
+**0.5.0, released 2026-12-15:** guided first-time setup and the deploy file in MotherDuck ([CHANGELOG.md](CHANGELOG.md)):
+
+- the "Setup" Flight takes a new PostgreSQL source (Amazon RDS, Aurora, Supabase) from a few answers to running
+  Flights, with one approval, at most two backfills at once, and the operations Dive's Setup view (item 18);
+- each `--apply` saves the deploy file in the owner-only table `cdc_deploy.deploy_files`, every revision kept;
+  `cdc-flight-deploy file` prints or writes one back
+  ([docs/flights.md](docs/flights.md#the-deploy-file-in-motherduck));
+- the plan names what an update changes inside each Flight; turning a Flight's run logs or SSH tunnel off is a
+  warning;
+- the Flights secret can hold only the database role's password;
+- MySQL groundwork: the hold codes `zero_date` and `undecodable_text`, the nullable `key_changes.detail` column,
+  and the password-only `[mysql]` keys. MySQL isn't a supported source yet (item 19).
+
+**Planned for a later release** (roadmap only: each needs a design first):
 
 - MySQL as a source, on the 0.4.0 adapters (item 19);
-- the deploy file in MotherDuck (**done**): each `--apply` saves a copy of the deploy file in the owner-only
-  table `cdc_deploy.deploy_files`, every revision kept; the plan compares the deploy file with the latest
-  revision; `cdc-flight-deploy file` prints or writes one back
-  ([docs/flights.md](docs/flights.md#the-deploy-file-in-motherduck));
-- the plan names what an update changes inside each Flight (**done**): its baked settings, config keys and
-  Flights secrets, by name only; turning a Flight's run logs or SSH tunnel off is a warning in the digest;
 - schema changes without holds: renames settled automatically, compatible type changes applied in place,
   and an opt-in policy for incompatible ones (item 6);
 - column hashing: a keyed hash of a column's values instead of excluding it (item 15);
 - row filters on the publication (item 16);
 - slot loss and failover: preventing slot loss, resyncing every queued table at once after a slot
   recovery, PostgreSQL 17 failover slots, and repairing keyed mirrors by comparison instead of a full
-  rebuild (item 17);
-- easier first-time setup: fewer steps where a person has to act, and a guided path through the rest
-  (item 18).
+  rebuild (item 17).
 
 A pre-production soak on realistic traffic follows 0.3.0. The items below keep their detail.
 
@@ -138,7 +143,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    holds the table, and a DELETE holds it unless `ignore_deletes` is set. Candidates under `REPLICA
    IDENTITY FULL`: a multiset delete/update matching one row equal to the old image, or recording each
    change as history. It changes append apply, not the frozen protocol files.
-6. **Schema changes without holds, and automatic recovery** (0.5.0 for the schema part; the rest needs a
+6. **Schema changes without holds, and automatic recovery** (a later release for the schema part; the rest needs a
    design). Done: an unambiguous drop is retired or removed without a
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
    Next:
@@ -202,15 +207,15 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    without `FORCE ROW LEVEL SECURITY`, or has `BYPASSRLS`) or has its own policy that reads every row; a table
    already published is reported, not refused.
 
-15. **Column hashing** (0.5.0). Beside excluding a column, a "hash" mode that stores a keyed HMAC of each
+15. **Column hashing** (a later release). Beside excluding a column, a "hash" mode that stores a keyed HMAC of each
    value, so the column can still be joined and compared without its clear value. It needs its own key design
    (where the key lives, rotation) and is likely a change-log format change, so it needs a version and cutover
    plan.
-16. **Row filters** (0.5.0). A table with a row filter (or a column list) in the publication (PostgreSQL 15+)
+16. **Row filters** (a later release). A table with a row filter (or a column list) in the publication (PostgreSQL 15+)
    is refused today (`publication_filter`, [docs/limits.md](docs/limits.md)). A row filter changes what
    pgoutput sends: an UPDATE that moves a row into or out of the filter arrives as an INSERT or a DELETE.
    Supporting row filters needs a design.
-17. **Slot loss and failover** (0.5.0 for prevention, the resync-all action and failover slots; the rest needs
+17. **Slot loss and failover** (a later release for prevention, the resync-all action and failover slots; the rest needs
    a design). Today a lost or invalidated slot is recovered with the "Recover slot" action: a new slot and
    source epoch, every captured table queued for a resync, and each mirror rebuilt from a full snapshot. Each
    mirror stays queryable at its old data until its rebuild publishes
@@ -238,7 +243,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      `updated_at` column alone misses hard deletes, so it must never silently replace a resync of current
      state. A transaction-id cutoff must also handle in-flight transactions and wraparound, and a filtered
      read may not use an index.
-18. **Easier first-time setup** (0.5.0). Upgrades are a single command since 0.3.0 (`cdc-flight-deploy`), but a
+18. **Easier first-time setup** (0.5.0: the Setup Flight; the stored backfill queue below is later). Upgrades are a single command since 0.3.0 (`cdc-flight-deploy`), but a
    first setup ([docs/setup-manual.md](docs/setup-manual.md)) still stops nine times for a person: server settings and a
    reboot, the DBA script's role part (and the `.env` line), the MotherDuck secrets, choosing the tables, the
    DBA script's second part, approving the Flights' plan, preflight and ingest, the backfills, and the
@@ -267,7 +272,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      restarted, and let the operations Dive show each lane's progress. It needs a store table, a safe
      concurrent take of the next table, and the Setup Flight writing to the source's store.
 
-19. **Pluggable sources** (0.4.0, released 2026-12-05), then **MySQL as a source** (0.5.0).
+19. **Pluggable sources** (0.4.0, released 2026-12-05), then **MySQL as a source** (a later release).
    - **0.4.0:** the code splits into a core and source adapters, with no behaviour change for PostgreSQL.
      The core is the change log, apply and the fold rules, backfill generations, the actions, the Dive,
      deploy, alerting and compaction. Each adapter covers capture, snapshot reads, preflight and catalog
@@ -288,11 +293,10 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
 
      The modules still flat wait for seams that come after 0.4.0, each with its reason
      (`tests/test_layout.py`): 12 after the module cleanup below.
-   - **Next:** the remaining seams, planned with the MySQL adapter's needs in mind, then 0.5.0 (below and the
-     0.5.0 list above).
+   - **Next:** the remaining seams, planned with the MySQL adapter's needs in mind, then the MySQL adapter (below).
    - **Safety:** PostgreSQL's change-log formats 2 and 3, their goldens and the fold rules don't change,
      and each PR keeps the existing tests' assertions and the SQL apply generates byte-identical.
-   - **0.5.0:** a MySQL adapter on that seam:
+   - **Later: a MySQL adapter** on that seam:
      - its own change-log format line and binding;
      - binlog capture with `binlog_row_image=FULL` and GTIDs first;
      - MySQL 8.0 and 8.4.

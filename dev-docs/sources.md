@@ -158,7 +158,7 @@ builds and passes to `run_once`.
 `Spool.feed_decoded` reads, and `StreamItem.payload` is the pgoutput bytes. The dict's keys and kinds are
 declared once, as `spool2.DECODED_KEYS` and `spool2.DECODED_KINDS`, and a test pins that `feed_decoded` reads
 no other key or kind. That shape is the format-2/3 stream contract. A new source's message and payload are
-defined with its own format version (MySQL: 0.5.0), not by emitting pgoutput.
+defined with its own format version (MySQL: a later release), not by emitting pgoutput.
 
 **The neutral message** (frozen for 0.5.0, defined in `core/adapter.py`). It's the message a format line other
 than PostgreSQL's 2 and 3 reads; no stream produces it yet, and the spool doesn't read it yet. **LogicalMessage**

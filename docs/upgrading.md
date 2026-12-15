@@ -61,8 +61,8 @@ credentials too: a line that looks like one is refused, and names its line numbe
 ### Upgrading to 0.5.0: the notifier and the "Setup" Flight
 
 Redeploy the notifier with 0.5.0's `cdc-flight-deploy notifier`, after the Flights. Its alert rules now know
-MySQL's two new hold codes, `zero_date` and `undecodable_text`, so redeploy it before adding a MySQL source; a
-PostgreSQL-only organization's alerts don't change. Don't deploy the notifier with a tool older than 0.5.0rc2 once
+two new hold codes, `zero_date` and `undecodable_text`, for MySQL, which a later release adds as a source; a
+PostgreSQL source's alerts don't change. Don't deploy the notifier with a tool older than 0.5.0rc2 once
 the org has a "Setup" Flight: that tool's notifier deploy deletes the "Setup" Flight's row in `cdc_ops.flights`,
 and every setup action then stops with "No "Setup" Flight is registered". If that happened, run
 `cdc-flight-deploy setup bootstrap` with the 0.5.0 client: it registers the "Setup" Flight again.
