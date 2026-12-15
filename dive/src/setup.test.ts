@@ -11,7 +11,7 @@ import { flightIn, mergeFlights, ORG_WIDE, sourceIds } from './flights.ts';
 import { resultView } from './panel.ts';
 import * as Q from './queries.ts';
 import { buttonsFor, doneList, nextStep, planGroups, reachConfig, reachFact, setupRow, stopIndex, walWarning } from './setup/model.ts';
-import { backfillProgress, backfillUnconfirmed, checkWould, failedText, NEXT, REACH_FAILED, reachFailed, reachPassed, STOP_REGISTERED, STOP_UNREGISTERED, WAL_WARNING } from './setup/text.ts';
+import { backfillProgress, backfillUnconfirmed, checkWould, slotPossible, WAL_WARNING_POSSIBLE, failedText, NEXT, REACH_FAILED, reachFailed, reachPassed, STOP_REGISTERED, STOP_UNREGISTERED, WAL_WARNING } from './setup/text.ts';
 
 /** A setupStatus row (src/queries.ts), as the query returns it. */
 const row = (over: Record<string, unknown>) => ({
@@ -118,9 +118,18 @@ test('a failed start: the failed-start text with what is done, and the WAL sente
   assert.ok(nextStep(preflight).endsWith(` ${STOP_UNREGISTERED}`));
   assert.equal(STOP_UNREGISTERED, 'To stop instead, ask the agent beside this Dive to discard the setup.');
   assert.ok(!nextStep(backfill).includes(WAL_WARNING));
-  assert.equal(nextStep(preflight), failedText('preflight', 'the Flights and the slot', true, false));
-  assert.ok(nextStep(preflight).includes(` ${WAL_WARNING} `));
-  assert.match(nextStep(preflight), /^Setup stopped at preflight\. Already done: the Flights and the slot\. /);
+  // before preflight registered the source, the slot may not exist: "possibly", and the WAL
+  // sentence says "if" (APPROVED, user 2026-12-15)
+  assert.equal(slotPossible('shop'), 'possibly the slot md_cdc_shop');
+  assert.equal(WAL_WARNING_POSSIBLE, 'If the slot exists, it holds WAL on your server until the ingest Flight reads it, so don’t leave it long.');
+  assert.equal(doneList(preflight.progress, preflight.source, false), 'the Flights and possibly the slot md_cdc_shop');
+  assert.equal(nextStep(preflight), failedText('preflight', 'the Flights and possibly the slot md_cdc_shop', true, false));
+  assert.ok(nextStep(preflight).includes(` ${WAL_WARNING_POSSIBLE} `) && !nextStep(preflight).includes(WAL_WARNING));
+  assert.match(nextStep(preflight), /^Setup stopped at preflight\. Already done: the Flights and possibly the slot md_cdc_shop\. /);
+  // registered (the slot exists): the plain item and the approved WAL sentence
+  const held = setupRow({ ...STATES.failed_preflight, registered: true });
+  assert.equal(nextStep(held), failedText('preflight', 'the Flights and the slot', true, true));
+  assert.ok(nextStep(held).includes(` ${WAL_WARNING} `));
   // a failed row stays shown until done or deleted (the query decides; the row keeps it)
   assert.equal(backfill.shown, true);
 });

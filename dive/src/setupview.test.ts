@@ -9,7 +9,7 @@ import { createRequire } from 'node:module';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import * as Q from './queries';
-import { NEXT, REACH_LABEL, REACH_TIMED_OUT, WAL_WARNING } from './setup/text';
+import { NEXT, REACH_LABEL, REACH_TIMED_OUT, WAL_WARNING_POSSIBLE } from './setup/text';
 import type { StubAnswer } from '../runtime/query-stub';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -65,7 +65,8 @@ test('the Overview: a card per open setup, a failed one too; none once done and 
   for (const s of ['setup_b_secret', 'setup_c', 'setup_failed_wal']) assert.match(html, new RegExp(`Setting up ${s}`));
   assert.doesNotMatch(html, /Setting up setup_done/);
   assert.match(html, /Setting up setup_unconfirmed.*The backfill of the table public\.orders hasn’t started yet\./);
-  assert.ok(html.includes(WAL_WARNING));
+  // not registered: the slot may not exist ("possibly", and the WAL sentence's "if")
+  assert.ok(html.includes(WAL_WARNING_POSSIBLE) && html.includes('possibly the slot md_cdc_setup_failed_wal'));
   assert.match(html, /Open setup/);
   // the setup guide only for the owner
   assert.doesNotMatch(html, /told about setting up a source/);

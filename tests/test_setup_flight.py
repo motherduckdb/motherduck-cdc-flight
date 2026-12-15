@@ -605,9 +605,14 @@ def test_draft_stores_no_deploy_file_and_a_passing_check_writes_one(md):
     store_draft(md)
     first = current(md)
     assert first["toml"] is None and first["ca_files"] == {}
-    assert "<slug>" in json.dumps(
-        md.real.execute("SELECT result FROM cdc_deploy.main.setup_runs").fetchall()
-    )
+    # With no org slug, where to create the secret, never a link with a placeholder in it.
+    runs = md.real.execute("SELECT result FROM cdc_deploy.main.setup_runs").fetchall()
+    drafted = [json.loads(r[0]) for r in runs if json.loads(r[0]).get("action") == "draft"]
+    assert {r["secret_link"] for r in drafted} == {
+        "In MotherDuck, open Settings → Secrets → Flights and add a secret named cdc_shop_pg with "
+        "one key, PASSWORD: the database role's password."
+    }
+    assert "<slug>" not in json.dumps(runs)
     _, _, preview = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_DRY_RUN="1"))
     code, out, _ = run(dict(CDC_ACTION="check", CDC_SOURCE_ID="shop", CDC_PREVIEW_ID=preview))
     assert out["code"] == "check_ok", out
@@ -653,8 +658,27 @@ def test_a_self_managed_server_is_refused_with_ca_unknown(md):
     code, out, _ = run(dict(environ, CDC_DRY_RUN="1"))
     assert (code, out["code"], out["detail"]) == (2, "ca_unknown", "provider")
     assert out["text"].startswith(f"Setup can't continue for the PostgreSQL server {HOST} of")
+    # The refusal writes the source's public setup row; discard removes it.
+    assert out["text"].endswith(
+        "No Flight was created for this source. To remove its setup records, ask the agent to "
+        "discard the setup."
+    )
     assert HOST not in ops_text(md)
     assert current(md) is None
+    # Discard removes that row, as the text says.
+    rows = md.real.execute(
+        "SELECT body FROM cdc_ops.main.setup WHERE source_id = 'shop'"
+    ).fetchall()
+    assert [json.loads(r[0])["code"] for r in rows] == ["ca_unknown"]
+    discard = dict(CDC_ACTION="discard", CDC_SOURCE_ID="shop", CDC_CONFIRM="DISCARD shop")
+    _, _, preview = run(dict(discard, CDC_DRY_RUN="1"))
+    run(dict(discard, CDC_PREVIEW_ID=preview))
+    assert (
+        md.real.execute(
+            "SELECT count(*) FROM cdc_ops.main.setup WHERE source_id = 'shop'"
+        ).fetchone()[0]
+        == 0
+    )
 
 
 def test_the_deploy_cli_never_reads_a_file_without_tables(tmp_path):
