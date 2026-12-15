@@ -1383,7 +1383,10 @@ def report(config, *, identity_default=True, sleep=time.sleep):
         if external:
             from cdc_flight.sources.postgres import standby
 
-            heartbeat, text, warning = standby.heartbeat_item(con, config, sleep=sleep)
+            # On a primary given as the host, setup goes back to the answers: no 75 s wait.
+            heartbeat, text, warning = standby.heartbeat_item(
+                con, config, sleep=sleep if "replica" not in texts else None
+            )
             if text:
                 texts["heartbeat"] = text
             if warning:

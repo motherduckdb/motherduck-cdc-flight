@@ -113,6 +113,8 @@ SERVER_ITEMS = ("version", "wal_level", "feedback", "slots", "senders")
 # sessions reach different servers (`endpoint`). Failing, they send setup back to the answers:
 # the owner drafts again with the read replica instance's own endpoint.
 ANSWER_ITEMS = ("replica", "endpoint")
+# Whose texts check's full result carries, by the stop it sends setup to.
+STOP_TEXTS = {"s0_answers": ANSWER_ITEMS, "b_database": ("heartbeat",)}
 # What a previewed action's preview promises (flights/actions.json's decision_fields).
 DECISION_FIELDS = {
     "draft": ("draft_sha256",),
@@ -366,10 +368,11 @@ def _checked(ctx, inputs, draft, flight_id, secret):
     code, stop, actor, failing = _classify(report, egress)
     items = [*report["check"], egress]
     full = dict(status="done", action="check", code=code, report=report, egress=egress["value"])
-    # A read replica's failing items carry the owner's text (preflight's report, full.texts): the
-    # stop's reason, first the answers', then the heartbeat's.
+    # A read replica's failing items carry the owner's text (preflight's report, full.texts): only
+    # the texts of the stop check sends setup to. Back at the answers, the host's; at stop B, the
+    # heartbeat's. At stop A the checklist's items say it.
     texts = (report.get("full") or {}).get("texts") or {}
-    said = [texts[i] for i in (*ANSWER_ITEMS, "heartbeat") if texts.get(i)]
+    said = [texts[i] for i in STOP_TEXTS.get(stop, ()) if texts.get(i)]
     if said:
         full["text"] = " ".join(said)
     if code == "check_ok":

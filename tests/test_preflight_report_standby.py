@@ -229,7 +229,7 @@ def test_a_missing_or_unreadable_table_is_missing_without_a_wait(beat):
     gone = replace(cfg, heartbeat="public.no_such_table")
     assert item(con, gone, sleep) == (
         dict(id="heartbeat", ok=False, value="missing"),
-        HEARTBEAT_TEXT,
+        None,  # the rehearsal names that fix: the job isn't to blame
         None,
     )
     role = f"rpt_{uuid.uuid4().hex[:8]}"
@@ -303,6 +303,27 @@ def test_check_gives_the_owner_the_failing_items_text():
     assert full["text"] == HEARTBEAT_TEXT and update["stop"] == "b_database"
     full, _ = checked(report(("feedback",)))
     assert "text" not in full
+
+
+def test_check_gives_only_the_texts_of_the_stop_it_sends_setup_to():
+    # Feedback off and the job stopped: the admin's stop first, with no DBA text on it.
+    full, update = checked(report(("feedback", "heartbeat"), texts=dict(heartbeat=HEARTBEAT_TEXT)))
+    assert update["stop"] == "a_server" and "text" not in full
+    # The primary's host, before the script ran: back to the answers, with the host's text only.
+    full, update = checked(
+        report(
+            ("replica", "feedback", "heartbeat"),
+            texts=dict(replica=PRIMARY_GIVEN_TEXT, heartbeat=HEARTBEAT_TEXT),
+        )
+    )
+    assert update["stop"] == "s0_answers" and full["text"] == PRIMARY_GIVEN_TEXT
+
+
+@pytest.mark.postgres
+def test_without_a_sleep_a_missing_row_is_read_again_at_once(beat):
+    """On a primary given as the host (sleep=None): no 75 s wait before setup goes back."""
+    con, cfg = beat
+    assert item(con, cfg, None)[0] == dict(id="heartbeat", ok=False, value="missing")
 
 
 def test_the_public_row_accepts_a_replicas_items_and_their_values():

@@ -214,6 +214,18 @@ def test_the_primarys_host_sends_setup_back_to_the_answers(pair):
     ) == [(0,)]
 
 
+def test_the_primarys_host_with_no_heartbeat_yet_goes_back_without_a_wait(pair):
+    """The script ran but no job writes yet (no heartbeat row): the host answered is still the
+    reason, so no re-read wait (NoWait fails the test if it's asked to wait)."""
+    dba_setup(pair)
+    report = preflight.report(config(pair, host="primary"), sleep=NoWait())
+    assert items(report)["replica"]["ok"] is False
+    assert items(report)["heartbeat"]["ok"] is False
+    assert report["full"]["texts"]["replica"] == standby.PRIMARY_GIVEN
+    # check's result picks the texts of the stop it sends setup to: the host's only.
+    assert classify(report) == ("check_failed", "s0_answers", "owner", [])
+
+
 def test_a_missing_heartbeat_row_is_the_dbas(pair):
     dba_setup(pair)
     wait = Wait()

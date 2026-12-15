@@ -108,7 +108,12 @@ def heartbeat_item(con, config, *, sleep):
     than 3 heartbeat intervals by the replica's clock. A missing row, or a marker too old, in the
     future or unparseable, is read again one interval plus 15 s later (replay lag can't fail it):
     changed means the job runs, so the item passes (with CLOCK_SKEW when its time is still off);
-    unchanged means stale. Returns (item, text or None, warning or None)."""
+    unchanged means stale. Returns (item, text or None, warning or None).
+
+    A missing table, or no SELECT on it, is `missing` with no text and no wait: the rehearsal
+    names that fix (the DBA's script, or the grant), and HEARTBEAT_STALE would blame the job.
+    `sleep=None` (the host isn't a read replica: setup goes back to the answers) skips the wait
+    and re-reads at once."""
     interval = config.heartbeat_interval_seconds
     limit, wait = 3 * interval, interval + 15
     heartbeat = query(con, "SELECT to_regclass(%s)::oid", [config.heartbeat])[0][0]
@@ -116,7 +121,7 @@ def heartbeat_item(con, config, *, sleep):
         not heartbeat
         or not query(con, "SELECT has_table_privilege(%s,'SELECT')", [heartbeat])[0][0]
     ):
-        return dict(id="heartbeat", ok=False, value="missing"), HEARTBEAT_STALE, None
+        return dict(id="heartbeat", ok=False, value="missing"), None, None
     statement = f"SELECT marker,clock_timestamp() FROM {sql_table(config.heartbeat)} WHERE id=%s"
     key = [f"external:{config.source_id}"]
 
@@ -134,7 +139,8 @@ def heartbeat_item(con, config, *, sleep):
     marker, now = read()
     if marker is not None and fresh(age(marker, now)):
         return dict(id="heartbeat", ok=True, value="fresh"), None, None
-    sleep(wait)
+    if sleep is not None:
+        sleep(wait)
     again, now = read()
     if again is None:
         return dict(id="heartbeat", ok=False, value="missing"), HEARTBEAT_STALE, None
