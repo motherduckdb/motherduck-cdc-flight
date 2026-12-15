@@ -22,6 +22,7 @@ from cdc_flight.sources.postgres import setup as pg_setup
 
 ROOT = Path(__file__).resolve().parents[1]
 GOLDEN = Path(__file__).parent / "fixtures" / "setup_dba_rds.sql"
+GOLDEN_REPLICA = Path(__file__).parent / "fixtures" / "setup_dba_rds_replica.sql"
 
 BASE = dict(
     provider="rds",
@@ -167,15 +168,86 @@ def test_an_unlisted_region_points_to_motherducks_page():
     assert not re.search(r"\d+\.\d+\.\d+\.\d+", text)
 
 
-def test_a_read_replica_is_manual_for_now():
-    a = answers(mode="replica")
-    for make in (
-        lambda: pg_setup.checklist(a, None),
-        lambda: pg_setup.dba_script(a),
-        lambda: setup_file.deploy_file_text(a, org="o", package="0.4.1", tables=[("p", "t")]),
-    ):
-        with pytest.raises(ValueError, match="read-replica"):
-            make()
+REPLICA_HOST = "shop-replica.abc123.us-east-1.rds.amazonaws.com"
+
+
+def test_a_read_replica_on_a_provider_setup_doesnt_cover_is_refused():
+    """Aurora and Supabase replicas, and an RDS endpoint that isn't one instance's, are refused with
+    the approved texts (preflight's own endpoint text for the last)."""
+    from cdc_flight.sources.postgres.standby import endpoint_refusal
+
+    reader = "shop.cluster-ro-abc123.us-east-1.rds.amazonaws.com"
+    cases = [
+        (answers(mode="replica", provider="aurora", host=REPLICA_HOST), pg_setup.REPLICA_AURORA),
+        (answers(mode="replica", provider="supabase", host="db.abc.supabase.co"), pg_setup.REPLICA_SUPABASE),
+        (answers(mode="replica", host=reader), endpoint_refusal(reader)),
+    ]  # fmt: skip
+    for a, text in cases:
+        with pytest.raises(pg_setup.SetupUnsupported) as exc:
+            pg_setup.checklist(a, None)
+        assert str(exc.value) == text
+    assert pg_setup.REPLICA_AURORA == (
+        "Aurora readers don't support logical decoding. Set up the source from the cluster (writer) "
+        "endpoint, as a primary."
+    )
+    assert pg_setup.REPLICA_SUPABASE == (
+        "Setup doesn't support a Supabase read replica: it isn't qualified. Set up the source on the "
+        "primary, or follow docs/read-replica.md by hand."
+    )
+
+
+def test_an_rds_read_replicas_checklist_covers_both_instances():
+    a = answers(mode="replica", host=REPLICA_HOST)
+    items = pg_setup.checklist(a, ["203.0.113.1/32"])
+    assert [i.id for i in items] == [
+        "version", "wal_level", "pg_cron", "feedback", "wal_cap", "slots", "senders", "restart", "network",
+    ]  # fmt: skip
+    # The user's approved wording (2026-12-15), verbatim.
+    assert {i.id: i.text for i in items} == {
+        "version": "Both instances run PostgreSQL 16 or later: logical decoding on a read replica needs it.",
+        "wal_level": "Make one custom parameter group (the default group can't be changed) and attach it to "
+        "both the primary and the read replica. In it, set rds.logical_replication = 1. It sets wal_level = "
+        "logical on both.",
+        "pg_cron": "In the same group, add pg_cron to shared_preload_libraries, keeping the libraries it "
+        "already lists, and set cron.database_name = shop. The heartbeat job runs with pg_cron on the primary.",
+        "feedback": "In the same group, set hot_standby_feedback = 1. Without it the primary can remove "
+        "catalog rows the read replica's slot needs, and the slot is lost.",
+        "wal_cap": "In the same group, set max_slot_wal_keep_size to a size comfortably below each "
+        "instance's storage, so a stalled slot hits this cap before it fills the disk (it's unlimited by "
+        "default). On the primary it also caps the slot RDS keeps for the read replica.",
+        "slots": "On the read replica, max_replication_slots leaves room for 2 more slots.",
+        "senders": "On the read replica, max_wal_senders leaves room for about 3 more senders.",
+        "restart": "Reboot the primary, then the read replica: rds.logical_replication and "
+        "shared_preload_libraries are static, so plan a maintenance window. After the read replica's "
+        "reboot, wait until RDS shows that its replication resumed (about 3 minutes).",
+        "network": "Allow connections to the read replica on port 5432 from MotherDuck's Flight addresses "
+        "for the region us-east-1: 203.0.113.1/32.",
+    }
+    unlisted = pg_setup.checklist(
+        answers(mode="replica", host=REPLICA_HOST, region="eu-west-9"), None
+    )[-1]
+    assert unlisted.text.endswith(
+        "and allow connections to the read replica on port 5432 from those addresses."
+    )
+    # The ids are public ones: the Dive and check's failing items name them.
+    from cdc_flight.core.setup import public
+
+    assert {"pg_cron", "wal_level", "slots", "senders", "restart", "network", "wal_cap"} <= set(
+        public.CHECKLIST_IDS
+    )
+    # A primary's checklist is unchanged.
+    assert [i.id for i in pg_setup.checklist(answers(), None)][0] == "wal_level"
+
+
+def test_a_read_replicas_deploy_file_names_the_external_heartbeat():
+    a = answers(mode="replica", host=REPLICA_HOST)
+    text = setup_file.deploy_file_text(a, org="o", package="0.5.1", tables=[("public", "orders")])
+    assert f'host = "{REPLICA_HOST}"' in text
+    assert 'heartbeat_writer = "external"\nheartbeat_interval_seconds = 60\n' in text
+    primary = setup_file.deploy_file_text(
+        answers(), org="o", package="0.5.1", tables=[("public", "orders")]
+    )
+    assert "heartbeat_writer" not in primary
 
 
 # --- the DBA script as text -------------------------------------------------------------------
@@ -186,9 +258,18 @@ def test_the_rds_script_matches_its_golden():
     assert pg_setup.dba_script(answers()) == GOLDEN.read_text()
 
 
+def test_the_rds_read_replica_script_matches_its_golden():
+    assert pg_setup.dba_script(_replica_answers()) == GOLDEN_REPLICA.read_text()
+
+
+def _replica_answers():
+    return answers(mode="replica", host="shop-replica.abc123.us-east-1.rds.amazonaws.com")
+
+
 def write_golden():
     GOLDEN.parent.mkdir(exist_ok=True)
     GOLDEN.write_text(pg_setup.dba_script(answers()))
+    GOLDEN_REPLICA.write_text(pg_setup.dba_script(_replica_answers()))
 
 
 def test_the_script_holds_no_password_and_asks_before_any_change():
@@ -521,7 +602,7 @@ def test_phase_one_prints_a_reason_only_for_a_row_that_doesnt_fit(pg_source):
     assert rows["role"] == (
         "DOESN'T FIT",
         "it exists: it must be a login role with no SUPERUSER, CREATEROLE, CREATEDB or BYPASSRLS, "
-        "no role membership but rds_replication, and no objects of its own",
+        "no role membership but rds_replication or pg_read_all_stats, and no objects of its own",
     )
     assert {item: v for item, v in rows.items() if item != "role"} == {
         item: ("ok", None) for item in rows if item != "role"
@@ -822,3 +903,121 @@ def test_the_publication_filter_reaches_pg_get_publication_tables_once(pg_source
     assert _function_scan_loops(cur.fetchone()[0]) == [1]
     cur.execute("DEALLOCATE pub_one")
     cur.execute("RESET plan_cache_mode")
+
+
+# --- a read replica's script (it runs on the primary) ------------------------------------------
+
+# pg_cron's catalog, as the script reads and writes it, in the private database: no test image
+# has pg_cron. The job's schedule records its arguments, keyed by (name, user) as pg_cron does.
+_CRON_STAND_IN = """
+CREATE SCHEMA cron;
+CREATE TABLE cron.job (jobid serial, jobname text, username text DEFAULT current_user,
+                       schedule text, command text, active boolean DEFAULT true);
+CREATE FUNCTION cron.schedule(name text, sched text, cmd text) RETURNS bigint LANGUAGE sql AS $$
+  DELETE FROM cron.job WHERE jobname = name AND username = current_user;
+  INSERT INTO cron.job (jobname, schedule, command) VALUES (name, sched, cmd) RETURNING jobid::bigint $$;
+GRANT USAGE ON SCHEMA cron TO PUBLIC;
+GRANT SELECT ON cron.job TO PUBLIC;
+"""
+
+
+def _replica_pieces(monkeypatch, role, **over):
+    # Replica mode is RDS-only in setup; the script's SQL doesn't depend on the provider, and a test
+    # server has no rds_replication, so the self-managed role branch stands in.
+    monkeypatch.setattr(pg_setup, "replica_refusal", lambda answers: None)
+    a = _answers_for(role, mode="replica", tables=[["public", "orders"]], rls_opt_in=[], **over)
+    return pg_setup.dba_script_pieces(a)
+
+
+def _without_extension(piece):
+    return piece.text.replace("CREATE EXTENSION IF NOT EXISTS pg_cron;\n", "")
+
+
+def test_a_read_replicas_script_on_postgresql(pg_source, monkeypatch):
+    con, cur, role, _ = pg_source
+    db = _dbname(cur)
+    pieces = _replica_pieces(monkeypatch, role)
+    if _version(cur) < 160000:
+        gates = _run(cur, pieces, answer="no")
+        assert gates["md_cdc_ready"] is False
+        return
+
+    # Without pg_cron preloaded (no cron.database_name), phase 1 stops before any change.
+    gates = _run(cur, pieces, answer="no")
+    assert gates["md_cdc_ready"] is False
+    cur.execute("SELECT item, value, ok, blocking FROM md_cdc_setup_server ORDER BY item")
+    rows = {r[0]: r[1:] for r in cur.fetchall()}
+    assert set(rows) == {"version", "wal_level", "encoding", "primary", "pg_cron"}
+    assert rows["pg_cron"] == ("not preloaded", False, True)
+    gate = next(p for p in pieces if p.kind == "gate" and p.var == "md_cdc_ready")
+    assert gate.message.endswith(
+        " In replica mode, run this script on the primary: the read replica can't be written."
+    )
+
+    # pg_cron serving this database: phase 1 is ready; phase 2 gives the role SELECT only.
+    cur = _fresh(con)
+    cur.execute(_CRON_STAND_IN)
+    cur.execute(f"SET cron.database_name = '{db}'")
+    gates = _run(cur, pieces[:-1], answer="yes")
+    assert gates["md_cdc_ready"] and gates["applied"], gates
+    cur.execute(
+        "SELECT has_table_privilege(%s, 'public.md_cdc_heartbeat', 'SELECT'),"
+        " has_table_privilege(%s, 'public.md_cdc_heartbeat', 'INSERT, UPDATE')",
+        [role, role],
+    )
+    assert cur.fetchone() == (True, False)
+
+    # The job, after the commit: it writes this source's marker in UTC ISO form.
+    assert pieces[-1].text.startswith("-- The heartbeat job on the primary")
+    cur.execute(_without_extension(pieces[-1]))
+    assert cur.fetchall() == [("md_cdc_heartbeat_shop", "* * * * *", True)]
+    cur.execute("SELECT command FROM cron.job WHERE jobname = 'md_cdc_heartbeat_shop'")
+    cur.execute(cur.fetchone()[0])
+    cur.execute("SELECT marker FROM public.md_cdc_heartbeat WHERE id = 'external:shop'")
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{6}Z", cur.fetchone()[0])
+
+    # A re-run by the same admin fits, and updates the one job.
+    cur = _fresh(con)
+    cur.execute(f"SET cron.database_name = '{db}'")
+    again = _run(cur, pieces[:-1], answer="yes")
+    assert again.get("applied"), (again, _existing_rows(cur, pieces))
+    assert _existing_rows(cur, pieces)["cron_job"] == ("ok", None)
+    cur.execute(_without_extension(pieces[-1]))
+    cur.execute("SELECT count(*) FROM cron.job WHERE jobname = 'md_cdc_heartbeat_shop'")
+    assert cur.fetchone()[0] == 1
+
+
+def test_a_read_replicas_script_stops_on_anothers_job_or_an_unwritable_heartbeat(
+    pg_source, monkeypatch
+):
+    con, cur, role, (owner, admin) = pg_source
+    if _version(cur) < 160000:
+        pytest.skip("a read replica needs PostgreSQL 16 or later")
+    db = _dbname(cur)
+    pieces = _replica_pieces(monkeypatch, role)
+    cur.execute(_CRON_STAND_IN)
+    cur.execute(
+        "INSERT INTO cron.job (jobname, username) VALUES ('md_cdc_heartbeat_shop', 'other_admin')"
+    )
+    cur.execute("CREATE TABLE public.md_cdc_heartbeat (id text PRIMARY KEY, marker text NOT NULL)")
+    cur.execute(f"ALTER TABLE public.md_cdc_heartbeat OWNER TO {owner}")
+    cur.execute(f"GRANT TEMP ON DATABASE {db} TO {admin}")
+    cur.execute(f"SET ROLE {admin}")
+    try:
+        cur.execute(f"SET cron.database_name = '{db}'")
+        gates = _run(cur, pieces, answer="no")
+        rows = _existing_rows(cur, pieces)
+    finally:
+        cur.execute("RESET ROLE")
+    assert gates["md_cdc_ready"] is False
+    assert rows["cron_job"] == (
+        "DOESN'T FIT",
+        "The heartbeat job md_cdc_heartbeat_shop already exists, scheduled by other_admin. Run this "
+        "script as other_admin, or unschedule that job first.",
+    )
+    assert rows["heartbeat_write"] == (
+        "DOESN'T FIT",
+        f"This admin can't write the heartbeat table public.md_cdc_heartbeat, which {owner} owns, so "
+        f"the heartbeat job would fail. As {owner}, run: GRANT SELECT, INSERT, UPDATE ON "
+        f"public.md_cdc_heartbeat TO {admin}; then run this script again.",
+    )
