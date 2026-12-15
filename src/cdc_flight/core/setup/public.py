@@ -33,6 +33,10 @@ CODES = (
     "start_ok",
     "start_failed_deploy",
     "start_failed_preflight",
+    # start stopped because a read replica's slot still waited for the primary (T9).
+    "start_failed_waiting_for_primary",
+    # ... or because start's own time cut that wait short.
+    "start_failed_slot_wait_short",
     "start_failed_ingest",
     "start_failed_backfill",
     # status: a backfill start triggered hasn't started 30 minutes after start finished.
@@ -159,7 +163,11 @@ BODY_FIELDS = (
     "registered",
     "ca_label",
     "unconfirmed",
+    "mode",
 )
+# The setup's mode, from its answers: the Dive picks a read replica's texts by it, never its
+# actions. A body from before the field reads as a primary's.
+MODES = ("primary", "replica")
 
 
 def body(previous, update, *, at):
@@ -189,6 +197,7 @@ def body(previous, update, *, at):
         "unconfirmed": [
             _shape("unconfirmed", t, TABLE, optional=False) for t in merged.get("unconfirmed") or ()
         ],
+        "mode": _one_of("mode", merged.get("mode") or "primary", MODES),
         # The provider CA's name, for the reach_untrusted text: one of a closed set.
         "ca_label": (
             None

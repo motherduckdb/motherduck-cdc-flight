@@ -385,7 +385,7 @@ def make_finalize(con, user, org):
 def deploy_steps(
     con, user, *, tls_probe, org, heartbeat_statement=None, publication_drop_statement=None,
     role_drop_statement=None, create_preflight=None, egress=None, run_id=None, source_id=None,
-    slot_drop_statement=None, started=None, self_flight=None,
+    slot_drop_statement=None, started=None, self_flight=None, heartbeat_job_unschedule=None,
 ):  # fmt: skip
     """`started`: the run's time.monotonic() at its start, for start's time_left. `self_flight`:
     this run's own Flight id, which bootstrap registers."""
@@ -416,6 +416,7 @@ def deploy_steps(
         time_left=lambda: MAX_RUNTIME_S - RUNTIME_MARGIN_S - (time.monotonic() - started),
         mark_running=make_mark_running(con, user),
         slot_drop_statement=slot_drop_statement,
+        heartbeat_job_unschedule=heartbeat_job_unschedule,
         delete_registry=make_delete_registry(con),
         delete_flight_named=make_delete_flight_named(con, user),
         drop_empty_store=make_drop_empty_store(con),
@@ -677,7 +678,7 @@ def make_run_preflight(con, user, *, wait=START_PREFLIGHT_WAIT_S, poll=START_POL
             statuses=("ready", "refused", "failed", "waiting_for_primary"),
         )  # fmt: skip
         created = result.get("status") not in ("refused", "waiting_for_primary")
-        return dict(result, slot_created=created)
+        return dict(result, slot_created=created, slot_wait=slot_wait)
 
     return run_preflight
 
@@ -1078,6 +1079,7 @@ def main(environ=None, *, adapter, create_preflight=None, egress=None):
             publication_drop_statement=adapter.publication_drop_statement,
             role_drop_statement=adapter.role_drop_statement, org=org,
             slot_drop_statement=adapter.slot_drop_statement,
+            heartbeat_job_unschedule=adapter.heartbeat_job_unschedule,
             create_preflight=create_preflight, egress=egress, run_id=run_id,
             source_id=inputs.source_id, started=started,
             self_flight=environ.get("MOTHERDUCK_FLIGHT_ID") or None,

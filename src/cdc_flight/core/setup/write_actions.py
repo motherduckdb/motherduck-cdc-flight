@@ -18,6 +18,8 @@ The approval (the setup interface, sections 2 and 3):
 
 from __future__ import annotations
 
+import functools
+
 from cdc_flight.core.actions.action_types import Refused
 from cdc_flight.core.runtime.chain import queue_fits
 from cdc_flight.core.setup import plan_text
@@ -38,9 +40,16 @@ WAL = " The slot holds WAL on your server until the ingest Flight reads it, so d
 # Before preflight registered the source, the slot may not exist (the user's approved wording,
 # 2026-12-15): only a registered source proves preflight created it.
 SLOT_POSSIBLE = "possibly the slot md_cdc_{source}"
+# A read replica's (T11, the user's approved wording, 2026-12-15).
+SLOT_POSSIBLE_REPLICA = "possibly the slot md_cdc_{source} on the read replica"
 WAL_POSSIBLE = (
     " If the slot exists, it holds WAL on your server until the ingest Flight reads it, so don't "
     "leave it long."
+)
+# A read replica's (T18, the user's approved wording, 2026-12-15).
+WAL_POSSIBLE_REPLICA = (
+    " If the slot exists, it holds WAL on the read replica until the ingest Flight reads it, so "
+    "don't leave it long."
 )
 FIX_AND_REPLAN = (
     " Fix the cause, then I'll show you the plan again to approve; what's already done shows as "
@@ -49,6 +58,10 @@ FIX_AND_REPLAN = (
 # T9 (the user's approved wording, 2026-12-15): a read replica's slot still waited for the
 # primary when start's time for preflight ran out.
 WAITING_FOR_PRIMARY = "the slot on the read replica waits for the primary to log a standby snapshot"
+# The slot still waited, but this run's own time, not the primary, cut the wait short (the slot
+# wait was under the default 90 s). The user's approved wording, 2026-12-15.
+WAITING_SHORT = "this run had too little time left to wait for the slot on the read replica"
+WAITING_SHORT_NEXT = " Run start again."
 WAITING_NEXT = (
     " Check that the heartbeat job runs on the primary, or have the DBA run SELECT "
     "pg_log_standby_snapshot(); there once no transaction is open, then run start again."
@@ -102,6 +115,7 @@ def _lines(draft, planned, check_items):
         rls_opt_in=rls,
         check=check_items,
         deploy_file=_held_file_line(planned.get("deploy_file")),
+        replica=_answer(draft, "mode") == "replica",
     )
 
 
@@ -175,12 +189,13 @@ def start(ctx, inputs, *, decide, body=None):
     return _roll(ctx, inputs, draft, planned)
 
 
-def _done_text(progress, source_id, registered):
+def _done_text(progress, source_id, registered, replica=False):
     done = []
     if progress["flights"]:
         done.append("the Flights")
     if progress["slot"]:
-        done.append("the slot" if registered else SLOT_POSSIBLE.format(source=source_id))
+        possible = SLOT_POSSIBLE_REPLICA if replica else SLOT_POSSIBLE
+        done.append("the slot" if registered else possible.format(source=source_id))
     if progress["ingest_on"]:
         done.append("the ingest Flight on")
     if progress["backfills"]:
@@ -196,16 +211,18 @@ def _held_revision(applied):
     return None
 
 
-def _stopped(source_id, step, code, reason, progress, registered, extra, held=None, then=None):
+def _stopped(
+    source_id, step, code, reason, progress, registered, extra, held=None, then=None, replica=False
+):
     """`then`, when given, follows the reason and replaces FIX_AND_REPLAN."""
     text = STOPPED.format(step=step, reason=reason) + (then or "")
-    done = _done_text(progress, source_id, registered)
+    done = _done_text(progress, source_id, registered, replica)
     if done:
         text += ALREADY_DONE.format(done=done)
     if held and not progress["ingest_on"]:
         text += HELD_NOTE.format(n=held)
     if progress["slot"] and not progress["ingest_on"]:
-        text += WAL if registered else WAL_POSSIBLE
+        text += WAL if registered else (WAL_POSSIBLE_REPLICA if replica else WAL_POSSIBLE)
     text += ("" if then else FIX_AND_REPLAN) + (STOP_DELETE if registered else STOP_DISCARD)
     full = dict(status="failed", action="start", code=code, detail=text, **extra)
     update = dict(
@@ -219,6 +236,7 @@ def _roll(ctx, inputs, draft, planned):
     """The real run, after the approval: roll forward step by step, each wait bounded by the
     run's time left."""
     source = inputs.source_id
+    stopped = functools.partial(_stopped, replica=_answer(draft, "mode") == "replica")
     progress = dict(flights=[], slot=False, ingest_on=False, backfills=[])
     extra = dict(plan_digest=planned["digest"], draft_sha256=draft["draft_sha256"])
     ctx.deploy.mark_running(source, dict(progress))
@@ -226,7 +244,7 @@ def _roll(ctx, inputs, draft, planned):
     applied = ctx.deploy.apply(source, draft, expect=planned["digest"], disable_ingest=True)
     if applied.get("result") != "ok":
         reason = f"the deploy ended {applied.get('result')}"
-        return _stopped(source, "the deploy", "start_failed_deploy", reason, progress,
+        return stopped(source, "the deploy", "start_failed_deploy", reason, progress,
                         ctx.deploy.registered(source), dict(extra, deploy=applied))  # fmt: skip
     held = _held_revision(applied)
     extra["held_revision"] = held
@@ -237,7 +255,7 @@ def _roll(ctx, inputs, draft, planned):
     wait = None if left is None else left - RESERVE_S
     if wait is not None and wait < MIN_PREFLIGHT_WAIT_S:
         reason = "this run had no time left to wait for preflight"
-        return _stopped(source, "preflight", "start_failed_preflight", reason, progress,
+        return stopped(source, "preflight", "start_failed_preflight", reason, progress,
                         ctx.deploy.registered(source), extra, held)  # fmt: skip
     ready = ctx.deploy.run_preflight(source, wait=wait)
     slot = bool(ready.get("slot_created"))
@@ -251,14 +269,25 @@ def _roll(ctx, inputs, draft, planned):
     progress["slot"] = slot or registered
     if ready.get("status") != "ready":
         status = ready.get("status")
-        then = None
+        then, code = None, "start_failed_preflight"
         if status == "waiting_for_primary":
-            reason, then = WAITING_FOR_PRIMARY, WAITING_NEXT
+            if ready.get("slot_wait", RETRY_SLOT_WAIT_S) < RETRY_SLOT_WAIT_S:
+                code, reason, then = (
+                    "start_failed_slot_wait_short",
+                    WAITING_SHORT,
+                    WAITING_SHORT_NEXT,
+                )
+            else:
+                code, reason, then = (
+                    "start_failed_waiting_for_primary",
+                    WAITING_FOR_PRIMARY,
+                    WAITING_NEXT,
+                )
         elif status == "still_running":
             reason = "preflight was still running when this run's wait ended; it may still finish"
         else:
             reason = f"preflight ended {status}"
-        return _stopped(source, "preflight", "start_failed_preflight", reason, progress,
+        return stopped(source, "preflight", code, reason, progress,
                         registered, dict(extra, preflight=ready), held, then)  # fmt: skip
     ctx.deploy.mark_running(source, dict(progress), registered=True)
 
@@ -273,12 +302,12 @@ def _roll(ctx, inputs, draft, planned):
     )
     if not expected:
         reason = "the plan to turn the ingest Flight on was more than that one change"
-        return _stopped(source, "the ingest Flight", "start_failed_ingest", reason, progress,
+        return stopped(source, "the ingest Flight", "start_failed_ingest", reason, progress,
                         True, dict(extra, second_plan=second["steps"]), held)  # fmt: skip
     turned = ctx.deploy.apply(source, draft, expect=second["digest"], disable_ingest=False)
     if turned.get("result") != "ok":
         reason = f"turning the ingest Flight on ended {turned.get('result')}"
-        return _stopped(source, "the ingest Flight", "start_failed_ingest", reason, progress,
+        return stopped(source, "the ingest Flight", "start_failed_ingest", reason, progress,
                         True, dict(extra, ingest_plan_digest=second["digest"]), held)  # fmt: skip
     progress["ingest_on"] = True
     extra["ingest_plan_digest"] = second["digest"]
@@ -294,7 +323,7 @@ def _roll(ctx, inputs, draft, planned):
         except Refused as exc:
             started, reason = None, str(exc)
         if not started:
-            return _stopped(source, "the backfills", "start_failed_backfill", reason, progress,
+            return stopped(source, "the backfills", "start_failed_backfill", reason, progress,
                             True, extra)  # fmt: skip
         triggered.update(lane)
         # In plan order, so status recomputes the same lanes from it (lanes_of).

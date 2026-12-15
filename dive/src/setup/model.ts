@@ -2,7 +2,7 @@
 // read it, its place on the four stops, the next step's text, a failed start's text,
 // the plan lines by kind, and reach's one-run config. No React, so it tests without a runtime.
 import { FLIGHT_KEYS, REQUEST_ID } from '../actions.ts';
-import { DONE_ITEMS, FAILED_STEP, NEXT, PLAN_KIND, REACH_FAILED, backfillProgress, backfillUnconfirmed, failedText, reachFailed, reachPassed, slotPossible } from './text.ts';
+import { DONE_ITEMS, FAILED_STEP, NEXT, PLAN_KIND, REACH_FAILED, backfillProgress, backfillUnconfirmed, failedText, reachFailed, reachPassed, slotPossible, slotPossibleReplica, WAITING, waitingText } from './text.ts';
 
 export type Check = { id: string; ok: boolean; value: string | null };
 export type Progress = { flights: boolean; slot: boolean; ingestOn: boolean; backfills: string[] };
@@ -27,6 +27,8 @@ export type SetupRow = {
   registered: boolean;
   /** the provider's CA ("Amazon RDS", "Supabase"), from the draft */
   caLabel: string | null;
+  /** A read replica's setup (body.mode): picks its texts, never its actions. */
+  replica: boolean;
   /** done: start's backfills that haven't started, by status's lane rule (the query derives it) */
   unconfirmed: string[];
   ingestSeen: boolean;
@@ -80,6 +82,7 @@ export function setupRow(r: Record<string, unknown>): SetupRow {
       : null,
     registered: Boolean(r.registered),
     caLabel: str(r.ca_label),
+    replica: r.mode === 'replica',
     unconfirmed: list(r.unconfirmed),
     ingestSeen: Boolean(r.ingest_seen),
     backfilled: r.backfilled == null ? null : Number(r.backfilled),
@@ -121,12 +124,12 @@ const fill = (text: string, r: SetupRow) =>
   text.replace('{source}', r.source).replace('{secret}', r.secretName ?? 'for this source').replace('{items}', r.failingItems.length ? r.failingItems.join(', ') : 'see the checks below');
 
 /** The failed-start text's "Already done" list, from start's progress. */
-export function doneList(p: Progress | null, source = '', registered = true): string {
+export function doneList(p: Progress | null, source = '', registered = true, replica = false): string {
   if (!p) return '';
   const items = [
     ...(p.flights ? [DONE_ITEMS.flights] : []),
     // only a registered source proves preflight created the slot
-    ...(p.slot ? [registered ? DONE_ITEMS.slot : slotPossible(source)] : []),
+    ...(p.slot ? [registered ? DONE_ITEMS.slot : (replica ? slotPossibleReplica : slotPossible)(source)] : []),
     ...(p.ingestOn ? [DONE_ITEMS.ingest] : []),
     ...(p.backfills.length ? [DONE_ITEMS.backfills(p.backfills.join(', '))] : []),
   ];
@@ -139,16 +142,20 @@ export const walWarning = (p: Progress | null): boolean => !!p && p.slot && !p.i
 /** The next step's text for a row (the Dive's, from its stop, state and code). */
 export function nextStep(r: SetupRow): string {
   if (r.stop === 'failed' || (r.state === 'failed' && r.code?.startsWith('start_failed_'))) {
-    return failedText(FAILED_STEP[r.code ?? ''] ?? 'a step', doneList(r.progress, r.source, r.registered), walWarning(r.progress), r.registered);
+    const done = doneList(r.progress, r.source, r.registered, r.replica);
+    // a read replica's slot that still waited: the reason is the Dive's to say (no slot exists)
+    const waiting = WAITING[r.code ?? ''];
+    if (waiting) return waitingText(waiting, done, r.registered);
+    return failedText(FAILED_STEP[r.code ?? ''] ?? 'a step', done, walWarning(r.progress), r.registered, r.replica);
   }
   switch (r.stop) {
     case 's0_answers': return NEXT.s0_answers;
-    case 'a_server': return fill(r.code === 'back_to_a' ? NEXT.back_to_a : NEXT.a_server, r);
+    case 'a_server': return fill(r.code === 'back_to_a' ? NEXT.back_to_a : r.replica ? NEXT.a_server_replica : NEXT.a_server, r);
     case 'b_database':
       if (r.code === 'check_failed') return fill(NEXT.check_failed, r);
       if (r.code === 'check_waiting') return NEXT.check_waiting;
       if (r.code === 'slot_leftover') return fill(NEXT.slot_leftover, r);
-      return fill(r.secretPresent ? NEXT.b_secret : NEXT.b_no_secret, r);
+      return fill(r.secretPresent ? NEXT.b_secret : r.replica ? NEXT.b_no_secret_replica : NEXT.b_no_secret, r);
     case 'c_approval': return NEXT.c_approval;
     case 'c_running': return NEXT.c_running;
     case 'done':

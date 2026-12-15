@@ -140,3 +140,19 @@ def test_progress_carries_only_a_bool_for_the_flights():
     shown = public.progress(dict(flights=[HOST, "ingest"], slot=True))
     assert shown["flights"] is True and HOST not in str(shown)
     assert public.progress(dict(flights=[]))["flights"] is False
+
+
+def test_the_body_carries_the_setups_mode():
+    from cdc_flight.core.setup import public
+
+    base = dict(stop="a_server", state="waiting", next_actor="admin")
+    assert public.body({}, base, at="t")["mode"] == "primary"  # a body from before the field
+    assert public.body({}, dict(base, mode="replica"), at="t")["mode"] == "replica"
+    assert public.body(dict(mode="replica"), base, at="t")["mode"] == "replica"  # kept
+    with pytest.raises(public.PublicValueError):
+        public.body({}, dict(base, mode="standby"), at="t")
+    for code in ("start_failed_waiting_for_primary", "start_failed_slot_wait_short"):
+        assert (
+            public.body({}, dict(base, stop="failed", state="failed", code=code), at="t")["code"]
+            == code
+        )

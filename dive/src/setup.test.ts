@@ -243,3 +243,29 @@ test('a done setup whose backfills haven\'t started: the approved line once per 
   // once they've started, status sets start_ok again: the done text
   assert.equal(nextStep(setupRow(row({ stop: 'done', state: 'ok', code: 'start_ok', ingest_seen: true }))), NEXT.done);
 });
+
+test('a read replica setup: its next steps, its failed-start texts, and its waiting texts (APPROVED)', () => {
+  const replica = (over: Record<string, unknown>) => setupRow(row({ mode: 'replica', ...over }));
+  assert.equal(setupRow(row({})).replica, false); // a body from before the field
+  assert.equal(nextStep(replica({ stop: 'a_server', next_actor: 'admin' })),
+    'An admin makes the server checklist’s changes on both instances: the primary and the read replica. Then use "Test the connection".');
+  assert.equal(nextStep(replica({ stop: 'b_database', code: 'reach_ok', next_actor: 'dba' })),
+    'The DBA runs the setup script on the primary, then types the role’s password into the secret form for cdc_shop_pg. This page shows when the secret exists.');
+  // a primary's are unchanged
+  assert.equal(nextStep(setupRow(row({ stop: 'a_server', next_actor: 'admin' }))), NEXT.a_server);
+
+  const failed = (code: string, progress: Record<string, unknown>) =>
+    replica({ stop: 'failed', state: 'failed', code, registered: false, progress: JSON.stringify(progress) });
+  const slot = { flights: true, slot: true, ingest_on: false, backfills: [] };
+  const text = nextStep(failed('start_failed_preflight', slot));
+  assert.ok(text.includes('possibly the slot md_cdc_shop on the read replica'), text);
+  assert.ok(text.includes(' If the slot exists, it holds WAL on the read replica until the ingest Flight reads it, so don’t leave it long.'), text);
+
+  const none = { flights: true, slot: false, ingest_on: false, backfills: [] };
+  assert.equal(nextStep(failed('start_failed_waiting_for_primary', none)),
+    'Setup stopped at preflight: the slot on the read replica waits for the primary to log a standby snapshot. Check that the heartbeat job runs on the primary, or have the DBA run SELECT pg_log_standby_snapshot(); there once no transaction is open, then use "Plan and start" again. Already done: the Flights. '
+    + STOP_UNREGISTERED);
+  assert.equal(nextStep(failed('start_failed_slot_wait_short', none)),
+    'Setup stopped at preflight: this run had too little time left to wait for the slot on the read replica. Use "Plan and start" again. Already done: the Flights. '
+    + STOP_UNREGISTERED);
+});

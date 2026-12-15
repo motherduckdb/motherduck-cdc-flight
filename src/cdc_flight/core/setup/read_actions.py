@@ -148,6 +148,7 @@ class Deploy:
     publication_drop_statement: object = None  # (publication) -> SQL
     heartbeat_statement: object = None  # (heartbeat, source_id, publication) -> SQL
     role_drop_statement: object = None  # (role) -> SQL
+    heartbeat_job_unschedule: object = None  # (source_id) -> SQL: a read replica's pg_cron job
     # start's steps (core/setup/write_actions.py).
     plan: object = None  # (source_id, draft, *, disable_ingest) -> the plan's digest, steps, ...
     apply: object = None  # (source_id, draft, *, expect, disable_ingest) -> the apply's summary
@@ -253,7 +254,7 @@ def draft(ctx, inputs, *, decide):
         stop="a_server", state="waiting", code="draft_ok", next_actor="admin",
         secret_name=answers.secret, secret_present=False, org_slug=slug,
         ca_label=CA_NAMES.get(answers.provider), reach=None,
-        check=None, failing_items=[],
+        check=None, failing_items=[], mode=answers.mode,
     )  # fmt: skip
     return Outcome(dict(status="done", action="draft", code="draft_ok", **shown), update)
 
@@ -438,6 +439,13 @@ def _backfills_check(ctx, source_id, body, full):
 HEARTBEAT = "public.md_cdc_heartbeat"
 
 
+# The headings of a read replica's discard lines (T12, the user's approved wording, 2026-12-15).
+ON_REPLICA = (
+    "On the read replica, as the CDC role or a role with replication (on RDS, rds_replication):"
+)
+ON_PRIMARY = "On the primary, as the admin that ran the setup script:"
+
+
 def _dba_lines(ctx, source_id, draft, *, slot=False):
     """discard's DBA lines, in order: after a failed start that reached preflight, the slot's
     guarded drop; the publication, the heartbeat block (this source's rows; the table only if
@@ -446,13 +454,24 @@ def _dba_lines(ctx, source_id, draft, *, slot=False):
     publication = f"md_cdc_{source_id}_pub"
     role = _answer(draft, "role") or f"cdc_{source_id}"
     default_role = role == f"cdc_{source_id}"
-    lines = [ctx.deploy.slot_drop_statement(f"md_cdc_{source_id}")] if slot else []
-    lines += [
+    replica = _answer(draft, "mode") == "replica"
+    slot_line = [ctx.deploy.slot_drop_statement(f"md_cdc_{source_id}")] if slot else []
+    primary = [ctx.deploy.heartbeat_job_unschedule(source_id)] if replica else []
+    primary += [
         ctx.deploy.publication_drop_statement(publication),
         ctx.deploy.heartbeat_statement(HEARTBEAT, source_id, None),
     ]
     if default_role:
-        lines.append(ctx.deploy.role_drop_statement(role))
+        primary.append(ctx.deploy.role_drop_statement(role))
+    if not replica:
+        lines = slot_line + primary
+    else:
+        # A read replica's lines, by host (T12): the slot is on the read replica, everything else
+        # on the primary, where the DBA script made it.
+        lines = (["-- " + ON_REPLICA, *slot_line] if slot_line else []) + [
+            "-- " + ON_PRIMARY,
+            *primary,
+        ]
     return publication, role, default_role, "\n".join(lines)
 
 

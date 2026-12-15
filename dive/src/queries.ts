@@ -1100,6 +1100,7 @@ export const setupStatus = (f: Filters) => `
            (SELECT list(x) FROM (SELECT unnest(from_json(coalesce(body -> 'failing_items', '[]'), '["varchar"]')) AS x)) AS failing_items,
            body ->> 'release' AS release, nullif((body -> 'progress')::VARCHAR, 'null') AS progress,
            coalesce((body ->> 'registered')::BOOLEAN, false) AS registered, body ->> 'ca_label' AS ca_label,
+           coalesce(body ->> 'mode', 'primary') AS mode,
            -- start's backfills with no sign of starting, derived here from public data so the
            -- card comes and goes without anyone running status, by status's own rule
            -- (read_actions._backfills_check): flagged above
@@ -1209,7 +1210,7 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   sourceSlots: { sql: sourceSlots, columns: ['source_id', 'slot_name', 'epoch', 'is_current', 'role', 'active', 'wal_status', 'retained_bytes', 'lag_bytes'] },
   setupStatus: {
     sql: setupStatus,
-    columns: ['source_id', 'stop', 'state', 'code', 'at_s', 'updated_by', 'next_actor', 'next_cli', 'secret_name', 'secret_present', 'reach_tcp', 'reach_tls', 'reach_name_match', 'checks', 'failing_items', 'release', 'progress', 'registered', 'ca_label', 'unconfirmed', 'ingest_seen', 'backfilled', 'backfills', 'backfilling', 'shown'],
+    columns: ['source_id', 'stop', 'state', 'code', 'at_s', 'updated_by', 'next_actor', 'next_cli', 'secret_name', 'secret_present', 'reach_tcp', 'reach_tls', 'reach_name_match', 'checks', 'failing_items', 'release', 'progress', 'registered', 'ca_label', 'mode', 'unconfirmed', 'ingest_seen', 'backfilled', 'backfills', 'backfilling', 'shown'],
   },
   auditRun: {
     sql: () => auditRun(EXAMPLE_REQUEST),
