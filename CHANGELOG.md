@@ -20,6 +20,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   one that isn't has a failed backfill or was dropped, and no other backfill is running. The source's page shows
   each such table and what it needs; a resync of one brings the line back until it's copied, and a resync of a
   table already copied doesn't. A backfill that hasn't started still shows its own line instead.
+- **Fixed: discard's DBA lines now drop the role `cdc_<source>` when an admin that isn't a superuser runs them,**
+  such as RDS's master user. Before, the role's drop stopped with "permission denied to drop objects" and left the
+  role in place. The lines now first grant the role to the admin running them, which PostgreSQL allows the admin that
+  created it. If you already hit this, run the new lines, or run `GRANT "cdc_<source>" TO <admin>;` and then the old
+  ones.
 
 ## 0.5.0rc2
 
