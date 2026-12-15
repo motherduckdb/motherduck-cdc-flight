@@ -822,23 +822,33 @@ def make_drop_empty_store(con, database=None):
 def make_drop_empty_mirror(con):
     def drop_empty_mirror(source_id, *, dry_run):
         """The source's mirror database ({source}_mirror: setup's deploy file names none, and the
-        apply Flight creates it on every run, idle or not), dropped only when it has no table or
-        view. Not in one transaction with the check: a database can't be dropped by a transaction
-        that read it. discard has already deleted the source's Flights, so nothing writes to it
-        between the two. Returns "absent", "kept: not empty", "would drop" or "dropped"."""
+        apply Flight creates it on every run, idle or not), dropped only when it holds no table,
+        view, sequence or macro (schemas don't count). Not in one transaction with the check: a
+        database can't be dropped by a transaction that read it. discard has already deleted the
+        source's Flights, so nothing writes to it between the two. A drop MotherDuck refuses (a
+        share on the database, say) keeps it, so discard still finishes: otherwise every rerun
+        would stop at the same drop. Returns "absent", "kept: not empty", "kept: <error type>",
+        "would drop" or "dropped"."""
         name = f"{source_id}_mirror"
         if not _attach(con, name):
             return "absent"
         objects = con.execute(
-            "SELECT (SELECT count(*) FROM duckdb_tables() WHERE database_name = ?) "
-            "+ (SELECT count(*) FROM duckdb_views() WHERE database_name = ? AND NOT internal)",
-            [name, name],
+            "SELECT (SELECT count(*) FROM duckdb_tables() WHERE database_name = $1) "
+            "+ (SELECT count(*) FROM duckdb_views() WHERE database_name = $1 AND NOT internal) "
+            "+ (SELECT count(*) FROM duckdb_sequences() WHERE database_name = $1) "
+            "+ (SELECT count(*) FROM duckdb_functions() WHERE database_name = $1 AND NOT internal "
+            "AND function_type IN ('macro', 'table_macro'))",
+            [name],
         ).fetchone()[0]
         if objects:
             return "kept: not empty"
         if dry_run:
             return "would drop"
-        con.execute(f"DROP DATABASE {quoted(name)}")
+        try:
+            con.execute(f"DROP DATABASE {quoted(name)}")
+        except duckdb.Error as exc:
+            logging.getLogger(__name__).warning("the mirror database wasn't dropped: %s", exc)
+            return f"kept: {type(exc).__name__}"
         return "dropped"
 
     return drop_empty_mirror

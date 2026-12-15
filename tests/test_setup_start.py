@@ -1286,8 +1286,12 @@ class _MirrorCon:
 
         self.con, self.dropped = duckdb.connect(), []
 
+    refuse = None  # an exception the next DROP DATABASE raises
+
     def execute(self, sql, params=None):
         if sql.startswith("DROP DATABASE "):
+            if self.refuse is not None:
+                raise self.refuse
             self.dropped.append(sql)
             return self.con.execute("DETACH " + sql.removeprefix("DROP DATABASE "))
         return self.con.execute(sql, params) if params is not None else self.con.execute(sql)
@@ -1312,7 +1316,21 @@ def test_the_mirror_database_is_dropped_only_when_empty(monkeypatch):
     con.execute("CREATE VIEW shop_mirror.main.v AS SELECT 1 AS x")
     assert drop("shop", dry_run=False) == "kept: not empty"
     con.execute("DROP VIEW shop_mirror.main.v")
+    con.execute("CREATE SEQUENCE shop_mirror.main.s")
+    assert drop("shop", dry_run=False) == "kept: not empty"
+    con.execute("DROP SEQUENCE shop_mirror.main.s")
+    con.execute("CREATE MACRO shop_mirror.main.f(x) AS x + 1")
+    assert drop("shop", dry_run=False) == "kept: not empty"
+    con.execute("DROP MACRO shop_mirror.main.f")
+    con.execute("CREATE SCHEMA shop_mirror._cdc")  # an empty schema doesn't count
     assert con.dropped == []
+
+    # A drop MotherDuck refuses keeps the database, and discard goes on.
+    import duckdb
+
+    con.refuse = duckdb.CatalogException("shared")
+    assert drop("shop", dry_run=False) == "kept: CatalogException" and con.dropped == []
+    con.refuse = None
 
     assert drop("shop", dry_run=True) == "would drop" and con.dropped == []
     assert drop("shop", dry_run=False) == "dropped"
@@ -1322,3 +1340,42 @@ def test_the_mirror_database_is_dropped_only_when_empty(monkeypatch):
     present.add("other_mirror")
     present.discard("shop_mirror")
     assert drop("shop", dry_run=False) == "absent" and len(con.dropped) == 1
+
+
+@pytest.mark.motherduck
+def test_the_mirror_drop_on_motherduck():
+    """make_drop_empty_mirror over a real MotherDuck connection, on a scratch database: absent,
+    kept with a table, then would drop, dropped, and gone from MD_ALL_DATABASES()."""
+    import os
+    import uuid
+
+    import duckdb
+
+    if os.getenv("CDC_TEST_MD") != "1":
+        pytest.skip("set CDC_TEST_MD=1 to run real MotherDuck probes")
+    import conftest
+
+    from cdc_flight.deploy import setup_flight
+
+    conftest.md_token()
+    source = "cdc_p0_" + uuid.uuid4().hex[:12]
+    name = f"{source}_mirror"
+
+    def databases(con):
+        return {r[0] for r in con.execute("SELECT alias FROM MD_ALL_DATABASES()").fetchall()}
+
+    with duckdb.connect("md:") as con:
+        drop = setup_flight.make_drop_empty_mirror(con)
+        assert drop(source, dry_run=False) == "absent"
+        conftest.admin_ddl(f'CREATE DATABASE IF NOT EXISTS "{name}"')
+        try:
+            assert setup_flight._attach(con, name)
+            con.execute(f'CREATE TABLE "{name}".main.t (id INTEGER)')
+            assert drop(source, dry_run=False) == "kept: not empty"
+            con.execute(f'DROP TABLE "{name}".main.t')
+            assert drop(source, dry_run=True) == "would drop"
+            assert name in databases(con)
+            assert drop(source, dry_run=False) == "dropped"
+            assert name not in databases(con)
+        finally:
+            conftest.admin_ddl(f'DROP DATABASE IF EXISTS "{name}"')
