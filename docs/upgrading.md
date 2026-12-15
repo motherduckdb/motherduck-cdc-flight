@@ -26,10 +26,10 @@ source file). To move a source to a new release:
    `cdc-flight-deploy dive --share md:_share/cdc_ops/<id> --expect-user <owner> --apply`
    ([dive.md](dive.md)). The notifier, if the release changed it: `cdc-flight-deploy notifier`
    ([alerting.md](alerting.md#deploy-the-notifier)).
-6. **Upgrade the "Setup" Flight,** if the org has one: send the stub that
-   [setup.md](setup.md#the-setup-flight) publishes for the new release in place of its source
-   (`update_flight`, or `MD_UPDATE_FLIGHT` with `source_code`), and set its requirements to the new
-   release. It's one per org, outside any source's deploy file.
+6. **Upgrade the "Setup" Flight,** if the org has one: run `cdc-flight-deploy setup bootstrap` with the
+   new release's client, with the same `--visibility` and `--confirm` as before. It brings the Flight to
+   that release and never downgrades it. No other action changes the Flight. It's one per org, outside
+   any source's deploy file.
 7. **Check the next scheduled run:** its log shows `+ motherduck-cdc-flight==X.Y.Z` and
    `version_check ok version=X.Y.Z`, and the Dive shows the source healthy.
 
@@ -57,6 +57,15 @@ Flights' owner, create the MotherDuck database `cdc_deploy` once
 `unchanged`. Until the database exists, the `--apply` still deploys the Flights and
 says `deploy_file` `skipped:no_database`. The deploy file's comments are now scanned for
 credentials too: a line that looks like one is refused, and names its line number.
+
+### Upgrading to 0.5.0: the notifier and the "Setup" Flight
+
+Redeploy the notifier with 0.5.0's `cdc-flight-deploy notifier`, after the Flights. Its alert rules now know
+MySQL's two new hold codes, `zero_date` and `undecodable_text`, so redeploy it before adding a MySQL source; a
+PostgreSQL-only organization's alerts don't change. Don't deploy the notifier with a tool older than 0.5.0rc2 once
+the org has a "Setup" Flight: that tool's notifier deploy deletes the "Setup" Flight's row in `cdc_ops.flights`,
+and every setup action then stops with "No "Setup" Flight is registered". If that happened, run
+`cdc-flight-deploy setup bootstrap` with the 0.5.0 client: it registers the "Setup" Flight again.
 
 ### Upgrading to 0.4.0: the store's source kind
 

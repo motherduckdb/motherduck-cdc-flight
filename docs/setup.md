@@ -118,8 +118,8 @@ main()
   `MD_GET_FLIGHT`.
 - **From a terminal:** `cdc-flight-deploy setup bootstrap` creates it from the installed release, or brings an
   existing one to that release, and runs `bootstrap` ([below](#the-command-line-client)).
-- **To upgrade it,** send the stub of the new release in its place (`update_flight`). See
-  [upgrading.md](upgrading.md).
+- **To upgrade it,** run `cdc-flight-deploy setup bootstrap` with the new release's client: it never downgrades
+  the Flight. See [upgrading.md](upgrading.md).
 
 ## Stop A. The server
 
@@ -198,7 +198,7 @@ that stopped partway. It's a dry run, then a real run, each with `DISCARD <sourc
 - the Flights setup deployed for the source (the "Preflight" Flight, and any `start` deployed), with their run
   history;
 - the source's setup records in `cdc_deploy`;
-- the empty change-log schema, if `start` created one.
+- the empty change-log schema, if `start` created one;
 - the empty MotherDuck database `<source>_mirror`, if a `start` that stopped partway left one.
 
 It never deletes a Flight setup didn't record. The table `cdc_ops.audit` keeps a record. On PostgreSQL, what the
