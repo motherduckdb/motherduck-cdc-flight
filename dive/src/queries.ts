@@ -1030,6 +1030,10 @@ export const logsSetting = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
 
 // ── Setup (the Setup Flight's public progress, cdc_ops.setup) ──────────────────────────
 
+/** How many backfill lanes start runs: read_actions.BACKFILLS_IN_FLIGHT (a test holds them
+ * equal). setupStatus groups start's tables into lanes the same way. */
+export const BACKFILLS_IN_FLIGHT = 2;
+
 /**
  * Each source's setup, from cdc_ops.setup's public body ("v": 1), one
  * row per source. `shown`: on the Overview and its Setup page until the source is done and
@@ -1041,9 +1045,41 @@ export const setupStatus = (f: Filters) => `
   WITH s AS (
     SELECT *, body::JSON AS body FROM ${T('setup')} WHERE source_id <> ${q(ORG_WIDE)}${bySource(f)}
   ), started AS (
-    -- a table apply has seen start: the Setup Flight's status uses the same test
+    -- a table whose backfill has started: apply has seen it (any state but not_started), or it
+    -- has a generation. The Setup Flight's status uses the same test (BACKFILL_SEEN_SQL)
     SELECT source_id, schema_name || '.' || table_name AS t FROM ${T('apply_status')}
     WHERE state IS DISTINCT FROM 'not_started'
+    UNION SELECT source_id, table_name FROM ${T('backfill_status')} WHERE table_name IS NOT NULL
+  ), recent AS (
+    -- a table with a backfill run in the last 30 minutes
+    SELECT DISTINCT source_id, table_name AS t FROM ${T('backfill_runs')}
+    WHERE table_name IS NOT NULL AND written_at >= current_timestamp - INTERVAL 30 MINUTE
+  ), due AS (
+    -- a done setup whose backfills status checks: start has been done 30 minutes, or status
+    -- already marked it (then no wait)
+    SELECT source_id, from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]') AS tables
+    FROM s
+    WHERE (body ->> 'stop') = 'done' AND (body ->> 'code') IN ('start_ok', 'backfill_unconfirmed')
+      AND ((body ->> 'code') = 'backfill_unconfirmed'
+           OR current_timestamp - TRY_CAST((body ->> 'at') AS TIMESTAMPTZ) >= INTERVAL 30 MINUTE)
+  ), placed AS (
+    -- start's tables in their lanes: round-robin in plan order, as start ran them (lanes_of)
+    SELECT source_id, tables[i] AS t, i, (i - 1) % ${BACKFILLS_IN_FLIGHT} AS lane
+    FROM (SELECT source_id, tables, unnest(range(1, len(tables) + 1)) AS i FROM due)
+  ), lanes AS (
+    -- per lane: its current table (the first not started), and whether any of its tables ran
+    -- in the last 30 minutes (a queued table rightly starts late while its lane is busy)
+    SELECT p.source_id, p.lane,
+           arg_min(p.t, p.i) FILTER (WHERE st.t IS NULL) AS current,
+           bool_or(r.t IS NOT NULL) AS busy
+    FROM placed p
+    LEFT JOIN started st ON st.source_id = p.source_id AND st.t = p.t
+    LEFT JOIN recent r ON r.source_id = p.source_id AND r.t = p.t
+    GROUP BY ALL
+  ), flagged AS (
+    -- status's lane rule (setup_flight.lane_rule): an idle lane's current table, in lane order
+    SELECT source_id, list(current ORDER BY lane) AS tables
+    FROM lanes WHERE current IS NOT NULL AND NOT busy GROUP BY source_id
   ), rows AS (
     SELECT s.source_id, body ->> 'stop' AS stop, body ->> 'state' AS state, body ->> 'code' AS code,
            ${epochS('s.updated_at')} AS at_s, s.updated_by,
@@ -1056,18 +1092,12 @@ export const setupStatus = (f: Filters) => `
            body ->> 'release' AS release, nullif((body -> 'progress')::VARCHAR, 'null') AS progress,
            coalesce((body ->> 'registered')::BOOLEAN, false) AS registered, body ->> 'ca_label' AS ca_label,
            -- start's backfills with no sign of starting, derived here from public data so the
-           -- card comes and goes without anyone running status: the tables start triggered
-           -- (progress.backfills) that apply_status hasn't seen started, once start has been
-           -- done 30 minutes (status's own rule; a row status already marked needs no wait)
-           CASE WHEN (body ->> 'stop') = 'done' AND (body ->> 'code') IN ('start_ok', 'backfill_unconfirmed')
-                 AND ((body ->> 'code') = 'backfill_unconfirmed'
-                      OR current_timestamp - TRY_CAST((body ->> 'at') AS TIMESTAMPTZ) >= INTERVAL 30 MINUTE)
-                THEN coalesce((SELECT list(x) FROM (SELECT unnest(from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]')) AS x)
-                               WHERE NOT EXISTS (SELECT 1 FROM started WHERE started.source_id = s.source_id AND started.t = x)),
-                              []::VARCHAR[])
-                ELSE []::VARCHAR[] END AS unconfirmed,
+           -- card comes and goes without anyone running status, by status's own rule
+           -- (read_actions._backfills_check): flagged above
+           coalesce(fl.tables, []::VARCHAR[]) AS unconfirmed,
            i.source_id IS NOT NULL AS ingest_seen
     FROM s LEFT JOIN (SELECT DISTINCT source_id FROM ${T('ingest_status')}) i ON i.source_id = s.source_id
+    LEFT JOIN flagged fl ON fl.source_id = s.source_id
   )
   -- a done setup stays while a backfill it started hasn't (the owner acts on it)
   SELECT *, NOT (stop = 'done' AND ingest_seen AND len(unconfirmed) = 0) AS shown
