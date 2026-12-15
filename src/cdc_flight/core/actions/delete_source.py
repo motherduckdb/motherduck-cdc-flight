@@ -46,6 +46,16 @@ TOMBSTONE = "deleted:{}"
 # The heartbeat users' marker for a partition or partitioned heartbeat (PostgreSQL's
 # capture_objects.USERS emits it in place of a publication name; a test holds them equal).
 PARTITIONED = "(partitioned)"
+# The default role's line: its guarded drop is printed, last, when the
+# source connects as cdc_<source>, whether setup or a person made it. Another role prints nothing:
+# it may serve other sources.
+ROLE_COMMENT = (
+    "-- The database role {role} this source connected as (drop it once nothing else uses it)."
+)
+# A read replica source: the heartbeat job, the publication, the table and the role are on the
+# primary. pg_cron jobs are per user, so the unschedule acts for the admin that scheduled it.
+ON_PRIMARY = "on the primary: "
+ON_PRIMARY_JOB = "on the primary, as the admin that scheduled the heartbeat job: "
 
 
 def heartbeat_dba_line(heartbeat, source_id, publication=None, *, adapter):
@@ -180,14 +190,16 @@ def observe(pg, config, epoch, slot, lifecycle, created, previous=(), *, adapter
                     config.heartbeat, config.source_id, config.publication, adapter=adapter
                 )
             )
+    role = found.get("role")
+    if role is not None and role == f"cdc_{config.source_id}":
+        dba.append(ROLE_COMMENT.format(role=role) + "\n" + adapter.role_drop_statement(role))
     if config.heartbeat_writer == "external":
         # A standby source: it owns only its slot on the standby. The heartbeat
-        # job, publication and table are the DBA's, on the primary; never assumed ours.
-        job = f"md_cdc_heartbeat_{config.source_id}"
+        # job, publication, table and role are the DBA's, on the primary; never assumed ours.
         primary = [d for d in dba if not d.startswith("SELECT pg_drop_replication_slot")]
         dba = [d for d in dba if d not in primary] + [
-            f"on the primary: SELECT cron.unschedule('{job}'); (or stop the heartbeat job)",
-            *(f"on the primary: {d}" for d in primary),
+            ON_PRIMARY_JOB + adapter.heartbeat_job_unschedule(config.source_id),
+            *(ON_PRIMARY + d for d in primary),
         ]
     return dict(
         epoch=epoch,

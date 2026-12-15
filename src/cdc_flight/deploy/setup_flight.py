@@ -295,7 +295,7 @@ def make_run_report(con, *, wait=REPORT_WAIT_S, poll=REPORT_POLL_S):
 
 def generate(answers):
     """draft's generated parts: the server checklist (with the region's Flight egress addresses)
-    and the DBA script. A read replica's setup is manual for now (ValueError)."""
+    and the DBA script. A read replica setup refuses can't-set-up providers and endpoints (ValueError)."""
     from cdc_flight.core.setup import egress
     from cdc_flight.sources.postgres import setup as pg_setup
 

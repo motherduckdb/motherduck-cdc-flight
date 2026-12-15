@@ -490,10 +490,11 @@ class SourceAdapter(Protocol):
     # Delete-source's reads and drops (D2 step 4d: every kind) ----------------------------------
 
     def capture_objects(self, session, config) -> dict:
-        """Read only: what delete-source decides from. {database, can_replicate, slots:
-        {name: (plugin, database, active, retained bytes)}, publication, heartbeat}, the last
-        two this role's USAGE on each object's owner ([] when the object is absent). A kind with
-        no capture objects reports none, and then `drop_capture_object` is never called."""
+        """Read only: what delete-source decides from. {database, role, can_replicate, slots:
+        {name: (plugin, database, active, retained bytes)}, publication, heartbeat}, `role` the
+        database role this source connects as (None: not known), the last two this role's USAGE
+        on each object's owner ([] when the object is absent). A kind with no capture objects
+        reports none, and then `drop_capture_object` is never called."""
         ...
 
     def drop_capture_object(self, session, item):
@@ -507,6 +508,18 @@ class SourceAdapter(Protocol):
         """The guarded statement for a source's heartbeat table: delete this source's markers,
         drop the table only if nothing else uses it (delete-source's DBA line, setup's discard).
         A kind with no heartbeat table is never asked (capture_objects reports none)."""
+        ...
+
+    def role_drop_statement(self, role: str) -> str:
+        """The DBA's guarded drop of the source's default role (printed, never run): setup's
+        discard, and delete-source when the source connects as it. Only asked when
+        capture_objects reported that role."""
+        ...
+
+    def heartbeat_job_unschedule(self, source_id: str) -> str:
+        """The DBA's statement that stops an external heartbeat writer's job for the source
+        (printed, never run; delete-source in `heartbeat_writer = "external"` mode). It does
+        nothing where the job or its scheduler is absent."""
         ...
 
     # Table membership's reads (D2 step 4e: every kind) ------------------------------------------

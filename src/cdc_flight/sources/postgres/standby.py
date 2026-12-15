@@ -12,7 +12,7 @@ import psycopg2
 import psycopg2.errors
 
 from cdc_flight.core.errors import SlotUnusable
-from cdc_flight.sources.postgres import capture
+from cdc_flight.sources.postgres import capture, heartbeat_job
 from cdc_flight.sources.postgres.connect import STATEMENT_TIMEOUT, PreflightError, is_aurora, query
 from cdc_flight.sources.postgres.positions import STANDBY
 from cdc_flight.sources.postgres.preflight import sql_name, sql_table
@@ -207,19 +207,16 @@ def waiting_message(config):
 
 def primary_setup_sql(config, tables):
     """The SQL "to run on the primary" (external mode): the heartbeat table, the
-    publication and the heartbeat job. The job's row id is `external:<source>`."""
+    publication and the heartbeat job (heartbeat_job: its row id is `external:<source>`)."""
     heartbeat = sql_table(config.heartbeat)
     listed = ", ".join([*(sql_table(t) for t in tables), heartbeat])
-    source = config.source_id.replace("'", "''")
     return (
         "on the primary (the standby replicates it), ask the tables' owner (the DBA) to run:\n"
         f"CREATE TABLE {heartbeat} (id text PRIMARY KEY, marker text NOT NULL);\n"
         f"CREATE PUBLICATION {sql_name(config.publication)} FOR TABLE {listed} "
         "WITH (publish_via_partition_root=true);\n"
         "-- any scheduler; pg_cron shown. One minute is the portable default.\n"
-        f"SELECT cron.schedule('md_cdc_heartbeat_{source}', '* * * * *', $$ "
-        f"INSERT INTO {heartbeat} (id, marker) VALUES ('external:{source}', "
-        "clock_timestamp()::text) ON CONFLICT (id) DO UPDATE SET marker = excluded.marker $$);\n"
+        f"{heartbeat_job.schedule_sql(config.heartbeat, config.source_id)}\n"
         "Grant this role SELECT on the captured tables and the heartbeat (no INSERT or UPDATE)."
     )
 

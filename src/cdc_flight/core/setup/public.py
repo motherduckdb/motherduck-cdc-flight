@@ -41,10 +41,11 @@ CODES = (
 STATUSES = ("done", "already", "would", "refused", "busy", "waiting", "failed")
 ACTIONS = ("bootstrap", "draft", "reach", "check", "status", "discard", "start")
 # The setup checklist's item ids (sources/postgres/setup.py): failing_items and back_to=A.
-# `version` and `feedback` are a read replica's (check sends them back to stop A).
+# `version` and `feedback` are a read replica's (check sends them back to stop A); `pg_cron` is
+# the primary's, on a read replica's checklist.
 CHECKLIST_IDS = (
-    "wal_level", "ipv4", "wal_cap", "slots", "senders", "restart", "network", "version",
-    "feedback",
+    "wal_level", "ipv4", "wal_cap", "slots", "senders", "restart", "network", "pg_cron",
+    "version", "feedback",
 )  # fmt: skip
 CA_LABELS = ("Amazon RDS", "Supabase")
 PLAN_KINDS = ("flight", "slot", "schedule", "backfill", "rls", "check", "deploy_file", "dive")

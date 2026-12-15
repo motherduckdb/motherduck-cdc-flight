@@ -156,8 +156,11 @@ def test_the_primary_setup_sql_is_designs_section_8():
     assert (
         "CREATE PUBLICATION s_pub FOR TABLE public.t, sales.orders, public.md_cdc_heartbeat" in text
     )
-    assert "SELECT cron.schedule('md_cdc_heartbeat_s', '* * * * *'" in text
-    assert "VALUES ('external:s', clock_timestamp()::text)" in text
+    assert "SELECT cron.schedule('md_cdc_heartbeat_s', '* * * * *', $md_cdc_job$ " in text
+    assert (
+        "VALUES ('external:s', to_char(clock_timestamp() AT TIME ZONE 'UTC', "
+        '\'YYYY-MM-DD"T"HH24:MI:SS.US"Z"\'))' in text
+    )
     assert "ON CONFLICT (id) DO UPDATE SET marker = excluded.marker" in text
     assert "no INSERT or UPDATE" in text
 

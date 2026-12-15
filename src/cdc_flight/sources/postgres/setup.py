@@ -12,7 +12,8 @@ The DBA script runs in psql as an admin, in two phases:
 
 The script holds no secret. Every name reaches SQL only as a string literal in the input table
 (read by the DO blocks with format('%I')), or in psql's double-quoted meta-command form.
-Pure: no I/O. Read replicas keep the manual script (docs/read-replica.md) for now.
+Pure: no I/O. For an RDS read replica the script runs on the primary: it checks the primary's settings,
+then also schedules the pg_cron heartbeat job after phase 2's commit.
 """
 
 from __future__ import annotations
@@ -30,6 +31,29 @@ class SetupUnsupported(ValueError):
 
 
 REPLICA = "a read replica's setup is manual for now: follow docs/read-replica.md"
+# A read replica on a provider setup doesn't cover (the user's approved wording, 2026-12-15).
+REPLICA_AURORA = (
+    "Aurora readers don't support logical decoding. Set up the source from the cluster (writer) "
+    "endpoint, as a primary."
+)
+REPLICA_SUPABASE = (
+    "Setup doesn't support a Supabase read replica: it isn't qualified. Set up the source on the "
+    "primary, or follow docs/read-replica.md by hand."
+)
+
+
+def replica_refusal(answers):
+    """Why setup can't set up this read replica, or None. Only an RDS read replica's own instance
+    endpoint passes: preflight's endpoint refusal, word for word, for any other RDS endpoint."""
+    if answers.provider == "aurora":
+        return REPLICA_AURORA
+    if answers.provider == "supabase":
+        return REPLICA_SUPABASE
+    if answers.provider != "rds":
+        return REPLICA
+    from cdc_flight.sources.postgres.standby import endpoint_refusal
+
+    return endpoint_refusal(answers.host)
 
 
 # The checklist (stop A). Each item has an id: the DBA script's phase 1 and the setup check
@@ -45,7 +69,10 @@ def checklist(answers, addresses):
     when the release doesn't list the region (the network item then points to MotherDuck's
     page)."""
     if answers.mode != "primary":
-        raise SetupUnsupported(REPLICA)
+        refusal = replica_refusal(answers)
+        if refusal:
+            raise SetupUnsupported(refusal)
+        return replica_checklist(answers, addresses)
     p = answers.provider
     items = []
     if p == "rds":
@@ -96,11 +123,68 @@ def checklist(answers, addresses):
     return items
 
 
+# An RDS read replica's checklist (setup-replica design, section 4): one custom parameter group on
+# both instances. The user's approved wording, 2026-12-15.
+REPLICA_ITEMS = (
+    (
+        "version",
+        "Both instances run PostgreSQL 16 or later: logical decoding on a read replica needs it.",
+    ),
+    (
+        "wal_level",
+        "Make one custom parameter group (the default group can't be changed) and attach it to both "
+        "the primary and the read replica. In it, set rds.logical_replication = 1. It sets "
+        "wal_level = logical on both.",
+    ),
+    (
+        "pg_cron",
+        "In the same group, add pg_cron to shared_preload_libraries, keeping the libraries it already "
+        "lists, and set cron.database_name = {database}. The heartbeat job runs with pg_cron on the "
+        "primary.",
+    ),
+    (
+        "feedback",
+        "In the same group, set hot_standby_feedback = 1. Without it the primary can remove catalog "
+        "rows the read replica's slot needs, and the slot is lost.",
+    ),
+    (
+        "wal_cap",
+        "In the same group, set max_slot_wal_keep_size to a size comfortably below each instance's "
+        "storage, so a stalled slot hits this cap before it fills the disk (it's unlimited by "
+        "default). On the primary it also caps the slot RDS keeps for the read replica.",
+    ),
+    (
+        "slots",
+        f"On the read replica, max_replication_slots leaves room for {FREE_SLOTS} more slots.",
+    ),
+    (
+        "senders",
+        f"On the read replica, max_wal_senders leaves room for about {FREE_SENDERS} more senders.",
+    ),
+    (
+        "restart",
+        "Reboot the primary, then the read replica: rds.logical_replication and "
+        "shared_preload_libraries are static, so plan a maintenance window. After the read "
+        "replica's reboot, wait until RDS shows that its replication resumed (about 3 minutes).",
+    ),
+)
+
+
+def replica_checklist(answers, addresses):
+    """Stop A's items for an RDS read replica: both instances' settings, then the network rule for
+    the read replica, the only host a Flight connects to."""
+    items = [Item(i, text.format(database=answers.database)) for i, text in REPLICA_ITEMS]
+    items.append(Item("network", network_text(answers, addresses)))
+    return items
+
+
 def network_text(answers, addresses):
+    # In replica mode the Flights connect only to the read replica (approved wording, 2026-12-15).
+    to = " to the read replica" if answers.mode == "replica" else ""
     if addresses:
         return (
-            f"Allow connections on port {answers.port} from MotherDuck's Flight addresses for the "
-            f"region {answers.region}: {', '.join(addresses)}."
+            f"Allow connections{to} on port {answers.port} from MotherDuck's Flight addresses for "
+            f"the region {answers.region}: {', '.join(addresses)}."
         )
     # R5-T1 (approved owner text, 2026-12-10), its first two sentences: the agent adds the third.
     from cdc_flight.core.setup import egress
@@ -108,7 +192,7 @@ def network_text(answers, addresses):
     return (
         f"This release doesn't list MotherDuck's Flight addresses for the region {answers.region}. "
         f'Find them on MotherDuck\'s page "Connecting to external systems" ({egress.SOURCE}), '
-        f"and allow connections on port {answers.port} from those addresses."
+        f"and allow connections{to} on port {answers.port} from those addresses."
     )
 
 
@@ -142,6 +226,10 @@ def _inputs(answers):
         ("heartbeat", *HEARTBEAT),
         ("slot", f"md_cdc_{answers.source_id}", None),
     ]
+    if answers.mode == "replica":
+        from cdc_flight.sources.postgres import heartbeat_job
+
+        rows.append(("job", heartbeat_job.job_name(answers.source_id), None))
     rows += [("table", s, t) for s, t in answers.tables]
     rows += [("rls", s, t) for s, t in answers.rls_opt_in]
     values = ",\n  ".join(
@@ -182,6 +270,70 @@ SELECT * FROM (VALUES
 SELECT item, value, needs, CASE WHEN ok THEN 'ok' WHEN blocking THEN 'NOT READY' ELSE 'warning' END AS status
   FROM md_cdc_setup_server;"""
 
+# A read replica's script runs on the primary: the primary's settings only (the read replica's are
+# the checklist's, and check reads them there). PostgreSQL 16 or later, and pg_cron preloaded for
+# this database. cron.database_name may be readable only by a superuser, so a failed read is
+# "unknown": a warning, and phase 2's CREATE EXTENSION then fails with pg_cron's own message if it
+# isn't preloaded (the script can run again).
+_SERVER_REPLICA = """CREATE TEMP TABLE md_cdc_setup_cron (setting text, readable boolean);
+DO $md_cdc$
+BEGIN
+  INSERT INTO md_cdc_setup_cron (setting, readable) VALUES (current_setting('cron.database_name', true), true);
+EXCEPTION WHEN OTHERS THEN
+  INSERT INTO md_cdc_setup_cron (setting, readable) VALUES (NULL, false);
+END
+$md_cdc$;
+CREATE TEMP TABLE md_cdc_setup_server AS
+WITH s AS (
+  SELECT current_setting('server_version_num')::int AS version,
+         current_setting('wal_level') AS wal_level,
+         current_setting('server_encoding') AS encoding,
+         pg_is_in_recovery() AS in_recovery
+), c AS (SELECT setting, readable FROM md_cdc_setup_cron)
+SELECT * FROM (VALUES
+  ('version', (SELECT version FROM s)::text, 'PostgreSQL 16 or later', (SELECT version >= 160000 FROM s), true),
+  ('wal_level', (SELECT wal_level FROM s), 'logical', (SELECT wal_level = 'logical' FROM s), true),
+  ('encoding', (SELECT encoding FROM s), 'UTF8', (SELECT encoding = 'UTF8' FROM s), true),
+  ('primary', (SELECT CASE WHEN in_recovery THEN 'a replica' ELSE 'the primary' END FROM s),
+   'the primary', (SELECT NOT in_recovery FROM s), true),
+  ('pg_cron', (SELECT CASE WHEN NOT readable THEN 'unknown' ELSE coalesce(setting, 'not preloaded') END FROM c),
+   'cron.database_name = ' || current_database(),
+   -- coalesce: a NULL ok would pass the gate (bool_and skips NULLs).
+   (SELECT readable AND coalesce(setting = current_database(), false) FROM c), (SELECT readable FROM c))
+) AS v(item, value, needs, ok, blocking);
+SELECT item, value, needs, CASE WHEN ok THEN 'ok' WHEN blocking THEN 'NOT READY' ELSE 'warning' END AS status
+  FROM md_cdc_setup_server;"""
+
+# A read replica's heartbeat job, checked before any change: the job runs as the admin who
+# schedules it, so that admin must be able to write the heartbeat table (one another source or a
+# manual setup made keeps its owner), and pg_cron knows a job by (name, user), so a job of this
+# name another admin scheduled would be a second job. cron.job may not exist yet.
+_EXISTING_REPLICA = """DO $md_cdc$
+DECLARE
+  r record;
+  v_job text := (SELECT a FROM md_cdc_setup_input WHERE kind = 'job');
+  v_hb text := (SELECT format('%I.%I', a, b) FROM md_cdc_setup_input WHERE kind = 'heartbeat');
+  v_owner text;
+BEGIN
+  IF to_regclass(v_hb) IS NOT NULL THEN
+    SELECT pg_get_userbyid(relowner) INTO v_owner FROM pg_class WHERE oid = v_hb::regclass;
+    INSERT INTO md_cdc_setup_existing (item, ok, detail) VALUES ('heartbeat_write',
+      has_table_privilege(current_user, v_hb, 'SELECT') AND has_table_privilege(current_user, v_hb, 'INSERT')
+        AND has_table_privilege(current_user, v_hb, 'UPDATE'),
+      format('This admin can''t write the heartbeat table %s, which %s owns, so the heartbeat job would '
+             'fail. As %s, run: GRANT SELECT, INSERT, UPDATE ON %s TO %s; then run this script again.',
+             v_hb, v_owner, v_owner, v_hb, current_user));
+  END IF;
+  IF to_regclass('cron.job') IS NOT NULL THEN
+    FOR r IN SELECT username FROM cron.job WHERE jobname = v_job LOOP
+      INSERT INTO md_cdc_setup_existing (item, ok, detail) VALUES ('cron_job', r.username = current_user,
+        format('The heartbeat job %s already exists, scheduled by %s. Run this script as %s, or '
+               'unschedule that job first.', v_job, r.username, r.username));
+    END LOOP;
+  END IF;
+END
+$md_cdc$;"""
+
 _EXISTING = """CREATE TEMP TABLE md_cdc_setup_existing (item text, ok boolean, detail text);
 DO $md_cdc$
 DECLARE
@@ -199,12 +351,13 @@ BEGIN
     INSERT INTO md_cdc_setup_existing (item, ok, detail) VALUES ('role',
       NOT (r.rolsuper OR r.rolcreaterole OR r.rolcreatedb OR r.rolbypassrls) AND r.rolcanlogin
         AND NOT EXISTS (SELECT 1 FROM pg_auth_members m JOIN pg_roles g ON g.oid = m.roleid
-                        WHERE m.member = r.oid AND g.rolname <> 'rds_replication')
+                        WHERE m.member = r.oid
+                          AND g.rolname NOT IN ('rds_replication', 'pg_read_all_stats'))
         -- It owns nothing, in any database: the CDC role is only ever granted to.
         AND NOT EXISTS (SELECT 1 FROM pg_shdepend d WHERE d.refclassid = 'pg_authid'::regclass
                         AND d.refobjid = r.oid AND d.deptype = 'o'),
       'it exists: it must be a login role with no SUPERUSER, CREATEROLE, CREATEDB or BYPASSRLS, '
-      'no role membership but rds_replication, and no objects of its own');
+      'no role membership but rds_replication or pg_read_all_stats, and no objects of its own');
   ELSE
     INSERT INTO md_cdc_setup_existing (item, ok, detail) VALUES ('role_create',
       coalesce((SELECT rolsuper OR rolcreaterole FROM pg_roles WHERE rolname = current_user), false),
@@ -370,6 +523,12 @@ _NOT_READY = (
     "server checklist first, then run the script again. An existing object or a table owner that "
     "does not fit is named above. With no keyed table there is nothing to capture."
 )
+# T5 (the user's approved wording, 2026-12-15): a read replica's script stops the same way, and
+# says where it runs.
+_NOT_READY_REPLICA = (
+    _NOT_READY
+    + " In replica mode, run this script on the primary: the read replica can't be written."
+)
 
 _ROLE = """DO $md_cdc$
 DECLARE v_role text := (SELECT a FROM md_cdc_setup_input WHERE kind = 'role');
@@ -409,6 +568,25 @@ BEGIN
   FOR r IN SELECT schema_name, table_name FROM md_cdc_setup_tables WHERE decision LIKE 'keyed%' LOOP
     EXECUTE format('GRANT SELECT ON %I.%I TO %I', r.schema_name, r.table_name, v_role);
   END LOOP;
+END
+$md_cdc$;"""
+
+# A read replica's CDC role only reads the heartbeat: the primary's pg_cron job writes it. The
+# optional pg_read_all_stats (the read replica's upstream status in the diagnostics) only when this
+# admin can grant it.
+_HEARTBEAT_REPLICA = """DO $md_cdc$
+DECLARE
+  v_role text := (SELECT a FROM md_cdc_setup_input WHERE kind = 'role');
+  v_s text := (SELECT a FROM md_cdc_setup_input WHERE kind = 'heartbeat');
+  v_t text := (SELECT b FROM md_cdc_setup_input WHERE kind = 'heartbeat');
+BEGIN
+  EXECUTE format('CREATE TABLE IF NOT EXISTS %I.%I (id text PRIMARY KEY, marker text NOT NULL)', v_s, v_t);
+  EXECUTE format('GRANT USAGE ON SCHEMA %I TO %I', v_s, v_role);
+  EXECUTE format('GRANT SELECT ON %I.%I TO %I', v_s, v_t, v_role);
+  IF (SELECT rolsuper FROM pg_roles WHERE rolname = current_user)
+     OR pg_has_role(current_user, 'pg_read_all_stats', 'MEMBER WITH ADMIN OPTION') THEN
+    EXECUTE format('GRANT pg_read_all_stats TO %I', v_role);
+  END IF;
 END
 $md_cdc$;"""
 
@@ -481,26 +659,48 @@ _SUMMARY = """SELECT p.schemaname AS schema_name, p.tablename AS table_name, 'pu
  WHERE p.pubname = (SELECT a FROM md_cdc_setup_input WHERE kind = 'publication') ORDER BY 1, 2;"""
 
 
+def _cron_job(answers):
+    """A read replica's heartbeat job, after phase 2's commit: a pg_cron failure (not preloaded,
+    another database) then leaves the role, grants and publication in place, and the script can run
+    again once it's fixed. cron.schedule updates this admin's job of the same name."""
+    from cdc_flight.sources.postgres import heartbeat_job
+
+    job = heartbeat_job.job_name(answers.source_id)
+    return (
+        "-- The heartbeat job on the primary: it writes the heartbeat table every minute.\n"
+        "CREATE EXTENSION IF NOT EXISTS pg_cron;\n"
+        + heartbeat_job.schedule_sql(".".join(HEARTBEAT), answers.source_id)
+        + f"\nSELECT jobname, schedule, active FROM cron.job WHERE jobname = {literal(job)}"
+        " AND username = current_user;"
+    )
+
+
 def dba_script_pieces(answers):
-    if answers.mode != "primary":
-        raise SetupUnsupported(REPLICA)
-    return [
+    if answers.mode != "primary" and replica_refusal(answers):
+        raise SetupUnsupported(replica_refusal(answers))
+    replica = answers.mode == "replica"
+    existing = _EXISTING + ("\n" + _EXISTING_REPLICA if replica else "")
+    pieces = [
         Piece("meta", "\\set ON_ERROR_STOP on"),
         Piece("meta", f"\\connect {psql_quoted(answers.database)}"),
         Piece("sql", "SET standard_conforming_strings = on;\nSELECT current_database();"),
         Piece("sql", "-- Phase 1, read-only: what this script will do.\n" + _inputs(answers)),
-        Piece("sql", "-- The server settings the CDC role needs.\n" + _SERVER),
+        Piece(
+            "sql",
+            "-- The server settings the CDC role needs.\n"
+            + (_SERVER_REPLICA if replica else _SERVER),
+        ),
         Piece(
             "sql",
             "-- CDC objects that already exist (a re-run checks them).\n"
-            + _EXISTING
+            + existing
             + "\nSELECT item, CASE WHEN ok THEN 'ok' ELSE 'DOESN''T FIT' END AS status,"
             + " CASE WHEN ok THEN NULL ELSE detail END AS detail"
             + " FROM md_cdc_setup_existing;",
         ),
         Piece("sql", "-- A decision per table.\n" + _TABLES),
         Piece("flag", _NEW_ROLE, "md_cdc_new_role"),
-        Piece("gate", _READY, "md_cdc_ready", _NOT_READY),
+        Piece("gate", _READY, "md_cdc_ready", _NOT_READY_REPLICA if replica else _NOT_READY),
         Piece(
             "gate",
             _EXTRA_TABLES,
@@ -516,11 +716,14 @@ def dba_script_pieces(answers):
         Piece("sql", _ROLE),
         Piece("password", answers.role, "md_cdc_new_role"),
         Piece("sql", _GRANTS),
-        Piece("sql", _HEARTBEAT),
+        Piece("sql", _HEARTBEAT_REPLICA if replica else _HEARTBEAT),
         Piece("sql", _POLICIES),
         Piece("sql", _PUBLICATION),
         Piece("sql", "COMMIT;\n" + _SUMMARY),
     ]
+    if replica:
+        pieces.append(Piece("sql", _cron_job(answers)))
+    return pieces
 
 
 def render(pieces):
@@ -529,7 +732,7 @@ def render(pieces):
         if p.kind in ("meta", "sql"):
             out.append(p.text)
         elif p.kind == "gate":
-            assert "'" not in p.message, "psql echoes the message in single quotes"
+            # psql's single-quoted argument takes a doubled quote as one (literal() doubles it).
             out.append(
                 f"{p.text} \\gset\n\\if :{p.var}\n\\else\n  \\echo {literal(p.message)}\n  \\quit\n\\endif"
             )
