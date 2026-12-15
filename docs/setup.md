@@ -118,8 +118,8 @@ main()
   `MD_GET_FLIGHT`.
 - **From a terminal:** `cdc-flight-deploy setup bootstrap` creates it from the installed release, or brings an
   existing one to that release, and runs `bootstrap` ([below](#the-command-line-client)).
-- **To upgrade it,** send the stub of the new release in its place (`update_flight`). See
-  [upgrading.md](upgrading.md).
+- **To upgrade it,** run `cdc-flight-deploy setup bootstrap` with the new release's client: it never downgrades
+  the Flight. See [upgrading.md](upgrading.md).
 
 ## Stop A. The server
 
