@@ -11,9 +11,9 @@ changes of 0.5.0rc1 and 0.5.0rc2, listed again here for an upgrade from 0.4.x. R
 [docs/upgrading.md](docs/upgrading.md#notes-for-specific-releases) before upgrading: create the MotherDuck
 database `cdc_deploy`, and redeploy the notifier with 0.5.0's tool after the Flights.
 
-- **Redeploy the notifier after upgrading.** Its alert rules now know MySQL's two new hold codes, `zero_date` and
-  `undecodable_text`: a value that can't be stored exactly, so the table needs a resync. A PostgreSQL-only
-  organization's alerts don't change. Redeploy it before adding a MySQL source. Deploy it with 0.5.0's
+- **Redeploy the notifier after upgrading.** Its alert rules now know two new hold codes, `zero_date` and
+  `undecodable_text`: a value that can't be stored exactly, so the table needs a resync. They're for MySQL, which a
+  later release adds as a source, so a PostgreSQL source's alerts don't change. Deploy it with 0.5.0's
   `cdc-flight-deploy`: an older tool's notifier deploy deletes the "Setup" Flight's registration
   ([docs/upgrading.md](docs/upgrading.md#upgrading-to-050-the-notifier-and-the-setup-flight) says how to restore it).
 - **A guided first-time setup for a PostgreSQL source.** The org's "Setup" Flight takes a new source from a few
@@ -57,12 +57,12 @@ database `cdc_deploy`, and redeploy the notifier with 0.5.0's tool after the Fli
   dropped-column mode, owner settings), so a setting change can't pass as a package upgrade. Turning off a
   Flight's run logs or its SSH tunnel is a warning in the plan: approving the plan approves it.
 - **The change log's key changes gain one nullable column, `key_changes.detail` (VARCHAR).** The 0.5.0 Flights add
-  it the first time they set up the store (ingest, apply, backfill, compaction and the table actions). For
-  PostgreSQL sources it stays empty: it holds the column name when a MySQL table is held for a value it can't
-  store. Rolling back to 0.4.x is safe, since earlier releases don't read the column. **Any update order works:**
-  every 0.5.0 Flight adds the column before reading it.
+  it the first time they set up the store (ingest, apply, backfill, compaction and the table actions). It stays
+  empty for PostgreSQL sources; MySQL support, which uses it, comes in a later release. Rolling back to 0.4.x is
+  safe, since earlier releases don't read the column. **Any update order works:** every 0.5.0 Flight adds the
+  column before reading it.
 - **The Flights secret can hold only the password.** A source's deploy file can name its connection
-  (`[postgres] host`, `port`, `database` and `user`; MySQL: `host`, `port` and `user`), and its Flights secret
+  (`[postgres] host`, `port`, `database` and `user`), and its Flights secret
   then holds only the database role's password (key `PASSWORD`). The deploy bakes the connection into each
   source Flight's source code. A deploy file without these keys deploys exactly as before (the whole DSN in the
   secret). Switching a deployed source between the forms is a warning in the plan.

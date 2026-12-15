@@ -337,8 +337,8 @@ The deploy file names a source's connection in one of two forms:
     file's `sslmode` (`verify-full`, `verify-ca` or `require`), default `require`.
   - The optional read-only database role (`membership_secret`) takes its own `membership_user`, and its
     Flights secret holds only its password.
-  - A MySQL source takes the same keys without `database`: `[mysql] host`, `port` (default 3306) and
-    `user`.
+  - For MySQL, which isn't a supported source yet, the deploy file takes the same keys without `database`:
+    `[mysql] host`, `port` (default 3306) and `user`.
 
 In the password-only form, `CDC_DSN_ENV` must stay blank: a run that sets it is refused, so nobody who can
 only run a Flight can point it at another variable. Switching a deployed source between the two forms is a
