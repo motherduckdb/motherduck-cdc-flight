@@ -55,7 +55,8 @@ class Deploy:
 
     def run_preflight(self, source, wait=None):
         self.calls.append(("preflight", wait))
-        return self.preflight
+        # A list: one result per run, in order.
+        return self.preflight.pop(0) if isinstance(self.preflight, list) else self.preflight
 
     def registered(self, source):
         return self.is_registered
@@ -1379,3 +1380,84 @@ def test_the_mirror_drop_on_motherduck():
             assert name not in databases(con)
         finally:
             conftest.admin_ddl(f'DROP DATABASE IF EXISTS "{name}"')
+
+
+# ---- a read replica's slot wait (setup-replica design 6.1) ---------------------------------------
+
+WAITING = dict(status="waiting_for_primary", slot_created=False)
+T9 = (
+    "Setup stopped at preflight: the slot on the read replica waits for the primary to log a standby "
+    "snapshot. Check that the heartbeat job runs on the primary, or have the DBA run SELECT "
+    "pg_log_standby_snapshot(); there once no transaction is open, then run start again."
+)
+
+
+def test_run_preflight_sets_the_slot_wait_and_reads_waiting_for_primary(monkeypatch):
+    from cdc_flight.deploy import setup_flight
+
+    seen = []
+
+    def run_and_read(con, f, config, *, wait, poll, statuses):
+        seen.append((config, wait, statuses))
+        return dict(status="waiting_for_primary")
+
+    monkeypatch.setattr(setup_flight, "_flight_of", lambda *a: "f")
+    monkeypatch.setattr(setup_flight, "_run_and_read", run_and_read)
+    run = setup_flight.make_run_preflight(None, "owner", wait=300)
+    out = run("shop")
+    run("shop", wait=150)
+    run("shop", wait=30)
+    margin = write_actions.SLOT_WAIT_MARGIN_S
+    assert [(c["CDC_SLOT_WAIT_SECONDS"], w) for c, w, _ in seen] == [
+        (str(300 - margin), 300), (str(150 - margin), 150), ("1", 30),
+    ]  # fmt: skip
+    # The invariant: start's wait for the run is at least the slot wait plus the margin, while the
+    # wait leaves room for any slot wait.
+    for config, wait, _ in seen[:2]:
+        assert wait >= int(config["CDC_SLOT_WAIT_SECONDS"]) + margin
+    assert "waiting_for_primary" in seen[0][2]
+    # A cancelled slot creation leaves no slot.
+    assert out["slot_created"] is False
+
+
+def test_start_tries_once_more_after_waiting_for_primary_when_time_fits(monkeypatch):
+    margin = write_actions.SLOT_WAIT_MARGIN_S
+    reserve = write_actions.RESERVE_S
+    fits = reserve + write_actions.RETRY_SLOT_WAIT_S + margin
+    ready = dict(status="ready", slot_created=True)
+    deploy = Deploy(preflight=[WAITING, ready], left=[500, fits, 100, 100, 100, 100])
+    out = _real(_ctx(deploy, monkeypatch))
+    assert [c for c in deploy.calls if c[0] == "preflight"] == [
+        ("preflight", 500 - reserve), ("preflight", fits - reserve),
+    ]  # fmt: skip
+    assert out.public["stop"] == "done"
+
+
+def test_start_stops_with_t9_when_the_slot_still_waits(monkeypatch):
+    deploy = Deploy(preflight=[WAITING, WAITING], registered=False, left=[500, 400])
+    out = _real(_ctx(deploy, monkeypatch))
+    assert len([c for c in deploy.calls if c[0] == "preflight"]) == 2
+    detail = out.full["detail"]
+    assert out.public["code"] == "start_failed_preflight"
+    assert detail.startswith(T9)
+    assert detail.endswith(write_actions.STOP_DISCARD)
+    # No slot was created, so no WAL warning, and T9 replaces the fix-and-replan sentence.
+    assert write_actions.WAL_POSSIBLE not in detail and write_actions.FIX_AND_REPLAN not in detail
+    assert out.public["progress"]["slot"] is False
+
+
+def test_no_second_try_when_the_time_left_cant_fit_one(monkeypatch):
+    margin = write_actions.SLOT_WAIT_MARGIN_S
+    short = write_actions.RESERVE_S + write_actions.RETRY_SLOT_WAIT_S + margin - 1
+    deploy = Deploy(preflight=[WAITING], registered=False, left=[500, short])
+    out = _real(_ctx(deploy, monkeypatch))
+    assert len([c for c in deploy.calls if c[0] == "preflight"]) == 1
+    assert out.full["detail"].startswith(T9)
+
+
+def test_still_running_is_never_tried_again(monkeypatch):
+    running = dict(status="still_running", slot_created=True)
+    deploy = Deploy(preflight=[running], registered=False, left=[500, 400])
+    out = _real(_ctx(deploy, monkeypatch))
+    assert len([c for c in deploy.calls if c[0] == "preflight"]) == 1
+    assert "it may still finish" in out.full["detail"]
