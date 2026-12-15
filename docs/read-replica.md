@@ -6,6 +6,10 @@ primary is touched once, by the DBA, to create the heartbeat table, the publicat
 scheduled heartbeat job. This page is the read replica's part of [setup-manual.md](setup-manual.md) (steps 2,
 3, 5, 6, 7 and 8 differ), its diagnostics, its runbooks and the providers it has been qualified on.
 
+On Amazon RDS, the "Setup" Flight sets up a read replica source: see [A read replica source](setup.md#a-read-replica-source).
+Use this page for what setup doesn't cover (a self-managed server, pg_cron already serving another database, another
+scheduler), and for a read replica source's diagnostics and runbooks.
+
 The mode is `CDC_HEARTBEAT_WRITER=external` (`[postgres] heartbeat_writer = "external"` in the
 deploy file). It is recorded when the source registers; changing it later is refused.
 
