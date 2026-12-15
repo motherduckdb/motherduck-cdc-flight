@@ -168,13 +168,16 @@ in order. A plan's approval lasts 15 minutes and is used once; after that, show 
 
 If `start` stops partway, it says what's already done:
 
-> Setup stopped at <step>: <reason>. <If anything was done: Already done: <the Flights | the slot | the ingest
-> Flight on | backfills of <tables>>.> <If the first of start's two applies was saved and the ingest Flight is off:
-> The deploy file saved as revision <n> is setup's held step, with the ingest Flight off; running the "Setup"
-> Flight's start action again applies your file.> <If the slot exists and the ingest Flight is off: The slot holds
-> WAL on your server until the ingest Flight reads it, so don't leave it long.> Fix the cause, then I'll show you
-> the plan again to approve; what's already done shows as unchanged. <Once preflight has registered the source: To
-> stop instead, use the "Delete source" action. Before that: To stop instead, discard the setup.>
+> Setup stopped at <step>: <reason>. <If anything was done: Already done: <the Flights | the slot, or before
+> preflight has registered the source: possibly the slot md_cdc_<source> | the ingest Flight on | backfills of
+> <tables>>.> <If the first of start's two applies was saved and the ingest Flight is off: The deploy file saved as
+> revision <n> is setup's held step, with the ingest Flight off; running the "Setup" Flight's start action again
+> applies your file.> <If the slot may exist and the ingest Flight is off: once preflight has registered the source:
+> The slot holds WAL on your server until the ingest Flight reads it, so don't leave it long. Before that: If the
+> slot exists, it holds WAL on your server until the ingest Flight reads it, so don't leave it long.> Fix the cause,
+> then I'll show you the plan again to approve; what's already done shows as unchanged. <Once preflight has
+> registered the source: To stop instead, use the "Delete source" action. Before that: To stop instead, discard the
+> setup.>
 
 Then the source appears on the operations Dive's Overview, and its tables fill as the backfills finish.
 
