@@ -14,8 +14,10 @@ from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.setup import public, read_actions
 from cdc_flight.sources.postgres import preflight, standby
 
-T6 = "This host is a primary. In replica mode the host is the read replica's own instance endpoint."
-T8 = (
+PRIMARY_GIVEN_TEXT = (
+    "This host is a primary. In replica mode the host is the read replica's own instance endpoint."
+)
+HEARTBEAT_TEXT = (
     "The heartbeat job on the primary hasn't written in the last 3 minutes, or the read replica "
     "isn't replaying. Check `SELECT jobname, active FROM cron.job;` on the primary, as the admin "
     "that ran the setup script, then run check again."
@@ -33,8 +35,8 @@ CLOCK_SKEW_600 = (
 
 
 def test_the_approved_texts_are_verbatim():
-    assert standby.PRIMARY_GIVEN == T6
-    assert standby.HEARTBEAT_STALE == T8
+    assert standby.PRIMARY_GIVEN == PRIMARY_GIVEN_TEXT
+    assert standby.HEARTBEAT_STALE == HEARTBEAT_TEXT
     assert standby.CLOCK_SKEW.format(wait=60 + 15, seconds=600) == CLOCK_SKEW_600
 
 
@@ -157,7 +159,11 @@ def test_a_marker_that_doesnt_change_is_stale(beat):
     con, cfg = beat
     mark(con, utc(200))
     sleep = Sleep()
-    assert item(con, cfg, sleep) == (dict(id="heartbeat", ok=False, value="stale"), T8, None)
+    assert item(con, cfg, sleep) == (
+        dict(id="heartbeat", ok=False, value="stale"),
+        HEARTBEAT_TEXT,
+        None,
+    )
     assert sleep.waits == [75]  # one interval plus 15 s
 
 
@@ -207,7 +213,11 @@ def test_an_unreadable_marker_passes_only_if_it_changes(beat):
 def test_a_missing_row_is_read_again_and_passes_once_the_job_writes(beat):
     con, cfg = beat
     sleep = Sleep()
-    assert item(con, cfg, sleep) == (dict(id="heartbeat", ok=False, value="missing"), T8, None)
+    assert item(con, cfg, sleep) == (
+        dict(id="heartbeat", ok=False, value="missing"),
+        HEARTBEAT_TEXT,
+        None,
+    )
     assert sleep.waits == [75]
     assert item(con, cfg, Sleep(lambda: mark(con, utc(1))))[0]["value"] == "fresh"
 
@@ -217,7 +227,11 @@ def test_a_missing_or_unreadable_table_is_missing_without_a_wait(beat):
     con, cfg = beat
     sleep = Sleep()
     gone = replace(cfg, heartbeat="public.no_such_table")
-    assert item(con, gone, sleep) == (dict(id="heartbeat", ok=False, value="missing"), T8, None)
+    assert item(con, gone, sleep) == (
+        dict(id="heartbeat", ok=False, value="missing"),
+        HEARTBEAT_TEXT,
+        None,
+    )
     role = f"rpt_{uuid.uuid4().hex[:8]}"
     with con.cursor() as cur:
         cur.execute(f"CREATE ROLE {role}")
@@ -281,12 +295,12 @@ def checked(rep):
 
 def test_check_gives_the_owner_the_failing_items_text():
     endpoint = standby.endpoint_refusal("db.cluster-ro-x.us-east-1.rds.amazonaws.com")
-    full, update = checked(report(("replica",), texts=dict(replica=T6)))
-    assert full["text"] == T6 and update["stop"] == "s0_answers"
+    full, update = checked(report(("replica",), texts=dict(replica=PRIMARY_GIVEN_TEXT)))
+    assert full["text"] == PRIMARY_GIVEN_TEXT and update["stop"] == "s0_answers"
     full, update = checked(report(("endpoint",), texts=dict(endpoint=endpoint)))
     assert full["text"] == endpoint and update["next_actor"] == "owner"
-    full, update = checked(report(("heartbeat",), texts=dict(heartbeat=T8)))
-    assert full["text"] == T8 and update["stop"] == "b_database"
+    full, update = checked(report(("heartbeat",), texts=dict(heartbeat=HEARTBEAT_TEXT)))
+    assert full["text"] == HEARTBEAT_TEXT and update["stop"] == "b_database"
     full, _ = checked(report(("feedback",)))
     assert "text" not in full
 
