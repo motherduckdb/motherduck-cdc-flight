@@ -110,9 +110,7 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
 - row filters on the publication (item 16);
 - slot loss and failover: preventing slot loss, resyncing every queued table at once after a slot
   recovery, PostgreSQL 17 failover slots, and repairing keyed mirrors by comparison instead of a full
-  rebuild (item 17);
-- the Setup Flight sets up a read-replica source (0.5.1): setup refuses one today, and a read replica source
-  is set up by hand with [docs/read-replica.md](docs/read-replica.md) (item 18).
+  rebuild (item 17).
 
 A pre-production soak on realistic traffic follows 0.3.0. The items below keep their detail.
 
@@ -267,11 +265,11 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    - **Built:** the Setup Flight's `start` action: one approval plans and applies the deploy with
      the ingest Flight held off, runs preflight, turns ingest on and starts the backfills, rolling forward
      on a failure; and discard's exit for a start that failed before registration.
-   - **Next, for 0.5.1: a read-replica source** (needs a design). Setup refuses a read replica today, and its
-     setup is manual ([docs/read-replica.md](docs/read-replica.md)). The Setup Flight would guide both hosts:
-     the DBA script creates the publication, the heartbeat table and the pg_cron heartbeat job on the primary,
-     and the Flight creates the replication slot on the read replica (PostgreSQL 16 or later,
-     `hot_standby_feedback = on`).
+   - **Built for 0.5.1: a read-replica source** on Amazon RDS ([docs/setup.md](docs/setup.md#a-read-replica-source)).
+     The DBA script creates the publication, the heartbeat table and the pg_cron heartbeat job on the primary, and
+     setup's start creates the replication slot on the read replica (PostgreSQL 16 or later,
+     `hot_standby_feedback = on`). A self-managed read replica is still set up by hand
+     ([docs/read-replica.md](docs/read-replica.md)).
    - **Later: a stored backfill queue** (needs a design). Setup's start runs at most two backfills at once,
      each passing the tables still waiting in its lane to the next run as a setting (`CDC_BACKFILL_QUEUE`, at
      most 64 KB, so start refuses a source whose tables wouldn't fit). A queue table in the source's store

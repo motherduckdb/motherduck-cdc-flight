@@ -2,7 +2,8 @@
 
 The step-by-step setup without the "Setup" Flight. Most sources are set up with it instead:
 see [setup.md](setup.md). This page is for what that path doesn't cover: a self-managed server
-with its own CA (the `pg_ca_file` setting), a read replica source, and a bastion host.
+with its own CA (the `pg_ca_file` setting), a read replica source setup doesn't cover
+([read-replica.md](read-replica.md)), and a bastion host.
 
 This is a runbook for an **agent** setting up CDC from one PostgreSQL database (the
 *source*) into MotherDuck. The agent runs every step it can. At each **STOP**, a human

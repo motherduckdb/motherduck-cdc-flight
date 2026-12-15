@@ -57,7 +57,7 @@ After the owner says yes, the agent:
 The "Setup" Flight needs release 0.5.0 or later.
 
 There's one per org, named `cdc-setup`. Only its owner can run it, and it has no schedule and no secret. Its
-source is the stub below, for this release (0.5.0); copy it exactly.
+source is the stub below, for this release (0.5.1rc1); copy it exactly.
 
 ```python
 # cdc_flight Flight stub. The code is the motherduck-cdc-flight package, which this
@@ -68,7 +68,7 @@ from pathlib import Path
 
 COMMAND = 'setup'
 EXPECTED_SHA = None
-EXPECTED_VERSION = '0.5.0'
+EXPECTED_VERSION = '0.5.1rc1'
 
 
 
