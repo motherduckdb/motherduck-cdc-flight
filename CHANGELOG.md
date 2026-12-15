@@ -3,23 +3,104 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
-## Unreleased
+## 0.5.0
 
-- **`cdc-flight-deploy setup bootstrap` never downgrades the "Setup" Flight.** It brings the org's "Setup" Flight
-  to the client's release, whether the Flight is already registered or found by its name, and prints one line when
-  it does. A Flight on a newer release, or on one the client can't compare, is refused and left unchanged: run
-  `bootstrap` with a newer client, or delete `cdc-setup` and run `bootstrap` again. To upgrade an org's "Setup"
-  Flight, run `cdc-flight-deploy setup bootstrap` with the new release's client: no other action changes the Flight.
-- **Fixed: the operations Dive's Setup view no longer says a running or queued backfill hasn't started.** After
-  setup's `start`, the view told the owner to use the "Resync" action on a table whose first copy was taking more
-  than 30 minutes, and on every table waiting its turn behind another backfill. It now flags a table by the same rule
-  as setup's `status`: only the next table of a backfill lane that has had no run in 30 minutes.
+0.5.0 adds the "Setup" Flight, which takes a new PostgreSQL source from a few answers to running Flights
+([docs/setup.md](docs/setup.md)), and each `--apply` now saves the deploy file in MotherDuck. It includes the
+changes of 0.5.0rc1 and 0.5.0rc2, listed again here for an upgrade from 0.4.x. Read
+[docs/upgrading.md](docs/upgrading.md#notes-for-specific-releases) before upgrading: create the MotherDuck
+database `cdc_deploy`, and redeploy the notifier with 0.5.0's tool after the Flights.
+
+- **Redeploy the notifier after upgrading.** Its alert rules now know MySQL's two new hold codes, `zero_date` and
+  `undecodable_text`: a value that can't be stored exactly, so the table needs a resync. A PostgreSQL-only
+  organization's alerts don't change. Redeploy it before adding a MySQL source. Deploy it with 0.5.0's
+  `cdc-flight-deploy`: an older tool's notifier deploy deletes the "Setup" Flight's registration
+  ([docs/upgrading.md](docs/upgrading.md#upgrading-to-050-the-notifier-and-the-setup-flight) says how to restore it).
+- **A guided first-time setup for a PostgreSQL source.** The org's "Setup" Flight takes a new source from a few
+  answers to running Flights in four stops: the owner's answers, the server settings, the DBA's setup script and
+  the password typed into MotherDuck's secret form, then one approval. It stores the answers, generates the
+  server checklist and the DBA script, tests the connection, checks the database, then deploys the source's
+  Flights, runs preflight, turns ingest on and starts the backfills. No step needs a file on your machine, and no
+  setup tool sees the database role's password. An agent drives it: the agent beside the operations Dive,
+  claude.ai with the MotherDuck connector, or `cdc-flight-deploy setup` from a shell. See
+  [docs/setup.md](docs/setup.md).
+- **Setup covers Amazon RDS, Aurora and Supabase.** A self-managed server with its own CA, a bastion host, and a
+  read replica source are set up by hand, with [docs/setup-manual.md](docs/setup-manual.md) and
+  [docs/read-replica.md](docs/read-replica.md).
+- **Setup's start runs at most two backfills at once.** It splits a new source's tables into two lanes. Each
+  backfill starts its lane's next table when it ends, so the rest wait their turn, and a table that fails doesn't
+  hold up the tables behind it. The Setup Flight's `status` names a lane's next table if its lane stops. The
+  backfill Flight declares a new config key, `CDC_BACKFILL_QUEUE` ([docs/flights.md](docs/flights.md)), so plan and
+  apply each source once after upgrading: the plan shows `update: config` for its backfill Flight.
 - **The operations Dive's Setup view shows the backfills' progress after setup's `start`.** Once setup is done and
   while `start`'s backfills are still copying its tables, the view reads "Setup is done. The backfills are copying
   the tables: {n} of {m} copied." The line goes away once no table is left to copy: every table is copied, or each
   one that isn't has a failed backfill or was dropped, and no other backfill is running. The source's page shows
   each such table and what it needs; a resync of one brings the line back until it's copied, and a resync of a
   table already copied doesn't. A backfill that hasn't started still shows its own line instead.
+- **`cdc-flight-deploy setup` takes `--expect-user`.** With it, the client refuses to run unless the MotherDuck token
+  belongs to that user, as the deploy tools already do.
+- **`cdc-flight-deploy setup bootstrap` never downgrades the "Setup" Flight.** It brings the org's "Setup" Flight
+  to the client's release, whether the Flight is already registered or found by its name, and prints one line when
+  it does. A Flight on a newer release, or on one the client can't compare, is refused and left unchanged: run
+  `bootstrap` with a newer client, or delete `cdc-setup` and run `bootstrap` again. To upgrade an org's "Setup"
+  Flight, run `cdc-flight-deploy setup bootstrap` with the new release's client: no other action changes the Flight.
+- **Each `--apply` saves the deploy file in MotherDuck.** The deploy tool saves a copy of the source's deploy
+  file, with its CA certificate files, in the table `cdc_deploy.deploy_files`: a new revision whenever the file
+  changes. `cdc-flight-deploy file <source>` prints the latest revision (`--revision N` an older one), and
+  `--out DIR` writes it to a folder ready to plan, so a lost deploy file can be recovered and a deploy rolled
+  back. As the Flights' owner, create the MotherDuck database `cdc_deploy` once
+  ([docs/upgrading.md](docs/upgrading.md#upgrading-to-050-the-deploy-file-in-motherduck)); until it exists, an
+  `--apply` still deploys the Flights. The deploy file's comments are now scanned for credentials too.
+- **The plan names what an update changes inside each Flight.** When a Flight's source code changes, the plan
+  lists each setting the `--apply` changes with it (the package, run logs, CA certificate, SSH tunnel,
+  dropped-column mode, owner settings), so a setting change can't pass as a package upgrade. Turning off a
+  Flight's run logs or its SSH tunnel is a warning in the plan: approving the plan approves it.
+- **The change log's key changes gain one nullable column, `key_changes.detail` (VARCHAR).** The 0.5.0 Flights add
+  it the first time they set up the store (ingest, apply, backfill, compaction and the table actions). For
+  PostgreSQL sources it stays empty: it holds the column name when a MySQL table is held for a value it can't
+  store. Rolling back to 0.4.x is safe, since earlier releases don't read the column. **Any update order works:**
+  every 0.5.0 Flight adds the column before reading it.
+- **The Flights secret can hold only the password.** A source's deploy file can name its connection
+  (`[postgres] host`, `port`, `database` and `user`; MySQL: `host`, `port` and `user`), and its Flights secret
+  then holds only the database role's password (key `PASSWORD`). The deploy bakes the connection into each
+  source Flight's source code. A deploy file without these keys deploys exactly as before (the whole DSN in the
+  secret). Switching a deployed source between the forms is a warning in the plan.
+- **The plan's SSH line no longer names the bastion's host or user:** it shows
+  `ssh: through a bastion host, host key <fingerprint>`.
+- **A blank `CDC_DSN_ENV` means the default variable `CDC_PG_DSN`,** as an unset one does; before, a blank
+  value made the Flight report its Flights secret as missing.
+- **Fixed: creating a replication slot could fail with `could not map filenode "…" to relation OID`**
+  (`filenumber` on PostgreSQL 16 and later). When another session created or rewrote a table while a new slot was
+  being made, PostgreSQL could leave the slot unable to decode it, and the run failed. Now the new slot is
+  dropped and created again, as for the race 0.4.0 already handles, up to three attempts. An existing slot that
+  reports this error is handled as before.
+- **Fixed: Flight runs setting up the same store at once could fail.** When two runs created a store's missing
+  tables or columns together (the first runs after an upgrade that adds mirror columns, or a new source's first
+  backfills), one failed with a catalog write-write conflict. Two first backfills of tables in the same schema
+  could also fail with `<table> already has an active backfill` though no other backfill existed, leaving the
+  table unbackfilled. Now each waits for the other's change (up to a minute) and goes on.
+- **Fixed: the "Delete source" action could drop a heartbeat table another source uses.** If two sources in the
+  same PostgreSQL database shared the heartbeat table public.md_cdc_heartbeat (the default), deleting one dropped
+  the table, or told a DBA to, and that broke the other source's ingest Flight. Now it deletes only the deleted
+  source's rows, and drops the table only when no other publication includes it and no other rows remain; the SQL
+  lines it prints for a DBA keep the same check.
+- **Code that imports `cdc_flight` itself:** `cdc_flight.bootstrap.source_binding` (the v0.4.0 name) is removed.
+  Use `cdc_flight.sources.postgres.stream.source_binding`; a test that patches the binding read patches it there,
+  as 0.4.1 noted.
+- **Deprecated:** calling the fold functions (`cdc_flight.core.apply.mirror`, `mirror2`, `sql_fold`, `sql_path`) or
+  `cdc_flight.core.adapter.mapping` without a source `kind` still uses PostgreSQL's mapping, now with a
+  DeprecationWarning; 0.6.0 will require `kind`. Pass `kind="postgres"` for 0.4.0 behaviour.
+
+### Since 0.5.0rc2
+
+For an organization on a release candidate. These fix what 0.5.0rc1 and 0.5.0rc2 added, so they don't affect an
+upgrade from 0.4.x.
+
+- **Fixed: the operations Dive's Setup view no longer says a running or queued backfill hasn't started.** After
+  setup's `start`, the view told the owner to use the "Resync" action on a table whose first copy was taking more
+  than 30 minutes, and on every table waiting its turn behind another backfill. It now flags a table by the same rule
+  as setup's `status`: only the next table of a backfill lane that has had no run in 30 minutes.
 - **Fixed: discard's DBA lines now drop the role `cdc_<source>` when an admin that isn't a superuser runs them,**
   such as RDS's master user. Before, the role's drop stopped with "permission denied to drop objects" and left the
   role in place. The lines now first grant the role to the admin running them, which PostgreSQL allows the admin that
@@ -31,12 +112,6 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   `start` says "possibly the slot" when preflight may not have created one. Discarding a setup that never ran `check`
   no longer mentions a "Preflight" Flight; it also drops the empty mirror database a failed `start` left, as it does
   the empty change-log schema. A self-managed server's refusal says how to remove its setup records.
-- **Code that imports `cdc_flight` itself:** `cdc_flight.bootstrap.source_binding` (the v0.4.0 name) is removed.
-  Use `cdc_flight.sources.postgres.stream.source_binding`; a test that patches the binding read patches it there,
-  as 0.4.1 noted.
-- **Deprecated:** calling the fold functions (`cdc_flight.core.apply.mirror`, `mirror2`, `sql_fold`, `sql_path`) or
-  `cdc_flight.core.adapter.mapping` without a source `kind` still uses PostgreSQL's mapping, now with a
-  DeprecationWarning; 0.6.0 will require `kind`. Pass `kind="postgres"` for 0.4.0 behaviour.
 
 ## 0.5.0rc2
 
