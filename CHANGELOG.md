@@ -7,7 +7,9 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 A release candidate for 0.5.1. Setup can now take a source from an Amazon RDS for PostgreSQL read replica
 ([docs/setup.md](docs/setup.md#a-read-replica-source)), and the "Delete source" action's DBA lines drop the
-source's database role `cdc_<source>` when the source connects as it.
+source's database role `cdc_<source>` when the source connects as it. To use it, upgrade the org's "Setup" Flight
+(`cdc-flight-deploy setup bootstrap`) and redeploy the operations Dive, whose Setup view has the read replica's
+texts ([docs/upgrading.md](docs/upgrading.md)).
 
 - **Setup covers an Amazon RDS for PostgreSQL read replica (PostgreSQL 16 or later).** The server checklist covers
   both instances, the DBA script runs on the primary and schedules the heartbeat job, and setup's start creates the

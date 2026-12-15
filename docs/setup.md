@@ -54,7 +54,7 @@ After the owner says yes, the agent:
 
 ### The "Setup" Flight
 
-The "Setup" Flight needs release 0.5.0 or later.
+The "Setup" Flight needs release 0.5.0 or later (0.5.1 or later for a read replica source).
 
 There's one per org, named `cdc-setup`. Only its owner can run it, and it has no schedule and no secret. Its
 source is the stub below, for this release (0.5.1rc1); copy it exactly.
