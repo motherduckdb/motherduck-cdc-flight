@@ -2905,7 +2905,7 @@ UNCONFIRMED_CASES = {
 }
 
 
-def test_the_setup_view_flags_unstarted_backfills_by_status_rule(tmp_path):
+def test_the_setup_view_flags_unstarted_backfills_by_status_rule(tmp_path, monkeypatch):
     """The Dive's setupStatus `unconfirmed` and the Setup Flight's status
     (read_actions._backfills_check over setup_flight.make_backfills_unconfirmed, the real
     BACKFILL_SEEN_SQL and lane_rule) flag the same tables, in the same order, on one cdc_ops."""
@@ -2958,12 +2958,8 @@ def test_the_setup_view_flags_unstarted_backfills_by_status_rule(tmp_path):
 
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{path}' AS {setup_flight.OPS} (READ_ONLY)")
-        real_attach = setup_flight._attach
-        setup_flight._attach = lambda con, db: True
-        try:
-            by_status = {source: status(con, source) for source in UNCONFIRMED_CASES}
-        finally:
-            setup_flight._attach = real_attach
+        monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
+        by_status = {source: status(con, source) for source in UNCONFIRMED_CASES}
     by_dive = {r["source_id"]: r["unconfirmed"] for r in read(path, "setupStatus")[1]}
     expected = {source: case["flags"] for source, case in UNCONFIRMED_CASES.items()}
     assert by_status == expected
