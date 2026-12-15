@@ -6,6 +6,7 @@ CDC_TEST_REPLICA_DSNS maps a major to {"primary": dsn, "standby": dsn}. The DBA'
 test; production code connects to the standby only.
 """
 
+import contextlib
 import json
 import os
 import threading
@@ -43,6 +44,30 @@ def query(con, sql, params=None):
     with con.cursor() as cur:
         cur.execute(sql, params)
         return cur.fetchall() if cur.description else None
+
+
+def _reload(con, statement, name, value):
+    """Run `statement` and pg_reload_conf(), then wait until `con`'s backend shows `value`:
+    the reload is asynchronous (the postmaster signals each backend), so the next query on
+    the same connection can still see the old setting."""
+    query(con, statement)
+    query(con, "SELECT pg_reload_conf()")
+    for _ in range(100):
+        if query(con, f"SHOW {name}")[0][0] == value:
+            return
+        time.sleep(0.05)
+    raise AssertionError(f"{name} never became {value} after pg_reload_conf()")
+
+
+@contextlib.contextmanager
+def system_setting(con, name, value):
+    """ALTER SYSTEM SET `name` for the block, then RESET; each waits for the reload."""
+    (before,) = query(con, f"SHOW {name}")[0]
+    _reload(con, f"ALTER SYSTEM SET {name}='{value}'", name, value)
+    try:
+        yield
+    finally:
+        _reload(con, f"ALTER SYSTEM RESET {name}", name, before)
 
 
 @pytest.fixture(params=sorted(PAIRS) or ["none"])
@@ -225,17 +250,12 @@ def test_a_standby_slots_safe_wal_size_is_within_max_slot_wal_keep_size(pair, st
         bootstrap_log(
             stores[0].con, config(pair, stores), create_objects=True, adapter=PostgresAdapter()
         )
-    query(pair["standby"], "ALTER SYSTEM SET max_slot_wal_keep_size='1GB'")
-    query(pair["standby"], "SELECT pg_reload_conf()")
-    try:
+    with system_setting(pair["standby"], "max_slot_wal_keep_size", "1GB"):
         (segment,) = query(pair["standby"], "SELECT setting::bigint FROM pg_settings "
                            "WHERE name='wal_segment_size'")[0]  # fmt: skip
         (slot,) = observed_slots(pair["standby"], pair["slot"], pair["slot"], 1, role=STANDBY)
         assert 0 < slot["safe_wal_size"] <= 1024**3 + segment, slot
         assert slot["retained_bytes"] + slot["safe_wal_size"] <= 1024**3 + 2 * segment
-    finally:
-        query(pair["standby"], "ALTER SYSTEM RESET max_slot_wal_keep_size")
-        query(pair["standby"], "SELECT pg_reload_conf()")
 
 
 def test_external_preflight_creates_only_the_slot_and_records_the_mode(pair, stores):
