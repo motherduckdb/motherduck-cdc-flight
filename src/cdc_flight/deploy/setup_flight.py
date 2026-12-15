@@ -659,18 +659,25 @@ def make_run_preflight(con, user, *, wait=START_PREFLIGHT_WAIT_S, poll=START_POL
     def run_preflight(source_id, wait=None):
         """Run the source's deployed Preflight Flight as deployed (it creates the slot and
         registers the source) and read its result line, waiting at most START_PREFLIGHT_WAIT_S
-        (or `wait`, start's time left, if less). `slot_created` is true when it got past its
-        refusals: a refusal creates nothing; past that point the slot may exist."""
+        (or `wait`, start's time left, if less). The run's slot wait is that wait less
+        write_actions.SLOT_WAIT_MARGIN_S. `slot_created` is true when it got past its refusals: a refusal
+        creates nothing; past that point the slot may exist. `waiting_for_primary` creates none
+        either: a read replica's slot creation was cancelled before it finished."""
         flight = _flight_of(con, source_id, "preflight", user)
         if flight is None:
             return dict(
                 status="failed", detail="no registered Preflight Flight", slot_created=False
             )
         limit = budget if wait is None else max(0, min(budget, wait))
+        # A primary's preflight doesn't read the key.
+        slot_wait = max(1, int(limit - write_actions.SLOT_WAIT_MARGIN_S))
+        config = {"CDC_SLOT_WAIT_SECONDS": str(slot_wait)}
         result = _run_and_read(
-            con, flight, {}, wait=limit, poll=poll, statuses=("ready", "refused", "failed")
-        )
-        return dict(result, slot_created=result.get("status") not in ("refused",))
+            con, flight, config, wait=limit, poll=poll,
+            statuses=("ready", "refused", "failed", "waiting_for_primary"),
+        )  # fmt: skip
+        created = result.get("status") not in ("refused", "waiting_for_primary")
+        return dict(result, slot_created=created)
 
     return run_preflight
 

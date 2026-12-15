@@ -46,6 +46,13 @@ FIX_AND_REPLAN = (
     " Fix the cause, then I'll show you the plan again to approve; what's already done shows as "
     "unchanged."
 )
+# T9 (the user's approved wording, 2026-12-15): a read replica's slot still waited for the
+# primary when start's time for preflight ran out.
+WAITING_FOR_PRIMARY = "the slot on the read replica waits for the primary to log a standby snapshot"
+WAITING_NEXT = (
+    " Check that the heartbeat job runs on the primary, or have the DBA run SELECT "
+    "pg_log_standby_snapshot(); there once no transaction is open, then run start again."
+)
 STOP_DELETE = ' To stop instead, use the "Delete source" action.'
 STOP_DISCARD = " To stop instead, discard the setup."
 
@@ -54,6 +61,17 @@ STOP_DISCARD = " To stop instead, discard the setup."
 # the triggers, and the least wait worth starting.
 RESERVE_S = 120
 MIN_PREFLIGHT_WAIT_S = 60
+# A read replica's slot waits for the primary's standby snapshot (CDC_SLOT_WAIT_SECONDS). The
+# preflight run's slot wait is start's wait for that run less this margin (deploy/setup_flight.py's
+# run_preflight), which covers the rest of the run: the Flight's cold start and the checks before
+# the slot, then the test decode, the bootstrap marker and the registration after it. So start's
+# wait is at least the slot's plus the margin, and start doesn't stop reading a preflight that can
+# still register. 60 s until a drill measures it.
+SLOT_WAIT_MARGIN_S = 60
+# A second preflight, only after waiting_for_primary, when the time left still fits the default
+# slot wait (90 s) plus the margin: a read replica's snapshot build restarts with each try, so one
+# long try comes first.
+RETRY_SLOT_WAIT_S = 90
 
 
 def _left(ctx):
@@ -178,8 +196,9 @@ def _held_revision(applied):
     return None
 
 
-def _stopped(source_id, step, code, reason, progress, registered, extra, held=None):
-    text = STOPPED.format(step=step, reason=reason)
+def _stopped(source_id, step, code, reason, progress, registered, extra, held=None, then=None):
+    """`then`, when given, follows the reason and replaces FIX_AND_REPLAN."""
+    text = STOPPED.format(step=step, reason=reason) + (then or "")
     done = _done_text(progress, source_id, registered)
     if done:
         text += ALREADY_DONE.format(done=done)
@@ -187,7 +206,7 @@ def _stopped(source_id, step, code, reason, progress, registered, extra, held=No
         text += HELD_NOTE.format(n=held)
     if progress["slot"] and not progress["ingest_on"]:
         text += WAL if registered else WAL_POSSIBLE
-    text += FIX_AND_REPLAN + (STOP_DELETE if registered else STOP_DISCARD)
+    text += ("" if then else FIX_AND_REPLAN) + (STOP_DELETE if registered else STOP_DISCARD)
     full = dict(status="failed", action="start", code=code, detail=text, **extra)
     update = dict(
         stop="failed", state="failed", code=code, next_actor="owner",
@@ -221,17 +240,26 @@ def _roll(ctx, inputs, draft, planned):
         return _stopped(source, "preflight", "start_failed_preflight", reason, progress,
                         ctx.deploy.registered(source), extra, held)  # fmt: skip
     ready = ctx.deploy.run_preflight(source, wait=wait)
+    slot = bool(ready.get("slot_created"))
+    if ready.get("status") == "waiting_for_primary":
+        left = _left(ctx)
+        again = None if left is None else left - RESERVE_S
+        if again is None or again >= RETRY_SLOT_WAIT_S + SLOT_WAIT_MARGIN_S:
+            ready = ctx.deploy.run_preflight(source, wait=again)
+            slot = slot or bool(ready.get("slot_created"))
     registered = ctx.deploy.registered(source)
-    progress["slot"] = bool(ready.get("slot_created")) or registered
+    progress["slot"] = slot or registered
     if ready.get("status") != "ready":
         status = ready.get("status")
-        reason = (
-            "preflight was still running when this run's wait ended; it may still finish"
-            if status == "still_running"
-            else f"preflight ended {status}"
-        )
+        then = None
+        if status == "waiting_for_primary":
+            reason, then = WAITING_FOR_PRIMARY, WAITING_NEXT
+        elif status == "still_running":
+            reason = "preflight was still running when this run's wait ended; it may still finish"
+        else:
+            reason = f"preflight ended {status}"
         return _stopped(source, "preflight", "start_failed_preflight", reason, progress,
-                        registered, dict(extra, preflight=ready), held)  # fmt: skip
+                        registered, dict(extra, preflight=ready), held, then)  # fmt: skip
     ctx.deploy.mark_running(source, dict(progress), registered=True)
 
     second = _plan(ctx, source, draft, disable_ingest=False)
