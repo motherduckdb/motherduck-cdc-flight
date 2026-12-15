@@ -494,7 +494,8 @@ def dba_script_pieces(answers):
             "sql",
             "-- CDC objects that already exist (a re-run checks them).\n"
             + _EXISTING
-            + "\nSELECT item, CASE WHEN ok THEN 'ok' ELSE 'DOESN''T FIT' END AS status, detail"
+            + "\nSELECT item, CASE WHEN ok THEN 'ok' ELSE 'DOESN''T FIT' END AS status,"
+            + " CASE WHEN ok THEN NULL ELSE detail END AS detail"
             + " FROM md_cdc_setup_existing;",
         ),
         Piece("sql", "-- A decision per table.\n" + _TABLES),

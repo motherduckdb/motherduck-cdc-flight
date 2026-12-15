@@ -148,7 +148,7 @@ BEGIN
   END IF;
 END
 $md_cdc$;
-SELECT item, CASE WHEN ok THEN 'ok' ELSE 'DOESN''T FIT' END AS status, detail FROM md_cdc_setup_existing;
+SELECT item, CASE WHEN ok THEN 'ok' ELSE 'DOESN''T FIT' END AS status, CASE WHEN ok THEN NULL ELSE detail END AS detail FROM md_cdc_setup_existing;
 
 -- A decision per table.
 CREATE TEMP TABLE md_cdc_setup_tables AS

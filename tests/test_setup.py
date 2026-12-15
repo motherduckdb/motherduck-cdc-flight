@@ -489,6 +489,45 @@ def test_a_rerun_refuses_a_widened_role_or_publication(pg_source):
     ) or _server_not_ready(cur)
 
 
+def _existing_rows(cur, pieces):
+    """Phase 1's printed check of existing objects (the last SELECT of its piece), as psql
+    shows it: {item: (status, detail)}."""
+    piece = next(p for p in pieces if "FROM md_cdc_setup_existing;" in p.text)
+    cur.execute("SELECT item" + piece.text.rsplit("\nSELECT item", 1)[1])
+    return {item: (status, detail) for item, status, detail in cur.fetchall()}
+
+
+def test_phase_one_prints_a_reason_only_for_a_row_that_doesnt_fit(pg_source):
+    """A passing row's detail is blank (its sentence says why it would fail); a failing row's
+    names what's wrong."""
+    con, cur, role, _ = pg_source
+    pieces = pg_setup.dba_script_pieces(_answers_for(role))
+    _run(cur, pieces, answer="no")  # phase 1 only, nothing exists yet
+    rows = _existing_rows(cur, pieces)
+    assert set(rows) == {
+        "role_create",
+        "replication_grant",
+        "publication_create",
+        "heartbeat_create",
+    }
+    assert all(detail is None for status, detail in rows.values() if status == "ok")
+    cur = _fresh(con)
+    assert _run(cur, pieces)["applied"]
+
+    cur = _fresh(con)
+    cur.execute(f"ALTER ROLE {role} CREATEROLE")
+    _run(cur, pieces)
+    rows = _existing_rows(cur, pieces)
+    assert rows["role"] == (
+        "DOESN'T FIT",
+        "it exists: it must be a login role with no SUPERUSER, CREATEROLE, CREATEDB or BYPASSRLS, "
+        "no role membership but rds_replication, and no objects of its own",
+    )
+    assert {item: v for item, v in rows.items() if item != "role"} == {
+        item: ("ok", None) for item in rows if item != "role"
+    }
+
+
 def test_an_existing_role_that_owns_objects_stops_the_script(pg_source):
     con, cur, role, _ = pg_source
     cur.execute(f"CREATE ROLE {role} LOGIN")
