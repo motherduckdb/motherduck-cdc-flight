@@ -17,7 +17,7 @@ import pytest
 
 from cdc_flight.core.runtime.config import IngestConfig
 from cdc_flight.core.setup import public, read_actions
-from cdc_flight.sources.postgres import preflight, standby
+from cdc_flight.sources.postgres import heartbeat_job, preflight, standby
 
 pytestmark = pytest.mark.replica
 
@@ -97,10 +97,9 @@ def beat(pair, *, seconds_ago=0, manual=False):
     clock_timestamp()::text), `seconds_ago` behind the primary's clock; then wait for replay."""
     if manual:
         marker = "clock_timestamp()::text"
-    else:
-        marker = (
-            f"to_char((clock_timestamp() - make_interval(secs => {seconds_ago})) AT TIME ZONE "
-            "'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"
+    else:  # the setup script's job's own marker expression
+        marker = heartbeat_job.MARKER.replace(
+            "clock_timestamp()", f"(clock_timestamp() - make_interval(secs => {seconds_ago}))"
         )
     query(
         pair["primary"],
