@@ -199,6 +199,7 @@ that stopped partway. It's a dry run, then a real run, each with `DISCARD <sourc
   history;
 - the source's setup records in `cdc_deploy`;
 - the empty change-log schema, if `start` created one.
+- the empty MotherDuck database `<source>_mirror`, if a `start` that stopped partway left one.
 
 It never deletes a Flight setup didn't record. The table `cdc_ops.audit` keeps a record. On PostgreSQL, what the
 setup script created stays until a DBA drops it, and so does the replication slot `md_cdc_<source>` if `start`
