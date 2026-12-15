@@ -52,7 +52,7 @@ def test_a_body_containing_the_tag_is_refused():
 
 def test_the_unschedule_is_a_guarded_do_block_for_the_callers_own_job():
     statement = job.unschedule_sql("shop")
-    assert statement.startswith("DO $$") and statement.endswith("$$;")
+    assert statement.startswith("DO $md_cdc_job$ ") and statement.endswith(" $md_cdc_job$;")
     assert "to_regclass('cron.job') IS NOT NULL" in statement
     assert "jobname = 'md_cdc_heartbeat_shop' AND username = current_user" in statement
     assert "PERFORM cron.unschedule('md_cdc_heartbeat_shop');" in statement

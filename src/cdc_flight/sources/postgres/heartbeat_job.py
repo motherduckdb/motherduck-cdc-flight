@@ -14,7 +14,6 @@ statement here is printed for a DBA, never run by a Flight.
 """
 
 from cdc_flight.core.runtime.config import identifier, table_name
-from cdc_flight.sources.postgres.capture_objects import dollar_quote
 
 SCHEDULE = "* * * * *"
 MARKER = "to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS.US\"Z\"')"
@@ -56,16 +55,18 @@ def schedule_sql(heartbeat, source_id):
 def unschedule_sql(source_id):
     """Unschedule the caller's own heartbeat job, if pg_cron is installed and the job exists:
     a DO block that does nothing otherwise, so a script under ON_ERROR_STOP goes on. The IFs
-    are nested: the inner one reads cron.job, which is only planned once it exists."""
+    are nested: the inner one reads cron.job, which is only planned once it exists. Quoted with
+    the job's own tag: this module imports nothing that drops (preflight and ingest import it,
+    through standby)."""
     job = job_name(source_id)
     body = (
-        " BEGIN\n"
+        "BEGIN\n"
         "  IF to_regclass('cron.job') IS NOT NULL THEN\n"
         f"    IF EXISTS (SELECT 1 FROM cron.job WHERE jobname = '{job}'"
         " AND username = current_user) THEN\n"
         f"      PERFORM cron.unschedule('{job}');\n"
         "    END IF;\n"
         "  END IF;\n"
-        "END "
+        "END"
     )
-    return f"DO {dollar_quote(body)};"
+    return f"DO {job_quote(body)};"
