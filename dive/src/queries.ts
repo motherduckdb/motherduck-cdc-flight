@@ -1080,6 +1080,11 @@ export const setupStatus = (f: Filters) => `
     -- status's lane rule (setup_flight.lane_rule): an idle lane's current table, in lane order
     SELECT source_id, list(current ORDER BY lane) AS tables
     FROM lanes WHERE current IS NOT NULL AND NOT busy GROUP BY source_id
+  ), copied AS (
+    -- a table a backfill has copied: a generation that was published (replaced comes only
+    -- from published). Generation rows are kept, so once copied a table stays copied
+    SELECT DISTINCT source_id, table_name AS t FROM ${T('backfill_status')}
+    WHERE state IN ('published', 'replaced') AND table_name IS NOT NULL
   ), rows AS (
     SELECT s.source_id, body ->> 'stop' AS stop, body ->> 'state' AS state, body ->> 'code' AS code,
            ${epochS('s.updated_at')} AS at_s, s.updated_by,
@@ -1095,7 +1100,14 @@ export const setupStatus = (f: Filters) => `
            -- card comes and goes without anyone running status, by status's own rule
            -- (read_actions._backfills_check): flagged above
            coalesce(fl.tables, []::VARCHAR[]) AS unconfirmed,
-           i.source_id IS NOT NULL AS ingest_seen
+           i.source_id IS NOT NULL AS ingest_seen,
+           -- a done setup's backfills: how many of start's own tables (progress.backfills)
+           -- are copied, of how many
+           CASE WHEN (body ->> 'stop') = 'done'
+                THEN (SELECT count(DISTINCT x) FROM (SELECT unnest(from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]')) AS x)
+                      WHERE EXISTS (SELECT 1 FROM copied c WHERE c.source_id = s.source_id AND c.t = x)) END AS backfilled,
+           CASE WHEN (body ->> 'stop') = 'done'
+                THEN (SELECT count(DISTINCT x) FROM (SELECT unnest(from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]')) AS x)) END AS backfills
     FROM s LEFT JOIN (SELECT DISTINCT source_id FROM ${T('ingest_status')}) i ON i.source_id = s.source_id
     LEFT JOIN flagged fl ON fl.source_id = s.source_id
   )
@@ -1185,7 +1197,7 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   sourceSlots: { sql: sourceSlots, columns: ['source_id', 'slot_name', 'epoch', 'is_current', 'role', 'active', 'wal_status', 'retained_bytes', 'lag_bytes'] },
   setupStatus: {
     sql: setupStatus,
-    columns: ['source_id', 'stop', 'state', 'code', 'at_s', 'updated_by', 'next_actor', 'next_cli', 'secret_name', 'secret_present', 'reach_tcp', 'reach_tls', 'reach_name_match', 'checks', 'failing_items', 'release', 'progress', 'registered', 'ca_label', 'unconfirmed', 'ingest_seen', 'shown'],
+    columns: ['source_id', 'stop', 'state', 'code', 'at_s', 'updated_by', 'next_actor', 'next_cli', 'secret_name', 'secret_present', 'reach_tcp', 'reach_tls', 'reach_name_match', 'checks', 'failing_items', 'release', 'progress', 'registered', 'ca_label', 'unconfirmed', 'ingest_seen', 'backfilled', 'backfills', 'shown'],
   },
   auditRun: {
     sql: () => auditRun(EXAMPLE_REQUEST),

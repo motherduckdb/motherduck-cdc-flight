@@ -2976,3 +2976,53 @@ def test_the_dive_runs_as_many_backfill_lanes_as_start():
     found = re.findall(r"^export const BACKFILLS_IN_FLIGHT = (\d+);$", text, re.M)
     assert found == [str(BACKFILLS_IN_FLIGHT)]
     assert "% ${BACKFILLS_IN_FLIGHT} AS lane" in text
+
+
+def test_the_setup_view_counts_starts_backfills_copied(tmp_path):
+    """setupStatus's backfilled/backfills: of start's own tables (progress.backfills), those
+    with a published (or later replaced) generation. Another table's backfill doesn't count,
+    nor a generation with no table name; once all are copied, a later resync doesn't lower it.
+    Only a done setup has the counts."""
+    path = tmp_path / "cdc_ops.duckdb"
+    tables = ["public.t1", "public.t2", "public.t3"]
+    gens = []
+
+    def body(stop):
+        progress = dict(flights=True, slot=True, ingest_on=True, backfills=tables)
+        return json.dumps(
+            dict(v=1, stop=stop, state="ok", code="start_ok", at=OLD, progress=progress)
+        )
+
+    def counts(*new):
+        with duckdb.connect() as con:
+            con.execute(f"ATTACH '{path}' AS cdc_ops")
+            for table, state in new:
+                gens.append(table)
+                con.execute(
+                    "INSERT INTO cdc_ops.main.backfill_status (source_id, generation_id, "
+                    "table_name, state, created_at) VALUES ('shop', ?, ?, ?, now())",
+                    [f"g{len(gens)}", table, state],
+                )
+        by = {r["source_id"]: r for r in read(path, "setupStatus")[1]}
+        assert (by["other"]["backfilled"], by["other"]["backfills"]) == (None, None)
+        return by["shop"]["backfilled"], by["shop"]["backfills"]
+
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute("INSERT INTO cdc_ops.main.setup VALUES ('shop', ?, now(), 'x')", [body("done")])
+        con.execute(
+            "INSERT INTO cdc_ops.main.setup VALUES ('other', ?, now(), 'x')", [body("c_running")]
+        )
+    assert counts() == (0, 3)
+    # t1 published, t2 still snapshotting; a table start didn't backfill, and a generation
+    # with no table name, don't count
+    assert counts(
+        ("public.t1", "published"), ("public.t2", "snapshotting"),
+        ("public.t9", "published"), (None, "published"),
+    ) == (1, 3)  # fmt: skip
+    assert counts(("public.t2", "published"), ("public.t3", "failed")) == (2, 3)
+    assert counts(("public.t3", "replaced")) == (3, 3)
+    # a later resync of t1 (a new generation, then the old one replaced) keeps it copied
+    assert counts(("public.t1", "snapshotting"), ("public.t1", "replaced")) == (3, 3)
+    assert "cdc_deploy" not in SNAPSHOT["queries"]["setupStatus"]["all"]
