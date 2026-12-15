@@ -24,6 +24,9 @@ SOFT_STOP = 540
 FORCE_STOP = 590
 WORKERS = {"remote": 4, "local": 6}
 CHILD_GROUPS = []
+# How long the supervisor waits to reap a child it has just SIGKILLed: a killed process dies at
+# once unless it's in an uninterruptible wait, so this normally returns within milliseconds.
+REAP = 1.0
 # Removed from the local phase's environment (compared case-insensitively).
 MOTHERDUCK_VARIABLES = {"motherduck_token", "cdc_test_md"}
 
@@ -66,7 +69,8 @@ def supervise_all(
     The controller lives outside the children's sessions, including stuck teardowns. At the
     soft stop, or on SIGINT/SIGTERM, every group gets SIGTERM (fixture cleanup still runs).
     When one child fails, the others get SIGTERM the same way. SIGKILL follows at the force
-    stop, or force - soft seconds after an interrupt or a failure. Nothing outlives `limit`.
+    stop, or force - soft seconds after an interrupt or a failure. Nothing outlives `limit`, but
+    the reap of a child killed there (at most REAP seconds).
 
     Returns ({name: exit code}, cancelled, the name of the child that failed first or None).
     A cancelled child's code is 124, except the child that failed before the cancel.
@@ -148,9 +152,11 @@ def supervise_all(
         for child in children.values():
             if child.poll() is None:
                 signal_group(child.pid, signal.SIGKILL)
-                # Reaping is bounded and never consumes the outer deadline reserve.
+                # Reap the killed leader, also past the limit: an unreaped zombie keeps its
+                # process group alive. Bounded by REAP; in the command the limit is also the
+                # outer timer's, which exits 124 if it fires first.
                 try:
-                    child.wait(timeout=min(0.2, max(0, limit - (time.monotonic() - started))))
+                    child.wait(timeout=REAP)
                 except subprocess.TimeoutExpired:
                     pass
 
