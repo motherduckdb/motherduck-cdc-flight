@@ -33,6 +33,8 @@ export type SetupRow = {
   /** done: how many of start's backfill tables are copied, of how many (null before done) */
   backfilled: number | null;
   backfills: number | null;
+  /** done: one of start's tables not yet copied still has a backfill running or to come */
+  backfilling: boolean;
   /** on the Overview and its page: until done with ingest reported (the query decides) */
   shown: boolean;
 };
@@ -82,6 +84,7 @@ export function setupRow(r: Record<string, unknown>): SetupRow {
     ingestSeen: Boolean(r.ingest_seen),
     backfilled: r.backfilled == null ? null : Number(r.backfilled),
     backfills: r.backfills == null ? null : Number(r.backfills),
+    backfilling: Boolean(r.backfilling),
     shown: r.shown == null ? true : Boolean(r.shown),
   };
 }
@@ -150,9 +153,9 @@ export function nextStep(r: SetupRow): string {
     case 'done':
       // derived by the query by status's own rule, whether or not status has run
       if (r.unconfirmed.length) return r.unconfirmed.map(backfillUnconfirmed).join(' ');
-      // start's own backfills still copying (the count never goes down, so once all are
-      // copied the line is gone for good)
-      if (r.backfills != null && r.backfilled != null && r.backfilled < r.backfills) return backfillProgress(r.backfilled, r.backfills);
+      // start's own backfills still copying: the count never goes down, and a table that
+      // can't be copied leaves no work ahead, so the line settles for good
+      if (r.backfilling && r.backfills != null && r.backfilled != null && r.backfilled < r.backfills) return backfillProgress(r.backfilled, r.backfills);
       return r.ingestSeen ? NEXT.done : NEXT.done_waiting;
     default: return NEXT.unknown;
   }
