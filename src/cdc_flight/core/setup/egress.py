@@ -10,8 +10,8 @@ a hint that it may be out of date. A region missing here gets the documentation 
 import datetime
 
 SOURCE = "https://motherduck.com/docs/concepts/compute/flights/#connecting-to-external-systems"
-CHECKED = datetime.date(2026, 12, 12)
-CHECKED_FOR = "0.5.0"
+CHECKED = datetime.date(2026, 12, 15)
+CHECKED_FOR = "0.5.1"
 
 ADDRESSES = {
     "us-east-1": ("54.145.91.19", "32.195.40.107"),
