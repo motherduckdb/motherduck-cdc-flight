@@ -6,7 +6,6 @@ messages. The documented sshd configuration is tested by the ssh-tunnel CI job
 import base64
 import io
 import os
-import select
 import socket
 import threading
 import time
@@ -17,6 +16,7 @@ import pytest
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
+from cdc_flight.core.runtime import fdwait
 from cdc_flight.core.tunnel import ssh as engine
 from cdc_flight.sources.postgres import ca as pg_ca
 from cdc_flight.sources.postgres import connect as pg_connect
@@ -170,13 +170,16 @@ class Server:
 
 def pump(chan, sock):
     ends = {chan: sock, sock: chan}
+    poller = fdwait.Poller(ends)  # poll: test_fdwait runs this bastion with fds above 1023
     try:
         while ends:
-            ready, _, _ = select.select(list(ends), [], [], 0.5)
-            for src in ready:
+            for src in poller.ready(0.5):
+                if src not in ends:
+                    continue
                 data = src.recv(65536)
                 if not data:
                     del ends[src]
+                    poller.remove(src)
                     continue
                 ends[src].sendall(data)
     except (OSError, EOFError):

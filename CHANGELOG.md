@@ -7,6 +7,9 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 - The operations Dive says what to do when setup's check finds that the host answered isn't the read replica
   instance's own endpoint.
+- A run that holds more than 1024 open files no longer drops its connections through an SSH tunnel or fails its
+  replication connection. The Flights waited on those connections with `select()`, which can't watch a file
+  numbered 1024 or higher, and now use `poll()`.
 
 ## 0.5.1
 
