@@ -317,8 +317,8 @@ use the operations Dive's "Delete source" action instead.
   admin the server checklist again.
 - **Use `discard` only when the owner asks to stop,** and only before preflight has registered the source; after
   that, the operations Dive's "Delete source" action removes the source.
-- **When unsure where setup stands,** run `status` with no source id: it lists every source's stop and who acts
-  next.
+- **When unsure where setup stands,** run `status` with no source id: it lists every source's step (its `stop`
+  field) and who acts next.
 
 ## The command-line client
 
