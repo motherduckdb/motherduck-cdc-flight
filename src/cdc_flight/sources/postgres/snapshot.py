@@ -101,7 +101,7 @@ def refusal(pg, config, relation_id):
     # Capability is probed, never read from pg_roles (managed providers).
     # The probe briefly takes a walsender of its own.
     try:
-        connect(config, replication=True, keepalive=True).close()
+        connect(config, replication=True).close()
     except psycopg2.Error as exc:
         return connect_refusal(exc)
     free = query(
@@ -128,7 +128,7 @@ def replication(config):
     """The export's replication connection; a failure raises SnapshotRefused with
     connect_refusal's text."""
     try:
-        return connect(config, replication=True, keepalive=True)
+        return connect(config, replication=True)
     except psycopg2.Error as exc:
         raise SnapshotRefused(connect_refusal(exc)) from exc
 
@@ -222,7 +222,7 @@ def export_standby(config, repl, slot, wait):
 
 def connect_import(config):
     """The import's session (autocommit: no transaction open yet)."""
-    return connect(config, keepalive=True)
+    return connect(config)
 
 
 def import_snapshot(imp, snapshot):

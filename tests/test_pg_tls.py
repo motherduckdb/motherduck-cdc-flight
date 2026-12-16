@@ -230,6 +230,32 @@ def test_baked_other_keys_survive():
     assert options["application_name"] == "cdc-ingest" and options["connect_timeout"] == "3"
 
 
+def test_every_connection_carries_keepalives_a_dsn_cannot_loosen():
+    """Keepalives on both ends (connect.KEEPALIVE, LIBPQ_KEEPALIVES) on every connection,
+    forced over a DSN's own: an idle connection keeps its flow alive past a NAT's idle
+    timeout. The server's come after the DSN's options (a later -c wins) and before the
+    row security guard (still last)."""
+    from psycopg2.extensions import parse_dsn
+
+    from cdc_flight.sources.postgres.connect import GUARD_OPTION, KEEPALIVE
+
+    loose = (
+        f"{DSN} keepalives=0 keepalives_idle=600 keepalives_interval=60 keepalives_count=20 "
+        "options='-c tcp_keepalives_idle=600 -c tcp_keepalives_count=20'"
+    )
+    for dsn in (DSN, loose):
+        options = preflight.connection_options(config(dsn))
+        assert {k: options[k] for k in options if k.startswith("keepalives")} == dict(
+            keepalives="1", keepalives_idle="30", keepalives_interval="10", keepalives_count="3"
+        )
+        server = options["options"]
+        assert server.endswith(f"{KEEPALIVE} {GUARD_OPTION}")
+        if dsn == loose:
+            assert server.index("tcp_keepalives_idle=600") < server.index(KEEPALIVE)
+        # libpq accepts the result as a connection string.
+        assert parse_dsn(psycopg2.extensions.make_dsn(**options))["keepalives_idle"] == "30"
+
+
 UNBAKED = [
     (f"{DSN} sslmode=require", False, dict(sslmode="require")),
     (DSN, False, dict(sslmode="require")),
@@ -252,10 +278,18 @@ def test_unbaked_tls_options_are_unchanged(dsn, allow_local, expect):
         user="cdc",
         password=PASSWORD,
         connect_timeout="10",
+        keepalives="1",
+        keepalives_idle="30",
+        keepalives_interval="10",
+        keepalives_count="3",
     )
     options = preflight.connection_options(config(dsn, allow_local))
-    # Format 2 pins text output independently of transport authentication.
-    assert options.pop("options").endswith("-c client_encoding=UTF8 -c row_security=off")
+    # Format 2 pins text output independently of transport authentication; the server's
+    # keepalives follow it, and the row security guard is last.
+    assert options.pop("options").endswith(
+        "-c client_encoding=UTF8 -c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 "
+        "-c tcp_keepalives_count=3 -c row_security=off"
+    )
     assert options == {**base, **expect}
 
 

@@ -165,7 +165,11 @@ def test_connection_options_pin_the_closed_text_contract_after_dsn_options():
     cfg = config(dsn="dbname=test options='-c TimeZone=Europe/Paris -c statement_timeout=123'")
     value = connection_options(cfg)["options"]
     assert value.startswith("-c TimeZone=Europe/Paris -c statement_timeout=123 ")
-    assert value.endswith("-c client_encoding=UTF8 -c row_security=off")
+    # The text contract, then the server's keepalives, then the row security guard, last.
+    assert value.endswith(
+        "-c client_encoding=UTF8 -c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 "
+        "-c tcp_keepalives_count=3 -c row_security=off"
+    )
     assert value.index("-c TimeZone=UTC") > value.index("-c TimeZone=Europe/Paris")
     assert "DateStyle=ISO,\\ YMD" in value
     assert "server_encoding=" not in value

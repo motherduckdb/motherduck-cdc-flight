@@ -20,6 +20,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 - A run that holds more than 1024 open files no longer drops its connections through an SSH tunnel or fails its
   replication connection. The Flights waited on those connections with `select()`, which can't watch a file
   numbered 1024 or higher, and now use `poll()`.
+- **Fixed: an ingest run whose change stream ran for several minutes could fail at its end with "server closed the
+  connection unexpectedly".** The network between the Flight and the source database had dropped the connection that
+  the run left idle during the stream. Its changes were already stored, and the next run caught up. Every connection
+  to the source, backfill's included, now sends TCP keepalives, and ingest opens a fresh connection for the check it
+  makes at the end of the run.
 
 ## 0.5.1
 

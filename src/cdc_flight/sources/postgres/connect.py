@@ -12,7 +12,14 @@ from cdc_flight.sources.postgres.text_settings import connection_settings
 # (row_security.py; only its guarded_read opts in, per transaction).
 GUARD_OPTION = "-c row_security=off"
 
+# TCP keepalives on every connection, both ends: libpq's (the Flight's socket) and the server's
+# (its socket, which through a tunnel is the bastion's leg). A connection left idle, such as
+# ingest's regular session during a long stream, keeps its flow alive through middleboxes that
+# drop idle flows, and a dead peer is noticed in about a minute. Forced: a DSN can't loosen them.
 KEEPALIVE = "-c tcp_keepalives_idle=30 -c tcp_keepalives_interval=10 -c tcp_keepalives_count=3"
+LIBPQ_KEEPALIVES = dict(
+    keepalives="1", keepalives_idle="30", keepalives_interval="10", keepalives_count="3"
+)
 
 
 from cdc_flight.core.errors import PreflightError  # noqa: E402,F401 (re-exported)
@@ -30,6 +37,9 @@ def connection_options(config):
     options = parse_dsn(config.dsn)
     options.setdefault("connect_timeout", "10")
     options["options"] = connection_settings(config, options.get("options", ""))
+    # After the DSN's own options, so a later -c wins over the DSN's.
+    options["options"] = f"{options['options']} {KEEPALIVE}"
+    options.update(LIBPQ_KEEPALIVES)
     # Last, so a DSN can't turn it back on.
     options["options"] = f"{options['options']} {GUARD_OPTION}"
     if pg_ca.baked():
@@ -53,11 +63,8 @@ def connection_options(config):
 STATEMENT_TIMEOUT = "30s"
 
 
-def connect(config, *, replication=False, keepalive=False):
+def connect(config, *, replication=False):
     options = connection_options(config)
-    if keepalive:
-        options["options"] = f"{options['options']} {KEEPALIVE}"
-        options.update(keepalives="1", keepalives_idle="30", keepalives_interval="10")
     refused = ssh_tunnel.refusals()
     try:
         if replication:

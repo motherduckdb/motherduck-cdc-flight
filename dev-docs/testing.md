@@ -96,6 +96,14 @@ or environment flag cannot widen remote collection. A diagnostic is not an archi
 or mandatory long sign-off tier. Run it for a specific suspected regression; it does
 not satisfy the complete bounded suite's `--md-suite` contract.
 
+With `CDC_TEST_MD=1` outside `scripts/md_suite.py`, a selection that would leave out
+`[motherduck]` cases (a whole file, a class, several nodes, or `-k`, `-m` or `--deselect`
+dropping a case whose local variant still runs) fails at collection and lists them, so a run
+can't pass on local variants alone while claiming MotherDuck coverage. Name one
+`[motherduck]` node, or pass `--md-local-only` when the run is local on purpose. Such a run
+prints `motherduck cases: N collected, M passed` in its summary, counted from the final
+selection and the passed reports; an evidence comment quotes that line.
+
 ## Results, resources and failures
 
 The runner writes progress/summary to the requested log and failed node ids to

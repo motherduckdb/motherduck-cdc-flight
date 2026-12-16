@@ -864,3 +864,75 @@ def test_the_arrow_budget_moves_batch_cuts_only(stores, pg_phase1, tmp_path, mon
             "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name=%s",
             [second.slot],
         )
+
+
+@pytest.mark.postgres
+def test_a_run_whose_regular_session_was_dropped_mid_stream_still_finishes(
+    stores,
+    private_pg_database,
+    pg_phase1,  # noqa: F811
+    monkeypatch,
+    fmt,
+):
+    """The regular session sits idle for the whole stream, and the network may drop it (a NAT's
+    idle timeout). Here it is terminated once the stream has started: the run opens a fresh
+    session for its end check and finishes drained, with every row stored once."""
+    source, config, log, h = prepared(stores, pg_phase1, monkeypatch, fmt)
+    assert config.dsn == private_pg_database
+    small_transactions(source, 20)
+    opened = []
+
+    class Recording(PostgresAdapter):
+        def connect(self, config, *, purpose):
+            con = super().connect(config, purpose=purpose)
+            opened.append((purpose, con))
+            return con
+
+    killed = []
+
+    def drop_the_regular_session(stage):
+        if stage == "after_start":
+            ((purpose, regular),) = opened
+            assert purpose == "plain"
+            pid = regular.info.backend_pid
+            assert query(source.con, "SELECT pg_terminate_backend(%s)", [pid]) == [(True,)]
+            killed.append((regular, pid))
+
+    result = run_once(config, log, fault=drop_the_regular_session, adapter=Recording())
+    assert result.status == "drained", result
+    ((regular, pid),) = killed
+    # The start session really was killed: gone from the server, and dead on the client.
+    gone = "SELECT count(*) FROM pg_stat_activity WHERE pid=%s"
+    for _ in range(50):
+        if query(source.con, gone, [pid]) == [(0,)]:
+            break
+        time.sleep(0.1)
+    assert query(source.con, gone, [pid]) == [(0,)]
+    with pytest.raises(Exception):
+        query(regular, "SELECT 1")
+    # The end check ran on a second, fresh session.
+    assert [purpose for purpose, _ in opened] == ["plain", "plain"]
+    assert opened[1][1].closed  # cleanup closed it
+    h.assert_invariants()
+    stored_once_any(log)
+    stored, expected = stored_ids(log, source)
+    assert stored == expected and len(expected) == 20
+
+
+@pytest.mark.postgres
+def test_every_source_connection_carries_tcp_keepalives(pg_phase1):  # noqa: F811
+    """A regular and a replication connection both run with the server's keepalives at 30 s
+    (connection_options), so neither sits silent on the network for long."""
+    _, config = pg_phase1
+    regular = connect(config)
+    try:
+        assert query(regular, "SHOW tcp_keepalives_idle") == [("30",)]
+        assert query(regular, "SHOW tcp_keepalives_count") == [("3",)]
+    finally:
+        regular.close()
+    stream = ReplicationStream(connection_options(config))
+    try:
+        assert stream.show("tcp_keepalives_idle") == "30"
+        assert stream.show("tcp_keepalives_interval") == "10"
+    finally:
+        stream.close()
