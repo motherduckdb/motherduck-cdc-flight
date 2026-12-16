@@ -11,11 +11,14 @@ entry runs through public.py.
 
 import dataclasses
 import json
+import logging
 from dataclasses import dataclass, field
 
 from cdc_flight.core.actions.action_types import Refused
 from cdc_flight.core.setup import answers as setup_answers
 from cdc_flight.core.setup import store
+
+log = logging.getLogger(__name__)
 
 # The approved texts (verbatim). `{...}` fields are filled in the full result only.
 TLS_REFUSED = (
@@ -168,6 +171,8 @@ class Deploy:
     trigger_backfill: object = None  # (source_id, "schema.table", queue=()) -> the run, or None
     # status: each idle lane's current table, or None if `since` is under 30 minutes ago.
     backfills_unconfirmed: object = None  # (source_id, lanes, *, since) -> list | None
+    # status: each start table's newest backfill, {table: {copied, state, chunks, ...}}.
+    backfills_progress: object = None  # (source_id, tables) -> dict
     time_left: object = None  # () -> seconds left in this run (None in tests: no limit)
     mark_running: object = None  # (source_id, progress, registered=False) -> None
     # discard after a failed start.
@@ -417,7 +422,8 @@ def status(ctx, inputs, *, rows):
         if body is None:
             raise Refused(f"no setup for {inputs.source_id}")
         full = dict(status="done", action="status", setups={inputs.source_id: body})
-        return _backfills_check(ctx, inputs.source_id, body, full) or Outcome(full)
+        out = _backfills_check(ctx, inputs.source_id, body, full) or Outcome(full)
+        return _backfills_progress(ctx, inputs.source_id, body, out)
     return Outcome(dict(status="done", action="status", setups=rows))
 
 
@@ -465,6 +471,109 @@ def _backfills_check(ctx, source_id, body, full):
     if body.get("code") == "backfill_unconfirmed":
         return Outcome(dict(full, code="start_ok"), dict(code="start_ok", unconfirmed=[]))
     return None
+
+
+# status's per-table progress of start's backfills (the user's approved wording, 2026-12-16).
+BACKFILL_WAITING = "The backfill of the table {table} is waiting to start."
+BACKFILL_COPYING = "The backfill is copying the table {table}: {n} of ~{m} chunks."
+BACKFILL_COPYING_NO_TOTAL = "The backfill is copying the table {table}: {n} chunks so far."
+BACKFILL_CATCHING_UP = (
+    "The backfill has copied the table {table} and is applying the changes made since it started."
+)
+BACKFILL_COPIED = "The table {table} is copied."
+BACKFILL_FAILED = (
+    'The backfill of the table {table} failed: {error}. Use the "Resync" action on it to try again.'
+)
+# A done setup while start's backfills copy its tables (approved 2026-12-15): the Dive's
+# backfillProgress (dive/src/setup/text.ts), under the same condition.
+BACKFILL_PROGRESS = "Setup is done. The backfills are copying the tables: {n} of {m} copied."
+# A read replica's backfill waits (backfill_runs.status): the Dive's table line, verbatim
+# (REPLICA_WAITS in dive/src/model.ts) after the table's name, as the Dive's row shows it, in
+# place of the copying line.
+REPLICA_WAITS = {
+    "waiting_for_replay": "Waiting for the read replica to replay up to the backfill’s start",
+    "waiting_past_replay": "Waiting for a commit past the read replica’s replay position",
+    "waiting_for_primary": "Waiting for the primary to log a standby snapshot",
+}
+# A generation still running (the Dive's ACTIVE_GENERATION) and one that ended without a copy.
+ACTIVE_GENERATION = ("snapshotting", "catching_up")
+ENDED_GENERATION = ("failed", "abandoned")
+
+
+def backfill_states(tables, seen, unconfirmed):
+    """Each of start's tables (plan order) with its state and owner line. `seen`: table ->
+    {copied, state, chunks, chunks_total, run_status, error}, from its newest generation (the
+    Dive's setupStatus and tableStatus rules). `unconfirmed`: the lane rule's tables.
+
+    copied (any generation published, or later replaced) wins. Then the newest generation:
+    running is copying (n of ~m chunks, m never below n; a read replica's wait in its place)
+    or catching_up; ended is failed. No generation yet: not_started if the lane rule flags
+    it, else waiting."""
+    out = []
+    lanes = {t: n for n, lane in enumerate(lanes_of(tables)) for t in lane}
+    for table in tables:
+        row = seen.get(table) or {}
+        chunks, total = row.get("chunks"), row.get("chunks_total")
+        if total is not None:
+            total = max(total, chunks or 0)
+        gen = row.get("state")
+        wait = REPLICA_WAITS.get(row.get("run_status") or "")
+        if row.get("copied"):
+            state, text = "copied", BACKFILL_COPIED.format(table=table)
+        elif gen in ACTIVE_GENERATION:
+            state = "copying" if gen == "snapshotting" else "catching_up"
+            if wait:
+                text = f"{table}: {wait}"
+            elif gen == "catching_up":
+                text = BACKFILL_CATCHING_UP.format(table=table)
+            elif total:
+                text = BACKFILL_COPYING.format(table=table, n=f"{chunks or 0:,}", m=f"{total:,}")
+            else:
+                text = BACKFILL_COPYING_NO_TOTAL.format(table=table, n=f"{chunks or 0:,}")
+        elif gen in ENDED_GENERATION:
+            error = (row.get("error") or "").strip().split("\n", 1)[0].strip().rstrip(".")
+            error = error or "unknown error"
+            state, text = "failed", BACKFILL_FAILED.format(table=table, error=error)
+        elif table in unconfirmed:
+            state, text = "not_started", BACKFILL_UNCONFIRMED.format(table=table)
+        else:
+            state, text = "waiting", BACKFILL_WAITING.format(table=table)
+        out.append(
+            dict(table=table, lane=lanes[table], state=state, chunks=chunks, chunks_total=total,
+                 wait=row.get("run_status") if wait else None, text=text)
+        )  # fmt: skip
+    return out
+
+
+def backfill_summary(states, unconfirmed):
+    """The Dive's progress line: while a table not copied still has work ahead (a running
+    generation, or none yet) and no table is flagged as not started."""
+    copied = sum(s["state"] == "copied" for s in states)
+    ahead = any(s["state"] not in ("copied", "failed") for s in states)
+    if unconfirmed or not ahead:
+        return None
+    return BACKFILL_PROGRESS.format(n=copied, m=len(states))
+
+
+def _backfills_progress(ctx, source_id, body, out):
+    """A done setup's status: each of start's tables' backfill, in the full result only (the
+    public body is unchanged: the Dive reads cdc_ops itself)."""
+    tables = list((body.get("progress") or {}).get("backfills") or ())
+    if body.get("stop") != "done" or not tables or ctx.deploy.backfills_progress is None:
+        return out
+    code = out.full.get("code", body.get("code"))
+    unconfirmed = out.full.get("unconfirmed", body.get("unconfirmed")) or ()
+    unconfirmed = list(unconfirmed) if code == "backfill_unconfirmed" else []
+    try:
+        seen = ctx.deploy.backfills_progress(source_id, tables)
+    except Exception as e:  # display only: status's own result and update still stand
+        log.warning("status: the backfills' progress couldn't be read (%s)", type(e).__name__)
+        return out
+    states = backfill_states(tables, seen, unconfirmed)
+    lines = [s["text"] for s in states]
+    summary = backfill_summary(states, unconfirmed)
+    full = dict(out.full, backfills=states, backfill_lines=[summary, *lines] if summary else lines)
+    return dataclasses.replace(out, full=full)
 
 
 HEARTBEAT = "public.md_cdc_heartbeat"

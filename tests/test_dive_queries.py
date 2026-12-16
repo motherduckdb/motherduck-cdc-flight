@@ -2987,7 +2987,7 @@ def test_the_dive_runs_as_many_backfill_lanes_as_start():
     assert "% ${BACKFILLS_IN_FLIGHT} AS lane" in text
 
 
-def test_the_setup_view_counts_starts_backfills_copied(tmp_path):
+def test_the_setup_view_counts_starts_backfills_copied(tmp_path, monkeypatch):
     """setupStatus's backfilled/backfills: of start's own tables (progress.backfills), those
     with a published (or later replaced) generation. Another table's backfill doesn't count,
     nor a generation with no table name; once all are copied, a later resync doesn't lower it.
@@ -3019,16 +3019,34 @@ def test_the_setup_view_counts_starts_backfills_copied(tmp_path):
         other = by["other"]
         assert (other["backfilled"], other["backfills"], other["backfilling"]) == (None,) * 3
         r = by[source]
+        # the Setup Flight's status (setup_flight.make_backfills_progress, read_actions'
+        # backfill_states and backfill_summary) agrees: the same count copied, and its
+        # summary line exactly when the Dive shows its progress line
+        backfills = json.loads(dict(bodies)[source])["progress"]["backfills"]
+        with duckdb.connect() as con:
+            con.execute(f"ATTACH '{path}' AS {setup_flight.OPS} (READ_ONLY)")
+            seen = setup_flight.make_backfills_progress(con)(source, backfills)
+        states = read_actions.backfill_states(backfills, seen, [])
+        assert sum(s["state"] == "copied" for s in states) == r["backfilled"]
+        line = read_actions.backfill_summary(states, [])
+        shows = r["backfilling"] and r["backfilled"] < r["backfills"]
+        assert line == (backfill_line(r["backfilled"], r["backfills"]) if shows else None)
         return r["backfilled"], r["backfills"], r["backfilling"]
+
+    from cdc_flight.core.setup import read_actions
+    from cdc_flight.deploy import setup_flight
+
+    monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
+    bodies = [("shop", body("done")), ("dropped", body("done", ["public.a", "public.b"]))]
+
+    def backfill_line(n, m):
+        return read_actions.BACKFILL_PROGRESS.format(n=n, m=m)
 
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{path}' AS cdc_ops")
         deploy_dive.create_schema(con)
-        con.execute("INSERT INTO cdc_ops.main.setup VALUES ('shop', ?, now(), 'x')", [body("done")])
-        con.execute(
-            "INSERT INTO cdc_ops.main.setup VALUES ('dropped', ?, now(), 'x')",
-            [body("done", ["public.a", "public.b"])],
-        )
+        for source, text in bodies:
+            con.execute("INSERT INTO cdc_ops.main.setup VALUES (?, ?, now(), 'x')", [source, text])
         con.execute(
             "INSERT INTO cdc_ops.main.setup VALUES ('other', ?, now(), 'x')", [body("c_running")]
         )
