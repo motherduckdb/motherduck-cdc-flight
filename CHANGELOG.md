@@ -3,6 +3,12 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## Unreleased
+
+- Setup lists the Flight addresses of MotherDuck's Azure regions, East US (`eastus`) and UK South (`uksouth`), and
+  accepts their names as the answers' `region`, so an Azure org's server checklist names its addresses. When setup
+  can't read the org's region, the checklist says how to find it, instead of naming the region "None".
+
 ## 0.5.1
 
 0.5.1 lets setup take a source from an Amazon RDS for PostgreSQL read replica

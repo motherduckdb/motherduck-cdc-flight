@@ -198,6 +198,14 @@ def network_text(answers, addresses):
     # R5-T1 (approved owner text, 2026-12-10), its first two sentences: the agent adds the third.
     from cdc_flight.core.setup import egress
 
+    if answers.region is None:
+        # No region in the answers, and draft couldn't read the org's (approved, 2026-12-16).
+        return (
+            "Setup couldn't read the org's MotherDuck region. Find it with SELECT region FROM "
+            "md_user_info(), and its Flight addresses on MotherDuck's page \"Connecting to external "
+            f'systems" ({egress.SOURCE}), and allow connections{to} on port {answers.port} from '
+            "those addresses."
+        )
     return (
         f"This release doesn't list MotherDuck's Flight addresses for the region {answers.region}. "
         f'Find them on MotherDuck\'s page "Connecting to external systems" ({egress.SOURCE}), '
