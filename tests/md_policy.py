@@ -17,6 +17,12 @@ POLICY = Path(__file__).with_name("md_allowlist.json")
 # MotherDuck, which the setup tests' fake connection can't check.
 BUDGET = 32
 PASSED = set()
+# Functions whose [motherduck] variant pytest_generate_tests left out, and the remote cases
+# collected (on a worker, sent to the controller in workeroutput).
+UNGENERATED = pytest.StashKey[set]()
+COLLECTED = pytest.StashKey[int]()
+# An xdist worker's refusal of a selection that drops [motherduck] variants (dropped()).
+REFUSED = pytest.StashKey[str]()
 CONFIG = None
 ORIGINAL_CONNECT = None
 
@@ -110,6 +116,17 @@ def allowlist():
     return nodes
 
 
+def md_ordinary(config):
+    """An ordinary run with CDC_TEST_MD=1 (not md_suite.py's): its selection must not drop a
+    [motherduck] variant unnoticed, unless --md-local-only says the run is local on purpose."""
+    return (
+        os.getenv("CDC_TEST_MD") == "1"
+        and not config.getoption("md_suite", default=False)
+        and suite_phase(config) is None
+        and not config.getoption("md_local_only", default=False)
+    )
+
+
 def explicit_node(config):
     """Only a single fully named diagnostic may add a non-allowlisted remote case."""
     named = [a for a in config.args if "::" in a]
@@ -134,6 +151,11 @@ def pytest_addoption(parser):
         help="md_suite.py's phase: remote runs only the allowlist (with --md-suite); "
         "local runs everything else with MotherDuck disabled",
     )
+    parser.addoption(
+        "--md-local-only",
+        action="store_true",
+        help="with CDC_TEST_MD=1, accept a selection that leaves out [motherduck] variants",
+    )
 
 
 @pytest.hookimpl(tryfirst=True)
@@ -152,6 +174,9 @@ def pytest_generate_tests(metafunc):
     diagnostic = explicit_node(metafunc.config)
     diagnostic = (diagnostic or "").startswith(function + "[motherduck")
     params = ["local", "motherduck"] if selected or diagnostic else ["local"]
+    if params == ["local"]:
+        # Its [motherduck] variant, never generated: dropped if its local one is selected.
+        metafunc.config.stash.setdefault(UNGENERATED, set()).add(function)
     metafunc.parametrize("stores", params, indirect=True)
 
 
@@ -176,11 +201,60 @@ def pytest_collection_modifyitems(config, items):
             if remote(item):
                 items.remove(item)
                 removed.append(item)
+    refused = dropped(config, items, removed) if md_ordinary(config) else None
+    if refused and not hasattr(config, "workeroutput"):
+        raise pytest.UsageError(refused)
+    if refused:  # an xdist worker: run nothing; the controller fails the session with it
+        removed.extend(items)
+        items.clear()
+        config.workeroutput["md_dropped"] = refused
+    config.stash[COLLECTED] = sum(1 for i in items if remote(i))
+    if hasattr(config, "workeroutput"):
+        config.workeroutput["md_collected"] = config.stash[COLLECTED]
     if removed:
         config.hook.pytest_deselected(items=removed)
     # Ordinary local cases and complete-table variants retain their relative order.
     # Start the longest remote cases first so a large case cannot strand one worker.
     items.sort(key=lambda i: -allowed.get(i.nodeid, {}).get("observed_seconds", 0))
+
+
+def dropped(config, items, removed):
+    """CDC_TEST_MD=1 outside md_suite: a selection (a whole file, a class, several nodes) that
+    leaves out [motherduck] variants would pass on local cases alone, so it fails here, listing
+    them. A single named [motherduck] node is the diagnostic, and runs. Returns the refusal,
+    or None."""
+    selected = {i.nodeid for i in items}
+    functions = {i.nodeid.partition("[")[0] for i in items}
+    out = sorted(i.nodeid for i in removed)
+    out += sorted(
+        f"{f}[motherduck...]" for f in config.stash.get(UNGENERATED, ()) if f in functions
+    )
+    out = [n for n in out if n not in selected]
+    if not out:
+        return None
+    shown = "\n  ".join(out[:50]) + (f"\n  ... and {len(out) - 50} more" if len(out) > 50 else "")
+    return (
+        f"CDC_TEST_MD=1 but this selection leaves out {len(out)} [motherduck] case(s), so "
+        f"it would run only their local variants:\n  {shown}\nName one [motherduck] node "
+        "to run it, use scripts/md_suite.py for the budget, or pass --md-local-only."
+    )
+
+
+@pytest.hookimpl(optionalhook=True)
+def pytest_testnodedown(node, error):
+    """xdist: each worker collects the same items; the controller keeps its count."""
+    output = getattr(node, "workeroutput", {})
+    if CONFIG is None:
+        return
+    if output.get("md_collected") is not None:
+        CONFIG.stash[COLLECTED] = max(CONFIG.stash.get(COLLECTED, 0), output["md_collected"])
+    if output.get("md_dropped"):
+        CONFIG.stash[REFUSED] = output["md_dropped"]
+
+
+def pytest_terminal_summary(terminalreporter, exitstatus, config):
+    """The count an evidence comment quotes: a run that claims MotherDuck coverage shows it."""
+    terminalreporter.write_line(f"motherduck cases collected: {config.stash.get(COLLECTED, 0)}")
 
 
 def pytest_collection_finish(session):
@@ -234,6 +308,12 @@ def pytest_collectreport(report):
 
 
 def pytest_sessionfinish(session, exitstatus):
+    refused = session.config.stash.get(REFUSED, None)
+    if refused and not hasattr(session.config, "workerinput"):
+        session.exitstatus = pytest.ExitCode.USAGE_ERROR
+        reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+        if reporter:
+            reporter.write_line(f"ERROR: {refused}")
     if session.config.getoption("md_suite") and not hasattr(session.config, "workerinput"):
         missing = set(allowlist()) - PASSED
         if missing and exitstatus == 0:

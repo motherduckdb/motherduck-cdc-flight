@@ -242,3 +242,84 @@ def test_events_carry_the_suite_phase(policy_probe, monkeypatch):
     rows = [json.loads(line) for f in events.glob("*.jsonl") for line in f.read_text().splitlines()]
     assert rows and {r["suite_phase"] for r in rows} == {"local"}
     assert {"configure", "collection_finish", "session_finish"} <= {r["phase"] for r in rows}
+
+
+def md_on(monkeypatch):
+    monkeypatch.setenv("CDC_TEST_MD", "1")
+    monkeypatch.setenv("CDC_TEST_PG_DSN", "fake-unused-by-these-fixtures")
+
+
+def test_a_whole_file_with_md_on_fails_listing_the_dropped_variants(policy_probe, monkeypatch):
+    """CDC_TEST_MD=1 outside md_suite: a whole-file selection would run only the local variant
+    of each non-allowlisted test, so collection fails and names them."""
+    md_on(monkeypatch)
+    for args in (["test_cases.py"], ["-n", "2", "test_cases.py"]):
+        result = policy_probe.runpytest_subprocess("-q", *args)
+        out = result.stdout.str() + result.stderr.str()
+        assert result.ret == pytest.ExitCode.USAGE_ERROR, out
+        assert "leaves out 2 [motherduck] case(s)" in out
+        for n in (md_policy.BUDGET, md_policy.BUDGET + 1):
+            assert f"test_cases.py::test_case_{n}[motherduck...]" in out
+        assert "test_case_0[" not in out.split("leaves out", 1)[1].split("Name one", 1)[0]
+
+
+def test_several_named_nodes_with_md_on_fail_too(policy_probe, monkeypatch):
+    md_on(monkeypatch)
+    result = policy_probe.runpytest_subprocess(
+        "-q", "test_cases.py::test_case_0", f"test_cases.py::test_case_{md_policy.BUDGET}"
+    )
+    out = result.stdout.str() + result.stderr.str()
+    assert result.ret != 0 and "leaves out 1 [motherduck] case(s)" in out
+    assert f"test_case_{md_policy.BUDGET}[motherduck...]" in out
+
+
+def test_a_marked_remote_case_outside_the_allowlist_counts_as_dropped(policy_probe, monkeypatch):
+    md_on(monkeypatch)
+    path = policy_probe.path / "test_cases.py"
+    path.write_text(path.read_text() + "\n@pytest.mark.motherduck\ndef test_marked(): pass\n")
+    result = policy_probe.runpytest_subprocess(
+        "-q", "-p", "no:warnings", "test_cases.py::test_marked", "test_cases.py::test_case_0"
+    )
+    out = result.stdout.str() + result.stderr.str()
+    assert result.ret != 0 and "test_cases.py::test_marked\n" in out
+
+
+def test_one_named_motherduck_node_with_md_on_runs_and_is_counted(policy_probe, monkeypatch):
+    md_on(monkeypatch)
+    result = policy_probe.runpytest_subprocess(
+        "-q", f"test_cases.py::test_case_{md_policy.BUDGET}[motherduck]"
+    )
+    result.assert_outcomes(passed=1)
+    assert "motherduck cases collected: 1" in result.stdout.str()
+
+
+def test_md_local_only_opts_out_and_the_count_says_so(policy_probe, monkeypatch):
+    md_on(monkeypatch)
+    for extra in ([], ["-n", "2"]):
+        result = policy_probe.runpytest_subprocess("-q", "--md-local-only", *extra, "test_cases.py")
+        result.assert_outcomes(passed=2 * md_policy.BUDGET + 2)
+        assert f"motherduck cases collected: {md_policy.BUDGET}" in result.stdout.str()
+
+
+def test_without_md_on_nothing_changes_and_the_count_is_printed(policy_probe):
+    for extra in ([], ["-n", "2"]):
+        result = policy_probe.runpytest_subprocess("-q", *extra, "test_cases.py")
+        result.assert_outcomes(passed=2 * md_policy.BUDGET + 2)
+        assert f"motherduck cases collected: {md_policy.BUDGET}" in result.stdout.str()
+
+
+def test_md_suite_itself_is_unchanged(policy_probe, monkeypatch):
+    """md_suite.py's phases own their selection: the remote phase names the budget, the local
+    phase runs with CDC_TEST_MD unset. Neither is checked for dropped variants."""
+    md_on(monkeypatch)
+    result = policy_probe.runpytest_subprocess(
+        "-q", "--md-suite", "--md-suite-phase=remote", *remote_ids(policy_probe)
+    )
+    result.assert_outcomes(passed=md_policy.BUDGET)
+    assert f"motherduck cases collected: {md_policy.BUDGET}" in result.stdout.str()
+    result = policy_probe.runpytest_subprocess("-q", "--md-suite", "-n", "2")
+    result.assert_outcomes(passed=2 * md_policy.BUDGET + 2)
+    monkeypatch.delenv("CDC_TEST_MD")
+    result = policy_probe.runpytest_subprocess("-q", "--md-suite-phase=local")
+    result.assert_outcomes(passed=md_policy.BUDGET + 2, deselected=md_policy.BUDGET)
+    assert "motherduck cases collected: 0" in result.stdout.str()

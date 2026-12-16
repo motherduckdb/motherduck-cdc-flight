@@ -241,6 +241,8 @@ from md_policy import (  # noqa: E402,F401
     pytest_runtest_logreport,
     pytest_runtest_protocol,
     pytest_sessionfinish,
+    pytest_terminal_summary,
+    pytest_testnodedown,
     remote,
     timing_event,
     unconfigure,
