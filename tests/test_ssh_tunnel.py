@@ -5,6 +5,7 @@ messages. The documented sshd configuration is tested by the ssh-tunnel CI job
 
 import base64
 import io
+import logging
 import os
 import socket
 import threading
@@ -13,6 +14,7 @@ from dataclasses import dataclass
 
 import paramiko
 import pytest
+from conftest import FAILURE_SECTIONS
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ed25519
 
@@ -119,10 +121,14 @@ class Handler(paramiko.ServerInterface):
         return paramiko.OPEN_SUCCEEDED
 
 
+SERVERS = []  # every bastion this worker started, for paramiko_trace's failure report
+
+
 class Server:
     """An SSH server with these host keys, one authorized key and a permitopen list."""
 
     def __init__(self, host_keys, authorized, permit, kex=None):
+        SERVERS.append(self)
         self.host_keys, self.authorized, self.permit = host_keys, authorized, set(permit)
         self.kex = kex  # the key exchanges this server offers (None: paramiko's defaults)
         self.auth_attempts = 0
@@ -331,10 +337,99 @@ def test_no_key_material_reaches_any_output(capsys, caplog):
         assert value[8:40] not in captured
 
 
+# --- paramiko's records on a failed forward (the E7 triage) -------------------------------------
+
+
+def _state(transport):
+    if transport is None:
+        return "none"
+    error = transport.saved_exception
+    # Type and repr only: how the transport's thread ended (EOFError: the peer's EOF or a local
+    # close(); ConnectionResetError, SSHException and the like: what broke it).
+    return f"active={transport.is_active()} saved_exception={type(error).__name__}: {error!r}"
+
+
+@pytest.fixture
+def paramiko_trace(monkeypatch, request):
+    """paramiko's DEBUG records and both transports' state, shown only if the test fails.
+
+    The tunnel silences the "paramiko" logger on every open (engine._paramiko: CRITICAL, no
+    propagation), because its records can carry key material. This wraps that call and re-enables
+    DEBUG into a per-test buffer afterwards. Propagation stays off, so nothing reaches pytest's log
+    capture or stderr, and the buffer holds only this test's throwaway keys' sessions. Teardown
+    restores the logger. DEBUG formatting on paramiko's threads shifts timing: if E7 stops
+    appearing once this is on, record that rather than calling it fixed."""
+    logger = logging.getLogger("paramiko")
+    saved = (logger.level, logger.propagate)
+    buffer = io.StringIO()
+    handler = logging.StreamHandler(buffer)
+    handler.setFormatter(
+        logging.Formatter(
+            "%(relativeCreated)9.1f %(threadName)s %(name)s %(levelname)s %(message)s"
+        )
+    )
+    real = engine._paramiko
+
+    def traced():
+        module = real()
+        logger.setLevel(logging.DEBUG)
+        if handler not in logger.handlers:
+            logger.addHandler(handler)
+        return module
+
+    monkeypatch.setattr(engine, "_paramiko", traced)
+    first = len(SERVERS)
+
+    def report():
+        tunnel = engine._tunnel
+        lines = [f"client: {_state(tunnel.transport if tunnel else None)}"]
+        for i, server in enumerate(SERVERS[first:]):
+            lines += [f"bastion {i}.{j}: {_state(t)}" for j, t in enumerate(server.transports)]
+        return "\n".join(lines) + "\n" + buffer.getvalue()
+
+    request.node.stash.setdefault(FAILURE_SECTIONS, []).append(("paramiko trace", report))
+    yield buffer
+    logger.removeHandler(handler)
+    logger.setLevel(saved[0])
+    logger.propagate = saved[1]
+
+
+def test_the_tunnel_silences_paramiko_after_it_opens(monkeypatch):
+    """No paramiko record leaves the process: its records can carry key material."""
+    s = setup()
+    s.bake(monkeypatch)
+    ssh_tunnel.local_port("127.0.0.1", s.echo.port)
+    logger = logging.getLogger("paramiko")
+    assert logger.level == logging.CRITICAL and logger.propagate is False
+
+
+def test_paramiko_trace_records_a_thread_error_after_the_open(monkeypatch, paramiko_trace):
+    """The trace sees what the silenced logger would drop: an ERROR from another thread, after
+    the open, as paramiko's transport thread logs a socket exception."""
+    s = setup()
+    s.bake(monkeypatch)
+    assert roundtrip(ssh_tunnel.local_port("127.0.0.1", s.echo.port)) == b"select 1"
+    thread = threading.Thread(
+        target=logging.getLogger("paramiko.transport").error, args=("Socket exception: probe",)
+    )
+    thread.start()
+    thread.join()
+    assert "ERROR Socket exception: probe" in paramiko_trace.getvalue()
+    assert "DEBUG" in paramiko_trace.getvalue()  # the transport threads' own records
+
+
+def test_without_the_trace_a_thread_error_after_the_open_is_dropped(monkeypatch, caplog):
+    s = setup()
+    s.bake(monkeypatch)
+    ssh_tunnel.local_port("127.0.0.1", s.echo.port)
+    logging.getLogger("paramiko.transport").error("Socket exception: probe")
+    assert "probe" not in caplog.text
+
+
 # --- the forward ---------------------------------------------------------------------------
 
 
-def test_the_forward_carries_bytes_both_ways(monkeypatch, capsys):
+def test_the_forward_carries_bytes_both_ways(monkeypatch, capsys, paramiko_trace):
     s = setup()
     s.bake(monkeypatch)
     port = ssh_tunnel.local_port("127.0.0.1", s.echo.port)
@@ -431,7 +526,7 @@ def test_a_refused_forward_is_e4(monkeypatch):
     assert str(ssh_tunnel.forward_refused(before)) == ssh_tunnel.E4.format(user=USER)
 
 
-def test_a_dead_transport_closes_every_forwarded_socket(monkeypatch, capsys):
+def test_a_dead_transport_closes_every_forwarded_socket(monkeypatch, capsys, paramiko_trace):
     s = setup()
     s.bake(monkeypatch)
     port = ssh_tunnel.local_port("127.0.0.1", s.echo.port)
@@ -721,7 +816,7 @@ def test_the_stricter_key_types_authenticate(monkeypatch, kind):
     assert roundtrip(ssh_tunnel.local_port("127.0.0.1", s.echo.port)) == b"select 1"
 
 
-def test_a_failing_kex_report_never_breaks_the_connection(monkeypatch):
+def test_a_failing_kex_report_never_breaks_the_connection(monkeypatch, paramiko_trace):
     """The report runs on paramiko's thread: if it fails, the tunnel still opens, and the
     name stays unknown (which preflight warns about)."""
     s = setup()
