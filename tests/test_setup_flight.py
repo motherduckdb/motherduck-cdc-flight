@@ -102,6 +102,10 @@ class FakeMDCon:
             return Result([])
         if "current_user" in sql and sql.strip().startswith("SELECT current_user"):
             return Result([(OWNER,)])
+        if sql == "SELECT * FROM md_user_info()":
+            # md_user_info()'s columns, as a token reads them (the region last)
+            names = ("user_id", "username", "org_id", "org_name", "org_type", "region")
+            return Result([("u1", OWNER, "o1", ORG, "business", ORG_REGION)], names)
         if "md_user_info()" in sql:
             return Result([(ORG,)])
         if "MD_LIST_DATABASE_SHARES" in sql:
@@ -239,6 +243,8 @@ def run(env, probe=None, **extra):
 def bootstrap(md):
     return run(dict(CDC_ACTION="bootstrap", CDC_CONFIRM=f"BOOTSTRAP {ORG}", CDC_VISIBILITY="owner"))
 
+
+ORG_REGION = "us-west-2"
 
 ANSWERS = dict(
     provider="rds",
@@ -544,7 +550,8 @@ def test_every_action_completes_without_a_driver_and_keeps_names_out_of_cdc_ops(
     code, out, _ = run(dict(CDC_ACTION="status", CDC_SOURCE_ID="shop", CDC_BACK_TO="A",
                             CDC_ITEMS=f"slots,{HOST}"))  # fmt: skip
     assert (code, out["status"]) == (2, "refused") and HOST not in json.dumps(out)
-    code, out, _ = run(dict(CDC_ACTION="status", CDC_SOURCE_ID="shop", CDC_BACK_TO="A",
+    # "2" is the server step's number in docs/setup.md: the same as "A".
+    code, out, _ = run(dict(CDC_ACTION="status", CDC_SOURCE_ID="shop", CDC_BACK_TO="2",
                             CDC_ITEMS="slots"))  # fmt: skip
     assert out["code"] == "back_to_a"
     code, out, _ = run(dict(CDC_ACTION="status"))
@@ -627,6 +634,22 @@ def test_draft_stores_no_deploy_file_and_a_passing_check_writes_one(md):
     assert 'tables = ["public.orders"]' in latest["toml"]
     assert latest["preflight_flight_id"] in md.fake.flights_  # it keeps check's Preflight Flight
     deploy_flights.load_source_text(latest["toml"], {})  # a deployable file
+
+
+def test_draft_fills_in_the_orgs_region_when_the_answers_dont_give_it(md):
+    """No region in the answers: draft uses the org's (md_user_info()'s `region`), stores it with
+    the answers and names it in the checklist; an explicit region is kept."""
+    from cdc_flight.core.setup import egress
+
+    assert bootstrap(md)[0] == 0
+    answers = {k: v for k, v in ANSWERS.items() if k != "region"}
+    store_draft(md, answers=answers)
+    stored = current(md)
+    assert stored["answers"]["region"] == ORG_REGION
+    network = next(i for i in stored["checklist"] if i["id"] == "network")["text"]
+    assert f"for the region {ORG_REGION}: {', '.join(egress.addresses(ORG_REGION))}." in network
+    store_draft(md, answers=ANSWERS)
+    assert current(md)["answers"]["region"] == "us-east-1"
 
 
 def test_the_slug_fills_the_secret_link_and_the_public_record(md):

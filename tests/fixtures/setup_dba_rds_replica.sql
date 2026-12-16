@@ -1,4 +1,4 @@
--- The CDC setup script for one PostgreSQL source (docs/setup.md, stop B). Run it as an admin
+-- The CDC setup script for one PostgreSQL source (docs/setup.md, step 3). Run it as an admin
 -- with psql. It holds no password: psql asks for the CDC role's when it gets there.
 -- Phase 1 changes nothing and asks before phase 2. It's safe to run again.
 \set ON_ERROR_STOP on

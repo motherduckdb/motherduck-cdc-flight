@@ -28,6 +28,7 @@ _CONNECTION_FORMS = (
 )
 _HOST_LABEL = re.compile(r"(?!-)[A-Za-z0-9-]{1,63}(?<!-)")
 _IPV4 = re.compile(r"\d{1,3}(\.\d{1,3}){3}")
+REGION = re.compile(r"[a-z]{2}-[a-z]+-\d")
 
 
 class AnswerError(ValueError):
@@ -167,8 +168,9 @@ def parse(raw):
             raise
         raise AnswerError("source_id", str(exc)) from None
     visibility = _choice(raw, "dive_visibility", VISIBILITIES, "owner")
+    # Optional: draft fills in the org's own region when it's missing (read_actions.draft).
     region = _text(raw, "region", required=False)
-    if region is not None and not re.fullmatch(r"[a-z]{2}-[a-z]+-\d", region):
+    if region is not None and not REGION.fullmatch(region):
         raise AnswerError("region", "must be a MotherDuck region such as us-east-1")
     role = raw.get("role") or ""
     if role:
