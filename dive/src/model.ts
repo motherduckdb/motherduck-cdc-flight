@@ -190,10 +190,13 @@ export function details(t: TableRow, tz?: string): { why: string; since: string 
     case 'rebuilding': {
       const wait = REPLICA_WAITS[S(t.gen_run_status)];
       if (wait) return { why: wait.why, since: wait.fix };
-      const chunks = t.chunks_total ? `${formatInt(t.chunks)} of ~${formatInt(t.chunks_total)} chunks` : `${formatInt(t.chunks ?? 0)} chunks`;
+      const chunks = t.chunks_total ? `${formatInt(t.chunks)} of ~${formatInt(chunkTotal(t))} chunks` : `${formatInt(t.chunks ?? 0)} chunks`;
       const by = t.actor ? ` by ${who(t.actor)} (${ACTION_LABEL[S(t.actor_action)] ?? S(t.actor_action)})` : '';
       return { why: `Backfill · ${chunks}`, since: `Started ${ts(t.since_at_s)}${by}` };
     }
+    case 'first_copy':
+      // drill3 batch (the user's approved wording, 2026-12-16)
+      return { why: 'Waiting for its first copy', since: '' };
     case 'queued':
       return { why: 'Queued for rebuild', since: '' };
     case 'stale':
@@ -382,6 +385,7 @@ export function help(t: TableRow): string {
         ? 'A partitioned table without a key can’t be captured as insert-only. Use the "Remove" action, or give it a primary key, then use the "Remove" action and the "Enable" action to add it again (keyed).'
         : 'Insert-only (append mode) needs REPLICA IDENTITY FULL on the source table. The hold clears by itself once it is FULL again, without the "Resync" action.';
     case 'not_started':
+    case 'first_copy':
       return 'This table is enabled, but its first copy hasn’t started, so it isn’t in the replica yet.';
     case 'unknown':
       return 'The Dive doesn’t know this table’s state.';
@@ -390,9 +394,18 @@ export function help(t: TableRow): string {
   }
 }
 
-/** "Last updated" (the table's commit time on the source) or "unknown". */
+/** "Last updated" (the table's commit time on the source), "after the first copy" while a table
+ * with no mirror yet waits for or runs its first copy (approved wording, 2026-12-16), or
+ * "unknown". */
 export const lastUpdated = (t: TableRow, tz?: string): string =>
-  t.kind === 'not_enabled' ? '—' : t.updated_at_s != null ? formatTs(t.updated_at_s, tz) : 'unknown';
+  t.kind === 'not_enabled' ? '—'
+    : t.updated_at_s != null ? formatTs(t.updated_at_s, tz)
+      : t.kind === 'first_copy' || (t.kind === 'rebuilding' && (t.state == null || t.state === 'not_started')) ? 'after the first copy' : 'unknown';
+
+/** A backfill's chunk estimate, never below the chunks done (as the backfill's own stages
+ * show it): "2 of ~2", not "2 of ~1". */
+export const chunkTotal = (t: { chunks: number | null; chunks_total: number | null }): number =>
+  Math.max(t.chunks_total ?? 0, t.chunks ?? 0);
 
 /** The TLS breakdown with each writer's `@<epoch seconds>@` as a viewer-local time. */
 export const tlsText = (breakdown: unknown, tz?: string): string =>

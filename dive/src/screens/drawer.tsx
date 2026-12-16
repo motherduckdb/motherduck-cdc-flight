@@ -8,7 +8,7 @@ import { AgentCue, QuestionCue } from './agent';
 import { askLostColumns, askTypeChange } from '../agent';
 import { ACTIONS, PREVIEW_MINUTES } from '../actions';
 import { actionsOf, cueSpec, excludeSpec, fixOptions, type FixOption } from '../fixes';
-import { afterTable, appendFacts, DELETES_CHOICES, DELETES_HINT, DELETES_LABEL, DELETES_SHOWN, details, EXCLUDED_HINT, EXCLUDED_LABEL, excludedColumns, quotedNames, help, lastUpdated, mapsColumns, retiredColumns, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
+import { afterTable, appendFacts, chunkTotal, DELETES_CHOICES, DELETES_HINT, DELETES_LABEL, DELETES_SHOWN, details, EXCLUDED_HINT, EXCLUDED_LABEL, excludedColumns, quotedNames, help, lastUpdated, mapsColumns, retiredColumns, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
 import { OWNER } from '../owner';
 import * as Q from '../queries';
 import { caps, CARD, DISABLED, INK, MONO, MUTED, PAGE, RULE, STATUS } from '../theme';
@@ -278,10 +278,10 @@ export function Drawer() {
 
             {t.generation_id && (t.kind === 'rebuilding' || t.kind === 'rebuild_failed') ? (
               <Section title="Backfill" aside={<span style={{ fontSize: 12, color: MUTED }}>Generation {S(t.generation_id)} · {d.since}</span>}>
-                <div role="img" aria-label={`Backfill ${formatInt(t.chunks ?? 0)} of about ${formatInt(t.chunks_total)} chunks${t.kind === 'rebuild_failed' ? ', failed' : ''}`} style={{ height: 18, border: `2px solid ${INK}`, borderRadius: 6, background: PAGE, overflow: 'hidden' }}>
-                  <span style={{ display: 'block', height: '100%', width: `${t.chunks_total ? Math.min(100, Math.round((N(t.chunks) / N(t.chunks_total)) * 100)) : 0}%`, background: t.kind === 'rebuild_failed' ? STATUS.needs_action.bg : STATUS.rebuilding.bg, borderRight: `2px solid ${INK}` }} />
+                <div role="img" aria-label={`Backfill ${formatInt(t.chunks ?? 0)} of about ${formatInt(chunkTotal(t))} chunks${t.kind === 'rebuild_failed' ? ', failed' : ''}`} style={{ height: 18, border: `2px solid ${INK}`, borderRadius: 6, background: PAGE, overflow: 'hidden' }}>
+                  <span style={{ display: 'block', height: '100%', width: `${t.chunks_total ? Math.min(100, Math.round((N(t.chunks) / chunkTotal(t)) * 100)) : 0}%`, background: t.kind === 'rebuild_failed' ? STATUS.needs_action.bg : STATUS.rebuilding.bg, borderRight: `2px solid ${INK}` }} />
                 </div>
-                <p style={{ margin: 0, fontSize: 13 }}>{t.kind === 'rebuild_failed' ? `Stopped at chunk ${formatInt(t.chunks ?? 0)} of ~${formatInt(t.chunks_total)}: ${t.detail ?? 'unknown error'}` : d.why.replace('Backfill · ', '')}</p>
+                <p style={{ margin: 0, fontSize: 13 }}>{t.kind === 'rebuild_failed' ? `Stopped at chunk ${formatInt(t.chunks ?? 0)} of ~${formatInt(chunkTotal(t))}: ${t.detail ?? 'unknown error'}` : d.why.replace('Backfill · ', '')}</p>
               </Section>
             ) : null}
 

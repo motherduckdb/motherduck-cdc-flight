@@ -16,7 +16,7 @@ import { GuidePanel, OpsDatabase } from '../screens/agent';
 import { auditNext } from '../panel';
 import { caps, card, CARD, INK, MONO, MUTED, PAGE, pill, RULE, STATUS } from '../theme';
 import { buttonsFor, nextStep, reachConfig, reachFact, setupRow, stopIndex, STOPS, type SetupRow } from './model';
-import { ACTOR, checkWould, NEXT_ACTOR, NO_SETUP, OPEN_SETUP, OPEN_SOURCE, reachFailed, REACH_LABEL, REACH_RUNNING, REACH_TIMED_OUT, reachPassed, settingUp, STATE_LABEL, startWould, STOP_LABELS } from './text';
+import { ACTOR, checkWould, NEXT_ACTOR, NO_SETUP, OPEN_SETUP, OPEN_SOURCE, reachFailed, REACH_LABEL, REACH_RUNNING, REACH_TIMED_OUT, reachPassed, settingUp, STATE_LABEL, startWould, STOP_LABELS, checkValue } from './text';
 
 /**
  * Every source's setup. An ops db from before the Setup Flight has no cdc_ops.setup: the
@@ -99,7 +99,7 @@ export function SetupPage() {
           {statePill(r)}
           {r.stop === 'done' ? <button type="button" onClick={() => v.go('source', r.source)} style={LINK_BUTTON}>{OPEN_SOURCE}</button> : null}
         </div>
-        <ol aria-label="Stops" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+        <ol aria-label="Steps" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
           {STOPS.map((s, i) => {
             const state = at === null ? 'upcoming' : i < at ? 'past' : i === at ? (r.state === 'failed' ? 'failed' : 'current') : 'upcoming';
             return (
@@ -131,7 +131,7 @@ function Facts({ r }: { r: SetupRow }) {
           {r.checks.map((c) => (
             <div key={c.id} style={{ display: 'flex', gap: 8, alignItems: 'baseline' }}>
               <dt style={{ fontFamily: MONO, fontSize: 12 }}>{c.id}</dt>
-              <dd style={{ margin: 0, fontSize: 12, color: c.ok ? INK : '#B3261E' }}>{c.ok ? 'ok' : 'to fix'}{c.value ? ` · ${c.value}` : ''}</dd>
+              <dd style={{ margin: 0, fontSize: 12, color: c.ok ? INK : '#B3261E' }}>{c.ok ? 'ok' : 'to fix'}{c.value ? ` · ${checkValue(c.id, c.value)}` : ''}</dd>
             </div>
           ))}
         </dl>

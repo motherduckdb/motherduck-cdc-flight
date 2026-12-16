@@ -116,3 +116,9 @@ test('the agent cue: the suggested option’s action, none for a type change', (
   const fresh = t({ status: 'needs_action', kind: 'not_started', state: null, capture_mode: 'append', detail: null });
   assert.equal(cueSpec(fresh, fixOptions(fresh))?.action, 'start-from-log');
 });
+
+test('a table waiting for its first copy: nothing runnable but Remove', () => {
+  const opts = fixOptions(t({ kind: 'first_copy', status: 'rebuilding', state: 'not_started' }));
+  assert.deepEqual(names(opts), ['Retry (na)', 'Quarantine (na)', 'Resync (na)', 'Remove']);
+  assert.equal(opts[2].na, 'A table with no replica yet can’t use the "Resync" action: the backfill Flight starts its first copy.');
+});

@@ -245,19 +245,19 @@ export const askLostColumns = (table: string) =>
 
 // ── Setup ─────────────────────────────────────────────────────────────────────
 
-/** The setup guide's walkthrough (DRAFT, for the user): stops 0, A, B and C, which actions,
+/** The setup guide's walkthrough (steps 1 to 4, approved 2026-12-16): which actions,
  * and who acts. The agent delivers what this Dive can't show (the checklist, the script and
  * the secret link are owner-only); the Dive's Setup page runs "Test the connection", "Check
  * the database" and "Plan and start". */
 export const SETUP_WALKTHROUGH =
-  'Setting up a source takes four stops, driven by the org\'s "Setup" Flight (one per org, owned by the owner; its '
-  + 'actions take CDC_SOURCE_ID). Stop 0, the owner: ask the setup questions in this chat and show what setup will '
+  'Setting up a source takes four steps, driven by the org\'s "Setup" Flight (one per org, owned by the owner; its '
+  + 'actions take CDC_SOURCE_ID). Step 1, the owner: ask the setup questions in this chat and show what setup will '
   + 'store. If the "Setup" Flight is registered, after the owner says yes, run bootstrap, then '
   + 'draft (a dry run, then the real run). If it isn\'t registered, create nothing: tell the owner it\'s missing, and '
-  + 'that docs/setup.md\'s stop 0 recreates it from the published stub, with an agent using the MotherDuck connector or '
-  + 'the CLI. Give the owner draft\'s checklist, script and secret link from the run\'s own result. Stop A, an admin: the server '
-  + 'checklist and one restart; then run reach. Stop B, the DBA: the script, then the password typed into the secret '
-  + 'form; then check (a dry run, then the real run). Stop C, the owner: start\'s dry run is the plan; show its plan '
+  + 'that docs/setup.md\'s step 1 recreates it from the published stub, with an agent using the MotherDuck connector or '
+  + 'the CLI. Give the owner draft\'s checklist, script and secret link from the run\'s own result. Step 2, a server admin: the server '
+  + 'checklist and one restart; then run reach. Step 3, the DBA: the script, then the password typed into the secret '
+  + 'form; then check (a dry run, then the real run). Step 4, the owner: start\'s dry run is the plan; show its plan '
   + 'lines whole, and run start only after the owner says yes in this chat. When unsure where a setup stands, run '
   + 'status with no CDC_SOURCE_ID.';
 

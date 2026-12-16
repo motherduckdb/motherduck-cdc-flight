@@ -145,7 +145,8 @@ what moves a table between them, are in [tables.md](tables.md#table-states).
 | Needs action | `needs_resync` otherwise | Needs resync: {detail} |
 | Paused | paused (Needs action within 24 h of its pin's estimated expiry) | Paused · retention expires in {left} · Paused by {who} {ts} · est. expiry {ts} |
 | Needs action | no replica yet: its first copy failed | Rebuild failed: {detail} |
-| Needs action | no replica yet: registered, no generation (`apply_runs` `awaiting_generation`, a refused first snapshot, or a current `not_started` row) | Not started: {refusal} |
+| Rebuilding | no replica yet: registered, no generation and no refused first snapshot, within 30 minutes of its first `apply_runs` `awaiting_generation` row (setup's start starts the backfills right after its first apply) | Waiting for its first copy |
+| Needs action | no replica yet otherwise: a refused first snapshot, or registered with no generation past those 30 minutes (`apply_runs` `awaiting_generation`, or a current `not_started` row) | Not started: {refusal} |
 | Unknown | an apply state the Dive doesn't know | Unknown state: {state} |
 | Waiting | its source's sync stopped: ingest or apply failed or stale ([Health](#health)), slot lost or missing, or source deleted | Source sync stopped |
 | Stale | not caught up for longer than apply's own staleness limit (Needs action past 24 h) | Stale over {age} |
@@ -177,7 +178,8 @@ what moves a table between them, are in [tables.md](tables.md#table-states).
   that clears by itself.
 - **Behind by** is ingest's `durable_through_commit_ts` minus the table's
   `applied_through_commit_ts`. Each counts only when its `(epoch, lsn)` pair is the row's own
-  position; otherwise it is unknown, which never reads stale, and Last updated reads "unknown".
+  position; otherwise it is unknown, which never reads stale, and Last updated reads "unknown"
+  ("after the first copy" for a table with no replica yet, while its first copy waits or runs).
 - **Who** paused a table or started a rebuild comes from the newest real-run `audit` row of
   that action (a recovery's rebuilds: `recover-slot` or `resync-all`), shown as the user name
   before the @.

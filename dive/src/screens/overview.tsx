@@ -217,7 +217,7 @@ function SourceCard({ s, tables, head, marks, only, readOnly, collapsedOnly = fa
 /** The owner's row button (the design's Fix / Resume / Enable): it opens the drawer, whose
  * options preview the action. */
 export const rowActionLabel = (t: TableRow): string =>
-  t.kind === 'paused' ? 'Resume' : t.kind === 'not_enabled' ? 'Enable' : t.kind === 'rebuilding' ? 'Progress' : t.kind === 'stale' ? 'Details' : 'Fix';
+  t.kind === 'paused' ? 'Resume' : t.kind === 'not_enabled' ? 'Enable' : t.kind === 'rebuilding' || t.kind === 'first_copy' ? 'Progress' : t.kind === 'stale' ? 'Details' : 'Fix';
 const rowAction = (st: string) => ({ ...caps(12, 0.1), padding: '7px 14px', border: `2px solid ${INK}`, borderRadius: 999, color: INK, background: st === 'needs_action' ? STATUS.needs_action.bg : st === 'stale' || st === 'paused' ? STATUS.stale.bg : CARD });
 
 /** Unknown states have no designed pill yet (open item): plain grey, labelled. */
