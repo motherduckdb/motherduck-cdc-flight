@@ -123,6 +123,9 @@ export const STOP_UNREGISTERED = 'To stop instead, ask the agent beside this Div
 /** The next step, by stop, state and code (DRAFT). `{secret}` and `{items}` are filled in. */
 export const NEXT: Record<string, string> = {
   s0_answers: 'The owner answers the setup questions with the agent beside this Dive, which then drafts the setup.',
+  // check sent a read replica's setup back to the answers (APPROVED, user 2026-12-16)
+  wrong_host_primary: 'The check reached a primary, not a read replica. The owner drafts the setup again with the read replica instance’s own endpoint as the host (the agent beside this Dive does it).',
+  wrong_host_endpoint: 'The host in the answers isn’t one read replica instance’s own endpoint: a cluster, reader or proxy endpoint may move to another instance. The owner drafts the setup again with the read replica instance’s own endpoint as the host (the agent beside this Dive does it).',
   a_server: 'A server admin applies the server checklist (the agent beside this Dive has it) and restarts the server. Then use "Test the connection".',
   // a read replica's (APPROVED, user 2026-12-15)
   a_server_replica: 'An admin makes the server checklist’s changes on both instances: the primary and the read replica. Then use "Test the connection".',
@@ -152,6 +155,8 @@ export const backfillProgress = (n: number, m: number) =>
 export const RESULT: Record<string, string> = {
   check_ok: 'The database is ready. Use "Plan and start" to see the plan.',
   check_failed: 'The check found items to fix. This page lists them.',
+  // APPROVED, user 2026-12-16
+  check_wrong_host: 'The host in the answers isn’t the read replica instance’s own endpoint. This page says what to do.',
   check_waiting: 'The check is still running. Use "Check the database" again in a minute.',
   back_to_a: 'The server settings need fixing first. This page lists them.',
   slot_leftover: 'A replication slot from an earlier setup exists on the server. This page says what to do.',

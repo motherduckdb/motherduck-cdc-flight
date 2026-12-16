@@ -280,3 +280,15 @@ test('the steps are numbered 1 to 4, and check counts read in words', () => {
   assert.equal(checkValue('tables', '2/2'), '2 of 2 ready');
   assert.equal(checkValue('wal_cap', '5GB'), '5GB');
 });
+
+test('a wrong host sends setup back to the answers, and the Dive says which (APPROVED, 2026-12-16)', () => {
+  const fail = (id: string) => JSON.stringify([{ id: 'version', ok: true, value: '17' }, { id, ok: false, value: null }]);
+  const primary = setupRow(row({ state: 'failed', code: 'check_wrong_host', checks: fail('replica') }));
+  const endpoint = setupRow(row({ state: 'failed', code: 'check_wrong_host', checks: fail('endpoint') }));
+  assert.equal(nextStep(primary), 'The check reached a primary, not a read replica. The owner drafts the setup again with the read replica instance’s own endpoint as the host (the agent beside this Dive does it).');
+  assert.equal(nextStep(endpoint), 'The host in the answers isn’t one read replica instance’s own endpoint: a cluster, reader or proxy endpoint may move to another instance. The owner drafts the setup again with the read replica instance’s own endpoint as the host (the agent beside this Dive does it).');
+  // an older Flight's check_failed at the answers reads as before
+  assert.equal(nextStep(setupRow(row({ state: 'failed', code: 'check_failed', checks: fail('replica') }))), NEXT.s0_answers);
+  const c = resultView({ kind: 'finished', step: 'run', outcome: 'ok', result: { status: 'done', code: 'check_wrong_host' }, message: '' }, { action: 'check', verb: 'check' });
+  assert.match(JSON.stringify(c), /The host in the answers isn’t the read replica instance’s own endpoint\. This page says what to do\./);
+});

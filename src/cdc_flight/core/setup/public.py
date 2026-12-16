@@ -26,6 +26,9 @@ CODES = (
     "secret_missing",
     "check_ok",
     "check_failed",
+    # check sent a read replica's setup back to the answers: the host answered is a primary, or not
+    # one instance's own endpoint (the Dive says which from the check items).
+    "check_wrong_host",
     "slot_leftover",
     "check_waiting",
     "back_to_a",

@@ -3,6 +3,11 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## Unreleased
+
+- The operations Dive says what to do when setup's check finds that the host answered isn't the read replica
+  instance's own endpoint.
+
 ## 0.5.1
 
 0.5.1 lets setup take a source from an Amazon RDS for PostgreSQL read replica
