@@ -11,7 +11,7 @@ import datetime
 
 SOURCE = "https://motherduck.com/docs/concepts/compute/flights/#connecting-to-external-systems"
 CHECKED = datetime.date(2026, 12, 16)
-CHECKED_FOR = "0.5.1"
+CHECKED_FOR = "0.5.2"
 
 ADDRESSES = {
     "us-east-1": ("54.145.91.19", "32.195.40.107"),
