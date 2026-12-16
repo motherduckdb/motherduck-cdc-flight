@@ -29,12 +29,13 @@ import binascii
 import hashlib
 import os
 import re
-import select
 import socket
 import struct
 import sys
 import threading
 import time
+
+from cdc_flight.core.runtime import fdwait
 
 KEY_SUFFIX = "SSH_PRIVATE_KEY"
 TIMEOUT = 10  # seconds: TCP connect, key exchange, auth, each channel open
@@ -400,21 +401,24 @@ class Tunnel:
 
     def _pump(self, client, chan):
         ends = {client: chan, chan: client}
+        poller = fdwait.Poller(ends)  # poll, not select: either end's fd may be 1024 or higher
         try:
             while ends and not self._closing.is_set():
-                ready, _, _ = select.select(list(ends), [], [], 1.0)
-                for source in ready:
+                for source in poller.ready(1.0):
+                    if source not in ends:
+                        continue
                     data = source.recv(65536)
                     target = ends[source]
                     if data:
                         target.sendall(data)
                         continue
                     del ends[source]
+                    poller.remove(source)
                     if target is chan:
                         chan.shutdown_write()
                     else:
                         target.shutdown(socket.SHUT_WR)
-        except (OSError, EOFError, ValueError):
+        except (OSError, EOFError):
             pass
         except Exception:  # noqa: BLE001 - a paramiko error ends this connection only
             pass

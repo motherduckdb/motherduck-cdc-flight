@@ -13,7 +13,6 @@ an upload runs on another thread's connection) go out without it. A stale worker
 risk is a first status on a slot or a new value, and both are fenced.
 """
 
-import select
 import struct
 import time
 from dataclasses import dataclass
@@ -23,6 +22,7 @@ from psycopg import pq
 from psycopg2.extensions import make_dsn
 
 from cdc_flight.core.errors import SlotUnusable
+from cdc_flight.core.runtime import fdwait
 from cdc_flight.sources.postgres.capture import race_message
 
 PG_EPOCH_US = 946_684_800_000_000  # 2000-01-01 in Unix microseconds
@@ -79,10 +79,10 @@ def connect(conninfo, timeout):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
-        if status == pq.PollingStatus.READING:
-            select.select([conn.socket], [], [], remaining)
-        else:
-            select.select([], [conn.socket], [], remaining)
+        try:
+            fdwait.wait(conn.socket, write=status != pq.PollingStatus.READING, timeout=remaining)
+        except OSError:
+            break  # the caller checks the connection's status
         status = pq.PollingStatus(conn.connect_poll())
     return conn
 
@@ -131,17 +131,17 @@ class ReplicationStream:
         self._send_status()
 
     def _result(self):
-        """The next result, waited for with select: psycopg's blocking get_result holds the
+        """The next result, waited for with poll: psycopg's blocking get_result holds the
         GIL while it waits, which would stall an SSH tunnel's forward (see connect)."""
         try:
             while self.conn.flush() == 1:
-                select.select([], [self.fileno()], [])
+                fdwait.wait(self.fileno(), write=True)
             while True:
                 self.conn.consume_input()
                 if not self.conn.is_busy():
                     return self.conn.get_result()
-                select.select([self.fileno()], [], [])
-        except psycopg.Error:
+                fdwait.wait(self.fileno())
+        except (psycopg.Error, OSError):
             raise ReplicationError("the replication connection failed") from None
 
     def acknowledge(self, lsn):
@@ -192,7 +192,11 @@ class ReplicationStream:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
-            select.select([self.fileno()], [], [], remaining)
+            try:
+                fdwait.wait(self.fileno(), timeout=remaining)
+            except OSError:
+                self.streaming = False
+                raise ReplicationError("the replication connection failed") from None
 
     def _buffered(self):
         """The next XLogData among the complete messages libpq already holds, answering
@@ -242,12 +246,12 @@ class ReplicationStream:
                     if size < -1:
                         return
                     if size == 0:
-                        select.select([self.fileno()], [], [], deadline - time.monotonic())
+                        fdwait.wait(self.fileno(), timeout=deadline - time.monotonic())
                 # Drain the results of the finished copy (command complete).
                 while time.monotonic() < deadline:
                     self.conn.consume_input()
                     if self.conn.is_busy():
-                        select.select([self.fileno()], [], [], deadline - time.monotonic())
+                        fdwait.wait(self.fileno(), timeout=deadline - time.monotonic())
                     elif self.conn.get_result() is None:
                         break
                 self.streaming = False
