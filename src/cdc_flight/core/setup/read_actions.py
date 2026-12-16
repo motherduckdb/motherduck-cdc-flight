@@ -9,6 +9,7 @@ run's log) and, when the source's public progress changes, its `cdc_ops.setup` u
 entry runs through public.py.
 """
 
+import dataclasses
 import json
 from dataclasses import dataclass, field
 
@@ -150,6 +151,7 @@ class Deploy:
     delete_flight: object = None  # (flight id, name) -> "deleted" | "missing" | "skipped:<why>"
     registered: object = None  # (source_id) -> bool: a `source` row exists in its store
     egress: object = None  # (region) -> tuple of IPv4 addresses, or None
+    org_region: object = None  # () -> the org's MotherDuck region (md_user_info()), or None
     generate: object = None  # (answers) -> {script, checklist}; ValueError refuses
     provider_ca: object = None  # (provider) -> the provider CA's PEM text, or None
     finalize: object = None  # (source_id, draft, tables) -> the new draft's sha256
@@ -228,6 +230,14 @@ def draft(ctx, inputs, *, decide):
         return _refused_answers(str(exc))  # names the field, never its value
     if answers.source_id != inputs.source_id:
         return _refused_answers("source_id: must equal CDC_SOURCE_ID")
+    # No region in the answers: the org's own, so the checklist's network item lists its Flight
+    # addresses. It's stored with the answers (check's egress reads it there).
+    filled = {}
+    if answers.region is None and ctx.deploy.org_region:
+        region = ctx.deploy.org_region()
+        if region and setup_answers.REGION.fullmatch(region):
+            filled = dict(region=region)
+            answers = dataclasses.replace(answers, region=region)
     if answers.provider == "self_managed":
         # The refusal writes the source's public setup row; discard removes it.
         text = (
@@ -243,7 +253,7 @@ def draft(ctx, inputs, *, decide):
         made = ctx.deploy.generate(answers)
     except ValueError as exc:
         return _refused_answers(str(exc))
-    plain = dict(inputs.answers)
+    plain = dict(inputs.answers, **filled)
     digest = store.draft_sha256(plain, None, {}, made["script"])
     slug = answers.org_slug
     shown = dict(

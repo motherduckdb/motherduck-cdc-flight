@@ -48,6 +48,8 @@ ACTIONS = {
 SHA256 = re.compile(r"[0-9a-f]{64}")
 SOURCE_ID = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 MAX_ANSWERS = 16 * 1024
+# CDC_BACK_TO's values: the server step, by its id or by its number in docs/setup.md.
+BACK_TO_SERVER = ("A", "2")
 
 
 @dataclass(frozen=True)
@@ -130,8 +132,11 @@ def parse(environ):
         if not isinstance(answers, dict):
             raise InputError("CDC_ANSWERS must be a JSON object")
     back_to = raw["CDC_BACK_TO"] or None
-    if back_to is not None and back_to != "A":
-        raise InputError('CDC_BACK_TO must be "A"')
+    # The server step: "A" (its id) or "2" (its number in docs/setup.md), the same step.
+    if back_to is not None and back_to not in BACK_TO_SERVER:
+        raise InputError('CDC_BACK_TO must be "A" or "2"')
+    if back_to is not None:
+        back_to = "A"
     if (back_to is None) != (raw["CDC_ITEMS"] == ""):
         raise InputError("CDC_BACK_TO and CDC_ITEMS go together")
     if back_to is not None and source is None:

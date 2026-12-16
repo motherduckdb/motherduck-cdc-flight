@@ -11,7 +11,7 @@ import { flightIn, mergeFlights, ORG_WIDE, sourceIds } from './flights.ts';
 import { resultView } from './panel.ts';
 import * as Q from './queries.ts';
 import { buttonsFor, doneList, nextStep, planGroups, reachConfig, reachFact, setupRow, stopIndex, walWarning } from './setup/model.ts';
-import { backfillProgress, backfillUnconfirmed, checkWould, slotPossible, WAL_WARNING_POSSIBLE, failedText, NEXT, REACH_FAILED, reachFailed, reachPassed, STOP_REGISTERED, STOP_UNREGISTERED, WAL_WARNING } from './setup/text.ts';
+import { backfillProgress, backfillUnconfirmed, checkValue, checkWould, STOP_LABELS, slotPossible, WAL_WARNING_POSSIBLE, failedText, NEXT, REACH_FAILED, reachFailed, reachPassed, STOP_REGISTERED, STOP_UNREGISTERED, WAL_WARNING } from './setup/text.ts';
 
 /** A setupStatus row (src/queries.ts), as the query returns it. */
 const row = (over: Record<string, unknown>) => ({
@@ -139,7 +139,7 @@ test('the plan lines group by kind at the first ": "', () => {
     'flight: "Ingest" Flight: create (schedule */3 * * * *, on after preflight)',
     'slot: creates the slot md_cdc_shop, which holds WAL until the ingest Flight reads it',
     'flight: "Apply" Flight: create',
-    'check: wal_level=logical; slots 8/10 free; egress=match',
+    'check: wal_level logical; slots 8 of 10 free; egress match',
     'something new',
   ]);
   assert.deepEqual(groups.map((g) => [g.kind, g.label, g.lines.length]), [['flight', 'Flights', 2], ['slot', 'Replication slot', 1], ['check', 'Check', 1], ['', '', 1]]);
@@ -268,4 +268,15 @@ test('a read replica setup: its next steps, its failed-start texts, and its wait
   assert.equal(nextStep(failed('start_failed_slot_wait_short', none)),
     'Setup stopped at preflight: this run had too little time left to wait for the slot on the read replica. Use "Plan and start" again. Already done: the Flights. '
     + STOP_UNREGISTERED);
+});
+
+test('the steps are numbered 1 to 4, and check counts read in words', () => {
+  // the drill3 batch (approved wording, 2026-12-16)
+  assert.deepEqual(Object.values(STOP_LABELS), [
+    'Step 1 · The answers', 'Step 2 · The server', 'Step 3 · The database and the secret', 'Step 4 · Approval and start',
+  ]);
+  assert.equal(checkValue('slots', '20/20'), '20 of 20 free');
+  assert.equal(checkValue('senders', '35/35'), '35 of 35 free');
+  assert.equal(checkValue('tables', '2/2'), '2 of 2 ready');
+  assert.equal(checkValue('wal_cap', '5GB'), '5GB');
 });

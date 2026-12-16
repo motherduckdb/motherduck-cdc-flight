@@ -83,7 +83,7 @@ test('the Overview without cdc_ops.setup, or before it answers: no card and no e
 test('the Setup page: the owner gets the stop\'s buttons; any other viewer sees progress only', () => {
   const owner = render('page', 'owner', { data: ROWS });
   assert.match(owner, /Setting up setup_b_secret/);
-  assert.match(owner, /Stop 0 · Answers.*Stop A · The server.*Stop B · The database and the secret.*Stop C · Approval and start/);
+  assert.match(owner, /Step 1 · The answers.*Step 2 · The server.*Step 3 · The database and the secret.*Step 4 · Approval and start/);
   assert.ok(owner.includes(NEXT.b_secret.replace('{secret}', 'cdc_setup_b_secret_pg')));
   assert.match(owner, new RegExp(REACH_LABEL));
   assert.match(owner, /Check the database/);

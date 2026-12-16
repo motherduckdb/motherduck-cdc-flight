@@ -91,6 +91,17 @@ def test_every_run_sends_every_key_and_a_fresh_request_id():
     assert con.runs[0]["CDC_REQUEST_ID"] != con2.runs[0]["CDC_REQUEST_ID"]
 
 
+def test_back_to_takes_the_server_steps_number_or_id_and_sends_a():
+    """Step 2 (docs/setup.md's number) and A (its id) are the same step; the run gets "A", which
+    a Flight of an earlier release also knows."""
+    for given in ("2", "A"):
+        con = Con([ok({"status": "done", "code": "back_to_a"})])
+        code, _ = cli(["status", "--source", "shop", "--back-to", given, "--items", "slots"], con)
+        assert code == 0 and sent(con, "CDC_BACK_TO") == ["A"]
+    with pytest.raises(SystemExit):
+        cli(["status", "--source", "shop", "--back-to", "B", "--items", "slots"], Con([]))
+
+
 def test_start_is_two_invocations_the_plan_then_the_approved_run():
     plan = {
         "status": "would", "run_id": "run-1", "confirm": "a" * 64,

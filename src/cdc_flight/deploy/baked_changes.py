@@ -243,6 +243,11 @@ def connect_changes(live_code, d):
     return items, []
 
 
+def is_create_warning(text):
+    """Whether `text` is create_warning's (any secret): setup's plan leaves it out."""
+    return text.startswith(CREATE_SPLIT_WARNING.split("{name}", 1)[0])
+
+
 def create_warning(d):
     """The warning on a new password-only source's first created source Flight, or ''."""
     new = connect_of(d.source_code)

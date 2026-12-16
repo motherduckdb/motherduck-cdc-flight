@@ -382,6 +382,25 @@ def make_finalize(con, user, org):
     return finalize
 
 
+def make_org_region(con):
+    """The org's MotherDuck region, from md_user_info()'s `region` column, or None (no such
+    column, or the read fails: the draft then keeps no region, as before)."""
+
+    def org_region():
+        try:
+            cur = con.execute("SELECT * FROM md_user_info()")
+            names = [d[0] for d in cur.description]
+            row = cur.fetchone()
+        except Exception:  # noqa: BLE001 - optional: a draft without it still works
+            return None
+        if row is None or "region" not in names:
+            return None
+        value = row[names.index("region")]
+        return value if isinstance(value, str) else None
+
+    return org_region
+
+
 def deploy_steps(
     con, user, *, tls_probe, org, heartbeat_statement=None, publication_drop_statement=None,
     role_drop_statement=None, create_preflight=None, egress=None, run_id=None, source_id=None,
@@ -404,6 +423,7 @@ def deploy_steps(
         delete_flight=make_delete_flight(con, user),
         registered=make_registered(con),
         egress=egress or egress_table.addresses,
+        org_region=make_org_region(con),
         tls_probe=tls_probe,
         heartbeat_statement=heartbeat_statement,
         publication_drop_statement=publication_drop_statement,
@@ -510,7 +530,7 @@ def make_plan(con, md=None):
         Flight created or kept with no schedule), with no file diff (its text names hosts): the
         digest, the steps as structured values, refusals, the one-line deploy-file status, the
         real file's ingest cron, the slot and the keyed tables."""
-        from cdc_flight.deploy import deploy_flights, origin
+        from cdc_flight.deploy import baked_changes, deploy_flights, origin
 
         _, real = _loaded(draft)
         _, src = _loaded(draft, held=disable_ingest)
@@ -540,7 +560,11 @@ def make_plan(con, md=None):
                     action=x["action"],
                     fields=list(x.get("fields") or []),
                     changes=list(x.get("changes") or []),
-                    warnings=list(x.get("warnings") or []),
+                    # Not the new source's "set it before the first run": setup's check
+                    # already ran a Flight with that secret.
+                    warnings=[
+                        w for w in x.get("warnings") or () if not baked_changes.is_create_warning(w)
+                    ],
                 )
                 for x in steps
             ],  # fmt: skip

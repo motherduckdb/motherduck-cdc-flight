@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFacts, byProblem, typeChangeText, typeChanges, conflictReason, details, lastSuccessLine, noSuccess, REPLICA_WAITS, standbyView, type StandbyRow, slotRole, tlsText, isIssue, recovery, sourceHeadline, type SourceRow, type TableRow, usually, wal } from './model.ts';
+import { appendFacts, byProblem, chunkTotal, help, lastUpdated, typeChangeText, typeChanges, conflictReason, details, lastSuccessLine, noSuccess, REPLICA_WAITS, standbyView, type StandbyRow, slotRole, tlsText, isIssue, recovery, sourceHeadline, type SourceRow, type TableRow, usually, wal } from './model.ts';
 
 const T0 = Date.UTC(2026, 10, 9, 21, 6, 41) / 1000;
 const table = (o: Partial<TableRow>): TableRow => ({
@@ -251,4 +251,22 @@ test('a type change names old → new types from schema_diff, else the plain lin
   for (const schema_diff of [null, undefined, JSON.stringify({ missing: [['x', 'VARCHAR']] }), 'not json', 'null', diff([]), diff([{ column: 'note' }])])
     assert.equal(typeChangeText({ detail, schema_diff }), 'A column changed type: note');
   assert.equal(typeChangeText({ detail: null, schema_diff: null }), 'A column changed type: a source column');
+});
+
+test('a table waiting for its first copy reads in progress, with no Last updated yet', () => {
+  // the drill3 batch (approved wording, 2026-12-16)
+  const waiting = table({ status: 'rebuilding', kind: 'first_copy', state: 'not_started', updated_at_s: null });
+  assert.deepEqual(details(waiting), { why: 'Waiting for its first copy', since: '' });
+  assert.equal(help(waiting), 'This table is enabled, but its first copy hasn’t started, so it isn’t in the replica yet.');
+  assert.equal(lastUpdated(waiting), 'after the first copy');
+  assert.equal(lastUpdated(table({ kind: 'rebuilding', state: null, updated_at_s: null })), 'after the first copy');
+  // a resync of a live table with no time: still unknown
+  assert.equal(lastUpdated(table({ kind: 'rebuilding', state: 'live', updated_at_s: null })), 'unknown');
+  assert.equal(lastUpdated(table({ kind: 'stale', updated_at_s: null })), 'unknown');
+});
+
+test('a backfill never shows fewer chunks in total than it has done', () => {
+  assert.equal(chunkTotal({ chunks: 2, chunks_total: 1 }), 2);
+  assert.equal(chunkTotal({ chunks: 14, chunks_total: 22 }), 22);
+  assert.equal(details(table({ kind: 'rebuilding', chunks: 2, chunks_total: 1, since_at_s: T0 }), tz).why, 'Backfill · 2 of ~2 chunks');
 });

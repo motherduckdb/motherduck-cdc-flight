@@ -54,7 +54,7 @@ def test_plan_lines():
         rls_opt_in=["public.shared"],
         check=[
             {"id": "wal_level", "ok": True, "value": "logical"},
-            {"id": "slots", "ok": False, "value": "0/10 free"},
+            {"id": "slots", "ok": False, "value": "0/10"},
         ],
         deploy_file="deploy file: first apply stores revision 1",
     )
@@ -65,7 +65,7 @@ def test_plan_lines():
         "slot: creates the slot md_cdc_shop, which holds WAL until the ingest Flight reads it",
         "backfill: 1. public.orders (about 1,200,000 rows), 2. public.events, deferred",
         "rls: public.shared: every row is mirrored (opted in)",
-        "check: wal_level=logical; slots=0/10 free (not ok)",
+        "check: wal_level logical; slots 0 of 10 free (not ok)",
         "deploy_file: deploy file: first apply stores revision 1",
     ]
     # A Flight's name never appears: only its role.
@@ -89,3 +89,30 @@ def test_plan_lines_carry_changes_and_warnings():
         f'flight: the "Preflight" Flight: create; warning: {w3}',
         'flight: the "Apply" Flight: update: source_code (run logs 7 days -> off)',
     ]
+
+
+def test_a_read_replicas_check_line_reads_in_words():
+    """Drill3's check line, in words: no "None", and counts say free or ready (the user's
+    approved wording, 2026-12-16)."""
+    check = [
+        dict(id="version", ok=True, value="17"), dict(id="encoding", ok=True, value="UTF8"),
+        dict(id="wal_level", ok=True, value="logical"), dict(id="replica", ok=True, value=None),
+        dict(id="feedback", ok=True, value="on"), dict(id="endpoint", ok=True, value=None),
+        dict(id="upstream_slot", ok=True, value=None), dict(id="wal_cap", ok=True, value="5GB"),
+        dict(id="slots", ok=True, value="20/20"), dict(id="senders", ok=True, value="35/35"),
+        dict(id="slot_leftover", ok=True, value=None), dict(id="tables", ok=True, value="2/2"),
+        dict(id="heartbeat", ok=True, value="fresh"), dict(id="rehearsal", ok=True, value=None),
+        dict(id="egress", ok=True, value="match"),
+    ]  # fmt: skip
+    lines = plan_text.plan_lines(
+        steps=[], slot=None, ingest_cron="*/3 * * * *", backfills=[], check=check
+    )
+    assert lines == [
+        "check: version 17; encoding UTF8; wal_level logical; replica ok; feedback on; endpoint ok; "
+        "upstream_slot ok; wal_cap 5GB; slots 20 of 20 free; senders 35 of 35 free; slot_leftover ok; "
+        "tables 2 of 2 ready; heartbeat fresh; rehearsal ok; egress match"
+    ]
+    assert plan_text.check_word(dict(id="rehearsal", ok=False, value=None)) == "rehearsal (not ok)"
+    assert plan_text.check_word(dict(id="tables", ok=False, value="1/2")) == (
+        "tables 1 of 2 ready (not ok)"
+    )

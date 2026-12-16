@@ -3,13 +3,21 @@
 // user before merge. The next step is the Dive's own text, keyed by the row's stop, state and
 // code, never stored.
 
-/** The four stops, as the timeline shows them (DRAFT). */
+/** The four steps, as the timeline shows them (APPROVED, 2026-12-16: numbered 1 to 4). */
 export const STOP_LABELS = {
-  s0: 'Stop 0 · Answers',
-  a: 'Stop A · The server',
-  b: 'Stop B · The database and the secret',
-  c: 'Stop C · Approval and start',
+  s0: 'Step 1 · The answers',
+  a: 'Step 2 · The server',
+  b: 'Step 3 · The database and the secret',
+  c: 'Step 4 · Approval and start',
 } as const;
+
+/** A check's count in words (APPROVED, 2026-12-16): slots and senders "20 of 20 free" (free
+ * out of total), tables "2 of 2 ready"; any other value as it is. */
+const COUNT_WORDS: Record<string, string> = { slots: 'free', senders: 'free', tables: 'ready' };
+export const checkValue = (id: string, value: string): string => {
+  const m = /^(\d+)\/(\d+)$/.exec(value);
+  return m && COUNT_WORDS[id] ? `${m[1]} of ${m[2]} ${COUNT_WORDS[id]}` : value;
+};
 
 /** Who acts next (cdc_ops.setup next_actor; DRAFT). */
 export const ACTOR: Record<string, string> = { owner: 'The owner', admin: 'A server admin', dba: 'The DBA' };

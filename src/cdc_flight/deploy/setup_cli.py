@@ -5,7 +5,7 @@
     cdc-flight-deploy setup reach --source <id>
     cdc-flight-deploy setup check --source <id> [--preview <run id>]
     cdc-flight-deploy setup start --source <id> [--preview <run id> --confirm <digest>]
-    cdc-flight-deploy setup status [--source <id>] [--back-to A --items <id,...>]
+    cdc-flight-deploy setup status [--source <id>] [--back-to 2 --items <id,...>]
     cdc-flight-deploy setup discard --source <id> --confirm "DISCARD <source>" [--preview <run id>]
 
 It runs the Setup Flight in MotherDuck, as the Flights' owner (motherduck_token in the
@@ -33,6 +33,8 @@ KEYS = (
     "CDC_ACTION", "CDC_DRY_RUN", "CDC_PREVIEW_ID", "CDC_REQUEST_ID", "CDC_SOURCE_ID",
     "CDC_CONFIRM", "CDC_ANSWERS", "CDC_VISIBILITY", "CDC_DRAFT_SHA256", "CDC_BACK_TO", "CDC_ITEMS",
 )  # fmt: skip
+# --back-to's values: the server step, by its id or its number (core/setup/inputs.py).
+BACK_TO_SERVER = ("A", "2")
 # The actions with a dry run the next invocation's --preview spends.
 PREVIEWED = ("check", "start", "discard")
 # A run's exit code, as every action Flight sets it.
@@ -258,7 +260,11 @@ def parser():
     p.add_argument("--visibility", choices=("owner", "org"), help="bootstrap: who sees the Dive")
     p.add_argument("--confirm", help="the confirmation text a dry run printed or the action needs")
     p.add_argument("--preview", help="the dry run's run id: makes this the real run")
-    p.add_argument("--back-to", choices=("A",), help="status: send the setup back to stop A")
+    p.add_argument(
+        "--back-to",
+        choices=BACK_TO_SERVER,
+        help="status: send the setup back to step 2, the server (2 or A)",
+    )
     p.add_argument("--items", help="status --back-to: the failing checklist ids, comma-separated")
     p.add_argument(
         "--wait", type=int, default=900, help="seconds to wait for the run (default 900)"
@@ -361,7 +367,8 @@ def main(argv=None, con=None, create=None, out=sys.stdout, sleep=time.sleep):
             config(
                 args.action,
                 source=args.source or "",
-                back_to=args.back_to or "",
+                # "A" for either spelling: a Flight of an earlier release knows only "A".
+                back_to="A" if args.back_to else "",
                 items=args.items or "",
             )
         ]

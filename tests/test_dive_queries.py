@@ -2309,6 +2309,13 @@ def test_append_and_catalog_hold_states(tmp_path):
             "INSERT INTO apply_runs BY NAME SELECT 'ns2' AS source_id, 'r9' AS run_id, NULL AS table_name,"
             " current_timestamp AS written_at, 'ok' AS status"
         )
+        # fresh: registered by setup's start a minute ago, its backfill not begun: its first
+        # copy. long: the same, but its first awaiting run is past FIRST_COPY_S: not started.
+        con.execute(
+            "INSERT INTO apply_runs BY NAME SELECT 'ap' AS source_id, 'a' || m AS run_id, t AS table_name,"
+            " current_timestamp - INTERVAL (m) MINUTE AS written_at, 'awaiting_generation' AS status"
+            " FROM (VALUES ('public.fresh', 1), ('public.long', 31), ('public.long', 1)) v(t, m)"
+        )
     _, got = read(path, "tableStatus")
     assert [r["kind"] for r in got if r["source_id"] == "ns2"] == ["not_started"]
     assert {r["table_name"]: r["kind"] for r in got if r["source_id"] == "ns"} == {
@@ -2326,6 +2333,8 @@ def test_append_and_catalog_hold_states(tmp_path):
         "typ": ("needs_action", "type_changed", "type_changed"),
         "ident": ("needs_action", "append_invalid", None),
         "new": ("needs_action", "not_started", None),
+        "fresh": ("rebuilding", "first_copy", None),
+        "long": ("needs_action", "not_started", None),
         "first": ("needs_action", "rebuild_failed", None),
         # live: no apply run rows here, so their source reads as stopped
         "facts": ("waiting", "waiting", None),
