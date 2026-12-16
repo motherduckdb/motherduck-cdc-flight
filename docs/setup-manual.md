@@ -138,7 +138,7 @@ for step 4's links.
    snapshot copy, and the brief capability probes).
 3. **Network.** The security group (or firewall) admits connections on 5432, to the
    direct endpoint, from MotherDuck's Flight egress addresses for the org's region. These
-   are two fixed IPs per region, listed in MotherDuck's docs:
+   are fixed IPs per region (two in an AWS region, four in an Azure region), listed in MotherDuck's docs:
    [Connecting to external systems](https://motherduck.com/docs/concepts/compute/flights/#connecting-to-external-systems).
    Flights connect over IPv4 only: an endpoint with only an IPv6 address can't be reached.
    Also admit the agent's own machine for step 5's read-only checks, or skip those and

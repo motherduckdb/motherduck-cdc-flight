@@ -6,6 +6,7 @@ way psql would run it, with the gates and the "yes" read by the test; its psql m
 are checked as text."""
 
 import contextlib
+import dataclasses
 import ipaddress
 import re
 import tomllib
@@ -131,8 +132,11 @@ def test_the_egress_table_is_checked_for_this_release():
 def test_the_egress_addresses_are_public_ipv4():
     assert egress.ADDRESSES
     for region, addrs in egress.ADDRESSES.items():
-        assert re.fullmatch(r"[a-z]{2}-[a-z]+-\d", region)
-        assert len(addrs) == 2
+        # Every listed region is a valid answer.
+        assert setup_answers.REGION.fullmatch(region), region
+        aws = re.fullmatch(r"[a-z]{2}-[a-z]+-\d", region)
+        assert len(addrs) == (2 if aws else 4), region  # MotherDuck's page: 2 per AWS, 4 per Azure
+        assert len(set(addrs)) == len(addrs), region
         for a in addrs:
             ip = ipaddress.ip_address(a)
             assert ip.version == 4 and ip.is_global, (region, a)
@@ -166,6 +170,34 @@ def test_an_unlisted_region_points_to_motherducks_page():
     )
     assert egress.SOURCE in text and "port 5432" in text
     assert not re.search(r"\d+\.\d+\.\d+\.\d+", text)
+
+
+@pytest.mark.parametrize(
+    "region, addrs",
+    [
+        ("eastus", "20.121.39.72, 20.121.39.73, 20.121.39.74, 20.121.39.75"),
+        ("uksouth", "20.68.3.212, 20.68.3.213, 20.68.3.214, 20.68.3.215"),
+    ],
+)
+def test_an_azure_region_is_an_answer_and_lists_its_four_addresses(region, addrs):
+    a = answers(region=region)
+    assert a.region == region
+    text = pg_setup.checklist(a, egress.addresses(a.region))[-1].text
+    assert text.endswith(f"for the region {region}: {addrs}.")
+
+
+def test_no_region_says_how_to_find_it_never_none():
+    a = answers(region=None)
+    assert a.region is None
+    for mode, to in (("primary", ""), ("replica", " to the read replica")):
+        a = dataclasses.replace(a, mode=mode)
+        text = pg_setup.network_text(a, egress.addresses(a.region))
+        assert text == (
+            "Setup couldn't read the org's MotherDuck region. Find it with SELECT region FROM "
+            "md_user_info(), and its Flight addresses on MotherDuck's page \"Connecting to external "
+            f'systems" ({egress.SOURCE}), and allow connections{to} on port 5432 from those addresses.'
+        )
+        assert "None" not in text
 
 
 REPLICA_HOST = "shop-replica.abc123.us-east-1.rds.amazonaws.com"
