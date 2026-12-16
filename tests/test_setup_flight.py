@@ -652,6 +652,34 @@ def test_draft_fills_in_the_orgs_region_when_the_answers_dont_give_it(md):
     assert current(md)["answers"]["region"] == "us-east-1"
 
 
+@pytest.mark.parametrize("org_region", ["eastus", "uksouth"])
+def test_draft_fills_in_an_azure_orgs_region(md, monkeypatch, org_region):
+    """An org in an Azure region: draft fills in its region and lists its four addresses."""
+    from cdc_flight.core.setup import egress
+
+    monkeypatch.setitem(globals(), "ORG_REGION", org_region)
+    assert bootstrap(md)[0] == 0
+    store_draft(md, answers={k: v for k, v in ANSWERS.items() if k != "region"})
+    stored = current(md)
+    assert stored["answers"]["region"] == org_region
+    network = next(i for i in stored["checklist"] if i["id"] == "network")["text"]
+    addrs = egress.addresses(org_region)
+    assert len(addrs) == 4 and f"for the region {org_region}: {', '.join(addrs)}." in network
+
+
+def test_draft_with_an_unreadable_org_region_says_how_to_find_it(md, monkeypatch):
+    """md_user_info() returns a region setup doesn't recognise: no region is stored, and the
+    network item says how to find it instead of naming the region "None"."""
+    monkeypatch.setitem(globals(), "ORG_REGION", "azure-east-us")
+    assert bootstrap(md)[0] == 0
+    store_draft(md, answers={k: v for k, v in ANSWERS.items() if k != "region"})
+    stored = current(md)
+    assert stored["answers"].get("region") is None
+    network = next(i for i in stored["checklist"] if i["id"] == "network")["text"]
+    assert network.startswith("Setup couldn't read the org's MotherDuck region.")
+    assert "None" not in network
+
+
 def test_the_slug_fills_the_secret_link_and_the_public_record(md):
     assert bootstrap(md)[0] == 0
     store_draft(md, answers=dict(ANSWERS, org_slug="acme"))
