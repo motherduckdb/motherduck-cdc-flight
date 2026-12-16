@@ -17,6 +17,9 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   number (4713 BC became 4713 AD) without an error, failed the backfill, or held the table. If a mirrored table may
   hold BC values, see [docs/upgrading.md](docs/upgrading.md#upgrading-to-052-bc-dates-and-timestamps) after you
   upgrade: it lists each case.
+- A run that holds more than 1024 open files no longer drops its connections through an SSH tunnel or fails its
+  replication connection. The Flights waited on those connections with `select()`, which can't watch a file
+  numbered 1024 or higher, and now use `poll()`.
 
 ## 0.5.1
 
