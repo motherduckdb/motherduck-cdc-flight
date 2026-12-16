@@ -1,31 +1,40 @@
 # Setting up a new source
 
-Setting up a PostgreSQL source takes four stops. The org's "Setup" Flight does the work in MotherDuck: it stores
+Setting up a PostgreSQL source takes four steps. The org's "Setup" Flight does the work in MotherDuck: it stores
 the answers, generates the server checklist and the DBA script, tests the connection, checks the database, and
 at the end deploys and starts the source's Flights. Setup's work runs in MotherDuck: no step needs a file kept on
 your machine, and no setup tool ever sees the database role's password.
 
-| Stop | Who | What |
+| Step | Who | What |
 | --- | --- | --- |
-| [0. The answers](#stop-0-the-answers) | the owner, with an agent | answer the setup questions; create the "Setup" Flight, the databases and the Dive |
-| [A. The server](#stop-a-the-server) | a server admin | the server settings, one restart, and the inbound rule; then test the connection |
-| [B. The database and the secret](#stop-b-the-database-and-the-secret) | the DBA | run the setup script; type the role's password into MotherDuck's secret form; then check the database |
-| [C. Approval and start](#stop-c-approval-and-start) | the owner | read the plan and approve it once |
+| [1. The answers](#step-1-the-answers) | the owner, with an agent | answer the setup questions; create the "Setup" Flight, the databases and the Dive |
+| [2. The server](#step-2-the-server) | a server admin | the server settings, one restart, and the inbound rule; then test the connection |
+| [3. The database and the secret](#step-3-the-database-and-the-secret) | the DBA | run the setup script; type the role's password into MotherDuck's secret form; then check the database |
+| [4. Approval and start](#step-4-approval-and-start) | the owner | read the plan and approve it once |
 
 When the server is already set (a second source on the same server, or a provider whose settings are already
-right), stop A is skipped.
+right), step 2 is skipped.
 
-An agent drives these stops: the agent beside the operations Dive, claude.ai with the MotherDuck connector, or
+An agent drives these steps: the agent beside the operations Dive, claude.ai with the MotherDuck connector, or
 an agent with a shell and [`cdc-flight-deploy setup`](#the-command-line-client). [For agents](#for-agents) has its
 rules.
+
+**Before you start:**
+- Run `bootstrap` and `draft` first, and work from their results: the server checklist and the DBA script `draft`
+  generates are made for this source and this release. Don't set the server up from
+  [setup-manual.md](setup-manual.md) or [read-replica.md](read-replica.md) first: those are the fallback for what
+  setup doesn't cover.
+- The server checklist may need a reboot (on RDS, turning on logical replication or preloading pg_cron does), so ask
+  the server admin for a maintenance window early.
+- The DBA runs the setup script with `psql`, as the master user or another admin.
 
 **Not covered here:** a self-managed server (setup verifies every connection against Amazon RDS's or Supabase's
 CA) and a bastion host: set those up by hand with the [manual setup guide](setup-manual.md). A read replica
 source on Amazon RDS is covered: see [A read replica source](#a-read-replica-source).
 
-## Stop 0. The answers
+## Step 1. The answers
 
-The owner answers seven questions. None of them is secret.
+The owner answers eight questions. None of them is secret.
 
 | Question | Example |
 | --- | --- |
@@ -35,6 +44,7 @@ The owner answers seven questions. None of them is secret.
 | Which schemas or tables | `public` (all its tables), or `public.orders, public.customers` |
 | Primary or read replica | `primary`, or `replica` with the read replica instance's own endpoint as the host ([A read replica source](#a-read-replica-source)) |
 | The source id | `shop` |
+| The org's MotherDuck region | `us-east-1` |
 | Who sees the operations Dive | you only, or your org |
 
 The agent then says what setup creates:
@@ -48,9 +58,47 @@ After the owner says yes, the agent:
 2. runs its `bootstrap` action, which creates `cdc_ops`, `cdc_deploy`, the `cdc_ops` share and the empty
    operations Dive, and registers the "Setup" Flight in `cdc_ops.flights`;
 3. runs `draft` with the answers: it stores them in `cdc_deploy` and generates the server checklist, the DBA
-   script and the secret link. It connects to nothing.
+   script and the secret link. It connects to nothing. With `cdc-flight-deploy setup draft`, both runs happen in one
+   command: the owner's yes to the list above approves them.
 
-`draft`'s result goes to the owner: the checklist is for stop A, the script and the secret link for stop B.
+`draft`'s result goes to the owner: the checklist is for step 2, the script and the secret link for step 3.
+
+### The answers file
+
+`draft` takes the answers as one JSON object: `CDC_ANSWERS`, or the file `cdc-flight-deploy setup draft --answers`
+names. For a read replica source on RDS with two tables:
+
+```json
+{
+  "provider": "rds",
+  "host": "shop-replica.abc123.us-east-1.rds.amazonaws.com",
+  "port": 5432,
+  "database": "shop",
+  "tables": [["public", "orders"], ["public", "customers"]],
+  "mode": "replica",
+  "source_id": "shop",
+  "dive_visibility": "owner",
+  "region": "us-east-1",
+  "org_slug": "acme"
+}
+```
+
+| Key | Value |
+| --- | --- |
+| `provider` | `rds`, `aurora` or `supabase` |
+| `host` | the server's host name, never an IP address |
+| `port` | optional: the port (default 5432) |
+| `database` | the database |
+| `tables` | `[schema, table]` pairs; `["public", "*"]` is every table in `public` |
+| `mode` | optional: `primary` (the default) or `replica` |
+| `source_id` | lowercase letters, digits and `_`, starting with a letter |
+| `dive_visibility` | optional: `owner` (the default) or `org` |
+| `region` | the org's MotherDuck region, such as `us-east-1`: the server checklist's network rule lists that region's Flight addresses |
+| `org_slug` | optional: the org's name in its MotherDuck URLs (`https://app.motherduck.com/org/<org_slug>/…`). With it, `draft` returns a link that opens the secret form; without it, `draft` says where to create the secret. |
+| `role`, `secret` | optional: the database role (default `cdc_<source_id>`) and the MotherDuck secret (default `cdc_<source_id>_pg`) |
+| `rls_opt_in` | optional: `[schema, table]` pairs whose row-level security you choose to read past (every row is mirrored) |
+
+Any other key is refused.
 
 ### The "Setup" Flight
 
@@ -121,7 +169,7 @@ main()
 - **To upgrade it,** run `cdc-flight-deploy setup bootstrap` with the new release's client: it never downgrades
   the Flight. See [upgrading.md](upgrading.md).
 
-## Stop A. The server
+## Step 2. The server
 
 A server admin applies the checklist `draft` generated, usually in a maintenance window:
 
@@ -140,7 +188,7 @@ and the host name. When it passes:
 
 > MotherDuck reached the PostgreSQL server for source <source>, and its certificate matches the host name.
 
-## Stop B. The database and the secret
+## Step 3. The database and the secret
 
 > Run this SQL script as an admin on the database (it's safe to run again). It shows what it will do and asks
 > first. When it asks, set the password for the database role <role>. Then open this MotherDuck secret form:
@@ -152,9 +200,9 @@ and the host name. When it passes:
 - When the secret exists, `check` creates the source's "Preflight" Flight with it and checks the database as the
   role: the server settings, the privileges, and each table's key, identity, TOAST and row-level security. It
   creates nothing on PostgreSQL.
-- If the script stopped with "the server isn't ready", setup goes back to stop A with the failing items.
+- If the script stopped with "the server isn't ready", setup goes back to step 2 with the failing items.
 
-## Stop C. Approval and start
+## Step 4. Approval and start
 
 `start`'s dry run is the plan: every Flight by role with its schedule, the slot, the backfills in order, each
 row-level-security opt-in, and the check's report. The owner reads it whole:
@@ -186,19 +234,21 @@ Then the source appears on the operations Dive's Overview, and its tables fill a
 Setup can capture from an Amazon RDS for PostgreSQL read replica (PostgreSQL 16 or later) instead of the
 primary. Answer `replica`, and give the read replica instance's own endpoint as the host, not a cluster, reader
 or proxy endpoint: those may move to another instance. Aurora readers don't support logical decoding, so set up
-an Aurora source from its cluster (writer) endpoint, as a primary.
+an Aurora source from its cluster (writer) endpoint, as a primary. RDS can't create a read replica from a primary that
+uses the RDS-managed master password.
 
 The Flights connect only to the read replica. Only the DBA works on the primary:
-- **Stop A.** The server checklist covers both instances. One custom parameter group, attached to both, turns on
+- **Step 2.** The server checklist covers both instances. One custom parameter group, attached to both, turns on
   logical replication, preloads `pg_cron` on the primary for the heartbeat job, and turns on
   `hot_standby_feedback` for the read replica. Reboot the primary, then the read replica, and wait until RDS shows
   that the read replica's replication resumed (about 3 minutes). The network rule admits the Flights to the read
-  replica.
-- **Stop B.** The DBA runs the setup script on the **primary**: the read replica can't be written, and it receives
+  replica. If the primary and the read replica share a security group, give the read replica a security group of
+  its own for that rule, so the primary isn't opened to MotherDuck.
+- **Step 3.** The DBA runs the setup script on the **primary**: the read replica can't be written, and it receives
   what the script creates. Besides the role, its grants, the heartbeat table and the publication, the script
   schedules the pg_cron job `md_cdc_heartbeat_<source>`, which writes the heartbeat table once a minute. Setup's
   check then reads the read replica's settings and checks that the heartbeat arrives there.
-- **Stop C.** `start` creates the replication slot on the read replica. A slot on a read replica waits for the
+- **Step 4.** `start` creates the replication slot on the read replica. A slot on a read replica waits for the
   primary to log a standby snapshot. The heartbeat job keeps the primary active so it logs one, but a transaction
   left open on the primary makes the slot wait until it ends.
 
@@ -238,30 +288,33 @@ use the operations Dive's "Delete source" action instead.
 - **Act on setup only by running the "Setup" Flight's actions:** bootstrap, draft, reach, check, start, status
   and discard. Never create, edit, schedule or delete any other Flight.
 - **Creating the "Setup" Flight is the one exception,** and only for an agent outside the operations Dive: exactly
-  one Flight, only after the owner's yes to stop 0's list, from the stub above copied exactly, then checked with
+  one Flight, only after the owner's yes to step 1's list, from the stub above copied exactly, then checked with
   `MD_GET_FLIGHT`. If the org already has one, use it: look in `cdc_ops.flights` (source `*`, command
   `setup`), or, before `bootstrap` has created `cdc_ops`, for a Flight named `cdc-setup` (`MD_LIST_FLIGHTS`).
 - **Check whose token it is before any run.** With `cdc-flight-deploy setup`, pass `--expect-user` with the owner's
   MotherDuck user. Through SQL or the MotherDuck connector, check that `md_user_info()` names the owner and the
-  organization stop 0 confirmed.
+  organization step 1 confirmed.
 - **Passwords:** Never ask for a password, token or connection string, and never accept one. If someone pastes one
   in the chat or a field, don't repeat it, and don't pass it to any tool or Flight. Tell them: "That looks like a
   password. I won't use it. Because it's now in this chat, set a new one: run `\password <role>` again as an
   admin, then update the secret <secret> with the new password." Never show a password, token or connection
   string in your replies.
+- **Never use the DBA's admin login.** The DBA runs the setup script in their own `psql` session. If you check the
+  database yourself, connect as a read-only login the DBA gives you, and never write to the database.
 - **Check the answers before `draft`.** Refuse a field that contains `://`, `password=`, `sslpassword=`, a
   `user:…@` form, or several `key=value` pairs separated by spaces, and a host with any `@`, `/` or space. Name the
   field and say it looks like a connection string; never repeat the value.
 - **How each action runs** ([actions-api.md](actions-api.md#setup)):
   - `bootstrap`: one real run, with `CDC_CONFIRM` set to `BOOTSTRAP <org>`; it refuses a dry run.
   - `reach` and `status`: one run each.
-  - `draft`, `check`, `start` and `discard`: a dry run, then a real run with `CDC_PREVIEW_ID` set to the dry run's
-    run id and the same inputs, within 15 minutes. `start`'s real run also sends `CDC_CONFIRM` set to the digest
-    its dry run returned; `discard` sends `CDC_CONFIRM` set to `DISCARD <source>` on both runs.
+  - `draft`, `check`, `start` and `discard`: a dry run, then a real run (the command-line client runs `draft`'s two
+    in one command) with `CDC_PREVIEW_ID` set to the dry run's run id and the same inputs, within 15 minutes.
+    `start`'s real run also sends `CDC_CONFIRM` set to the digest its dry run returned; `discard` sends
+    `CDC_CONFIRM` set to `DISCARD <source>` on both runs.
 
   Show the owner each dry run whole, and run the real run only after the owner says yes in the chat. Never replay
   an approval from an earlier chat.
-- **If the setup script stopped with "the server isn't ready",** run `status` with `CDC_BACK_TO` set to `A` and
+- **If the setup script stopped with "the server isn't ready",** run `status` with `CDC_BACK_TO` set to `A` (the server step) and
   `CDC_ITEMS` set to the checklist ids of the settings it named (for example `wal_level,slots`), then give the
   admin the server checklist again.
 - **Use `discard` only when the owner asks to stop,** and only before preflight has registered the source; after

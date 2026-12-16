@@ -6,14 +6,15 @@ primary is touched once, by the DBA, to create the heartbeat table, the publicat
 scheduled heartbeat job. This page is the read replica's part of [setup-manual.md](setup-manual.md) (steps 2,
 3, 5, 6, 7 and 8 differ), its diagnostics, its runbooks and the providers it has been qualified on.
 
-On Amazon RDS, the "Setup" Flight sets up a read replica source: see [A read replica source](setup.md#a-read-replica-source).
-Use this page for what setup doesn't cover (a self-managed server, pg_cron already serving another database, another
-scheduler), and for a read replica source's diagnostics and runbooks.
+On Amazon RDS, set a read replica source up with the "Setup" Flight ([A read replica source](setup.md#a-read-replica-source)),
+and use the checklist and the script its `draft` generates, not the steps below. This page's setup by hand is the
+fallback for what setup doesn't cover (a self-managed server, pg_cron already serving another database, another
+scheduler). The rest of the page, the diagnostics and runbooks, is for every read replica source.
 
 The mode is `CDC_HEARTBEAT_WRITER=external` (`[postgres] heartbeat_writer = "external"` in the
 deploy file). It is recorded when the source registers; changing it later is refused.
 
-## Setup, step by step
+## Setup by hand (the fallback)
 
 Follow [setup-manual.md](setup-manual.md) in order. These steps change:
 
@@ -93,7 +94,7 @@ CREATE PUBLICATION md_cdc_<source>_pub
 RESET ROLE;                               -- schedule the job as the master user
 SELECT cron.schedule('md_cdc_heartbeat_<source>', '* * * * *', $$
   INSERT INTO public.md_cdc_heartbeat (id, marker)
-  VALUES ('external:<source>', clock_timestamp()::text)
+  VALUES ('external:<source>', to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
   ON CONFLICT (id) DO UPDATE SET marker = excluded.marker $$);
 ```
 
@@ -102,7 +103,7 @@ heartbeat), as in setup-manual.md step 6.
 
 ## The heartbeat job
 
-The job does that upsert and nothing else. It is liveness only: it guarantees that a quiet
+The job does that upsert and nothing else. Its marker is the time in UTC, in ISO 8601, the form setup's job writes. It is liveness only: it guarantees that a quiet
 source still produces a commit, so ingest runs and backfills can finish. Set
 `[postgres] heartbeat_interval_seconds` to the job's interval (default 60). It is used only to
 display the heartbeat's freshness.
@@ -137,7 +138,7 @@ the **primary**, as a role with `SELECT`, `INSERT` and `UPDATE` on the heartbeat
 statement every interval:
 
 ```sql
-INSERT INTO public.md_cdc_heartbeat (id, marker) VALUES ('external:<source>', clock_timestamp()::text)
+INSERT INTO public.md_cdc_heartbeat (id, marker) VALUES ('external:<source>', to_char(clock_timestamp() AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"'))
   ON CONFLICT (id) DO UPDATE SET marker = excluded.marker;
 ```
 
@@ -221,7 +222,7 @@ clock and the observation time from the read replica's, so clock skew shows up a
 
 ## Amazon RDS for PostgreSQL
 
-Found while qualifying RDS for PostgreSQL 16.15 (2026-11-15) and 17.11 (2026-11-28):
+Found while qualifying RDS for PostgreSQL 16.15 (2026-11-15), 17.11 (2026-11-28) and 17.12 (2026-12-15):
 - **A read replica can't be created from a source that uses the RDS-managed master password**
   (`ManageMasterUserPassword`). Use an unmanaged master password on a source you replicate.
 - **Parameter group:** a new read replica takes its source's parameter group (one can't be
@@ -230,6 +231,10 @@ Found while qualifying RDS for PostgreSQL 16.15 (2026-11-15) and 17.11 (2026-11-
   to **both** instances and reboot both. One group then sets the same values on each: one
   `max_slot_wal_keep_size` covers the read replica, where the slot lives, and on the primary
   it also caps the physical slot RDS keeps for the read replica. Size it for both.
+- **A default parameter group can't be copied:** `copy-db-parameter-group` from `default.postgres<N>` fails with
+  "not a valid identifier". Create a group in the family instead ([below](#the-parameter-group-with-the-aws-cli)).
+- **A shared security group:** if the primary and the read replica share one, give the read replica its own group
+  for the MotherDuck rule, so the primary isn't opened to MotherDuck.
 - **After the read replica's reboot,** RDS shows its replication as `error` ("Replication has
   stopped") for about 3 minutes, then "Replication for the Read Replica resumed". Wait for
   that before step 5.
@@ -246,17 +251,18 @@ Found while qualifying RDS for PostgreSQL 16.15 (2026-11-15) and 17.11 (2026-11-
 
 The human makes these changes, or asks the agent to run them (setup-manual.md's
 [Tools](setup-manual.md#tools)). Each instance reboots once, so plan a maintenance window.
-`<group>` is the custom group; `max_slot_wal_keep_size` is in MB.
+`<group>` is the custom group; `max_slot_wal_keep_size` is in MB. Size it for the longest pause you want capture to
+survive: the WAL the primary writes in that time at its busiest, and well below each instance's free storage.
 
 **If the primary already uses a custom group, modify that group** (skip the first command):
-a new group would drop its other settings. Otherwise copy the primary's current group
-(`<current>`, usually `default.postgres<N>`), so the new one starts from its values. Keep
-the libraries `shared_preload_libraries` already lists (`describe-db-parameters` on the
-current group) and add `pg_cron`:
+a new group would drop its other settings. Otherwise create one in the instances' parameter group family
+(`postgres<N>`, such as `postgres17`): RDS can't copy a default group, and a new group starts from the default
+values. Keep the libraries `shared_preload_libraries` already lists (`describe-db-parameters` on the current group)
+and add `pg_cron`:
 
 ```sh
-aws rds copy-db-parameter-group --source-db-parameter-group-identifier <current> \
-  --target-db-parameter-group-identifier <group> --target-db-parameter-group-description "CDC from a read replica"
+aws rds create-db-parameter-group --db-parameter-group-name <group> \
+  --db-parameter-group-family postgres<N> --description "CDC from a read replica"
 aws rds modify-db-parameter-group --db-parameter-group-name <group> --parameters \
   "ParameterName=rds.logical_replication,ParameterValue=1,ApplyMethod=pending-reboot" \
   "ParameterName=shared_preload_libraries,ParameterValue='<current list>,pg_cron',ApplyMethod=pending-reboot" \
@@ -285,6 +291,7 @@ the profile and region the human names (`AWS_PROFILE=... AWS_REGION=...`).
 | Self-managed PostgreSQL (streaming replica) | 16.15, 17.12, 18.6 | Yes (2026-11-16) | the compose `replica` fixture: every replica test; CI runs 16 |
 | Amazon RDS for PostgreSQL (read replica) | 16.15 | Yes (2026-11-15) | the slot, snapshot and exactly-once tests, on RDS |
 | Amazon RDS for PostgreSQL (read replica) | 17.11 | Yes (2026-11-28) | a fresh end-to-end setup following [setup-manual.md](setup-manual.md) and this page: preflight `ready`, backfill, ingest and apply under a background write load, the pg_cron heartbeat, and the Dive |
+| Amazon RDS for PostgreSQL (read replica) | 17.12 | Yes (2026-12-15) | a fresh setup with the "Setup" Flight (0.5.1rc1), following [setup.md](setup.md): reach, check and start, the backfills, ingest and apply, the pg_cron heartbeat, and the Dive; the mirror matched the read replica |
 | Amazon RDS for PostgreSQL | 18 | Not qualified | untested |
 | Aurora PostgreSQL (reader) | 17.11 | Not supported (2026-12-01) | Aurora readers don't do logical decoding: Aurora turns `rds.logical_replication` off on every reader, so a reader reports `wal_level = replica`. Preflight refuses a reader's instance endpoint and its cluster and reader endpoints. Capture from the cluster (writer) endpoint instead, as a primary: qualified on 17.11 ([limits.md](limits.md#tested-setups)) |
 | Google Cloud SQL, Azure Database for PostgreSQL, Supabase, Neon, Crunchy Bridge, others | — | Not qualified | untested |
