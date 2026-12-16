@@ -86,7 +86,7 @@ Ask the human for, and record (never in a tracked file):
 **The primary, or a read replica (standby).** By default CDC reads from the primary server:
 the slot, the publication and the heartbeat writes all live there, and preflight refuses a
 read replica. To capture from a read replica instead (PostgreSQL 16+), follow
-[read-replica.md](read-replica.md#setup-step-by-step): its setup differs at steps 2, 3, 5,
+[read-replica.md](read-replica.md#setup-by-hand-the-fallback): its setup differs at steps 2, 3, 5,
 6, 7 and 8, and each of those steps below says how. Use a
 **direct** endpoint: on RDS the instance endpoint, on Aurora the cluster
 (writer) endpoint. RDS Proxy, PgBouncer and other poolers don't carry replication
@@ -131,7 +131,8 @@ for step 4's links.
    is the workaround other CDC tools use, and capture works with it off too.
 2. **WAL retention cap.** Set `max_slot_wal_keep_size` to a size comfortably below the
    instance's allocated storage, so that a stalled slot hits this cap before it fills the
-   disk. (Unlimited is the default; preflight warns about it.) Also check that
+   disk. Size it for the longest pause you want capture to survive: the WAL the server writes in that time at its
+   busiest, and well below the server's free storage. (Unlimited is the default; preflight warns about it.) Also check that
    `max_replication_slots` leaves room for two more slots (ingest's, plus an append table's
    temporary snapshot slot) and `max_wal_senders` for about three more senders (ingest, the
    snapshot copy, and the brief capability probes).
@@ -167,7 +168,7 @@ the slot), and the network rule admits the read replica's endpoint. Add `hot_sta
 recommended pg_cron heartbeat, `pg_cron` in `shared_preload_libraries` and
 `cron.database_name = <database>`, all in the **same** change, so one reboot covers them.
 On RDS the primary and the read replica both need the custom parameter group and a
-reboot. See [read-replica.md](read-replica.md#setup-step-by-step), step 2.
+reboot. See [read-replica.md](read-replica.md#setup-by-hand-the-fallback), step 2.
 
 ## Running the DBA script
 

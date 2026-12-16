@@ -3,6 +3,19 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## Unreleased
+
+- Setup's steps are numbered 1 to 4 (they were stops 0, A, B and C). The actions' inputs are unchanged.
+- docs/setup.md describes the answers file, with a full example, and says to run `bootstrap` and `draft` first and
+  work from their checklist and script.
+- The operations Dive shows a table waiting for its first copy, right after setup's start, as In progress, not Needs
+  action.
+- Setup's plan shows the check's items in words (for example, "slots 20 of 20 free"), and no longer asks to set the
+  secret the check already used.
+- An RDS server checklist says to create the custom parameter group in the instance's family: RDS can't copy a
+  default group.
+- `draft` fills in the org's MotherDuck region when the answers don't give it, so the server checklist's network item lists that region's Flight addresses.
+
 ## 0.5.1rc1
 
 A release candidate for 0.5.1. Setup can now take a source from an Amazon RDS for PostgreSQL read replica
