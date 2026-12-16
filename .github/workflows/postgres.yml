@@ -10,6 +10,12 @@ on:
 permissions:
   contents: read
 
+env:
+  # The registry compose.yaml's images come from (see its header): ECR Public's mirror of Docker Hub's
+  # official images, since Docker Hub throttles GitHub's shared runner IPs. Fallbacks: "" (Docker Hub)
+  # or mirror.gcr.io/library/.
+  CDC_IMAGE_PREFIX: public.ecr.aws/docker/library/
+
 jobs:
   plan:
     name: Plan PostgreSQL checks
@@ -95,7 +101,10 @@ jobs:
           python-version: "3.12"
       - run: nproc; lscpu | grep 'Model name'
       - run: uv sync --dev --locked
-      - run: docker compose --profile matrix up -d --wait "$PG_SERVICE"
+      # ECR Public allows unauthenticated pulls at 1 per second, and jobs start together: retry.
+      - run: |
+          for i in 1 2 3 4 5; do docker compose --profile matrix pull "$PG_SERVICE" && break; sleep $((i * 10)); done
+          docker compose --profile matrix up -d --wait "$PG_SERVICE"
       - name: Run full PostgreSQL shard
         if: matrix.shard != ''
         env:
@@ -166,7 +175,10 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --dev --locked
-      - run: docker compose --profile replica up -d --wait "replica$PG_MAJOR-primary" "replica$PG_MAJOR-standby"
+      # ECR Public allows unauthenticated pulls at 1 per second, and jobs start together: retry.
+      - run: |
+          for i in 1 2 3 4 5; do docker compose --profile replica pull "replica$PG_MAJOR-primary" "replica$PG_MAJOR-standby" && break; sleep $((i * 10)); done
+          docker compose --profile replica up -d --wait "replica$PG_MAJOR-primary" "replica$PG_MAJOR-standby"
       - name: Run replica cases
         env:
           PYTHONPATH: tests
