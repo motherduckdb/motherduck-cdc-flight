@@ -175,8 +175,8 @@
     "reason": "The same day AD and BC are two date keys."
   },
   {
-    "nodeid": "tests/test_bc_era.py::test_a_native_date_list_holds_bc_elements[motherduck]",
-    "observed_seconds": 3.82,
-    "reason": "A native date list keeps its BC elements."
+    "nodeid": "tests/test_bc_era.py::test_bc_values_reach_the_mirror_on_both_paths[motherduck-timestamp-rev2]",
+    "observed_seconds": 6.2,
+    "reason": "BC timestamps keep their era (released versions stored them as AD from the log on MotherDuck)."
   }
 ]
