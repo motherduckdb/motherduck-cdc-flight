@@ -3,8 +3,24 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
-## Unreleased
+## 0.5.1
 
+0.5.1 lets setup take a source from an Amazon RDS for PostgreSQL read replica
+([docs/setup.md](docs/setup.md#a-read-replica-source)), and the "Delete source" action's DBA lines now drop the
+source's database role `cdc_<source>` when the source connects as it. Setup's steps and texts are clearer too. It
+includes the changes of 0.5.1rc1, listed again here for an upgrade from 0.5.0. To upgrade, upgrade the org's
+"Setup" Flight (`cdc-flight-deploy setup bootstrap`) and redeploy the operations Dive, whose Setup view has the
+read replica's texts ([docs/upgrading.md](docs/upgrading.md)). Then plan and apply each source as usual, so that
+its "Delete source" action prints the role's lines.
+
+- **Setup covers an Amazon RDS for PostgreSQL read replica (PostgreSQL 16 or later).** The server checklist covers
+  both instances, the DBA script runs on the primary and schedules the heartbeat job, and setup's start creates the
+  slot on the read replica.
+- **The "Delete source" action's DBA lines now drop the database role `cdc_<source>` when the source connects as
+  it.** The role's lines come last, after the publication and the heartbeat table, with the same guard as setup's
+  discard: they stop if the role still owns anything. A source that connects as another role gets no role lines,
+  since another source may use that role. For a read replica source, the line that stops the heartbeat job now
+  runs as the admin that scheduled the job, and does nothing if pg_cron or the job is gone.
 - Setup's steps are numbered 1 to 4 (they were stops 0, A, B and C). The actions' inputs are unchanged.
 - docs/setup.md describes the answers file, with a full example, and says to run `bootstrap` and `draft` first and
   work from their checklist and script.

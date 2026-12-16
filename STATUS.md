@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.5.0, released 2026-12-15 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.5.1, released 2026-12-16 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -100,6 +100,15 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
 - the Flights secret can hold only the database role's password;
 - MySQL groundwork: the hold codes `zero_date` and `undecodable_text`, the nullable `key_changes.detail` column,
   and the password-only `[mysql]` keys. MySQL isn't a supported source yet (item 19).
+
+**0.5.1, released 2026-12-16:** a read replica source and clearer setup ([CHANGELOG.md](CHANGELOG.md)):
+
+- setup takes a source from an Amazon RDS for PostgreSQL read replica (PostgreSQL 16 or later): the DBA script runs
+  on the primary and schedules the pg_cron heartbeat job, and setup's start creates the slot on the read replica
+  (item 18);
+- the "Delete source" action's DBA lines drop the database role `cdc_<source>` when the source connects as it;
+- setup's steps are numbered 1 to 4, its plan shows the check's items in words, and `draft` fills in the org's
+  MotherDuck region when the answers don't give it.
 
 **Planned for a later release** (roadmap only: each needs a design first):
 
@@ -265,7 +274,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    - **Built:** the Setup Flight's `start` action: one approval plans and applies the deploy with
      the ingest Flight held off, runs preflight, turns ingest on and starts the backfills, rolling forward
      on a failure; and discard's exit for a start that failed before registration.
-   - **Built for 0.5.1: a read-replica source** on Amazon RDS ([docs/setup.md](docs/setup.md#a-read-replica-source)).
+   - **Released in 0.5.1: a read-replica source** on Amazon RDS ([docs/setup.md](docs/setup.md#a-read-replica-source)).
      The DBA script creates the publication, the heartbeat table and the pg_cron heartbeat job on the primary, and
      setup's start creates the replication slot on the read replica (PostgreSQL 16 or later,
      `hot_standby_feedback = on`). A self-managed read replica is still set up by hand
