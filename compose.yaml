@@ -16,7 +16,8 @@
 # CDC_IMAGE_PREFIX names the registry every image comes from. Unset (local runs), it's Docker Hub, as
 # the plain names say. CI sets it to public.ecr.aws/docker/library/ (ECR Public's mirror of Docker
 # Hub's official images, the same digests), because Docker Hub throttles GitHub's shared runner IPs.
-# Fallbacks: "" for Docker Hub, or mirror.gcr.io/library/ (Google's Docker Hub mirror).
+# CI pulls through scripts/ci_images.sh, which falls back to mirror.gcr.io/library/ (Google's Docker Hub
+# mirror), then Docker Hub, when a source refuses. Locally, "" (or unset) is Docker Hub.
 x-mysql: &mysql
   environment:
     MYSQL_ROOT_PASSWORD: phase0-local-only
