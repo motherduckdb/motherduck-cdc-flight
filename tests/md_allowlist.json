@@ -158,5 +158,25 @@
     "nodeid": "tests/test_md_bindings.py::test_setup_md_statements_bind",
     "observed_seconds": 0.32,
     "reason": "Every MD_* statement the Setup Flight's path sends binds in MotherDuck (DESCRIBE only)."
+  },
+  {
+    "nodeid": "tests/test_bc_era.py::test_bc_values_reach_the_mirror_on_both_paths[motherduck-date-rev2]",
+    "observed_seconds": 5.9,
+    "reason": "BC dates keep their era on the snapshot and the log path."
+  },
+  {
+    "nodeid": "tests/test_bc_era.py::test_bc_values_reach_the_mirror_on_both_paths[motherduck-timestamptz-rev2]",
+    "observed_seconds": 6.38,
+    "reason": "BC timestamptz values with zone offsets keep their era and instant."
+  },
+  {
+    "nodeid": "tests/test_bc_era.py::test_the_same_day_ad_and_bc_are_two_keys[motherduck-rev2]",
+    "observed_seconds": 6.59,
+    "reason": "The same day AD and BC are two date keys."
+  },
+  {
+    "nodeid": "tests/test_bc_era.py::test_a_native_date_list_holds_bc_elements[motherduck]",
+    "observed_seconds": 3.82,
+    "reason": "A native date list keeps its BC elements."
   }
 ]
