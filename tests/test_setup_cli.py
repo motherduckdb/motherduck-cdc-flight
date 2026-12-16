@@ -102,6 +102,18 @@ def test_back_to_takes_the_server_steps_number_or_id_and_sends_a():
         cli(["status", "--source", "shop", "--back-to", "B", "--items", "slots"], Con([]))
 
 
+def test_status_prints_each_backfill_line_before_the_result():
+    lines = [
+        "Setup is done. The backfills are copying the tables: 0 of 2 copied.",
+        "The backfill is copying the table public.a: 2 of ~8 chunks.",
+        "The backfill of the table public.b is waiting to start.",
+    ]
+    con = Con([ok({"status": "done", "action": "status", "backfill_lines": lines})])
+    code, out = cli(["status", "--source", "shop"], con)
+    assert code == 0
+    assert out.startswith("outcome: ok\n" + "".join(f"  {line}\n" for line in lines) + "{")
+
+
 def test_start_is_two_invocations_the_plan_then_the_approved_run():
     plan = {
         "status": "would", "run_id": "run-1", "confirm": "a" * 64,

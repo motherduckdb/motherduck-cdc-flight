@@ -316,6 +316,9 @@ def show(outcome, result, out=sys.stdout):
     # start's dry run: the plan, line by line, as the agent and the Dive show it
     for line in (result or {}).get("plan_lines") or ():
         print(f"  {line}", file=out)
+    # status on a done setup: each of start's tables' backfill, one line each
+    for line in (result or {}).get("backfill_lines") or ():
+        print(f"  {line}", file=out)
     if result is not None:
         print(json.dumps(result, indent=2, sort_keys=True), file=out)
 
