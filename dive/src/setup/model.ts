@@ -149,7 +149,11 @@ export function nextStep(r: SetupRow): string {
     return failedText(FAILED_STEP[r.code ?? ''] ?? 'a step', done, walWarning(r.progress), r.registered, r.replica);
   }
   switch (r.stop) {
-    case 's0_answers': return NEXT.s0_answers;
+    case 's0_answers':
+      // check found the host answered isn't the read replica instance's own endpoint: a primary
+      // (its `replica` item failed), else a cluster, reader or proxy endpoint
+      if (r.code === 'check_wrong_host') return r.checks?.some((c) => c.id === 'replica' && !c.ok) ? NEXT.wrong_host_primary : NEXT.wrong_host_endpoint;
+      return NEXT.s0_answers;
     case 'a_server': return fill(r.code === 'back_to_a' ? NEXT.back_to_a : r.replica ? NEXT.a_server_replica : NEXT.a_server, r);
     case 'b_database':
       if (r.code === 'check_failed') return fill(NEXT.check_failed, r);
