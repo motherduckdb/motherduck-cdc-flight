@@ -257,6 +257,7 @@ def test_a_whole_file_with_md_on_fails_listing_the_dropped_variants(policy_probe
         result = policy_probe.runpytest_subprocess("-q", *args)
         out = result.stdout.str() + result.stderr.str()
         assert result.ret == pytest.ExitCode.USAGE_ERROR, out
+        assert "passed" not in result.parseoutcomes(), out  # nothing ran
         assert "leaves out 2 [motherduck] case(s)" in out
         for n in (md_policy.BUDGET, md_policy.BUDGET + 1):
             assert f"test_cases.py::test_case_{n}[motherduck...]" in out
@@ -290,7 +291,7 @@ def test_one_named_motherduck_node_with_md_on_runs_and_is_counted(policy_probe, 
         "-q", f"test_cases.py::test_case_{md_policy.BUDGET}[motherduck]"
     )
     result.assert_outcomes(passed=1)
-    assert "motherduck cases collected: 1" in result.stdout.str()
+    assert "motherduck cases: 1 collected, 1 passed" in result.stdout.str()
 
 
 def test_md_local_only_opts_out_and_the_count_says_so(policy_probe, monkeypatch):
@@ -298,14 +299,16 @@ def test_md_local_only_opts_out_and_the_count_says_so(policy_probe, monkeypatch)
     for extra in ([], ["-n", "2"]):
         result = policy_probe.runpytest_subprocess("-q", "--md-local-only", *extra, "test_cases.py")
         result.assert_outcomes(passed=2 * md_policy.BUDGET + 2)
-        assert f"motherduck cases collected: {md_policy.BUDGET}" in result.stdout.str()
+        line = f"motherduck cases: {md_policy.BUDGET} collected, {md_policy.BUDGET} passed"
+        assert line in result.stdout.str()
 
 
-def test_without_md_on_nothing_changes_and_the_count_is_printed(policy_probe):
+def test_without_md_on_nothing_changes_and_no_count_is_printed(policy_probe):
+    """A local run's remote cases would skip: no line that could be quoted as coverage."""
     for extra in ([], ["-n", "2"]):
         result = policy_probe.runpytest_subprocess("-q", *extra, "test_cases.py")
         result.assert_outcomes(passed=2 * md_policy.BUDGET + 2)
-        assert f"motherduck cases collected: {md_policy.BUDGET}" in result.stdout.str()
+        assert "motherduck cases" not in result.stdout.str()
 
 
 def test_md_suite_itself_is_unchanged(policy_probe, monkeypatch):
@@ -316,10 +319,58 @@ def test_md_suite_itself_is_unchanged(policy_probe, monkeypatch):
         "-q", "--md-suite", "--md-suite-phase=remote", *remote_ids(policy_probe)
     )
     result.assert_outcomes(passed=md_policy.BUDGET)
-    assert f"motherduck cases collected: {md_policy.BUDGET}" in result.stdout.str()
+    line = f"motherduck cases: {md_policy.BUDGET} collected, {md_policy.BUDGET} passed"
+    assert line in result.stdout.str()
     result = policy_probe.runpytest_subprocess("-q", "--md-suite", "-n", "2")
     result.assert_outcomes(passed=2 * md_policy.BUDGET + 2)
     monkeypatch.delenv("CDC_TEST_MD")
     result = policy_probe.runpytest_subprocess("-q", "--md-suite-phase=local")
     result.assert_outcomes(passed=md_policy.BUDGET + 2, deselected=md_policy.BUDGET)
-    assert "motherduck cases collected: 0" in result.stdout.str()
+    assert "motherduck cases" not in result.stdout.str()
+
+
+@pytest.mark.parametrize("extra", [[], ["-n", "2"]])
+@pytest.mark.parametrize(
+    "deselect", [["-k", "local"], ["--deselect", "test_cases.py::test_case_0[motherduck]"]]
+)
+def test_k_or_deselect_dropping_an_allowlisted_variant_is_refused(policy_probe, monkeypatch,
+                                                                  deselect, extra):  # fmt: skip
+    """-k and --deselect deselect after md_policy's own pass: the refusal reads the final
+    selection, so an allowlisted function's [motherduck] variant can't be dropped there."""
+    md_on(monkeypatch)
+    result = policy_probe.runpytest_subprocess(
+        "-q", *extra, *deselect, "test_cases.py::test_case_0"
+    )
+    out = result.stdout.str() + result.stderr.str()
+    assert result.ret == pytest.ExitCode.USAGE_ERROR, out
+    assert "passed" not in result.parseoutcomes(), out  # nothing ran
+    assert "test_cases.py::test_case_0[motherduck]" in out
+    assert "collected, " not in out or "motherduck cases: 0 collected" in out
+
+
+def test_k_that_keeps_both_variants_or_neither_is_fine(policy_probe, monkeypatch):
+    md_on(monkeypatch)
+    both = policy_probe.runpytest_subprocess("-q", "-k", "test_case_1", "test_cases.py")
+    # test_case_1 and test_case_10..19: each allowlisted, both variants run
+    both.assert_outcomes(passed=22)
+    assert "motherduck cases: 11 collected, 11 passed" in both.stdout.str()
+    neither = policy_probe.runpytest_subprocess(
+        "-q",
+        "-k",
+        "test_case_0",
+        "test_cases.py::test_case_0",
+        f"test_cases.py::test_case_{md_policy.BUDGET}",
+    )
+    assert neither.ret == 0, neither.stdout.str()
+
+
+def test_a_failing_remote_case_is_collected_but_not_passed(policy_probe, monkeypatch):
+    md_on(monkeypatch)
+    path = policy_probe.path / "test_cases.py"
+    path.write_text(path.read_text().replace(
+        "def test_case_3(stores): pass", "def test_case_3(stores): assert stores == 'local'"
+    ))  # fmt: skip
+    for extra in ([], ["-n", "2"]):
+        result = policy_probe.runpytest_subprocess("-q", *extra, "test_cases.py::test_case_3")
+        assert result.ret != 0
+        assert "motherduck cases: 1 collected, 0 passed" in result.stdout.str()

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import signal
 import time
 from functools import lru_cache
@@ -17,10 +18,15 @@ POLICY = Path(__file__).with_name("md_allowlist.json")
 # MotherDuck, which the setup tests' fake connection can't check.
 BUDGET = 32
 PASSED = set()
-# Functions whose [motherduck] variant pytest_generate_tests left out, and the remote cases
-# collected (on a worker, sent to the controller in workeroutput).
+# Functions whose [motherduck] variant pytest_generate_tests left out; the remote cases any
+# plugin deselected (the budget here, -k, -m, --deselect); the remote cases in the final
+# selection (on a worker, sent to the controller in workeroutput); and the remote cases that
+# passed (counted where the reports arrive: the controller under xdist).
 UNGENERATED = pytest.StashKey[set]()
+DESELECTED = pytest.StashKey[set]()
+BUDGET_REMOVED = pytest.StashKey[set]()
 COLLECTED = pytest.StashKey[int]()
+REMOTE_PASSED = pytest.StashKey[int]()
 # An xdist worker's refusal of a selection that drops [motherduck] variants (dropped()).
 REFUSED = pytest.StashKey[str]()
 CONFIG = None
@@ -194,6 +200,7 @@ def pytest_collection_modifyitems(config, items):
         if remote(item) and item.nodeid not in allowed and item.nodeid != diagnostic:
             items.remove(item)
             removed.append(item)
+    config.stash[BUDGET_REMOVED] = {i.nodeid for i in removed}
     if suite_phase(config) == "local":
         # The allowlisted remote cases run in the remote phase. Here they're deselected,
         # not skipped, so the two phases partition the collection.
@@ -201,16 +208,6 @@ def pytest_collection_modifyitems(config, items):
             if remote(item):
                 items.remove(item)
                 removed.append(item)
-    refused = dropped(config, items, removed) if md_ordinary(config) else None
-    if refused and not hasattr(config, "workeroutput"):
-        raise pytest.UsageError(refused)
-    if refused:  # an xdist worker: run nothing; the controller fails the session with it
-        removed.extend(items)
-        items.clear()
-        config.workeroutput["md_dropped"] = refused
-    config.stash[COLLECTED] = sum(1 for i in items if remote(i))
-    if hasattr(config, "workeroutput"):
-        config.workeroutput["md_collected"] = config.stash[COLLECTED]
     if removed:
         config.hook.pytest_deselected(items=removed)
     # Ordinary local cases and complete-table variants retain their relative order.
@@ -218,14 +215,26 @@ def pytest_collection_modifyitems(config, items):
     items.sort(key=lambda i: -allowed.get(i.nodeid, {}).get("observed_seconds", 0))
 
 
-def dropped(config, items, removed):
-    """CDC_TEST_MD=1 outside md_suite: a selection (a whole file, a class, several nodes) that
-    leaves out [motherduck] variants would pass on local cases alone, so it fails here, listing
-    them. A single named [motherduck] node is the diagnostic, and runs. Returns the refusal,
-    or None."""
+def pytest_deselected(items):
+    """Every remote case deselected, by the budget here or by -k, -m or --deselect."""
+    if CONFIG is not None:
+        CONFIG.stash.setdefault(DESELECTED, set()).update(i.nodeid for i in items if remote(i))
+
+
+def dropped(config, items):
+    """CDC_TEST_MD=1 outside md_suite: a selection (a whole file, a class, several nodes, -k,
+    --deselect) that leaves out [motherduck] cases (the budget's, or a function's whose local
+    variant still runs) would pass on local cases alone, so it fails, listing them. Read from the final selection, after
+    every plugin's deselection. A single named [motherduck] node is the diagnostic, and runs.
+    Returns the refusal, or None."""
     selected = {i.nodeid for i in items}
     functions = {i.nodeid.partition("[")[0] for i in items}
-    out = sorted(i.nodeid for i in removed)
+    # The budget's removals were in the run's own selection; another plugin's (-k, -m,
+    # --deselect) count where the function's local variant still runs.
+    out = sorted(
+        set(config.stash.get(BUDGET_REMOVED, ()))
+        | {n for n in config.stash.get(DESELECTED, ()) if n.partition("[")[0] in functions}
+    )
     out += sorted(
         f"{f}[motherduck...]" for f in config.stash.get(UNGENERATED, ()) if f in functions
     )
@@ -253,12 +262,37 @@ def pytest_testnodedown(node, error):
 
 
 def pytest_terminal_summary(terminalreporter, exitstatus, config):
-    """The count an evidence comment quotes: a run that claims MotherDuck coverage shows it."""
-    terminalreporter.write_line(f"motherduck cases collected: {config.stash.get(COLLECTED, 0)}")
+    """With CDC_TEST_MD=1, the line an evidence comment quotes: the remote cases in the final
+    selection, and how many of them passed."""
+    if os.getenv("CDC_TEST_MD") != "1":
+        return
+    collected, passed = config.stash.get(COLLECTED, 0), config.stash.get(REMOTE_PASSED, 0)
+    terminalreporter.write_line(f"motherduck cases: {collected} collected, {passed} passed")
 
 
+REMOTE_ID = re.compile(r"\[(.*-)?motherduck(-.*)?\]$")
+
+
+def remote_report(report):
+    """A report's case is remote, as remote() says of its item: a `motherduck` parameter id
+    in its node id, or the motherduck marker (a keyword, which xdist sends with the report)."""
+    return bool(REMOTE_ID.search(report.nodeid)) or "motherduck" in report.keywords
+
+
+@pytest.hookimpl(tryfirst=True)
 def pytest_collection_finish(session):
-    timing_event("collection_finish", session.config, items=len(session.items))
+    config = session.config
+    timing_event("collection_finish", config, items=len(session.items))
+    # The final selection, after -k, -m and --deselect: the refusal and the count read it.
+    refused = dropped(config, session.items) if md_ordinary(config) else None
+    if refused and not hasattr(config, "workeroutput"):
+        raise pytest.UsageError(refused)
+    if refused:  # an xdist worker: run nothing; the controller fails the session with it
+        session.items.clear()
+        config.workeroutput["md_dropped"] = refused
+    config.stash[COLLECTED] = sum(1 for i in session.items if remote(i))
+    if hasattr(config, "workeroutput"):
+        config.workeroutput["md_collected"] = config.stash[COLLECTED]
     phase = suite_phase(session.config)
     if phase == "local" and any(remote(i) for i in session.items):
         raise pytest.UsageError("md-suite's local phase collected a remote case")
@@ -297,6 +331,8 @@ def pytest_runtest_logreport(report):
             )
     if report.when == "call" and report.passed and report.nodeid in allowlist():
         PASSED.add(report.nodeid)
+    if CONFIG is not None and report.when == "call" and report.passed and remote_report(report):
+        CONFIG.stash[REMOTE_PASSED] = CONFIG.stash.get(REMOTE_PASSED, 0) + 1
     if report.failed:
         status = "FAILED" if report.when == "call" else "ERROR"
         result_line(f"{status} {report.nodeid} - {failure_reason(report)}")
