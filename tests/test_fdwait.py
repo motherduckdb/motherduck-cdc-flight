@@ -161,7 +161,9 @@ def test_a_replication_stream_runs_above_fd_1024(private_pg_database, stores, pg
     poll, start's result (_result's read wait), read(), and close()'s wait for the end of the
     copy. Two waits aren't reached here, so the static guard above covers them: _result's write
     wait (only when libpq can't flush at once) and close()'s wait while draining the copy's
-    results (the results have arrived by then)."""
+    results (the results have arrived by then). close()'s first wait is reached because the
+    server's reply to the copy's end can't have arrived when close() first looks; that held in
+    250 concurrent runs, but it's timing, not a guarantee."""
     from cdc_flight.sources.postgres.preflight import check, connection_options
     from cdc_flight.sources.postgres.replication import ReplicationStream
 
@@ -185,8 +187,11 @@ def test_a_replication_stream_runs_above_fd_1024(private_pg_database, stores, pg
                 assert fd >= FD_SETSIZE
                 phase[0] = "start"
                 stream.start(config.slot, start, config.publication)
-                source.execute("INSERT INTO items VALUES (1, 'a', 'x')")
                 phase[0] = "read"
+                # Nothing is published yet, so this read must wait on the fd. After the INSERT
+                # its XLogData can already be buffered, and read() returns without waiting.
+                assert stream.read(0.2) is None
+                source.execute("INSERT INTO items VALUES (1, 'a', 'x')")
                 deadline, inserted = time.monotonic() + 30, None
                 while inserted is None and time.monotonic() < deadline:
                     message = stream.read(0.5)
