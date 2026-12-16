@@ -3,7 +3,17 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
-## Unreleased
+## 0.5.2
+
+0.5.2 stores BC dates and timestamps from PostgreSQL as BC values, keeps a run's SSH tunnel and replication
+connections working when it holds more than 1024 open files, and no longer fails an ingest run at its end when the
+network has dropped the connection to the source database that a long change stream left idle. Setup now lists the
+Flight addresses of MotherDuck's Azure regions, and `setup status` shows each of start's tables' backfill. To
+upgrade, with 0.5.2's `cdc-flight-deploy`, plan and apply each source, then upgrade the org's "Setup" Flight
+(`cdc-flight-deploy setup bootstrap`) and redeploy the operations Dive ([docs/upgrading.md](docs/upgrading.md)). If
+a mirrored table may hold BC values, read
+[docs/upgrading.md](docs/upgrading.md#upgrading-to-052-bc-dates-and-timestamps) before you upgrade: it says which
+tables need a resync once every Flight of the source runs 0.5.2, and what a rollback does.
 
 - The operations Dive says what to do when setup's check finds that the host answered isn't the read replica
   instance's own endpoint.
