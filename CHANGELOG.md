@@ -3,6 +3,12 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## Unreleased
+
+- **`setup status` with a source id shows each of start's tables' backfill:** waiting to start, copying (with its
+  chunks), applying the changes made since it started, copied, or failed, the same as the operations Dive's Setup
+  view.
+
 ## 0.5.1
 
 0.5.1 lets setup take a source from an Amazon RDS for PostgreSQL read replica

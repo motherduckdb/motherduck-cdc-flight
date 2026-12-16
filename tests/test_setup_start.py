@@ -1145,6 +1145,299 @@ def test_start_statements_on_cdc_ops_bind_to_its_real_tables():
     assert run("since", ["2999-01-01 00:00:00+00"]) == [(False,)]
 
 
+# ---- status's per-table progress of start's backfills ------------------------------------------
+
+T6 = ["public.a", "public.b", "public.c", "public.d", "public.e", "public.f"]
+
+
+def test_backfill_states_says_each_tables_state_in_plan_order():
+    from cdc_flight.core.setup import read_actions as ra
+
+    seen = {
+        # copied wins, even with a later resync running
+        "public.a": dict(copied=True, state="snapshotting", chunks=1, chunks_total=9),
+        # chunks past the estimate: the total never reads below the chunks done (the clamp)
+        "public.b": dict(copied=False, state="snapshotting", chunks=1200, chunks_total=1000),
+        "public.c": dict(copied=False, state="catching_up", chunks=4, chunks_total=4),
+        "public.d": dict(copied=False, state="failed", error="the snapshot is too large."),
+    }
+    states = ra.backfill_states(T6, seen, ["public.f"])
+    assert [(s["table"], s["lane"], s["state"]) for s in states] == [
+        ("public.a", 0, "copied"), ("public.b", 1, "copying"), ("public.c", 0, "catching_up"),
+        ("public.d", 1, "failed"), ("public.e", 0, "waiting"), ("public.f", 1, "not_started"),
+    ]  # fmt: skip
+    assert states[1]["chunks_total"] == 1200
+    assert [s["text"] for s in states] == [
+        "The table public.a is copied.",
+        "The backfill is copying the table public.b: 1,200 of ~1,200 chunks.",
+        "The backfill has copied the table public.c and is applying the changes made since it "
+        "started.",
+        "The backfill of the table public.d failed: the snapshot is too large. Use the "
+        '"Resync" action on it to try again.',
+        "The backfill of the table public.e is waiting to start.",
+        ra.BACKFILL_UNCONFIRMED.format(table="public.f"),
+    ]
+
+
+def test_backfill_states_without_a_total_a_reason_or_with_a_replica_wait():
+    from cdc_flight.core.setup import read_actions as ra
+
+    seen = {
+        "public.a": dict(state="snapshotting", chunks=None, chunks_total=None),
+        "public.b": dict(state="snapshotting", chunks=3, chunks_total=None),
+        "public.c": dict(state="abandoned", error=None),
+        "public.d": dict(state="snapshotting", chunks=0, chunks_total=5,
+                         run_status="waiting_for_replay"),
+        "public.e": dict(state="catching_up", run_status="waiting_past_replay"),
+        # a wait on a run of a generation that has ended isn't shown
+        "public.f": dict(state="failed", run_status="waiting_for_primary", error="x"),
+    }  # fmt: skip
+    states = ra.backfill_states(T6, seen, [])
+    assert [s["text"] for s in states] == [
+        "The backfill is copying the table public.a: 0 chunks so far.",
+        "The backfill is copying the table public.b: 3 chunks so far.",
+        'The backfill of the table public.c failed: unknown error. Use the "Resync" action on '
+        "it to try again.",
+        "public.d: Waiting for the read replica to replay up to the backfill’s start",
+        "public.e: Waiting for a commit past the read replica’s replay position",
+        'The backfill of the table public.f failed: x. Use the "Resync" action on it to try again.',
+    ]
+    assert [s["state"] for s in states] == [
+        "copying", "copying", "failed", "copying", "catching_up", "failed",
+    ]  # fmt: skip
+    assert [s["wait"] for s in states][3:5] == ["waiting_for_replay", "waiting_past_replay"]
+
+
+def test_backfill_summary_is_the_dives_progress_line():
+    from cdc_flight.core.setup import read_actions as ra
+
+    def summary(seen, unconfirmed=()):
+        return ra.backfill_summary(ra.backfill_states(T6[:3], seen, list(unconfirmed)), unconfirmed)
+
+    copied = dict(copied=True)
+    assert summary({}) == "Setup is done. The backfills are copying the tables: 0 of 3 copied."
+    assert summary({"public.a": copied, "public.b": dict(state="failed")}) == (
+        "Setup is done. The backfills are copying the tables: 1 of 3 copied."
+    )
+    # a table flagged as not started: that line says it instead (as the Dive's card)
+    assert summary({}, ["public.a"]) is None
+    # nothing ahead: all copied, or the rest can't be copied (failed) - the line settles
+    assert summary({t: copied for t in T6[:3]}) is None
+    assert summary({"public.a": copied, "public.b": dict(state="failed"),
+                    "public.c": dict(state="abandoned")}) is None  # fmt: skip
+
+
+class ProgressDeploy(StatusDeploy):
+    def __init__(self, answer, seen):
+        super().__init__(answer)
+        self.seen, self.progress_asked = seen, []
+
+    def backfills_progress(self, source, tables):
+        self.progress_asked.append((source, tuple(tables)))
+        return self.seen
+
+
+def _status_with_progress(deploy, body):
+    from cdc_flight.core.setup import read_actions
+
+    ctx = Context(con=None, run_id="r", user="owner_a", deploy=read_actions.Deploy(
+        backfills_unconfirmed=deploy.backfills_unconfirmed,
+        backfills_progress=deploy.backfills_progress,
+    ))  # fmt: skip
+    inputs = setup_inputs.parse({"CDC_ACTION": "status", "CDC_SOURCE_ID": "shop"})
+    return read_actions.status(ctx, inputs, rows={"shop": body})
+
+
+def test_status_shows_each_start_tables_backfill_in_the_full_result_only():
+    seen = {"public.orders": dict(copied=False, state="snapshotting", chunks=2, chunks_total=8)}
+    # under 30 minutes: no lane check yet, public.shared simply waits
+    deploy = ProgressDeploy(None, seen)
+    out = _status_with_progress(deploy, _done_body())
+    assert deploy.progress_asked == [("shop", ("public.orders", "public.shared"))]
+    assert out.public is None  # the public body is unchanged
+    assert out.full["backfill_lines"] == [
+        "Setup is done. The backfills are copying the tables: 0 of 2 copied.",
+        "The backfill is copying the table public.orders: 2 of ~8 chunks.",
+        "The backfill of the table public.shared is waiting to start.",
+    ]
+    assert [b["state"] for b in out.full["backfills"]] == ["copying", "waiting"]
+    # the lane rule flags public.shared: its line is the fail-safe's, and no summary line
+    out = _status_with_progress(ProgressDeploy(["public.shared"], seen), _done_body())
+    assert out.public["code"] == "backfill_unconfirmed"
+    assert out.full["backfill_lines"] == [
+        "The backfill is copying the table public.orders: 2 of ~8 chunks.",
+        "The backfill of the table public.shared hasn't started yet. If it doesn't start within "
+        'the hour, use the "Resync" action on it.',
+    ]
+    # already flagged and still not started: no change to the public body, same lines
+    out = _status_with_progress(
+        ProgressDeploy(["public.shared"], seen),
+        _done_body("backfill_unconfirmed", ["public.shared"]),
+    )
+    assert out.full["backfills"][1]["state"] == "not_started"
+
+
+def test_status_shows_no_backfills_before_done_or_without_any():
+    from cdc_flight.core.setup import public
+
+    running = public.body(
+        {}, dict(stop="c_running", state="running", code=None, next_actor="owner",
+                 progress=dict(flights=True, slot=True, ingest_on=False, backfills=["public.a"])),
+        at="x",
+    )  # fmt: skip
+    deploy = ProgressDeploy(None, {})
+    assert "backfills" not in _status_with_progress(deploy, running).full
+    none = public.body({}, dict(stop="done", state="ok", code="start_ok", next_actor="owner",
+                                progress=dict(flights=True, slot=True, ingest_on=True,
+                                              backfills=[])), at="x")  # fmt: skip
+    assert "backfills" not in _status_with_progress(deploy, none).full
+    assert deploy.progress_asked == []
+
+
+def _ops_store_v2():
+    """cdc_ops from ops_schema's current DDL (backfill_runs with detail)."""
+    import duckdb
+
+    from cdc_flight import ops_schema
+    from cdc_flight.deploy import setup_flight
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
+    for name, cols in {**ops_schema.APPLY, **ops_schema.BACKFILL_V2}.items():
+        con.execute(f"CREATE TABLE {setup_flight.OPS}.main.{name} ({cols})")
+    return con, setup_flight.OPS
+
+
+def _seed_progress(con, ops, *, detail=True):
+    gens = [
+        # (generation, table, state, chunks, chunks_total, seconds after a base time)
+        ("g1", "public.a", "published", 5, 5, 1),
+        ("g2", "public.a", "snapshotting", 1, 5, 2),  # a later resync: a stays copied
+        ("g3", "public.b", "snapshotting", 7, 6, 3),
+        ("g4", "public.c", "failed", 0, 9, 4),
+        ("g5", "public.d", "snapshotting", 0, None, 5),
+        ("g6", "public.b", "published", 1, 1, 0),  # another source's: see below
+    ]
+    for gen, table, state, chunks, total, at in gens:
+        con.execute(
+            f"INSERT INTO {ops}.main.backfill_status (source_id, generation_id, table_name, state, "
+            "chunks, chunks_total, created_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, TIMESTAMPTZ '2026-12-01 00:00:00+00' + to_seconds(?))",
+            ["other" if gen == "g6" else "shop", gen, table, state, chunks, total, at],
+        )
+    runs = [
+        ("r1", "g4", "failed", "Traceback: KeyError", "the snapshot is too large", 1),
+        ("r2", "g4", "failed", "older", None, 0),
+        ("r3", "g5", "waiting_for_replay", None, None, 1),
+    ]
+    cols = "source_id, run_id, generation_id, status, error, written_at" + (
+        ", detail" if detail else ""
+    )
+    for run, gen, status, error, why, at in runs:
+        values = ["shop", run, gen, status, error, at] + ([why] if detail else [])
+        marks = ", ".join(["?"] * 5 + ["TIMESTAMPTZ '2026-12-01 00:00:00+00' + to_seconds(?)"])
+        con.execute(
+            f"INSERT INTO {ops}.main.backfill_runs ({cols}) VALUES ({marks}"
+            + (", ?)" if detail else ")"),
+            values,
+        )
+
+
+def test_backfills_progress_reads_cdc_ops(monkeypatch):
+    """On cdc_ops's real tables: copied by any published generation; the newest generation's
+    state and chunks; its newest run's status and reason (detail, else error)."""
+    from cdc_flight.core.setup import read_actions as ra
+    from cdc_flight.deploy import setup_flight
+
+    con, ops = _ops_store_v2()
+    _seed_progress(con, ops)
+    monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
+    tables = ["public.a", "public.b", "public.c", "public.d", "public.e"]
+    seen = setup_flight.make_backfills_progress(con)("shop", tables)
+    assert seen == {
+        "public.a": dict(copied=True, state="snapshotting", chunks=1, chunks_total=5,
+                         run_status=None, error=None),
+        "public.b": dict(copied=False, state="snapshotting", chunks=7, chunks_total=6,
+                         run_status=None, error=None),
+        "public.c": dict(copied=False, state="failed", chunks=0, chunks_total=9,
+                         run_status="failed", error="the snapshot is too large"),
+        "public.d": dict(copied=False, state="snapshotting", chunks=0, chunks_total=None,
+                         run_status="waiting_for_replay", error=None),
+        "public.e": dict(copied=False, state=None, chunks=None, chunks_total=None,
+                         run_status=None, error=None),
+    }  # fmt: skip
+    assert [s["text"] for s in ra.backfill_states(tables, seen, [])] == [
+        "The table public.a is copied.",
+        "The backfill is copying the table public.b: 7 of ~7 chunks.",
+        'The backfill of the table public.c failed: the snapshot is too large. Use the "Resync" '
+        "action on it to try again.",
+        "public.d: Waiting for the read replica to replay up to the backfill’s start",
+        "The backfill of the table public.e is waiting to start.",
+    ]
+
+
+def test_backfills_progress_on_an_ops_db_without_detail(monkeypatch):
+    """An older writer's backfill_runs has no detail column: the reason is error."""
+    import duckdb
+
+    from cdc_flight import ops_schema
+    from cdc_flight.deploy import setup_flight
+
+    con = duckdb.connect()
+    con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
+    for name, cols in ops_schema.BACKFILL.items():
+        con.execute(f"CREATE TABLE {setup_flight.OPS}.main.{name} ({cols})")
+    _seed_progress(con, setup_flight.OPS, detail=False)
+    monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
+    seen = setup_flight.make_backfills_progress(con)("shop", ["public.c"])
+    assert seen["public.c"]["error"] == "Traceback: KeyError"
+
+
+def test_backfills_progress_without_cdc_ops_is_empty(monkeypatch):
+    from cdc_flight.deploy import setup_flight
+
+    monkeypatch.setattr(setup_flight, "_attach", lambda con, db: False)
+    assert setup_flight.make_backfills_progress(object())("shop", ["public.a"]) == {}
+
+
+def test_progress_statements_bind_to_cdc_ops_real_tables():
+    from cdc_flight.deploy import setup_flight
+
+    con, ops = _ops_store_v2()
+    for key in ("backfill_progress", "runs_detail"):
+        sql, sample = setup_flight.START_STATEMENTS[key]
+        con.execute(sql.replace("{ops}", ops), sample).fetchall()
+    assert con.execute(setup_flight.RUNS_DETAIL_SQL, [ops]).fetchone() == (True,)
+    con, ops = _ops_store()  # the older DDL: no detail
+    sql, sample = setup_flight.START_STATEMENTS["backfill_progress_old"]
+    con.execute(sql.replace("{ops}", ops), sample).fetchall()
+    assert con.execute(setup_flight.RUNS_DETAIL_SQL, [ops]).fetchone() == (False,)
+
+
+def test_replica_waits_are_the_dives_verbatim():
+    """status's replica-wait lines are the Dive's REPLICA_WAITS `why` texts (dive/src/model.ts)."""
+    import re
+    from pathlib import Path
+
+    from cdc_flight.core.setup import read_actions
+
+    text = (Path(__file__).resolve().parents[1] / "dive/src/model.ts").read_text()
+    found = dict(re.findall(r"^  (\w+): \{ why: '([^']*)'", text, re.M))
+    assert found == read_actions.REPLICA_WAITS
+
+
+def test_the_dives_progress_line_is_status_summary():
+    """BACKFILL_PROGRESS is the Dive's backfillProgress (dive/src/setup/text.ts)."""
+    from pathlib import Path
+
+    from cdc_flight.core.setup import read_actions
+
+    text = (Path(__file__).resolve().parents[1] / "dive/src/setup/text.ts").read_text()
+    dive = "`Setup is done. The backfills are copying the tables: ${n} of ${m} copied.`"
+    assert dive in text
+    assert read_actions.BACKFILL_PROGRESS == dive.strip("`").replace("${", "{")
+
+
 def test_hold_ingest_of_setups_own_file_adds_exactly_the_mark_and_the_one_value():
     """On deploy_file_text's real output: no mark in the owner's file; the held copy is it with
     HELD_MARK as a new first line and only [ingest]'s enabled changed."""

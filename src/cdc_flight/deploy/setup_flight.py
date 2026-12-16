@@ -433,6 +433,7 @@ def deploy_steps(
         run_preflight=make_run_preflight(con, user),
         trigger_backfill=make_trigger_backfill(con, user),
         backfills_unconfirmed=make_backfills_unconfirmed(con),
+        backfills_progress=make_backfills_progress(con),
         time_left=lambda: MAX_RUNTIME_S - RUNTIME_MARGIN_S - (time.monotonic() - started),
         mark_running=make_mark_running(con, user),
         slot_drop_statement=slot_drop_statement,
@@ -474,6 +475,28 @@ BACKFILL_SEEN_SQL = (
     "FROM unnest(?::VARCHAR[]) AS u(t)"
 )
 SINCE_SQL = "SELECT current_timestamp - CAST(? AS TIMESTAMPTZ) >= INTERVAL 30 MINUTE"
+# status's per-table progress, the Dive's rules (setupStatus's copied and latest, tableStatus's
+# gen_run): copied = any generation published (or later replaced); the newest generation's
+# state and chunks; that generation's newest run's status and failure reason. The reason is
+# backfill_runs.detail, else error (an ops db from an older writer has no detail: RUNS_DETAIL_SQL).
+BACKFILL_PROGRESS_SQL = (
+    "WITH u AS (SELECT t FROM unnest(?::VARCHAR[]) AS u(t)), "
+    "copied AS (SELECT DISTINCT table_name AS t FROM {ops}.main.backfill_status "
+    "WHERE source_id = ? AND state IN ('published', 'replaced')), "
+    "latest AS (SELECT table_name AS t, generation_id, state, chunks, chunks_total "
+    "FROM {ops}.main.backfill_status WHERE source_id = ? AND table_name IS NOT NULL "
+    "QUALIFY row_number() OVER (PARTITION BY table_name ORDER BY created_at DESC) = 1), "
+    "gen_run AS (SELECT generation_id, status, {reason} AS reason FROM {ops}.main.backfill_runs "
+    "WHERE source_id = ? "
+    "QUALIFY row_number() OVER (PARTITION BY generation_id ORDER BY written_at DESC) = 1) "
+    "SELECT u.t, c.t IS NOT NULL, l.state, l.chunks, l.chunks_total, r.status, r.reason "
+    "FROM u LEFT JOIN copied c ON c.t = u.t LEFT JOIN latest l ON l.t = u.t "
+    "LEFT JOIN gen_run r ON r.generation_id = l.generation_id"
+)
+RUNS_DETAIL_SQL = (
+    "SELECT count(*) > 0 FROM duckdb_columns() WHERE database_name = ? "
+    "AND schema_name = 'main' AND table_name = 'backfill_runs' AND column_name = 'detail'"
+)
 _SAMPLE_ID = "00000000-0000-0000-0000-000000000000"
 START_STATEMENTS = {
     "run_flight": (RUN_FLIGHT_SQL, [_SAMPLE_ID, ["CDC_BACKFILL_TABLE"], ["public.t"]]),
@@ -482,6 +505,15 @@ START_STATEMENTS = {
     "flight_of": (FLIGHT_OF_SQL, ["shop", "preflight"]),
     "backfill_seen": (BACKFILL_SEEN_SQL, ["shop", "shop", "shop", ["public.t"]]),
     "since": (SINCE_SQL, ["2026-12-11 00:00:00+00"]),
+    "backfill_progress": (
+        BACKFILL_PROGRESS_SQL.replace("{reason}", "coalesce(detail, error)"),
+        [["public.t"], "shop", "shop", "shop"],
+    ),
+    "backfill_progress_old": (
+        BACKFILL_PROGRESS_SQL.replace("{reason}", "error"),
+        [["public.t"], "shop", "shop", "shop"],
+    ),
+    "runs_detail": (RUNS_DETAIL_SQL, ["cdc_ops"]),
 }
 
 # start's wait for the deployed Preflight Flight's run (a budget): inside the Flight's runtime,
@@ -746,6 +778,22 @@ def make_backfills_unconfirmed(con):
         return lane_rule(lanes, seen)
 
     return backfills_unconfirmed
+
+
+def make_backfills_progress(con):
+    def backfills_progress(source_id, tables):
+        """{table: {copied, state, chunks, chunks_total, run_status, error}} for the tables
+        with a generation (read_actions.backfill_states). Empty when cdc_ops isn't there."""
+        if not _attach(con, OPS):
+            return {}
+        detail = con.execute(RUNS_DETAIL_SQL, [OPS]).fetchone()[0]
+        reason = "coalesce(detail, error)" if detail else "error"
+        sql = BACKFILL_PROGRESS_SQL.replace("{reason}", reason).format(ops=quoted(OPS))
+        rows = con.execute(sql, [list(tables), source_id, source_id, source_id]).fetchall()
+        keys = ("copied", "state", "chunks", "chunks_total", "run_status", "error")
+        return {t: dict(zip(keys, rest, strict=True)) for t, *rest in rows}
+
+    return backfills_progress
 
 
 def lane_rule(lanes, seen):

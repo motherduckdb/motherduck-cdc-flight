@@ -226,6 +226,9 @@ If `start` stops partway, it says what's already done:
 > setup.>
 
 Then the source appears on the operations Dive's Overview, and its tables fill as the backfills finish.
+To follow the backfills, run `status` with the source id. For each of start's tables, it says whether the
+backfill is waiting to start, copying (with its chunks), applying the changes made since it started, copied, or
+failed, the same as the operations Dive's Setup view.
 
 ## A read replica source
 
