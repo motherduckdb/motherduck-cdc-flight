@@ -132,7 +132,7 @@ for step 4's links.
 2. **WAL retention cap.** Set `max_slot_wal_keep_size` to a size comfortably below the
    instance's allocated storage, so that a stalled slot hits this cap before it fills the
    disk. Size it for the longest pause you want capture to survive: the WAL the server writes in that time at its
-   busiest, and well below each instance's free storage. (Unlimited is the default; preflight warns about it.) Also check that
+   busiest, and well below the server's free storage. (Unlimited is the default; preflight warns about it.) Also check that
    `max_replication_slots` leaves room for two more slots (ingest's, plus an append table's
    temporary snapshot slot) and `max_wal_senders` for about three more senders (ingest, the
    snapshot copy, and the brief capability probes).
