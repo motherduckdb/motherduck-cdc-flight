@@ -245,7 +245,7 @@ export const askLostColumns = (table: string) =>
 
 // ── Setup ─────────────────────────────────────────────────────────────────────
 
-/** The setup guide's walkthrough (DRAFT, for the user; steps renamed 2026-12-16): steps 1 to 4, which actions,
+/** The setup guide's walkthrough (steps 1 to 4, approved 2026-12-16): which actions,
  * and who acts. The agent delivers what this Dive can't show (the checklist, the script and
  * the secret link are owner-only); the Dive's Setup page runs "Test the connection", "Check
  * the database" and "Plan and start". */

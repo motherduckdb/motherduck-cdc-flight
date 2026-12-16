@@ -234,6 +234,14 @@ export function fixOptions(t: TableRow): FixOption[] {
         ...(append ? [startFromLog()] : []),
         remove(),
       ];
+    case 'first_copy':
+      // no replica yet, its first copy about to start: nothing to retry or resync
+      return [
+        na(retry(), NOTHING_FAILED),
+        na(quarantine(), NOTHING_FAILED),
+        na(resync(), 'A table with no replica yet can’t use the "Resync" action: the backfill Flight starts its first copy.'),
+        remove(),
+      ];
     case 'rebuilding':
       return [
         na(retry(), NOTHING_FAILED),

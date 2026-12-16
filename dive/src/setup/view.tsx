@@ -99,7 +99,7 @@ export function SetupPage() {
           {statePill(r)}
           {r.stop === 'done' ? <button type="button" onClick={() => v.go('source', r.source)} style={LINK_BUTTON}>{OPEN_SOURCE}</button> : null}
         </div>
-        <ol aria-label="Stops" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
+        <ol aria-label="Steps" style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 8 }}>
           {STOPS.map((s, i) => {
             const state = at === null ? 'upcoming' : i < at ? 'past' : i === at ? (r.state === 'failed' ? 'failed' : 'current') : 'upcoming';
             return (

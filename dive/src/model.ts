@@ -385,6 +385,7 @@ export function help(t: TableRow): string {
         ? 'A partitioned table without a key can’t be captured as insert-only. Use the "Remove" action, or give it a primary key, then use the "Remove" action and the "Enable" action to add it again (keyed).'
         : 'Insert-only (append mode) needs REPLICA IDENTITY FULL on the source table. The hold clears by itself once it is FULL again, without the "Resync" action.';
     case 'not_started':
+    case 'first_copy':
       return 'This table is enabled, but its first copy hasn’t started, so it isn’t in the replica yet.';
     case 'unknown':
       return 'The Dive doesn’t know this table’s state.';

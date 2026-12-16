@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFacts, byProblem, chunkTotal, lastUpdated, typeChangeText, typeChanges, conflictReason, details, lastSuccessLine, noSuccess, REPLICA_WAITS, standbyView, type StandbyRow, slotRole, tlsText, isIssue, recovery, sourceHeadline, type SourceRow, type TableRow, usually, wal } from './model.ts';
+import { appendFacts, byProblem, chunkTotal, help, lastUpdated, typeChangeText, typeChanges, conflictReason, details, lastSuccessLine, noSuccess, REPLICA_WAITS, standbyView, type StandbyRow, slotRole, tlsText, isIssue, recovery, sourceHeadline, type SourceRow, type TableRow, usually, wal } from './model.ts';
 
 const T0 = Date.UTC(2026, 10, 9, 21, 6, 41) / 1000;
 const table = (o: Partial<TableRow>): TableRow => ({
@@ -257,6 +257,7 @@ test('a table waiting for its first copy reads in progress, with no Last updated
   // the drill3 batch (approved wording, 2026-12-16)
   const waiting = table({ status: 'rebuilding', kind: 'first_copy', state: 'not_started', updated_at_s: null });
   assert.deepEqual(details(waiting), { why: 'Waiting for its first copy', since: '' });
+  assert.equal(help(waiting), 'This table is enabled, but its first copy hasn’t started, so it isn’t in the replica yet.');
   assert.equal(lastUpdated(waiting), 'after the first copy');
   assert.equal(lastUpdated(table({ kind: 'rebuilding', state: null, updated_at_s: null })), 'after the first copy');
   // a resync of a live table with no time: still unknown
