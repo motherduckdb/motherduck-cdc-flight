@@ -14,7 +14,7 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   secret the check already used.
 - An RDS server checklist says to create the custom parameter group in the instance's family: RDS can't copy a
   default group.
-- `draft` requires the org's MotherDuck region.
+- `draft` fills in the org's MotherDuck region when the answers don't give it, so the server checklist's network item lists that region's Flight addresses.
 
 ## 0.5.1rc1
 

@@ -34,7 +34,7 @@ source on Amazon RDS is covered: see [A read replica source](#a-read-replica-sou
 
 ## Step 1. The answers
 
-The owner answers eight questions. None of them is secret.
+The owner answers seven questions. None of them is secret.
 
 | Question | Example |
 | --- | --- |
@@ -44,7 +44,6 @@ The owner answers eight questions. None of them is secret.
 | Which schemas or tables | `public` (all its tables), or `public.orders, public.customers` |
 | Primary or read replica | `primary`, or `replica` with the read replica instance's own endpoint as the host ([A read replica source](#a-read-replica-source)) |
 | The source id | `shop` |
-| The org's MotherDuck region | `us-east-1` |
 | Who sees the operations Dive | you only, or your org |
 
 The agent then says what setup creates:
@@ -78,7 +77,6 @@ names. For a read replica source on RDS with two tables:
   "mode": "replica",
   "source_id": "shop",
   "dive_visibility": "owner",
-  "region": "us-east-1",
   "org_slug": "acme"
 }
 ```
@@ -93,7 +91,7 @@ names. For a read replica source on RDS with two tables:
 | `mode` | optional: `primary` (the default) or `replica` |
 | `source_id` | lowercase letters, digits and `_`, starting with a letter |
 | `dive_visibility` | optional: `owner` (the default) or `org` |
-| `region` | the org's MotherDuck region, such as `us-east-1`: the server checklist's network rule lists that region's Flight addresses |
+| `region` | optional: the org's MotherDuck region, such as `us-east-1` (default: the org's own region, which `draft` reads from MotherDuck). The server checklist's network rule lists that region's Flight addresses. |
 | `org_slug` | optional: the org's name in its MotherDuck URLs (`https://app.motherduck.com/org/<org_slug>/…`). With it, `draft` returns a link that opens the secret form; without it, `draft` says where to create the secret. |
 | `role`, `secret` | optional: the database role (default `cdc_<source_id>`) and the MotherDuck secret (default `cdc_<source_id>_pg`) |
 | `rls_opt_in` | optional: `[schema, table]` pairs whose row-level security you choose to read past (every row is mirrored) |
