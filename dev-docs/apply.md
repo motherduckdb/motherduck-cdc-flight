@@ -254,7 +254,9 @@ In detail:
 
 - Values PostgreSQL accepts but the mirror type cannot hold are poison: they hold
   the table rather than coerce. Examples are `NaN` or `±Infinity` in
-  `numeric(p,s)`, BC dates and timestamps, and dates outside DuckDB's range.
+  `numeric(p,s)`, and timestamps after DuckDB's 294247-01-10. A BC date or timestamp
+  is stored as its astronomical year (`cast_sql` rewrites PostgreSQL's `… BC` text,
+  Y BC → 1 − Y).
 
 <!-- frozen:apply-protocol begin -->
 ## Apply protocol

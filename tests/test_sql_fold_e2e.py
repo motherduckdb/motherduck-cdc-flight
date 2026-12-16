@@ -323,6 +323,46 @@ FIXED = {
             ("commit", [DEL(("1", "b", "x", "y"))]),
         ],
     ),
+    # BC values (cast_sql's astronomical year): a date key holding the same day AD and BC
+    # (two keys), a BC timestamp, an update in place, a key change to another BC day (the
+    # Python fold) and a delete by a BC key.
+    "update_bc_date_keys": (
+        dict(
+            identity="f",
+            keys=("d",),
+            columns=((1, "d", 1082, -1), (0, "ts", 1114, -1), (0, "t", 25, -1)),
+        ),
+        [
+            (
+                "commit",
+                [
+                    I("0044-03-15", "2020-01-01 00:00:00", "ad"),
+                    I("0044-03-15 BC", "0044-03-15 12:00:00 BC", "bc"),
+                    I("0001-01-01 BC", "0001-12-31 23:59:59.999999 BC", "one"),
+                ],
+            ),
+            ("apply",),
+            (
+                "commit",
+                [
+                    UPD(
+                        ("0044-03-15 BC", "0044-03-15 17:30:00.25 BC", "bc2"),
+                        ("0044-03-15 BC", "0044-03-15 12:00:00 BC", "bc"),
+                    )
+                ],
+            ),
+            (
+                "commit",
+                [
+                    UPD(
+                        ("4713-01-01 BC", "0044-03-15 17:30:00.25 BC", "moved"),
+                        ("0044-03-15 BC", "0044-03-15 17:30:00.25 BC", "bc2"),
+                    )
+                ],
+            ),
+            ("commit", [DEL(("0001-01-01 BC", "0001-12-31 23:59:59.999999 BC", "one"))]),
+        ],
+    ),
     # another relation interleaved, and a TRUNCATE of the other relation in the units
     "other_relation_and_truncate": (
         text_layout("f"),
@@ -515,6 +555,18 @@ def test_fixed_scenarios_match(tmp_path, name, batch, unit):
         tmp_path, layout, script, max_commits=unit, max_batch_events=batch
     )
     assert sql == oracle, json.dumps(stats)
+
+
+def test_the_bc_scenario_holds_the_true_values(tmp_path):
+    """Both folds agree above; this pins what they agree on: the AD and the BC day of one
+    date are two keys, and the BC rows keep their era (DuckDB reads them back as text)."""
+    layout, script = FIXED["update_bc_date_keys"]
+    (oracle, sql), _ = run_pair(tmp_path, layout, script, max_commits=1)
+    assert sql == oracle
+    assert [tuple(map(str, row[:3])) for row in oracle["items"]] == [
+        ("4713-01-01 (BC)", "0044-03-15 (BC) 17:30:00.25", "moved"),
+        ("0044-03-15", "2020-01-01 00:00:00", "ad"),
+    ]
 
 
 # Random wire streams ---------------------------------------------------------------
