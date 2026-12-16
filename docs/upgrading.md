@@ -49,8 +49,15 @@ Steps that a store or a source created by an earlier version needs before or aft
 
 ### Upgrading to 0.5.2: BC dates and timestamps
 
-Releases before 0.5.2 stored a BC `date` as the AD date with the same number, without an error, and couldn't store
-a BC `timestamp` or `timestamptz`. The fix doesn't repair rows already stored.
+Releases before 0.5.2 couldn't store BC dates and timestamps in MotherDuck:
+- A BC `date` was stored as the AD date with the same number, without an error, when the initial copy loaded it.
+  One that arrived from the change log held the table (`poison`). In a primary key column, it was stored as AD on
+  both paths.
+- A BC `timestamp` failed the initial copy, and was stored as AD, without an error, when it arrived from the change
+  log.
+- A BC `timestamptz` failed the initial copy, and held the table (`poison`) when it arrived from the change log.
+
+The fix doesn't repair rows already stored.
 
 To find the tables that need it, run this query on the source database, as a role that can read the published
 tables, with your publication's name in place of `<publication>`:
@@ -83,14 +90,12 @@ every date and timestamp column of every published table, so on a large source d
 on a read replica of it.
 
 Once every Flight of the source runs 0.5.2, use the "Resync" action on each table it names: a table keyed by a
-date otherwise keeps its old rows beside the corrected ones. Two cases need less:
-- A table that the query names only for `timestamp` or `timestamptz` columns, and that is held (`poison`), needs
-  only the "Retry" action.
-- A column that the table's excluded columns or the publication's column list leave out isn't mirrored, so a table
-  named only for such a column needs nothing.
+date otherwise keeps its old rows beside the corrected ones. One case needs less: a column that the table's
+excluded columns or the publication's column list leave out isn't mirrored, so a table named only for such a column
+needs nothing.
 
-Rolling back below 0.5.2 brings back the old behaviour: BC dates are stored as AD again, and BC timestamps hold the
-table again. Rows that 0.5.2 already stored stay correct until a later change rewrites them, so if a table has BC
+Rolling back below 0.5.2 brings back the behaviour above: in MotherDuck, BC values are stored as AD again, or fail
+the initial copy or hold the table, depending on the type and the path. Rows that 0.5.2 already stored stay correct until a later change rewrites them, so if a table has BC
 values, don't roll back, or resync that table after the rollback.
 
 ### Upgrading to 0.5.0: the deploy file in MotherDuck
