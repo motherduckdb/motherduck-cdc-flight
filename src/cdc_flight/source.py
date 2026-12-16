@@ -100,10 +100,11 @@ class Source:
         A callback failure closes without acknowledging that transaction. Phase 1
         still needs bounded disk spooling and keepalive servicing during uploads.
         """
-        import select
         import time
 
         from psycopg2.extras import LogicalReplicationConnection
+
+        from cdc_flight.core.runtime import fdwait
 
         replication = psycopg2.connect(self._dsn, connection_factory=LogicalReplicationConnection)
         decoder = Decoder()
@@ -120,8 +121,8 @@ class Source:
             while time.monotonic() < deadline:
                 message = cursor.read_message()
                 if message is None:
-                    select.select(
-                        [replication], [], [], min(0.1, max(0, deadline - time.monotonic()))
+                    fdwait.wait(
+                        replication.fileno(), timeout=min(0.1, max(0, deadline - time.monotonic()))
                     )
                     continue
                 transaction = decoder.feed(message.payload)
@@ -143,7 +144,7 @@ class Source:
                         )[0][0]
                         if int(confirmed) >= end:
                             return end
-                        select.select([], [], [], 0.05)
+                        time.sleep(0.05)
                     break
             raise TimeoutError("replication marker/feedback not observed within probe deadline")
         finally:
