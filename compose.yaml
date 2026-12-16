@@ -13,6 +13,10 @@
 # first (CDC_MYSQL_DIR); CDC_MYSQL84_PORT and CDC_MYSQL80_PORT move the host ports:
 #   tests/mysql/make-certs.sh tests/mysql/.run && docker compose -p cdc-mysql --profile mysql up -d --wait
 # Images are pinned by exact tag and digest (tests/test_mysql_lane.py checks the form).
+# CDC_IMAGE_PREFIX names the registry every image comes from. Unset (local runs), it's Docker Hub, as
+# the plain names say. CI sets it to public.ecr.aws/docker/library/ (ECR Public's mirror of Docker
+# Hub's official images, the same digests), because Docker Hub throttles GitHub's shared runner IPs.
+# Fallbacks: "" for Docker Hub, or mirror.gcr.io/library/ (Google's Docker Hub mirror).
 x-mysql: &mysql
   environment:
     MYSQL_ROOT_PASSWORD: phase0-local-only
@@ -46,31 +50,31 @@ x-postgres: &postgres
 services:
   postgres:
     <<: *postgres
-    image: postgres:16
+    image: ${CDC_IMAGE_PREFIX:-}postgres:16
     ports:
       - "127.0.0.1:${CDC_PG_PORT:-55432}:5432"
   postgres13:
     <<: *postgres
-    image: postgres:13
+    image: ${CDC_IMAGE_PREFIX:-}postgres:13
     profiles: [matrix]
     ports:
       - "127.0.0.1:55413:5432"
   postgres18:
     <<: *postgres
-    image: postgres:18
+    image: ${CDC_IMAGE_PREFIX:-}postgres:18
     profiles: [matrix]
     ports:
       - "127.0.0.1:55418:5432"
   replica16-primary:
     <<: *postgres
-    image: postgres:16
+    image: ${CDC_IMAGE_PREFIX:-}postgres:16
     profiles: [replica]
     volumes:
       - ./tests/replica/primary-init.sh:/docker-entrypoint-initdb.d/10-replica.sh:ro
     ports:
       - "127.0.0.1:55616:5432"
   replica16-standby:
-    image: postgres:16
+    image: ${CDC_IMAGE_PREFIX:-}postgres:16
     profiles: [replica]
     user: postgres
     entrypoint: ["/replica/standby.sh"]
@@ -91,14 +95,14 @@ services:
       - "127.0.0.1:55626:5432"
   replica17-primary:
     <<: *postgres
-    image: postgres:17
+    image: ${CDC_IMAGE_PREFIX:-}postgres:17
     profiles: [replica]
     volumes:
       - ./tests/replica/primary-init.sh:/docker-entrypoint-initdb.d/10-replica.sh:ro
     ports:
       - "127.0.0.1:55617:5432"
   replica17-standby:
-    image: postgres:17
+    image: ${CDC_IMAGE_PREFIX:-}postgres:17
     profiles: [replica]
     user: postgres
     entrypoint: ["/replica/standby.sh"]
@@ -119,14 +123,14 @@ services:
       - "127.0.0.1:55627:5432"
   replica18-primary:
     <<: *postgres
-    image: postgres:18
+    image: ${CDC_IMAGE_PREFIX:-}postgres:18
     profiles: [replica]
     volumes:
       - ./tests/replica/primary-init.sh:/docker-entrypoint-initdb.d/10-replica.sh:ro
     ports:
       - "127.0.0.1:55618:5432"
   replica18-standby:
-    image: postgres:18
+    image: ${CDC_IMAGE_PREFIX:-}postgres:18
     profiles: [replica]
     user: postgres
     entrypoint: ["/replica/standby.sh"]
@@ -147,7 +151,7 @@ services:
       - "127.0.0.1:55628:5432"
   mysql84:
     <<: *mysql
-    image: mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364
+    image: ${CDC_IMAGE_PREFIX:-}mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364
     profiles: [mysql]
     volumes:
       - ./tests/mysql/mysqld.sh:/mysql/mysqld.sh:ro
@@ -156,7 +160,7 @@ services:
       - "127.0.0.1:${CDC_MYSQL84_PORT:-33306}:3306"
   mysql80:
     <<: *mysql
-    image: mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
+    image: ${CDC_IMAGE_PREFIX:-}mysql:8.0.46@sha256:7dcddc01f13bab2f15cde676d44d01f61fc9f99fe7785e86196dfc07d358ae2b
     profiles: [mysql]
     volumes:
       - ./tests/mysql/mysqld.sh:/mysql/mysqld.sh:ro
@@ -169,7 +173,7 @@ services:
   # tests/ssh/make-keys.sh writes the throwaway keys and certificates first (CDC_SSH_DIR):
   #   tests/ssh/make-keys.sh tests/ssh/.run && docker compose -p cdc-ssh --profile ssh up -d --wait
   ssh-pg:
-    image: postgres:16
+    image: ${CDC_IMAGE_PREFIX:-}postgres:16
     profiles: [ssh]
     environment:
       POSTGRES_PASSWORD: phase0-local-only
@@ -191,7 +195,7 @@ services:
   # dependency: bring it up by name (docker compose ... up -d --wait ssh-mysql).
   ssh-mysql:
     <<: *mysql
-    image: mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364
+    image: ${CDC_IMAGE_PREFIX:-}mysql:8.4.11@sha256:0f51e63e537a1f176423fa03ef559aabe6fa4372a53160a44bc7e75da7d15364
     profiles: [ssh]
     volumes:
       - ./tests/mysql/mysqld.sh:/mysql/mysqld.sh:ro
@@ -200,7 +204,7 @@ services:
       sshnet:
         aliases: [mysql.test, wrong-mysql.test]
   ssh-bastion:
-    image: alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
+    image: ${CDC_IMAGE_PREFIX:-}alpine:3.21@sha256:bc21487101ae47172509130ee1092cc273a831968d64b617776d1f69c81e42ab
     profiles: [ssh]
     entrypoint: ["/ssh/sshd.sh"]
     volumes:
