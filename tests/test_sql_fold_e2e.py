@@ -326,7 +326,7 @@ FIXED = {
     # BC values (cast_sql's astronomical year): a date key holding the same day AD and BC
     # (two keys), a BC timestamp, an update in place, a key change to another BC day (the
     # Python fold) and a delete by a BC key.
-    "bc_date_key": (
+    "update_bc_date_keys": (
         dict(
             identity="f",
             keys=("d",),
@@ -560,7 +560,7 @@ def test_fixed_scenarios_match(tmp_path, name, batch, unit):
 def test_the_bc_scenario_holds_the_true_values(tmp_path):
     """Both folds agree above; this pins what they agree on: the AD and the BC day of one
     date are two keys, and the BC rows keep their era (DuckDB reads them back as text)."""
-    layout, script = FIXED["bc_date_key"]
+    layout, script = FIXED["update_bc_date_keys"]
     (oracle, sql), _ = run_pair(tmp_path, layout, script, max_commits=1)
     assert sql == oracle
     assert [tuple(map(str, row[:3])) for row in oracle["items"]] == [
