@@ -73,8 +73,11 @@ def variables(conn, *names):
 
 def test_the_lane_images_are_pinned_by_tag_and_digest():
     services = yaml.safe_load((ROOT / "compose.yaml").read_text())["services"]
+    prefix = "${CDC_IMAGE_PREFIX:-}"  # the registry (compose.yaml's header)
     images = {
-        name: s["image"] for name, s in services.items() if s.get("image", "").startswith("mysql")
+        name: s["image"].removeprefix(prefix)
+        for name, s in services.items()
+        if s.get("image", "").removeprefix(prefix).startswith("mysql")
     }
     assert set(images) == {"mysql84", "mysql80", "ssh-mysql"}
     assert all(IMAGE.fullmatch(image) for image in images.values()), images
