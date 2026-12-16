@@ -14,6 +14,9 @@ from dotenv import load_dotenv
 
 from cdc_flight.store import Store, ident
 
+# (title, produce) pairs whose text a failed test's report shows (pytest_runtest_makereport).
+FAILURE_SECTIONS = pytest.StashKey[list]()
+
 pytest_plugins = ["pytester"]
 PREVIOUS_SIGTERM = pytest.StashKey()
 
@@ -95,6 +98,21 @@ def pytest_unconfigure(config):
     unconfigure(config)
     if PREVIOUS_SIGTERM in config.stash:
         signal.signal(signal.SIGTERM, config.stash[PREVIOUS_SIGTERM])
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """A failed test's call report gains each section a fixture registered in
+    item.stash[FAILURE_SECTIONS] as (title, produce): diagnostics shown only on failure."""
+    outcome = yield
+    report = outcome.get_result()
+    if report.when == "call" and report.failed:
+        for title, produce in item.stash.get(FAILURE_SECTIONS, ()):
+            try:
+                text = produce()
+            except Exception as exc:  # noqa: BLE001 - a diagnostic must never hide the failure
+                text = f"(diagnostic failed: {type(exc).__name__})"
+            report.sections.append((title, text))
 
 
 def pytest_sessionstart(session):
