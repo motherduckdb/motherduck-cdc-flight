@@ -5,6 +5,8 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- The operations Dive says what to do when setup's check finds that the host answered isn't the read replica
+  instance's own endpoint.
 - **`setup status` with a source id shows each of start's tables' backfill:** waiting to start, copying (with its
   chunks), applying the changes made since it started, copied, or failed.
 

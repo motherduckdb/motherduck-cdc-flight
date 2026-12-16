@@ -321,7 +321,7 @@ def _classify(report, egress_item):
     """check's verdict from report mode's items: (code, stop, next_actor, failing_items)."""
     items = {i["id"]: i for i in report["check"]}
     if any(not items.get(i, {}).get("ok", True) for i in ANSWER_ITEMS):
-        return "check_failed", "s0_answers", "owner", []
+        return "check_wrong_host", "s0_answers", "owner", []
     replica = "replica" in items  # report mode's read-replica items
     server = [i for i in SERVER_ITEMS if replica or i not in REPLICA_ONLY_SERVER_ITEMS]
     failing_server = [i for i in server if not items.get(i, {}).get("ok", True)]

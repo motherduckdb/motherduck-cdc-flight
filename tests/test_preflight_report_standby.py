@@ -280,11 +280,11 @@ def report(failing=(), *, texts=None, ready=None):
         (("feedback",), ("check_failed", "a_server", "admin", ["feedback"])),
         (("feedback", "slots"), ("check_failed", "a_server", "admin", ["feedback", "slots"])),
         (("heartbeat",), ("check_failed", "b_database", "dba", [])),
-        (("replica",), ("check_failed", "s0_answers", "owner", [])),
-        (("endpoint",), ("check_failed", "s0_answers", "owner", [])),
+        (("replica",), ("check_wrong_host", "s0_answers", "owner", [])),
+        (("endpoint",), ("check_wrong_host", "s0_answers", "owner", [])),
         # A primary given as the host fails its server items too: the answer comes first.
-        (("replica", "feedback", "heartbeat"), ("check_failed", "s0_answers", "owner", [])),
-        (("endpoint", "version"), ("check_failed", "s0_answers", "owner", [])),
+        (("replica", "feedback", "heartbeat"), ("check_wrong_host", "s0_answers", "owner", [])),
+        (("endpoint", "version"), ("check_wrong_host", "s0_answers", "owner", [])),
     ],
 )
 def test_check_classifies_a_replicas_items(failing, expected):

@@ -205,7 +205,7 @@ def test_the_primarys_host_sends_setup_back_to_the_answers(pair):
     assert items(report)["replica"] == dict(id="replica", ok=False, value=None)
     assert report["full"]["texts"]["replica"] == standby.PRIMARY_GIVEN
     assert not report["ready"]
-    assert classify(report) == ("check_failed", "s0_answers", "owner", [])
+    assert classify(report) == ("check_wrong_host", "s0_answers", "owner", [])
     assert query(
         pair["primary"],
         "SELECT count(*) FROM pg_replication_slots WHERE slot_name=%s",
@@ -222,7 +222,7 @@ def test_the_primarys_host_with_no_heartbeat_yet_goes_back_without_a_wait(pair):
     assert items(report)["heartbeat"]["ok"] is False
     assert report["full"]["texts"]["replica"] == standby.PRIMARY_GIVEN
     # check's result picks the texts of the stop it sends setup to: the host's only.
-    assert classify(report) == ("check_failed", "s0_answers", "owner", [])
+    assert classify(report) == ("check_wrong_host", "s0_answers", "owner", [])
 
 
 def test_a_missing_heartbeat_row_is_the_dbas(pair):
