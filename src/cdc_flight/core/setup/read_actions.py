@@ -11,11 +11,14 @@ entry runs through public.py.
 
 import dataclasses
 import json
+import logging
 from dataclasses import dataclass, field
 
 from cdc_flight.core.actions.action_types import Refused
 from cdc_flight.core.setup import answers as setup_answers
 from cdc_flight.core.setup import store
+
+log = logging.getLogger(__name__)
 
 # The approved texts (verbatim). `{...}` fields are filled in the full result only.
 TLS_REFUSED = (
@@ -561,7 +564,12 @@ def _backfills_progress(ctx, source_id, body, out):
     code = out.full.get("code", body.get("code"))
     unconfirmed = out.full.get("unconfirmed", body.get("unconfirmed")) or ()
     unconfirmed = list(unconfirmed) if code == "backfill_unconfirmed" else []
-    states = backfill_states(tables, ctx.deploy.backfills_progress(source_id, tables), unconfirmed)
+    try:
+        seen = ctx.deploy.backfills_progress(source_id, tables)
+    except Exception as e:  # display only: status's own result and update still stand
+        log.warning("status: the backfills' progress couldn't be read (%s)", type(e).__name__)
+        return out
+    states = backfill_states(tables, seen, unconfirmed)
     lines = [s["text"] for s in states]
     summary = backfill_summary(states, unconfirmed)
     full = dict(out.full, backfills=states, backfill_lines=[summary, *lines] if summary else lines)

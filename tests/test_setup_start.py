@@ -1278,6 +1278,19 @@ def test_status_shows_each_start_tables_backfill_in_the_full_result_only():
     assert out.full["backfills"][1]["state"] == "not_started"
 
 
+def test_status_still_updates_when_the_progress_cant_be_read():
+    """The progress is display only: its query failing leaves status's own result and the
+    fail-safe's code update as they are."""
+
+    class Failing(ProgressDeploy):
+        def backfills_progress(self, source, tables):
+            raise RuntimeError("connection lost")
+
+    out = _status_with_progress(Failing(["public.shared"], {}), _done_body())
+    assert out.public["code"] == "backfill_unconfirmed"
+    assert "backfills" not in out.full and "backfill_lines" not in out.full
+
+
 def test_status_shows_no_backfills_before_done_or_without_any():
     from cdc_flight.core.setup import public
 
