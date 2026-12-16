@@ -158,12 +158,14 @@ def test_the_tunnel_forwards_with_its_sockets_above_fd_1024(monkeypatch):
 @pytest.mark.postgres
 def test_a_replication_stream_runs_above_fd_1024(private_pg_database, stores, pg_phase1):  # noqa: F811
     """Each replication wait the stream reaches, on its connection's fd above 1023: connect's
-    poll, start's result (_result's read wait), read(), and close()'s wait for the end of the
-    copy. Two waits aren't reached here, so the static guard above covers them: _result's write
+    poll, _result's read wait (a slow query's result, before START_REPLICATION), read(), and
+    close()'s wait for the end of the copy. Two waits aren't reached here, so the static guard above covers them: _result's write
     wait (only when libpq can't flush at once) and close()'s wait while draining the copy's
     results (the results have arrived by then). close()'s first wait is reached because the
     server's reply to the copy's end can't have arrived when close() first looks; that held in
     250 concurrent runs, but it's timing, not a guarantee."""
+    from psycopg import pq
+
     from cdc_flight.sources.postgres.preflight import check, connection_options
     from cdc_flight.sources.postgres.replication import ReplicationStream
 
@@ -185,6 +187,12 @@ def test_a_replication_stream_runs_above_fd_1024(private_pg_database, stores, pg
             fd = stream.fileno()
             try:
                 assert fd >= FD_SETSIZE
+                # _result's read wait: the START_REPLICATION reply can arrive before _result
+                # first polls, so a query the server takes 0.2 s to answer makes it wait.
+                phase[0] = "result"
+                stream.conn.send_query(b"SELECT pg_sleep(0.2)")
+                assert stream._result().status == pq.ExecStatus.TUPLES_OK
+                assert stream._result() is None
                 phase[0] = "start"
                 stream.start(config.slot, start, config.publication)
                 phase[0] = "read"
@@ -203,4 +211,5 @@ def test_a_replication_stream_runs_above_fd_1024(private_pg_database, stores, pg
                 stream.close()
     assert not stream.streaming
     phases = {p for p, waited in waits if waited == fd}
-    assert phases == {"connect", "start", "read", "close"}, waits
+    # start's own wait is timing (the reply may be in before it polls); "result" covers that code.
+    assert {"connect", "result", "read", "close"} <= phases, waits
