@@ -312,6 +312,10 @@ const epochS = (ts: string) => `epoch(${ts})`;
 export const ACTIVE_GENERATION = ['snapshotting', 'catching_up'] as const;
 /** Stale over a day, or paused within a day of retention expiry, needs action. */
 export const URGENT_S = 24 * 3600;
+/** A table with no mirror yet reads as waiting for its first copy for this long after its first
+ * awaiting_generation apply run (setup's start starts its backfill right after: the same 30
+ * minutes as setup's backfill_unconfirmed); then Needs action, not started. */
+export const FIRST_COPY_S = 30 * 60;
 
 /**
  * Hold reasons in apply_status.detail, a contract with the writers (tests check each text
@@ -432,6 +436,8 @@ ${LEGACY_CATALOG_REASONS.map(([k, v]) => `      WHEN ${detail} = ${q(v)} THEN ${
  *   newest generation failed), queued (the source is recovering: the table's epoch is
  *   behind ingest's), else needs_action / needs_resync;
  * - rebuilding: an active generation for a live table (add or resync);
+ * - rebuilding / first_copy: no mirror, generation or refusal yet, within FIRST_COPY_S of its
+ *   first awaiting_generation apply run (then needs_action / not_started);
  * - paused (needs_action when retention expires within URGENT_S);
  * - unknown: a state the Dive doesn't know;
  * - waiting: the source's sync stopped (ingest or apply failed or stale, slot lost or
@@ -526,7 +532,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY written_at DESC) = 1
   ), awaiting AS (
     -- an insert-only table registered with no mirror generation yet (apply_run)
-    SELECT source_id, table_name, max(written_at) AS awaiting_at
+    SELECT source_id, table_name, max(written_at) AS awaiting_at, min(written_at) AS first_awaiting_at
     FROM ${T('apply_runs')} WHERE status = 'awaiting_generation' AND table_name IS NOT NULL${bySource(f)}
     GROUP BY ALL
   ), pin AS (
@@ -566,7 +572,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            -- a refusal newer than the table's newest generation: the resync (or first
            -- snapshot) didn't start
            CASE WHEN rf.refused_at > coalesce(g.created_at, '-infinity'::TIMESTAMPTZ) THEN rf.refused_detail END AS refused_detail,
-           aw.awaiting_at IS NOT NULL AS awaiting,
+           aw.awaiting_at IS NOT NULL AS awaiting, aw.first_awaiting_at,
            (a.epoch = i.source_epoch AND a.applied_lsn >= i.checkpoint_lsn) AS caught_up,
            i.durable_at_s, i.checkpoint_lsn,
            coalesce(fl.stopped, false) OR i.wal_status IN ('lost', 'missing') OR i.slot_unusable OR i.lifecycle IS NOT NULL AS stopped,
@@ -617,6 +623,10 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            -- no mirror yet: a not_started row (hold_code), or an older writer's
            -- awaiting_generation run row; a running first backfill reads rebuilding above
            WHEN coalesce(state, 'not_started') = 'not_started' AND gen_state = 'failed' THEN 'rebuild_failed'
+           -- just registered, no generation and no refusal yet: its first copy is about to start
+           -- (setup's start starts the backfills after its first apply)
+           WHEN coalesce(state, 'not_started') = 'not_started' AND gen_state IS NULL AND refused_detail IS NULL
+                AND first_awaiting_at > current_timestamp - INTERVAL ${FIRST_COPY_S} SECOND THEN 'first_copy'
            WHEN state = 'not_started' OR (state IS NULL AND (awaiting OR refused_detail IS NOT NULL)) THEN 'not_started'
            WHEN state = 'paused' THEN 'paused'
            WHEN state IS NULL OR state <> 'live' THEN 'unknown'
@@ -629,6 +639,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
   SELECT c.source_id, c.table_name, c.relation_id,
          CASE WHEN kind IN ('registry', 'blocked', 'rebuild_failed', 'needs_resync', 'append_changed', 'catalog_changed',
                            'type_changed', 'append_invalid', 'not_started') THEN 'needs_action'
+              WHEN kind = 'first_copy' THEN 'rebuilding'
               WHEN kind = 'paused' AND expires_in_s < ${URGENT_S} THEN 'needs_action'
               WHEN kind = 'stale' AND behind_s > ${URGENT_S} THEN 'needs_action'
               ELSE kind END AS status,
@@ -639,6 +650,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
                    WHEN 'rebuild_failed' THEN gen_error ELSE apply_detail END AS detail,
          round(behind_s) AS behind_s, round(expires_in_s) AS expires_in_s, expires_at_us / 1e6 AS expires_at_s,
          CASE WHEN kind IN ('rebuilding') THEN ${epochS('c.gen_created_at')}
+              WHEN kind = 'first_copy' THEN ${epochS('c.first_awaiting_at')}
               WHEN kind = 'rebuild_failed' THEN ${epochS('gen_run_at')}
               WHEN kind IN ('registry', 'not_enabled', 'removed', 'append_invalid') THEN ${epochS('hold_since')}
               ELSE ${epochS('c.held_since')} END AS since_at_s,

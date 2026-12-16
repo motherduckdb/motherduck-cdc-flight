@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
 import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useOpenLogs, Available, OutLink, useTableStatus, useView, waitFor } from '../kit';
-import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow } from '../model';
+import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow } from '../model';
 import { OWNER } from '../owner';
 import { packageHead, UPGRADE_URL, type SourcePackage } from '../release';
 import * as Q from '../queries';
@@ -358,7 +358,7 @@ function WalCard({ s }: { s: SourceRow }) {
 function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: number }) {
   const buckets: { name: string; color: string; list: TableRow[]; text: (t: TableRow) => string }[] = [
     { name: 'Rebuilt', color: STATUS.ok.bg, list: rec.rebuilt, text: (t) => t.table_name },
-    { name: 'Rebuilding', color: STATUS.rebuilding.bg, list: rec.rebuilding, text: (t) => `${t.table_name} (${formatInt(t.chunks ?? 0)}${t.chunks_total ? ` of ~${formatInt(t.chunks_total)}` : ''} chunks)` },
+    { name: 'Rebuilding', color: STATUS.rebuilding.bg, list: rec.rebuilding, text: (t) => `${t.table_name} (${formatInt(t.chunks ?? 0)}${t.chunks_total ? ` of ~${formatInt(chunkTotal(t))}` : ''} chunks)` },
     { name: 'Failed', color: STATUS.needs_action.bg, list: rec.failed, text: (t) => `${t.table_name} · ${t.detail ?? 'unknown error'}` },
     { name: 'Queued', color: STATUS.queued.bg, list: rec.queued, text: (t) => t.table_name },
     { name: 'Insert-only', color: STATUS.needs_action.bg, list: rec.insertOnly, text: (t) => t.table_name },
