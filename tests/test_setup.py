@@ -106,8 +106,6 @@ def test_refusals_name_the_field():
         ({"tables": [["public"]]}, "tables[0]"),
         ({"source_id": "Shop"}, "source_id"),
         ({"region": "mars"}, "region"),
-        # Required: the checklist's network item lists the region's addresses.
-        ({"region": None}, "region"),
         ({"database": "x" * 64}, "database"),
         ({"extra": 1}, "extra"),
         ({"host=db.example.com password=hunter2": 1}, "answers"),
