@@ -8,6 +8,7 @@ row is then searched for it.
 """
 
 import ast
+import gc
 import io
 import json
 import logging
@@ -253,8 +254,11 @@ def test_the_pattern_layer_catches_a_dsn_this_run_doesnt_hold(logs_on, ops_con, 
 def test_a_warning_keeps_its_template_and_exception_names_only(logs_on, ops_con, form):
     with redirect_stdout(NoWrite()):
         _expiry(dsn(form))
-        # A class loaded after the bake (as duckdb's are in a Flight) is still a name.
-        type("LoadedLaterError", (Exception,), {})
+        # A class loaded after the bake (as duckdb's are in a Flight) is still a name. The
+        # walk finds it through __subclasses__, which holds weak references: keep this one
+        # alive (a module holds a real one), and collect, so the outcome isn't up to the GC.
+        loaded = type("LoadedLaterError", (Exception,), {})
+        gc.collect()
         logging.getLogger("cdc_flight.test").warning("write failed (%s)", "LoadedLaterError")
         logging.getLogger("cdc_flight.test").warning("count %s of %s", 3, dsn(form))
     assert flush(ops_con) == "written"
@@ -265,6 +269,7 @@ def test_a_warning_keeps_its_template_and_exception_names_only(logs_on, ops_con,
         "args": ["?", "?"],
     }
     assert found[1]["args"] == ["LoadedLaterError"]
+    assert loaded.__name__ == "LoadedLaterError"  # alive until the walk has run
     assert found[2]["args"] == [3, "?"]
     assert [r["level"] for r in rows(ops_con) if r["kind"] == "warning"] == [
         "ERROR",
