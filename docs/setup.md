@@ -91,7 +91,7 @@ names. For a read replica source on RDS with two tables:
 | `mode` | optional: `primary` (the default) or `replica` |
 | `source_id` | lowercase letters, digits and `_`, starting with a letter |
 | `dive_visibility` | optional: `owner` (the default) or `org` |
-| `region` | optional: the org's MotherDuck region, such as `us-east-1` (default: the org's own region, which `draft` reads from MotherDuck). The server checklist's network rule lists that region's Flight addresses. |
+| `region` | optional: the org's MotherDuck region, such as `us-east-1` or `eastus` (default: the org's own region, which `draft` reads from MotherDuck). The server checklist's network rule lists that region's Flight addresses. |
 | `org_slug` | optional: the org's name in its MotherDuck URLs (`https://app.motherduck.com/org/<org_slug>/…`). With it, `draft` returns a link that opens the secret form; without it, `draft` says where to create the secret. |
 | `role`, `secret` | optional: the database role (default `cdc_<source_id>`) and the MotherDuck secret (default `cdc_<source_id>_pg`) |
 | `rls_opt_in` | optional: `[schema, table]` pairs whose row-level security you choose to read past (every row is mirrored) |
@@ -180,6 +180,12 @@ If this release doesn't list the region's addresses:
 > This release doesn't list MotherDuck's Flight addresses for the region <region>. Find them on MotherDuck's page
 > "Connecting to external systems" (<link>), and allow connections on port <port> from those addresses. When
 > you're done, I'll test the connection from MotherDuck.
+
+If setup couldn't read the org's region:
+
+> Setup couldn't read the org's MotherDuck region. Find it with SELECT region FROM md_user_info(), and its Flight
+> addresses on MotherDuck's page "Connecting to external systems" (<link>), and allow connections on port <port>
+> from those addresses. When you're done, I'll test the connection from MotherDuck.
 
 Then `reach` tests the connection from MotherDuck, with no login: TCP, TLS verified against the provider's CA,
 and the host name. When it passes:

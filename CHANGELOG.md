@@ -9,6 +9,9 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   instance's own endpoint.
 - **`setup status` with a source id shows each of start's tables' backfill:** waiting to start, copying (with its
   chunks), applying the changes made since it started, copied, or failed.
+- Setup lists the Flight addresses of MotherDuck's Azure regions, East US (`eastus`) and UK South (`uksouth`), and
+  accepts their names as the answers' `region`, so an Azure org's server checklist names its addresses. When setup
+  can't read the org's region, the checklist says how to find it, instead of naming the region "None".
 
 ## 0.5.1
 
