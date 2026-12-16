@@ -322,7 +322,10 @@ EXPECTED = [("D d", 1), ("da", 1), ("ta", 1), ("ts", 1), ("tz", 1)]
 
 
 def seed(con, schema, publication):
-    """A published table with BC values in some columns, quoted names, and an AD-only one."""
+    """A published table with BC values in some columns, quoted names, and an AD-only one,
+    and the role the docs name: one that can only read the published tables (no superuser:
+    a catalog-wide cast once failed there on pg_toast). Returns the role."""
+    reader = f"{schema}_reader"
     with con.cursor() as cur:
         cur.execute("SET TimeZone='America/New_York'")
         columns = ", ".join(f"{name} {kind}" for name, kind, _ in SEED)
@@ -335,14 +338,28 @@ def seed(con, schema, publication):
         cur.execute(f"CREATE TABLE {schema}.plain (id int PRIMARY KEY, d date)")
         cur.execute(f"INSERT INTO {schema}.plain VALUES (1, '2020-01-01')")
         cur.execute(f'CREATE PUBLICATION {publication} FOR TABLE {schema}."T x", {schema}.plain')
+        cur.execute(f"CREATE ROLE {reader} NOLOGIN NOSUPERUSER")
+        cur.execute(f"GRANT USAGE ON SCHEMA {schema} TO {reader}")
+        cur.execute(f'GRANT SELECT ON {schema}."T x", {schema}.plain TO {reader}')
+    return reader
 
 
-def found(con, schema, publication):
+def drop_reader(con, reader):
+    with con.cursor() as cur:
+        cur.execute(f"DROP OWNED BY {reader}")
+        cur.execute(f"DROP ROLE {reader}")
+
+
+def found(con, schema, publication, reader):
+    """The docs query's rows for the seeded table, run as `reader`, read-only."""
     statement = upgrade_query(publication)
     with con.cursor() as cur:
         cur.execute("SET TimeZone='America/New_York'")
         cur.execute("BEGIN READ ONLY")
         try:
+            cur.execute(f"SET LOCAL ROLE {reader}")
+            cur.execute("SELECT rolsuper FROM pg_roles WHERE rolname=current_user")
+            assert cur.fetchone() == (False,)
             cur.execute(statement)
             rows = cur.fetchall()
         finally:
@@ -356,17 +373,24 @@ def test_the_upgrade_query_names_each_column_with_bc_values(schema_source):
     publication = f"{source.schema}_bc"
     con = psycopg2.connect(os.environ["CDC_TEST_PG_DSN"])
     con.autocommit = True
+    reader = None
     try:
-        seed(con, source.schema, publication)
-        assert found(con, source.schema, publication) == EXPECTED
+        reader = seed(con, source.schema, publication)
+        assert found(con, source.schema, publication, reader) == EXPECTED
     finally:
         with con.cursor() as cur:
             cur.execute(f"DROP PUBLICATION IF EXISTS {publication}")
+        if reader:
+            drop_reader(con, reader)
         con.close()
 
 
 @pytest.mark.replica
 def test_the_upgrade_query_runs_on_a_hot_standby(pair):
-    seed(pair["primary"], pair["schema"], pair["publication"])
-    replayed(pair)
-    assert found(pair["standby"], pair["schema"], pair["publication"]) == EXPECTED
+    reader = seed(pair["primary"], pair["schema"], pair["publication"])
+    try:
+        replayed(pair)
+        found_rows = found(pair["standby"], pair["schema"], pair["publication"], reader)
+        assert found_rows == EXPECTED
+    finally:
+        drop_reader(pair["primary"], reader)

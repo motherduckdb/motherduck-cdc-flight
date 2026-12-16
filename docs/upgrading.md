@@ -67,7 +67,9 @@ FROM (
       CASE WHEN t.typname IN ('timestamptz', '_timestamptz') THEN ' AT TIME ZONE ''UTC''' ELSE '' END),
       false, true, '')))[1]::text::bigint AS bc_rows
   FROM pg_publication_tables p
-  JOIN pg_attribute a ON a.attrelid = format('%I.%I', p.schemaname, p.tablename)::regclass
+  JOIN pg_namespace n ON n.nspname = p.schemaname
+  JOIN pg_class r ON r.relnamespace = n.oid AND r.relname = p.tablename
+  JOIN pg_attribute a ON a.attrelid = r.oid
   JOIN pg_type t ON t.oid = a.atttypid
   WHERE p.pubname = '<publication>' AND a.attnum > 0 AND NOT a.attisdropped
     AND t.typname IN ('date', 'timestamp', 'timestamptz', '_date', '_timestamp', '_timestamptz')
