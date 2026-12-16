@@ -592,6 +592,14 @@ def _run_once(config, log, *, adapter, info=None, fault=None, observe=None):
             why = "end"
             submit()
             collect()
+        # A fresh regular session for the end check: the start one sat idle for the whole
+        # stream, and the network may have dropped it. It holds no slot or transaction
+        # (autocommit), and connect re-applies its settings. If the fresh session reaches
+        # a server that lags, `checked` is that server's position, and apply never passes
+        # it: a lag stalls apply, it never skips a key change.
+        stale, regular = regular, None
+        stale.close()
+        regular = adapter.connect(config, purpose="plain")
         # Re-read keys after the last durable flush: a key change during this
         # run is caught before apply can pass this run's checkpoint.
         observed, facts, checked = catalog_keys(regular, info, config, adapter=adapter)

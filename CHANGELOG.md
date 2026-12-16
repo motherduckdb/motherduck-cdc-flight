@@ -17,6 +17,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
   number (4713 BC became 4713 AD) without an error, failed the backfill, or held the table. If a mirrored table may
   hold BC values, see [docs/upgrading.md](docs/upgrading.md#upgrading-to-052-bc-dates-and-timestamps) after you
   upgrade: it lists each case.
+- **Fixed: an ingest run whose change stream ran for several minutes could fail at its end with "server closed the
+  connection unexpectedly".** The network between the Flight and the source database had dropped the connection that
+  the run left idle during the stream. Its changes were already stored, and the next run caught up. Every connection
+  to the source, backfill's included, now sends TCP keepalives, and ingest opens a fresh connection for the check it
+  makes at the end of the run.
 
 ## 0.5.1
 
