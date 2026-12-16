@@ -1,5 +1,5 @@
-"""PostgreSQL's part of first-time setup (docs/setup.md): the server checklist (stop A) and the
-DBA script (stop B), generated from the setup answers.
+"""PostgreSQL's part of first-time setup (docs/setup.md): the server checklist (step 2) and the
+DBA script (step 3), generated from the setup answers.
 
 The DBA script runs in psql as an admin, in two phases:
 1. Read-only: the server settings it needs, the existing CDC objects (a re-run verifies them),
@@ -56,7 +56,14 @@ def replica_refusal(answers):
     return endpoint_refusal(answers.host)
 
 
-# The checklist (stop A). Each item has an id: the DBA script's phase 1 and the setup check
+# How to size the WAL cap (drill3 batch, the user's approved wording, 2026-12-16).
+WAL_CAP_SIZE = (
+    " Size it for the longest pause you want capture to survive: the WAL written in that time at "
+    "the busiest."
+)
+
+
+# The checklist (step 2). Each item has an id: the DBA script's phase 1 and the setup check
 # report the same ids.
 @dataclass(frozen=True)
 class Item:
@@ -65,7 +72,7 @@ class Item:
 
 
 def checklist(answers, addresses):
-    """Stop A's items for this provider. `addresses` is the region's egress addresses, or None
+    """Step 2's items for this provider. `addresses` is the region's egress addresses, or None
     when the release doesn't list the region (the network item then points to MotherDuck's
     page)."""
     if answers.mode != "primary":
@@ -79,8 +86,9 @@ def checklist(answers, addresses):
         items.append(
             Item(
                 "wal_level",
-                "In the instance's custom parameter group (the default group "
-                "can't be changed), set rds.logical_replication = 1. It sets wal_level = logical.",
+                "In a custom parameter group attached to the instance (the default group can't be "
+                "changed or copied: create one in the instance's family, such as postgres17), set "
+                "rds.logical_replication = 1. It sets wal_level = logical.",
             )
         )
     elif p == "aurora":
@@ -103,7 +111,7 @@ def checklist(answers, addresses):
         )
     cap = (
         "Set max_slot_wal_keep_size to a size comfortably below the server's storage, so a stalled "
-        "slot hits this cap before it fills the disk (it's unlimited by default)."
+        "slot hits this cap before it fills the disk (it's unlimited by default)." + WAL_CAP_SIZE
     )
     if p == "supabase":
         cap += " Supabase sets it with its CLI: supabase postgres-config update."
@@ -132,9 +140,9 @@ REPLICA_ITEMS = (
     ),
     (
         "wal_level",
-        "Make one custom parameter group (the default group can't be changed) and attach it to both "
-        "the primary and the read replica. In it, set rds.logical_replication = 1. It sets "
-        "wal_level = logical on both.",
+        "Make one custom parameter group in the instances' family, such as postgres17 (the default "
+        "group can't be changed or copied), and attach it to both the primary and the read replica. "
+        "In it, set rds.logical_replication = 1. It sets wal_level = logical on both.",
     ),
     (
         "pg_cron",
@@ -151,7 +159,8 @@ REPLICA_ITEMS = (
         "wal_cap",
         "In the same group, set max_slot_wal_keep_size to a size comfortably below each instance's "
         "storage, so a stalled slot hits this cap before it fills the disk (it's unlimited by "
-        "default). On the primary it also caps the slot RDS keeps for the read replica.",
+        "default). On the primary it also caps the slot RDS keeps for the read replica."
+        + WAL_CAP_SIZE,
     ),
     (
         "slots",
@@ -171,7 +180,7 @@ REPLICA_ITEMS = (
 
 
 def replica_checklist(answers, addresses):
-    """Stop A's items for an RDS read replica: both instances' settings, then the network rule for
+    """Step 2's items for an RDS read replica: both instances' settings, then the network rule for
     the read replica, the only host a Flight connects to."""
     items = [Item(i, text.format(database=answers.database)) for i, text in REPLICA_ITEMS]
     items.append(Item("network", network_text(answers, addresses)))
@@ -757,7 +766,7 @@ def render(pieces):
         else:
             raise ValueError(p.kind)
     head = (
-        "-- The CDC setup script for one PostgreSQL source (docs/setup.md, stop B). Run it as an admin\n"
+        "-- The CDC setup script for one PostgreSQL source (docs/setup.md, step 3). Run it as an admin\n"
         "-- with psql. It holds no password: psql asks for the CDC role's when it gets there.\n"
         "-- Phase 1 changes nothing and asks before phase 2. It's safe to run again.\n"
     )

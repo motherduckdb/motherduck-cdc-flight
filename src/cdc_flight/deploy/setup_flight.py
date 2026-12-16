@@ -510,7 +510,7 @@ def make_plan(con, md=None):
         Flight created or kept with no schedule), with no file diff (its text names hosts): the
         digest, the steps as structured values, refusals, the one-line deploy-file status, the
         real file's ingest cron, the slot and the keyed tables."""
-        from cdc_flight.deploy import deploy_flights, origin
+        from cdc_flight.deploy import baked_changes, deploy_flights, origin
 
         _, real = _loaded(draft)
         _, src = _loaded(draft, held=disable_ingest)
@@ -540,7 +540,11 @@ def make_plan(con, md=None):
                     action=x["action"],
                     fields=list(x.get("fields") or []),
                     changes=list(x.get("changes") or []),
-                    warnings=list(x.get("warnings") or []),
+                    # Not the new source's "set it before the first run": setup's check
+                    # already ran a Flight with that secret.
+                    warnings=[
+                        w for w in x.get("warnings") or () if not baked_changes.is_create_warning(w)
+                    ],
                 )
                 for x in steps
             ],  # fmt: skip

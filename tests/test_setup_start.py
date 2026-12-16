@@ -237,14 +237,26 @@ def test_start_inputs(env, message):
         _inputs(**env)
 
 
-def test_a_new_sources_plan_carries_the_password_warning_into_the_plan_lines():
+def test_back_to_takes_the_server_steps_number_or_id():
+    for given in ("A", "2"):
+        got = setup_inputs.parse(
+            dict(CDC_ACTION="status", CDC_SOURCE_ID="shop", CDC_BACK_TO=given, CDC_ITEMS="slots")
+        )
+        assert got.back_to == "A"
+    with pytest.raises(setup_inputs.InputError, match='CDC_BACK_TO must be "A" or "2"'):
+        setup_inputs.parse(
+            dict(CDC_ACTION="status", CDC_SOURCE_ID="shop", CDC_BACK_TO="B", CDC_ITEMS="slots")
+        )
+
+
+def test_a_new_sources_plan_leaves_out_the_set_it_before_the_first_run_warning():
     """The real deploy plan of setup's own deploy file (the password-only form) for a new source:
-    its first create step carries the "set it before the first run" warning, and the public plan
-    lines show it, naming the secret and never a value."""
+    the deploy's "set it before the first run" warning isn't in setup's plan (check already ran a
+    Flight with that secret), and the plan lines never name the host."""
     from test_deploy_flights import FakeMD
 
     from cdc_flight.core.setup.answers import parse
-    from cdc_flight.deploy import origin, setup_flight
+    from cdc_flight.deploy import baked_changes, origin, setup_flight
     from cdc_flight.deploy.setup_file import deploy_file_text
 
     answers = parse(
@@ -259,17 +271,18 @@ def test_a_new_sources_plan_carries_the_password_warning_into_the_plan_lines():
         "shop", dict(toml=toml, ca_files={}), disable_ingest=True
     )
     assert not planned["refused"]
-    warned = [w for s in planned["steps"] for w in s["warnings"]]
-    assert (
-        len(warned) == 1 and "read only a password from the Flights secret cdc_shop_pg" in warned[0]
-    )
+    assert [w for s in planned["steps"] for w in s["warnings"]] == []
     lines = plan_text.plan_lines(
         steps=planned["steps"], slot=planned["slot"], ingest_cron=planned["ingest_cron"],
         backfills=[(t, None, False) for t in planned["tables"]],
     )  # fmt: skip
-    assert sum("; warning: these Flights read only a password" in line for line in lines) == 1
-    assert not any("db.example.com" in line for line in lines)
+    assert not any("warning" in line or "db.example.com" in line for line in lines)
     assert planned["ingest_cron"] == "*/3 * * * *" and planned["tables"] == ["public.orders"]
+    # Only that warning: a changed connection's warnings stay.
+    made = baked_changes.CREATE_SPLIT_WARNING.format(name="cdc_shop_pg", key="PASSWORD")
+    assert baked_changes.is_create_warning(made)
+    for kept in (baked_changes.SPLIT_WARNING, baked_changes.DSN_WARNING):
+        assert not baked_changes.is_create_warning(kept.format(name="cdc_shop_pg", key="PASSWORD"))
 
 
 # --- discard after a failed start --------------------------------------------------------------

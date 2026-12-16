@@ -167,8 +167,9 @@ def parse(raw):
             raise
         raise AnswerError("source_id", str(exc)) from None
     visibility = _choice(raw, "dive_visibility", VISIBILITIES, "owner")
-    region = _text(raw, "region", required=False)
-    if region is not None and not re.fullmatch(r"[a-z]{2}-[a-z]+-\d", region):
+    # Required: the checklist's network item lists the region's Flight addresses.
+    region = _text(raw, "region")
+    if not re.fullmatch(r"[a-z]{2}-[a-z]+-\d", region):
         raise AnswerError("region", "must be a MotherDuck region such as us-east-1")
     role = raw.get("role") or ""
     if role:

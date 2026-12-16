@@ -106,6 +106,8 @@ def test_refusals_name_the_field():
         ({"tables": [["public"]]}, "tables[0]"),
         ({"source_id": "Shop"}, "source_id"),
         ({"region": "mars"}, "region"),
+        # Required: the checklist's network item lists the region's addresses.
+        ({"region": None}, "region"),
         ({"database": "x" * 64}, "database"),
         ({"extra": 1}, "extra"),
         ({"host=db.example.com password=hunter2": 1}, "answers"),
@@ -205,16 +207,17 @@ def test_an_rds_read_replicas_checklist_covers_both_instances():
     # The user's approved wording (2026-12-15), verbatim.
     assert {i.id: i.text for i in items} == {
         "version": "Both instances run PostgreSQL 16 or later: logical decoding on a read replica needs it.",
-        "wal_level": "Make one custom parameter group (the default group can't be changed) and attach it to "
-        "both the primary and the read replica. In it, set rds.logical_replication = 1. It sets wal_level = "
-        "logical on both.",
+        "wal_level": "Make one custom parameter group in the instances' family, such as postgres17 (the "
+        "default group can't be changed or copied), and attach it to both the primary and the read replica. "
+        "In it, set rds.logical_replication = 1. It sets wal_level = logical on both.",
         "pg_cron": "In the same group, add pg_cron to shared_preload_libraries, keeping the libraries it "
         "already lists, and set cron.database_name = shop. The heartbeat job runs with pg_cron on the primary.",
         "feedback": "In the same group, set hot_standby_feedback = 1. Without it the primary can remove "
         "catalog rows the read replica's slot needs, and the slot is lost.",
         "wal_cap": "In the same group, set max_slot_wal_keep_size to a size comfortably below each "
         "instance's storage, so a stalled slot hits this cap before it fills the disk (it's unlimited by "
-        "default). On the primary it also caps the slot RDS keeps for the read replica.",
+        "default). On the primary it also caps the slot RDS keeps for the read replica. Size it for the "
+        "longest pause you want capture to survive: the WAL written in that time at the busiest.",
         "slots": "On the read replica, max_replication_slots leaves room for 2 more slots.",
         "senders": "On the read replica, max_wal_senders leaves room for about 3 more senders.",
         "restart": "Reboot the primary, then the read replica: rds.logical_replication and "
@@ -445,6 +448,7 @@ def _answers_for(role, **over):
         database="ignored",
         tables=[["public", "*"], ["sales", "*"], ['Odd "S"', 't\'ble "x"'], ["public", "missing"]],
         source_id="shop",
+        region="us-east-1",
         role=role,
         rls_opt_in=[["public", "shared"]],
     )

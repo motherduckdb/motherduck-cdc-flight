@@ -544,7 +544,8 @@ def test_every_action_completes_without_a_driver_and_keeps_names_out_of_cdc_ops(
     code, out, _ = run(dict(CDC_ACTION="status", CDC_SOURCE_ID="shop", CDC_BACK_TO="A",
                             CDC_ITEMS=f"slots,{HOST}"))  # fmt: skip
     assert (code, out["status"]) == (2, "refused") and HOST not in json.dumps(out)
-    code, out, _ = run(dict(CDC_ACTION="status", CDC_SOURCE_ID="shop", CDC_BACK_TO="A",
+    # "2" is the server step's number in docs/setup.md: the same as "A".
+    code, out, _ = run(dict(CDC_ACTION="status", CDC_SOURCE_ID="shop", CDC_BACK_TO="2",
                             CDC_ITEMS="slots"))  # fmt: skip
     assert out["code"] == "back_to_a"
     code, out, _ = run(dict(CDC_ACTION="status"))

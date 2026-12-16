@@ -43,6 +43,23 @@ def _line(kind, text):
     return f"{kind}: {text}"
 
 
+# A count's words, by check id: "20/20" reads "20 of 20 free" (the drill3 batch, the user's
+# approved wording, 2026-12-16).
+COUNT_WORDS = {"slots": "free", "senders": "free", "tables": "ready"}
+
+
+def check_word(item):
+    """One check item in words: "replica ok", "wal_level logical", "slots 20 of 20 free"; a
+    failing item adds " (not ok)"."""
+    ident, value = item["id"], item["value"]
+    if value is None:
+        return f"{ident} ok" if item["ok"] else f"{ident} (not ok)"
+    if ident in COUNT_WORDS and "/" in value:
+        done, total = value.split("/", 1)
+        value = f"{done} of {total} {COUNT_WORDS[ident]}"
+    return f"{ident} {value}" + ("" if item["ok"] else " (not ok)")
+
+
 def plan_lines(
     *, steps, slot, ingest_cron, backfills, rls_opt_in=(), check=(), deploy_file=None, replica=False
 ):
@@ -68,8 +85,8 @@ def plan_lines(
         if step["command"] == "ingest":
             what += f" (schedule {ingest_cron}, on after preflight)"
         for warning in step.get("warnings") or ():
-            # A plan warning is in the digest, so the owner sees it before approving: e.g. the
-            # password-only secret's "set it before the first run" (names the secret, no value).
+            # A plan warning is in the digest, so the owner sees it before approving: e.g. a
+            # changed connection's "set that secret's PASSWORD first" (names the secret, no value).
             what += f"; warning: {warning}"
         out.append(_line("flight", f"{role(step['command'])}: {what}"))
     if slot:
@@ -92,14 +109,7 @@ def plan_lines(
     for table in rls_opt_in:
         out.append(_line("rls", f"{table}: every row is mirrored (opted in)"))
     if check:
-        out.append(
-            _line(
-                "check",
-                "; ".join(
-                    f"{c['id']}={c['value']}" + ("" if c["ok"] else " (not ok)") for c in check
-                ),
-            )
-        )
+        out.append(_line("check", "; ".join(check_word(c) for c in check)))
     if deploy_file:
         out.append(_line("deploy_file", deploy_file.strip()))
     return out
