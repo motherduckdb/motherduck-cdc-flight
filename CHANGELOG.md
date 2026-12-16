@@ -12,10 +12,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 - Setup lists the Flight addresses of MotherDuck's Azure regions, East US (`eastus`) and UK South (`uksouth`), and
   accepts their names as the answers' `region`, so an Azure org's server checklist names its addresses. When setup
   can't read the org's region, the checklist says how to find it, instead of naming the region "None".
-- A BC date or timestamp from PostgreSQL is now stored as that BC value. Before, a BC `date` was stored as the AD
-  date with the same number (4713 BC became 4713 AD) without an error, and a BC `timestamp` or `timestamptz` failed
-  the backfill or held the table. If a mirrored table may hold BC values, see
-  [docs/upgrading.md](docs/upgrading.md#upgrading-to-052-bc-dates-and-timestamps) after you upgrade.
+- A BC date or timestamp from PostgreSQL is now stored as that BC value. Before, depending on its type and on
+  whether it came from the initial copy or from the change log, a BC value was stored as the AD value with the same
+  number (4713 BC became 4713 AD) without an error, failed the backfill, or held the table. If a mirrored table may
+  hold BC values, see [docs/upgrading.md](docs/upgrading.md#upgrading-to-052-bc-dates-and-timestamps) after you
+  upgrade: it lists each case.
 
 ## 0.5.1
 
