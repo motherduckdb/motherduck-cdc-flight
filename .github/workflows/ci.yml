@@ -11,8 +11,8 @@ permissions:
 
 env:
   # The registry compose.yaml's images come from (see its header): ECR Public's mirror of Docker Hub's
-  # official images, since Docker Hub throttles GitHub's shared runner IPs. Fallbacks: "" (Docker Hub)
-  # or mirror.gcr.io/library/.
+  # official images, since Docker Hub throttles GitHub's shared runner IPs. scripts/ci_images.sh falls
+  # back to mirror.gcr.io/library/, then Docker Hub, when a source refuses.
   CDC_IMAGE_PREFIX: public.ecr.aws/docker/library/
 
 concurrency:
@@ -94,10 +94,8 @@ jobs:
           python-version: "3.12"
       - run: uv sync --dev --locked
       - run: tests/ssh/make-keys.sh "$CDC_SSH_DIR"
-      # ECR Public allows unauthenticated pulls at 1 per second, and jobs start together: retry.
-      - run: |
-          for i in 1 2 3 4 5; do docker compose -p cdc-ssh --profile ssh pull ssh-pg ssh-bastion ssh-mysql && break; sleep $((i * 10)); done
-          docker compose -p cdc-ssh --profile ssh up -d --wait ssh-pg ssh-bastion ssh-mysql
+      # Pulls fall back from ECR Public to Google's mirror to Docker Hub (scripts/ci_images.sh).
+      - run: scripts/ci_images.sh compose -p cdc-ssh --profile ssh -- ssh-pg ssh-bastion ssh-mysql
       - run: uv run pytest -q -rs -m ssh tests/test_ssh_sshd.py --durations=0
       # MySQL through the bastion: TLS verifies the DSN's name, never the forward's address.
       - run: uv run pytest -q -rs -m ssh tests/test_mysql_ssh.py
@@ -136,10 +134,8 @@ jobs:
           python-version: "3.12"
       - run: uv sync --dev --locked
       - run: tests/mysql/make-certs.sh "$CDC_MYSQL_DIR"
-      # ECR Public allows unauthenticated pulls at 1 per second, and jobs start together: retry.
-      - run: |
-          for i in 1 2 3 4 5; do docker compose -p cdc-mysql --profile mysql pull ${{ matrix.service }} && break; sleep $((i * 10)); done
-          docker compose -p cdc-mysql --profile mysql up -d --wait ${{ matrix.service }}
+      # Pulls fall back from ECR Public to Google's mirror to Docker Hub (scripts/ci_images.sh).
+      - run: scripts/ci_images.sh compose -p cdc-mysql --profile mysql -- ${{ matrix.service }}
       # The bastion cases need the ssh profile: they run in the ssh-tunnel job. A skipped or
       # missing MySQL test fails here too (scripts/ci_mysql.py), not just a missing server.
       - name: Run and verify the MySQL lane
