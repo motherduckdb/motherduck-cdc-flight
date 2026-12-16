@@ -157,13 +157,13 @@ def test_the_tunnel_forwards_with_its_sockets_above_fd_1024(monkeypatch):
 
 @pytest.mark.postgres
 def test_a_replication_stream_runs_above_fd_1024(private_pg_database, stores, pg_phase1):  # noqa: F811
-    """Each replication wait the stream reaches, on its connection's fd above 1023: connect's
-    poll, _result's read wait (a slow query's result, before START_REPLICATION), read(), and
-    close()'s wait for the end of the copy. Two waits aren't reached here, so the static guard above covers them: _result's write
-    wait (only when libpq can't flush at once) and close()'s wait while draining the copy's
-    results (the results have arrived by then). close()'s first wait is reached because the
-    server's reply to the copy's end can't have arrived when close() first looks; that held in
-    250 concurrent runs, but it's timing, not a guarantee."""
+    """A real stream above fd 1023, from connect through close. It requires only the waits that
+    can't be skipped: connect's poll (connect always polls once), _result's read wait (a query the
+    server takes 0.2 s to answer) and read() (on the idle slot, before anything is published).
+    Whether start's or close()'s waits happen depends on how fast the server answers, so they
+    aren't required here. close()'s first wait has its own test below, with no server. The static
+    guard covers the two waits no test reaches: _result's write wait (only when libpq can't
+    flush at once) and close()'s wait while draining the copy's results."""
     from psycopg import pq
 
     from cdc_flight.sources.postgres.preflight import check, connection_options
@@ -211,5 +211,64 @@ def test_a_replication_stream_runs_above_fd_1024(private_pg_database, stores, pg
                 stream.close()
     assert not stream.streaming
     phases = {p for p, waited in waits if waited == fd}
-    # start's own wait is timing (the reply may be in before it polls); "result" covers that code.
-    assert {"connect", "result", "read", "close"} <= phases, waits
+    # start's and close()'s waits depend on the server's timing: required are only the three
+    # that can't be skipped.
+    assert {"connect", "result", "read"} <= phases, waits
+
+
+def test_close_waits_on_a_high_fd_for_the_end_of_the_copy():
+    """close()'s first wait, with no server: the copy's end isn't in yet (get_copy_data says 0),
+    so close() must wait on the connection's fd (above 1023) before it sees the end (-1).
+    close() never raises, so a select there would fail silently: the spy is what catches it."""
+    from cdc_flight.sources.postgres.replication import ReplicationStream
+
+    class Conn:
+        def __init__(self, fd):
+            self.socket, self.replies, self.finished = fd, [(0, None), (-1, None)], False
+
+        def put_copy_data(self, message):
+            return 1
+
+        def flush(self):
+            return 0
+
+        def put_copy_end(self):
+            return 1
+
+        def consume_input(self):
+            pass
+
+        def get_copy_data(self, asynchronous):
+            return self.replies.pop(0) if self.replies else (-1, None)
+
+        def is_busy(self):
+            return False
+
+        def get_result(self):
+            return None
+
+        def finish(self):
+            self.finished = True
+
+    waited = []
+    real = fdwait.wait
+
+    def spy(fd, **kw):
+        waited.append(fd)
+        return real(fd, **kw)
+
+    with high_fds():
+        r, w = os.pipe()
+        try:
+            assert r >= FD_SETSIZE
+            stream = ReplicationStream.__new__(ReplicationStream)
+            stream.conn, stream.fence, stream.acked, stream.fenced = Conn(r), None, 0, None
+            stream.streaming = True
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr(fdwait, "wait", spy)
+                stream.close(timeout=1.0)
+        finally:
+            os.close(r)
+            os.close(w)
+    assert waited == [r]
+    assert not stream.streaming and stream.conn.finished
