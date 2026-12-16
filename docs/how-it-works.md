@@ -119,7 +119,7 @@ Every mirror table also has `_cdc_commit_lsn` and `_cdc_updated_at` (the source 
 keyed table has a primary key on its replica identity. An append (insert-only, keyless) table has no
 primary key, so duplicate rows stay, and has `_cdc_event_ordinal` beside the commit LSN, so the two
 name every row; a row loaded from the snapshot has no commit LSN or commit time. A value PostgreSQL accepts but the mirror type can't
-hold (such as `NaN` in a `numeric(p,s)` column, or a BC date) holds the table rather than being
+hold (such as `NaN` in a `numeric(p,s)` column, or a timestamp after 294247 AD) holds the table rather than being
 coerced. A table with soft deletes also has `_cdc_deleted` and `_cdc_deleted_at` ([tables.md](tables.md#soft-deletes)).
 
 ## What to watch on the source

@@ -160,6 +160,9 @@ just like a still-active lease.
   table, two for a lagging group). A round's MERGEs are not interrupted, so size
   `max_batch_events` so that a round fits well within the Flight's hard limit.
 - **`key_changes` is never pruned.** That is fine at the expected rate of key changes.
+- **Timestamps after 294247 AD.** PostgreSQL's `timestamp` and `timestamptz` reach 294276 AD; DuckDB's stop at
+  294247-01-10. A later value holds the table (`poison`), or fails its backfill. BC values are stored as they are:
+  DuckDB shows them as `0044-03-15 (BC)`.
 
 ## SSH tunnels
 

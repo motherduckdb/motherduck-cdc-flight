@@ -47,6 +47,50 @@ form; `cdc-flight-deploy` refuses it.
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to 0.5.2: BC dates and timestamps
+
+Releases before 0.5.2 stored a BC `date` as the AD date with the same number, without an error, and couldn't store
+a BC `timestamp` or `timestamptz`. The fix doesn't repair rows already stored.
+
+To find the tables that need it, run this query on the source database, as a role that can read the published
+tables, with your publication's name in place of `<publication>`:
+
+```sql
+SELECT schemaname AS schema_name, tablename AS table_name, attname AS column_name, bc_rows
+FROM (
+  SELECT p.schemaname, p.tablename, a.attname,
+    (xpath('/row/n/text()', query_to_xml(format(
+      CASE WHEN t.typname LIKE '\_%'
+        THEN 'SELECT count(*) AS n FROM %I.%I WHERE EXISTS (SELECT FROM unnest(%I) e WHERE isfinite(e) AND extract(year FROM e%s) < 1)'
+        ELSE 'SELECT count(*) AS n FROM %I.%I WHERE isfinite(%3$I) AND extract(year FROM %3$I%4$s) < 1' END,
+      p.schemaname, p.tablename, a.attname,
+      CASE WHEN t.typname IN ('timestamptz', '_timestamptz') THEN ' AT TIME ZONE ''UTC''' ELSE '' END),
+      false, true, '')))[1]::text::bigint AS bc_rows
+  FROM pg_publication_tables p
+  JOIN pg_attribute a ON a.attrelid = format('%I.%I', p.schemaname, p.tablename)::regclass
+  JOIN pg_type t ON t.oid = a.atttypid
+  WHERE p.pubname = '<publication>' AND a.attnum > 0 AND NOT a.attisdropped
+    AND t.typname IN ('date', 'timestamp', 'timestamptz', '_date', '_timestamp', '_timestamptz')
+) c
+WHERE bc_rows > 0
+ORDER BY 1, 2, 3;
+```
+
+It only reads. It returns one row for each column that holds BC values, and no rows means nothing to do. It scans
+every date and timestamp column of every published table, so on a large source database run it at a quiet time or
+on a read replica of it.
+
+Once every Flight of the source runs 0.5.2, use the "Resync" action on each table it names: a table keyed by a
+date otherwise keeps its old rows beside the corrected ones. Two cases need less:
+- A table that the query names only for `timestamp` or `timestamptz` columns, and that is held (`poison`), needs
+  only the "Retry" action.
+- A column that the table's excluded columns or the publication's column list leave out isn't mirrored, so a table
+  named only for such a column needs nothing.
+
+Rolling back below 0.5.2 brings back the old behaviour: BC dates are stored as AD again, and BC timestamps hold the
+table again. Rows that 0.5.2 already stored stay correct until a later change rewrites them, so if a table has BC
+values, don't roll back, or resync that table after the rollback.
+
 ### Upgrading to 0.5.0: the deploy file in MotherDuck
 
 From 0.5.0, each `--apply` saves a copy of the deploy file in the table
