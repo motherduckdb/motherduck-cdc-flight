@@ -6,8 +6,7 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 ## Unreleased
 
 - **`setup status` with a source id shows each of start's tables' backfill:** waiting to start, copying (with its
-  chunks), applying the changes made since it started, copied, or failed, the same as the operations Dive's Setup
-  view.
+  chunks), applying the changes made since it started, copied, or failed.
 
 ## 0.5.1
 

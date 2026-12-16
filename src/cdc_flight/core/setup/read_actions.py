@@ -528,7 +528,8 @@ def backfill_states(tables, seen, unconfirmed):
             else:
                 text = BACKFILL_COPYING_NO_TOTAL.format(table=table, n=f"{chunks or 0:,}")
         elif gen in ENDED_GENERATION:
-            error = (row.get("error") or "unknown error").strip().rstrip(".")
+            error = (row.get("error") or "").strip().split("\n", 1)[0].strip().rstrip(".")
+            error = error or "unknown error"
             state, text = "failed", BACKFILL_FAILED.format(table=table, error=error)
         elif table in unconfirmed:
             state, text = "not_started", BACKFILL_UNCONFIRMED.format(table=table)

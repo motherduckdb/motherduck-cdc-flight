@@ -1190,7 +1190,8 @@ def test_backfill_states_without_a_total_a_reason_or_with_a_replica_wait():
                          run_status="waiting_for_replay"),
         "public.e": dict(state="catching_up", run_status="waiting_past_replay"),
         # a wait on a run of a generation that has ended isn't shown
-        "public.f": dict(state="failed", run_status="waiting_for_primary", error="x"),
+        "public.f": dict(state="failed", run_status="waiting_for_primary",
+                         error="x.\nTraceback (most recent call last):\n  ..."),
     }  # fmt: skip
     states = ra.backfill_states(T6, seen, [])
     assert [s["text"] for s in states] == [
