@@ -168,10 +168,29 @@ def _array_sql(x, element):
     )
 
 
+_ERA_TYPES = frozenset({"DATE", "TIMESTAMP", "TIMESTAMPTZ"})
+_BC_YEAR = r"^(\d+)-"  # the year of "0044-03-15 12:00:00+00 BC"
+_BC_REST = r"^\d+(-[^A-Za-z]*) BC$"  # the rest, without " BC" (ISO text has no letters)
+
+
+def _era_sql(x):
+    """PostgreSQL's ISO text ends a BC value with " BC" (after any zone offset), which
+    DuckDB's cast ignores (a date) or refuses (a timestamp). DuckDB takes the astronomical
+    year instead: Y BC is 1 - Y (1 BC is year 0). Any other text is unchanged."""
+    return (
+        f"CASE WHEN suffix({x}, ' BC') "
+        f"THEN CAST(1 - CAST(regexp_extract({x}, '{_BC_YEAR}', 1) AS BIGINT) AS VARCHAR)"
+        f" || regexp_extract({x}, '{_BC_REST}', 1) ELSE {x} END"
+    )
+
+
 def cast_sql(expression, dtype):
-    """SQL converting a staged PostgreSQL text value to the mirror type; errors are loud."""
+    """SQL converting a staged PostgreSQL text value to the mirror type; errors are loud.
+    A BC date or timestamp is stored as its astronomical year (dev-docs/apply.md)."""
     if dtype == "VARCHAR":
         return expression
+    if dtype in _ERA_TYPES:
+        return f"CAST({_era_sql(expression)} AS {dtype})"
     if dtype == "INTERVAL":
         return _interval_sql(expression)
     if dtype.endswith("[]"):
