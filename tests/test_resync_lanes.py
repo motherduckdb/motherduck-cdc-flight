@@ -72,6 +72,7 @@ def test_one_table_reads_in_the_singular():
     )
     assert lanes.dry_run_text(3, 1) == lanes.DRY_RUN.format(n=3, lanes=1)
     assert lanes.started_text([["a"]]) == "Started 1 rebuild."
+    assert lanes.started_text([["a", "b", "c"]]) == "Started 1 rebuild; 2 queued behind it."
     assert lanes.fallback_text("0.5.2", 1) == S22_3.replace("(3 tables", "(1 table")
     assert lanes.fallback_text(None, 1) == S22B_3.replace("(3 tables", "(1 table")
     assert lanes.fallback_text("0.5.2", 2) == S22_3.replace("(3 tables", "(2 tables")

@@ -52,6 +52,7 @@ DRY_RUN_ONE = (
 STARTED_QUEUED = "Started {lanes} rebuilds; {queued} queued behind them."
 STARTED_ALL = "Started {n} rebuilds."
 STARTED_ONE = "Started 1 rebuild."
+STARTED_ONE_QUEUED = "Started 1 rebuild; {queued} queued behind it."
 # S22: a backfill Flight on a release before LANES_RELEASE.
 OLD_RELEASE = (
     "This source's backfill Flight is on {version}, which can't run rebuilds side by side, so "
@@ -98,6 +99,8 @@ def started_text(plan_):
     n = sum(len(lane) for lane in plan_)
     if n == 1:
         return STARTED_ONE
+    if len(plan_) == 1:
+        return STARTED_ONE_QUEUED.format(queued=n - 1)
     if n <= len(plan_):
         return STARTED_ALL.format(n=n)
     return STARTED_QUEUED.format(lanes=len(plan_), queued=n - len(plan_))
