@@ -700,7 +700,7 @@ def resync_all(apply, inputs, owner, *, run_id, actor, trigger, run, decided, pr
     )
     head = plan_[0][0]
     if runs_lanes:
-        what = lanes.DRY_RUN.format(n=len(planned), lanes=len(plan_))
+        what = lanes.dry_run_text(len(planned), len(plan_))
     else:
         what = f"resync {head} (longest held): {RESYNC_COST['needs_resync']}"
         if table_actions.flags_present(apply, head):

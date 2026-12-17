@@ -44,12 +44,18 @@ DRY_RUN = (
     "Rebuilds {n} tables, {lanes} read at a time, the smallest first in each. Each replica table "
     "keeps its data as of its Last updated time until its rebuild finishes."
 )
+# One table (singular forms, pending the user's approval).
+DRY_RUN_ONE = (
+    "Rebuilds 1 table. Its replica table keeps its data as of its Last updated time until its "
+    "rebuild finishes."
+)
 STARTED_QUEUED = "Started {lanes} rebuilds; {queued} queued behind them."
 STARTED_ALL = "Started {n} rebuilds."
+STARTED_ONE = "Started 1 rebuild."
 # S22: a backfill Flight on a release before LANES_RELEASE.
 OLD_RELEASE = (
     "This source's backfill Flight is on {version}, which can't run rebuilds side by side, so "
-    'this started one rebuild ({k} tables still queued). Use the "Resync all queued tables" '
+    'this started one rebuild ({still} still queued). Use the "Resync all queued tables" '
     "action again for the next one, or update the source's Flights to rebuild them side by side."
 )
 OLD_RELEASE_NONE = (
@@ -59,7 +65,7 @@ OLD_RELEASE_NONE = (
 # S22b: no release could be read (a dev build, an unparsable value, no row or no read).
 NO_RELEASE = (
     "This source's backfill Flight doesn't report a release that runs rebuilds side by side, so "
-    'this started one rebuild ({k} tables still queued). Use the "Resync all queued tables" '
+    'this started one rebuild ({still} still queued). Use the "Resync all queued tables" '
     "action again for the next one, or update the source's Flights to a release to rebuild them "
     "side by side."
 )
@@ -82,9 +88,16 @@ def plan(sized, lanes):
     return [[t for t, _ in sorted(b, key=lambda t: (t[1], t[0]))] for b in bins if b]
 
 
+def dry_run_text(n, lanes):
+    """S15's dry run for `n` tables in `lanes` lanes."""
+    return DRY_RUN_ONE if n == 1 else DRY_RUN.format(n=n, lanes=lanes)
+
+
 def started_text(plan_):
     """S15's result for a started plan."""
     n = sum(len(lane) for lane in plan_)
+    if n == 1:
+        return STARTED_ONE
     if n <= len(plan_):
         return STARTED_ALL.format(n=n)
     return STARTED_QUEUED.format(lanes=len(plan_), queued=n - len(plan_))
@@ -96,7 +109,7 @@ def fallback_text(version, queued):
         text = OLD_RELEASE if queued else OLD_RELEASE_NONE
     else:
         text = NO_RELEASE if queued else NO_RELEASE_NONE
-    return text.format(version=version, k=queued)
+    return text.format(version=version, still="1 table" if queued == 1 else f"{queued} tables")
 
 
 def release_ok(version):
