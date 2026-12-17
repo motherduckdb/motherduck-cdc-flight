@@ -178,6 +178,14 @@ def stub_changes(live_code, desired_code):
     a, b = old.get("DROPPED_COLUMNS") or "retire", new.get("DROPPED_COLUMNS") or "retire"
     if a != b:
         items.append(f"dropped-column mode {a} -> {b}")
+    # The schema policy defaults (schema_policy.py), named like the dropped-column mode.
+    for name, label, default in (
+        ("TYPE_WIDENING", "type widening", "in_place"),
+        ("TABLE_RENAMES", "table renames", "follow"),
+    ):
+        a, b = old.get(name) or default, new.get(name) or default
+        if a != b:
+            items.append(f"{label} {a} -> {b}")
     item = _owner(old, new)
     items += [item] if item else []
     a, b = old.get("MYSQL_SERVER_ID"), new.get("MYSQL_SERVER_ID")

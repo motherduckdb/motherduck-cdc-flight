@@ -5,6 +5,7 @@ import logging
 from cdc_flight.core.apply.deletes_mode import SOFT_DELETES  # tests read it here too
 from cdc_flight.core.apply.exclusion import EXCLUSION  # noqa: F401 (tests read it here)
 from cdc_flight.core.apply.mirror import COLUMN_RETIRE, FORMAT3, NATIVE_TYPES  # noqa: F401 (tests read them here)
+from cdc_flight.core.apply.schema_policy import SCHEMA_FOLLOW  # tests read it here too
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
 logger = logging.getLogger("cdc_flight.releases")
@@ -39,7 +40,9 @@ LOG_READERS = RELEASE_STAMPED + ("ingest", "compact", "epoch", "delete-source")
 IDENTITY_DEFAULT = 7
 # Soft deletes (deletes_mode.SOFT_DELETES, 8): a table's soft setting takes effect only once
 # every log reader handles a soft table (apply.soft_deletes).
-STAMP = {command: SOFT_DELETES for command in LOG_READERS}
+# Schema changes followed (schema_policy.SCHEMA_FOLLOW, 9): a type widening in place and a
+# table rename take effect only once every log reader follows them; below it both hold.
+STAMP = {command: SCHEMA_FOLLOW for command in LOG_READERS}
 
 
 # The log readers a deploy file's `[destructive] enabled = false` leaves undeployed
@@ -78,6 +81,12 @@ def deletes_ready(rows):
     """Whether a soft delete setting takes effect: every log reader records SOFT_DELETES
     or later, or is declared not deployed (rows as identity_default_ready's)."""
     return log_readers_at(rows, SOFT_DELETES)
+
+
+def schema_follow_ready(rows):
+    """Whether a source follows type widenings and table renames: every log reader records
+    SCHEMA_FOLLOW or later, or is declared not deployed (rows as identity_default_ready's)."""
+    return log_readers_at(rows, SCHEMA_FOLLOW)
 
 
 def log_readers_at(rows, level):

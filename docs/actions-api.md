@@ -147,7 +147,7 @@ Formats: a table is `schema.table`. A state is `live`, `paused`, `needs_action` 
 ### `table-action`
 
 Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_EXPECTED_STATE`, `CDC_EXPECTED_BLOCKED_LSN`,
-`CDC_DROPPED_COLUMNS`, `CDC_DELETES`, `CDC_RENAMES`, `CDC_DROPS`, `CDC_DROP_MODE`, `CDC_TYPES`, `CDC_CONFIRM`, `CDC_DRY_RUN`,
+`CDC_DROPPED_COLUMNS`, `CDC_DELETES`, `CDC_SCHEMA_POLICY`, `CDC_RENAMES`, `CDC_DROPS`, `CDC_DROP_MODE`, `CDC_TYPES`, `CDC_CONFIRM`, `CDC_DRY_RUN`,
 `CDC_PREVIEW_ID`, `CDC_REQUEST_ID`. No PostgreSQL connection.
 
 | Action | Inputs | Confirmation | Starts | Effect |
@@ -161,6 +161,7 @@ Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_EXPECTED_STATE`, `CDC_EXPECTED_BLOCKED_LSN
 | `accept-types` | `CDC_TABLE`; `CDC_CONFIRM` on the real run | from the dry run | – | accepts a held source type change under the same mirror type; `retry` next |
 | `set-dropped-columns` | `CDC_TABLE`, `CDC_DROPPED_COLUMNS` (`retire`, `remove` or `default`); `CDC_CONFIRM` on the real run | from the dry run | – | what apply does from now on with the table's columns dropped at the source: keep them with their values frozen (`retire`), drop them from the mirror (`remove`), or the source's default; columns already retired stay; the table's state is unchanged |
 | `set-deletes` | `CDC_TABLE`, `CDC_DELETES` (`hard`, `soft` or `default`); `CDC_CONFIRM` on the real run | from the dry run | – | what a source delete does to the table's rows from now on: remove them (`hard`), keep them marked `_cdc_deleted` (`soft`), or the source's default. Hard to soft takes effect at the next apply run; soft to hard removes the rows marked deleted now. Refused for an insert-only table, and until every Flight runs a release with soft delete |
+| `set-schema-policy` | `CDC_TABLE`, `CDC_SCHEMA_POLICY` (`type_widening=` `in_place`, `hold` or `default`, or `table_renames=` `follow`, `hold` or `default`); `CDC_CONFIRM` on the real run | from the dry run | – | one of the table's schema policies from now on: whether a type widening the mirror can take in place changes the mirror column's type (`in_place`) or holds the table (`hold`), whether a table renamed at the source within its schema renames the mirror (`follow`) or holds it (`hold`), or the source's default. The table's state and mirror are unchanged; it takes effect once every Flight runs a release that follows schema changes. No Dive button: the agent runs it |
 | `map-columns` | `CDC_TABLE`; `CDC_RENAMES` (`old:new[,old:new]`), `CDC_DROPS` (`name[:retire|remove][,...]`: each dropped column, optionally with its own mode), `CDC_DROP_MODE` (`retire` or `remove`: the mode of a drop that names none; blank: the table's setting); `CDC_CONFIRM` on the real run | from the dry run | – | answers a hold on a dropped or renamed column (`schema_changed`): every missing column is either renamed to a new one or dropped. The dry run checks the mapping against the blocked unit exactly as the next `retry` applies it, and shows the missing and added columns (and any retired column a rename replaces). The table stays `needs_action`; `retry` next. Choose rename only for a `RENAME COLUMN`: a drop followed by an add is a drop |
 | `resync-all` | none | – | backfill | resyncs one `needs_resync` table, the one held longest, and reports `remaining` |
 | `compact-now` | none | – | compact | compaction with the owner's settings |

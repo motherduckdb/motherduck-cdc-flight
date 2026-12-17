@@ -996,6 +996,134 @@ def set_dropped_columns(
     return ActionResult("done", table, what, [], shown)
 
 
+# set-schema-policy -------------------------------------------------------------------------
+# CDC_SCHEMA_POLICY: one setting and the table's own mode for it, or "default" (the source's,
+# schema_policy.py): type_widening=in_place|hold|default, table_renames=follow|hold|default.
+SCHEMA_POLICY_SHOWN = {"type_widening": "type widening", "table_renames": "table renames"}
+SCHEMA_FOLLOW_CLOSED = "; takes effect once every Flight runs a release that follows schema changes"
+SCHEMA_FOLLOW_OPEN = "; takes effect at the next apply run"
+
+
+def schema_policy_values():
+    """Every accepted CDC_SCHEMA_POLICY value."""
+    from cdc_flight.core.apply import schema_policy
+
+    return tuple(
+        f"{setting}={mode}"
+        for setting, modes in schema_policy.MODES.items()
+        for mode in (*modes, "default")
+    )
+
+
+def schema_policy_confirmation(table, value):
+    return f"SET SCHEMA POLICY {table} {value}"
+
+
+def _schema_follow_ready(apply):
+    """Whether this source follows schema changes (releases.schema_follow_ready)."""
+    from cdc_flight.core.ops.releases import schema_follow_ready
+
+    rows = apply.execute(
+        "SELECT command AS c,keyless_guard AS g,not_deployed_by AS n FROM {s}releases"
+    ).fetchall()
+    return schema_follow_ready([{"c": c, "g": g, "n": n} for c, g, n in rows])
+
+
+def set_schema_policy(
+    apply,
+    table,
+    *,
+    run_id,
+    actor,
+    schema_policy,
+    dry_run=False,
+    confirm=None,
+    consume=None,
+    fault=None,
+    **_,
+):
+    """Set one of this table's schema policies from now on (schema_policy.py): its type
+    widening (in_place or hold) or its table renames (follow or hold), or the source's
+    default. Any state; the table's state is unchanged, and so is its mirror. Below
+    SCHEMA_FOLLOW the setting is stored and takes effect once every Flight runs that
+    release. A dry run returns the change and the confirmation; the real run needs
+    exactly it."""
+    from cdc_flight.core.apply import schema_policy as policy
+
+    setting, _, value = schema_policy.partition("=")
+    if setting not in policy.MODES:  # CDC_SCHEMA_POLICY's parser refuses it first
+        raise ValueError(f"unknown schema policy {setting!r}")
+    relation_id, observed, refused = _start(apply, table)
+    if refused:
+        return refused
+    current = apply.state(relation_id)
+    stored = current.get(setting)
+    wanted = None if value == "default" else value
+    source = getattr(apply.config, setting, "")
+    after = policy.effective(setting, wanted, source)
+    text = schema_policy_confirmation(table, schema_policy)
+    observed.update(
+        {
+            # Both stored settings (the preview binds both), and this one's source and effect.
+            **{name: current.get(name) or "default" for name in policy.MODES},
+            f"source_{setting}": policy.effective(setting, None, source),
+            f"effective_{setting}": after,
+            "confirm": text,
+        }
+    )
+    shown = _shown(observed)
+    shown_name = SCHEMA_POLICY_SHOWN[setting]
+    if stored == wanted:
+        verb = "are" if setting == policy.TABLE_RENAMES else "is"
+        detail = f"{table}'s {shown_name} {verb} already {after}"
+        return ActionResult("already", table, detail, [], shown)
+    follows = "this table's setting" if wanted else "this source's default"
+    what = f"{table}: {shown_name} {after} from now on; it follows {follows}"
+    what += SCHEMA_FOLLOW_OPEN if _schema_follow_ready(apply) else SCHEMA_FOLLOW_CLOSED
+    if dry_run:
+        return ActionResult("would", table, what, [f"type exactly: {text}"], shown)
+    if confirm != text:
+        return ActionResult("refused", table, f"type exactly: {text}", [], shown)
+    try:
+        token = apply.acquire(relation_id, run_id, token=observed["token"])
+    except LeaseBusy:
+        return ActionResult("busy", table, "an apply run holds this table; retry", [], shown)
+    try:
+        with apply.transaction():
+            apply.guard(relation_id, token)
+            if consume is not None:
+                consume(observed)
+            # The column name is one of schema_policy.MODES' keys, never an input string.
+            count = apply.execute(
+                f"UPDATE {{m}}apply_state SET {setting}=? WHERE relation_id=? AND token=? "
+                f"AND {setting} IS NOT DISTINCT FROM ?",
+                [wanted, relation_id, token, stored],
+            ).fetchone()[0]
+            if count != 1:
+                raise _Moved
+            apply.execute(
+                "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
+                "VALUES (?,?,?,?,?,current_timestamp)",
+                [
+                    run_id,
+                    relation_id,
+                    "set-schema-policy",
+                    observed["applied"],
+                    f"{text} by {actor}",
+                ],
+            )
+            if fault:
+                fault("before_action_commit")
+    except _Moved:
+        detail = "the table's setting changed since it was read; run a new dry run"
+        return ActionResult("refused", table, detail, [], shown)
+    except Refused as exc:
+        return ActionResult("refused", table, str(exc), [], shown)
+    finally:
+        apply.release(relation_id, token)
+    return ActionResult("done", table, what, [], shown)
+
+
 # set-deletes -------------------------------------------------------------------------------
 
 # CDC_DELETES: the table's own delete handling, or "default" (the source's, deletes_mode.py).
@@ -1364,5 +1492,6 @@ ACTIONS = {
     "accept-types": accept_types,
     "set-dropped-columns": set_dropped_columns,
     "set-deletes": set_deletes,
+    "set-schema-policy": set_schema_policy,
     "map-columns": map_columns,
 }

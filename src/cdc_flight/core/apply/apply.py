@@ -18,7 +18,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from cdc_flight.core.adapter import mapping
-from cdc_flight.core.apply import deletes_mode, drop_mode
+from cdc_flight.core.apply import deletes_mode, drop_mode, schema_policy
 from cdc_flight.core.apply.mirror import (
     COLUMN_RETIRE,
     NATIVE,
@@ -46,7 +46,7 @@ from cdc_flight.core.log.retention import (
     table_owner,
 )
 from cdc_flight.core.log.retention_common import initializing
-from cdc_flight.core.ops.releases import deletes_ready
+from cdc_flight.core.ops.releases import deletes_ready, schema_follow_ready
 from cdc_flight.core.runtime.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
@@ -421,6 +421,8 @@ OPTIONAL_STATE = (
     "type_mapping",
     "excluded_columns",
     "deletes",
+    "type_widening",
+    "table_renames",
 )
 
 
@@ -510,6 +512,10 @@ class Apply:
                 # The table's own delete handling (hard | soft; NULL: the source's default,
                 # deletes_mode.py), set by the table-action set-deletes.
                 ("deletes", "VARCHAR"),
+                # The table's own schema policy (schema_policy.py; NULL: the source's
+                # default), set by the table-action set-schema-policy.
+                ("type_widening", "VARCHAR"),
+                ("table_renames", "VARCHAR"),
             ),
         }
     )
@@ -930,7 +936,9 @@ class Apply:
             f"'dropped_columns':{optional['dropped_columns']},"
             f"'type_mapping':{optional['type_mapping']},"
             f"'excluded_columns':{optional['excluded_columns']},"
-            f"'deletes':{optional['deletes']},'detail':detail,"
+            f"'deletes':{optional['deletes']},"
+            f"'type_widening':{optional['type_widening']},"
+            f"'table_renames':{optional['table_renames']},'detail':detail,"
             "'held':coalesce(expires_at>current_timestamp,false),"
             # A resync in progress (a hold's text says so).
             "'resyncing':(SELECT count(*)>0 FROM {m}generations g WHERE "
@@ -971,10 +979,12 @@ class Apply:
         current = held = None
         if state is not None:
             values = list(state.values())
-            current = self._state_dict(values[:17])
-            current["detail"], held = values[17], values[18]
-            current["exclusion"] = replace(current["exclusion"], resyncing=bool(values[19]))
-            soft_deletes(current, bool(values[20]), deletes_ready(releases))
+            current = self._state_dict(values[:19])
+            current["detail"], held = values[19], values[20]
+            current["exclusion"] = replace(current["exclusion"], resyncing=bool(values[21]))
+            soft_deletes(current, bool(values[22]), deletes_ready(releases))
+            # Schema changes followed (schema_policy.py): only at SCHEMA_FOLLOW.
+            current["schema_follow"] = schema_follow_ready(releases)
             current["retire"] = retire_active(releases)
             current["gate_closed"] = not current["retire"]  # only apply's own head says so
             current["maps"] = column_maps(maps)
@@ -1010,7 +1020,8 @@ class Apply:
             "schema_name,table_name,coalesce(key_version,0),token,"
             f"{optional['capture_mode']},{optional['ignore_deletes']},"
             f"{optional['retired_columns']},{optional['dropped_columns']},"
-            f"{optional['type_mapping']},{optional['excluded_columns']},{optional['deletes']} "
+            f"{optional['type_mapping']},{optional['excluded_columns']},{optional['deletes']},"
+            f"{optional['type_widening']},{optional['table_renames']} "
             "FROM {m}apply_state WHERE relation_id=?",
             [relation_id],
         ).fetchone()
@@ -1026,6 +1037,8 @@ class Apply:
         types = (row[14] if len(row) > 14 else None) or TEXT_TYPES
         exclusion = ExclusionState.from_json(row[15] if len(row) > 15 else None, generation)
         deletes = row[16] if len(row) > 16 else None
+        widening = row[17] if len(row) > 17 else None
+        renames = row[18] if len(row) > 18 else None
         columns = None if columns is None else [Column(*c) for c in json.loads(columns)]
         return dict(
             capture_mode=mode,  # None: keyed; "append": keyless insert-only
@@ -1042,6 +1055,16 @@ class Apply:
             drop_mode=drop_mode.effective(dropped, self.config.dropped_columns),
             deletes=deletes,  # the table's own delete handling (NULL: the source's)
             deletes_mode=deletes_mode.effective(deletes, self.config.deletes),
+            # The table's own schema policy (NULL: the source's) and the effective modes.
+            type_widening=widening,
+            table_renames=renames,
+            widening_mode=schema_policy.effective(
+                schema_policy.TYPE_WIDENING, widening, self.config.type_widening
+            ),
+            renames_mode=schema_policy.effective(
+                schema_policy.TABLE_RENAMES, renames, self.config.table_renames
+            ),
+            schema_follow=False,  # head() sets it from the release level (SCHEMA_FOLLOW)
             soft=False,  # soft deletes: head() sets it (soft_deletes)
             retire=False,  # dropped-column handling; head() sets it from the release level
             state=state,
