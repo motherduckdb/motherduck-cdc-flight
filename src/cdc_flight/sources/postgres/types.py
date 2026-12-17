@@ -164,7 +164,7 @@ def _array_sql(x, element):
         f"THEN error('not a one-dimensional array with default bounds: '||left({x},60)||"
         f"'; use the \"Resync\" action with text types') "
         f"ELSE list_transform(list_transform(regexp_extract_all({x}, '{_ELEMENT_RE}'), "
-        f"t__a -> {each}), e__a -> {cast_sql('e__a', element)}) END"
+        f"lambda t__a: {each}), lambda e__a: {cast_sql('e__a', element)}) END"
     )
 
 
