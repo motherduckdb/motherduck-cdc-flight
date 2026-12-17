@@ -414,7 +414,7 @@ flowchart LR
     REG -->|slot lost, missing, or unable to decode| LOST["Slot unavailable"]
     LOST -->|Recover slot| REC["Recovering"]
     REG -->|Skip to LSN| REC
-    REC -->|every table rebuilt: Resync next queued table| REG
+    REC -->|every table rebuilt: Resync all queued tables| REG
     REG & LOST -->|Delete source| DEL["Deleting"]
     DEL -->|slot, publication and heartbeat dropped| GONE["Deleted"]
 ```
@@ -423,7 +423,7 @@ flowchart LR
 | --- | --- | --- |
 | Registered | Healthy, or Warning, Needs action, In progress or Not enabled, from its tables and its sync | Normal operation. |
 | Slot lost, missing, or unable to decode | Needs action: "Replication slot invalidated" | Use the "Recover slot" action ([The epoch Flight](#the-epoch-flight), [recovery runbook](runbooks.md#r1-slot-lost-missing-or-unable-to-decode)). |
-| Recovering | Recovering; its tables show Queued, then Rebuilding | Use the "Resync next queued table" action until none remain, and the "Resync" action on each insert-only table. Each table's mirror stays queryable at its old data until its rebuild publishes. |
+| Recovering | Recovering; its tables show Queued, then Rebuilding | Use the "Resync all queued tables" action, and the "Resync" action on each insert-only table. Each table's mirror stays queryable at its old data until its rebuild publishes. |
 | Deleting | Needs action: "Source being deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Use the "Delete source" action again. It finishes what's left. |
 | Deleted | Needs action: "Source deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Nothing. The source id is final: to capture the database again, register it under a new id. The mirrors and the change log are kept. |
 
@@ -442,7 +442,7 @@ heartbeat. Anything the DBA created is printed as DDL for the DBA to run. Its ty
 ## Action Flights
 
 Action Flights let the Flights' owner operate a source from the Dive: the "Pause", "Resume",
-"Retry", "Resync", "Resync next queued table", "Compact now", "Enable", "Remove", "Quarantine",
+"Retry", "Resync", "Resync all queued tables", "Compact now", "Enable", "Remove", "Quarantine",
 "Recover slot", "Skip to LSN" and "Delete source" actions, and the ones the agent runs. **Only
 the owner may run them:** they have no RUN grants, and the Dive is read-only for every
 other viewer ([dive.md](dive.md#actions)). The guards stop mis-clicks, stale screens and
@@ -472,7 +472,7 @@ uv run python scripts/build_flight.py table-action out/table_action.py --package
 | `start-from-log` | `CDC_TABLE` | An append (insert-only) table's first mirror generation, from the log at the current durable position S (any epoch). Rows already in the table are **not** copied: the dry run says so, and the confirmed preview accepts it. The result reports the epoch and S. It replaces a generation that can't apply: held, keyed (the table was added again in append mode), or with its pins released (removed and added again). The old mirror table is renamed to `<table>__gen_<generation>` and its rows are kept. A healthy live generation is never replaced (`already`). Refused for a keyed table (resync instead) and while the source table is held |
 | `start-snapshot` | `CDC_TABLE` | A registered table's **first** snapshot (keyed or append; it has no mirror generation yet): starts the backfill Flight with that table and start, as a backfill run does. `already` when the table has a generation (resync instead). Refused while a backfill runs, when the source table is held, and for an append table while the backfill Flight predates append snapshots. The backfill run's own refusals (such as an append table over `CDC_APPEND_SNAPSHOT_MAX_BYTES`: start-from-log, or raise the limit) are in its `backfill_runs.detail` |
 | `accept-types` | `CDC_TABLE`; the real run also `CDC_CONFIRM` | For a table held `needs_action` on a source type change under the same mirror type (hold code `type_changed`): rewrites the changed columns' stored source type (OID, typmod) to the blocked commit's own schema version, so the next `retry` reconciles. The dry run lists the columns and returns `confirm`, the exact `ACCEPT TYPES <schema.table> <digest>` (the digest names the change, its schema version and the blocked unit); the real run needs it. Accept only if every existing value was kept: a value-changing `USING` rewrite needs a resync. The table stays `needs_action` until `retry` |
-| `resync-all` | none | Starts **one** backfill, for the `needs_resync` table held longest that has no backfill running, and reports `remaining`. Run it again for the next |
+| `resync-all` | `CDC_LANES` (`1` to `4`; blank: `2`) | Rebuilds every `needs_resync` table that has no backfill running, `CDC_LANES` at a time ([Rebuild lanes](#rebuild-lanes)). Tables queued in a running lane are left to it. A backfill Flight on a release before lanes starts **one** table, as before, and `remaining` counts the rest |
 | `compact-now` | none | Starts the compaction Flight with the owner's settings |
 
 Each run prints one JSON line. Every action Flight's line has `status` (`done`, `already`,
@@ -537,7 +537,30 @@ uv run python scripts/build_flight.py epoch out/epoch.py --package <SHA> --sourc
 | `skip-to-lsn` | `CDC_EXPECTED_EPOCH`, `CDC_TO_LSN` | `SKIP <source_id> TO <X/Y>` | Advances the slot to the target and begins epoch n+1. `[checkpoint, target)` is never ingested, and the result states its size |
 
 Either way, **every mirror then needs a resync**: run `resync-all` on the table-action
-Flight, once per table, until none remain. Nothing here starts another Flight.
+Flight (the "Resync all queued tables" action). Nothing here starts another Flight.
+
+### Rebuild lanes
+
+`resync-all` rebuilds the tables that need a resync in lanes, `CDC_LANES` of them (2 by default).
+Each lane is one backfill chain: it rebuilds its tables one after another, and each run hands the
+lane on to its next table when its own table is done.
+
+- **The order:** the tables are spread across the lanes largest first (by their replica table's
+  estimated rows), each into the lane with the least so far. Then each lane runs its smallest table
+  first, so most tables come back sooner.
+- **The source carries one table's read per lane.**
+- **The record:** each lane has a row in `cdc_ops.backfill_lanes`: its tables in order, the one
+  rebuilding, when it began, when it last moved, and when and why it ended (`done`,
+  `handoff_failed` or `stopped`).
+  - The Dive shows a queued table's place in its lane ("Queued for rebuild: 2 tables ahead of it").
+  - It also lists a lane that stopped with tables not started.
+- **A stopped lane:** a lane whose run was killed, or whose hand-off failed, stops. One with no
+  active backfill that hasn't moved for 30 minutes counts as stopped. Use the action again: it
+  leaves running lanes alone, and it starts a stopped lane's remaining tables in a new lane.
+- **A manual "Resync" of a queued table:** fine. Its lane skips the table if it was rebuilt since
+  the lane began, and rebuilds it if that resync failed.
+- **A backfill Flight on an older release** can't run lanes. The action then starts one table, says
+  so, and the source's Flights need an update to rebuild side by side.
 
 - **The dry run** is read only: no lease and no PostgreSQL change. It reports what would
   happen and records the preview in `cdc_internal`'s `<source_id>.previews`.

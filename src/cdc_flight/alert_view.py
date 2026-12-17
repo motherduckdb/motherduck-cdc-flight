@@ -24,7 +24,8 @@ VIEW = "alerts"
 # version is newer than the stored one, so a rolled-back notifier never downgrades it.
 # 2: a source in deleted_sources (delete-source's tombstone) has no alerts.
 # 3: a rule of another source database type (alert_rules.RULE_KIND) isn't evaluated for a source.
-VERSION = 3
+# 4: wal_time_to_loss(_page), replica_feedback_off, and ingest_absent's time to the WAL limit.
+VERSION = 4
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
@@ -56,6 +57,36 @@ def dur(seconds):
 
 def items(column):
     return f"unnest(from_json(coalesce({column}, '[]'), '[\"json\"]'))"
+
+
+# The slot-loss texts (approved owner texts; an alert message has no final period).
+NO_LIMIT = "No WAL limit is set, so a stalled slot keeps WAL until it fills the disk"
+LOSS_ACTION = "check that ingest is running and keeping up"
+FEEDBACK_OFF = (
+    "hot_standby_feedback is off on the read replica. Without it the primary can remove catalog "
+    "rows the replication slot needs, and the slot is lost"
+)
+FEEDBACK_ACTION = (
+    "turn hot_standby_feedback back on in the read replica's parameter group (it applies without "
+    "a reboot)"
+)
+# The WAL generation rate's window: its peak hour over this many days (ingest_runs keeps about
+# as long, so it's the whole history).
+PEAK_DAYS = 7
+
+
+def in_hours(seconds):
+    """SQL: 'in about <N> hours' (rounded down), 'in about 1 hour', or 'in less than an hour'."""
+    return (
+        f"CASE WHEN ({seconds}) < 3600 THEN 'in less than an hour' "
+        f"WHEN ({seconds}) < 7200 THEN 'in about 1 hour' "
+        f"ELSE 'in about ' || floor(({seconds}) / 3600)::BIGINT || ' hours' END"
+    )
+
+
+def utc_minute(epoch_s):
+    """SQL: an epoch as '<YYYY-MM-DD HH:MM> UTC'."""
+    return f"strftime(to_timestamp({epoch_s}) AT TIME ZONE 'UTC', '%Y-%m-%d %H:%M') || ' UTC'"
 
 
 def sql():
@@ -132,6 +163,40 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     SELECT s.source_id, fl.schedule, fl.deployed_s,
            coalesce(fl.interval_s, CASE WHEN c.runs >= 5 THEN c.gap_s END, 600) AS interval_s
     FROM srcs s LEFT JOIN fl USING (source_id) LEFT JOIN cadence c USING (source_id)
+), runpos AS (
+    -- Each run's WAL position and retained bytes. A column an older ingest never wrote (wal_lsn,
+    -- standby, epoch) is read through to_json, so its absence reads as NULL, never an error. A
+    -- read replica's position was read at standby.observed_ts, not at written_at.
+    SELECT r.source_id,
+           TRY_CAST(to_json(r) ->> 'epoch' AS INTEGER) AS ep,
+           coalesce(epoch(TRY_CAST(TRY_CAST(to_json(r) ->> 'standby' AS JSON) ->> 'observed_ts' AS TIMESTAMPTZ)),
+                    epoch(r.written_at)) AS t,
+           TRY_CAST(to_json(r) ->> 'wal_lsn' AS DOUBLE) AS lsn,
+           r.retained_bytes AS rb
+    FROM ingest_runs r WHERE r.written_at IS NOT NULL
+), walpair AS (
+    -- Consecutive runs of one epoch. A pair whose position or time didn't move forward (a
+    -- failover, a replaced replica, the receive-to-replay fallback) is a gap, not a rate.
+    SELECT source_id, t, lsn - lag(lsn) OVER w AS db, t - lag(t) OVER w AS dt
+    FROM runpos WHERE lsn IS NOT NULL
+    WINDOW w AS (PARTITION BY source_id, ep ORDER BY t)
+), walrate AS (
+    -- The WAL generation rate's peak hour over the last {PEAK_DAYS} days: per UTC hour, the bytes
+    -- over the seconds of the pairs ending in it. A pair spanning an ingest outage only lowers
+    -- its hour's rate, never raises the peak.
+    SELECT source_id, max(rate) AS peak FROM (
+        SELECT source_id, floor(t / 3600) AS h, sum(db) / sum(dt) AS rate
+        FROM walpair WHERE db > 0 AND dt > 0 AND t >= {now} - {PEAK_DAYS} * 86400
+        GROUP BY source_id, h)
+    GROUP BY source_id
+), walgrow AS (
+    -- Retained WAL growing while ingest runs (it lags): the slope over the current epoch's runs
+    -- of the last hour, with the newest run above the oldest (a sawtooth doesn't count).
+    SELECT p.source_id, regr_slope(p.rb, p.t) AS slope, count(*) AS n,
+           arg_max(p.rb, p.t) AS rb_new, arg_min(p.rb, p.t) AS rb_old
+    FROM runpos p JOIN ing g ON g.source_id = p.source_id AND p.ep IS NOT DISTINCT FROM g.epoch
+    WHERE p.rb IS NOT NULL AND p.t >= {now} - 3600
+    GROUP BY p.source_id
 ), newest_apply AS (
     SELECT source_id, arg_max(run_id, written_at) AS run_id
     FROM apply_runs WHERE table_name IS NULL GROUP BY source_id
@@ -240,6 +305,16 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
                 ELSE CASE WHEN g.ok_s IS NULL THEN 'No successful ingest reported since the deploy, '
                           ELSE 'No successful ingest reported for ' END
                      || {dur(f"{now} - b.base_s")} || ' (usually every ' || {dur("i.interval_s")} || ')'
+                     -- the time to the WAL limit (S2), at the last run's headroom and the peak rate
+                     || CASE WHEN cs.source_id IS NULL OR coalesce(cs.i ->> 'wal_status', '') IN ('lost', 'missing')
+                             THEN ''
+                             WHEN z.safe IS NULL THEN '. ' || {_q(NO_LIMIT)}
+                             WHEN w.peak IS NULL THEN ''
+                             WHEN z.loss_at > {now}
+                             THEN '. At the peak WAL rate of the last {PEAK_DAYS} days, the slot would reach its WAL limit '
+                                  || {in_hours(f"z.loss_at - {now}")} || ' (' || {utc_minute("z.loss_at")} || ')'
+                             ELSE '. At the peak WAL rate of the last {PEAK_DAYS} days, the slot may already have reached '
+                                  || 'its WAL limit (at about ' || {utc_minute("z.loss_at")} || ')' END
                 END AS message,
            CASE WHEN u.alert_key IS NOT NULL THEN 'check the ingest Flight''s run log for the status report'
                 ELSE 'open the ingest Flight''s run log' END AS action,
@@ -252,6 +327,11 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     JOIN cfg c ON c.source_id = i.source_id AND c.rule = 'ingest_absent'
     LEFT JOIN ing g ON g.source_id = i.source_id
     LEFT JOIN obs u ON u.alert_key = 'ingest_unreported|' || i.source_id
+    LEFT JOIN cur_slot cs ON cs.source_id = i.source_id
+    LEFT JOIN walrate w ON w.source_id = i.source_id
+    CROSS JOIN LATERAL (SELECT TRY_CAST(cs.i ->> 'safe_wal_size' AS DOUBLE) AS safe,
+                               cs.slots_as_of / 1e6 + TRY_CAST(cs.i ->> 'safe_wal_size' AS DOUBLE)
+                                 / nullif(w.peak, 0) AS loss_at) z
     CROSS JOIN LATERAL (SELECT CASE
         -- a known schedule counts from the deploy too (a newly enabled ingest isn't late)
         WHEN i.schedule IS NOT NULL THEN greatest(g.ok_s, i.deployed_s)
@@ -289,6 +369,21 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     JOIN cfg c ON c.source_id = s.source_id AND c.rule = 'wal_retained_bytes'
     WHERE (s.i ->> 'safe_wal_size') IS NULL AND coalesce((s.i ->> 'wal_status'), '') NOT IN ('lost', 'missing')
       AND v.rb > c.threshold * 1073741824
+    UNION ALL
+    -- wal_time_to_loss(_page): retained WAL growing while ingest runs; the time until the last
+    -- run's headroom runs out at that growth (the time since the run is negligible while it runs)
+    SELECT c.rule, s.source_id, NULL, 'loss|' || s.source_id,
+           'At the current WAL rate, the replication slot ' || coalesce(s.i ->> 'name', '') || ' reaches its WAL limit '
+             || {in_hours("x.ttl_s")} || ' (' || {utc_minute(f"{now} + x.ttl_s")} || '). Then it''s lost, and every '
+             || 'table needs a rebuild',
+           {_q(LOSS_ACTION)}, NULL, x.ttl_s / 3600, c.threshold, s.slots_as_of / 1e6, NULL,
+           json_object('slot', s.i ->> 'name', 'safe_wal_size', f.safe, 'growth_bytes_per_s', w.slope, 'runs', w.n)
+    FROM cur_slot s JOIN walgrow w ON w.source_id = s.source_id
+    CROSS JOIN LATERAL (SELECT TRY_CAST((s.i ->> 'safe_wal_size') AS DOUBLE) AS safe) f
+    CROSS JOIN LATERAL (SELECT f.safe / w.slope AS ttl_s) x
+    JOIN cfg c ON c.source_id = s.source_id AND c.rule IN ('wal_time_to_loss', 'wal_time_to_loss_page')
+    WHERE f.safe IS NOT NULL AND coalesce((s.i ->> 'wal_status'), '') NOT IN ('lost', 'missing')
+      AND w.n >= 4 AND w.slope > 0 AND w.rb_new > w.rb_old AND x.ttl_s < c.threshold * 3600
     UNION ALL
     SELECT 'slot_lost', s.source_id, NULL, 'slot|' || s.source_id || '|' || coalesce(g.epoch::VARCHAR, ''),
            CASE WHEN (s.i ->> 'unusable') = 'true'
@@ -403,6 +498,12 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     WHERE epoch(s.observed) - epoch(s.replayed) > c.threshold * 60
       AND s.beat IS NOT NULL AND epoch(s.observed) - epoch(s.beat) <= coalesce(h.threshold, 3) * s.interval_s
       AND NOT coalesce(j.stuck, false)
+    UNION ALL
+    SELECT 'replica_feedback_off', s.source_id, NULL, 'feedback|' || s.source_id,
+           {_q(FEEDBACK_OFF)}, {_q(FEEDBACK_ACTION)}, epoch(s.observed), NULL, NULL, epoch(s.observed), NULL,
+           json_object('hot_standby_feedback', s.standby ->> 'hot_standby_feedback')
+    FROM std s JOIN cfg c ON c.source_id = s.source_id AND c.rule = 'replica_feedback_off'
+    WHERE (s.standby ->> 'hot_standby_feedback') = 'off'
     UNION ALL
     SELECT 'paused_expiring', a.source_id, a.table_name, 'pause_exp|' || a.source_id || '|' || a.table_name,
            a.table_name || ' is paused and its retention expires in ' || {dur(f"p.expires_s - {now}")},

@@ -1346,8 +1346,9 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
                     assert config["CDC_CONFIRM"] == literal[action](inputs), (action, run)
     assert flights_used == set(names)
     # start-snapshot and accept-types reach the Dive in a follow-up that wires their panel
-    # forms; until then they run through MD_RUN_FLIGHT or the CLI.
-    not_yet_rendered = {"start-snapshot", "accept-types"}
+    # forms; until then they run through MD_RUN_FLIGHT or the CLI. set-schema-policy has no
+    # Dive button by design: the agent runs it.
+    not_yet_rendered = {"start-snapshot", "accept-types", "set-schema-policy"}
     assert (
         set(SNAPSHOT["actions"])
         == (set(action_flight.USES) | {a for spec in list(specs.values())[1:] for a in spec.uses})
