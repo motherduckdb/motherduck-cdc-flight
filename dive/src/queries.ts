@@ -392,6 +392,9 @@ export const OPTIONAL_COLUMNS: Record<string, string> = {
   'apply_status.excluded_columns': 'VARCHAR',
   'backfill_status.pin_lsn': 'UBIGINT',
   'backfill_runs.detail': 'VARCHAR',
+  // the followed schema changes (cdc_ops.schema_changes, the History's other rows): its column
+  // marks the table present; an ops db from before it has neither History rows nor the count
+  'schema_changes.code': 'VARCHAR',
   'ingest_status.standby': 'VARCHAR',
   'ingest_runs.standby': 'VARCHAR',
   // the deployed logs setting (deploy_flights [logs]): NULL until a source is redeployed on it
@@ -863,17 +866,69 @@ export const statusAsOf = (f: Filters) => `
     UNION ALL SELECT max(epoch(written_at)) FROM ${T('apply_runs')} WHERE true${bySource(f)}
     UNION ALL SELECT max(epoch(written_at)) FROM ${T('compaction_status')} WHERE true${bySource(f)})`;
 
-/** A table's history (the drawer): its newest action audit rows, 30 days. */
+/** A table's history (the drawer), 30 days: its newest action audit rows and, where the ops db has
+ * cdc_ops.schema_changes, the schema changes the Flights followed (`kind` 'schema': `action` is the
+ * change's code, `detail` and `effect` its History texts, no actor). An action run that wrote a
+ * schema change (follow-rename's relabel) shows once, as that change. A table renamed and followed
+ * keeps its earlier rows: each row's name maps through the table_relabelled rows written after it
+ * (old_name to table_name, up to two hops, each through the name's next rename after the row), so
+ * they show under the current name. */
 export const HISTORY_ROWS = 20;
-export const tableHistory = (f: Filters) => `
-  SELECT source_id, coalesce(inputs ->> 'table', result ->> 'table') AS table_name, ${epochS('written_at')} AS at_s,
-         action, dry_run, result ->> 'status' AS status, result ->> 'detail' AS detail,
-         coalesce(started_by, token_user) AS actor, run_id
-  FROM ${T('audit')}
-  WHERE written_at > current_timestamp - INTERVAL 30 DAY
-    AND coalesce(inputs ->> 'table', result ->> 'table') IS NOT NULL${bySource(f)}
-  QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY written_at DESC) <= ${HISTORY_ROWS}
+export const tableHistory = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) => {
+  const changes = has.has('schema_changes.code');
+  return `
+  WITH rows AS (
+    SELECT source_id, coalesce(inputs ->> 'table', result ->> 'table') AS table_name, written_at,
+           action, dry_run, result ->> 'status' AS status, result ->> 'detail' AS detail,
+           NULL::VARCHAR AS effect, NULL::VARCHAR AS column_name, 'action' AS kind,
+           coalesce(started_by, token_user) AS actor, run_id
+    FROM ${T('audit')}
+    WHERE written_at > current_timestamp - INTERVAL 30 DAY
+      AND coalesce(inputs ->> 'table', result ->> 'table') IS NOT NULL${bySource(f)}${changes ? `
+      -- a run that also wrote a schema change (a followed rename) shows once, as the change
+      AND run_id NOT IN (SELECT run_id FROM ${T('schema_changes')} WHERE run_id IS NOT NULL
+                           AND written_at > current_timestamp - INTERVAL 31 DAY)
+    UNION ALL
+    SELECT source_id, table_name, written_at, code, false, 'done', detail, effect, column_name, 'schema',
+           NULL, run_id
+    FROM ${T('schema_changes')}
+    WHERE written_at > current_timestamp - INTERVAL 30 DAY${bySource(f)}` : ''}
+  ),
+  renames AS (${changes ? `
+    SELECT source_id, old_name, table_name AS new_name, written_at FROM ${T('schema_changes')}
+    WHERE code = 'table_relabelled' AND old_name IS NOT NULL
+      AND written_at > current_timestamp - INTERVAL 30 DAY${bySource(f)}` : `
+    SELECT NULL::VARCHAR AS source_id, NULL::VARCHAR AS old_name, NULL::VARCHAR AS new_name,
+           NULL::TIMESTAMPTZ AS written_at WHERE false`}
+  ),
+  shown AS (
+    SELECT r.*, coalesce(h2.new_name, h1.new_name, r.table_name) AS shown_name
+    FROM rows r
+    -- each hop takes the name's next rename only (ASOF: the nearest at or after), so a later
+    -- table under the same name never pulls an earlier one's rows through its own rename
+    ASOF LEFT JOIN renames h1 ON h1.source_id = r.source_id AND h1.old_name = r.table_name
+      AND h1.written_at >= r.written_at
+    ASOF LEFT JOIN renames h2 ON h2.source_id = h1.source_id AND h2.old_name = h1.new_name
+      AND h2.written_at >= h1.written_at
+  )
+  SELECT source_id, shown_name AS table_name, ${epochS('written_at')} AS at_s, action, dry_run, status,
+         detail, effect, column_name, kind, actor, run_id
+  FROM shown
+  QUALIFY row_number() OVER (PARTITION BY source_id, shown_name ORDER BY written_at DESC) <= ${HISTORY_ROWS}
   ORDER BY written_at DESC`;
+};
+
+/** The source page's "Schema changes (7 days)": every schema change the Flights followed in the
+ * last 7 days, automatic or the owner's (every cdc_ops.schema_changes row); none on an ops db
+ * from before the table. */
+export const schemaChanges = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) =>
+  has.has('schema_changes.code')
+    ? `
+  SELECT source_id, count(*)::INTEGER AS changes FROM ${T('schema_changes')}
+  WHERE written_at > current_timestamp - INTERVAL 7 DAY${bySource(f)}
+  GROUP BY source_id`
+    : `
+  SELECT source_id, NULL::INTEGER AS changes FROM ${T('ingest_status')} WHERE false`;
 
 /** The drawer's "Gaps and quarantines": quarantines and expirations in the last 30 days, with whether
  * each is still open (an expiration closes once the table is rebuilt).
@@ -1231,7 +1286,11 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   },
   lastTransition: { sql: lastTransition, columns: ['source_id', 'action', 'expected_epoch', 'to_lsn', 'confirm', 'at_s'] },
   statusAsOf: { sql: statusAsOf, columns: ['as_of_at_s'] },
-  tableHistory: { sql: tableHistory, columns: ['source_id', 'table_name', 'at_s', 'action', 'dry_run', 'status', 'detail', 'actor', 'run_id'] },
+  tableHistory: { sql: tableHistory, columns: ['source_id', 'table_name', 'at_s', 'action', 'dry_run', 'status', 'detail', 'effect', 'column_name', 'kind', 'actor', 'run_id'] },
+  schemaChanges: { sql: schemaChanges, columns: ['source_id', 'changes'] },
+  schemaChangesOld: { sql: (f: Filters) => schemaChanges(f, new Set()), columns: ['source_id', 'changes'] },
+  // the same on an older ops db, without cdc_ops.schema_changes: the audit rows only
+  tableHistoryOld: { sql: (f: Filters) => tableHistory(f, new Set()), columns: ['source_id', 'table_name', 'at_s', 'action', 'dry_run', 'status', 'detail', 'effect', 'column_name', 'kind', 'actor', 'run_id'] },
   logsSetting: { sql: logsSetting, columns: ['source_id', 'logs_enabled', 'logs_days'] },
   // the same on an older ops db, without flights.logs_enabled/logs_days
   logsSettingOld: { sql: (f: Filters) => logsSetting(f, new Set()), columns: ['source_id', 'logs_enabled', 'logs_days'] },

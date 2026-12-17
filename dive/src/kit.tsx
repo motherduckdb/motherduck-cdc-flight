@@ -113,6 +113,27 @@ export function useTableStatus(): Answer {
   return ready ? t : NOT_YET;
 }
 
+/** The table drawer's History, after the same probe: on an ops db without cdc_ops.schema_changes
+ * it reads the audit rows only (queries.ts tableHistory). */
+export function useTableHistory(): Answer {
+  const probe = useSQLQuery(Q.opsColumns());
+  const ready = probe.isSuccess || probe.isError;
+  const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
+  const t = useRows(Q.tableHistory(Q.ALL, has), { enabled: ready });
+  return ready ? t : NOT_YET;
+}
+
+/** Each source's schema changes in the last 7 days (the source page's count), after the probe;
+ * never waited for: null until it answers (the page then shows no count, never "None"). */
+export function useSchemaChanges(): Map<string, number> | null {
+  const probe = useSQLQuery(Q.opsColumns());
+  const ready = probe.isSuccess || probe.isError;
+  const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
+  const t = useRows(Q.schemaChanges(Q.ALL, has), { enabled: ready });
+  if (!ready || t.loading || t.error !== null) return null;
+  return new Map(t.rows.map((r) => [String(r.source_id), Number(r.changes)]));
+}
+
 /** A link out of the Dive, in a new tab (the sandbox forwards it as a navigation). */
 export const OutLink = ({ href, children }: { href: string; children: ReactNode }) => (
   <a href={href} target="_blank" rel="noopener noreferrer" style={{ color: INK }}>{children}</a>
