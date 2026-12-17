@@ -153,6 +153,30 @@ def test_proxy_counts_arrow_bytes_on_every_path():
     assert summary["statements"]["select:t2"][0] == 1
 
 
+def test_the_product_settles_the_proxy_through_duck_views():
+    """The product registers through duck_views on the proxy: settle() reaches the wrapped
+    connection's abort() through the proxy (on duckdb 2.0; 1.5 has none and needs none), so a
+    register or unregister after a partly read SELECT works on both, and is still counted.
+    The proxy's own register and unregister don't settle: the harness never imports the product,
+    and every product call settles first (test_duck_views' guard)."""
+    from cdc_flight.core.runtime.duck_views import register, registered
+
+    proxy = ab.TimingProxy(duckdb.connect())
+    table = pa.table({"a": list(range(1000))})
+    streamed = "SELECT i FROM range(1000000) t(i)"  # beyond one chunk: left unfinished
+    assert proxy.execute(streamed).fetchone() == (0,)
+    register(proxy, "kept", table)
+    assert proxy.execute(streamed).fetchone() == (0,)
+    with registered(proxy, "scoped", table):
+        assert proxy.execute("SELECT count(*) FROM scoped").fetchone() == (1000,)
+        assert proxy.execute(streamed).fetchone() == (0,)
+    assert proxy.execute("SELECT count(*) FROM kept").fetchone() == (1000,)
+    summary = proxy.summary()
+    assert summary["statements"]["register"][0] == 2
+    assert summary["statements"]["unregister"][0] == 1
+    assert summary["arrow_bytes_by_path"]["register"] == 2 * table.nbytes
+
+
 def test_proxy_counts_replacement_scan_objects():
     class Fake:
         def execute(self, sql, *args):

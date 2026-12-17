@@ -164,7 +164,7 @@ def _array_sql(x, element):
         f"THEN error('not a one-dimensional array with default bounds: '||left({x},60)||"
         f"'; use the \"Resync\" action with text types') "
         f"ELSE list_transform(list_transform(regexp_extract_all({x}, '{_ELEMENT_RE}'), "
-        f"t__a -> {each}), e__a -> {cast_sql('e__a', element)}) END"
+        f"lambda t__a: {each}), lambda e__a: {cast_sql('e__a', element)}) END"
     )
 
 
@@ -207,18 +207,43 @@ def cast_sql(expression, dtype):
 
 _VARCHAR, _TEXT = 1043, 25
 _INT_WIDTH = {21: 2, 23: 4, 20: 8}  # int2, int4, int8
+_INT_ARRAY_WIDTH = {1005: 2, 1007: 4, 1016: 8}  # int2[], int4[], int8[]
+# timestamp, timestamptz and time: the typmod is the fractional-second precision. timetz
+# and interval are left out until a probe covers them (interval's typmod also packs its
+# field range).
+_PRECISION_KEPT = frozenset((1114, 1184, 1083))
+# Source types whose mirror column already holds PostgreSQL's text form, and whose text a
+# retype to text keeps exactly under any session settings (probed): int4[] and text[] (as text
+# under type mapping revision 1), numeric (unconstrained, or too wide for DECIMAL) and uuid (as
+# text under revision 1). Where the mirror type differs, a retype is a widening instead. Not
+# inet: its retype to text adds a host address's mask (192.168.1.5 becomes 192.168.1.5/32).
+_TEXT_KEPT = frozenset((1007, 1009, 1700, 2950))
+
+
+def _precision_kept(old, new):
+    """A larger precision, or none (unlimited), of the same time type."""
+    return new.typmod == -1 or (old.typmod != -1 and new.typmod >= old.typmod)
 
 
 def type_kept(old, new):
     """True when `new`'s source type (OID, typmod) holds `old`'s values unchanged: the
-    same type, a varchar widening (a longer or unlimited varchar, or text), or a wider
-    integer. Anything else under the same mirror type, a USING rewrite included, may
-    have changed values; bpchar never widens (its padding
-    changes values)."""
+    same type, a varchar widening (a longer or unlimited varchar, or text), a wider
+    integer or integer array, a larger precision of a timestamp, timestamptz or time, or one
+    of _TEXT_KEPT to text or unlimited varchar.
+    Anything else under the same mirror type, a USING rewrite included, may have changed
+    values; bpchar never widens (its padding changes values)."""
     if (old.type_oid, old.typmod) == (new.type_oid, new.typmod):
         return True
     if old.type_oid in _INT_WIDTH and new.type_oid in _INT_WIDTH:
         return _INT_WIDTH[new.type_oid] >= _INT_WIDTH[old.type_oid]
+    if old.type_oid in _INT_ARRAY_WIDTH and new.type_oid in _INT_ARRAY_WIDTH:
+        return _INT_ARRAY_WIDTH[new.type_oid] >= _INT_ARRAY_WIDTH[old.type_oid]
+    if old.type_oid == new.type_oid and old.type_oid in _PRECISION_KEPT:
+        return _precision_kept(old, new)
+    if old.type_oid in _TEXT_KEPT and (
+        new.type_oid == _TEXT or (new.type_oid == _VARCHAR and new.typmod == -1)
+    ):
+        return True
     if old.type_oid != _VARCHAR:
         return False
     if new.type_oid == _TEXT:

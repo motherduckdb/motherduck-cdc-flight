@@ -363,6 +363,7 @@ def stub(
     source_kind=None,
     kind_lines=None,
     connect=None,
+    schema_policy=None,
 ):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
     `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
@@ -378,10 +379,13 @@ def stub(
     of a named CA. `source_kind`: a non-PostgreSQL source database type, baked first
     (`SOURCE_KIND`, core.kinds.bake); None, as for every PostgreSQL stub, leaves the stub unchanged.
     `kind_lines`: the type's own (literal lines, bake code) (DeploySpec.bake_lines), right after
-    SOURCE_KIND and before SSH; it needs `source_kind`."""
+    SOURCE_KIND and before SSH; it needs `source_kind`. `schema_policy`: {setting: mode}, the
+    source's schema policy defaults (schema_policy.py), baked into apply and table-action
+    only when a mode isn't its default, so a default stub is unchanged."""
     owner = _settings(command, owner, pg_ca, pg_ca_file)
     ssh = _ssh_settings(command, ssh, token)
     from cdc_flight.core.apply import deletes_mode, drop_mode
+    from cdc_flight.core.apply import schema_policy as policy
     from cdc_flight.core.runtime import run_logs
 
     if logs_days is not None:
@@ -395,6 +399,10 @@ def stub(
         deletes_mode.check(deletes)
         if command not in deletes_mode.COMMANDS:
             raise ValueError(f"--deletes: {command} doesn't apply deletes")
+    for setting, mode in (schema_policy or {}).items():
+        policy.check(setting, mode)
+        if command not in policy.COMMANDS:
+            raise ValueError(f"{setting}: {command} doesn't apply schema changes")
     owner_line, argv = "", ""
     if owner is not None:
         values = owner_literal(owner)
@@ -443,6 +451,14 @@ def stub(
     if deletes not in (None, deletes_mode.DEFAULT):
         pg_ca_line += f"DELETES = {deletes!r}\n"
         bake += "from cdc_flight import deletes_mode\n\ndeletes_mode.bake(DELETES)\n"
+    for setting, mode in sorted((schema_policy or {}).items()):
+        if mode != policy.DEFAULTS[setting]:
+            name = setting.upper()
+            pg_ca_line += f"{name} = {mode!r}\n"
+            bake += (
+                "from cdc_flight.core.apply import schema_policy\n\n"
+                f"schema_policy.bake({setting!r}, {name})\n"
+            )
     if logs_days is not None:
         pg_ca_line += f"LOGS_DAYS = {logs_days!r}\n"
         bake += "from cdc_flight import run_logs\n\nrun_logs.bake(LOGS_DAYS)\n"

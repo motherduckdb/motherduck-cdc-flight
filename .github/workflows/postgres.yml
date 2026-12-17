@@ -6,15 +6,24 @@ on:
       separate_nightly_tier:
         type: boolean
         default: false
+      # A duckdb version to test instead of the lock's (the duckdb 2.0 leg): PG16's shards and
+      # replica only. Empty: the lock's duckdb and the planned matrix.
+      duckdb:
+        type: string
+        default: ""
 
 permissions:
   contents: read
 
 env:
   # The registry compose.yaml's images come from (see its header): ECR Public's mirror of Docker Hub's
-  # official images, since Docker Hub throttles GitHub's shared runner IPs. Fallbacks: "" (Docker Hub)
-  # or mirror.gcr.io/library/.
+  # official images, since Docker Hub throttles GitHub's shared runner IPs. scripts/ci_images.sh falls
+  # back to mirror.gcr.io/library/, then Docker Hub, when a source refuses.
   CDC_IMAGE_PREFIX: public.ecr.aws/docker/library/
+  # On a duckdb leg, `uv run` must not re-sync the venv to the lock (it would test the lock's
+  # duckdb and pass); conftest fails the session unless CDC_TEST_DUCKDB is what's installed.
+  UV_NO_SYNC: ${{ inputs.duckdb != '' && '1' || '0' }}
+  CDC_TEST_DUCKDB: ${{ inputs.duckdb }}
 
 jobs:
   plan:
@@ -39,6 +48,25 @@ jobs:
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           PR_HEAD: ${{ github.event.pull_request.head.sha }}
         run: |
+          if [[ -n "$CDC_TEST_DUCKDB" ]]; then
+            # The duckdb leg: every PG16 shard and the PG16 replica, never planned narrower.
+            python3 -I - <<'PYTHON'
+          import json
+          import os
+
+          leg = f"duckdb {os.environ['CDC_TEST_DUCKDB']} "
+          tests = [dict(name=f"{leg}tests (PG16, shard {shard}/6)", major=16, service="postgres",
+                        port=55432, shard=f"{shard}/6", shard_number=shard)
+                   for shard in range(1, 7)]
+          replicas = [dict(name=f"{leg}replica (PG16 primary + standby)", major=16,
+                           primary_port=55616, standby_port=55626)]
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"tests={json.dumps(dict(include=tests))}", file=output)
+              print(f"replicas={json.dumps(dict(include=replicas))}", file=output)
+              print(f"expected={json.dumps([row['name'] for row in tests + replicas])}", file=output)
+          PYTHON
+            exit
+          fi
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then
             python3 -I scripts/ci_postgres.py plan
             exit
@@ -101,10 +129,13 @@ jobs:
           python-version: "3.12"
       - run: nproc; lscpu | grep 'Model name'
       - run: uv sync --dev --locked
-      # ECR Public allows unauthenticated pulls at 1 per second, and jobs start together: retry.
-      - run: |
-          for i in 1 2 3 4 5; do docker compose --profile matrix pull "$PG_SERVICE" && break; sleep $((i * 10)); done
-          docker compose --profile matrix up -d --wait "$PG_SERVICE"
+      - name: Install the leg's duckdb
+        if: inputs.duckdb != ''
+        run: |
+          uv pip install "duckdb==$CDC_TEST_DUCKDB"
+          test "$(.venv/bin/python -c 'import duckdb; print(duckdb.__version__)')" = "$CDC_TEST_DUCKDB"
+      # Pulls fall back from ECR Public to Google's mirror to Docker Hub (scripts/ci_images.sh).
+      - run: scripts/ci_images.sh compose --profile matrix -- "$PG_SERVICE"
       - name: Run full PostgreSQL shard
         if: matrix.shard != ''
         env:
@@ -148,7 +179,7 @@ jobs:
         if: always() && matrix.major == 16
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pg16-shard-${{ matrix.shard_number }}
+          name: pg16-shard-${{ matrix.shard_number }}${{ inputs.duckdb != '' && format('-duckdb-{0}', inputs.duckdb) || '' }}
           path: ${{ runner.temp }}/pg16.xml
           if-no-files-found: error
       - if: failure()
@@ -175,10 +206,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --dev --locked
-      # ECR Public allows unauthenticated pulls at 1 per second, and jobs start together: retry.
-      - run: |
-          for i in 1 2 3 4 5; do docker compose --profile replica pull "replica$PG_MAJOR-primary" "replica$PG_MAJOR-standby" && break; sleep $((i * 10)); done
-          docker compose --profile replica up -d --wait "replica$PG_MAJOR-primary" "replica$PG_MAJOR-standby"
+      - name: Install the leg's duckdb
+        if: inputs.duckdb != ''
+        run: |
+          uv pip install "duckdb==$CDC_TEST_DUCKDB"
+          test "$(.venv/bin/python -c 'import duckdb; print(duckdb.__version__)')" = "$CDC_TEST_DUCKDB"
+      # Pulls fall back from ECR Public to Google's mirror to Docker Hub (scripts/ci_images.sh).
+      - run: scripts/ci_images.sh compose --profile replica -- "replica$PG_MAJOR-primary" "replica$PG_MAJOR-standby"
       - name: Run replica cases
         env:
           PYTHONPATH: tests

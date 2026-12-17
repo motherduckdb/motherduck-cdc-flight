@@ -47,6 +47,7 @@ CORE_PG_FILES = {
         "ops/releases.py",
         "ops/tables_cli.py",  # connects to the source: type identity and add/remove
         "runtime/config.py",
+        "runtime/duck_views.py",  # ingest registers its frame uploads through it
         "runtime/explain.py",  # reads pg_class.reltuples on the source connection
         "runtime/fdwait.py",  # every wait on the replication connection and the tunnel's sockets
         "runtime/runtime.py",
@@ -78,6 +79,7 @@ CORE_NEUTRAL_FILES = {
         "apply/deletes_mode.py",
         "apply/drop_mode.py",
         "apply/exclusion.py",
+        "apply/schema_policy.py",
         "backfill/__init__.py",
         "backfill/append_backfill.py",
         "backfill/backfill.py",
@@ -114,6 +116,7 @@ CORE_NEUTRAL_FILES = {
         "ops/source_label.py",
         "runtime/__init__.py",
         "runtime/chain.py",
+        "runtime/cpu.py",
         "runtime/distribution.py",
         "runtime/flight_schedules.py",
         "runtime/flightlog.py",
@@ -547,6 +550,11 @@ def plan(pull_request=False, *, narrow=False, partial=False):
 def verify(expected, pages):
     """Compare the PostgreSQL jobs against the plan, keeping duplicate names visible."""
     prefixes = ("tests (PG", "partial tests (PG", "compatibility (PG", "replica (PG")
+    # The duckdb leg's jobs carry "duckdb <version> " before the same names, so each leg's verify
+    # counts its own jobs only: the lock's leg ignores them (they don't start with its prefixes).
+    legs = {" ".join(name.split(" ", 2)[:2]) + " " for name in expected}
+    if len(legs) == 1 and next(iter(legs)).startswith("duckdb "):
+        prefixes = tuple(next(iter(legs)) + p for p in prefixes)
     actual = Counter()
     for page in pages:
         for job in page["jobs"]:

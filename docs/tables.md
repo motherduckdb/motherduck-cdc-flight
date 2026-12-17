@@ -33,7 +33,7 @@ flowchart LR
     LV -->|key or partition change, TRUNCATE,<br/>lost history, new epoch| NR["Needs resync"]
     LV & PA & NA -->|retention expired, when expiry is on| NR
     LV & PA & NA -->|Resync| RB["Rebuilding"]
-    NR -->|Resync, or Resync next queued table| RB
+    NR -->|Resync, or Resync all queued tables| RB
     RB -->|the backfill publishes| LV
 ```
 
@@ -49,7 +49,7 @@ the old one, and replaces the old one in a single step when it publishes.
 | Live | OK, Stale or Waiting | Apply is keeping the mirror current. **OK:** caught up. **Stale:** further behind than the apply staleness limit. **Waiting:** the source's sync has stopped, and the cause shows on the source. | Nothing for OK. For Stale or Waiting, look at the source. Stale turns into Needs action after 24 hours behind. |
 | Paused | Paused | The owner paused apply for this table. The change log keeps its changes, up to the retention limit. | Use the "Resume" action. The Dive shows Needs action when the pause's retention runs out within 24 hours ([retention.md](retention.md#consumer-expiry)). |
 | Needs action | Needs action (Rebuilding while its resync runs) | Apply stopped at a change it can't apply safely. The hold code says why ([operations.md](operations.md#hold-codes)). | The hold code's fix, in the table's drawer: the "Retry" action after a repair; the "Confirm type change" or "Resolve missing columns" action, then the "Retry" action; the "Quarantine" action for a poison unit; or the "Resync" action. |
-| Needs resync | Needs action, or Queued after a slot recovery, or Rebuilding while its resync runs | The mirror can't be caught up from the log any more: its key or partitions changed, the table was truncated, history was lost, the source moved to a new epoch, or retention expired. | Use the "Resync" action on this table, or the "Resync next queued table" action after a slot recovery. |
+| Needs resync | Needs action, or Queued after a slot recovery, or Rebuilding while its resync runs | The mirror can't be caught up from the log any more: its key or partitions changed, the table was truncated, history was lost, the source moved to a new epoch, or retention expired. | Use the "Resync" action on this table, or the "Resync all queued tables" action after a slot recovery. |
 | Removed | Not shown | The table was removed. Its mirror and its logged changes are kept. | Use the "Enable" action again to replicate it (it reloads). The "Enable" action adds a table keyed; to add an insert-only table again, ask the agent. |
 
 Retention expires a table only when expiry is on ([retention.md](retention.md#consumer-expiry)).
@@ -97,7 +97,7 @@ removed with the "Remove" action, without force.
 - **A TRUNCATE is applied, not held.**
 - **A partition change is Needs action** (`partitions_changed`), fixed by the "Start from log" or
   "Resync" action.
-- **The "Resync next queued table" action and Queued skip them.** Each one needs its own "Resync"
+- **The "Resync all queued tables" action and Queued skip them.** Each one needs its own "Resync"
   action.
 - **The Dive shows Rebuilding during a re-snapshot**, which runs alongside the held mirror.
 
@@ -294,6 +294,7 @@ What each kind of source DDL does to the table, as tested:
 | ADD COLUMN … DEFAULT on existing rows | `needs_resync` at the last verified cut, before the ALTER (the catalog check sees `atthasmissing`; a volatile default rewrites the table, also held); the "Resync" action. An append table: a warning only, its existing rows stay NULL |
 | ALTER COLUMN TYPE, mirror type changes | `needs_action` exactly at the first transaction after the ALTER; the "Resync" action |
 | ALTER COLUMN TYPE, mirror type unchanged, source type changed (`text` → `varchar(n)`, `char(n)` → `text`, a `USING` into another type) | `needs_action` at the first transaction after the ALTER (reconcile compares the source type OID and typmod); the hold names the column's PostgreSQL type before and after. If no value changed, the "Confirm type change" action, then the "Retry" action; otherwise the "Resync" action. A widening that keeps every value (a longer or unlimited `varchar`, `varchar` → `text`, a wider integer) is kept, with no hold |
+| ALTER COLUMN TYPE, a precision increase (timestamp, timestamp with time zone or time to a larger precision; an integer array to a wider integer array) | kept, with no hold. |
 | ALTER COLUMN TYPE to the same type with `USING` (a same-type rewrite) | **not detected**: existing mirror rows keep their old values; the "Resync" action corrects it |
 | `ALTER COLUMN … SET NOT NULL`, `… SET DEFAULT` on an existing column | no hold and no mirror change: the table stays live and the next write applies |
 | DROP COLUMN (only columns removed: nothing renamed or added between the same two writes, the rest unchanged) | once every Flight runs a release with dropped-column handling: applied with no hold. By default (`retire`) the column stays in the mirror with each row's value at the drop; rows inserted after it get NULL, and no later update changes it (a row deleted and inserted again around the drop may keep its old value). With `remove` (the deploy file's `[apply] dropped_columns`, or the table's own dropped-columns setting, which the agent can change) it is dropped from the mirror table; if something depends on it, the table holds `drop_failed`. Before that release: held as RENAME COLUMN below |

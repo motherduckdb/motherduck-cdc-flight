@@ -32,7 +32,18 @@ def test_the_diagnostics_parse_every_field_and_label_the_clocks():
         heartbeat_ts="2026-11-16T17:59:30.500000+00:00",
         heartbeat_interval_s=60,
         observed_ts=T.isoformat(),
+        hot_standby_feedback=None,
     )
+
+
+@pytest.mark.parametrize(
+    ("value", "reported"), [("on", "on"), ("off", "off"), (None, None), ("x", None)]
+)
+def test_the_read_carries_hot_standby_feedback_as_the_replica_reports_it(value, reported):
+    """The setting the slot needs: an eighth column, reported for the alert (A4), never decided on."""
+    got = standby_diagnostics((150, 170, T, None, None, None, T, value), 60)
+    assert got["hot_standby_feedback"] == reported
+    assert "current_setting('hot_standby_feedback',true)" in STANDBY_READ
 
 
 def test_without_pg_read_all_stats_upstream_is_unknown_never_unreachable():

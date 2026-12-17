@@ -28,7 +28,9 @@ STANDBY_READ = (
     "pg_last_xact_replay_timestamp(),"
     "(SELECT status FROM pg_stat_wal_receiver),"
     "(SELECT last_msg_receipt_time FROM pg_stat_wal_receiver),"
-    "(SELECT marker FROM {} WHERE id=%s),now()"
+    "(SELECT marker FROM {} WHERE id=%s),now(),"
+    # The setting the slot needs (docs/read-replica.md); readable with SHOW by the CDC role.
+    "current_setting('hot_standby_feedback',true)"
 )
 
 
@@ -64,7 +66,8 @@ def _marker_time(text):
 
 def standby_diagnostics(row, interval):
     """The `standby` record of a run's ops status: advisory, display only."""
-    replay, receive, replayed_at, status, contact, marker, observed = row
+    replay, receive, replayed_at, status, contact, marker, observed = row[:7]
+    feedback = row[7] if len(row) > 7 else None
     replay = None if replay is None else int(replay)
     receive = None if receive is None else int(receive)
     return dict(
@@ -78,6 +81,8 @@ def standby_diagnostics(row, interval):
         heartbeat_ts=_marker_time(marker),  # the primary's clock
         heartbeat_interval_s=interval,
         observed_ts=_iso(observed),  # the standby's clock
+        # "on" or "off" as the replica reports it; None when it couldn't be read.
+        hot_standby_feedback=feedback if feedback in ("on", "off") else None,
     )
 
 

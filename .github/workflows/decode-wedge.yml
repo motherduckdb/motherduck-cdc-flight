@@ -15,8 +15,8 @@ permissions:
 
 env:
   # The registry the PostgreSQL image comes from: ECR Public's mirror of Docker Hub's
-  # official images, since Docker Hub throttles GitHub's shared runner IPs. Fallbacks: "" (Docker Hub)
-  # or mirror.gcr.io/library/.
+  # official images, since Docker Hub throttles GitHub's shared runner IPs. scripts/ci_images.sh falls
+  # back to mirror.gcr.io/library/, then Docker Hub, when a source refuses.
   CDC_IMAGE_PREFIX: public.ecr.aws/docker/library/
 
 jobs:
@@ -39,9 +39,10 @@ jobs:
       # Not a service container: the server needs command-line settings (logical decoding, DDL logging).
       - name: start PostgreSQL ${{ matrix.postgres }}
         run: |
-          for i in 1 2 3 4 5; do docker pull "${CDC_IMAGE_PREFIX}postgres:${{ matrix.postgres }}" && break; sleep $((i * 10)); done
+          # Pulls fall back from ECR Public to Google's mirror to Docker Hub (scripts/ci_images.sh).
+          image=$(scripts/ci_images.sh image "postgres:${{ matrix.postgres }}")
           docker run -d --name pg -p 127.0.0.1:55500:5432 \
-            -e POSTGRES_PASSWORD=stress-only "${CDC_IMAGE_PREFIX}postgres:${{ matrix.postgres }}" postgres \
+            -e POSTGRES_PASSWORD=stress-only "$image" postgres \
             -c wal_level=logical -c max_replication_slots=40 -c max_wal_senders=40 \
             -c log_statement=ddl -c log_autovacuum_min_duration=0
           for i in $(seq 1 60); do

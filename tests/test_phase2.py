@@ -26,6 +26,7 @@ from cdc_flight.core.log.format2 import Binding, UnitConfig
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log2 import IngestConfig2, IngestLog2
 from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
+from cdc_flight.core.runtime.duck_views import registered
 from cdc_flight.source import Source
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.chunks import output_text
@@ -742,8 +743,7 @@ def assert_mirror_equals_source(apply, source, table):
         {f"c{i}": pa.array([row[i] for row in rows], pa.string()) for i in range(len(columns))}
     )
     con = apply.con
-    con.register("pg_rows", arrow)
-    try:
+    with registered(con, "pg_rows", arrow):
         source_sql = (
             "SELECT "
             + ",".join(f"{cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(columns))
@@ -763,8 +763,6 @@ def assert_mirror_equals_source(apply, source, table):
         assert (missing, extra) == (0, 0), table
         count = con.execute(f"SELECT count(*) FROM {current['target']}").fetchone()[0]
         assert count == len(rows), table
-    finally:
-        con.unregister("pg_rows")
 
 
 class Session:
