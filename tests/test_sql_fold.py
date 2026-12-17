@@ -28,6 +28,7 @@ from cdc_flight.core.apply.apply import Apply
 from cdc_flight.core.apply.mirror import Blocked, descriptor_columns, reconcile
 from cdc_flight.core.apply.mirror2 import to_v1
 from cdc_flight.core.log.format2 import FRAME_SCHEMA, NO_OLD, OLD_FULL, OLD_KEY, project
+from cdc_flight.core.runtime.duck_views import register
 from cdc_flight.sources.postgres import types as pg_types
 
 NULL, UNCH, TEXT = 1, 2, 3
@@ -326,7 +327,7 @@ def differential(seeds, fold=sql_fold.fold_sql, plan=sql_fold.plan_sql, *, first
             if first and failures:
                 break
             g, version, desc, columns, frames, logical = scenario(seed)
-            con.register("frames_in", pa.Table.from_pylist(frames, schema=FRAME_SCHEMA))
+            register(con, "frames_in", pa.Table.from_pylist(frames, schema=FRAME_SCHEMA))
             frames_sql = "SELECT * FROM frames_in"
             versions = {version: (len(g.names), tuple(g.names.index(k) + 1 for k in g.keys))}
             events, commits, _, block_at, reason, change_at, changes = plan_row(
@@ -536,7 +537,7 @@ def one_frame(**changes):
 )
 def test_each_refusal_is_a_plan_reason(changes, reason):
     con = connect()
-    con.register("frames_in", pa.Table.from_pylist([one_frame(**changes)], schema=FRAME_SCHEMA))
+    register(con, "frames_in", pa.Table.from_pylist([one_frame(**changes)], schema=FRAME_SCHEMA))
     row = plan_row(con, sql_fold.plan_sql, "SELECT * FROM frames_in", {"v": (2, (1,))})
     assert row[4] == reason, row
 
@@ -544,7 +545,7 @@ def test_each_refusal_is_a_plan_reason(changes, reason):
 def test_unknown_record_kinds_are_counted_over_the_whole_page():
     con = connect()
     frames = [one_frame(), one_frame(record_kind=3, frame_ordinal=1, relation_id=OTHER)]
-    con.register("frames_in", pa.Table.from_pylist(frames, schema=FRAME_SCHEMA))
+    register(con, "frames_in", pa.Table.from_pylist(frames, schema=FRAME_SCHEMA))
     sql = sql_fold.plan_sql("SELECT * FROM frames_in", REL, {"v": (2, (1,))}).replace("{s}", "")
     assert con.execute(sql).fetchone()[3] == 1
 
@@ -658,7 +659,7 @@ def multi_differential(seeds, plan=sql_fold.page_plan_sql, *, first=False):
             if first and failures:
                 break
             relations, frames = multi_page(seed)
-            con.register("frames_in", pa.Table.from_pylist(frames, schema=FRAME_SCHEMA))
+            register(con, "frames_in", pa.Table.from_pylist(frames, schema=FRAME_SCHEMA))
             frames_sql = "SELECT * FROM frames_in"
             try:
                 rows = batched_rows(con, frames_sql, relations, plan)
@@ -742,7 +743,7 @@ def test_only_judges_the_listed_relations():
     """Relations outside `only` (not the run's tables) get no row and can't influence any."""
     con = connect()
     relations, frames = multi_page(3)
-    con.register("frames_in", pa.Table.from_pylist(frames, schema=FRAME_SCHEMA))
+    register(con, "frames_in", pa.Table.from_pylist(frames, schema=FRAME_SCHEMA))
     keep = {relations[0][0]}
     sql = sql_fold.page_plan_sql("SELECT * FROM frames_in", relations, keep).replace("{s}", "")
     rows = con.execute(sql).fetchone()[4] or []
