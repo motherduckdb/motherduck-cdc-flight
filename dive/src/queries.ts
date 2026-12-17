@@ -394,6 +394,10 @@ export const OPTIONAL_COLUMNS: Record<string, string> = {
   'backfill_runs.detail': 'VARCHAR',
   'ingest_status.standby': 'VARCHAR',
   'ingest_runs.standby': 'VARCHAR',
+  // the source's WAL position at each run's end (slot-loss A-1): the WAL generation rate
+  'ingest_runs.wal_lsn': 'UBIGINT',
+  // resync-all's lanes (one row per lane): its presence says the table exists
+  'backfill_lanes.tables': 'VARCHAR',
   // the deployed logs setting (deploy_flights [logs]): NULL until a source is redeployed on it
   'flights.logs_enabled': 'BOOLEAN',
   'flights.logs_days': 'INTEGER',
@@ -856,6 +860,46 @@ export const sourceStandby = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS
          NULL::VARCHAR AS heartbeat_job, NULL::DOUBLE AS heartbeat_job_span_s
   FROM ${T('ingest_status')} WHERE false`;
 
+/** resync-all's open lanes (cdc_ops.backfill_lanes, ended_at NULL): its tables in order (JSON),
+ * the one running, and the seconds since it last moved (its start before any hand-off). The model
+ * decides which lanes are live (model.ts laneView). No rows on an ops db without the table. */
+export const LANE_COLUMNS = ['source_id', 'lane_id', 'tables', 'running', 'idle_s'];
+export const backfillLanes = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) => has.has('backfill_lanes.tables') ? `
+  SELECT source_id, lane_id, tables, running,
+         epoch(current_timestamp) - epoch(coalesce(last_progress_at, started_at)) AS idle_s
+  FROM ${T('backfill_lanes')} WHERE ended_at IS NULL${bySource(f)}
+  ORDER BY source_id, lane_id` : `
+  SELECT NULL::VARCHAR AS source_id, NULL::VARCHAR AS lane_id, NULL::VARCHAR AS tables,
+         NULL::VARCHAR AS running, NULL::DOUBLE AS idle_s
+  FROM ${T('ingest_status')} WHERE false`;
+
+/** The WAL generation rate's peak hour over the last WAL_PEAK_DAYS days, and how long the source
+ * has WAL positions for (the outage tolerance, model.ts outageText). The same rules as the alerts
+ * view's: each run's wal_lsn, a read replica's timed by standby.observed_ts; pairs of consecutive
+ * runs within one epoch; a pair whose position or time didn't move forward is a gap. Positions are
+ * HUGEINT (exact; a backwards pair can't underflow). No rows on an ops db without wal_lsn. */
+export const WAL_PEAK_DAYS = 7;
+export const WAL_PEAK_COLUMNS = ['source_id', 'peak_bytes_per_s', 'history_s'];
+export const walPeak = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) => has.has('ingest_runs.wal_lsn') ? `
+  WITH runpos AS (
+    SELECT source_id, epoch AS ep, wal_lsn::HUGEINT AS lsn,
+           coalesce(epoch(TRY_CAST(${has.has('ingest_runs.standby') ? 'standby' : 'NULL::VARCHAR'} ->> 'observed_ts' AS TIMESTAMPTZ)),
+                    epoch(written_at)) AS t
+    FROM ${T('ingest_runs')} WHERE wal_lsn IS NOT NULL AND written_at IS NOT NULL${bySource(f)}
+  ), pairs AS (
+    SELECT source_id, t, lsn - lag(lsn) OVER w AS db, t - lag(t) OVER w AS dt
+    FROM runpos WINDOW w AS (PARTITION BY source_id, ep ORDER BY t)
+  ), hours AS (
+    SELECT source_id, floor(t / 3600) AS h, sum(db)::DOUBLE / sum(dt) AS rate
+    FROM pairs WHERE db > 0 AND dt > 0 AND t >= epoch(current_timestamp) - ${WAL_PEAK_DAYS} * 86400
+    GROUP BY source_id, h
+  )
+  SELECT r.source_id, max(h.rate) AS peak_bytes_per_s, epoch(current_timestamp) - min(r.t) AS history_s
+  FROM runpos r LEFT JOIN hours h USING (source_id)
+  GROUP BY r.source_id ORDER BY r.source_id` : `
+  SELECT NULL::VARCHAR AS source_id, NULL::DOUBLE AS peak_bytes_per_s, NULL::DOUBLE AS history_s
+  FROM ${T('ingest_status')} WHERE false`;
+
 /** "Status as of": the newest status any Flight wrote (the age of the Dive's data). */
 export const statusAsOf = (f: Filters) => `
   SELECT max(t) AS as_of_at_s FROM (
@@ -1220,6 +1264,12 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   sourceStandby: { sql: sourceStandby, columns: STANDBY_COLUMNS },
   // the same on an ops db without the column (no read replica source)
   sourceStandbyOld: { sql: (f: Filters) => sourceStandby(f, new Set()), columns: STANDBY_COLUMNS },
+  backfillLanes: { sql: backfillLanes, columns: LANE_COLUMNS },
+  // the same on an ops db without backfill_lanes (no lanes: no count, no stopped line)
+  backfillLanesOld: { sql: (f: Filters) => backfillLanes(f, new Set()), columns: LANE_COLUMNS },
+  walPeak: { sql: walPeak, columns: WAL_PEAK_COLUMNS },
+  // the same on an ops db without wal_lsn (S3 then says it's measured after a day of runs)
+  walPeakOld: { sql: (f: Filters) => walPeak(f, new Set()), columns: WAL_PEAK_COLUMNS },
   sourceSlots: { sql: sourceSlots, columns: ['source_id', 'slot_name', 'epoch', 'is_current', 'role', 'active', 'wal_status', 'retained_bytes', 'lag_bytes'] },
   setupStatus: {
     sql: setupStatus,

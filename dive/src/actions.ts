@@ -52,7 +52,7 @@ export const ACTIONS: Record<ActionName, { flight: FlightKind; label: string; tr
   'map-columns': { flight: 'table_action', label: 'Resolve missing columns', triggers: false },
   'set-dropped-columns': { flight: 'table_action', label: 'Change dropped-columns setting', triggers: false },
   'set-deletes': { flight: 'table_action', label: 'Change delete handling', triggers: false },
-  'resync-all': { flight: 'table_action', label: 'Resync next queued table', triggers: true },
+  'resync-all': { flight: 'table_action', label: 'Resync all queued tables', triggers: true },
   'compact-now': { flight: 'table_action', label: 'Compact now', triggers: true },
   add: { flight: 'table_membership', label: 'Enable', triggers: true },
   remove: { flight: 'table_membership', label: 'Remove', triggers: false },
