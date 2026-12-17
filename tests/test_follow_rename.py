@@ -220,6 +220,17 @@ def test_apply_asks_once_per_hold_and_not_with_its_own_table_list(stores, schema
     assert asked(apply, old) == [(relation_id, detail)]
     apply.record_follow_request(relation_id, detail, "run1")
     assert asked(apply, old) == []  # already asked for this hold
+    # The run it started ended busy (or failed) and the hold persists: asked again once the
+    # request is FOLLOW_RETRY_MINUTES old.
+    from cdc_flight.core.apply.apply_run import FOLLOW_RETRY_MINUTES
+
+    apply.execute(
+        "UPDATE {m}runs SET updated_at=current_timestamp - INTERVAL "
+        f"{FOLLOW_RETRY_MINUTES + 1} MINUTE WHERE status='follow_rename_requested'"
+    )
+    assert asked(apply, old) == [(relation_id, detail)]
+    apply.record_follow_request(relation_id, detail, "run1b")
+    assert asked(apply, old) == []  # the fresh request suppresses again
     # A different hold (another name) asks again.
     apply.execute("DELETE FROM {m}runs WHERE status='follow_rename_requested'")
     apply.record_follow_request(relation_id, renamed_detail(source.schema, "x"), "run2")

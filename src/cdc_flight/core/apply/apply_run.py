@@ -118,6 +118,9 @@ class _Open:
 # The mirror's runs status apply records once it has asked the table-membership Flight to
 # follow a table's rename; its detail is the registry's hold detail, so a new hold asks again.
 FOLLOW_REQUESTED = "follow_rename_requested"
+# A request suppresses asking again for this long: a follow-rename run that ended busy (a
+# long ingest run held its lease), failed or never ran leaves the hold, so it's asked again.
+FOLLOW_RETRY_MINUTES = 60
 
 
 class ApplyRun(SqlWrite, Apply):
@@ -298,8 +301,9 @@ class ApplyRun(SqlWrite, Apply):
         """Whether to ask the table-membership Flight to follow this table's rename
         (follow-rename, which re-checks everything live): held `renamed`, keyed, every log
         reader at SCHEMA_FOLLOW, the table's table_renames follow, apply's own table list unset
-        (it would still name the old table), and not already asked for this hold
-        (a follow_rename_requested runs row for the same relation and detail)."""
+        (it would still name the old table), and not asked for this hold in the last
+        FOLLOW_RETRY_MINUTES (a follow_rename_requested runs row for the same relation and
+        detail): a hold that persists is asked again, hourly."""
         if key["held_reason"] != "renamed" or key["capture_mode"] is not None or not current:
             return False
         if not current.get("schema_follow") or current.get("renames_mode") != "follow":
@@ -307,7 +311,8 @@ class ApplyRun(SqlWrite, Apply):
         if self.config.tables:
             return False
         return not self.execute(
-            "SELECT count(*) FROM {m}runs WHERE relation_id=? AND status=? AND detail=?",
+            "SELECT count(*) FROM {m}runs WHERE relation_id=? AND status=? AND detail=? "
+            f"AND updated_at > current_timestamp - INTERVAL {FOLLOW_RETRY_MINUTES} MINUTE",
             [relation_id, FOLLOW_REQUESTED, key["held_detail"]],
         ).fetchone()[0]
 
