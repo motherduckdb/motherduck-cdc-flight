@@ -234,7 +234,7 @@ def test_an_rds_read_replicas_checklist_covers_both_instances():
     assert [i.id for i in items] == [
         "version", "wal_level", "pg_cron", "feedback", "wal_cap", "slots", "senders", "restart", "network",
     ]  # fmt: skip
-    # The user's approved wording (2026-12-15), verbatim.
+    # The user's approved wording (2026-12-15; the wal_cap item's last sentence, 2026-12-17), verbatim.
     assert {i.id: i.text for i in items} == {
         "version": "Both instances run PostgreSQL 16 or later: logical decoding on a read replica needs it.",
         "wal_level": "Make one custom parameter group in the instances' family, such as postgres17 (the "
@@ -247,7 +247,8 @@ def test_an_rds_read_replicas_checklist_covers_both_instances():
         "wal_cap": "In the same group, set max_slot_wal_keep_size to a size comfortably below each "
         "instance's storage, so a stalled slot hits this cap before it fills the disk (it's unlimited by "
         "default). On the primary it also caps the slot RDS keeps for the read replica. Size it for the "
-        "longest pause you want capture to survive: the WAL written in that time at the busiest.",
+        "longest pause you want capture to survive: the WAL written in that time at the busiest. After the "
+        "first day of runs, the Dive shows the outage it covers.",
         "slots": "On the read replica, max_replication_slots leaves room for 2 more slots.",
         "senders": "On the read replica, max_wal_senders leaves room for about 3 more senders.",
         "restart": "Reboot the primary, then the read replica: rds.logical_replication and "

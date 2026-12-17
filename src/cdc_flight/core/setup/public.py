@@ -53,6 +53,9 @@ ACTIONS = ("bootstrap", "draft", "reach", "check", "status", "discard", "start")
 CHECKLIST_IDS = (
     "wal_level", "ipv4", "wal_cap", "slots", "senders", "restart", "network", "pg_cron",
     "version", "feedback",
+    # Not a checklist item: PostgreSQL 18's idle_replication_slot_timeout, which check fails with its
+    # own text (read_actions.STOP_TEXTS) when it's no longer than the gap between ingest runs.
+    "idle_timeout",
 )  # fmt: skip
 CA_LABELS = ("Amazon RDS", "Supabase")
 PLAN_KINDS = ("flight", "slot", "schedule", "backfill", "rls", "check", "deploy_file", "dive")
@@ -76,6 +79,8 @@ CHECK_VALUES = {
     "endpoint": None,
     "upstream_slot": None,
     "heartbeat": re.compile(r"fresh|clock_skew|unknown|stale|missing"),
+    # PostgreSQL 18's idle_replication_slot_timeout as SHOW prints it (only when set).
+    "idle_timeout": re.compile(r"\d{1,10}(ms|s|min|h|d)?"),
 }
 IDENTIFIER = re.compile(r"[a-z_][a-z0-9_]{0,62}")
 SLUG = re.compile(r"[A-Za-z0-9_.-]{1,64}")
