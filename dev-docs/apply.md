@@ -457,6 +457,10 @@ holding the table (`core/apply/schema_policy.py`, `TypeMapping.widen`).
 - **Backfill catch-up** never widens: the generation fails (its source check sees the
   column's type change, and a page that got further would refuse it too), and the retried
   resync snapshots the new schema.
+- **Insert-only (append) tables** never widen: their write has no `ALTER` (`append_batch`
+  reconciles without `widen`), so a widening holds as before, whatever the gate and setting.
+- **When the History rows land:** `cdc_ops.schema_changes` is written with the run's own rows
+  at the run's end, so a run killed before its report leaves them only in the mirror's `runs`.
 
 ## Excluded columns
 

@@ -56,6 +56,7 @@ def col(oid, typmod=-1, dtype=None, name="v"):
         ((INT8, -1), (NUMERIC, numeric(19, 0)), True),
         ((INT8, -1), (NUMERIC, numeric(20, 2)), False),
         ((INT8, -1), (NUMERIC, -1), True),
+        ((INT2, -1), (NUMERIC, -1), True),
         ((DATE, -1), (TIMESTAMP, -1), True),
         ((DATE, -1), (TIMESTAMPTZ, -1), False),  # depends on the ALTER's TimeZone
         ((INT4, -1), (TEXT, -1), True),
@@ -353,6 +354,30 @@ def test_todays_column_audit_rows_are_schema_changes_too(sides):
         "removed from the mirror",
     )
     assert change["detail"].startswith("dropped at commit ")
+
+
+@pytest.mark.parametrize("stores", ["local"], indirect=True)
+def test_an_insert_only_table_never_widens(stores):
+    """An insert-only (append) table's write has no ALTER (append_apply reconciles without
+    widen), so a widening holds as before, the gate open and type_widening in_place."""
+    from test_apply2 import OTHER
+    from test_keyless_append import append_env, apply, ins
+
+    env = append_env(stores)
+    follow(env.log)
+    as_int = ((1, "id", TEXT, -1), (0, "v", INT4, -1))
+    env.commit(pgstream.relation(OTHER, "public", "others", "f", as_int), ins("1", "5"))
+    assert apply(env).status == "caught_up"
+    as_numeric = ((1, "id", TEXT, -1), (0, "v", NUMERIC, numeric(12, 2)))
+    env.commit(pgstream.relation(OTHER, "public", "others", "f", as_numeric), ins("2", "6.50"))
+    held = apply(env)
+    assert held.status == "needs_action"
+    assert "column 'v' changed type" in held.detail
+    code = env.store.con.execute(
+        f"SELECT hold_code FROM {env.apply.mirror}._cdc.apply_state WHERE relation_id=?",
+        [OTHER],
+    ).fetchone()[0]
+    assert code == "schema_changed"
 
 
 def test_the_approved_texts():
