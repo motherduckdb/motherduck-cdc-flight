@@ -90,6 +90,7 @@ export const PLACEHOLDERS = (db: string): Record<string, string> => ({
   digest: "returned by the dry run: send the dry run's whole confirm text, never build it",
   dropped_columns: 'the CDC_DROPPED_COLUMNS value sent (retire, remove or default); the dry run returns the whole confirm text',
   deletes: 'the CDC_DELETES value sent (hard, soft or default); the dry run returns the whole confirm text',
+  schema_policy: 'the CDC_SCHEMA_POLICY value sent (type_widening=in_place, hold or default, or table_renames=follow, hold or default); the dry run returns the whole confirm text',
 });
 
 /** The {placeholders} a template uses. */
@@ -103,6 +104,7 @@ const OWNER_LABEL: Record<string, string> = {
   ...Object.fromEntries(Object.entries(ACTIONS).map(([a, x]) => [a, x.label])),
   'accept-types': 'Confirm type change',
   'start-snapshot': 'Start first copy',
+  'set-schema-policy': 'Change schema policy',
 };
 
 /** Naming actions to the user (DEVELOPING.md "Docs rules"). */

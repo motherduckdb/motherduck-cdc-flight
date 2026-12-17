@@ -79,6 +79,7 @@ def literal(flight, action):
         wrapper="c" * 64,  # setup start's confirm: a 64-hex digest
         dropped_columns="retire",
         deletes="soft",
+        schema_policy="type_widening=in_place",
         org="my-org",
     )
 

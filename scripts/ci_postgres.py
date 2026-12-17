@@ -79,6 +79,7 @@ CORE_NEUTRAL_FILES = {
         "apply/deletes_mode.py",
         "apply/drop_mode.py",
         "apply/exclusion.py",
+        "apply/schema_policy.py",
         "backfill/__init__.py",
         "backfill/append_backfill.py",
         "backfill/backfill.py",

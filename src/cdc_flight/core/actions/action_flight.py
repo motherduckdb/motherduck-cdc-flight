@@ -101,6 +101,9 @@ USES = {
     # What a source delete does to this table's mirror row (CDC_CONFIRM: the real run's
     # literal).
     "set-deletes": ("CDC_TABLE", "CDC_DELETES"),
+    # One of this table's schema policies (schema_policy.py), as setting=mode (CDC_CONFIRM:
+    # the real run's literal).
+    "set-schema-policy": ("CDC_TABLE", "CDC_SCHEMA_POLICY"),
     # The owner's answer to a hold on a dropped or renamed column: what each missing
     # column became (CDC_RENAMES, CDC_DROPS, CDC_DROP_MODE optional; CDC_CONFIRM: the
     # real run's literal). Retry applies it.
@@ -144,6 +147,13 @@ DECISION_FIELDS = {
     "accept-types": ("state", "generation", "epoch", "blocked", *UNIT_FIELDS, "type_digest"),
     "set-dropped-columns": ("generation", "format_version", "generation_id", "dropped_columns"),
     "set-deletes": ("generation", "format_version", "generation_id", "deletes"),
+    "set-schema-policy": (
+        "generation",
+        "format_version",
+        "generation_id",
+        "type_widening",
+        "table_renames",
+    ),
     "map-columns": (
         "state",
         "generation",
@@ -288,6 +298,13 @@ def _dropped(text):
     return "dropped_columns", text
 
 
+def _schema_policy(text):
+    values = table_actions.schema_policy_values()
+    if text not in values:
+        raise InputError(f"CDC_SCHEMA_POLICY must be one of {', '.join(values)}")
+    return "schema_policy", text
+
+
 def _deletes(text):
     if text not in table_actions.DELETES_VALUES:
         raise InputError(f"CDC_DELETES must be one of {', '.join(table_actions.DELETES_VALUES)}")
@@ -303,6 +320,7 @@ TABLE_ACTION = Spec(
         "CDC_CONFIRM": _confirm,
         "CDC_DROPPED_COLUMNS": _dropped,
         "CDC_DELETES": _deletes,
+        "CDC_SCHEMA_POLICY": _schema_policy,
         "CDC_RENAMES": _renames,
         "CDC_DROPS": _drops,
         "CDC_DROP_MODE": _drop_mode,
@@ -316,6 +334,7 @@ TABLE_ACTION = Spec(
         "accept-types": ("CDC_CONFIRM",),
         "set-dropped-columns": ("CDC_CONFIRM",),
         "set-deletes": ("CDC_CONFIRM",),
+        "set-schema-policy": ("CDC_CONFIRM",),
         "map-columns": ("CDC_RENAMES", "CDC_DROPS", "CDC_DROP_MODE", "CDC_CONFIRM"),
     },
 )
@@ -685,7 +704,14 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
         # typed-first one (quarantine) is the one this run checked.
         confirm = (
             result.observed.get("confirm")
-            if action in ("accept-types", "set-dropped-columns", "set-deletes", "map-columns")
+            if action
+            in (
+                "accept-types",
+                "set-dropped-columns",
+                "set-deletes",
+                "set-schema-policy",
+                "map-columns",
+            )
             else inputs.values.get("confirm")
         )
         return _out(inputs, result, run_id, preview_id=run_id, confirm=confirm, **extra)
