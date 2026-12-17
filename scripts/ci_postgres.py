@@ -116,6 +116,7 @@ CORE_NEUTRAL_FILES = {
         "ops/source_label.py",
         "runtime/__init__.py",
         "runtime/chain.py",
+        "runtime/cpu.py",
         "runtime/distribution.py",
         "runtime/flight_schedules.py",
         "runtime/flightlog.py",
