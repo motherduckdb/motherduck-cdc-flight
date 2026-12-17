@@ -888,6 +888,13 @@ store, a lost fence, refused config) ends its lane. A run killed at its max runt
 Setup Flight's `status` then names the lane's next table. A queue passed to a manual run starts one more lane,
 the same as starting that backfill by hand.
 
+**resync-all's lanes** ([operations.md](operations.md#rebuild-lanes)) also carry
+`CDC_BACKFILL_LANE_SINCE` (when the lane began, MotherDuck's clock) and `CDC_BACKFILL_LANE_ID` (its row in
+`cdc_ops.backfill_lanes`). Every table there already has a generation, its old one, so with a lane start the
+handoff skips only a table with a generation created since then that didn't fail or get abandoned. Each handoff
+moves the lane's row on, and its last table ends it. A lane whose row says it stopped hands nothing off. Setup's
+lanes carry neither key and behave as above.
+
 ## Updating and rolling back a Flight
 
 Each run creates any tables or columns its code needs. Columns are only ever added, so a

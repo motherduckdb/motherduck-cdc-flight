@@ -204,6 +204,10 @@ clock and the observation time from the read replica's, so clock skew shows up a
 ## Runbooks
 
 - **`waiting_for_primary`** (preflight, an append snapshot, epoch): see above.
+- **`hot_standby_feedback` turned off later:** ingest reports the read replica's setting on every
+  run, and the `replica_feedback_off` alert notifies while it's off
+  ([alerting.md](alerting.md#rules-and-default-thresholds)). Turn it back on in the read replica's
+  parameter group; it applies without a reboot.
 - **The slot was invalidated by a recovery conflict** (`invalidated_by_conflict` in the slot
   detail; `wal_status` `lost`): turn `hot_standby_feedback` back on if it was off, then use the
   **"Recover slot" action** (the epoch Flight). It recreates the slot on the read replica (under the
@@ -253,6 +257,7 @@ The human makes these changes, or asks the agent to run them (setup-manual.md's
 [Tools](setup-manual.md#tools)). Each instance reboots once, so plan a maintenance window.
 `<group>` is the custom group; `max_slot_wal_keep_size` is in MB. Size it for the longest pause you want capture to
 survive: the WAL the primary writes in that time at its busiest, and well below each instance's free storage.
+After the first day of runs, the Dive shows the outage it covers.
 
 **If the primary already uses a custom group, modify that group** (skip the first command):
 a new group would drop its other settings. Otherwise create one in the instances' parameter group family
