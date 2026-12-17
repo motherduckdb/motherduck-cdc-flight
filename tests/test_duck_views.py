@@ -51,7 +51,7 @@ def test_settling_leaves_an_open_transaction_and_a_later_rows_error_alone():
 
 
 def test_the_bodys_error_reaches_the_caller_in_an_aborted_transaction():
-    """A constraint violation inside registered(): the caller gets it, not the cleanup's
+    """A constraint violation inside registered(): the caller gets it, not the unregister's
     "Current transaction is aborted" (duckdb 2.0 aborts the transaction, and unregister fails)."""
     con = duckdb.connect()
     con.execute("CREATE TABLE k(i INTEGER PRIMARY KEY)")

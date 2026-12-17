@@ -39,9 +39,9 @@ def registered(con, name, data):
 
     When the block raises, that error is what the caller gets. On duckdb 2.0 a failed statement
     aborts the open transaction, and `unregister` then fails too ("Current transaction is
-    aborted"), which would replace the cause. So on that path the cleanup's DuckDB errors are
-    suppressed, and the view can outlive the aborted transaction until the name is registered
-    again (registering a name replaces its view)."""
+    aborted"), which would replace the cause. So on that path DuckDB errors from settling and
+    unregistering are suppressed, and the view can outlive the aborted transaction until the
+    name is registered again (registering a name replaces its view)."""
     settle(con)
     con.register(name, data)
     try:
