@@ -25,6 +25,7 @@ from psycopg2 import errors, sql
 from cdc_flight.core.adapter import Position
 from cdc_flight.core.errors import ExportWaiting, SnapshotRefused
 from cdc_flight.sources.postgres import row_security
+from cdc_flight.sources.postgres.chunks import output_text
 from cdc_flight.sources.postgres.connect import check_formats, connect, query
 from cdc_flight.sources.postgres.positions import STANDBY, current_lsn
 
@@ -263,9 +264,10 @@ def guarded(imp, check, relation):
 
 @contextmanager
 def open_rows(imp, columns, schema, name):
-    """The copy's server-side cursor over the table's rows (each column's text), executed
-    inside its `with`, as before: the caller fetches it in batches."""
-    select = sql.SQL(",").join(sql.SQL("{}::text").format(sql.Identifier(c.name)) for c in columns)
+    """The copy's server-side cursor over the table's rows (each column's output text, as
+    chunks.output_text), executed inside its `with`, as before: the caller fetches it in
+    batches."""
+    select = sql.SQL(",").join(output_text(c.name) for c in columns)
     with imp.cursor(name=f"cdc_snap_{uuid.uuid4().hex}") as rows_cur:
         rows_cur.execute(
             sql.SQL("SELECT {} FROM ONLY {}").format(select, sql.Identifier(schema, name))

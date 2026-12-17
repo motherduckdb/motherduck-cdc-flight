@@ -3,6 +3,24 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## 0.5.3
+
+0.5.3 fixes a table's initial copy, and each resync, which stored `inet`, `character(n)` and `xml` values, and values
+of domains over them or over `boolean`, as different text from the change log, so a change keyed on such a value could
+miss the copied row. To upgrade, with 0.5.3's `cdc-flight-deploy`, plan and apply each source, then upgrade the org's
+"Setup" Flight (`cdc-flight-deploy setup bootstrap`). Rows already stored aren't repaired:
+[docs/upgrading.md](docs/upgrading.md#upgrading-to-053-text-from-the-initial-copy) has a query that finds the tables
+to resync once every Flight of the source runs 0.5.3.
+
+- **Fixed: a table's initial copy (and each resync) stored some PostgreSQL values as different text from the change
+  log, so a change keyed on such a value could miss the copied row.** The copy read `inet`, `character(n)` and `xml`
+  columns, and columns of a domain over `boolean`, `inet`, `character(n)` or `xml`, in another form than the change
+  log: `192.168.1.5/32` for `192.168.1.5`, `ab` for `ab  `, `true` for `t`, and an XML value with its `<?xml …?>`
+  declaration. When such a column is in the table's primary key or replica identity, an update to a copied row added
+  a second row, and a delete left the row in place. The copy now reads every column in the change log's form. Rows
+  already stored aren't repaired: [docs/upgrading.md](docs/upgrading.md#upgrading-to-053-text-from-the-initial-copy)
+  has a query that finds the tables to resync.
+
 ## 0.5.2
 
 0.5.2 stores BC dates and timestamps from PostgreSQL as BC values, keeps a run's SSH tunnel and replication
