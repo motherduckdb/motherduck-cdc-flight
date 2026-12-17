@@ -70,7 +70,7 @@ def _first_backfill(backfill, tables, step):
 
 
 def test_two_lanes_rebuild_all_five_tables_that_already_have_a_generation(five):
-    """41 M1's regression: 5 tables, 2 lanes, all 5 rebuilt (each has its old generation)."""
+    """The regression: 5 tables, 2 lanes, all 5 rebuilt (each has its old generation)."""
     source, tables, ingest, log, config, con = five
     backfill = Backfill(con, config, adapter=PostgresAdapter())
     backfill.initialize()
@@ -78,7 +78,7 @@ def test_two_lanes_rebuild_all_five_tables_that_already_have_a_generation(five):
         step = lambda: run_once(ingest, log, adapter=PostgresAdapter())  # noqa: E731
         _first_backfill(backfill, tables, step)
         since = _now(con)
-        assert all(cli.has_generation(backfill, t) for t in tables)  # M1: any counts
+        assert all(cli.has_generation(backfill, t) for t in tables)  # unscoped: any counts
         assert not any(cli.has_generation(backfill, t, since) for t in tables)
         plan = lanes.plan([(t, 0) for t in tables], 2)
         assert [len(lane) for lane in plan] == [3, 2]

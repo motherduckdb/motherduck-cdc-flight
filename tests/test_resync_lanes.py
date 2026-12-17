@@ -127,7 +127,7 @@ def test_cdc_lanes_is_only_for_resync_all():
 
 
 def test_the_lane_keys_are_declared_and_carried_to_every_hand_off():
-    """C4: a re-trigger and each hand-off pass them on (they're not chain state)."""
+    """A re-trigger and each hand-off pass them on (they're not chain state)."""
     for key in ("CDC_BACKFILL_LANE_SINCE", "CDC_BACKFILL_LANE_ID"):
         assert key in FLIGHT_CONFIG["backfill"] and key in chain_mod.CARRIED
     env = {
@@ -197,7 +197,7 @@ def test_a_lanes_last_table_ends_its_row_done(monkeypatch):
 
 
 def test_a_lane_marked_stopped_while_its_run_waited_hands_nothing_off(monkeypatch):
-    """R1: a run that sat PENDING past the idle rule, after a repeat of resync-all took its lane's
+    """A run that sat PENDING past the idle rule, after a repeat of resync-all took its lane's
     remaining tables: it ends as a last table and doesn't start them twice."""
     lane = Lane(ended=True)
     handed, calls = _next(monkeypatch, lane_chain(["public.b", "public.c"]), lane)
@@ -540,7 +540,7 @@ def test_a_cut_queue_counts_only_what_started_and_asks_for_a_repeat(
 
 
 def test_a_lane_whose_row_was_never_written_hands_off_as_usual(stores, ops_db, monkeypatch):  # noqa: F811
-    """R2: the row insert is best effort, so a lane may run with no row. It isn't "ended" (the
+    """The row insert is best effort, so a lane may run with no row. It isn't "ended" (the
     hand-off goes ahead), and the row updates are no-ops."""
     at = _ops_at(ops_db)
     lanes.record_start(*at, since=SINCE, lanes={})  # the table exists; this lane's row doesn't
