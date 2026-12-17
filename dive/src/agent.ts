@@ -131,7 +131,7 @@ export function actionRows(flights: SourceFlights): Omit<GuideRow, 'n'>[] {
       const parts = [
         `${command} Flight`,
         `CDC_ACTION=${action}`,
-        a.required.length ? `needs ${a.required.join(', ')}` : 'no other inputs',
+        ...(a.required.length ? [`needs ${a.required.join(', ')}`] : a.optional.length ? [] : ['no other inputs']),
         ...(a.optional.length ? [`optional ${a.optional.join(', ')}`] : []),
         CONFIRM[a.confirm](a.literal ?? ''),
         ...(a.triggers ? [`starts the ${a.triggers} Flight`] : []),

@@ -316,7 +316,7 @@ def test_the_backfill_command_exits_3_on_a_failed_handoff_and_reports_its_own_ta
     monkeypatch.setattr(table_set, "registered", lambda b: [("public.a", True), ("public.b", True)])
     monkeypatch.setattr(cli, "record_release", lambda *a, **k: None, raising=False)
     monkeypatch.setattr("cdc_flight.core.ops.releases.record_release", lambda *a, **k: None)
-    monkeypatch.setattr(cli, "has_generation", lambda backfill, table: False)
+    monkeypatch.setattr(cli, "has_generation", lambda backfill, table, since="": False)
     monkeypatch.setattr(cli.explain, "estimate_chunks", lambda *a: None)
     reports = []
     monkeypatch.setattr(ops_apply, "report_backfill", lambda *a, **k: reports.append(k))
