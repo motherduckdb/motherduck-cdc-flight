@@ -71,7 +71,7 @@ removed with the "Remove" action, without force.
 - **Needs action:**
   - `schema_changed`, `type_changed`, `source_mismatch`, `poison`, `missing_baseline`,
     `incomplete_insert`, `unsupported_change`, `key_cell`, `key_change_ambiguous`,
-    `pin_invariant` and `drop_failed`;
+    `pin_invariant`, `drop_failed` and `retype_failed`;
   - for insert-only tables, `append_update`, `append_delete`, `append_keyed_frames` and
     `partitions_changed`.
 - **Needs resync:**

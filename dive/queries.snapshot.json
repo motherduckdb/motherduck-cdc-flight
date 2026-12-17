@@ -1938,6 +1938,7 @@
     "key_change_ambiguous": "blocked",
     "pin_invariant": "blocked",
     "drop_failed": "blocked",
+    "retype_failed": "blocked",
     "key_changed": "needs_resync",
     "epoch_changed": "needs_resync",
     "history_lost": "needs_resync",

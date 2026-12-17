@@ -16,8 +16,10 @@ POLICY = Path(__file__).with_name("md_allowlist.json")
 # The approved remote budget: md_allowlist.json holds exactly this many. 32 since the Setup
 # Flight's binding node (test_md_bindings): every MD_* statement its path sends must bind in
 # MotherDuck, which the setup tests' fake connection can't check. 36 since four BC-era nodes
-# (test_bc_era): the mirror's BC values depend on how the server casts a negative year.
-BUDGET = 36
+# (test_bc_era): the mirror's BC values depend on how the server casts a negative year. 37
+# since the type widening node (test_type_widening): its ALTER, MERGE and checkpoint must
+# commit, or roll back, as one MotherDuck transaction.
+BUDGET = 37
 PASSED = set()
 # Functions whose [motherduck] variant pytest_generate_tests left out; the remote cases any
 # plugin deselected (the budget here, -k, -m, --deselect); the remote cases in the final
@@ -35,7 +37,7 @@ ORIGINAL_CONNECT = None
 
 
 def suite_phase(config):
-    """md_suite.py's phase for this session: "remote" (the 36 allowlisted nodes), "local"
+    """md_suite.py's phase for this session: "remote" (the 37 allowlisted nodes), "local"
     (everything else, MotherDuck disabled), or None for an ordinary run."""
     return config.getoption("md_suite_phase", default=None)
 
