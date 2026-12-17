@@ -25,7 +25,8 @@ VIEW = "alerts"
 # 2: a source in deleted_sources (delete-source's tombstone) has no alerts.
 # 3: a rule of another source database type (alert_rules.RULE_KIND) isn't evaluated for a source.
 # 4: wal_time_to_loss(_page), replica_feedback_off, and ingest_absent's time to the WAL limit.
-VERSION = 4
+# 5: WAL positions read exactly (HUGEINT), and S1's text without a slot name.
+VERSION = 5
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
@@ -171,7 +172,7 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
            TRY_CAST(to_json(r) ->> 'epoch' AS INTEGER) AS ep,
            coalesce(epoch(TRY_CAST(TRY_CAST(to_json(r) ->> 'standby' AS JSON) ->> 'observed_ts' AS TIMESTAMPTZ)),
                     epoch(r.written_at)) AS t,
-           TRY_CAST(to_json(r) ->> 'wal_lsn' AS DOUBLE) AS lsn,
+           TRY_CAST(to_json(r) ->> 'wal_lsn' AS HUGEINT) AS lsn,
            r.retained_bytes AS rb
     FROM ingest_runs r WHERE r.written_at IS NOT NULL
 ), walpair AS (
@@ -183,9 +184,11 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
 ), walrate AS (
     -- The WAL generation rate's peak hour over the last {PEAK_DAYS} days: per UTC hour, the bytes
     -- over the seconds of the pairs ending in it. A pair spanning an ingest outage only lowers
-    -- its hour's rate, never raises the peak.
+    -- its hour's rate, never raises the peak. A read replica's step from its replay position to
+    -- its receive position (ops_ingest.wal_lsn's fallback ending) can raise an hour's rate once:
+    -- pessimistic (an earlier time to the limit), never optimistic.
     SELECT source_id, max(rate) AS peak FROM (
-        SELECT source_id, floor(t / 3600) AS h, sum(db) / sum(dt) AS rate
+        SELECT source_id, floor(t / 3600) AS h, sum(db)::DOUBLE / sum(dt) AS rate
         FROM walpair WHERE db > 0 AND dt > 0 AND t >= {now} - {PEAK_DAYS} * 86400
         GROUP BY source_id, h)
     GROUP BY source_id
@@ -373,7 +376,7 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     -- wal_time_to_loss(_page): retained WAL growing while ingest runs; the time until the last
     -- run's headroom runs out at that growth (the time since the run is negligible while it runs)
     SELECT c.rule, s.source_id, NULL, 'loss|' || s.source_id,
-           'At the current WAL rate, the replication slot ' || coalesce(s.i ->> 'name', '') || ' reaches its WAL limit '
+           'At the current WAL rate, the replication slot' || coalesce(' ' || (s.i ->> 'name'), '') || ' reaches its WAL limit '
              || {in_hours("x.ttl_s")} || ' (' || {utc_minute(f"{now} + x.ttl_s")} || '). Then it''s lost, and every '
              || 'table needs a rebuild',
            {_q(LOSS_ACTION)}, NULL, x.ttl_s / 3600, c.threshold, s.slots_as_of / 1e6, NULL,

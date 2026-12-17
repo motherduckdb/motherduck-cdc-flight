@@ -257,3 +257,14 @@ def test_the_new_rules_are_postgresqls():
         assert alert_rules.RULE_KIND[rule] == "postgres"
     assert alert_rules.RULES["wal_time_to_loss"][:2] == (alert_rules.NOTIFY, 24.0)
     assert alert_rules.RULES["wal_time_to_loss_page"][:2] == (alert_rules.PAGE, 4.0)
+
+
+def test_a_slot_report_without_its_name_reads_without_a_gap(db):
+    deploy(db)
+    status(db, ok=ago(minutes=0), slots=[{"v": 1, "is_current": True, "wal_status": "reserved",
+                                          "retained_bytes": 10**6, "safe_wal_size": GROWTH * 3600 * 10}])  # fmt: skip
+    for k in range(6):
+        run(db, 10 * (5 - k), rb=10**8 + GROWTH * 600 * k)
+    assert db.one("wal_time_to_loss")["message"].startswith(
+        "At the current WAL rate, the replication slot reaches its WAL limit in about 10 hours"
+    )

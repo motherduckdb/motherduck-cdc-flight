@@ -34,8 +34,9 @@ SSH = dict(
 # that carries them redeploys the notifier once (its release notes say so).
 # Changed again in that same release when alert_rules and alert_view gained wal_time_to_loss(_page)
 # and replica_feedback_off (alerts view version 4): only the embedded alert_rules and alert_view
-# differ; still one notifier redeploy.
-NOTIFIER_SOURCE_SHA256 = "824b8ed628faadfa962ca947412fb12bc40f2d7c0bb41b93921a1361fa6b5736"
+# differ; still one notifier redeploy. Changed again in 0.6.0 by alerts view version 5 (exact WAL
+# positions, S1 without a slot name): only the embedded alert_view differs.
+NOTIFIER_SOURCE_SHA256 = "a3ef3c95e0d7268f591c2866c067d873c6eacd2823cc7dfcdba7484194d78263"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"
