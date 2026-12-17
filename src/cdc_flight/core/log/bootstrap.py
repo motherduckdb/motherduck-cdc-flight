@@ -38,6 +38,25 @@ def deployed(con, config, ops_database):
     return deployed_levels(rows, importlib.metadata.version(distribution.NAME))
 
 
+def ingest_interval(con, config, ops_database):
+    """The seconds between the source's ingest runs (cdc_ops.flights.interval_s), for PostgreSQL
+    18's idle slot timeout check. Best effort: None (the default */3) without an ops database,
+    without a row, with an uneven schedule, or on any failure; it never fails a run."""
+    if not ops_database:
+        return None
+    try:
+        if not attach_motherduck(con, config.database, ops_database):
+            return None
+        row = con.execute(
+            f"SELECT interval_s FROM {quoted(ops_database)}.main.flights "
+            "WHERE source_id=? AND command='ingest'",
+            [config.source_id],
+        ).fetchone()
+    except Exception:  # noqa: BLE001 (best effort: the default applies)
+        return None
+    return int(row[0]) if row and row[0] else None
+
+
 def bootstrap_log(con, config, *, adapter, create_objects=False, fault=None, ops_database=None):
     """Return (log, SourceInfo) using the same factory for CLI and embedding clients.
 
@@ -70,6 +89,7 @@ def bootstrap_log(con, config, *, adapter, create_objects=False, fault=None, ops
             fault=fault,
             registry=log.registry(),
             identity_default=identity_default_from(log.execute),
+            idle_gap_s=lambda: ingest_interval(con, log.config, ops_database),
         )
     else:
         binding, major = adapter.source_binding(config)
@@ -79,6 +99,7 @@ def bootstrap_log(con, config, *, adapter, create_objects=False, fault=None, ops
         # have (the source's Flights in cdc_ops) decide the first registration's identity
         # check, and are recorded below so the first ingest run agrees.
         flights, absent, identity_default = deployed(con, config, ops_database)
+        idle_gap_s = lambda: ingest_interval(con, configured, ops_database)  # noqa: E731
         # A non-provisioning probe must not poison an empty store when objects
         # are missing. Provisioning still requires the durable marker first, so it
         # rehearses every check (including whether this role can create the objects)
@@ -90,11 +111,14 @@ def bootstrap_log(con, config, *, adapter, create_objects=False, fault=None, ops
                 fault=fault,
                 rehearse=True,
                 identity_default=identity_default,
+                idle_gap_s=idle_gap_s,
             )
             if rehearsed:
                 fault("after_standby_slot")
         else:
-            info = adapter.preflight(configured, fault=fault, identity_default=identity_default)
+            info = adapter.preflight(
+                configured, fault=fault, identity_default=identity_default, idle_gap_s=idle_gap_s
+            )
         log = open_log(
             con,
             configured,
@@ -115,6 +139,7 @@ def bootstrap_log(con, config, *, adapter, create_objects=False, fault=None, ops
                 create_objects=True,
                 fault=objects_only,
                 identity_default=identity_default,
+                idle_gap_s=idle_gap_s,
             )
         if rehearsed:
             info.created.update(rehearsed)  # the rehearsal made the standby slot

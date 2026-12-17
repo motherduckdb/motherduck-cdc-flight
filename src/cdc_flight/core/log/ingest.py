@@ -244,13 +244,18 @@ def _run_once(config, log, *, adapter, info=None, fault=None, observe=None):
     # Preflight only validates the slot; the run uses the one read under the lease.
     if info is None:
         slot = log.registered_slot()
+        from cdc_flight.core.log.bootstrap import ingest_interval
+        from cdc_flight.core.ops import ops
         from cdc_flight.core.ops.releases import identity_default_from
 
+        ops_database = os.getenv("CDC_OPS_DATABASE") or ops.DATABASE
         info = adapter.preflight(
             config,
             slot=slot,
             registry=log.registry(),
             identity_default=identity_default_from(log.execute),
+            # Read only on PostgreSQL 18 with idle_replication_slot_timeout set.
+            idle_gap_s=lambda: ingest_interval(log.con, config, ops_database),
         )
     log.register(info.identity, info.initial_lsn, info.tables, timeline=info.timeline)
     run_id = uuid.uuid4().hex

@@ -113,7 +113,9 @@ LEFT_NAMED_ROLE = (
 # setup back to stop A. `version` and `feedback` are a read replica's (version 16 or later there,
 # the replica checklist's items): on a primary, whose checklist has no version item, a failing
 # version stays at stop B as before.
-SERVER_ITEMS = ("version", "wal_level", "feedback", "slots", "senders")
+# `idle_timeout` (PostgreSQL 18): a timeout no longer than the gap between ingest runs; failing, it
+# sends setup back to stop A with its own text (STOP_TEXTS), since the checklist has no such item.
+SERVER_ITEMS = ("version", "wal_level", "feedback", "slots", "senders", "idle_timeout")
 REPLICA_ONLY_SERVER_ITEMS = ("version",)
 # A read replica's items that mean a wrong answer, not a server setting: the host answered is a
 # primary (`replica`), or a cluster, reader or proxy endpoint, an Aurora reader, or one whose
@@ -121,7 +123,11 @@ REPLICA_ONLY_SERVER_ITEMS = ("version",)
 # the owner drafts again with the read replica instance's own endpoint.
 ANSWER_ITEMS = ("replica", "endpoint")
 # Whose texts check's full result carries, by the stop it sends setup to.
-STOP_TEXTS = {"s0_answers": ANSWER_ITEMS, "b_database": ("heartbeat",)}
+STOP_TEXTS = {
+    "s0_answers": ANSWER_ITEMS,
+    "a_server": ("idle_timeout",),
+    "b_database": ("heartbeat",),
+}
 # What a previewed action's preview promises (flights/actions.json's decision_fields).
 DECISION_FIELDS = {
     "draft": ("draft_sha256",),
@@ -391,7 +397,7 @@ def _checked(ctx, inputs, draft, flight_id, secret):
     full = dict(status="done", action="check", code=code, report=report, egress=egress["value"])
     # A read replica's failing items carry the owner's text (preflight's report, full.texts): only
     # the texts of the stop check sends setup to. Back at the answers, the host's; at stop B, the
-    # heartbeat's. At stop A the checklist's items say it.
+    # heartbeat's. At stop A the checklist's items say it, except idle_timeout, which carries its own.
     texts = (report.get("full") or {}).get("texts") or {}
     said = [texts[i] for i in STOP_TEXTS.get(stop, ()) if texts.get(i)]
     if said:
