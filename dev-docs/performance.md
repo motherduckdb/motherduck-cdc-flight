@@ -72,10 +72,11 @@ page planning never shrinks a page to fit. Ledger bytes are not a memory bound:
 at a 127 MiB page the measured peak RSS was 737 MiB above the uncached path, about
 2.5 GiB in total.
 
-## Ingest timing lines
+## Timing lines
 
 The ingest also prints `@flight-log timing <kind> name=value ... ts=...` lines, to read its
-throughput limits off the Flight logs. They are plain log lines, not chart nodes, and
+throughput limits off the Flight logs. Apply and backfill print its `connect` and `run` lines too
+(below), so their runs' CPU quota and throttling can be read the same way. They are plain log lines, not chart nodes, and
 carry only durations (seconds), counts, bytes and two client settings. Nothing reads them
 for a decision, and emitting them never fails a run.
 
@@ -97,6 +98,9 @@ for a decision, and emitting them never fails a run.
   (`quota`, in CPUs) and `cpus` (what the process sees), and this run's deltas of process
   CPU (`cpu_s`), garbage collections (`gc`, `gc2`) and the cgroup's `nr_periods`,
   `nr_throttled`, `throttled_usec` and `usage_usec` where readable.
+  - Apply's and backfill's `run` lines (core/runtime/cpu.py) carry the same fields but `appends`,
+    `frames` and `bytes`; apply's adds `tables` (the tables it applied). Each is printed before the
+    run's logs are flushed, so `cdc_ops.run_logs` has it too.
 
 When an append is in flight almost all the time, `fill` on the `why=full` lines is the main
 thread's work per batch, the bound on what a faster upload alone could gain.
