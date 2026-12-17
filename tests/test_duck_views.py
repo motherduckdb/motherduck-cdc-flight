@@ -115,6 +115,9 @@ METHODS = {
 # None of these is a DuckDB connection.
 NOT_DUCKDB = {
     "src/cdc_flight/core/runtime/duck_views.py": {"con"},  # the helper itself
+    # TimingProxy delegates to the connection it wraps. Its callers are the product's
+    # duck_views calls, which settle that connection through the proxy (test_perf_harness).
+    "scripts/perf/ab.py": {"self._con"},
     "src/cdc_flight/core/log/bootstrap.py": {"log"},  # IngestLog.register
     "src/cdc_flight/core/log/ingest.py": {"log"},
     "src/cdc_flight/core/runtime/fdwait.py": {"poller", "self._poll"},  # select.poll
@@ -138,7 +141,7 @@ NOT_DUCKDB = {
     "tests/test_epoch.py": {"IngestLog(h.store.con, h.ingest_config)", "expecting_one", "fresh"},
     "tests/test_ingest_log2.py": {"grouped", "log"},
     "tests/test_ingest_pipeline.py": {"log"},
-    # scripts/perf's TimingProxy wraps a connection: it adopts duck_views before the pin bump.
+    # A TimingProxy (scripts/perf/ab.py), not a connection; the product settles it through duck_views.
     "tests/test_perf_harness.py": {"proxy"},
     "tests/test_pg_tls.py": {"log"},
     "tests/test_phase1.py": {"log"},
@@ -180,7 +183,10 @@ def duckdb_calls(source, allowed=frozenset()):
 def test_no_bare_register_on_a_duckdb_connection():
     found = [
         f"{rel}:{line} {call}"
-        for path in sorted([*(ROOT / "src").rglob("*.py"), *(ROOT / "tests").rglob("*.py")])
+        for path in sorted(
+            [*(ROOT / "src").rglob("*.py"), *(ROOT / "tests").rglob("*.py")]
+            + [*(ROOT / "scripts").rglob("*.py")]
+        )
         for rel in [path.relative_to(ROOT).as_posix()]
         for line, call in duckdb_calls(path.read_text(), NOT_DUCKDB.get(rel, set()))
     ]
