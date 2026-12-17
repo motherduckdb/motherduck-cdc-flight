@@ -348,6 +348,18 @@ def test_initialize_v2_creates_every_ops_table_with_v2_columns_and_no_rows(
     )
     assert {"chunks_pruned", "units_pruned"} <= columns(ops_db, "compaction_status")
     assert "blocked_unit_start_lsn" in columns(ops_db, "apply_status")
+    # The followed schema changes' log: add-only, nothing writes it yet.
+    assert columns(ops_db, "schema_changes") == {
+        "source_id", "table_name", "relation_id", "written_at", "code", "column_name",
+        "detail", "effect", "run_id", "old_name",
+    }  # fmt: skip
+    # resync-all's rebuild lanes, keyed per source and lane; nothing writes it yet.
+    assert columns(ops_db, "backfill_lanes") == {
+        "source_id", "lane_id", "started_at", "tables", "running", "last_progress_at",
+        "ended_at", "end_reason",
+    }  # fmt: skip
+    # The source's WAL position at each ingest run's end (the WAL generation rate).
+    assert "wal_lsn" in columns(ops_db, "ingest_runs")
     assert initialize_v2(ops_db, h.config.database, h.config.source_id) == created  # idempotent
     # The writers then report into the pre-created tables unchanged.
     seen = observed(**POSITION)

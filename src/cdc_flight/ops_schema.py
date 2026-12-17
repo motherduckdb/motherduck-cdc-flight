@@ -69,8 +69,12 @@ INGEST_V2 = extended(
         # A read replica's diagnostics (docs/read-replica.md); NULL for a primary.
         "standby_as_of BIGINT,standby VARCHAR",
         # The run's own time (NULL when unknown) belongs to its (epoch, confirmed_end).
+        # wal_lsn: the source's WAL position at the run's end (a primary's current
+        # position, a read replica's received or replayed one), for the WAL generation
+        # rate between runs. NULL from a writer that doesn't record it; readers also
+        # tolerate the column being absent (it's added at a source's next ingest).
         "ingest_runs": _UNIT_DDL + ",cleanup_release_attempts INTEGER,epoch INTEGER,"
-        "durable_through_commit_ts TIMESTAMPTZ,standby VARCHAR",
+        "durable_through_commit_ts TIMESTAMPTZ,standby VARCHAR,wal_lsn UBIGINT",
     },
 )
 
@@ -274,6 +278,30 @@ SETUP = {
 }
 
 
+# Schema changes the Flight followed in a mirror without a hold (a widening in place, a
+# table relabelled; the owner's column renames, re-adds and removals too): one row per
+# change, append-only, so no primary key. `detail` and `effect` are the History row's
+# owner texts; `old_name` is the table's name before a relabel. Removed by delete-source.
+SCHEMA_CHANGES = {
+    "schema_changes": "source_id VARCHAR,table_name VARCHAR,relation_id UINTEGER,"
+    "written_at TIMESTAMPTZ,code VARCHAR,column_name VARCHAR,detail VARCHAR,effect VARCHAR,"
+    "run_id VARCHAR,old_name VARCHAR"
+}
+
+
+# The rebuild lanes of resync-all: one row per lane, keyed by the run that started it and the
+# lane's index (lane_id). `tables` is the lane's queue in order (JSON list), `running` the table
+# its backfill is on, `started_at` MotherDuck's current_timestamp when the lane began (a
+# generation created since then counts as started), `last_progress_at` the last hand-off or
+# chunk, `ended_at` and `end_reason` once the queue is empty or the lane stopped. Removed by
+# delete-source. Nothing writes it yet.
+BACKFILL_LANES = {
+    "backfill_lanes": "source_id VARCHAR,lane_id VARCHAR,started_at TIMESTAMPTZ,tables VARCHAR,"
+    "running VARCHAR,last_progress_at TIMESTAMPTZ,ended_at TIMESTAMPTZ,end_reason VARCHAR,"
+    "PRIMARY KEY(source_id,lane_id)"
+}
+
+
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
@@ -288,6 +316,8 @@ TABLES_V2 = {
     **RUN_LOGS,
     **DELETED_SOURCES,
     **SETUP,
+    **SCHEMA_CHANGES,
+    **BACKFILL_LANES,
 }
 
 
@@ -303,8 +333,10 @@ PER_SOURCE = {
     "preflight_status": "source_id = ?",
     "apply_status": "source_id = ?",
     "apply_runs": "source_id = ?",
+    "schema_changes": "source_id = ?",
     "backfill_status": "source_id = ?",
     "backfill_runs": "source_id = ?",
+    "backfill_lanes": "source_id = ?",
     "compaction_status": "source_id = ?",
     "sources": "source_id = ?",
     "alert_settings": "source_id = ?",
