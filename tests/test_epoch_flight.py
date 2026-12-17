@@ -386,6 +386,8 @@ def test_a_leftover_old_slot_is_reported_then_dropped_by_the_repeat(
         )
         roles = {s["name"]: s.get("role") for s in observed["slots"]}
         assert roles == {new_slot: None, ingest.slot: "leftover"}, observed["slots"]
+        # The run's end position, for ingest_runs.wal_lsn: the primary's WAL, past the checkpoint.
+        assert observed["wal_lsn"] >= observed["checkpoint"] > 0
         monkeypatch.setattr(epoch, "_drop_quietly", real)
         # Through the Flight: the repeated click reports already and drops it.
         repeat = go(populated, preview_id=preview, **recover(ingest))
