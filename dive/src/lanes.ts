@@ -39,7 +39,8 @@ export function laneView(lanes: LaneRow[], tables: LaneTable[]): { ahead: Map<st
   for (const lane of lanes) {
     const list = order(lane);
     const at = Math.max(0, list.indexOf(lane.running));
-    const live = active(lane.source_id, lane.running) || (lane.idle_s != null && lane.idle_s < LANE_IDLE_S);
+    // exactly LANE_IDLE_S is still live, as lanes.py counts it (resync-all and the Dive agree)
+    const live = active(lane.source_id, lane.running) || (lane.idle_s != null && lane.idle_s <= LANE_IDLE_S);
     if (live) {
       list.forEach((t, j) => {
         if (j > at) ahead.set(key(lane.source_id, t), j - at);

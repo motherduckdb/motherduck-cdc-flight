@@ -57,3 +57,10 @@ test('S3 before a day of runs, without a rate, and with no WAL limit', () => {
   assert.equal(outageText({ ...base, limited: false }), NO_LIMIT);
   assert.equal(NO_LIMIT, 'No WAL limit is set, so a stalled slot keeps WAL until it fills the disk.');
 });
+
+test('a lane idle exactly 30 minutes is still live, as resync-all counts it', () => {
+  const v = laneView([lane('r:0', ['a', 'b'], 'a', 1800)], [t('a'), t('b')]);
+  assert.equal(aheadOf(v, 's', 'b'), 1);
+  assert.equal(v.stopped.size, 0);
+  assert.deepEqual(laneView([lane('r:0', ['a', 'b'], 'a', 1801)], [t('a'), t('b')]).stopped.get('s'), [2]);
+});
