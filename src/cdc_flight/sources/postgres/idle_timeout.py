@@ -61,8 +61,9 @@ def assess(seconds, value, interval_s=None):
     if not seconds:
         return None
     interval = interval_s or DEFAULT_INTERVAL_S
-    if seconds <= interval + JITTER_S:
-        return "refuse", REFUSAL.format(value=value, gap=show_form(interval))
+    gap = interval + JITTER_S  # the longest a slot waits between runs, the jitter included
+    if seconds <= gap:
+        return "refuse", REFUSAL.format(value=value, gap=show_form(gap))
     if seconds <= WARN_FACTOR * interval:
         return "warn", WARNING.format(value=value)
     return None

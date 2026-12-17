@@ -23,7 +23,7 @@ S14_1MIN = (
 )
 S14B_1MIN = (
     "idle_replication_slot_timeout is 1min, no longer than the gap between ingest runs (about "
-    "3min), so the slot would be invalidated between runs. Set it to 0 (off), or well above 3min "
+    "4min), so the slot would be invalidated between runs. Set it to 0 (off), or well above 4min "
     "(above the outage you want to survive)."
 )
 
@@ -53,6 +53,14 @@ def test_the_gap_is_printed_as_show_prints_a_time_setting(seconds, shown):
 def test_refuse_at_or_below_the_gap_warn_up_to_five_intervals(seconds, interval, verdict):
     got = idle_timeout.assess(seconds, f"{seconds}s", interval)
     assert (got[0] if got else None) == verdict
+
+
+def test_the_refusal_names_the_gap_it_compares_against():
+    """The gap is the interval plus the jitter: a timeout exactly at it is refused, naming it."""
+    verdict, text = idle_timeout.assess(240, "4min")
+    assert verdict == "refuse" and "(about 4min)" in text and "well above 4min" in text
+    verdict, text = idle_timeout.assess(660, "11min", 600)  # */10
+    assert verdict == "refuse" and "(about 11min)" in text
 
 
 def test_the_texts_are_the_approved_ones_verbatim():
@@ -186,8 +194,8 @@ def test_every_preflight_refuses_a_timeout_at_or_below_the_gap(private_pg_databa
             preflight.check(cfg, create_objects=True, idle_gap_s=lambda: 600)
         assert str(refused.value) == (
             "idle_replication_slot_timeout is 10min, no longer than the gap between ingest runs "
-            "(about 10min), so the slot would be invalidated between runs. Set it to 0 (off), or "
-            "well above 10min (above the outage you want to survive)."
+            "(about 11min), so the slot would be invalidated between runs. Set it to 0 (off), or "
+            "well above 11min (above the outage you want to survive)."
         )
         assert server_objects(con) == before  # refused before anything was created
     finally:
