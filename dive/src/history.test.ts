@@ -6,18 +6,20 @@ import assert from 'node:assert/strict';
 import SPEC from '../../flights/actions.json';
 import { FLIGHT_STARTED, historyLine } from './model.ts';
 
-test('a followed rename names the "Apply" Flight, not the owner, whatever its result', () => {
-  const line = 'The "Apply" Flight followed the source table’s rename';
-  // A done row and a refused row: the status shows beside the line; the line is the same.
-  for (const verb of ['used the "follow-rename" action', 'previewed the "follow-rename" action']) {
-    assert.equal(historyLine('follow-rename', 'carlin@motherduck.com', verb), line);
+test('a followed rename names the "Apply" Flight, not the owner, by its result', () => {
+  const done = 'The "Apply" Flight followed the source table\u2019s rename';
+  const other = 'The "Apply" Flight tried to follow the source table\u2019s rename';
+  const verb = 'used the "follow-rename" action';
+  assert.equal(historyLine('follow-rename', 'carlin@motherduck.com', verb, 'done'), done);
+  for (const status of ['refused', 'busy', 'failed']) {
+    assert.equal(historyLine('follow-rename', 'carlin@motherduck.com', verb, status), other, status);
   }
-  assert.ok(!line.includes('follow-rename'));
+  assert.ok(![done, other].some((line) => line.includes('follow-rename') || line.includes('carlin')));
 });
 
 test('an owner action keeps its actor and verb', () => {
-  assert.equal(historyLine('pause', 'carlin@motherduck.com', 'paused the table'), 'carlin paused the table');
-  assert.equal(historyLine('retry', '', 'used the "Retry" action'), 'someone used the "Retry" action');
+  assert.equal(historyLine('pause', 'carlin@motherduck.com', 'paused the table', 'done'), 'carlin paused the table');
+  assert.equal(historyLine('retry', '', 'used the "Retry" action', 'refused'), 'someone used the "Retry" action');
 });
 
 test('every action the spec marks as started by another Flight has its own History line', () => {
