@@ -603,6 +603,9 @@ def _run_once(config, log, *, adapter, info=None, fault=None, observe=None):
         # Re-read keys after the last durable flush: a key change during this
         # run is caught before apply can pass this run's checkpoint.
         observed, facts, checked = catalog_keys(regular, info, config, adapter=adapter)
+        # The source's position at the run's end, for the WAL generation rate between runs
+        # (ops: ingest_runs.wal_lsn). A read replica's row uses its received position.
+        observe["wal_lsn"] = checked
         partial = backend.partial(spool)
         # Keys, progress, the final status and the release commit together. The
         # lease is released before cleanup closes the stream, so its last status

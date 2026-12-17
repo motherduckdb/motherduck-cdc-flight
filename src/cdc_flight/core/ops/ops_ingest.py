@@ -84,6 +84,16 @@ def slot_bad(slots):
     )
 
 
+def wal_lsn(observed):
+    """ingest_runs.wal_lsn: the source's WAL position at the run's end, for the WAL generation
+    rate between runs. A read replica records its received position, which keeps up with the
+    primary's WAL while replay lags, and falls back to the run's own read (the replay position)
+    when the replica hasn't received any since it started. None when the run didn't read one."""
+    received = (observed.get("standby") or {}).get("receive_lsn")
+    value = received if received is not None else observed.get("wal_lsn")
+    return None if value is None else int(value)
+
+
 def report_ingest(con, config, observed, remaining=None, database="cdc_ops"):
     """`observed`: what the run read and did (ingest.run_once's `observe`) plus the
     CLI's status, error, step and duration. 4 MotherDuck statements in steady state (5
@@ -183,12 +193,13 @@ def report_ingest(con, config, observed, remaining=None, database="cdc_ops"):
             "INSERT INTO {o}ingest_runs (source_id,run_id,as_of,written_at,status,transactions,"
             "chunks,duration_s,retained_bytes,lag_bytes,tls_mode,tls_ca,tls_in_use"
             + "".join("," + c for c in v2)
-            + ",cleanup_release_attempts,epoch,durable_through_commit_ts"
+            + ",cleanup_release_attempts,epoch,durable_through_commit_ts,wal_lsn"
             + (",standby" if standby is not None else "")
             + ") VALUES (?,?,?,current_timestamp,?,?,?,?,?,?,?,?,?"
             + ",?" * len(v2)
             + ",?,?,"
             + (when.expression if when else "NULL")
+            + ",?"
             + (",?" if standby is not None else "")
             + ")",
             [config.source_id, run_id, as_of, status]
@@ -197,6 +208,7 @@ def report_ingest(con, config, observed, remaining=None, database="cdc_ops"):
             + [observed.get(c) for c in TLS]
             + [observed.get(c, 2 if c == "format_version" else None) for c in v2]
             + [observed.get("cleanup_release_attempts"), observed.get("epoch")]
+            + [wal_lsn(observed)]
             + ([standby] if standby is not None else []),
         )
         if prune_window():
