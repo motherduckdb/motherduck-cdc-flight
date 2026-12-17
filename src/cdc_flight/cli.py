@@ -14,6 +14,7 @@ import psycopg2
 from psycopg2.extensions import parse_dsn
 
 from cdc_flight.core import errors, kinds
+from cdc_flight.core.backfill import lanes
 from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
 from cdc_flight.core.ops import ops
 from cdc_flight.core.runtime import cpu, explain, flightlog, run_logs
@@ -24,6 +25,7 @@ from cdc_flight.core.runtime.chain import (
     after_backfill,
     after_ingest,
     blank_to_unset,
+    emit,
     flag,
     hand_off,
     kick_notifier,
@@ -757,18 +759,37 @@ def compact_main():
             con.close()
 
 
-def has_generation(backfill, table):
-    """The table already has a backfill generation (any state): a lane skips it. False when it
+def has_generation(backfill, table, since=""):
+    """The table already has a backfill generation: a lane skips it. Setup's lanes (no `since`)
+    count any generation. resync-all's lanes count only one created since the lane began that
+    didn't fail or get abandoned: a table needing a resync always has its old generation, and
+    one whose own resync failed after the lane began still needs this lane's. False when it
     can't tell (the handoff then goes ahead; a second backfill of an active generation resumes
     it)."""
     try:
         relation_id = backfill.registered(table, append_ok=True)[0]
-        row = backfill.execute(
-            "SELECT count(*) FROM {m}generations WHERE relation_id=?", [relation_id]
-        ).fetchone()
+        sql, params = "SELECT count(*) FROM {m}generations WHERE relation_id=?", [relation_id]
+        if since:
+            # created_at is the store's current_timestamp: MotherDuck's clock, the one
+            # resync-all read CDC_BACKFILL_LANE_SINCE from.
+            sql += " AND created_at >= ?::TIMESTAMPTZ AND state NOT IN ('failed','abandoned')"
+            params.append(since)
+        row = backfill.execute(sql, params).fetchone()
         return bool(row and row[0])
     except Exception:
         return False
+
+
+def lane_record(con, config, chain):
+    """resync-all's lane row (lanes.py) for lane_next: (ended(), record(outcome, next_table)),
+    both best effort. None on setup's lanes (no CDC_BACKFILL_LANE_ID)."""
+    if not chain.lane_id:
+        return None
+    at = (con, config.database, config.source_id, OPS_DATABASE(), chain.lane_id)
+    return (
+        lambda: lanes.lane_ended(*at),
+        lambda outcome, table: lanes.record_handoff(*at, outcome, table),
+    )
 
 
 def handoff_failure(handed, failure, raised, table):
@@ -783,16 +804,34 @@ def handoff_failure(handed, failure, raised, table):
     return 3, dict(status="handoff_failed", table=table, next_table=handed[1])
 
 
-def lane_next(chain, managed, result, outcome, raised, abandon, con, source_stops, started):
-    """setup's lanes: exactly one handoff per run, after its final outcome. None when there's no
+def lane_next(chain, managed, result, outcome, raised, abandon, con, source_stops, started,
+              lane=None):  # fmt: skip
+    """A lane's hand-off: exactly one per run, after its final outcome. None when there's no
     queue, the table's own chain re-triggered it (it continues the lane), the run abandoned, or it
     stopped for the whole source (`source_stops`) before its table had an outcome. A run killed
-    at max runtime runs none of this: status's idle-lane rule is the backstop."""
-    if not chain.queue or managed is None or abandon or outcome == "triggered":
+    at max runtime runs none of this: status's idle-lane rule is the backstop.
+
+    resync-all's lanes (`chain.lane_id`; `lane`: (ended(), record(outcome, next_table))): a lane
+    already marked stopped (its run sat unstarted past the idle rule, and a repeat of resync-all
+    took its tables) hands nothing off; otherwise its row follows the hand-off, and its last table
+    ends it `done`."""
+    lane_run = bool(chain.lane_id and lane)
+    if (not chain.queue and not lane_run) or managed is None or abandon:
+        return None
+    if outcome == "triggered":
         return None
     if result is None and isinstance(raised, source_stops):
         return None
-    return hand_off(chain, managed, lambda target, o: run_flight(con, target, o), started)
+    if lane_run and lane[0]():
+        emit(event="lane_stopped", lane=chain.lane_id)
+        return None
+    if not chain.queue:
+        lane[1]("empty", None)
+        return None
+    handed = hand_off(chain, managed, lambda target, o: run_flight(con, target, o), started)
+    if lane_run:
+        lane[1](*handed)
+    return handed
 
 
 def backfill_main(args):
@@ -940,7 +979,8 @@ def backfill_main(args):
                         ApplyFenceLost)  # fmt: skip
         handed = lane_next(
             chain, managed, result, outcome, raised, abandon, con, source_stops,
-            lambda t: has_generation(backfill, t),
+            lambda t: has_generation(backfill, t, chain.lane_since),
+            lane_record(con, config, chain),
         )  # fmt: skip
         handoff_exit, handoff_line = handoff_failure(handed, failure, raised, table)
         if handoff_line:
