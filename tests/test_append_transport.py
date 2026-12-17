@@ -133,7 +133,9 @@ def test_bad_commit_metadata_fails_before_guard(log, config, tmp_path, monkeypat
 
 def test_lone_surrogate_is_rejected_by_both_transports(log):  # noqa: F811
     invalid = "\ud800"
-    with pytest.raises(RuntimeError, match="Unable to cast Python instance"):
+    # duckdb 1.5 raises RuntimeError ("Unable to cast Python instance"), 2.0 InvalidInputException
+    # ("cannot encode str as UTF-8"): either way, the value never reaches the store.
+    with pytest.raises((RuntimeError, duckdb.InvalidInputException)):
         log.execute("SELECT unnest(?::VARCHAR[])", [[invalid]])
     with pytest.raises((duckdb.Error, ValueError, UnicodeError)):
         guarded_insert(
