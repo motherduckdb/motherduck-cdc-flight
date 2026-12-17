@@ -43,15 +43,32 @@ LAMBDA = re.compile(
 )
 
 
+def text(node):
+    """A string expression's text, with "{}" for anything computed: a constant, an f-string, or
+    a `+` chain of them (SQL is often built as "…" + ",".join(…) + "…")."""
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else "{}"
+    if isinstance(node, ast.JoinedStr):
+        return "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return text(node.left) + text(node.right)
+    return "{}"
+
+
 def strings(tree):
+    """Each string expression's text: whole `+` chains (outermost only), f-strings, constants."""
+    inner = set()
     for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            yield node.lineno, node.value
-        elif isinstance(node, ast.JoinedStr):
-            yield (
-                node.lineno,
-                "".join(v.value if isinstance(v, ast.Constant) else "{}" for v in node.values),
-            )
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            inner.update(id(child) for child in ast.walk(node) if child is not node)
+    for node in ast.walk(tree):
+        if id(node) in inner:
+            continue
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            yield node.lineno, text(node)
+        elif isinstance(node, (ast.Constant, ast.JoinedStr)) and isinstance(text(node), str):
+            if not (isinstance(node, ast.Constant) and not isinstance(node.value, str)):
+                yield node.lineno, text(node)
 
 
 def test_no_arrow_lambda_in_sql_under_src():
@@ -78,3 +95,13 @@ def test_no_arrow_lambda_in_sql_under_src():
 )
 def test_the_backstop_sees_arrows_in_sql_only(text, hit):
     assert bool(LAMBDA.search(text)) is hit
+
+
+def test_the_backstop_joins_sql_built_with_plus():
+    """sql_fold builds SQL as "…" + ",".join(known) + "…": the arrow is in a later piece."""
+    source = (
+        'sql = "list_filter([" + ",".join(known) + "]::INTEGER[],x->x IS NOT NULL) AS k,"\n'
+        'ok = "list_filter([" + ",".join(known) + "]::INTEGER[],lambda x: x IS NOT NULL)"\n'
+    )
+    found = [line for line, text in strings(ast.parse(source)) if LAMBDA.search(text)]
+    assert found == [1]
