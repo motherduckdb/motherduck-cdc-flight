@@ -1,7 +1,7 @@
 """Registering Python data (Arrow tables) on a DuckDB connection, on duckdb 1.5 and 2.0.
 
 duckdb 2.0 refuses `register` and `unregister` while an earlier `execute()` result on the
-connection, or on one of its cursors, is unfinished: a SELECT not fetched to its end, such as one
+connection is unfinished: a SELECT not fetched to its end, such as one
 read with `fetchone()`. Its error is ResourceInUseException, "connection has an unfinished result
 from execute()". `settle` discards that result first with `abort()`, as the next statement does on
 duckdb 1.5. It doesn't use `complete()`: that runs the rest of the SELECT, so a later row's error
@@ -13,6 +13,8 @@ of a DuckDB connection goes through here (tests/test_duck_views.py checks).
 """
 
 import contextlib
+
+import duckdb
 
 
 def settle(con):
@@ -33,11 +35,21 @@ def register(con, name, data):
 
 @contextlib.contextmanager
 def registered(con, name, data):
-    """`data` (an Arrow table) as the view `name` on `con` for the block, then unregistered."""
+    """`data` (an Arrow table) as the view `name` on `con` for the block, then unregistered.
+
+    When the block raises, that error is what the caller gets. On duckdb 2.0 a failed statement
+    aborts the open transaction, and `unregister` then fails too ("Current transaction is
+    aborted"), which would replace the cause. So on that path the cleanup's DuckDB errors are
+    suppressed, and the view can outlive the aborted transaction until the name is registered
+    again (registering a name replaces its view)."""
     settle(con)
     con.register(name, data)
     try:
         yield name
-    finally:
-        settle(con)
-        con.unregister(name)
+    except BaseException:
+        with contextlib.suppress(duckdb.Error):
+            settle(con)
+            con.unregister(name)
+        raise
+    settle(con)
+    con.unregister(name)
