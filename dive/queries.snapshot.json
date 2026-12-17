@@ -113,8 +113,8 @@
       "columns": [
         "col"
       ],
-      "all": "\n  SELECT table_name || '.' || column_name AS col FROM duckdb_columns()\n  WHERE database_name = 'ops' AND schema_name = 'main'\n    AND table_name || '.' || column_name IN ('apply_status.hold_code', 'apply_status.capture_mode', 'apply_status.ignore_deletes', 'apply_status.deletes_ignored', 'apply_status.last_truncate_lsn', 'apply_status.schema_diff', 'apply_status.retired_columns', 'apply_status.dropped_columns', 'apply_status.dropped_columns_source', 'apply_status.deletes', 'apply_status.deletes_source', 'apply_status.excluded_columns', 'backfill_status.pin_lsn', 'backfill_runs.detail', 'ingest_status.standby', 'ingest_runs.standby', 'flights.logs_enabled', 'flights.logs_days')",
-      "source": "\n  SELECT table_name || '.' || column_name AS col FROM duckdb_columns()\n  WHERE database_name = 'ops' AND schema_name = 'main'\n    AND table_name || '.' || column_name IN ('apply_status.hold_code', 'apply_status.capture_mode', 'apply_status.ignore_deletes', 'apply_status.deletes_ignored', 'apply_status.last_truncate_lsn', 'apply_status.schema_diff', 'apply_status.retired_columns', 'apply_status.dropped_columns', 'apply_status.dropped_columns_source', 'apply_status.deletes', 'apply_status.deletes_source', 'apply_status.excluded_columns', 'backfill_status.pin_lsn', 'backfill_runs.detail', 'ingest_status.standby', 'ingest_runs.standby', 'flights.logs_enabled', 'flights.logs_days')"
+      "all": "\n  SELECT table_name || '.' || column_name AS col FROM duckdb_columns()\n  WHERE database_name = 'ops' AND schema_name = 'main'\n    AND table_name || '.' || column_name IN ('apply_status.hold_code', 'apply_status.capture_mode', 'apply_status.ignore_deletes', 'apply_status.deletes_ignored', 'apply_status.last_truncate_lsn', 'apply_status.schema_diff', 'apply_status.retired_columns', 'apply_status.dropped_columns', 'apply_status.dropped_columns_source', 'apply_status.deletes', 'apply_status.deletes_source', 'apply_status.excluded_columns', 'backfill_status.pin_lsn', 'backfill_runs.detail', 'schema_changes.code', 'ingest_status.standby', 'ingest_runs.standby', 'flights.logs_enabled', 'flights.logs_days')",
+      "source": "\n  SELECT table_name || '.' || column_name AS col FROM duckdb_columns()\n  WHERE database_name = 'ops' AND schema_name = 'main'\n    AND table_name || '.' || column_name IN ('apply_status.hold_code', 'apply_status.capture_mode', 'apply_status.ignore_deletes', 'apply_status.deletes_ignored', 'apply_status.last_truncate_lsn', 'apply_status.schema_diff', 'apply_status.retired_columns', 'apply_status.dropped_columns', 'apply_status.dropped_columns_source', 'apply_status.deletes', 'apply_status.deletes_source', 'apply_status.excluded_columns', 'backfill_status.pin_lsn', 'backfill_runs.detail', 'schema_changes.code', 'ingest_status.standby', 'ingest_runs.standby', 'flights.logs_enabled', 'flights.logs_days')"
     },
     "actionFlights": {
       "columns": [
@@ -320,11 +320,48 @@
         "dry_run",
         "status",
         "detail",
+        "effect",
+        "column_name",
+        "kind",
         "actor",
         "run_id"
       ],
-      "all": "\n  SELECT source_id, coalesce(inputs ->> 'table', result ->> 'table') AS table_name, epoch(written_at) AS at_s,\n         action, dry_run, result ->> 'status' AS status, result ->> 'detail' AS detail,\n         coalesce(started_by, token_user) AS actor, run_id\n  FROM \"ops\".\"main\".\"audit\"\n  WHERE written_at > current_timestamp - INTERVAL 30 DAY\n    AND coalesce(inputs ->> 'table', result ->> 'table') IS NOT NULL\n  QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY written_at DESC) <= 20\n  ORDER BY written_at DESC",
-      "source": "\n  SELECT source_id, coalesce(inputs ->> 'table', result ->> 'table') AS table_name, epoch(written_at) AS at_s,\n         action, dry_run, result ->> 'status' AS status, result ->> 'detail' AS detail,\n         coalesce(started_by, token_user) AS actor, run_id\n  FROM \"ops\".\"main\".\"audit\"\n  WHERE written_at > current_timestamp - INTERVAL 30 DAY\n    AND coalesce(inputs ->> 'table', result ->> 'table') IS NOT NULL AND source_id = 'phase2'\n  QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY written_at DESC) <= 20\n  ORDER BY written_at DESC"
+      "all": "\n  WITH rows AS (\n    SELECT source_id, coalesce(inputs ->> 'table', result ->> 'table') AS table_name, written_at,\n           action, dry_run, result ->> 'status' AS status, result ->> 'detail' AS detail,\n           NULL::VARCHAR AS effect, NULL::VARCHAR AS column_name, 'action' AS kind,\n           coalesce(started_by, token_user) AS actor, run_id\n    FROM \"ops\".\"main\".\"audit\"\n    WHERE written_at > current_timestamp - INTERVAL 30 DAY\n      AND coalesce(inputs ->> 'table', result ->> 'table') IS NOT NULL\n      -- a run that also wrote a schema change (a followed rename) shows once, as the change\n      AND run_id NOT IN (SELECT run_id FROM \"ops\".\"main\".\"schema_changes\" WHERE run_id IS NOT NULL\n                           AND written_at > current_timestamp - INTERVAL 31 DAY)\n    UNION ALL\n    SELECT source_id, table_name, written_at, code, false, 'done', detail, effect, column_name, 'schema',\n           NULL, run_id\n    FROM \"ops\".\"main\".\"schema_changes\"\n    WHERE written_at > current_timestamp - INTERVAL 30 DAY\n  ),\n  renames AS (\n    SELECT source_id, old_name, table_name AS new_name, written_at FROM \"ops\".\"main\".\"schema_changes\"\n    WHERE code = 'table_relabelled' AND old_name IS NOT NULL\n      AND written_at > current_timestamp - INTERVAL 30 DAY\n  ),\n  shown AS (\n    SELECT r.*, coalesce(h2.new_name, h1.new_name, r.table_name) AS shown_name\n    FROM rows r\n    LEFT JOIN renames h1 ON h1.source_id = r.source_id AND h1.old_name = r.table_name\n      AND h1.written_at >= r.written_at\n    LEFT JOIN renames h2 ON h2.source_id = h1.source_id AND h2.old_name = h1.new_name\n      AND h2.written_at >= h1.written_at\n  )\n  SELECT source_id, shown_name AS table_name, epoch(written_at) AS at_s, action, dry_run, status,\n         detail, effect, column_name, kind, actor, run_id\n  FROM shown\n  QUALIFY row_number() OVER (PARTITION BY source_id, shown_name ORDER BY written_at DESC) <= 20\n  ORDER BY written_at DESC",
+      "source": "\n  WITH rows AS (\n    SELECT source_id, coalesce(inputs ->> 'table', result ->> 'table') AS table_name, written_at,\n           action, dry_run, result ->> 'status' AS status, result ->> 'detail' AS detail,\n           NULL::VARCHAR AS effect, NULL::VARCHAR AS column_name, 'action' AS kind,\n           coalesce(started_by, token_user) AS actor, run_id\n    FROM \"ops\".\"main\".\"audit\"\n    WHERE written_at > current_timestamp - INTERVAL 30 DAY\n      AND coalesce(inputs ->> 'table', result ->> 'table') IS NOT NULL AND source_id = 'phase2'\n      -- a run that also wrote a schema change (a followed rename) shows once, as the change\n      AND run_id NOT IN (SELECT run_id FROM \"ops\".\"main\".\"schema_changes\" WHERE run_id IS NOT NULL\n                           AND written_at > current_timestamp - INTERVAL 31 DAY)\n    UNION ALL\n    SELECT source_id, table_name, written_at, code, false, 'done', detail, effect, column_name, 'schema',\n           NULL, run_id\n    FROM \"ops\".\"main\".\"schema_changes\"\n    WHERE written_at > current_timestamp - INTERVAL 30 DAY AND source_id = 'phase2'\n  ),\n  renames AS (\n    SELECT source_id, old_name, table_name AS new_name, written_at FROM \"ops\".\"main\".\"schema_changes\"\n    WHERE code = 'table_relabelled' AND old_name IS NOT NULL\n      AND written_at > current_timestamp - INTERVAL 30 DAY AND source_id = 'phase2'\n  ),\n  shown AS (\n    SELECT r.*, coalesce(h2.new_name, h1.new_name, r.table_name) AS shown_name\n    FROM rows r\n    LEFT JOIN renames h1 ON h1.source_id = r.source_id AND h1.old_name = r.table_name\n      AND h1.written_at >= r.written_at\n    LEFT JOIN renames h2 ON h2.source_id = h1.source_id AND h2.old_name = h1.new_name\n      AND h2.written_at >= h1.written_at\n  )\n  SELECT source_id, shown_name AS table_name, epoch(written_at) AS at_s, action, dry_run, status,\n         detail, effect, column_name, kind, actor, run_id\n  FROM shown\n  QUALIFY row_number() OVER (PARTITION BY source_id, shown_name ORDER BY written_at DESC) <= 20\n  ORDER BY written_at DESC"
+    },
+    "schemaChanges": {
+      "columns": [
+        "source_id",
+        "changes"
+      ],
+      "all": "\n  SELECT source_id, count(*)::INTEGER AS changes FROM \"ops\".\"main\".\"schema_changes\"\n  WHERE written_at > current_timestamp - INTERVAL 7 DAY\n  GROUP BY source_id",
+      "source": "\n  SELECT source_id, count(*)::INTEGER AS changes FROM \"ops\".\"main\".\"schema_changes\"\n  WHERE written_at > current_timestamp - INTERVAL 7 DAY AND source_id = 'phase2'\n  GROUP BY source_id"
+    },
+    "schemaChangesOld": {
+      "columns": [
+        "source_id",
+        "changes"
+      ],
+      "all": "\n  SELECT NULL::VARCHAR AS source_id, NULL::INTEGER AS changes WHERE false",
+      "source": "\n  SELECT NULL::VARCHAR AS source_id, NULL::INTEGER AS changes WHERE false"
+    },
+    "tableHistoryOld": {
+      "columns": [
+        "source_id",
+        "table_name",
+        "at_s",
+        "action",
+        "dry_run",
+        "status",
+        "detail",
+        "effect",
+        "column_name",
+        "kind",
+        "actor",
+        "run_id"
+      ],
+      "all": "\n  WITH rows AS (\n    SELECT source_id, coalesce(inputs ->> 'table', result ->> 'table') AS table_name, written_at,\n           action, dry_run, result ->> 'status' AS status, result ->> 'detail' AS detail,\n           NULL::VARCHAR AS effect, NULL::VARCHAR AS column_name, 'action' AS kind,\n           coalesce(started_by, token_user) AS actor, run_id\n    FROM \"ops\".\"main\".\"audit\"\n    WHERE written_at > current_timestamp - INTERVAL 30 DAY\n      AND coalesce(inputs ->> 'table', result ->> 'table') IS NOT NULL\n  ),\n  renames AS (\n    SELECT NULL::VARCHAR AS source_id, NULL::VARCHAR AS old_name, NULL::VARCHAR AS new_name,\n           NULL::TIMESTAMPTZ AS written_at WHERE false\n  ),\n  shown AS (\n    SELECT r.*, coalesce(h2.new_name, h1.new_name, r.table_name) AS shown_name\n    FROM rows r\n    LEFT JOIN renames h1 ON h1.source_id = r.source_id AND h1.old_name = r.table_name\n      AND h1.written_at >= r.written_at\n    LEFT JOIN renames h2 ON h2.source_id = h1.source_id AND h2.old_name = h1.new_name\n      AND h2.written_at >= h1.written_at\n  )\n  SELECT source_id, shown_name AS table_name, epoch(written_at) AS at_s, action, dry_run, status,\n         detail, effect, column_name, kind, actor, run_id\n  FROM shown\n  QUALIFY row_number() OVER (PARTITION BY source_id, shown_name ORDER BY written_at DESC) <= 20\n  ORDER BY written_at DESC",
+      "source": "\n  WITH rows AS (\n    SELECT source_id, coalesce(inputs ->> 'table', result ->> 'table') AS table_name, written_at,\n           action, dry_run, result ->> 'status' AS status, result ->> 'detail' AS detail,\n           NULL::VARCHAR AS effect, NULL::VARCHAR AS column_name, 'action' AS kind,\n           coalesce(started_by, token_user) AS actor, run_id\n    FROM \"ops\".\"main\".\"audit\"\n    WHERE written_at > current_timestamp - INTERVAL 30 DAY\n      AND coalesce(inputs ->> 'table', result ->> 'table') IS NOT NULL AND source_id = 'phase2'\n  ),\n  renames AS (\n    SELECT NULL::VARCHAR AS source_id, NULL::VARCHAR AS old_name, NULL::VARCHAR AS new_name,\n           NULL::TIMESTAMPTZ AS written_at WHERE false\n  ),\n  shown AS (\n    SELECT r.*, coalesce(h2.new_name, h1.new_name, r.table_name) AS shown_name\n    FROM rows r\n    LEFT JOIN renames h1 ON h1.source_id = r.source_id AND h1.old_name = r.table_name\n      AND h1.written_at >= r.written_at\n    LEFT JOIN renames h2 ON h2.source_id = h1.source_id AND h2.old_name = h1.new_name\n      AND h2.written_at >= h1.written_at\n  )\n  SELECT source_id, shown_name AS table_name, epoch(written_at) AS at_s, action, dry_run, status,\n         detail, effect, column_name, kind, actor, run_id\n  FROM shown\n  QUALIFY row_number() OVER (PARTITION BY source_id, shown_name ORDER BY written_at DESC) <= 20\n  ORDER BY written_at DESC"
     },
     "logsSetting": {
       "columns": [

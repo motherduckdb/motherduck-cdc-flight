@@ -683,7 +683,7 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
         assert again == []  # idempotent: nothing on a current schema
     screens = every(path)
     assert screens.pop("statusAsOf") == [{"as_of_at_s": None}]  # an aggregate: no status yet
-    assert len(screens.pop("opsColumns")) == 18  # the probe: every optional column exists
+    assert len(screens.pop("opsColumns")) == 19  # the probe: every optional column exists
     assert all(rows == [] for rows in screens.values())
 
 
@@ -2513,7 +2513,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
             deploy_dive.create_schema(con)
     _, rows = read(full, "opsColumns")
     names = {r["col"] for r in rows}
-    assert len(names) == 18  # every optional column is one the deploy creates
+    assert len(names) == 19  # every optional column is one the deploy creates
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{old}' AS cdc_ops")
         con.execute("USE cdc_ops")
@@ -3072,3 +3072,93 @@ def test_the_setup_view_counts_starts_backfills_copied(tmp_path, monkeypatch):
     assert counts(("public.a", "published"), source="dropped") == (1, 2, True)
     assert counts(("public.b", "abandoned"), source="dropped") == (1, 2, False)
     assert "cdc_deploy" not in SNAPSHOT["queries"]["setupStatus"]["all"]
+
+
+def test_the_history_shows_followed_schema_changes_under_the_tables_current_name(tmp_path):
+    """The drawer's History unions cdc_ops.schema_changes with the audit rows. A followed rename
+    (s.t renamed to s.u, then to s.v) keeps the table's earlier rows under its current name, but a
+    new table created later under an old name keeps its own rows. A follow-rename run that wrote
+    the relabel shows once, as the change; a refused one stays an action row. An ops db without
+    the table reads the audit rows only. The source page counts the last 7 days' changes."""
+    from cdc_flight.deploy import deploy_dive
+
+    path = tmp_path / "ops.duckdb"
+    now = datetime.now(timezone.utc)
+
+    def at(minutes):
+        return now - timedelta(minutes=minutes)
+
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        audit = [
+            # (minutes ago, table, action, status, run_id)
+            (60, "s.t", "pause", "done", "a1"),  # before both renames: shows under s.v
+            (40, "s.u", "resume", "done", "a2"),  # between them: shows under s.v
+            (35, "s.u", "follow-rename", "done", "rel2"),  # wrote the second relabel: shown once
+            (34, "s.u", "follow-rename", "refused", "ref1"),  # refused: stays an action row
+            (10, "s.t", "pause", "done", "a3"),  # a new s.t, after the rename: stays under s.t
+        ]
+        for minutes, table, action, status, run_id in audit:
+            con.execute(
+                "INSERT INTO cdc_ops.main.audit (source_id,run_id,written_at,action,inputs,dry_run,"
+                "result,token_user) VALUES ('shop',?,?,?,?,false,?,'owner@example.com')",
+                [
+                    run_id,
+                    at(minutes),
+                    action,
+                    json.dumps({"table": table}),
+                    json.dumps({"status": status, "table": table}),
+                ],
+            )
+        changes = [
+            # (minutes ago, table, code, column, old_name, run_id)
+            (50, "s.u", "table_relabelled", None, "s.t", "rel1"),
+            (45, "s.u", "column_retyped", "amount", None, "w1"),
+            (30, "s.v", "table_relabelled", None, "s.u", "rel2"),
+            (
+                60 * 24 * 8,
+                "s.v",
+                "column_retyped",
+                "old",
+                None,
+                "w0",
+            ),  # 8 days: History, not the count
+        ]
+        for minutes, table, code, column, old, run_id in changes:
+            con.execute(
+                "INSERT INTO cdc_ops.main.schema_changes (source_id,table_name,relation_id,"
+                "written_at,code,column_name,detail,effect,run_id,old_name) "
+                "VALUES ('shop',?,7,?,?,?,'d','e',?,?)",
+                [table, at(minutes), code, column, run_id, old],
+            )
+    _, rows = read(path, "tableHistory")
+    by_table = {}
+    for row in rows:
+        by_table.setdefault(row["table_name"], []).append(
+            (row["kind"], row["action"], row["status"])
+        )
+    assert sorted(by_table["s.v"]) == sorted(
+        [
+            ("action", "pause", "done"),  # a1, two hops
+            ("action", "resume", "done"),  # a2, one hop
+            ("action", "follow-rename", "refused"),  # ref1, one hop; rel2's audit row is gone
+            ("schema", "table_relabelled", "done"),  # rel1 (under s.u at the time: one hop)
+            ("schema", "column_retyped", "done"),  # w1, one hop
+            ("schema", "table_relabelled", "done"),  # rel2
+            ("schema", "column_retyped", "done"),  # w0, already s.v
+        ]
+    )
+    assert by_table["s.t"] == [("action", "pause", "done")]  # the new s.t's own row
+    assert set(by_table) == {"s.v", "s.t"}
+    schema = [r for r in rows if r["kind"] == "schema" and r["action"] == "column_retyped"]
+    assert {(r["column_name"], r["detail"], r["effect"], r["actor"]) for r in schema} == {
+        ("amount", "d", "e", None),
+        ("old", "d", "e", None),
+    }
+    _, counted = read(path, "schemaChanges")
+    assert counted == [{"source_id": "shop", "changes": 3}]  # 7 days: not the 8-day-old one
+    # An ops db from before the table: the audit rows only, under the names they were written.
+    _, old_rows = read(path, "tableHistoryOld")
+    assert {r["kind"] for r in old_rows} == {"action"} and len(old_rows) == 5
+    assert read(path, "schemaChangesOld")[1] == []

@@ -48,6 +48,7 @@ const SQL: [string, Name][] = [
   [Q.sourceStatus(Q.ALL), 'sourceStatus'],
   [Q.tableStatus(Q.ALL, new Set()), 'tableStatus'],
   [Q.tableHistory(Q.ALL), 'tableHistory'],
+  [Q.tableHistory(Q.ALL, new Set()), 'tableHistory'], // the probe answered nothing: audit rows only
   [Q.sourceSlots(Q.ALL), 'sourceSlots'],
 ];
 const nameOf = (sql: string): Name => SQL.find(([s]) => s === sql)?.[1] ?? 'other';
@@ -403,4 +404,15 @@ test('the links into Logs: the Source page and its Pipeline runs, and the drawer
   });
   assert.match(drawer, /Log lines for this table, last 24 h/);
   assert.match(drawer, /This run’s lines/);
+});
+
+test('the History shows a followed schema change by its approved texts, with no actor', () => {
+  const hist = [
+    { source_id: 'shop', table_name: 'public.orders', at_s: 2, kind: 'schema', action: 'column_retyped', dry_run: false, status: 'done', actor: null, column_name: 'amount', detail: 'type changed from numeric(10,2) to numeric(12,2) in the source table', effect: "the replica table's column changed from DECIMAL(10,2) to DECIMAL(12,2) in place; its values are kept. No resync needed.", run_id: 'w1' },
+    { source_id: 'shop', table_name: 'public.orders', at_s: 1, kind: 'schema', action: 'table_relabelled', dry_run: false, status: 'done', actor: null, column_name: null, detail: "source table renamed from 'public.old' to 'public.orders'", effect: 'the replica table was renamed to match. No resync needed.', run_id: 'r1' },
+  ];
+  const html = render('drawer', { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] }, tableHistory: { data: hist } }).replace(/&quot;/g, '"').replace(/&#x27;/g, "'");
+  assert.match(html, /Column 'amount': type changed from numeric\(10,2\) to numeric\(12,2\) in the source table; the replica table's column changed/);
+  assert.match(html, /Source table renamed from 'public\.old' to 'public\.orders'; the replica table was renamed to match\. No resync needed\./);
+  assert.doesNotMatch(html, /someone|column_retyped|table_relabelled/);
 });

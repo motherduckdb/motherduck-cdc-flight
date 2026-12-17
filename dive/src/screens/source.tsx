@@ -2,8 +2,8 @@
 // retention, setup check and danger zone (read-only until phase 2 brings the actions).
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
-import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useOpenLogs, Available, OutLink, useTableStatus, useView, waitFor } from '../kit';
-import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow } from '../model';
+import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useOpenLogs, Available, OutLink, useSchemaChanges, useTableStatus, useView, waitFor } from '../kit';
+import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, SCHEMA_CHANGES_LABEL, schemaChangesValue, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow } from '../model';
 import { OWNER } from '../owner';
 import { packageHead, UPGRADE_URL, type SourcePackage } from '../release';
 import * as Q from '../queries';
@@ -25,6 +25,7 @@ export function SourcePage() {
   const standby = useSourceStandby();
   const packages = usePackages(); // never waited for: the line shows once it answers
   const runs = useRows(Q.lastRuns(Q.ALL)); // never waited for: the links show once it answers
+  const changes = useSchemaChanges(); // never waited for: the count shows once it answers
   const openLogs = useOpenLogs();
   const [dangerOpen, setDangerOpen] = useState<boolean | null>(null);
   const s = src.rows.map(sourceRow).find((x) => x.source_id === v.source);
@@ -66,6 +67,7 @@ export function SourcePage() {
           <LastSync s={s} failed />
           {OWNER ? <span>Owner <strong style={{ color: INK, fontWeight: 600 }}>{who(OWNER)}</strong></span> : null}
           {pkg ? <PackageLine p={pkg} /> : null}
+          <span>{SCHEMA_CHANGES_LABEL} <strong style={{ color: INK, fontWeight: 600 }}>{schemaChangesValue(changes.get(s.source_id) ?? 0)}</strong></span>
           <button type="button" className="linkish" onClick={() => openLogs(s.source_id)}>Logs</button>
         </div>
       </div>
