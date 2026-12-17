@@ -178,5 +178,9 @@
     "nodeid": "tests/test_bc_era.py::test_bc_values_reach_the_mirror_on_both_paths[motherduck-timestamp-rev2]",
     "observed_seconds": 6.2,
     "reason": "BC timestamps keep their era (released versions stored them as AD from the log on MotherDuck)."
+  },
+  {
+    "nodeid": "tests/test_type_widening.py::test_a_widening_commits_with_its_batch_in_one_transaction[motherduck]",
+    "reason": "Type widening: ALTER SET DATA TYPE, MERGE and checkpoint commit or roll back as one MotherDuck transaction."
   }
 ]
