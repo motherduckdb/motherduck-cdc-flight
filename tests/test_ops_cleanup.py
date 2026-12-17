@@ -62,6 +62,7 @@ def seed(con):
                 "flights": [("command", "ingest")],
                 "alert_state": [("alert_key", f"k|{source}"), ("episode", 1)],
                 "backfill_status": [("generation_id", "g")],
+                "backfill_lanes": [("lane_id", "run-0")],
                 "alert_settings": [("rule", "*")],
                 "alert_observations": [("alert_key", f"k|{source}")],
             }.get(table, [])
