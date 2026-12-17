@@ -29,6 +29,7 @@ from cdc_flight.core.runtime.config import ApplyConfig, IngestConfig
 from cdc_flight.core.runtime.duck_views import registered
 from cdc_flight.source import Source
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
+from cdc_flight.sources.postgres.chunks import output_text
 from cdc_flight.sources.postgres.pgoutput import Cell, Event, Relation, normalize
 from cdc_flight.sources.postgres.preflight import (
     FAILOVER_AURORA,
@@ -734,7 +735,7 @@ def assert_mirror_equals_source(apply, source, table):
     schema, name = table.split(".")
     rows = source.execute(
         sql.SQL("SELECT {} FROM {}").format(
-            sql.SQL(",").join(sql.SQL("{}::text").format(sql.Identifier(c.name)) for c in columns),
+            sql.SQL(",").join(output_text(c.name) for c in columns),
             sql.Identifier(schema, name),
         )
     )
