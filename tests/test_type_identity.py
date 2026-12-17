@@ -62,9 +62,9 @@ def descriptor(oid, typmod):
         ((TEXT_ARRAY, -1), (TEXT, -1), True),
         ((NUMERIC, -1), (TEXT, -1), True),
         ((NUMERIC, -1), (VARCHAR, -1), True),
-        ((INET, -1), (TEXT, -1), True),
         ((UUID, -1), (TEXT, -1), True),
-        ((INET, -1), (VARCHAR, 24), False),  # a limited varchar may truncate
+        ((INET, -1), (TEXT, -1), False),  # the retype adds a host address's mask
+        ((UUID, -1), (VARCHAR, 24), False),  # a limited varchar may truncate
         ((NUMERIC_ARRAY, -1), (TEXT, -1), False),  # not probed
         ((TEXT, -1), (INET, -1), False),  # the other way parses
     ],
@@ -214,10 +214,9 @@ TEXT_PAIRS = {
         "'1234567890123456789012345678901234567890.0123456789'",
         "'-1234567890123456789012345678901234567890.0123456789'",
     ),
-    "ip": ("inet", "varchar", "'192.168.0.1/24'", "'not an address'"),
     "u": ("uuid", "text", "'A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'", "'no uuid'"),
 }
-TEXT_IN_BOTH = ("n", "nw", "nf", "ip")
+TEXT_IN_BOTH = ("n", "nw", "nf")
 
 
 def kept_end_to_end(schema_source, revision, pairs, name, update):  # noqa: F811
@@ -308,6 +307,61 @@ def test_a_retype_to_text_of_a_column_already_text_applies_with_no_hold(
     pairs = TEXT_PAIRS if revision == "text" else {c: TEXT_PAIRS[c] for c in TEXT_IN_BOTH}
     update = "n = '1.0'" if revision == "native" else "ia = 'changed'"
     kept_end_to_end(schema_source, revision, pairs, f"t_text_{revision}", update)
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("stores", ["local"], indirect=True)
+@pytest.mark.parametrize("revision", ["text", "native"])
+def test_an_inet_retyped_to_text_holds(stores, schema_source, revision):  # noqa: F811
+    """inet's mirror column holds its text form, but PostgreSQL's retype to text adds a host
+    address's mask (192.168.1.5 becomes 192.168.1.5/32): the values changed, so the table holds
+    type_changed, under both revisions, and the mirror keeps its old values."""
+    from test_native_types_pg import stamp
+    from test_table_hold import add_to_publication, ingest_once
+
+    from cdc_flight.core.actions.membership import add_table
+
+    source, ingest, log, backfill, apply = schema_source
+    name = f"t_inet_{revision}"
+    table = f"{source.schema}.{name}"
+    source.execute(f"CREATE TABLE {name} (id int PRIMARY KEY, ip inet)")
+    source.execute(f"ALTER TABLE {name} REPLICA IDENTITY FULL")
+    source.execute(f"INSERT INTO {name} VALUES (1, '192.168.1.5'), (2, '::1'), (3, '10.0.0.0/8')")
+    add_to_publication(source, ingest, name)
+    ingest_once(ingest, log)
+    if revision == "native":
+        stamp(log)
+        log.forget()
+    added = add_table(log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter())
+    assert added.status in ("added", "adopted"), added
+    backfill.requested_types = "text" if revision == "text" else None
+    assert drive(backfill, table, ingest, log).status == "published"
+    m = apply.mirror
+
+    def mirrored():
+        return apply.con.execute(
+            f'SELECT id, ip FROM {m}."{source.schema}"."{name}" ORDER BY id'
+        ).fetchall()
+
+    before = mirrored()
+    source.execute(f"ALTER TABLE {name} ALTER COLUMN ip TYPE text")
+    assert [r[0] for r in source.execute(f"SELECT ip FROM {name} ORDER BY id")] == [
+        "192.168.1.5/32",
+        "::1/128",
+        "10.0.0.0/8",
+    ]
+    (entries,) = type_identity.report(apply, source.con, adapter=PostgresAdapter()).values()
+    assert [(e["column"], e["verdict"]) for e in entries] == [("ip", "holds")]
+    source.execute(f"INSERT INTO {name} VALUES (4, 'after')")
+    ingest_once(ingest, log)
+    result = apply.apply_table(table, "inet")
+    assert result.status == "needs_action", result
+    relation_id, _ = apply.registered(table)
+    (code,) = apply.execute(
+        "SELECT hold_code FROM {m}apply_state WHERE relation_id=?", [relation_id]
+    ).fetchone()
+    assert code == "type_changed"
+    assert mirrored() == before  # nothing past the retype applied
 
 
 @pytest.mark.parametrize(

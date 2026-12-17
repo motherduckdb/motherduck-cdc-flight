@@ -214,9 +214,10 @@ _INT_ARRAY_WIDTH = {1005: 2, 1007: 4, 1016: 8}  # int2[], int4[], int8[]
 _PRECISION_KEPT = frozenset((1114, 1184, 1083))
 # Source types whose mirror column already holds PostgreSQL's text form, and whose text a
 # retype to text keeps exactly under any session settings (probed): int4[] and text[] (as text
-# under type mapping revision 1), numeric (unconstrained, or too wide for DECIMAL), inet and uuid
-# (as text under revision 1). Where the mirror type differs, a retype is a widening instead.
-_TEXT_KEPT = frozenset((1007, 1009, 1700, 869, 2950))
+# under type mapping revision 1), numeric (unconstrained, or too wide for DECIMAL) and uuid (as
+# text under revision 1). Where the mirror type differs, a retype is a widening instead. Not
+# inet: its retype to text adds a host address's mask (192.168.1.5 becomes 192.168.1.5/32).
+_TEXT_KEPT = frozenset((1007, 1009, 1700, 2950))
 
 
 def _precision_kept(old, new):
