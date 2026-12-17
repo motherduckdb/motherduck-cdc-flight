@@ -514,3 +514,58 @@ def test_resync_all_with_lanes_follows_the_table_action_chart(
     capsys.readouterr()
     go(h, trigger=Trigger(), run=Run(), action="resync-all", preview_id=would["preview_id"])
     assert not drift("table-action", capsys.readouterr().out, required=["claim", "trigger"])
+
+
+@LOCAL
+def test_a_cut_queue_counts_only_what_started_and_asks_for_a_repeat(
+    stores,
+    tmp_path,
+    ops_db,  # noqa: F811
+    monkeypatch,
+):
+    """A lane's queue that wouldn't fit is cut (no new text): S15 counts the tables actually
+    queued, and the rest wait for a repeat ("resync-all again")."""
+    h = Harness(stores, tmp_path)
+    four_need_a_resync(h, monkeypatch)
+    lanes_on(h, ops_db)
+    monkeypatch.setattr(af, "queue_fits", lambda queue: len(queue) == 0)  # heads only
+    would = go(h, dry_run="1", action="resync-all")
+    assert would["detail"] == lanes.DRY_RUN.format(n=2, lanes=2) and would["remaining"] == 2
+    assert would["next_steps"] == ["resync-all again"]
+    trigger = Trigger()
+    out = go(h, trigger=trigger, action="resync-all", preview_id=would["preview_id"])
+    assert out["detail"] == "Started 2 rebuilds." and out["remaining"] == 2
+    assert out["next_steps"] == ["resync-all again"]
+    assert [o["CDC_BACKFILL_QUEUE"] for _, o in trigger.calls] == ["", ""]
+
+
+def test_a_lane_whose_row_was_never_written_hands_off_as_usual(stores, ops_db, monkeypatch):  # noqa: F811
+    """R2: the row insert is best effort, so a lane may run with no row. It isn't "ended" (the
+    hand-off goes ahead), and the row updates are no-ops."""
+    at = _ops_at(ops_db)
+    lanes.record_start(*at, since=SINCE, lanes={})  # the table exists; this lane's row doesn't
+
+    class Config:
+        database, source_id = "x", "src"
+
+    monkeypatch.setattr(cli, "OPS_DATABASE", lambda: "cdc_ops")
+    env = {
+        "MOTHERDUCK_FLIGHT_ID": SELF_ID,
+        "CDC_BACKFILL_QUEUE": "public.b,public.c",
+        "CDC_BACKFILL_LANE_SINCE": SINCE,
+        "CDC_BACKFILL_LANE_ID": "lost:0",
+    }
+    chain = BackfillChain.from_env("public.a", env)  # as the Flight builds it (keys carried)
+    pair = cli.lane_record(ops_db, Config(), chain)
+    assert pair[0]() is False
+    calls = []
+    monkeypatch.setattr(cli, "run_flight", lambda con, target, o: calls.append(o) or ("r", 1))
+    handed = cli.lane_next(
+        chain, {"public.b", "public.c"}, object(), "published", None, False, None, (SystemExit,),
+        lambda t: False, pair,
+    )  # fmt: skip
+    assert handed == ("handed_off", "public.b") and len(calls) == 1
+    assert calls[0]["CDC_BACKFILL_LANE_ID"] == "lost:0"
+    assert row(ops_db, "backfill_lanes") == []
+    assert lanes.record_handoff(*at, "lost:0", "empty", None) == "written"  # a no-op UPDATE
+    assert row(ops_db, "backfill_lanes") == []
