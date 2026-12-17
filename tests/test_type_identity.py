@@ -206,10 +206,18 @@ TEXT_PAIRS = {
     "ia": ("int4[]", "text", "'{1,-2,NULL}'", "'any text'"),
     "ta": ("text[]", "text", """'{"a b",NULL,"x,y"}'""", "'{\"not\",an array'"),
     "n": ("numeric", "text", "'12345678901234567890.123456789012345678901'", "'NaN-ish'"),
+    # Wider than DECIMAL's 38 digits, so text in the mirror too: its trailing zeros are kept.
+    "nw": ("numeric(50,10)", "text", "'1.5'", "'1.5000000000'"),
+    "nf": (
+        "numeric(50,10)",
+        "text",
+        "'1234567890123456789012345678901234567890.0123456789'",
+        "'-1234567890123456789012345678901234567890.0123456789'",
+    ),
     "ip": ("inet", "varchar", "'192.168.0.1/24'", "'not an address'"),
     "u": ("uuid", "text", "'A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'", "'no uuid'"),
 }
-TEXT_IN_BOTH = ("n", "ip")
+TEXT_IN_BOTH = ("n", "nw", "nf", "ip")
 
 
 def kept_end_to_end(schema_source, revision, pairs, name, update):  # noqa: F811
