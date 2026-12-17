@@ -27,6 +27,8 @@ EXPECTED = {
     "run_logs",  # written only when a stub baked logs on, created empty here
     "deleted_sources",  # written only by delete-source, created empty here
     "setup",  # written only by the Setup Flight, created empty here
+    "schema_changes",  # no writer yet (schema phase 1), created empty here
+    "backfill_lanes",  # no writer yet (slot-loss A-2), created empty here
 }
 CONFIG = SimpleNamespace(database="memory", source_id="fresh")
 
