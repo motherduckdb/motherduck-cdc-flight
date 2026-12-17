@@ -66,6 +66,7 @@ from cdc_flight.core.log.unit_store import (
     stored_binding,
 )
 from cdc_flight.core.runtime.config import IngestConfig, quoted
+from cdc_flight.core.runtime.duck_views import registered
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
 logger = logging.getLogger("cdc_flight.ingest_log2")
@@ -2228,13 +2229,10 @@ class IngestLog2(LogBase):
                     v3 = self.config.format_version == 3
                     if day not in {r["day"] for r in days.values() if r["status"] != "dropped"}:
                         empty = (f3.FRAME_SCHEMA if v3 else FRAME_SCHEMA).empty_table()
-                        self.con.register("cdc_v2_empty", empty)
-                        try:
+                        with registered(self.con, "cdc_v2_empty", empty):
                             self.execute(
                                 f"CREATE TABLE {{s}}frames_v2_{day} AS SELECT * FROM cdc_v2_empty"
                             )
-                        finally:
-                            self.con.unregister("cdc_v2_empty")
                     elif v3:
                         # A day begun in format 2 gains format 3's column before its first
                         # format-3 row (readers project NULL for a day without it).
@@ -2247,13 +2245,10 @@ class IngestLog2(LogBase):
                         raise ValueError("fresh chunks are not in source order")
                     upload = pa.concat_tables([c.table for c in fresh])
                     name = "cdc_v2_" + uuid.uuid4().hex
-                    self.con.register(name, upload)
-                    try:
+                    with registered(self.con, name, upload):
                         self.execute(
                             f"INSERT INTO {{s}}frames_v2_{day} BY NAME SELECT * FROM {name}"
                         )
-                    finally:
-                        self.con.unregister(name)
                     self._insert("chunks_v2", CHUNK_TYPES, [_chunk_row(c, day) for c in fresh])
                     self._insert("descriptors_v2", DESCRIPTOR_TYPES, list(fresh_desc.values()))
                     for (oid, version, key_hash, digest), names in fresh_exclusions.items():

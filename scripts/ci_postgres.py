@@ -47,6 +47,7 @@ CORE_PG_FILES = {
         "ops/releases.py",
         "ops/tables_cli.py",  # connects to the source: type identity and add/remove
         "runtime/config.py",
+        "runtime/duck_views.py",  # ingest registers its frame uploads through it
         "runtime/explain.py",  # reads pg_class.reltuples on the source connection
         "runtime/fdwait.py",  # every wait on the replication connection and the tunnel's sockets
         "runtime/runtime.py",
