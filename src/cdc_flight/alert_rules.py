@@ -14,12 +14,14 @@ RULES = {
     "ingest_absent": (PAGE, 5.0, "x interval"),
     "wal_retained": (PAGE, 0.5, "fraction of the WAL limit"),
     "wal_retained_bytes": (PAGE, 50.0, "GiB, when the WAL limit is unset"),
+    "wal_time_to_loss_page": (PAGE, 4.0, "hours until the slot reaches its WAL limit"),
     "slot_lost": (PAGE, None, None),
     "mirror_behind_page": (PAGE, 60.0, "minutes"),
     "recovery_stuck": (PAGE, 6.0, "hours"),
     # notify
     "new_epoch": (NOTIFY, None, None),
     "ingest_failing": (NOTIFY, 3.0, "runs"),
+    "wal_time_to_loss": (NOTIFY, 24.0, "hours until the slot reaches its WAL limit"),
     "mirror_behind": (NOTIFY, 15.0, "minutes"),
     "table_needs_action": (NOTIFY, 0.0, "minutes"),
     "table_held": (NOTIFY, 15.0, "minutes"),
@@ -28,6 +30,7 @@ RULES = {
     "backfill_stalled": (NOTIFY, 60.0, "minutes"),
     "replica_heartbeat": (NOTIFY, 3.0, "x heartbeat interval"),
     "replica_lag": (NOTIFY, 5.0, "minutes"),
+    "replica_feedback_off": (NOTIFY, None, None),
     "paused_expiring": (NOTIFY, 24.0, "hours"),
     "flight_missing": (NOTIFY, None, None),
     "flight_stuck": (NOTIFY, 10.0, "minutes past max runtime"),
@@ -50,6 +53,9 @@ RULE_KIND = {
     "wal_retained": "postgres",
     "wal_retained_bytes": "postgres",
     "slot_lost": "postgres",
+    "wal_time_to_loss": "postgres",
+    "wal_time_to_loss_page": "postgres",
+    "replica_feedback_off": "postgres",
 }
 # The type a source with no recorded kind is (cdc_ops.sources.source_kind NULL or missing).
 DEFAULT_KIND = "postgres"
