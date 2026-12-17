@@ -410,3 +410,37 @@ def test_cleanup_release_count_is_history_only_and_heals_an_old_schema(stores, t
         == "written"
     )
     assert len(row(ops_db, "ingest_runs")) == len(runs)
+
+
+@pytest.mark.parametrize("stores", ["local"], indirect=True)
+def test_the_runs_followed_schema_changes_are_written_with_it(stores, tmp_path, ops_db):  # noqa: F811
+    """Apply.schema_changes reach cdc_ops.schema_changes in one more INSERT, only when the run
+    followed any; a run that followed none writes nothing there."""
+    h = v2_harness(stores, tmp_path)
+    change = dict(
+        relation_id=7,
+        table_name="public.items",
+        run_id="r1",
+        code="column_retyped",
+        column_name="amount",
+        detail="type changed from numeric(10,2) to numeric(12,2) in the source table",
+        effect=(
+            "the replica table's column changed from DECIMAL(10,2) to DECIMAL(12,2) in place; "
+            "its values are kept. No resync needed."
+        ),
+    )
+    ops_apply.report_apply(ops_db, h.config, "r-", [], format_version=2)  # creates the tables
+    con = Statements(ops_db)
+    ops_apply.report_apply(con, h.config, "r0", [], format_version=2)
+    quiet = len([s for s in con.seen if "duckdb_" not in s])
+    assert row(ops_db, "schema_changes") == []
+    con = Statements(ops_db)
+    written = ops_apply.report_apply(
+        con, h.config, "r1", [], format_version=2, schema_changes=[change]
+    )
+    assert written == "written"
+    assert len([s for s in con.seen if "duckdb_" not in s]) == quiet + 1
+    (stored,) = row(ops_db, "schema_changes")
+    assert stored["written_at"] is not None and stored["old_name"] is None
+    assert {k: stored[k] for k in change} == change
+    assert stored["source_id"] == h.config.source_id

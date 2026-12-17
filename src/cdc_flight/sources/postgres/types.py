@@ -242,6 +242,55 @@ def type_kept(old, new):
     )
 
 
+_NUMERIC, _DATE, _TIMESTAMP = 1700, 1082, 1114
+# The digits an integer type needs before the point (int2, int4, int8).
+_INT_DIGITS = {21: 5, 23: 10, 20: 19}
+# Source types whose PostgreSQL text equals DuckDB's VARCHAR cast of their mirror value under
+# any session settings (probed on both type mapping revisions): a column of one of them
+# retyped to text widens in place. Dates, timestamps, intervals, floats, bytea and revision-2
+# arrays aren't here: their text depends on the ALTER's session or differs.
+_TEXT_WIDENS = frozenset({21, 23, 20, _NUMERIC, 16, 1083, 2950, 114, 3802, 869})
+
+
+def _numeric_digits(typmod):
+    """(precision, scale) of a constrained numeric's typmod, else None."""
+    if typmod < 4:
+        return None
+    return ((typmod - 4) >> 16) & 0xFFFF, (((typmod - 4) & 0x7FF) ^ 1024) - 1024
+
+
+def type_widens(old, new, key=False):
+    """`new`'s mirror type when the mirror column can change from `old`'s in place with every
+    value kept (dev-docs/apply.md, type widening), else None: a numeric with no fewer digits
+    before or after the point, an integer to a numeric that holds it, a numeric or integer to
+    unconstrained numeric, date to timestamp, or a type in _TEXT_WIDENS to text or unlimited
+    varchar. Only where the mirror type changes (otherwise type_kept decides), and never a key
+    column (DuckDB refuses to retype one). `old` and `new` are Columns (dtype, OID, typmod)."""
+    if key or old.dtype == new.dtype:
+        return None
+    if new.type_oid == _NUMERIC:
+        before = _numeric_digits(old.typmod) if old.type_oid == _NUMERIC else None
+        after = _numeric_digits(new.typmod)
+        if after is None:  # unconstrained numeric, a VARCHAR mirror column
+            whole = old.type_oid in _INT_WIDTH or (
+                old.type_oid == _NUMERIC and old.dtype.startswith("DECIMAL")
+            )
+            return new.dtype if whole else None
+        if not new.dtype.startswith("DECIMAL"):
+            return None
+        if old.type_oid in _INT_DIGITS:
+            return new.dtype if after[0] - after[1] >= _INT_DIGITS[old.type_oid] else None
+        if before is not None and old.dtype.startswith("DECIMAL"):
+            widened = after[0] - after[1] >= before[0] - before[1] and after[1] >= before[1]
+            return new.dtype if widened else None
+        return None
+    if old.type_oid == _DATE and new.type_oid == _TIMESTAMP:
+        return new.dtype
+    if new.type_oid == _TEXT or (new.type_oid == _VARCHAR and new.typmod == -1):
+        return new.dtype if old.type_oid in _TEXT_WIDENS else None
+    return None
+
+
 NEGATIVE_ZERO = "-0"  # PostgreSQL's text for float -0 (any extra_float_digits)
 
 
@@ -275,6 +324,9 @@ class PostgresTypes:
 
     def kept(self, old, new):
         return type_kept(old, new)
+
+    def widen(self, old, new, key=False):
+        return type_widens(old, new, key)
 
     def float_keys(self, columns, keys):
         return float_keys(columns, keys)

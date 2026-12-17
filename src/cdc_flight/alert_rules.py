@@ -73,7 +73,8 @@ HOLD_KIND = {
         "unverified_schema_change")},
     **{c: "blocked" for c in (
         "schema_changed", "source_mismatch", "poison", "missing_baseline", "incomplete_insert",
-        "unsupported_change", "key_cell", "key_change_ambiguous", "pin_invariant", "drop_failed")},
+        "unsupported_change", "key_cell", "key_change_ambiguous", "pin_invariant", "drop_failed",
+        "retype_failed")},
     **{c: "needs_resync" for c in (
         "key_changed", "epoch_changed", "history_lost", "retention_expired", "truncate",
         "column_unexcluded", "zero_date", "undecodable_text")},
@@ -104,6 +105,7 @@ HOLD_NEXT = {
     "key_cell": 'repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action',
     "key_change_ambiguous": 'repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action',
     "drop_failed": 'drop what depends on the column, or change the table\'s dropped-columns setting to retire, then the "Retry" action',
+    "retype_failed": 'remove what depends on the column, or change the table\'s type widening to hold, then the "Retry" action; or the "Resync" action',
     "pin_invariant": 'inspect the table\'s registry and retention pins, repair, then the "Retry" action',
     "key_changed": 'the "Resync" action',
     "epoch_changed": 'the "Resync" action',
