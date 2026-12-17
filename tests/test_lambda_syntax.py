@@ -55,20 +55,33 @@ def text(node):
     return "{}"
 
 
+def consumed(node):
+    """The nodes text() joins into a `+` chain's text: the chain's additions and their direct
+    string operands. A call or generator in the chain is "{}" there, so its own strings aren't
+    consumed: they're scanned on their own."""
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        return {id(node)} | consumed(node.left) | consumed(node.right)
+    if isinstance(node, (ast.Constant, ast.JoinedStr)):
+        return {id(node)}
+    return set()
+
+
 def strings(tree):
-    """Each string expression's text: whole `+` chains (outermost only), f-strings, constants."""
+    """Each string expression's text: whole `+` chains (outermost only), and every string the
+    chains don't consume (f-strings, constants, including those inside a chain's calls)."""
     inner = set()
     for node in ast.walk(tree):
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
-            inner.update(id(child) for child in ast.walk(node) if child is not node)
+            inner |= consumed(node) - {id(node)}
     for node in ast.walk(tree):
         if id(node) in inner:
             continue
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
             yield node.lineno, text(node)
-        elif isinstance(node, (ast.Constant, ast.JoinedStr)) and isinstance(text(node), str):
-            if not (isinstance(node, ast.Constant) and not isinstance(node.value, str)):
-                yield node.lineno, text(node)
+        elif isinstance(node, ast.JoinedStr) or (
+            isinstance(node, ast.Constant) and isinstance(node.value, str)
+        ):
+            yield node.lineno, text(node)
 
 
 def test_no_arrow_lambda_in_sql_under_src():
@@ -105,3 +118,16 @@ def test_the_backstop_joins_sql_built_with_plus():
     )
     found = [line for line, text in strings(ast.parse(source)) if LAMBDA.search(text)]
     assert found == [1]
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        'sql = "SELECT " + ",".join(f"list_transform({c}, x->x+1)" for c in cols)',
+        'sql = "SELECT " + wrap("list_filter(k, x->x IS NULL)")',
+        'sql = wrap("SELECT " + "list_filter(k, x->x IS NULL)")',
+    ],
+)
+def test_the_backstop_sees_strings_nested_in_a_plus_chain(source):
+    """A string inside a chain's call or generator is scanned on its own."""
+    assert any(LAMBDA.search(text) for _, text in strings(ast.parse(source)))
