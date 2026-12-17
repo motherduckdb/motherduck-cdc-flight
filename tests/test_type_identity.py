@@ -174,6 +174,89 @@ def test_the_report_lists_a_retype_and_accept_rewrites_only_after_its_dry_run(
     )
 
 
+# Every kept precision increase, end to end: column -> (before, after, a value before the
+# ALTER, a value only the new type holds).
+KEPT_PAIRS = {
+    "ts6": ("timestamp(3)", "timestamp(6)", "'2024-02-29 23:59:59.999'", "'2024-02-29 23:59:59.999999'"),
+    "ts": ("timestamp(3)", "timestamp", "'infinity'", "'-infinity'"),
+    "tz6": ("timestamptz(0)", "timestamptz(6)", "'2024-01-02 03:04:05+00'", "'2024-01-02 03:04:05.123456+00'"),
+    "tz": ("timestamptz(0)", "timestamptz", "'-infinity'", "'1999-12-31 23:59:59.5+00'"),
+    "tm6": ("time(3)", "time(6)", "'23:59:59.999'", "'23:59:59.999999'"),
+    "tm": ("time(3)", "time", "'24:00:00'", "'00:00:00.000001'"),
+    "a48": ("int4[]", "int8[]", "'{-2147483648,2147483647,NULL}'", "'{9223372036854775807,-9223372036854775808}'"),
+    "a24": ("int2[]", "int4[]", "'{-32768,32767,NULL}'", "'{2147483647,-1}'"),
+    "a28": ("int2[]", "int8[]", "'{}'", "'{9223372036854775807,NULL}'"),
+}  # fmt: skip
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("stores", ["local"], indirect=True)
+@pytest.mark.parametrize("revision", ["text", "native"])
+def test_every_kept_precision_increase_applies_with_no_hold_and_equal_values(
+    stores,
+    schema_source,  # noqa: F811
+    revision,
+):
+    from test_native_types_pg import stamp
+    from test_phase2 import assert_mirror_equals_source
+    from test_table_hold import add_to_publication, ingest_once
+
+    from cdc_flight.core.actions.membership import add_table
+
+    source, ingest, log, backfill, apply = schema_source
+    name = f"t_kept_{revision}"
+    table = f"{source.schema}.{name}"
+    source.execute(
+        f"CREATE TABLE {name} (id int PRIMARY KEY, "
+        + ", ".join(f"{c} {old}" for c, (old, *_) in KEPT_PAIRS.items())
+        + ")"
+    )
+    source.execute(f"ALTER TABLE {name} REPLICA IDENTITY FULL")
+    row = ", ".join(before for _, _, before, _ in KEPT_PAIRS.values())
+    source.execute(f"INSERT INTO {name} VALUES (1, {row})")
+    add_to_publication(source, ingest, name)
+    ingest_once(ingest, log)
+    if revision == "native":
+        stamp(log)
+        log.forget()
+    added = add_table(log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter())
+    assert added.status in ("added", "adopted"), added
+    backfill.requested_types = "text" if revision == "text" else None
+    assert drive(backfill, table, ingest, log).status == "published"
+    relation_id, _ = apply.registered(table)
+    (mapping,) = apply.execute(
+        "SELECT type_mapping FROM {m}apply_state WHERE relation_id=?", [relation_id]
+    ).fetchone()
+    assert mapping == (NATIVE if revision == "native" else TEXT_TYPES)
+    # Every increase at once, then rows that only the new types hold, and an update.
+    source.execute(
+        f"ALTER TABLE {name} "
+        + ", ".join(f"ALTER COLUMN {c} TYPE {new}" for c, (_, new, *_) in KEPT_PAIRS.items())
+    )
+    (entries,) = type_identity.report(apply, source.con, adapter=PostgresAdapter()).values()
+    assert {e["column"]: e["verdict"] for e in entries} == dict.fromkeys(KEPT_PAIRS, "widened")
+    after = ", ".join(value for *_, value in KEPT_PAIRS.values())
+    source.execute(f"INSERT INTO {name} VALUES (2, {after})")
+    source.execute(f"UPDATE {name} SET a48 = '{{1,2}}' WHERE id = 1")
+    ingest_once(ingest, log)
+    assert apply.apply_table(table, "kept").status == "caught_up"
+    # Each column's recorded source type is now the source's current one.
+    current = dict(
+        source.execute(
+            "SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute "
+            "WHERE attrelid = %s::regclass AND attnum > 1 AND NOT attisdropped",
+            [name],
+        )
+    )
+    kept = {
+        c.name: PostgresAdapter().types.source_type_text(c.type_oid, c.typmod)
+        for c in apply.state(relation_id)["columns"]
+        if c.name in KEPT_PAIRS
+    }
+    assert kept == current
+    assert_mirror_equals_source(apply, source, table)
+
+
 @pytest.mark.parametrize(
     "oid,typmod,text",
     [

@@ -211,7 +211,7 @@ _INT_ARRAY_WIDTH = {1005: 2, 1007: 4, 1016: 8}  # int2[], int4[], int8[]
 # timestamp, timestamptz and time: the typmod is the fractional-second precision. timetz
 # and interval are left out until a probe covers them (interval's typmod also packs its
 # field range).
-_PRECISION_KEPT = (1114, 1184, 1083)
+_PRECISION_KEPT = frozenset((1114, 1184, 1083))
 
 
 def _precision_kept(old, new):
