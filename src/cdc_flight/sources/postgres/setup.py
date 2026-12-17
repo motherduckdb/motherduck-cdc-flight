@@ -61,6 +61,9 @@ WAL_CAP_SIZE = (
     " Size it for the longest pause you want capture to survive: the WAL written in that time at "
     "the busiest."
 )
+# What the Dive shows once ingest has run (the user's approved wording, 2026-12-17): the outage
+# the cap covers, from the WAL generation rate.
+WAL_CAP_DIVE = " After the first day of runs, the Dive shows the outage it covers."
 
 
 # The checklist (step 2). Each item has an id: the DBA script's phase 1 and the setup check
@@ -111,7 +114,9 @@ def checklist(answers, addresses):
         )
     cap = (
         "Set max_slot_wal_keep_size to a size comfortably below the server's storage, so a stalled "
-        "slot hits this cap before it fills the disk (it's unlimited by default)." + WAL_CAP_SIZE
+        "slot hits this cap before it fills the disk (it's unlimited by default)."
+        + WAL_CAP_SIZE
+        + WAL_CAP_DIVE
     )
     if p == "supabase":
         cap += " Supabase sets it with its CLI: supabase postgres-config update."
@@ -160,7 +165,8 @@ REPLICA_ITEMS = (
         "In the same group, set max_slot_wal_keep_size to a size comfortably below each instance's "
         "storage, so a stalled slot hits this cap before it fills the disk (it's unlimited by "
         "default). On the primary it also caps the slot RDS keeps for the read replica."
-        + WAL_CAP_SIZE,
+        + WAL_CAP_SIZE
+        + WAL_CAP_DIVE,
     ),
     (
         "slots",

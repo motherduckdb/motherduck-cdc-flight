@@ -13,7 +13,7 @@ from psycopg2.extensions import parse_dsn
 from cdc_flight.core.errors import SlotUnusable
 from cdc_flight.core.runtime.config import table_name
 from cdc_flight.sources.postgres import ca as pg_ca
-from cdc_flight.sources.postgres import capture, row_security, ssh_tunnel
+from cdc_flight.sources.postgres import capture, idle_timeout, row_security, ssh_tunnel
 from cdc_flight.sources.postgres.connect import (  # noqa: F401
     STATEMENT_TIMEOUT,
     PreflightError,
@@ -712,6 +712,7 @@ def check(
     rehearse=False,
     identity_default=False,
     rehearse_slot=True,
+    idle_gap_s=None,
 ):
     """Validate the source. `slot` is the registered epoch's slot when it differs
     from the configured base name (after a slot-loss epoch transition). `fault` is
@@ -728,7 +729,11 @@ def check(
 
     `rehearse_slot` (external mode): False skips the rehearsal's standby slot creation, which
     can wait for the primary (report mode: setup's `heartbeat` item stands in for that wait's
-    precondition)."""
+    precondition).
+
+    `idle_gap_s`: the ingest schedule's longest gap in seconds (or a function returning it,
+    called only on PostgreSQL 18 with idle_replication_slot_timeout set), for that setting's
+    check (idle_timeout.py). None: the default */3."""
     if rehearse and not create_objects:
         raise ValueError("rehearse is only for create_objects")
     fault = fault or (lambda stage: None)
@@ -796,6 +801,11 @@ def check(
         if query(con, "SHOW server_encoding")[0][0] != "UTF8":
             raise PreflightError("server_encoding must be UTF8")
         check_formats(lambda name: query(con, "SHOW " + name)[0][0])
+        # PostgreSQL 18's idle slot timeout: one no longer than the gap between ingest runs loses
+        # the slot between runs, so every run refuses it, before any slot is created.
+        idle = idle_timeout.check(con, idle_gap_s)
+        if idle and idle[0] == "refuse":
+            raise PreflightError(idle[1])
         fault("after_server")
         # Capability testing also supports managed-provider replication roles whose
         # pg_roles.rolreplication bit is false. Fail before provisioning anything.
@@ -1126,6 +1136,8 @@ def check(
             warnings.append(
                 "max_slot_wal_keep_size is unlimited; size source WAL retention explicitly"
             )
+        if idle and idle[0] == "warn":
+            warnings.append(idle[1])
         warnings.append(
             failover_warning(
                 external=external, aurora=not external and is_aurora(con), version=version
@@ -1156,6 +1168,7 @@ def check(
 # Report mode (the Setup Flight's `check`, at stop B): the public items' ids. The server ones are
 # the setup checklist's ids, so a failing one sends setup back to stop A.
 REPORT_SERVER_ITEMS = ("wal_level", "wal_cap", "slots", "senders")
+# `idle_timeout` (PostgreSQL 18, only when set) follows `wal_cap` in both lists' reports.
 REPORT_ITEMS = (
     "version",
     "encoding",
@@ -1391,9 +1404,23 @@ def report(config, *, identity_default=True, sleep=time.sleep):
                 texts["heartbeat"] = text
             if warning:
                 warnings.append(warning)
+        # PostgreSQL 18's idle slot timeout, after wal_cap: only when it's set (0 is off, and before
+        # 18 it doesn't exist), so a report without it is unchanged. Setup's check runs before the
+        # source has an ingest schedule, so it compares against the default */3.
+        idle_found = idle_timeout.read(con)
         client = query(con, "SELECT host(inet_client_addr())")[0][0]
     finally:
         con.close()
+    idle_texts, idle_warnings = {}, []
+    if idle_found and idle_found[0]:
+        verdict = idle_timeout.assess(*idle_found)
+        at = next(n for n, i in enumerate(items) if i["id"] == "wal_cap") + 1
+        refused = bool(verdict) and verdict[0] == "refuse"
+        items[at:at] = [dict(id="idle_timeout", ok=not refused, value=idle_found[1])]
+        if refused:
+            idle_texts["idle_timeout"] = verdict[1]
+        elif verdict:
+            idle_warnings.append(verdict[1])
     good = sum(t["ok"] for t in tables)
     items.append(
         dict(id="tables", ok=bool(tables) and good == len(tables), value=f"{good}/{len(tables)}")
@@ -1403,7 +1430,9 @@ def report(config, *, identity_default=True, sleep=time.sleep):
     items.append(dict(id="rehearsal", ok=rehearsal is None, value=None))
     full = dict(rehearsal=rehearsal, tables=tables, client_addr=client)
     if external:
-        full.update(texts=texts, warnings=warnings)
+        full.update(texts={**texts, **idle_texts}, warnings=warnings + idle_warnings)
+    elif idle_texts or idle_warnings:
+        full.update(texts=idle_texts, warnings=idle_warnings)
     if not next(i["ok"] for i in items if i["id"] == "slot_leftover"):
         full["slot_leftover"] = slot_leftover_text(config)
     return dict(
