@@ -531,3 +531,51 @@ def test_a_widening_commits_with_its_batch_in_one_transaction(stores, tmp_path):
     (amount,) = [c for c in stored_columns() if c[0] == "amount"]
     assert amount == ["amount", "DECIMAL(12,4)", NUMERIC, numeric(12, 4)]  # the new source type
     assert [c["code"] for c in h.apply.schema_changes] == ["column_retyped"]
+
+
+# A BC date widened to timestamp, against real PostgreSQL (and MotherDuck as a single node) ---
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("native", [False, True], ids=["rev1", "rev2"])
+def test_a_bc_date_widened_to_timestamp_keeps_its_value(schema_source, native):  # noqa: F811
+    """date -> timestamp in place on a mirror holding BC dates (stored as their astronomical
+    year, dev-docs/apply.md): the ALTER's cast keeps every BC date, 1 BC's leap day and
+    +-infinity, as PostgreSQL's own date::timestamp does; a BC timestamp written after it
+    lands too. Both type mapping revisions."""
+    from psycopg2 import sql
+    from test_bc_era import create, mirror, mirror_text, source_text
+
+    from cdc_flight.core.log.ingest import run_once
+    from cdc_flight.sources.postgres.adapter import PostgresAdapter
+
+    source, ingest, log, backfill, apply = schema_source
+    name = f"bc_widen_{'n' if native else 't'}"
+    dates = [
+        "2024-02-29",
+        "0044-03-15 BC",
+        "0001-02-29 BC",  # 1 BC (year 0) is a leap year
+        "0001-01-01 BC",
+        "4713-01-01 BC",
+        "infinity",
+        "-infinity",
+    ]
+    create(source, name, "date", False, dates)
+    table, result = mirror(schema_source, name, native)
+    assert result.status == "published", result
+    assert mirror_text(apply, table, "date") == source_text(source, table, "date")
+    follow(log)
+    ident = sql.Identifier(name)
+    source.execute(sql.SQL("ALTER TABLE {} ALTER COLUMN v TYPE timestamp").format(ident))
+    later = ["0044-03-15 12:00:00.5 BC", "2024-03-01 00:00:00"]
+    for i, value in enumerate(later, len(dates) + 1):
+        source.execute(sql.SQL("INSERT INTO {} VALUES (%s, %s)").format(ident), [i, value])
+    assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    applied = apply.apply_table(table, "widen")
+    assert applied.status == "caught_up", applied
+    state = apply.state(apply.registered(table)[0])
+    assert state["state"] == "live", state
+    (dtype,) = [c.dtype for c in state["columns"] if c.name == "v"]
+    assert dtype == "TIMESTAMP"
+    assert mirror_text(apply, table, "timestamp") == source_text(source, table, "timestamp")
+    assert len(mirror_text(apply, table, "timestamp")) == len(dates) + len(later)
