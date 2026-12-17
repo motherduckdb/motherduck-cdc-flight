@@ -1041,6 +1041,81 @@ def test_a_changed_deletes_default_is_named_in_the_plan_and_its_digest(tmp_path,
     assert step.key()[-1] == df.DELETES_TO_SOFT
 
 
+HOLD_BOTH = {
+    '# [apply]\n# dropped_columns = "retire"': '[apply]\ntype_widening = "hold"\ntable_renames = "hold"'
+}
+
+
+def test_the_schema_policy_defaults_are_baked_into_apply_and_table_action_only(tmp_path):
+    """[apply] type_widening and table_renames: absent or the defaults (in_place, follow)
+    leave every stub as before; "hold" bakes each into the apply and table-action stubs,
+    never a config key; anything else is refused."""
+    plain = df.load_source(source_file(tmp_path))
+    assert (plain.type_widening, plain.table_renames) == ("in_place", "follow")
+    held = df.load_source(source_file(tmp_path, name="held.toml", **HOLD_BOTH))
+    assert (held.type_widening, held.table_renames) == ("hold", "hold")
+    ids = {c: str(uuid.UUID(int=i + 1)) for i, c in enumerate(df.ORDER)}
+    for command in df.ORDER:
+        before = df.desired(plain, command, ids, VERSION)
+        after = df.desired(held, command, ids, VERSION)
+        baked = command in ("apply", "table-action")
+        # A default bakes nothing, so a default stub is the stub of a build before them.
+        assert "TYPE_WIDENING" not in before.source_code, command
+        assert "TABLE_RENAMES" not in before.source_code, command
+        assert ("TYPE_WIDENING = 'hold'" in after.source_code) is baked, command
+        assert ("TABLE_RENAMES = 'hold'" in after.source_code) is baked, command
+        assert (before.source_code == after.source_code) is not baked, command
+        assert df.baked_schema_policy(after.source_code) == (
+            {"type_widening": "hold", "table_renames": "hold"}
+            if baked
+            else {"type_widening": "in_place", "table_renames": "follow"}
+        )
+        assert before.config == after.config  # never a Flight config key
+    for key, value in (("type_widening", "follow"), ("table_renames", "in_place")):
+        bad = {'# [apply]\n# dropped_columns = "retire"': f'[apply]\n{key} = "{value}"'}
+        with pytest.raises(df.SourceError, match=f"apply.{key} must be one of"):
+            df.load_source(source_file(tmp_path, name=f"bad_{key}.toml", **bad))
+
+
+def test_a_changed_schema_policy_default_is_named_in_the_plan_and_its_digest(tmp_path, capsys):
+    """The deployed apply stub bakes one default and the file now says the other: the plan's
+    apply line names each change (the approved texts; the two that turn a policy on always
+    carry the gate clause), and the digest covers them. The table-action line names the
+    baked change as a note. A first deploy names nothing."""
+    md = FakeMD()
+    held = source_file(tmp_path, name="held.toml", **HOLD_BOTH)
+    code, out = run(md, held, capsys=capsys)
+    assert code == 0 and "source default for" not in out  # creates: no deployed default
+    assert run(md, held, "--apply", capsys=capsys)[0] == 0
+    plain = source_file(tmp_path)
+    code, out = run(md, plain, capsys=capsys)
+    turned_on = [
+        df.SCHEMA_POLICY_LINES[("type_widening", "in_place")],
+        df.SCHEMA_POLICY_LINES[("table_renames", "follow")],
+    ]
+    assert all(line.endswith(df.SCHEMA_FOLLOW_CLAUSE) for line in turned_on)
+    apply_line = next(line for line in out.splitlines() if line.split()[0] == "apply")
+    assert all(line in apply_line for line in turned_on), out
+    step = next(s for s in df.plan(md, df.load_source(plain), VERSION) if s.command == "apply")
+    assert step.warning == "; ".join(turned_on)
+    assert step.key()[-1] == "; ".join(turned_on)  # in the digest
+    action = next(
+        s for s in df.plan(md, df.load_source(plain), VERSION) if s.command == "table-action"
+    )
+    assert action.changes == ("type widening hold -> in_place", "table renames hold -> follow")
+    assert run(md, plain, "--apply", capsys=capsys)[0] == 0
+    assert "source default for" not in run(md, plain, capsys=capsys)[1]
+    code, out = run(md, held, capsys=capsys)  # back to hold: no gate clause
+    step = next(s for s in df.plan(md, df.load_source(held), VERSION) if s.command == "apply")
+    assert step.warning == "; ".join(
+        [
+            df.SCHEMA_POLICY_LINES[("type_widening", "hold")],
+            df.SCHEMA_POLICY_LINES[("table_renames", "hold")],
+        ]
+    )
+    assert df.SCHEMA_FOLLOW_CLAUSE not in step.warning
+
+
 # --- the release levels (recorded after a clean read-back) --------------------------------
 
 

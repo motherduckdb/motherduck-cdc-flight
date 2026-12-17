@@ -17,7 +17,7 @@ from cdc_flight.core import errors, kinds
 from cdc_flight.core.backfill import lanes
 from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
 from cdc_flight.core.ops import ops
-from cdc_flight.core.runtime import explain, flightlog, run_logs
+from cdc_flight.core.runtime import cpu, explain, flightlog, run_logs
 from cdc_flight.core.runtime.chain import (
     ApplyChain,
     BackfillChain,
@@ -57,9 +57,9 @@ def process_age():
 
 
 def connect_timing(con, wall):
-    """The ingest's `@flight-log timing connect` line: the MotherDuck connect and attach,
-    the process's age at that point (startup and imports before it), and the client
-    settings the ingest ceiling depends on. Log-only; never raises."""
+    """A run's `@flight-log timing connect` line (ingest, apply, backfill): the MotherDuck connect
+    and attach, the process's age at that point (startup and imports before it), and the client
+    settings its throughput depends on. Log-only; never raises."""
     try:
         threads, threshold = con.execute(
             "SELECT current_setting('threads'), current_setting('checkpoint_threshold')"
@@ -596,7 +596,10 @@ def apply_main(args):
         member(args.table or "", config, "--table")  # before any connection
     with duckdb.connect("md:") as bootstrap:
         bootstrap.execute(f"CREATE DATABASE IF NOT EXISTS {quoted(config.mirror_database)}")
+    clock, connecting = cpu.run_clock(), time.perf_counter()
     con = duckdb.connect(f"md:{config.mirror_database}?attach_mode=single")
+    if args.command == "apply":
+        connect_timing(con, time.perf_counter() - connecting)
     started, results, run_id, failure = time.monotonic(), None, uuid.uuid4().hex, {}
     run = apply = None
     idle = False  # a source preflight hasn't set up: nothing to apply, nothing to report
@@ -666,6 +669,8 @@ def apply_main(args):
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:
+            if args.command == "apply" and not idle:
+                cpu.run_timing(clock, tables=len(results or ()))  # before the logs flush
             if not idle:
                 flush_logs(
                     con,
@@ -855,7 +860,9 @@ def backfill_main(args):
         raise SystemExit(str(exc)) from None
     with duckdb.connect("md:") as bootstrap:
         bootstrap.execute(f"CREATE DATABASE IF NOT EXISTS {quoted(config.mirror_database)}")
+    clock, connecting = cpu.run_clock(), time.perf_counter()
     con = duckdb.connect(f"md:{config.mirror_database}?attach_mode=single")
+    connect_timing(con, time.perf_counter() - connecting)
     started, totals, run_id, failure = time.monotonic(), {}, uuid.uuid4().hex, {}
     run, result, backfill = None, None, None
     # The lane's handoff (setup's start): the source's managed tables, this run's chain outcome
@@ -1004,6 +1011,7 @@ def backfill_main(args):
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:
+            cpu.run_timing(clock)  # before the logs flush
             flush_logs(
                 con,
                 "backfill",

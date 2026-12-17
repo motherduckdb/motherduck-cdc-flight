@@ -270,7 +270,8 @@ def test_missing_trusted_planner_never_uses_the_pr_head(tmp_path):
     subprocess.run(
         ["bash", "-e", "-c", step["run"]],
         cwd=tmp_path,
-        env=os.environ
+        # The lock's leg: the duckdb leg's CDC_TEST_DUCKDB (set on that CI leg) plans its own matrix.
+        env={k: v for k, v in os.environ.items() if k != "CDC_TEST_DUCKDB"}
         | {
             "GITHUB_EVENT_NAME": "pull_request",
             "PR_BASE": "missing",

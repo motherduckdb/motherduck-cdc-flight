@@ -525,6 +525,13 @@ def test_specs_keys_and_decision_fields_are_pinned():
         "accept-types": ("state", "generation", "epoch", "blocked", *af.UNIT_FIELDS, "type_digest"),
         "set-dropped-columns": ("generation", "format_version", "generation_id", "dropped_columns"),
         "set-deletes": ("generation", "format_version", "generation_id", "deletes"),
+        "set-schema-policy": (
+            "generation",
+            "format_version",
+            "generation_id",
+            "type_widening",
+            "table_renames",
+        ),
         "map-columns": (
             "state",
             "generation",

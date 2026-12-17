@@ -992,6 +992,8 @@ def test_mirror_initialize_upgrades_an_older_store(mirror):
         "alter:apply_state",  # type_mapping (the generation's type mapping revision)
         "alter:apply_state",  # excluded_columns (the generation's column exclusion)
         "alter:apply_state",  # deletes (the table's own delete handling)
+        "alter:apply_state",  # type_widening (the table's own schema policy)
+        "alter:apply_state",  # table_renames (the table's own schema policy)
         "alter:apply_state",  # blocked_unit_start_lsn (format 2)
         *["alter:generations"] * len(GENERATION_COLUMNS),
         *["alter:quarantine"] * 3,  # the quarantined unit's start, end and digest
