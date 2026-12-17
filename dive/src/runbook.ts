@@ -29,7 +29,7 @@ export const RUNBOOK: RunbookRow[] = [
   { status: 'Paused', means: meaning('paused'), first: 'Resume', other: 'Remove', kind: 'paused' },
   { status: 'Needs resync', means: meaning('needs_resync'), first: 'Resync', other: 'Remove', kind: 'needs_resync' },
   { status: 'Rebuilding / rebuild failed', means: `${meaning('rebuilding')} ${meaning('rebuild_failed')}`, first: 'Wait; if the rebuild failed, Resync', other: 'The "Resync" action starts again: chunks done so far are discarded' },
-  { status: 'Queued', means: meaning('queued'), first: 'Resync next queued table (Source page)', other: '' },
+  { status: 'Queued', means: meaning('queued'), first: 'Resync all queued tables (Source page)', other: '' },
   { status: 'Stale / Waiting', means: `${meaning('stale')} ${meaning('waiting')}`, first: 'No table action: the cause shows on the source', other: '' },
   { status: 'Not enabled', means: meaning('not_enabled'), first: 'Enable', other: '', kind: 'not_enabled' },
   { status: 'Insert-only table had a row changed or deleted', means: meaning('append_changed'), first: 'Resync', other: 'Quarantine (the inserts in that batch become a recorded gap until you use the "Resync" action), Start from log, Remove', kind: 'append_changed', append: true },
@@ -40,7 +40,7 @@ export const RUNBOOK: RunbookRow[] = [
 ];
 
 export const SOURCE_PROBLEMS: { problem: string; step: string }[] = [
-  { problem: 'Replication slot invalidated, missing or can’t decode', step: 'The "Recover slot" action (Danger zone), then the "Resync next queued table" action until none are left (runbook R1).' },
+  { problem: 'Replication slot invalidated, missing or can’t decode', step: 'The "Recover slot" action (Danger zone), then the "Resync all queued tables" action (runbook R1).' },
   { problem: 'A table held past retention', step: 'The "Resync" action (runbook R3).' },
   { problem: 'Sync failing', step: 'The source page’s Pipeline panel shows the error; no action button fixes it.' },
 ];
