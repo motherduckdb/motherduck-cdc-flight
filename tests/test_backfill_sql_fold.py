@@ -84,7 +84,7 @@ class CEnv(BEnv):
         gen = self.backfill.generation(GEN)
         # The data columns (compared as the source rows), then every staging column.
         rows = self.store.con.execute(
-            f"SELECT COLUMNS(c -> NOT starts_with(c, '_cdc_')) FROM {self.target} ORDER BY ALL"
+            f"SELECT COLUMNS(lambda c: NOT starts_with(c, '_cdc_')) FROM {self.target} ORDER BY ALL"
         ).fetchall()
         self.staging_rows = self.store.con.execute(
             f"SELECT * REPLACE (_cdc_updated_at::VARCHAR AS _cdc_updated_at) "

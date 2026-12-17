@@ -125,7 +125,7 @@ def mirror_text(apply, table, column_type):
     """The mirror's (id, v) rows as PostgreSQL's ISO text would print them, UTC."""
     schema, name = table.split(".")
     if column_type.endswith("[]"):
-        value = "list_transform(v, e -> CAST(e AS VARCHAR))"
+        value = "list_transform(v, lambda e: CAST(e AS VARCHAR))"
     elif column_type == "timestamptz":
         value = "CAST(timezone('UTC', v) AS VARCHAR)"
     else:

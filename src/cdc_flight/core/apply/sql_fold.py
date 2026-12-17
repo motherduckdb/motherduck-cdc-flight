@@ -221,7 +221,7 @@ def fold_sql(layout, relation_id, soft=False, *, kind=LEGACY):
         "SELECT "
         + ",".join(cells)
         + ",CASE WHEN g.last_op='delete' THEN 'delete' ELSE 'upsert' END AS _s_op,"
-        "list_filter([" + ",".join(known) + "]::INTEGER[],x->x IS NOT NULL) AS _s_known,"
+        "list_filter([" + ",".join(known) + "]::INTEGER[],lambda x: x IS NOT NULL) AS _s_known,"
         "(g.last_op<>'delete' AND (coalesce(g.last_ins>coalesce(g.last_del,-1),FALSE) OR "
         f"({every}))) AS _s_complete,g.lsn::UBIGINT AS _s_lsn,"
         f"TIMESTAMPTZ 'epoch'+to_microseconds(g.ts+{PG_EPOCH_US}) AS _s_ts "
@@ -237,9 +237,9 @@ def _malformed(image, width, ex, row="f"):
     return (
         f"({row}.{image} IS NOT NULL AND (len({v})<>{width} OR len({k})<>{width} OR "
         f"list_min({k})<{NULL} OR list_max({k})>{EXCLUDED} OR {ex} IS NULL OR "
-        f"len(list_filter({k},x->x={EXCLUDED}))<>len({ex}) OR "
-        f"coalesce(list_bool_or(list_transform({ex},p->{k}[p]<>{EXCLUDED})),FALSE) OR "
-        f"len(list_filter({v},x->x IS NULL))<>len({v})-len(list_filter({k},x->x={TEXT}))))"
+        f"len(list_filter({k},lambda x: x={EXCLUDED}))<>len({ex}) OR "
+        f"coalesce(list_bool_or(list_transform({ex},lambda p: {k}[p]<>{EXCLUDED})),FALSE) OR "
+        f"len(list_filter({v},lambda x: x IS NULL))<>len({v})-len(list_filter({k},lambda x: x={TEXT}))))"
     )
 
 
@@ -403,7 +403,7 @@ def page_plan_sql(frames, relations, only=None):
         f"WHEN {malformed('old')} OR {malformed('new')} THEN 'malformed' "
         "WHEN e.op NOT IN ('insert','update','delete') THEN 'unsupported' "
         "WHEN e.new IS NULL AND e.op<>'delete' THEN 'unsupported' "
-        f"WHEN coalesce(list_bool_or(list_transform(d.kp,p->coalesce({kind},{ABSENT})<>{TEXT} "
+        f"WHEN coalesce(list_bool_or(list_transform(d.kp,lambda p: coalesce({kind},{ABSENT})<>{TEXT} "
         f"OR (e.op='update' AND e.old IS NOT NULL AND coalesce(e.old.kinds[p],{ABSENT})<>{TEXT}))),"
         "FALSE) THEN 'key_cell' "
         f"WHEN e.op='insert' AND list_contains(e.new.kinds,{UNCHANGED}::UTINYINT) "
@@ -411,8 +411,8 @@ def page_plan_sql(frames, relations, only=None):
     )
     key_change = (
         "coalesce(e.op='update' AND e.old IS NOT NULL AND "
-        "list_transform(d.kp,p->e.old.values[p]) IS DISTINCT FROM "
-        f"list_transform(d.kp,p->{new_key}),FALSE)"
+        "list_transform(d.kp,lambda p: e.old.values[p]) IS DISTINCT FROM "
+        f"list_transform(d.kp,lambda p: {new_key}),FALSE)"
     )
     events = (
         f"SELECT {ORD} AS ord,f.relation_id AS rel,f.* EXCLUDE (relation_id) FROM frames f "
