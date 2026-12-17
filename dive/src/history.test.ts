@@ -10,15 +10,15 @@ test('a followed rename names the "Apply" Flight, not the owner, by its result',
   const done = 'The "Apply" Flight followed the source table\u2019s rename';
   const other = 'The "Apply" Flight tried to follow the source table\u2019s rename';
   const verb = 'used the "follow-rename" action';
-  assert.equal(historyLine('follow-rename', 'carlin@motherduck.com', verb, 'done'), done);
+  assert.equal(historyLine('follow-rename', 'owner@example.com', verb, 'done'), done);
   for (const status of ['refused', 'busy', 'failed']) {
-    assert.equal(historyLine('follow-rename', 'carlin@motherduck.com', verb, status), other, status);
+    assert.equal(historyLine('follow-rename', 'owner@example.com', verb, status), other, status);
   }
-  assert.ok(![done, other].some((line) => line.includes('follow-rename') || line.includes('carlin')));
+  assert.ok(![done, other].some((line) => line.includes('follow-rename') || line.includes('owner')));
 });
 
 test('an owner action keeps its actor and verb', () => {
-  assert.equal(historyLine('pause', 'carlin@motherduck.com', 'paused the table', 'done'), 'carlin paused the table');
+  assert.equal(historyLine('pause', 'owner@example.com', 'paused the table', 'done'), 'owner paused the table');
   assert.equal(historyLine('retry', '', 'used the "Retry" action', 'refused'), 'someone used the "Retry" action');
 });
 
