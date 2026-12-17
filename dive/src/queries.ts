@@ -925,7 +925,7 @@ export const schemaChanges = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS
   WHERE written_at > current_timestamp - INTERVAL 7 DAY${bySource(f)}
   GROUP BY source_id`
     : `
-  SELECT NULL::VARCHAR AS source_id, NULL::INTEGER AS changes WHERE false`;
+  SELECT source_id, NULL::INTEGER AS changes FROM ${T('ingest_status')} WHERE false`;
 
 /** The drawer's "Gaps and quarantines": quarantines and expirations in the last 30 days, with whether
  * each is still open (an expiration closes once the table is rebuilt).

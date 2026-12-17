@@ -342,8 +342,8 @@
         "source_id",
         "changes"
       ],
-      "all": "\n  SELECT NULL::VARCHAR AS source_id, NULL::INTEGER AS changes WHERE false",
-      "source": "\n  SELECT NULL::VARCHAR AS source_id, NULL::INTEGER AS changes WHERE false"
+      "all": "\n  SELECT source_id, NULL::INTEGER AS changes FROM \"ops\".\"main\".\"ingest_status\" WHERE false",
+      "source": "\n  SELECT source_id, NULL::INTEGER AS changes FROM \"ops\".\"main\".\"ingest_status\" WHERE false"
     },
     "tableHistoryOld": {
       "columns": [
