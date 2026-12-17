@@ -106,9 +106,12 @@ def test_absent_with_no_measured_rate_adds_nothing(db):
 
 
 def test_the_peak_is_the_highest_hour(db):
-    """Two hours at RATE and one at 3 × RATE: the 3 × hour is the peak."""
-    lsn = steady_runs(db, hours=2, until=80)
-    for m in range(70, 19, -10):
+    """Two hours at RATE, then over two at 3 × RATE: the 3 × hour is the peak. The fast runs span
+    more than two hours, so a whole UTC hour holds only their pairs, wherever now falls in the
+    hour (with under one, an hour could also hold the slower pair before them, and its average
+    rate would be the peak: a time-dependent result)."""
+    lsn = steady_runs(db, hours=2, until=170)
+    for m in range(160, 19, -10):
         run(db, m, lsn=lsn)
         lsn += 3 * RATE * 600
     safe = 3 * RATE * 3600 * 5
@@ -257,3 +260,22 @@ def test_the_new_rules_are_postgresqls():
         assert alert_rules.RULE_KIND[rule] == "postgres"
     assert alert_rules.RULES["wal_time_to_loss"][:2] == (alert_rules.NOTIFY, 24.0)
     assert alert_rules.RULES["wal_time_to_loss_page"][:2] == (alert_rules.PAGE, 4.0)
+
+
+def test_a_slot_report_without_its_name_reads_without_a_gap(db):
+    deploy(db)
+    status(db, ok=ago(minutes=0), slots=[{"v": 1, "is_current": True, "wal_status": "reserved",
+                                          "retained_bytes": 10**6, "safe_wal_size": GROWTH * 3600 * 10}])  # fmt: skip
+    for k in range(6):
+        run(db, 10 * (5 - k), rb=10**8 + GROWTH * 600 * k)
+    assert db.one("wal_time_to_loss")["message"].startswith(
+        "At the current WAL rate, the replication slot reaches its WAL limit in about 10 hours"
+    )
+
+
+def test_a_recoverys_next_step_names_resync_all_queued_tables():
+    assert alert_view.RECOVERY_ACTION == (
+        'follow the recovery in the operations Dive; its "Resync all queued tables" action '
+        "rebuilds the queued tables"
+    )
+    assert "Resync next queued table" not in alert_view.create_statement()
