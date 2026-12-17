@@ -54,8 +54,12 @@ def cpu_quota():
 
 
 def run_clock():
-    """A run's start, for run_timing: (wall clock, counters)."""
-    return perf_counter(), cpu_counters()
+    """A run's start, for run_timing: (wall clock, counters). Never raises: unreadable counters
+    give no deltas."""
+    try:
+        return perf_counter(), cpu_counters()
+    except Exception:
+        return perf_counter(), {}
 
 
 def run_timing(clock, **fields):

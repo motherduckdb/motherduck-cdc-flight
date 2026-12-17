@@ -2,6 +2,7 @@
 print `@flight-log timing connect` and `@flight-log timing run`, the run line before the run logs are
 flushed so it's captured with them. Log-only: never a failure."""
 
+import json
 from types import SimpleNamespace
 
 import duckdb
@@ -65,3 +66,33 @@ def test_apply_and_backfill_print_connect_and_run_lines_before_the_logs_flush(
     timing = [line for line in before_flush.splitlines() if line.startswith("@flight-log timing ")]
     assert [line.split()[2] for line in timing] == ["connect", "run"], timing
     assert " threads=" in timing[0] and " cpus=" in timing[1]  # quota: left out when unlimited
+
+
+@pytest.mark.parametrize("command", ["apply", "backfill"])
+def test_unreadable_counters_change_no_runs_outcome(tmp_path, monkeypatch, capsys, command):
+    """The timing lines never decide anything: with every counter read failing, apply on a store
+    not set up still finishes idle (exit 0, its result line), and backfill still fails with its
+    own error."""
+    from cdc_flight import cli
+
+    def broken():
+        raise OSError("no cgroup")
+
+    monkeypatch.setattr(cpu, "cpu_counters", broken)
+    monkeypatch.setattr(cpu, "cpu_quota", broken)
+    duckdb.connect(str(tmp_path / "fresh_log.duckdb")).close()  # a store preflight hasn't set up
+    for name, value in dict(
+        CDC_SOURCE_ID="fresh", CDC_TABLES='["public.items"]', CDC_DATABASE="fresh_log",
+        CDC_MIRROR_DATABASE="fresh_mirror", CDC_OPS_DATABASE="fresh_ops",
+        CDC_PG_DSN="host=127.0.0.1 port=1 dbname=unused", CDC_BACKFILL_START="1",
+    ).items():  # fmt: skip
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cli.duckdb, "connect", LocalMD(tmp_path))
+    monkeypatch.setattr(cli, "flush_logs", lambda *a, **k: None)
+    args = SimpleNamespace(command=command, table="public.items", abandon=False)
+    if command == "apply":
+        cli.apply_main(args)  # returns: exit 0
+        assert json.loads(capsys.readouterr().out.strip().splitlines()[-1])["status"] == "idle"
+    else:
+        with pytest.raises(SourceMismatch, match="isn't set up yet"):
+            cli.backfill_main(args)
