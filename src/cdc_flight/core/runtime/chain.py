@@ -84,6 +84,11 @@ FLIGHT_CONFIG = {
         # The tables still to backfill after this one, in this lane (setup's start): see
         # BackfillChain.queue and hand_off. "" = no queue.
         "CDC_BACKFILL_QUEUE",
+        # resync-all's lanes: when the lane began (MotherDuck's current_timestamp, the clock
+        # of generations.created_at) and its backfill_lanes row. A hand-off skips only a table
+        # rebuilt since the lane began (cli.has_generation). "" = setup's lanes, as before.
+        "CDC_BACKFILL_LANE_SINCE",
+        "CDC_BACKFILL_LANE_ID",
         NOTIFY_KEY,
     ),
     # An action Flight (action_flight.py) declares only its action's inputs: owner
@@ -100,6 +105,8 @@ FLIGHT_CONFIG = {
         "CDC_DROPS",
         "CDC_DROP_MODE",
         "CDC_TYPES",
+        # resync-all: how many tables it rebuilds at once (lanes.py).
+        "CDC_LANES",
         "CDC_CONFIRM",
         "CDC_DRY_RUN",
         "CDC_PREVIEW_ID",
@@ -248,6 +255,10 @@ CHAIN_STATE = (
 CARRIED = tuple(k for k in FLIGHT_CONFIG["backfill"] if k not in CHAIN_STATE)
 
 PROGRESS = re.compile(r"[0-9a-z_:]{0,256}")
+# CDC_BACKFILL_LANE_SINCE: an ISO UTC timestamp; CDC_BACKFILL_LANE_ID: the starting run's id
+# and the lane's index.
+LANE_SINCE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d{1,6})?Z")
+LANE_ID = re.compile(r"[A-Za-z0-9_-]{1,64}:[0-9]")
 # A queued table name (the same shape setup's public body allows).
 QUEUED = re.compile(r"[A-Za-z_][A-Za-z0-9_$]{0,62}\.[A-Za-z_][A-Za-z0-9_$]{0,62}")
 # A lane's queue is bounded by its serialized size: a probe (2026-12-12) ran a Flight with a
@@ -288,6 +299,9 @@ class BackfillChain:
     # CDC_BACKFILL_QUEUE, validated: the lane's tables after this one, in order. A plain
     # re-trigger carries it unchanged (it's in `carried`); hand_off passes on the rest.
     queue: tuple = ()
+    # resync-all's lane (CDC_BACKFILL_LANE_SINCE, CDC_BACKFILL_LANE_ID); both carried.
+    lane_since: str = ""
+    lane_id: str = ""
 
     @classmethod
     def from_env(cls, table, environ=None):
@@ -310,8 +324,18 @@ class BackfillChain:
             # (already validated by this run) carry into every re-triggered run.
             carried={k: environ[k] for k in CARRIED if environ.get(k, "") != ""},
             queue=parse_queue(environ.get("CDC_BACKFILL_QUEUE", ""), table),
+            lane_since=matched(environ, "CDC_BACKFILL_LANE_SINCE", LANE_SINCE),
+            lane_id=matched(environ, "CDC_BACKFILL_LANE_ID", LANE_ID),
         )
         return chain
+
+
+def matched(environ, key, pattern):
+    """A key's value when blank or of `pattern`'s shape; else refused, naming the key."""
+    value = environ.get(key, "")
+    if value and not pattern.fullmatch(value):
+        raise ConfigError(f"{key} is malformed")
+    return value
 
 
 def parse_queue(raw, table):

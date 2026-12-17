@@ -61,14 +61,14 @@ from cdc_flight.core.actions.action_base import (  # noqa: F401 (re-exported)
 )
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.apply.apply import Apply, ApplyError
-from cdc_flight.core.backfill import table_actions
+from cdc_flight.core.backfill import lanes, table_actions
 from cdc_flight.core.backfill.table_actions import ActionResult, Refused, lsn_text, parse_lsn
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted, check_lifecycle
 from cdc_flight.core.ops import ops, ops_apply
 from cdc_flight.core.ops.releases import record_release
 from cdc_flight.core.runtime import explain
-from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, run_flight
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, queue_fits, run_flight
 from cdc_flight.core.runtime.config import (
     ApplyConfig,
     heartbeat_writer,
@@ -141,7 +141,8 @@ DECISION_FIELDS = {
         "capture_mode",
         "ignore_deletes",
     ),
-    "resync-all": ("needs_resync",),
+    # The tables and the plan: their lanes, in order, and whether the backfill runs lanes.
+    "resync-all": ("needs_resync", "lanes", "lane_release"),
     "start-from-log": ("capture_mode", "generation", "format_version"),
     "start-snapshot": ("generation", "active_generation", "capture_mode", "source_held"),
     "accept-types": ("state", "generation", "epoch", "blocked", *UNIT_FIELDS, "type_digest"),
@@ -298,6 +299,12 @@ def _dropped(text):
     return "dropped_columns", text
 
 
+def _lanes(text):
+    if text not in [str(n) for n in range(1, lanes.LANES_MAX + 1)]:
+        raise InputError(f"CDC_LANES must be a whole number from 1 to {lanes.LANES_MAX}")
+    return "lanes", int(text)
+
+
 def _schema_policy(text):
     values = table_actions.schema_policy_values()
     if text not in values:
@@ -325,6 +332,7 @@ TABLE_ACTION = Spec(
         "CDC_DROPS": _drops,
         "CDC_DROP_MODE": _drop_mode,
         "CDC_TYPES": _types,
+        "CDC_LANES": _lanes,
     },
     optional={
         # The new generation's mirror types: "text" keeps PostgreSQL's text form for
@@ -336,6 +344,8 @@ TABLE_ACTION = Spec(
         "set-deletes": ("CDC_CONFIRM",),
         "set-schema-policy": ("CDC_CONFIRM",),
         "map-columns": ("CDC_RENAMES", "CDC_DROPS", "CDC_DROP_MODE", "CDC_CONFIRM"),
+        # How many tables resync-all rebuilds at once (lanes.LANES_DEFAULT when blank).
+        "resync-all": ("CDC_LANES",),
     },
 )
 
@@ -625,8 +635,16 @@ def snapshot_check(apply, inputs):
 
 
 def resync_pick(apply):
-    """(observed, pick) for resync-all: every needs_resync table with no active
-    generation and no source hold, longest held first; pick is (relation_id, table)."""
+    """(observed, pick): the longest held table resync_eligible returns, as pick (relation_id,
+    table), or None. A public name since 0.4.0; resync-all itself uses resync_eligible."""
+    eligible, _ = resync_eligible(apply)
+    observed = dict(needs_resync=sorted(r for r, _ in eligible), remaining=len(eligible))
+    return observed, eligible[0] if eligible else None
+
+
+def resync_eligible(apply):
+    """Every needs_resync table with no active generation and no source hold, longest held
+    first: ([(relation_id, table)], the actively backfilled tables' names)."""
     active = _active(apply)
     held = {
         r[0]
@@ -640,20 +658,163 @@ def resync_pick(apply):
         "ORDER BY held_since NULLS LAST,schema_name,table_name"
     ).fetchall()
     eligible = [(r[0], f"{r[1]}.{r[2]}") for r in rows if r[0] not in active | held]
-    observed = dict(needs_resync=sorted(r for r, _ in eligible), remaining=len(eligible))
-    return observed, eligible[0] if eligible else None
+    names = dict(
+        apply.execute(
+            "SELECT relation_id,schema_name||'.'||table_name FROM {m}apply_state"
+        ).fetchall()
+    )
+    return eligible, {names.get(r) for r in active}
 
 
-def claim(apply, inputs, observed, *, run_id, actor, relation_id, audit_detail):
-    """Spend the preview and write the audit row in one mirror transaction, before
-    the trigger. Refused when no preview matches."""
+def fit(plan_):
+    """Each lane's queue cut to what CDC_BACKFILL_QUEUE holds (its largest tables last, so they
+    go first); the tables cut stay needing a resync, for a repeat of resync-all."""
+    out = []
+    for lane in plan_:
+        lane = list(lane)
+        while len(lane) > 1 and not queue_fits(lane[1:]):
+            lane.pop()
+        out.append(lane)
+    return out
+
+
+def lane_now(apply):
+    """CDC_BACKFILL_LANE_SINCE: the store connection's current_timestamp, as ISO UTC. The
+    backfill's generations.created_at is the same function on a store connection."""
+    return apply.execute(
+        "SELECT strftime(current_timestamp AT TIME ZONE 'UTC','%Y-%m-%dT%H:%M:%S.%fZ')"
+    ).fetchone()[0]
+
+
+def resync_all(apply, inputs, owner, *, run_id, actor, trigger, run, decided, preview):
+    """resync-all: every table needing a resync, in CDC_LANES lanes (lanes.py). Tables queued in
+    a live lane are left to it; a stopped lane's remaining tables are started again. A backfill
+    Flight before lanes.LANES_RELEASE gets one table with no queue (S22, S22b)."""
+    eligible, active = resync_eligible(apply)
+    store, mirror = apply.config.database, apply.config.mirror_database
+    version, queued, stopped = lanes.observe(
+        apply.con, store, owner.source_id, owner.ops_database, active
+    )
+    eligible = [(r, t) for r, t in eligible if t not in queued]
+    if not eligible:
+        observed = dict(needs_resync=[], remaining=0)
+        nothing = ActionResult("already", None, "no table needs a resync", [], observed)
+        return decided("already", nothing)
+    ids = {t: r for r, t in eligible}
+    runs_lanes, named = lanes.release_ok(version)
+    if runs_lanes:
+        sized = lanes.sizes(apply.execute, mirror, [t for _, t in eligible])
+        plan_ = fit(
+            lanes.plan(list(sized.items()), inputs.values.get("lanes", lanes.LANES_DEFAULT))
+        )
+    else:
+        plan_ = [[eligible[0][1]]]
+    planned = [t for lane in plan_ for t in lane]
+    left = len(eligible) - len(planned)
+    observed = dict(
+        needs_resync=sorted(ids[t] for t in planned),
+        remaining=left,
+        lanes=plan_,
+        lane_release=runs_lanes,
+    )
+    head = plan_[0][0]
+    if runs_lanes:
+        what = lanes.dry_run_text(len(planned), len(plan_))
+    else:
+        what = f"resync {head} (longest held): {RESYNC_COST['needs_resync']}"
+        if table_actions.flags_present(apply, head):
+            what += RESYNC_SOFT
+    steps = ["resync-all again"] if left else []
+    shown = _shown(observed)
+    if inputs.dry_run:
+        run.step("decide", "ok", branch="would")
+        return preview(ActionResult("would", head, what, steps, shown), observed, remaining=left)
+    run.step("decide", "ok", branch="trigger")
+    previews = f"table:{mirror}._cdc.previews"
+    try:
+        explain.step(
+            run,
+            "claim",
+            lambda: claim(
+                apply,
+                inputs,
+                observed,
+                run_id=run_id,
+                actor=actor,
+                relation_id=None,
+                relation_ids=[ids[lane[0]] for lane in plan_],
+                audit_detail=f"resync-all by {actor}",
+            ),
+            effect=previews,
+        )
+    except Refused as exc:
+        run.step("outcome", "ok", branch="refused")
+        run.step("moved", "ok")
+        refused = ActionResult("refused", head, str(exc), [], shown)
+        return _out(inputs, refused, run_id, remaining=left)
+    run.step("outcome", "ok", branch="trigger")
+    since, ops_at = None, (apply.con, store, owner.source_id, owner.ops_database)
+    if runs_lanes:
+        since = lane_now(apply)
+        if stopped:
+            lanes.record_stopped(*ops_at, stopped)
+        rows = {f"{run_id}:{i}": lane for i, lane in enumerate(plan_)}
+        lanes.record_start(*ops_at, since=since, lanes=rows)
+    run.step("trigger", "running", flight="backfill")
+    triggered, failed = [], []
+    for i, lane in enumerate(plan_):
+        overrides = backfill_config(lane[0])
+        if runs_lanes:
+            overrides.update(
+                CDC_BACKFILL_QUEUE=",".join(lane[1:]),
+                CDC_BACKFILL_LANE_SINCE=since,
+                CDC_BACKFILL_LANE_ID=f"{run_id}:{i}",
+            )
+        try:
+            started, number = trigger(owner.backfill_flight, overrides)
+        except Exception as exc:
+            failed.append((i, type(exc).__name__))
+            if runs_lanes:
+                lanes.record_handoff(*ops_at, f"{run_id}:{i}", "handoff_failed", None)
+            continue
+        triggered.append((lane, dict(flight="backfill", run_id=started, run_number=number)))
+    if not triggered:
+        run.step("trigger", "failed", flight="backfill", error=failed[0][1])
+        detail = f"trigger failed ({failed[0][1]}); the preview is spent; run a new dry run"
+        return _out(inputs, ActionResult("failed", head, detail, [], shown), run_id, remaining=left)
+    number = triggered[0][1]["run_number"]
+    run.step("trigger", "ok", flight="backfill", run=number if number is not None else 0)
+    run.step("done", "ok")
+    if runs_lanes:
+        text = lanes.started_text([lane for lane, _ in triggered])
+    else:
+        text = lanes.fallback_text(named, left)
+    if failed:
+        steps = ["resync-all again"]
+    result = ActionResult("done", head, text, steps, shown)
+    return _out(
+        inputs,
+        result,
+        run_id,
+        triggered=triggered[0][1],
+        lanes_started=[t for _, t in triggered],
+        lanes_failed=len(failed),
+        remaining=left,
+    )
+
+
+def claim(apply, inputs, observed, *, run_id, actor, relation_id, audit_detail, relation_ids=()):
+    """Spend the preview and write the audit rows (one per table the run starts: `relation_id`,
+    or resync-all's lane heads) in one mirror transaction, before the trigger. Refused when no
+    preview matches."""
+    ids = list(relation_ids) or ([] if relation_id is None else [relation_id])
     with apply.transaction():
         spender(apply, inputs, run_id, actor)(observed)
-        if relation_id is not None:
+        for rid in ids:
             apply.execute(
                 "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
                 "VALUES (?,?,?,?,?,current_timestamp)",
-                [run_id, relation_id, inputs.action, observed.get("applied"), audit_detail],
+                [run_id, rid, inputs.action, observed.get("applied"), audit_detail],
             )
 
 
@@ -772,17 +933,10 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
         )
         steps = []
     elif action == "resync-all":
-        observed, pick = resync_pick(apply)
-        if pick is None:
-            nothing = ActionResult("already", None, "no table needs a resync", [], observed)
-            return decided("already", nothing)
-        relation_id, table = pick
-        extra = dict(remaining=observed["remaining"] - 1)
-        target, overrides = owner.backfill_flight, backfill_config(table)
-        what = f"resync {table} (longest held): {RESYNC_COST['needs_resync']}"
-        if table_actions.flags_present(apply, table):
-            what += RESYNC_SOFT
-        steps = ["resync-all again"] if extra["remaining"] else []
+        return resync_all(
+            apply, inputs, owner, run_id=run_id, actor=actor, trigger=trigger, run=run,
+            decided=decided, preview=preview,
+        )  # fmt: skip
     else:
         observed = {}
         target, overrides = owner.compact_flight, COMPACT_CONFIG
