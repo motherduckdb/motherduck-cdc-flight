@@ -17,6 +17,30 @@ from cdc_flight.store import Store, ident
 # (title, produce) pairs whose text a failed test's report shows (pytest_runtest_makereport).
 FAILURE_SECTIONS = pytest.StashKey[list]()
 
+
+def _strict_lambda_syntax():
+    """Every DuckDB connection and cursor the tests open refuses the deprecated arrow lambda
+    (`x -> e`), which duckdb 2.0 rejects: SET lambda_syntax='DISABLE_SINGLE_ARROW' makes 1.5 reject
+    it the same way, so the suite catches any executed arrow lambda, SQL built at run time
+    included. `lambda x: e` and JSON's `->`/`->>` still work. A cursor doesn't inherit the setting,
+    so it's set on each. A duckdb without the setting is left alone. It covers this pytest
+    process only: product code a test starts in a subprocess isn't covered (the backstop scan
+    in tests/test_lambda_syntax.py is)."""
+    connect, cursor = duckdb.connect, duckdb.DuckDBPyConnection.cursor
+
+    def strict(con):
+        try:
+            con.execute("SET lambda_syntax='DISABLE_SINGLE_ARROW'")
+        except duckdb.Error:
+            pass
+        return con
+
+    duckdb.connect = lambda *a, **k: strict(connect(*a, **k))
+    duckdb.DuckDBPyConnection.cursor = lambda self, *a, **k: strict(cursor(self, *a, **k))
+
+
+_strict_lambda_syntax()
+
 pytest_plugins = ["pytester"]
 PREVIOUS_SIGTERM = pytest.StashKey()
 
