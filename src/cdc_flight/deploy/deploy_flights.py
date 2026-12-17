@@ -1503,7 +1503,7 @@ DELETES_TO_SOFT = (
 # The source's schema policy defaults (schema_policy.py): the approved plan lines, in the shape
 # of DELETES_TO_*. The step doesn't read the Flights' release levels, so the gate clause goes
 # on both lines that turn a policy on, always.
-SCHEMA_FOLLOW_CLAUSE = "; takes effect once every Flight runs a release that follows schema changes"
+SCHEMA_FOLLOW_CLAUSE = policy.GATE_CLAUSE
 SCHEMA_POLICY_LINES = {
     ("type_widening", "hold"): (
         "source default for type widening changes in_place → hold: in the tables that follow it, "

@@ -65,6 +65,18 @@ def action(s, value, *, dry_run=True, confirm=None):
     )
 
 
+def follow(s):
+    """Every log reader at SCHEMA_FOLLOW, as a build that follows schema changes records it."""
+    for command in releases.LOG_READERS:
+        s.side.log.execute(
+            "INSERT INTO {s}releases AS r (command,keyless_guard,flight_id,recorded_at) "
+            "VALUES (?,?,'f',current_timestamp) ON CONFLICT (command) DO UPDATE SET "
+            "keyless_guard=excluded.keyless_guard,not_deployed_by=NULL,not_deployed_at=NULL",
+            [command, releases.SCHEMA_FOLLOW],
+        )
+    return s
+
+
 def state(s):
     apply = s.side.apply
     relation_id, _ = apply.registered(TABLE)
@@ -107,10 +119,14 @@ def test_an_apply_config_takes_only_the_modes():
 # The gate --------------------------------------------------------------------------------
 
 
-def test_the_stamp_is_schema_follow_and_the_gate_needs_every_log_reader():
+def test_todays_stamp_leaves_the_gate_closed_and_it_needs_every_log_reader():
+    """This build records SOFT_DELETES, so a source it runs never opens the gate: the build
+    that follows widenings and renames raises STAMP to SCHEMA_FOLLOW."""
     assert schema_policy.SCHEMA_FOLLOW == releases.SCHEMA_FOLLOW == 9
     assert releases.SCHEMA_FOLLOW > releases.SOFT_DELETES
-    assert set(releases.STAMP.values()) == {releases.SCHEMA_FOLLOW}
+    assert set(releases.STAMP.values()) == {releases.SOFT_DELETES}
+    today = [{"c": c, "g": g, "n": None} for c, g in releases.STAMP.items()]
+    assert not releases.schema_follow_ready(today)
     at = [{"c": c, "g": releases.SCHEMA_FOLLOW, "n": None} for c in releases.LOG_READERS]
     assert releases.schema_follow_ready(at)
     one_older = [dict(at[0], g=releases.SOFT_DELETES), *at[1:]]
@@ -130,7 +146,8 @@ def test_apply_reads_the_tables_settings_the_source_default_and_the_gate(source)
     assert (current["type_widening"], current["table_renames"]) == (None, None)
     assert (current["widening_mode"], current["renames_mode"]) == ("hold", "follow")
     assert current["schema_follow"] is False  # only head() reads the gate
-    assert s.side.apply.head(TABLE)["current"]["schema_follow"] is True  # stamped
+    assert s.side.apply.head(TABLE)["current"]["schema_follow"] is False  # today's stamp
+    assert follow(s).side.apply.head(TABLE)["current"]["schema_follow"] is True
     closed = source(stamped=False)
     assert closed.side.apply.head(TABLE)["current"]["schema_follow"] is False
 
@@ -139,7 +156,7 @@ def test_apply_reads_the_tables_settings_the_source_default_and_the_gate(source)
 
 
 def test_the_action_previews_and_sets_type_widening_with_the_approved_strings(source):
-    s = source()
+    s = follow(source())
     literal = f"SET SCHEMA POLICY {TABLE} type_widening=hold"
     would = action(s, "type_widening=hold")
     assert would.status == "would"

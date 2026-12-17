@@ -25,6 +25,8 @@ COMMANDS = ("apply", "table-action")
 # The release level from which every command that opens the change log follows a widening
 # or a rename (releases.LOG_READERS; releases.schema_follow_ready).
 SCHEMA_FOLLOW = 9
+# Said wherever a setting waits for that level (the plan lines and the action's result).
+GATE_CLAUSE = "; takes effect once every Flight runs a release that follows schema changes"
 
 _baked = {}
 

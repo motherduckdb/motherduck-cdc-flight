@@ -1000,7 +1000,6 @@ def set_dropped_columns(
 # CDC_SCHEMA_POLICY: one setting and the table's own mode for it, or "default" (the source's,
 # schema_policy.py): type_widening=in_place|hold|default, table_renames=follow|hold|default.
 SCHEMA_POLICY_SHOWN = {"type_widening": "type widening", "table_renames": "table renames"}
-SCHEMA_FOLLOW_CLOSED = "; takes effect once every Flight runs a release that follows schema changes"
 SCHEMA_FOLLOW_OPEN = "; takes effect at the next apply run"
 
 
@@ -1051,7 +1050,9 @@ def set_schema_policy(
     from cdc_flight.core.apply import schema_policy as policy
 
     setting, _, value = schema_policy.partition("=")
-    if setting not in policy.MODES:  # CDC_SCHEMA_POLICY's parser refuses it first
+    if value != "default":  # CDC_SCHEMA_POLICY's parser refuses a bad one first
+        policy.check(setting, value)
+    elif setting not in policy.MODES:
         raise ValueError(f"unknown schema policy {setting!r}")
     relation_id, observed, refused = _start(apply, table)
     if refused:
@@ -1079,7 +1080,7 @@ def set_schema_policy(
         return ActionResult("already", table, detail, [], shown)
     follows = "this table's setting" if wanted else "this source's default"
     what = f"{table}: {shown_name} {after} from now on; it follows {follows}"
-    what += SCHEMA_FOLLOW_OPEN if _schema_follow_ready(apply) else SCHEMA_FOLLOW_CLOSED
+    what += SCHEMA_FOLLOW_OPEN if _schema_follow_ready(apply) else policy.GATE_CLAUSE
     if dry_run:
         return ActionResult("would", table, what, [f"type exactly: {text}"], shown)
     if confirm != text:
