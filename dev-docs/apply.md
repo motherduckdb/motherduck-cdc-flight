@@ -421,6 +421,47 @@ action; or the "Resync" action).
   consecutive columns of the same mirror type ending in a drop (`DROP a; RENAME b TO
   a` between two writes) reads as a drop of the last name. See limits.md.
 
+## Type widening
+
+A column retyped at the source can change its mirror column in place, values kept, instead of
+holding the table (`core/apply/schema_policy.py`, `TypeMapping.widen`).
+- **Which changes:** only where the mirror type changes and the old values' cast into the new
+  type equals what the source now holds, under any session settings of the `ALTER`. For
+  PostgreSQL (`sources/postgres/types.py`, `type_widens`, probed on both type mapping
+  revisions):
+  - a numeric with no fewer digits before or after the point;
+  - an integer to a numeric that holds it;
+  - a numeric or integer to unconstrained numeric (a `VARCHAR` mirror column);
+  - date to timestamp;
+  - integer, numeric, boolean, time, uuid, json, jsonb and inet to text or unlimited varchar.
+  - Everything else holds as before: dates, timestamps, intervals, floats, bytea and
+    revision-2 arrays to text (their text depends on the session or differs), narrowings,
+    and any key column (DuckDB refuses to retype one).
+  - A change under the same mirror type (a varchar or integer widening, a precision increase)
+    isn't a widening: `type_kept` decides it, as before.
+- **When:** only once every log reader runs `SCHEMA_FOLLOW` (`releases.schema_follow_ready`,
+  read by `head()`) and the table's effective `type_widening` is `in_place`. Otherwise
+  reconcile holds `schema_changed` ("changed type"), as before.
+- **How:** reconcile (`widen=`) accepts the column with its new type. The write
+  (`Apply._columns_ddl`) runs `ALTER TABLE … ALTER COLUMN … SET DATA TYPE` before any write,
+  in the batch's transaction with the MERGE and the checkpoint, so a crash before the commit
+  leaves the old type and the old checkpoint. Every cell of the page, the old version's
+  included, is cast into the new type. If the mirror refuses (a dependency, such as an index),
+  the batch rolls back and the table holds `retype_failed`, its detail naming the error by its
+  class only.
+- **Which fold:** a page across the widening folds in Python (`sql_path.decide` falls back:
+  two layouts, or reconcile refusing without `widen`); later pages take the SQL fold.
+- **Recorded:** a `column_retyped` row in the mirror's `runs`, and with today's
+  `column_renamed`, `column_readded` and `column_removed` rows in `cdc_ops.schema_changes`
+  (`Apply.schema_changes`, written by `ops_apply.report_apply` once the batch commits).
+- **Backfill catch-up** never widens: the generation fails (its source check sees the
+  column's type change, and a page that got further would refuse it too), and the retried
+  resync snapshots the new schema.
+- **Insert-only (append) tables** never widen: their write has no `ALTER` (`append_batch`
+  reconciles without `widen`), so a widening holds as before, whatever the gate and setting.
+- **When the History rows land:** `cdc_ops.schema_changes` is written with the run's own rows
+  at the run's end, so a run killed before its report leaves them only in the mirror's `runs`.
+
 ## Excluded columns
 
 Column exclusion at ingest (format 3; [log-format.md](log-format.md)) stores an excluded

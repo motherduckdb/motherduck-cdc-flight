@@ -292,6 +292,7 @@ def reconcile(
     types=TEXT_TYPES,
     hidden=frozenset(),
     kind=LEGACY,
+    widen=False,
 ):
     """Return the mirror columns after accepting descriptor, or raise Blocked.
 
@@ -316,7 +317,10 @@ def reconcile(
     says how to get it handled. `types`: the mirror's type mapping revision
     (apply_state.type_mapping); a column keeps a stored revision-1 type (kept_dtype).
     `hidden`: the generation's excluded names (exclusion_step), never mirror columns: left
-    out of the step's columns before anything else compares them.
+    out of the step's columns before anything else compares them. `widen`: the table follows
+    type widenings (schema_policy: SCHEMA_FOLLOW and type_widening in_place): a column whose
+    mirror type changes to one the kind's TypeMapping.widen allows is accepted with its new
+    type (apply's write then changes the mirror column in place); any other change holds.
     """
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
     incoming = [
@@ -426,6 +430,9 @@ def reconcile(
         if other is None:
             continue  # retired or removed below (a drop)
         if other.dtype != column.dtype:
+            if widen and _types(kind).widen(column, other, column.name in keys) == other.dtype:
+                kept.append(other)  # widened in place by the write (Apply._columns_ddl)
+                continue
             raise Blocked(
                 "needs_action", f"column {column.name!r} changed type", code=SCHEMA_CHANGED
             )
