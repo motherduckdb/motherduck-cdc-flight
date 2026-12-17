@@ -37,7 +37,9 @@ SSH = dict(
 # differ; still one notifier redeploy.
 # Changed again when alert_rules gained the retype_failed hold (HOLD_KIND and HOLD_NEXT, the
 # type widening's hold): only the embedded alert_rules differs.
-NOTIFIER_SOURCE_SHA256 = "e1276b2be9b1a8a7788e0d30551f521ca1194a5c118110de0b357506c0e03495"
+# Changed again when alert_rules gained schema_followed and EVENT_RULES, alert_view its rule (alerts
+# view version 5) and the notifier's digest header left event rules out of its counts.
+NOTIFIER_SOURCE_SHA256 = "7bf7bc12d300bcece202a84f75668df196acc7466a9f2bf1cfbd6df6cbaaeeb6"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"
