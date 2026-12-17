@@ -47,6 +47,62 @@ form; `cdc-flight-deploy` refuses it.
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to 0.5.3: text from the initial copy
+
+Releases before 0.5.3 stored some values from a table's initial copy, and from every resync, as different text from
+the change log:
+- `inet`: a host address got `/32` (or `/128` for IPv6): `192.168.1.5/32` where the change log stores `192.168.1.5`.
+- `character(n)`: the trailing spaces were dropped: `ab` where the change log stores `ab` followed by two spaces.
+- `xml`: a value kept its `<?xml …?>` declaration, which the change log leaves out.
+- A domain over `boolean`: `true` and `false` where the change log stores `t` and `f`. A plain `boolean` column isn't
+  affected: the replica table stores it as a boolean either way.
+- A domain over `inet`, `character(n)` or `xml`: as that type.
+
+In a column of the table's primary key or replica identity, a change from the change log didn't find the copied row:
+an update added a second row beside it, and a delete left it in place. In other columns, a value copied and the same
+value changed later have different text.
+
+The fix doesn't repair rows already stored. To find the tables that need it, run this query on the source database,
+with your publication's name in place of `<publication>`:
+
+```sql
+WITH RECURSIVE base(type_oid, base_oid) AS (
+  SELECT oid, oid FROM pg_type
+  UNION ALL
+  SELECT b.type_oid, t.typbasetype FROM base b JOIN pg_type t ON t.oid = b.base_oid
+  WHERE t.typtype = 'd'
+)
+SELECT p.schemaname AS schema_name, p.tablename AS table_name, a.attname AS column_name,
+       format_type(a.atttypid, a.atttypmod) AS column_type,
+       coalesce(a.attnum = ANY ((k.indkey::int2[])[0:k.indnkeyatts - 1]), false) AS in_key
+FROM pg_publication_tables p
+JOIN pg_namespace n ON n.nspname = p.schemaname
+JOIN pg_class c ON c.relnamespace = n.oid AND c.relname = p.tablename
+JOIN pg_attribute a ON a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
+JOIN base b ON b.type_oid = a.atttypid
+LEFT JOIN LATERAL (
+  SELECT i.indkey, i.indnkeyatts FROM pg_index i
+  WHERE i.indrelid = c.oid AND (i.indisreplident OR i.indisprimary)
+  ORDER BY i.indisreplident DESC LIMIT 1) k ON true
+WHERE p.pubname = '<publication>'
+  AND b.base_oid IN ('inet'::regtype, 'character'::regtype, 'xml'::regtype, 'boolean'::regtype)
+  AND a.atttypid <> 'boolean'::regtype
+ORDER BY 1, 2, a.attnum;
+```
+
+It reads only the catalogs, so it's quick and needs no grant on the tables. It returns one row for each affected
+column, and no rows means nothing to do. `in_key` is true for a column in the table's key.
+
+Once every Flight of the source runs 0.5.3, use the "Resync" action on each table the query names with `in_key` true:
+until then, changes keep missing the rows the copy stored. For any other table it names, and for an insert-only table
+whatever `in_key` says, a resync is optional: it makes the copied text match the change log's. An insert-only table's
+resync keeps its current replica table aside ([operations.md](operations.md)). A column that the table's excluded
+columns or the publication's column list leave out isn't mirrored, so a table named only for such a column needs
+nothing.
+
+Rolling back below 0.5.3 brings back the old text for tables copied or resynced after the rollback. Rows already
+stored stay as they are.
+
 ### Upgrading to 0.5.2: BC dates and timestamps
 
 Releases before 0.5.2 couldn't store BC dates and timestamps in MotherDuck:

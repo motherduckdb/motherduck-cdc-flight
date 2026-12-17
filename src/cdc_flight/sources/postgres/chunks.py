@@ -32,6 +32,17 @@ from cdc_flight.sources.postgres import row_security
 from cdc_flight.sources.postgres.positions import STANDBY, current_lsn, current_sql
 
 
+def output_text(column):
+    """A column's value as its type's output function writes it, which is the text pgoutput
+    sends for the same value: concat calls the output function. A cast to text differs for a
+    few types (inet adds /32 to a host address, character(n) drops its padding, boolean
+    writes true, xml keeps its declaration), and for domains over them. concat writes NULL
+    as an empty string, so the CASE keeps it NULL; num_nulls, unlike IS NULL, doesn't match
+    a composite whose fields are all NULL."""
+    name = sql.Identifier(column)
+    return sql.SQL("CASE WHEN num_nulls({0})=1 THEN NULL ELSE concat({0}) END").format(name)
+
+
 @contextmanager
 def refused(relation, check):
     """A read that row-level security stopped (row_security.py): guarded_read's refusal, or
@@ -77,11 +88,11 @@ class KeyedChunks:
     def statement(self, after):
         """The chunk's SELECT and its parameters (the limit is appended by read)."""
         _, schema, name = self.relation
-        # Alias the text casts: ORDER BY must resolve to the typed table columns,
+        # Alias the text columns: ORDER BY must resolve to the typed table columns,
         # not to same-named text output columns, or chunks follow text order while
         # the resume predicate compares typed values and skips rows.
         select = sql.SQL(",").join(
-            sql.SQL("{}::text AS {}").format(sql.Identifier(c.name), sql.Identifier(f"c{i}"))
+            sql.SQL("{} AS {}").format(output_text(c.name), sql.Identifier(f"c{i}"))
             for i, c in enumerate(self.columns)
         )
         order = sql.SQL(",").join(sql.Identifier(k) for k in self.keys)
