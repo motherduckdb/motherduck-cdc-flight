@@ -69,8 +69,12 @@ INGEST_V2 = extended(
         # A read replica's diagnostics (docs/read-replica.md); NULL for a primary.
         "standby_as_of BIGINT,standby VARCHAR",
         # The run's own time (NULL when unknown) belongs to its (epoch, confirmed_end).
+        # wal_lsn: the source's WAL position at the run's end (a primary's current
+        # position, a read replica's received or replayed one), for the WAL generation
+        # rate between runs. NULL from a writer that doesn't record it; readers also
+        # tolerate the column being absent (it's added at a source's next ingest).
         "ingest_runs": _UNIT_DDL + ",cleanup_release_attempts INTEGER,epoch INTEGER,"
-        "durable_through_commit_ts TIMESTAMPTZ,standby VARCHAR",
+        "durable_through_commit_ts TIMESTAMPTZ,standby VARCHAR,wal_lsn UBIGINT",
     },
 )
 
@@ -285,6 +289,19 @@ SCHEMA_CHANGES = {
 }
 
 
+# The rebuild lanes of resync-all: one row per lane, keyed by the run that started it and the
+# lane's index (lane_id). `tables` is the lane's queue in order (JSON list), `running` the table
+# its backfill is on, `started_at` MotherDuck's current_timestamp when the lane began (a
+# generation created since then counts as started), `last_progress_at` the last hand-off or
+# chunk, `ended_at` and `end_reason` once the queue is empty or the lane stopped. Removed by
+# delete-source. Nothing writes it yet.
+BACKFILL_LANES = {
+    "backfill_lanes": "source_id VARCHAR,lane_id VARCHAR,started_at TIMESTAMPTZ,tables VARCHAR,"
+    "running VARCHAR,last_progress_at TIMESTAMPTZ,ended_at TIMESTAMPTZ,end_reason VARCHAR,"
+    "PRIMARY KEY(source_id,lane_id)"
+}
+
+
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
@@ -300,6 +317,7 @@ TABLES_V2 = {
     **DELETED_SOURCES,
     **SETUP,
     **SCHEMA_CHANGES,
+    **BACKFILL_LANES,
 }
 
 
@@ -318,6 +336,7 @@ PER_SOURCE = {
     "schema_changes": "source_id = ?",
     "backfill_status": "source_id = ?",
     "backfill_runs": "source_id = ?",
+    "backfill_lanes": "source_id = ?",
     "compaction_status": "source_id = ?",
     "sources": "source_id = ?",
     "alert_settings": "source_id = ?",
