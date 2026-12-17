@@ -383,6 +383,41 @@ def kick(con, target, reason, remaining):
     return kick_notifier(target, lambda t, o: run_flight(con, t, o), reason)
 
 
+def follow_renames(con, apply, database, source_id, run_id, remaining):
+    """Ask the table-membership Flight to follow each rename this run decided on
+    (Apply.follow_renames): its id from cdc_ops.flights, then one follow-rename run per table,
+    recorded so the same hold isn't asked again. Best effort: no Flight, a failed lookup or
+    start, or too little budget leaves the table held, and the next run asks again."""
+    if not apply.follow_renames or remaining < KICK_MARGIN_S:
+        return 0
+    try:
+        row = con.execute(
+            f"SELECT flight_id FROM {quoted(database)}.main.flights WHERE source_id=? "
+            "AND command='table-membership'",
+            [source_id],
+        ).fetchone()
+    except Exception:
+        return 0
+    if not row or not row[0]:
+        return 0
+    started = 0
+    for relation_id, detail in apply.follow_renames:
+        try:
+            run_flight(
+                con,
+                row[0],
+                {"CDC_ACTION": "follow-rename", "CDC_RELATION_ID": str(relation_id)},
+            )
+        except Exception as exc:
+            logging.getLogger(__name__).warning(
+                "follow-rename start failed (%s)", type(exc).__name__
+            )
+            continue
+        apply.record_follow_request(relation_id, detail, run_id)
+        started += 1
+    return started
+
+
 def failed_streak(con, database, source_id, runs=3):
     """Did this failed run make the streak exactly `runs` long: the newest `runs` non-busy
     apply runs failed, and the one before them (if any) didn't? So a persistent failure
@@ -657,6 +692,8 @@ def apply_main(args):
                     schema_changes=apply.schema_changes if apply is not None else (),
                 )
                 left = config.runtime_seconds - (time.monotonic() - started)
+                if apply is not None:
+                    follow_renames(con, apply, OPS_DATABASE(), config.source_id, run_id, left)
                 if apply is not None and apply.new_holds:
                     kick(con, notify, "held", left)
                 elif (

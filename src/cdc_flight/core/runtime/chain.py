@@ -161,6 +161,8 @@ FLIGHT_CONFIG = {
         # action's (exclude-columns).
         "CDC_EXCLUDE",
         "CDC_EXCLUDED_COLUMNS",
+        # follow-rename (started by apply): the renamed table's relation id.
+        "CDC_RELATION_ID",
         "CDC_DRY_RUN",
         "CDC_PREVIEW_ID",
         "CDC_REQUEST_ID",

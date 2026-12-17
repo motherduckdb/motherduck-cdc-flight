@@ -462,6 +462,32 @@ holding the table (`core/apply/schema_policy.py`, `TypeMapping.widen`).
 - **When the History rows land:** `cdc_ops.schema_changes` is written with the run's own rows
   at the run's end, so a run killed before its report leaves them only in the mirror's `runs`.
 
+## Table renames
+
+A table renamed at the source, within its schema and onto a name no other table holds, can be
+followed: the existing relabel (`membership._relabel`) renames the mirror table and the registry
+row, with no resync, instead of leaving the table held `renamed` for the owner's "Enable" action.
+- **Who:** apply decides and asks; the table-membership Flight does it. Apply has no PostgreSQL
+  connection and no ingest identity, so it can't take the ingest lease the registry write
+  needs; the table-membership Flight has both.
+  - Apply (`ApplyRun._follows_rename`), for a table held `renamed`: every log reader at
+    `SCHEMA_FOLLOW`, the table's effective `table_renames` `follow`, a keyed table, apply's
+    own table list unset (it would still name the old table), and not already asked for this
+    hold. The CLI then starts the table-membership Flight (`follow-rename`, its id from
+    `cdc_ops.flights`, best effort) and records a `follow_rename_requested` row in the mirror's
+    `runs` with the hold's detail, so each hold is asked once.
+  - The table-membership Flight (`membership.follow_rename`) re-reads every precondition
+    itself, never from the request: the registry row held `renamed` with exactly preflight's
+    hold text (`core.adapter.RENAMED_DETAIL`) for the OID's live name in PostgreSQL, the gate,
+    and the table's setting (its own, else the source default baked into its stub). Then
+    `_relabel`, as the "Enable" action runs it: another schema or a name the mirror holds
+    refuses. Any refusal leaves the hold, and the next apply run decides again.
+- **Recorded:** a `table_relabelled` row in `cdc_ops.schema_changes` with the old name, written
+  with the run's audit copy.
+- **Afterwards:** the deploy file's table list (preflight's `CDC_TABLES`) still names the old
+  table until the owner updates it: ingest reports the old name as stale and the new one as
+  undeclared, as after the owner's own relabel.
+
 ## Excluded columns
 
 Column exclusion at ingest (format 3; [log-format.md](log-format.md)) stores an excluded
