@@ -3077,7 +3077,8 @@ def test_the_setup_view_counts_starts_backfills_copied(tmp_path, monkeypatch):
 def test_the_history_shows_followed_schema_changes_under_the_tables_current_name(tmp_path):
     """The drawer's History unions cdc_ops.schema_changes with the audit rows. A followed rename
     (s.t renamed to s.u, then to s.v) keeps the table's earlier rows under its current name, but a
-    new table created later under an old name keeps its own rows. A follow-rename run that wrote
+    new table created later under an old name keeps its own rows, also once it is renamed in turn
+    (the new s.t to s.w): each hop takes only a name's next rename, so no row shows twice. A follow-rename run that wrote
     the relabel shows once, as the change; a refused one stays an action row. An ops db without
     the table reads the audit rows only. The source page counts the last 7 days' changes."""
     from cdc_flight.deploy import deploy_dive
@@ -3124,6 +3125,7 @@ def test_the_history_shows_followed_schema_changes_under_the_tables_current_name
                 None,
                 "w0",
             ),  # 8 days: History, not the count
+            (5, "s.w", "table_relabelled", None, "s.t", "rel3"),  # the new s.t, renamed in turn
         ]
         for minutes, table, code, column, old, run_id in changes:
             con.execute(
@@ -3149,15 +3151,20 @@ def test_the_history_shows_followed_schema_changes_under_the_tables_current_name
             ("schema", "column_retyped", "done"),  # w0, already s.v
         ]
     )
-    assert by_table["s.t"] == [("action", "pause", "done")]  # the new s.t's own row
-    assert set(by_table) == {"s.v", "s.t"}
+    # The new s.t's own row and its rename, under s.w; none of the first s.t's rows follow it.
+    assert sorted(by_table["s.w"]) == [
+        ("action", "pause", "done"),
+        ("schema", "table_relabelled", "done"),
+    ]
+    assert set(by_table) == {"s.v", "s.w"}
+    assert len(rows) == 9  # every row once
     schema = [r for r in rows if r["kind"] == "schema" and r["action"] == "column_retyped"]
     assert {(r["column_name"], r["detail"], r["effect"], r["actor"]) for r in schema} == {
         ("amount", "d", "e", None),
         ("old", "d", "e", None),
     }
     _, counted = read(path, "schemaChanges")
-    assert counted == [{"source_id": "shop", "changes": 3}]  # 7 days: not the 8-day-old one
+    assert counted == [{"source_id": "shop", "changes": 4}]  # 7 days: not the 8-day-old one
     # An ops db from before the table: the audit rows only, under the names they were written.
     _, old_rows = read(path, "tableHistoryOld")
     assert {r["kind"] for r in old_rows} == {"action"} and len(old_rows) == 5

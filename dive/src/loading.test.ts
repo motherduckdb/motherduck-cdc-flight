@@ -38,7 +38,7 @@ const out = esbuild.buildSync({
 const mod = { exports: {} as { render: (name: string) => string; renderOwner: (name: string) => string; html: (name: string) => string; renderText: (text: string, actions: Record<string, unknown>) => string } };
 new Function('module', 'exports', 'require', out.outputFiles[0].text)(mod, mod.exports, createRequire(import.meta.url));
 
-type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'sourceSlots' | 'sourcePackages' | 'latestRelease' | 'runLogs' | 'logsSetting' | 'lastRuns' | 'other';
+type Name = 'sourceStatus' | 'tableStatus' | 'tableHistory' | 'schemaChanges' | 'sourceSlots' | 'sourcePackages' | 'latestRelease' | 'runLogs' | 'logsSetting' | 'lastRuns' | 'other';
 const SQL: [string, Name][] = [
   [Q.sourcePackages(Q.ALL), 'sourcePackages'],
   [Q.latestRelease(), 'latestRelease'],
@@ -49,6 +49,7 @@ const SQL: [string, Name][] = [
   [Q.tableStatus(Q.ALL, new Set()), 'tableStatus'],
   [Q.tableHistory(Q.ALL), 'tableHistory'],
   [Q.tableHistory(Q.ALL, new Set()), 'tableHistory'], // the probe answered nothing: audit rows only
+  [Q.schemaChanges(Q.ALL, new Set()), 'schemaChanges'],
   [Q.sourceSlots(Q.ALL), 'sourceSlots'],
 ];
 const nameOf = (sql: string): Name => SQL.find(([s]) => s === sql)?.[1] ?? 'other';
@@ -415,4 +416,12 @@ test('the History shows a followed schema change by its approved texts, with no 
   assert.match(html, /Column 'amount': type changed from numeric\(10,2\) to numeric\(12,2\) in the source table; the replica table's column changed/);
   assert.match(html, /Source table renamed from 'public\.old' to 'public\.orders'; the replica table was renamed to match\. No resync needed\./);
   assert.doesNotMatch(html, /someone|column_retyped|table_relabelled/);
+});
+
+test('the source page shows its schema change count only once the count answers', () => {
+  const base = { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [] } };
+  const pending = render('source', { ...base, schemaChanges: PENDING });
+  assert.doesNotMatch(pending, /Schema changes \(7 days\)/);
+  assert.match(render('source', { ...base, schemaChanges: { data: [] } }), /Schema changes \(7 days\) None /);
+  assert.match(render('source', { ...base, schemaChanges: { data: [{ source_id: 'shop', changes: 2 }] } }), /Schema changes \(7 days\) 2 /);
 });

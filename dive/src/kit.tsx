@@ -124,12 +124,13 @@ export function useTableHistory(): Answer {
 }
 
 /** Each source's schema changes in the last 7 days (the source page's count), after the probe;
- * never waited for: the count shows once it answers. */
-export function useSchemaChanges(): Map<string, number> {
+ * never waited for: null until it answers (the page then shows no count, never "None"). */
+export function useSchemaChanges(): Map<string, number> | null {
   const probe = useSQLQuery(Q.opsColumns());
   const ready = probe.isSuccess || probe.isError;
   const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
   const t = useRows(Q.schemaChanges(Q.ALL, has), { enabled: ready });
+  if (!ready || t.loading || t.error !== null) return null;
   return new Map(t.rows.map((r) => [String(r.source_id), Number(r.changes)]));
 }
 

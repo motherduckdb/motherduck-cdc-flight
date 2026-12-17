@@ -67,7 +67,7 @@ export function SourcePage() {
           <LastSync s={s} failed />
           {OWNER ? <span>Owner <strong style={{ color: INK, fontWeight: 600 }}>{who(OWNER)}</strong></span> : null}
           {pkg ? <PackageLine p={pkg} /> : null}
-          <span>{SCHEMA_CHANGES_LABEL} <strong style={{ color: INK, fontWeight: 600 }}>{schemaChangesValue(changes.get(s.source_id) ?? 0)}</strong></span>
+          {changes ? <span>{SCHEMA_CHANGES_LABEL} <strong style={{ color: INK, fontWeight: 600 }}>{schemaChangesValue(changes.get(s.source_id) ?? 0)}</strong></span> : null}
           <button type="button" className="linkish" onClick={() => openLogs(s.source_id)}>Logs</button>
         </div>
       </div>

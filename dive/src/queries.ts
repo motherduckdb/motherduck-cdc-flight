@@ -871,7 +871,8 @@ export const statusAsOf = (f: Filters) => `
  * change's code, `detail` and `effect` its History texts, no actor). An action run that wrote a
  * schema change (follow-rename's relabel) shows once, as that change. A table renamed and followed
  * keeps its earlier rows: each row's name maps through the table_relabelled rows written after it
- * (old_name to table_name, up to two hops), so they show under the current name. */
+ * (old_name to table_name, up to two hops, each through the name's next rename after the row), so
+ * they show under the current name. */
 export const HISTORY_ROWS = 20;
 export const tableHistory = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) => {
   const changes = has.has('schema_changes.code');
@@ -903,9 +904,11 @@ export const tableHistory = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS)
   shown AS (
     SELECT r.*, coalesce(h2.new_name, h1.new_name, r.table_name) AS shown_name
     FROM rows r
-    LEFT JOIN renames h1 ON h1.source_id = r.source_id AND h1.old_name = r.table_name
+    -- each hop takes the name's next rename only (ASOF: the nearest at or after), so a later
+    -- table under the same name never pulls an earlier one's rows through its own rename
+    ASOF LEFT JOIN renames h1 ON h1.source_id = r.source_id AND h1.old_name = r.table_name
       AND h1.written_at >= r.written_at
-    LEFT JOIN renames h2 ON h2.source_id = h1.source_id AND h2.old_name = h1.new_name
+    ASOF LEFT JOIN renames h2 ON h2.source_id = h1.source_id AND h2.old_name = h1.new_name
       AND h2.written_at >= h1.written_at
   )
   SELECT source_id, shown_name AS table_name, ${epochS('written_at')} AS at_s, action, dry_run, status,
