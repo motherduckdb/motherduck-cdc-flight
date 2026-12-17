@@ -274,6 +274,17 @@ SETUP = {
 }
 
 
+# Schema changes the Flight followed in a mirror without a hold (a widening in place, a
+# table relabelled; the owner's column renames, re-adds and removals too): one row per
+# change, append-only, so no primary key. `detail` and `effect` are the History row's
+# owner texts; `old_name` is the table's name before a relabel. Removed by delete-source.
+SCHEMA_CHANGES = {
+    "schema_changes": "source_id VARCHAR,table_name VARCHAR,relation_id UINTEGER,"
+    "written_at TIMESTAMPTZ,code VARCHAR,column_name VARCHAR,detail VARCHAR,effect VARCHAR,"
+    "run_id VARCHAR,old_name VARCHAR"
+}
+
+
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
@@ -288,6 +299,7 @@ TABLES_V2 = {
     **RUN_LOGS,
     **DELETED_SOURCES,
     **SETUP,
+    **SCHEMA_CHANGES,
 }
 
 
@@ -303,6 +315,7 @@ PER_SOURCE = {
     "preflight_status": "source_id = ?",
     "apply_status": "source_id = ?",
     "apply_runs": "source_id = ?",
+    "schema_changes": "source_id = ?",
     "backfill_status": "source_id = ?",
     "backfill_runs": "source_id = ?",
     "compaction_status": "source_id = ?",
