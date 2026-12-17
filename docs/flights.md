@@ -462,6 +462,10 @@ The defaults (`[flights.<command>]` overrides `name`, `schedule`, `instance`,
 | `epoch` | none | 600 | default |
 | `delete-source` | none | 600 | default |
 
+F4 costs about a quarter as much per hour as F16 ([pricing](https://motherduck.com/docs/about-motherduck/billing/pricing/)). In a
+rough test on a different setup ([performance.md](performance.md#rough-figures-f4-flights-with-a-pulse-duckling-2026-12-16)),
+F4 at its 0.5 CPU quota kept up with about 2,100 tpmC of a TPC-C mix on `*/2` and `*/3`. Use F16 above that.
+
 The PostgreSQL Flights (preflight, ingest, backfill, table-membership, epoch,
 delete-source) get the `[postgres]` secret and the CA; every Flight gets the package
 secret. With the optional two-role hardening ([operations.md](operations.md),
