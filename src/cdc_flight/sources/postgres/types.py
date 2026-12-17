@@ -212,6 +212,11 @@ _INT_ARRAY_WIDTH = {1005: 2, 1007: 4, 1016: 8}  # int2[], int4[], int8[]
 # and interval are left out until a probe covers them (interval's typmod also packs its
 # field range).
 _PRECISION_KEPT = frozenset((1114, 1184, 1083))
+# Source types whose mirror column already holds PostgreSQL's text form, and whose text a
+# retype to text keeps exactly under any session settings (probed): int4[] and text[] (as text
+# under type mapping revision 1), numeric (unconstrained, or too wide for DECIMAL), inet and uuid
+# (as text under revision 1). Where the mirror type differs, a retype is a widening instead.
+_TEXT_KEPT = frozenset((1007, 1009, 1700, 869, 2950))
 
 
 def _precision_kept(old, new):
@@ -222,7 +227,8 @@ def _precision_kept(old, new):
 def type_kept(old, new):
     """True when `new`'s source type (OID, typmod) holds `old`'s values unchanged: the
     same type, a varchar widening (a longer or unlimited varchar, or text), a wider
-    integer or integer array, or a larger precision of a timestamp, timestamptz or time.
+    integer or integer array, a larger precision of a timestamp, timestamptz or time, or one
+    of _TEXT_KEPT to text or unlimited varchar.
     Anything else under the same mirror type, a USING rewrite included, may have changed
     values; bpchar never widens (its padding changes values)."""
     if (old.type_oid, old.typmod) == (new.type_oid, new.typmod):
@@ -233,6 +239,10 @@ def type_kept(old, new):
         return _INT_ARRAY_WIDTH[new.type_oid] >= _INT_ARRAY_WIDTH[old.type_oid]
     if old.type_oid == new.type_oid and old.type_oid in _PRECISION_KEPT:
         return _precision_kept(old, new)
+    if old.type_oid in _TEXT_KEPT and (
+        new.type_oid == _TEXT or (new.type_oid == _VARCHAR and new.typmod == -1)
+    ):
+        return True
     if old.type_oid != _VARCHAR:
         return False
     if new.type_oid == _TEXT:

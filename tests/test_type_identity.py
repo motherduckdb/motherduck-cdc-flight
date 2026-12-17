@@ -13,6 +13,7 @@ from cdc_flight.sources.postgres.types import type_kept
 VARCHAR, TEXT, BPCHAR, INT2, INT4, INT8 = 1043, 25, 1042, 21, 23, 20
 TS, TSTZ, TIME, TIMETZ, INTERVAL, VARBIT = 1114, 1184, 1083, 1266, 1186, 1562
 INT2_ARRAY, INT4_ARRAY, INT8_ARRAY = 1005, 1007, 1016
+TEXT_ARRAY, NUMERIC_ARRAY, NUMERIC, INET, UUID = 1009, 1231, 1700, 869, 2950
 
 
 def col(oid, typmod=-1, dtype=None):
@@ -56,6 +57,16 @@ def descriptor(oid, typmod):
         ((INT2_ARRAY, -1), (INT4_ARRAY, -1), True),
         ((INT8_ARRAY, -1), (INT4_ARRAY, -1), False),
         ((INT4_ARRAY, -1), (INT8, -1), False),
+        # Already the mirror's text form (probed): to text or unlimited varchar.
+        ((INT4_ARRAY, -1), (TEXT, -1), True),
+        ((TEXT_ARRAY, -1), (TEXT, -1), True),
+        ((NUMERIC, -1), (TEXT, -1), True),
+        ((NUMERIC, -1), (VARCHAR, -1), True),
+        ((INET, -1), (TEXT, -1), True),
+        ((UUID, -1), (TEXT, -1), True),
+        ((INET, -1), (VARCHAR, 24), False),  # a limited varchar may truncate
+        ((NUMERIC_ARRAY, -1), (TEXT, -1), False),  # not probed
+        ((TEXT, -1), (INET, -1), False),  # the other way parses
     ],
 )
 def test_which_source_type_changes_keep_every_value(old, new, kept):
@@ -189,14 +200,23 @@ KEPT_PAIRS = {
 }  # fmt: skip
 
 
-@pytest.mark.postgres
-@pytest.mark.parametrize("stores", ["local"], indirect=True)
-@pytest.mark.parametrize("revision", ["text", "native"])
-def test_every_kept_precision_increase_applies_with_no_hold_and_equal_values(
-    stores,
-    schema_source,  # noqa: F811
-    revision,
-):
+# The retypes to text a mirror column already holding the text form keeps (revision 1 holds
+# arrays and uuid as text; both revisions hold unconstrained numeric and inet as text).
+TEXT_PAIRS = {
+    "ia": ("int4[]", "text", "'{1,-2,NULL}'", "'any text'"),
+    "ta": ("text[]", "text", """'{"a b",NULL,"x,y"}'""", "'{\"not\",an array'"),
+    "n": ("numeric", "text", "'12345678901234567890.123456789012345678901'", "'NaN-ish'"),
+    "ip": ("inet", "varchar", "'192.168.0.1/24'", "'not an address'"),
+    "u": ("uuid", "text", "'A0EEBC99-9C0B-4EF8-BB6D-6BB9BD380A11'", "'no uuid'"),
+}
+TEXT_IN_BOTH = ("n", "ip")
+
+
+def kept_end_to_end(schema_source, revision, pairs, name, update):  # noqa: F811
+    """Mirror a table of `pairs`' old types under `revision`, retype every column at once, then
+    write rows only the new types hold and an update: the type identity report says widened,
+    apply catches up with no hold, the recorded types are PostgreSQL's, and the mirror equals
+    the source."""
     from test_native_types_pg import stamp
     from test_phase2 import assert_mirror_equals_source
     from test_table_hold import add_to_publication, ingest_once
@@ -204,15 +224,14 @@ def test_every_kept_precision_increase_applies_with_no_hold_and_equal_values(
     from cdc_flight.core.actions.membership import add_table
 
     source, ingest, log, backfill, apply = schema_source
-    name = f"t_kept_{revision}"
     table = f"{source.schema}.{name}"
     source.execute(
         f"CREATE TABLE {name} (id int PRIMARY KEY, "
-        + ", ".join(f"{c} {old}" for c, (old, *_) in KEPT_PAIRS.items())
+        + ", ".join(f"{c} {old}" for c, (old, *_) in pairs.items())
         + ")"
     )
     source.execute(f"ALTER TABLE {name} REPLICA IDENTITY FULL")
-    row = ", ".join(before for _, _, before, _ in KEPT_PAIRS.values())
+    row = ", ".join(before for _, _, before, _ in pairs.values())
     source.execute(f"INSERT INTO {name} VALUES (1, {row})")
     add_to_publication(source, ingest, name)
     ingest_once(ingest, log)
@@ -228,16 +247,16 @@ def test_every_kept_precision_increase_applies_with_no_hold_and_equal_values(
         "SELECT type_mapping FROM {m}apply_state WHERE relation_id=?", [relation_id]
     ).fetchone()
     assert mapping == (NATIVE if revision == "native" else TEXT_TYPES)
-    # Every increase at once, then rows that only the new types hold, and an update.
+    # Every retype at once, then rows that only the new types hold, and an update.
     source.execute(
         f"ALTER TABLE {name} "
-        + ", ".join(f"ALTER COLUMN {c} TYPE {new}" for c, (_, new, *_) in KEPT_PAIRS.items())
+        + ", ".join(f"ALTER COLUMN {c} TYPE {new}" for c, (_, new, *_) in pairs.items())
     )
     (entries,) = type_identity.report(apply, source.con, adapter=PostgresAdapter()).values()
-    assert {e["column"]: e["verdict"] for e in entries} == dict.fromkeys(KEPT_PAIRS, "widened")
-    after = ", ".join(value for *_, value in KEPT_PAIRS.values())
+    assert {e["column"]: e["verdict"] for e in entries} == dict.fromkeys(pairs, "widened")
+    after = ", ".join(value for *_, value in pairs.values())
     source.execute(f"INSERT INTO {name} VALUES (2, {after})")
-    source.execute(f"UPDATE {name} SET a48 = '{{1,2}}' WHERE id = 1")
+    source.execute(f"UPDATE {name} SET {update} WHERE id = 1")
     ingest_once(ingest, log)
     assert apply.apply_table(table, "kept").status == "caught_up"
     # Each column's recorded source type is now the source's current one.
@@ -251,10 +270,36 @@ def test_every_kept_precision_increase_applies_with_no_hold_and_equal_values(
     kept = {
         c.name: PostgresAdapter().types.source_type_text(c.type_oid, c.typmod)
         for c in apply.state(relation_id)["columns"]
-        if c.name in KEPT_PAIRS
+        if c.name in pairs
     }
     assert kept == current
     assert_mirror_equals_source(apply, source, table)
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("stores", ["local"], indirect=True)
+@pytest.mark.parametrize("revision", ["text", "native"])
+def test_every_kept_precision_increase_applies_with_no_hold_and_equal_values(
+    stores,
+    schema_source,  # noqa: F811
+    revision,
+):
+    kept_end_to_end(schema_source, revision, KEPT_PAIRS, f"t_kept_{revision}", "a48 = '{1,2}'")
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("stores", ["local"], indirect=True)
+@pytest.mark.parametrize("revision", ["text", "native"])
+def test_a_retype_to_text_of_a_column_already_text_applies_with_no_hold(
+    stores,
+    schema_source,  # noqa: F811
+    revision,
+):
+    """Every one under revision 1; under revision 2 the ones whose mirror column is still
+    text (arrays and uuid have native mirror types there, so theirs is a type change)."""
+    pairs = TEXT_PAIRS if revision == "text" else {c: TEXT_PAIRS[c] for c in TEXT_IN_BOTH}
+    update = "n = '1.0'" if revision == "native" else "ia = 'changed'"
+    kept_end_to_end(schema_source, revision, pairs, f"t_text_{revision}", update)
 
 
 @pytest.mark.parametrize(
