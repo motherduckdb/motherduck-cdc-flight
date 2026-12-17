@@ -132,7 +132,7 @@ for step 4's links.
 2. **WAL retention cap.** Set `max_slot_wal_keep_size` to a size comfortably below the
    instance's allocated storage, so that a stalled slot hits this cap before it fills the
    disk. Size it for the longest pause you want capture to survive: the WAL the server writes in that time at its
-   busiest, and well below the server's free storage. (Unlimited is the default; preflight warns about it.) Also check that
+   busiest, and well below the server's free storage. After the first day of runs, the Dive shows the outage it covers. (Unlimited is the default; preflight warns about it.) Also check that
    `max_replication_slots` leaves room for two more slots (ingest's, plus an append table's
    temporary snapshot slot) and `max_wal_senders` for about three more senders (ingest, the
    snapshot copy, and the brief capability probes).
@@ -159,7 +159,7 @@ for step 4's links.
 - **Slots:** smaller computes allow 5 replication slots, and Supabase Realtime can use up to 2
   of them. Check that two are free (item 2).
 - **Major version upgrades drop logical replication slots.** After one, use the "Recover slot"
-  action, then the "Resync next queued table" action.
+  action, then the "Resync all queued tables" action.
 - **TLS:** build the Flights with `--pg-ca supabase` ([flights.md](flights.md#postgresql-tls-verify-full));
   that root hasn't been checked against a Supabase server yet.
 
