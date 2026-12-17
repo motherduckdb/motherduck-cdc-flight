@@ -140,6 +140,11 @@ NAMES = ("t1", "t2", "t3")
 def three(stores):
     """Three keyed tables, registered at bootstrap; yields (source, tables, ingest, log, config,
     store connection)."""
+    yield from keyed_tables(stores, NAMES)
+
+
+def keyed_tables(stores, names):
+    """`names` keyed tables of 90 rows, registered at bootstrap (the body of `three`)."""
     dsn = os.getenv("CDC_TEST_PG_DSN")
     if not dsn:
         pytest.skip("set CDC_TEST_PG_DSN for real PostgreSQL probes")
@@ -147,7 +152,7 @@ def three(stores):
     with Source(dsn) as source:
         schema = source.schema
         source.execute("SET lock_timeout='20s'")
-        for name in NAMES:
+        for name in names:
             source.execute(
                 sql.SQL("CREATE TABLE {} (id int PRIMARY KEY, v text)").format(sql.Identifier(name))
             )
@@ -159,7 +164,7 @@ def three(stores):
                     sql.Identifier(name)
                 )
             )
-        tables = tuple(f"{schema}.{name}" for name in NAMES)
+        tables = tuple(f"{schema}.{name}" for name in names)
         ingest = IngestConfig(
             "lanes", "pl_" + schema, "pl_" + schema, tables, heartbeat=schema + ".pulse",
             database=s.database.strip('"'), dsn=dsn, allow_local=True, chunk_bytes=4096,
