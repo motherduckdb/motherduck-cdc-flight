@@ -475,13 +475,16 @@ row, with no resync, instead of leaving the table held `renamed` for the owner's
     own table list unset (it would still name the old table), and not already asked for this
     hold. The CLI then starts the table-membership Flight (`follow-rename`, its id from
     `cdc_ops.flights`, best effort) and records a `follow_rename_requested` row in the mirror's
-    `runs` with the hold's detail, so each hold is asked once.
+    `runs` with the hold's detail. That row stops apply asking again for the same hold for
+    an hour (`FOLLOW_RETRY_MINUTES`): a run that ended busy or failed is retried then, and a
+    hold with a new detail (another name) is asked at once.
   - The table-membership Flight (`membership.follow_rename`) re-reads every precondition
     itself, never from the request: the registry row held `renamed` with exactly preflight's
     hold text (`core.adapter.RENAMED_DETAIL`) for the OID's live name in PostgreSQL, the gate,
     and the table's setting (its own, else the source default baked into its stub). Then
     `_relabel`, as the "Enable" action runs it: another schema or a name the mirror holds
-    refuses. Any refusal leaves the hold, and the next apply run decides again.
+    refuses. Any refusal leaves the hold; apply asks again once the hour has passed, or at
+    once if the hold changes. A relabel ends it: the table is no longer held.
 - **Recorded:** a `table_relabelled` row in `cdc_ops.schema_changes` with the old name, written
   with the run's audit copy.
 - **Afterwards:** the deploy file's table list (preflight's `CDC_TABLES`) still names the old

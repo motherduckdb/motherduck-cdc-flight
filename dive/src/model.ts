@@ -157,6 +157,16 @@ export const byProblem = (a: TableRow, b: TableRow): number =>
 
 /** A user name as the design writes it: the part before the @ ("alice"). */
 export const who = (user: string | null | undefined): string => (user ? S(user).split('@')[0] : 'someone');
+
+/** An audit row of an action another Flight starts, never the owner (flights/actions.json's
+ * started_by): the History names the Flight, not the run's actor, and never the API name. */
+export const FLIGHT_STARTED: Record<string, string> = {
+  'follow-rename': 'The "Apply" Flight followed the source table\u2019s rename',
+};
+
+/** The History line for an audit row: a Flight-started action's own line, else the actor and verb. */
+export const historyLine = (action: string, actor: string, verb: string): string =>
+  FLIGHT_STARTED[action] ?? `${who(actor)} ${verb}`;
 const ACTION_LABEL: Record<string, string> = { resync: 'Resync', add: 'Enable', 'resync-all': 'Resync next queued table', 'recover-slot': 'Recover slot', pause: 'Pause' };
 
 /** The time left before a date, coarse ("9 h", "6 d"). */
