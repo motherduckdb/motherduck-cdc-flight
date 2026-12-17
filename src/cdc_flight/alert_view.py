@@ -25,7 +25,8 @@ VIEW = "alerts"
 # 2: a source in deleted_sources (delete-source's tombstone) has no alerts.
 # 3: a rule of another source database type (alert_rules.RULE_KIND) isn't evaluated for a source.
 # 4: wal_time_to_loss(_page), replica_feedback_off, and ingest_absent's time to the WAL limit.
-# 5: WAL positions read exactly (HUGEINT), and S1's text without a slot name.
+# 5: WAL positions read exactly (HUGEINT), S1's text without a slot name, and the recovery
+#    rules' next step naming "Resync all queued tables".
 VERSION = 5
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
@@ -66,6 +67,11 @@ LOSS_ACTION = "check that ingest is running and keeping up"
 FEEDBACK_OFF = (
     "hot_standby_feedback is off on the read replica. Without it the primary can remove catalog "
     "rows the replication slot needs, and the slot is lost"
+)
+# new_epoch's and recovery_stuck's next step (pending the user's approval).
+RECOVERY_ACTION = (
+    'follow the recovery in the operations Dive; its "Resync all queued tables" action rebuilds '
+    "the queued tables"
 )
 FEEDBACK_ACTION = (
     "turn hot_standby_feedback back on in the read replica's parameter group (it applies without "
@@ -419,7 +425,7 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
                 THEN 'A recovery (epoch ' || r.epoch || ') is still incomplete after ' || {dur(f"{now} - r.since_s")}
                      || ': ' || r.behind || ' tables not rebuilt'
                 ELSE 'A recovery started (epoch ' || r.epoch || '): ' || r.behind || ' tables to rebuild' END,
-           'follow the recovery in the Dive; the "Resync next queued table" action rebuilds the next one',
+           {_q(RECOVERY_ACTION)},
            CASE WHEN c.rule = 'recovery_stuck' THEN r.since_s + c.threshold * 3600 ELSE r.since_s END,
            r.behind, c.threshold, NULL, NULL, json_object('epoch', r.epoch, 'tables_behind', r.behind)
     FROM recovery r JOIN cfg c ON c.source_id = r.source_id AND c.rule IN ('new_epoch', 'recovery_stuck')

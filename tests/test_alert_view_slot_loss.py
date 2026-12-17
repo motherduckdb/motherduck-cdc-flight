@@ -268,3 +268,11 @@ def test_a_slot_report_without_its_name_reads_without_a_gap(db):
     assert db.one("wal_time_to_loss")["message"].startswith(
         "At the current WAL rate, the replication slot reaches its WAL limit in about 10 hours"
     )
+
+
+def test_a_recoverys_next_step_names_resync_all_queued_tables():
+    assert alert_view.RECOVERY_ACTION == (
+        'follow the recovery in the operations Dive; its "Resync all queued tables" action '
+        "rebuilds the queued tables"
+    )
+    assert "Resync next queued table" not in alert_view.sql()
