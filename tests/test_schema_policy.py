@@ -119,14 +119,15 @@ def test_an_apply_config_takes_only_the_modes():
 # The gate --------------------------------------------------------------------------------
 
 
-def test_todays_stamp_leaves_the_gate_closed_and_it_needs_every_log_reader():
-    """This build records SOFT_DELETES, so a source it runs never opens the gate: the build
-    that follows widenings and renames raises STAMP to SCHEMA_FOLLOW."""
+def test_the_stamp_is_schema_follow_and_the_gate_needs_every_log_reader():
+    """This build follows both widenings (apply) and renames (membership's follow-rename), so
+    every log reader records SCHEMA_FOLLOW, and a source every one of them runs opens the
+    gate."""
     assert schema_policy.SCHEMA_FOLLOW == releases.SCHEMA_FOLLOW == 9
     assert releases.SCHEMA_FOLLOW > releases.SOFT_DELETES
-    assert set(releases.STAMP.values()) == {releases.SOFT_DELETES}
+    assert set(releases.STAMP.values()) == {releases.SCHEMA_FOLLOW}
     today = [{"c": c, "g": g, "n": None} for c, g in releases.STAMP.items()]
-    assert not releases.schema_follow_ready(today)
+    assert releases.schema_follow_ready(today)
     at = [{"c": c, "g": releases.SCHEMA_FOLLOW, "n": None} for c in releases.LOG_READERS]
     assert releases.schema_follow_ready(at)
     one_older = [dict(at[0], g=releases.SOFT_DELETES), *at[1:]]
@@ -146,8 +147,7 @@ def test_apply_reads_the_tables_settings_the_source_default_and_the_gate(source)
     assert (current["type_widening"], current["table_renames"]) == (None, None)
     assert (current["widening_mode"], current["renames_mode"]) == ("hold", "follow")
     assert current["schema_follow"] is False  # only head() reads the gate
-    assert s.side.apply.head(TABLE)["current"]["schema_follow"] is False  # today's stamp
-    assert follow(s).side.apply.head(TABLE)["current"]["schema_follow"] is True
+    assert s.side.apply.head(TABLE)["current"]["schema_follow"] is True  # this build's stamp
     closed = source(stamped=False)
     assert closed.side.apply.head(TABLE)["current"]["schema_follow"] is False
 

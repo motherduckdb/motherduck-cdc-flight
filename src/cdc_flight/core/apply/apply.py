@@ -565,6 +565,9 @@ class Apply:
         # The schema changes this run followed (cdc_ops.schema_changes rows), each added once
         # its batch committed; ops_apply.report_apply writes them with the run's rows.
         self.schema_changes = []
+        # Tables held `renamed` whose rename this run asks the table-membership Flight to
+        # follow (ApplyRun._follows_rename): (relation_id, the hold's detail), started by cli.
+        self.follow_renames = []
         self.mirror = quoted(config.mirror_database)
         self.prefixes = {
             "{m}": f"{self.mirror}._cdc.",
