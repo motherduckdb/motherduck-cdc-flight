@@ -139,12 +139,44 @@ def pytest_runtest_makereport(item, call):
             report.sections.append((title, text))
 
 
+def pinned_duckdb():
+    """pyproject's `duckdb==` pin."""
+    import tomllib
+
+    deps = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"][
+        "dependencies"
+    ]
+    [pin] = [d for d in deps if d.startswith("duckdb==")]
+    return pin.removeprefix("duckdb==")
+
+
+def check_duckdb_leg():
+    """On a duckdb CI leg (CDC_TEST_DUCKDB), refuse to run unless that duckdb is installed: a venv
+    re-synced to the lock would otherwise test the pinned duckdb and pass."""
+    wanted = os.getenv("CDC_TEST_DUCKDB")
+    if wanted and wanted != duckdb.__version__:
+        raise pytest.UsageError(
+            f"CDC_TEST_DUCKDB={wanted}, but duckdb {duckdb.__version__} is installed"
+        )
+
+
+def pytest_itemcollected(item):
+    """With a duckdb other than the pin installed, tests/duckdb_exemptions.py's tests are strict
+    expected failures (by exact node id, with their reason)."""
+    from duckdb_exemptions import VERSION_BOUND
+
+    reason = VERSION_BOUND.get(item.nodeid)
+    if reason and duckdb.__version__ != pinned_duckdb():
+        item.add_marker(pytest.mark.xfail(reason=reason, strict=True))
+
+
 def pytest_sessionstart(session):
     """With CDC_TEST_PG_MAJOR set (CI), prove the DSN reaches that server version, so a
     wrong DSN cannot turn every Postgres test into a skip. The full server version goes to
     the output once per session: CI's images follow a major's floating tag, so a new minor
     shows up in the log."""
     timing_event("preflight_start", session.config)
+    check_duckdb_leg()
     if local_phase():
         refuse_motherduck_in_local_phase()
     if session.config.getoption("md_suite", default=False):

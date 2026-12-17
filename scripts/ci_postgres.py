@@ -549,6 +549,11 @@ def plan(pull_request=False, *, narrow=False, partial=False):
 def verify(expected, pages):
     """Compare the PostgreSQL jobs against the plan, keeping duplicate names visible."""
     prefixes = ("tests (PG", "partial tests (PG", "compatibility (PG", "replica (PG")
+    # The duckdb leg's jobs carry "duckdb <version> " before the same names, so each leg's verify
+    # counts its own jobs only: the lock's leg ignores them (they don't start with its prefixes).
+    legs = {" ".join(name.split(" ", 2)[:2]) + " " for name in expected}
+    if len(legs) == 1 and next(iter(legs)).startswith("duckdb "):
+        prefixes = tuple(next(iter(legs)) + p for p in prefixes)
     actual = Counter()
     for page in pages:
         for job in page["jobs"]:
