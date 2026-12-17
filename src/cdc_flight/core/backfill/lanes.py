@@ -112,7 +112,9 @@ def release_ok(version):
 
 
 def sizes(execute, mirror_database, tables):
-    """{table: estimated rows} for the mirror tables of `tables` (schema.table); 0 when absent."""
+    """{table: estimated rows} for the mirror tables of `tables` (schema.table). A table with no
+    matching mirror table gets 0, so tables of unknown size spread across the lanes by count
+    (plan's tie-break)."""
     rows = execute(
         "SELECT schema_name||'.'||table_name,estimated_size FROM duckdb_tables() "
         "WHERE database_name=?",
@@ -164,7 +166,9 @@ def observe(con, store, source_id, database, active_tables):
         except (TypeError, ValueError):
             continue
         if running in active_tables or recent:
-            rest = order[order.index(running) + 1 :] if running in order else order
+            # The running table too: right after a hand-off or the trigger, its run may still be
+            # PENDING, with no active backfill yet, and a repeat must not start it again.
+            rest = order[order.index(running) :] if running in order else order
             queued.update(rest)
         else:
             stopped.append(lane_id)

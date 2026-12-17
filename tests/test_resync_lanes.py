@@ -278,7 +278,7 @@ def test_a_lane_is_live_while_its_table_runs_or_it_moved_recently(stores, ops_db
     _lane_row(ops_db, "over:0", ["s.h", "s.i"], "s.h", 600, ended=True)
     version, queued, stopped = lanes.observe(*at, active_tables={"s.d"})
     assert version is None  # no flights row: S22b
-    assert queued == {"s.b", "s.e"} and stopped == ["idle:0"]
+    assert queued == {"s.a", "s.b", "s.d", "s.e"} and stopped == ["idle:0"]
 
 
 def test_the_backfills_release_comes_from_its_flights_row(stores, ops_db):  # noqa: F811
@@ -569,3 +569,13 @@ def test_a_lane_whose_row_was_never_written_hands_off_as_usual(stores, ops_db, m
     assert row(ops_db, "backfill_lanes") == []
     assert lanes.record_handoff(*at, "lost:0", "empty", None) == "written"  # a no-op UPDATE
     assert row(ops_db, "backfill_lanes") == []
+
+
+def test_a_lane_just_handed_on_keeps_its_running_table_from_a_repeat(stores, ops_db):  # noqa: F811
+    """Right after a hand-off the next table's run may still be PENDING, with no active backfill:
+    the lane is live by its progress, and its running table is queued, not started again."""
+    at = _ops_at(ops_db)
+    lanes.record_start(*at, since=SINCE, lanes={"r:0": ["s.t1", "s.t2", "s.t3"]})
+    lanes.record_handoff(*at, "r:0", "handed_off", "s.t2")  # last_progress_at = now
+    _, queued, stopped = lanes.observe(*at, active_tables=set())
+    assert queued == {"s.t2", "s.t3"} and stopped == []
