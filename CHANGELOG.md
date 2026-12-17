@@ -3,7 +3,14 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
-## Unreleased
+## 0.5.3
+
+0.5.3 fixes a table's initial copy, and each resync, which stored `inet`, `character(n)` and `xml` values, and values
+of domains over them or over `boolean`, as different text from the change log, so a change keyed on such a value could
+miss the copied row. To upgrade, with 0.5.3's `cdc-flight-deploy`, plan and apply each source, then upgrade the org's
+"Setup" Flight (`cdc-flight-deploy setup bootstrap`). Rows already stored aren't repaired:
+[docs/upgrading.md](docs/upgrading.md#upgrading-to-053-text-from-the-initial-copy) has a query that finds the tables
+to resync once every Flight of the source runs 0.5.3.
 
 - **Fixed: a table's initial copy (and each resync) stored some PostgreSQL values as different text from the change
   log, so a change keyed on such a value could miss the copied row.** The copy read `inet`, `character(n)` and `xml`
