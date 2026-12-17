@@ -248,8 +248,9 @@ _INT_DIGITS = {21: 5, 23: 10, 20: 19}
 # Source types whose PostgreSQL text equals DuckDB's VARCHAR cast of their mirror value under
 # any session settings (probed on both type mapping revisions): a column of one of them
 # retyped to text widens in place. Dates, timestamps, intervals, floats, bytea and revision-2
-# arrays aren't here: their text depends on the ALTER's session or differs.
-_TEXT_WIDENS = frozenset({21, 23, 20, _NUMERIC, 16, 1083, 2950, 114, 3802, 869})
+# arrays aren't here: their text depends on the ALTER's session or differs. Nor inet: its retype
+# to text adds a host address's mask (192.168.1.5 becomes 192.168.1.5/32).
+_TEXT_WIDENS = frozenset({21, 23, 20, _NUMERIC, 16, 1083, 2950, 114, 3802})
 
 
 def _numeric_digits(typmod):

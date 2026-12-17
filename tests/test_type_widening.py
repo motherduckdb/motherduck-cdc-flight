@@ -65,6 +65,9 @@ def col(oid, typmod=-1, dtype=None, name="v"):
         ((BOOL, -1), (VARCHAR, 14), False),  # a limited varchar: not on the list
         ((UUID, -1), (TEXT, -1), True),  # revision 2: UUID to VARCHAR
         ((DATE, -1), (TEXT, -1), False),  # its text depends on DateStyle
+        # inet's retype to text adds a host address's mask; its mirror is VARCHAR anyway.
+        ((869, -1), (TEXT, -1), False),
+        ((869, -1, "INET"), (TEXT, -1), False),  # even if its mirror type differed
         ((TIMESTAMP, -1), (TEXT, -1), False),
         ((FLOAT8, -1), (TEXT, -1), False),  # NaN against nan
         ((BYTEA, -1), (TEXT, -1), False),
@@ -378,6 +381,24 @@ def test_an_insert_only_table_never_widens(stores):
         [OTHER],
     ).fetchone()[0]
     assert code == "schema_changed"
+
+
+def test_an_inet_retyped_to_text_holds_with_the_gate_open(sides):
+    """inet to text is not a widening (its retype adds a host address's mask): with every log
+    reader at SCHEMA_FOLLOW and type_widening in_place, the table still holds type_changed."""
+    inet = dict(
+        identity="f",
+        keys=("id",),
+        columns=((1, "id", TEXT, -1), (0, "a", 869, -1), (0, "b", TEXT, -1)),
+    )
+    side = sides(layout=inet)
+    commit(side, I("1", "192.168.1.5", "x"))
+    assert [r.status for r in apply(side)] == ["caught_up"]
+    as_text = ((1, "id", TEXT, -1), (0, "a", TEXT, -1), (0, "b", TEXT, -1))
+    commit(side, relation(as_text), I("2", "192.168.1.6/32", "y"))
+    assert [r.status for r in apply(side)] == ["needs_action"]
+    assert state(side)[:2] == ("needs_action", "type_changed")
+    assert side.apply.schema_changes == []
 
 
 def test_the_approved_texts():
