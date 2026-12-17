@@ -2,6 +2,11 @@ name: PostgreSQL nightly tier
 
 on:
   workflow_call:
+    inputs:
+      # A duckdb version to test instead of the lock's (the duckdb 2.0 leg): PG16 only.
+      duckdb:
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -11,25 +16,19 @@ env:
   # official images, since Docker Hub throttles GitHub's shared runner IPs. scripts/ci_images.sh falls
   # back to mirror.gcr.io/library/, then Docker Hub, when a source refuses.
   CDC_IMAGE_PREFIX: public.ecr.aws/docker/library/
+  # On a duckdb leg, `uv run` must not re-sync the venv to the lock; conftest fails the session
+  # unless CDC_TEST_DUCKDB is what's installed.
+  UV_NO_SYNC: ${{ inputs.duckdb != '' && '1' || '0' }}
+  CDC_TEST_DUCKDB: ${{ inputs.duckdb }}
 
 jobs:
   nightly:
-    name: Nightly tier (PG${{ matrix.major }})
+    name: Nightly tier (PG${{ matrix.major }})${{ inputs.duckdb != '' && format(' duckdb {0}', inputs.duckdb) || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - major: 13
-            port: 55413
-            service: postgres13
-          - major: 16
-            port: 55432
-            service: postgres
-          - major: 18
-            port: 55418
-            service: postgres18
+      matrix: ${{ fromJSON(inputs.duckdb != '' && '{"include":[{"major":16,"port":55432,"service":"postgres"}]}' || '{"include":[{"major":13,"port":55413,"service":"postgres13"},{"major":16,"port":55432,"service":"postgres"},{"major":18,"port":55418,"service":"postgres18"}]}') }}
     env:
       CDC_TEST_PG_MAJOR: ${{ matrix.major }}
       CDC_TEST_PG_DSN: host=127.0.0.1 port=${{ matrix.port }} dbname=cdc_phase0 user=postgres password=phase0-local-only
@@ -42,6 +41,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --dev --locked
+      - name: Install the leg's duckdb
+        if: inputs.duckdb != ''
+        run: |
+          uv pip install "duckdb==$CDC_TEST_DUCKDB"
+          test "$(.venv/bin/python -c 'import duckdb; print(duckdb.__version__)')" = "$CDC_TEST_DUCKDB"
       # Pulls fall back from ECR Public to Google's mirror to Docker Hub (scripts/ci_images.sh).
       - run: scripts/ci_images.sh compose --profile matrix -- "$PG_SERVICE"
       - name: Run and verify the nightly tier

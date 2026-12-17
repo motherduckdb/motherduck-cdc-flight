@@ -50,6 +50,15 @@ jobs:
     needs: nightly-plan
     uses: ./.github/workflows/nightly-postgres.yml
 
+  # The duckdb 2.0 leg: the same tier on duckdb 2.0.1 (PG16), until the pin moves there.
+  nightly-tier-duckdb2:
+    name: Targeted nightly tier (duckdb 2.0.1)
+    if: needs.nightly-plan.outputs.run == 'true'
+    needs: nightly-plan
+    uses: ./.github/workflows/nightly-postgres.yml
+    with:
+      duckdb: "2.0.1"
+
   lint:
     runs-on: ubuntu-24.04
     steps:
@@ -72,15 +81,32 @@ jobs:
       contents: read
       actions: read
 
+  # The duckdb 2.0 leg: every PG16 shard and the PG16 replica on duckdb 2.0.1, until the pin moves
+  # there. tests/duckdb_exemptions.py names the tests that can't pass before then.
+  postgres-duckdb2:
+    name: PostgreSQL (duckdb 2.0.1)
+    uses: ./.github/workflows/postgres.yml
+    permissions:
+      contents: read
+      actions: read
+    with:
+      duckdb: "2.0.1"
+
   ssh-tunnel:
     # The SSH tunnel through OpenSSH configured as docs/setup.md documents (compose profile
     # `ssh`): PostgreSQL only the compose network reaches, verify-full through the tunnel, the
     # path proven by the server's view of its client, the failures, a frozen bastion. Plus the
     # `[ssh]` extra's closure, online. Throwaway keys; no secrets.
-    name: ssh tunnel
+    name: ssh tunnel${{ matrix.duckdb != '' && format(' (duckdb {0})', matrix.duckdb) || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        duckdb: ["", "2.0.1"]  # "": the lock's; 2.0.1: the duckdb 2.0 leg
     env:
+      UV_NO_SYNC: ${{ matrix.duckdb != '' && '1' || '0' }}
+      CDC_TEST_DUCKDB: ${{ matrix.duckdb }}
       CDC_SSH_DIR: ${{ github.workspace }}/tests/ssh/.run
       CDC_TEST_SSH_DIR: ${{ github.workspace }}/tests/ssh/.run
       CDC_TEST_SSH_PROJECT: cdc-ssh
@@ -93,6 +119,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --dev --locked
+      - name: Install the leg's duckdb
+        if: matrix.duckdb != ''
+        run: |
+          uv pip install "duckdb==$CDC_TEST_DUCKDB"
+          test "$(.venv/bin/python -c 'import duckdb; print(duckdb.__version__)')" = "$CDC_TEST_DUCKDB"
       - run: tests/ssh/make-keys.sh "$CDC_SSH_DIR"
       # Pulls fall back from ECR Public to Google's mirror to Docker Hub (scripts/ci_images.sh).
       - run: scripts/ci_images.sh compose -p cdc-ssh --profile ssh -- ssh-pg ssh-bastion ssh-mysql
@@ -107,18 +138,28 @@ jobs:
     # The MySQL source lane (compose profile `mysql`): MySQL 8.4 and 8.0, pinned, configured for
     # binlog CDC with TLS required, and the MySQL tests (marker `mysql`). Fail-closed:
     # CDC_REQUIRE_MYSQL makes a missing server an error, never a skip. Throwaway CA; no secrets.
-    name: MySQL ${{ matrix.version }}
+    name: MySQL ${{ matrix.version }}${{ matrix.duckdb != '' && format(' (duckdb {0})', matrix.duckdb) || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        include:
+        include:  # duckdb "": the lock's; 2.0.1: the duckdb 2.0 leg
           - version: "8.4"
             service: mysql84
+            duckdb: ""
           - version: "8.0"
             service: mysql80
+            duckdb: ""
+          - version: "8.4"
+            service: mysql84
+            duckdb: "2.0.1"
+          - version: "8.0"
+            service: mysql80
+            duckdb: "2.0.1"
     env:
+      UV_NO_SYNC: ${{ matrix.duckdb != '' && '1' || '0' }}
+      CDC_TEST_DUCKDB: ${{ matrix.duckdb }}
       CDC_MYSQL_DIR: ${{ github.workspace }}/tests/mysql/.run
       CDC_TEST_MYSQL_CA: ${{ github.workspace }}/tests/mysql/.run/ca.crt
       CDC_TEST_MYSQL_DSN: mysql://root:phase0-local-only@127.0.0.1:3306/cdc_phase0
@@ -133,6 +174,11 @@ jobs:
         with:
           python-version: "3.12"
       - run: uv sync --dev --locked
+      - name: Install the leg's duckdb
+        if: matrix.duckdb != ''
+        run: |
+          uv pip install "duckdb==$CDC_TEST_DUCKDB"
+          test "$(.venv/bin/python -c 'import duckdb; print(duckdb.__version__)')" = "$CDC_TEST_DUCKDB"
       - run: tests/mysql/make-certs.sh "$CDC_MYSQL_DIR"
       # Pulls fall back from ECR Public to Google's mirror to Docker Hub (scripts/ci_images.sh).
       - run: scripts/ci_images.sh compose -p cdc-mysql --profile mysql -- ${{ matrix.service }}
@@ -192,7 +238,9 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [lint, postgres, ssh-tunnel, mysql, package, dive, nightly-plan, nightly-tier]
+    needs:
+      [lint, postgres, postgres-duckdb2, ssh-tunnel, mysql, package, dive, nightly-plan, nightly-tier,
+       nightly-tier-duckdb2]
     runs-on: ubuntu-24.04
     env:
       CHECKS: ${{ toJSON(needs) }}
@@ -201,14 +249,14 @@ jobs:
       - run: |
           jq -e --arg event "$GITHUB_EVENT_NAME" --arg nightly "$NIGHTLY_PLANNED" '
             (.["nightly-plan"].result as $plan |
-             .["nightly-tier"].result as $tier |
+             [.["nightly-tier"].result, .["nightly-tier-duckdb2"].result] as $tiers |
              if $event == "pull_request" then
                $plan == "success" and
-               (($nightly == "true" and $tier == "success") or
-                ($nightly == "false" and $tier == "skipped"))
+               (($nightly == "true" and all($tiers[]; . == "success")) or
+                ($nightly == "false" and all($tiers[]; . == "skipped")))
              else
-               $plan == "skipped" and $tier == "skipped"
+               $plan == "skipped" and all($tiers[]; . == "skipped")
              end) and
-            (del(.["nightly-plan"], .["nightly-tier"]) |
+            (del(.["nightly-plan"], .["nightly-tier"], .["nightly-tier-duckdb2"]) |
              length > 0 and all(.[]; .result == "success"))
           ' <<< "$CHECKS"
