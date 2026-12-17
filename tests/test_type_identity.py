@@ -6,11 +6,13 @@ import json
 
 import pytest
 
-from cdc_flight.core.apply.mirror import Blocked, Column, reconcile
+from cdc_flight.core.apply.mirror import NATIVE, TEXT_TYPES, Blocked, Column, reconcile
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.types import type_kept
 
 VARCHAR, TEXT, BPCHAR, INT2, INT4, INT8 = 1043, 25, 1042, 21, 23, 20
+TS, TSTZ, TIME, TIMETZ, INTERVAL, VARBIT = 1114, 1184, 1083, 1266, 1186, 1562
+INT2_ARRAY, INT4_ARRAY, INT8_ARRAY = 1005, 1007, 1016
 
 
 def col(oid, typmod=-1, dtype=None):
@@ -36,6 +38,24 @@ def descriptor(oid, typmod):
         ((INT4, -1), (INT8, -1), True),
         ((INT2, -1), (INT4, -1), True),
         ((INT8, -1), (INT4, -1), False),
+        # A larger precision of timestamp, timestamptz or time, or none (unlimited).
+        ((TS, 3), (TS, 6), True),
+        ((TS, 3), (TS, -1), True),
+        ((TSTZ, 0), (TSTZ, 6), True),
+        ((TIME, 3), (TIME, 6), True),
+        ((TS, 6), (TS, 3), False),  # a narrowing rounds
+        ((TS, -1), (TS, 3), False),
+        ((TS, -1), (TS, 6), False),  # not probed: only increases and to unlimited
+        ((TS, 3), (TSTZ, 6), False),  # another type
+        # Not probed yet: timetz, interval (its typmod packs the field range) and varbit.
+        ((TIMETZ, 3), (TIMETZ, 6), False),
+        ((INTERVAL, 3), (INTERVAL, 6), False),
+        ((VARBIT, 8), (VARBIT, 16), False),
+        # A wider integer array.
+        ((INT4_ARRAY, -1), (INT8_ARRAY, -1), True),
+        ((INT2_ARRAY, -1), (INT4_ARRAY, -1), True),
+        ((INT8_ARRAY, -1), (INT4_ARRAY, -1), False),
+        ((INT4_ARRAY, -1), (INT8, -1), False),
     ],
 )
 def test_which_source_type_changes_keep_every_value(old, new, kept):
@@ -67,6 +87,29 @@ def test_reconcile_holds_a_value_changing_retype_and_keeps_a_widening():
     )
     assert widened[1] == col(TEXT)  # persisted: later checks compare with text
     assert reconcile(widened, descriptor(TEXT, -1), ("id",)) == widened
+
+
+@pytest.mark.parametrize("types", [TEXT_TYPES, NATIVE])
+@pytest.mark.parametrize(
+    "old,new",
+    [((TS, 3), (TS, 6)), ((TSTZ, 0), (TSTZ, -1)), ((TIME, 3), (TIME, 6)),
+     ((INT4_ARRAY, -1), (INT8_ARRAY, -1))],
+)  # fmt: skip
+def test_reconcile_keeps_a_precision_increase_under_both_revisions(types, old, new):
+    """A precision increase leaves the mirror type as it is (probed: values unchanged under
+    both type mapping revisions), so it is kept as the column's current source type."""
+    adapter = PostgresAdapter()
+    stored = Column("v", adapter.types.duck_type(*old, types), *old)
+    columns = [Column("id", "BIGINT", INT4, -1), stored]
+    kept = reconcile(columns, descriptor(*new), ("id",), types=types)
+    assert kept[1] == Column("v", stored.dtype, *new)
+    assert reconcile(kept, descriptor(*new), ("id",), types=types) == kept
+    # The reverse (a narrowing) still holds.
+    with pytest.raises(Blocked) as held:
+        reconcile(
+            [columns[0], Column("v", stored.dtype, *new)], descriptor(*old), ("id",), types=types
+        )
+    assert held.value.code == "type_changed"
 
 
 # The pre-deploy report and its accept (type_identity), against real PostgreSQL --------
@@ -129,6 +172,89 @@ def test_the_report_lists_a_retype_and_accept_rewrites_only_after_its_dry_run(
         type_identity.accept(apply, pg, table, dry_run=True, adapter=PostgresAdapter())["status"]
         == "already"
     )
+
+
+# Every kept precision increase, end to end: column -> (before, after, a value before the
+# ALTER, a value only the new type holds).
+KEPT_PAIRS = {
+    "ts6": ("timestamp(3)", "timestamp(6)", "'2024-02-29 23:59:59.999'", "'2024-02-29 23:59:59.999999'"),
+    "ts": ("timestamp(3)", "timestamp", "'infinity'", "'-infinity'"),
+    "tz6": ("timestamptz(0)", "timestamptz(6)", "'2024-01-02 03:04:05+00'", "'2024-01-02 03:04:05.123456+00'"),
+    "tz": ("timestamptz(0)", "timestamptz", "'-infinity'", "'1999-12-31 23:59:59.5+00'"),
+    "tm6": ("time(3)", "time(6)", "'23:59:59.999'", "'23:59:59.999999'"),
+    "tm": ("time(3)", "time", "'24:00:00'", "'00:00:00.000001'"),
+    "a48": ("int4[]", "int8[]", "'{-2147483648,2147483647,NULL}'", "'{9223372036854775807,-9223372036854775808}'"),
+    "a24": ("int2[]", "int4[]", "'{-32768,32767,NULL}'", "'{2147483647,-1}'"),
+    "a28": ("int2[]", "int8[]", "'{}'", "'{9223372036854775807,NULL}'"),
+}  # fmt: skip
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("stores", ["local"], indirect=True)
+@pytest.mark.parametrize("revision", ["text", "native"])
+def test_every_kept_precision_increase_applies_with_no_hold_and_equal_values(
+    stores,
+    schema_source,  # noqa: F811
+    revision,
+):
+    from test_native_types_pg import stamp
+    from test_phase2 import assert_mirror_equals_source
+    from test_table_hold import add_to_publication, ingest_once
+
+    from cdc_flight.core.actions.membership import add_table
+
+    source, ingest, log, backfill, apply = schema_source
+    name = f"t_kept_{revision}"
+    table = f"{source.schema}.{name}"
+    source.execute(
+        f"CREATE TABLE {name} (id int PRIMARY KEY, "
+        + ", ".join(f"{c} {old}" for c, (old, *_) in KEPT_PAIRS.items())
+        + ")"
+    )
+    source.execute(f"ALTER TABLE {name} REPLICA IDENTITY FULL")
+    row = ", ".join(before for _, _, before, _ in KEPT_PAIRS.values())
+    source.execute(f"INSERT INTO {name} VALUES (1, {row})")
+    add_to_publication(source, ingest, name)
+    ingest_once(ingest, log)
+    if revision == "native":
+        stamp(log)
+        log.forget()
+    added = add_table(log, apply, source.con, ingest.publication, table, adapter=PostgresAdapter())
+    assert added.status in ("added", "adopted"), added
+    backfill.requested_types = "text" if revision == "text" else None
+    assert drive(backfill, table, ingest, log).status == "published"
+    relation_id, _ = apply.registered(table)
+    (mapping,) = apply.execute(
+        "SELECT type_mapping FROM {m}apply_state WHERE relation_id=?", [relation_id]
+    ).fetchone()
+    assert mapping == (NATIVE if revision == "native" else TEXT_TYPES)
+    # Every increase at once, then rows that only the new types hold, and an update.
+    source.execute(
+        f"ALTER TABLE {name} "
+        + ", ".join(f"ALTER COLUMN {c} TYPE {new}" for c, (_, new, *_) in KEPT_PAIRS.items())
+    )
+    (entries,) = type_identity.report(apply, source.con, adapter=PostgresAdapter()).values()
+    assert {e["column"]: e["verdict"] for e in entries} == dict.fromkeys(KEPT_PAIRS, "widened")
+    after = ", ".join(value for *_, value in KEPT_PAIRS.values())
+    source.execute(f"INSERT INTO {name} VALUES (2, {after})")
+    source.execute(f"UPDATE {name} SET a48 = '{{1,2}}' WHERE id = 1")
+    ingest_once(ingest, log)
+    assert apply.apply_table(table, "kept").status == "caught_up"
+    # Each column's recorded source type is now the source's current one.
+    current = dict(
+        source.execute(
+            "SELECT attname, format_type(atttypid, atttypmod) FROM pg_attribute "
+            "WHERE attrelid = %s::regclass AND attnum > 1 AND NOT attisdropped",
+            [name],
+        )
+    )
+    kept = {
+        c.name: PostgresAdapter().types.source_type_text(c.type_oid, c.typmod)
+        for c in apply.state(relation_id)["columns"]
+        if c.name in KEPT_PAIRS
+    }
+    assert kept == current
+    assert_mirror_equals_source(apply, source, table)
 
 
 @pytest.mark.parametrize(
