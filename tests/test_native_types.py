@@ -64,7 +64,8 @@ CORPUS = [
     (1009, -1,
      "ARRAY['a b','c,d',NULL,'NULL','','\"q\"','back\\slash','{x}','  sp  ','null']::text[]",
      '{"a b","c,d",NULL,"NULL","","\\"q\\"","back\\\\slash","{x}","  sp  ","null"}',
-     "[a b, 'c,d', NULL, 'NULL', '', '\"q\"', back\\slash, '{x}', '  sp  ', 'null']"),
+     # As a value: duckdb 2.0 renders a backslash element differently in LIST::VARCHAR.
+     ["a b", "c,d", None, "NULL", "", '"q"', "back\\slash", "{x}", "  sp  ", "null"]),
     (1009, -1, "ARRAY['[1,2]']::text[]", '{"[1,2]"}', "['[1,2]']"),
     (1009, -1, "ARRAY['x]','y']::text[]", "{x],y}", "['x]', y]"),
     (1015, -1, "ARRAY['é','ü']::varchar[]", "{é,ü}", "[é, ü]"),
@@ -90,9 +91,10 @@ def duck():
     con.close()
 
 
-def strict(con, text, dtype):
-    sql = f"SELECT ({cast_sql('v', dtype)})::VARCHAR FROM (SELECT ?::VARCHAR AS v)"
-    return con.execute(sql, [text]).fetchone()[0]
+def strict(con, text, dtype, *, as_value=False):
+    """The parsed value as DuckDB renders it in VARCHAR, or (as_value) as the Python value."""
+    cast = cast_sql("v", dtype) if as_value else f"({cast_sql('v', dtype)})::VARCHAR"
+    return con.execute(f"SELECT {cast} FROM (SELECT ?::VARCHAR AS v)", [text]).fetchone()[0]
 
 
 # The mapping --------------------------------------------------------------------------
@@ -130,7 +132,8 @@ def test_the_strict_parsers_are_exact_or_hold(duck, oid, typmod, _expr, text, ex
         with pytest.raises(duckdb.Error):
             strict(duck, text, dtype)
     else:
-        assert strict(duck, text, dtype) == expected
+        as_value = isinstance(expected, list)
+        assert strict(duck, text, dtype, as_value=as_value) == expected
 
 
 def test_a_value_that_cant_be_held_names_the_way_out(duck):

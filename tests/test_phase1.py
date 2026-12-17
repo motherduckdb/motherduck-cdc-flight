@@ -19,6 +19,7 @@ from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.log.ingest_log import LeaseBusy, SourceMismatch
 from cdc_flight.core.log.ingest_log2 import IngestConfig2
 from cdc_flight.core.runtime.config import IngestConfig
+from cdc_flight.core.runtime.duck_views import register, registered
 from cdc_flight.core.runtime.runtime import open_log
 from cdc_flight.source import Source
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
@@ -1180,21 +1181,15 @@ def format2_frames_round_trip(log, lsn):
     assert small.schema.equals(chunk.table.schema, check_metadata=True)
     assert small.equals(chunk.table) and small.to_pylist() == rows
     con = log.con
-    con.register("f2_empty", f2.FRAME_SCHEMA.empty_table())
-    try:
+    with registered(con, "f2_empty", f2.FRAME_SCHEMA.empty_table()):
         log.execute("CREATE TABLE {s}f2_frames AS SELECT * FROM f2_empty")
-    finally:
-        con.unregister("f2_empty")
     con.execute("BEGIN")
-    con.register("f2_upload", small)
-    try:
+    with registered(con, "f2_upload", small):
         log.execute("INSERT INTO {s}f2_frames BY NAME SELECT * FROM f2_upload")
-    finally:
-        con.unregister("f2_upload")
     con.execute("COMMIT")
     # The stored types are exactly what DuckDB derives from FRAME_SCHEMA locally.
     local = duckdb.connect()
-    local.register("f2_empty", f2.FRAME_SCHEMA.empty_table())
+    register(local, "f2_empty", f2.FRAME_SCHEMA.empty_table())
     expected = local.execute("DESCRIBE SELECT * FROM f2_empty").fetchall()
     local.close()
     stored = log.execute("DESCRIBE {s}f2_frames").fetchall()

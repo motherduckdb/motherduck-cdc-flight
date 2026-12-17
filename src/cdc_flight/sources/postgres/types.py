@@ -207,18 +207,32 @@ def cast_sql(expression, dtype):
 
 _VARCHAR, _TEXT = 1043, 25
 _INT_WIDTH = {21: 2, 23: 4, 20: 8}  # int2, int4, int8
+_INT_ARRAY_WIDTH = {1005: 2, 1007: 4, 1016: 8}  # int2[], int4[], int8[]
+# timestamp, timestamptz and time: the typmod is the fractional-second precision. timetz
+# and interval are left out until a probe covers them (interval's typmod also packs its
+# field range).
+_PRECISION_KEPT = frozenset((1114, 1184, 1083))
+
+
+def _precision_kept(old, new):
+    """A larger precision, or none (unlimited), of the same time type."""
+    return new.typmod == -1 or (old.typmod != -1 and new.typmod >= old.typmod)
 
 
 def type_kept(old, new):
     """True when `new`'s source type (OID, typmod) holds `old`'s values unchanged: the
-    same type, a varchar widening (a longer or unlimited varchar, or text), or a wider
-    integer. Anything else under the same mirror type, a USING rewrite included, may
-    have changed values; bpchar never widens (its padding
-    changes values)."""
+    same type, a varchar widening (a longer or unlimited varchar, or text), a wider
+    integer or integer array, or a larger precision of a timestamp, timestamptz or time.
+    Anything else under the same mirror type, a USING rewrite included, may have changed
+    values; bpchar never widens (its padding changes values)."""
     if (old.type_oid, old.typmod) == (new.type_oid, new.typmod):
         return True
     if old.type_oid in _INT_WIDTH and new.type_oid in _INT_WIDTH:
         return _INT_WIDTH[new.type_oid] >= _INT_WIDTH[old.type_oid]
+    if old.type_oid in _INT_ARRAY_WIDTH and new.type_oid in _INT_ARRAY_WIDTH:
+        return _INT_ARRAY_WIDTH[new.type_oid] >= _INT_ARRAY_WIDTH[old.type_oid]
+    if old.type_oid == new.type_oid and old.type_oid in _PRECISION_KEPT:
+        return _precision_kept(old, new)
     if old.type_oid != _VARCHAR:
         return False
     if new.type_oid == _TEXT:
