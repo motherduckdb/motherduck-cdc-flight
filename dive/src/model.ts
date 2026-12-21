@@ -4,12 +4,15 @@
 import { formatAge, formatBytes, formatInt, formatTs, N, S } from './format';
 import { STATUS_ORDER, type SourceStatus, type Status, type Tick } from './theme';
 import { HEARTBEAT_JOB_RUNS } from './queries';
+import { queuedWhy } from './lanes';
 
 export type TableRow = {
   source_id: string; table_name: string; status: string; kind: string; state: string | null;
   detail: string | null; behind_s: number | null; expires_in_s: number | null; expires_at_s: number | null;
   since_at_s: number | null; held_for_s: number | null; actor: string | null; actor_action: string | null;
   chunks: number | null; chunks_total: number | null; generation_id: string | null; gen_state: string | null;
+  /** tables ahead of it in a live rebuild lane (kit.tsx useTableStatus; lanes.ts laneView); null: in no lane */
+  lane_ahead?: number | null;
   /** the generation's newest backfill run status (a read replica's waits: REPLICA_WAITS) */
   gen_run_status?: string | null;
   updated_at_s: number | null; durable_at_s: number | null; epoch: number | null; source_epoch: number | null;
@@ -184,7 +187,7 @@ export const historyLine = (action: string, actor: string, verb: string, status:
   if (started) return status === 'done' ? started.done : started.other;
   return `${who(actor)} ${verb}`;
 };
-const ACTION_LABEL: Record<string, string> = { resync: 'Resync', add: 'Enable', 'resync-all': 'Resync next queued table', 'recover-slot': 'Recover slot', pause: 'Pause' };
+const ACTION_LABEL: Record<string, string> = { resync: 'Resync', add: 'Enable', 'resync-all': 'Resync all queued tables', 'recover-slot': 'Recover slot', pause: 'Pause' };
 
 /** The time left before a date, coarse ("9 h", "6 d"). */
 const left = (s: number | null) => (s == null ? null : formatAge(Math.max(0, s)).replace(/ \d+ (min|h)$/, ''));
@@ -225,7 +228,7 @@ export function details(t: TableRow, tz?: string): { why: string; since: string 
       // drill3 batch (the user's approved wording, 2026-12-16)
       return { why: 'Waiting for its first copy', since: '' };
     case 'queued':
-      return { why: 'Queued for rebuild', since: '' };
+      return { why: queuedWhy(t.lane_ahead), since: '' };
     case 'stale':
       return { why: `Stale over ${formatAge(t.behind_s)}`, since: '' };
     case 'not_enabled':

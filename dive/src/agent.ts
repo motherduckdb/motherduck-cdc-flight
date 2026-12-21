@@ -136,7 +136,7 @@ export function actionRows(flights: SourceFlights): Omit<GuideRow, 'n'>[] {
       const parts = [
         `${command} Flight`,
         `CDC_ACTION=${action}`,
-        a.required.length ? `needs ${a.required.join(', ')}` : 'no other inputs',
+        ...(a.required.length ? [`needs ${a.required.join(', ')}`] : a.optional.length ? [] : ['no other inputs']),
         ...(a.optional.length ? [`optional ${a.optional.join(', ')}`] : []),
         CONFIRM[a.confirm](a.literal ?? ''),
         ...(a.triggers ? [`starts the ${a.triggers} Flight`] : []),
@@ -224,7 +224,7 @@ const ASK: Record<ActionName, (target: string, source: string) => string> = {
   'map-columns': (t) => `the "Resolve missing columns" action on ${t}`,
   'set-dropped-columns': (t) => `the "Change dropped-columns setting" action on ${t}`,
   'set-deletes': (t) => `the "Change delete handling" action on ${t}`,
-  'resync-all': (_, s) => `the "Resync next queued table" action on ${s}`,
+  'resync-all': (_, s) => `the "Resync all queued tables" action on ${s}`,
   'compact-now': (_, s) => `the "Compact now" action on ${s}`,
   add: (t) => `the "Enable" action on ${t}`,
   remove: (t) => `the "Remove" action on ${t}`,
