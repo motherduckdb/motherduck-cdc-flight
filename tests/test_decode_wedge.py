@@ -250,6 +250,9 @@ def test_no_slot_create_slot_returns_hits_the_race_under_concurrent_ddl(raced_da
     """The gate: another session creates and alters tables while slots are created. Every slot
     create_slot returns streams cleanly, after its raced tables get changes first."""
     seconds = float(os.getenv("CDC_TEST_WEDGE_SECONDS", "15"))
+    # Slot names are cluster-wide: prefix them with this run's own database name, so another run on
+    # the same PostgreSQL (another suite, another worker) can never share, drop or stream one of them.
+    prefix = psycopg2.extensions.parse_dsn(raced_database)["dbname"]
     setup = _autocommit(raced_database)
     with setup.cursor() as cur:
         cur.execute("CREATE TABLE published (id int PRIMARY KEY)")
@@ -277,7 +280,7 @@ def test_no_slot_create_slot_returns_hits_the_race_under_concurrent_ddl(raced_da
     try:
         while time.monotonic() < deadline:
             slots += 1
-            name = f"gate_{slots}"
+            name = f"{prefix}_gate_{slots}"
             try:
                 capture.create_slot(setup, name, publication="p")
             except SlotUnusable:
