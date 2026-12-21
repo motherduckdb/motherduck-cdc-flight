@@ -37,6 +37,7 @@
     "lsn": {"description": "X/Y in hex, 1-8 digits each side, any case", "valid": ["0/5A", "0/5a", "1/0"], "invalid": ["5A", "0/", "0/123456789"]},
     "lsn_or_none": {"description": "X/Y in hex, or none (a hold with no blocked commit)", "valid": ["0/5A", "none"], "invalid": ["5A", "None"]},
     "epoch": {"description": "an integer 1..2147483647", "valid": ["1", "42"], "invalid": ["0", "-1", "x", "2147483648"]},
+    "relation_id": {"description": "a table's relation id, an integer 1..4294967295", "valid": ["16384", "1"], "invalid": ["0", "-1", "x", "4294967296"]},
     "bit": {"enum": ["0", "1"], "invalid": ["true", "yes"]},
     "mode": {"enum": ["keyed", "append"], "invalid": ["insert"]},
     "column_names": {"description": "comma-separated column names, each once (blank: none)", "valid": ["email", "email,phone"], "invalid": ["email,email"]},
@@ -125,8 +126,8 @@
     },
     "table-membership": {
       "default_name": "cdc-{source}-table-membership",
-      "keys": ["CDC_ACTION", "CDC_TABLE", "CDC_FORCE", "CDC_CONFIRM", "CDC_MODE", "CDC_IGNORE_DELETES", "CDC_EXCLUDE", "CDC_EXCLUDED_COLUMNS", "CDC_DRY_RUN", "CDC_PREVIEW_ID", "CDC_REQUEST_ID"],
-      "formats": {"CDC_TABLE": "table", "CDC_FORCE": "bit", "CDC_CONFIRM": "text200", "CDC_MODE": "mode", "CDC_IGNORE_DELETES": "bit", "CDC_EXCLUDE": "column_names", "CDC_EXCLUDED_COLUMNS": "column_names"},
+      "keys": ["CDC_ACTION", "CDC_TABLE", "CDC_FORCE", "CDC_CONFIRM", "CDC_MODE", "CDC_IGNORE_DELETES", "CDC_EXCLUDE", "CDC_EXCLUDED_COLUMNS", "CDC_RELATION_ID", "CDC_DRY_RUN", "CDC_PREVIEW_ID", "CDC_REQUEST_ID"],
+      "formats": {"CDC_TABLE": "table", "CDC_FORCE": "bit", "CDC_CONFIRM": "text200", "CDC_MODE": "mode", "CDC_IGNORE_DELETES": "bit", "CDC_EXCLUDE": "column_names", "CDC_EXCLUDED_COLUMNS": "column_names", "CDC_RELATION_ID": "relation_id"},
       "previews": "cdc_internal.<source>.previews",
       "postgres": true,
       "statuses": ["would", "done", "already", "refused", "busy", "failed"],
@@ -141,7 +142,9 @@
           "decision_fields": ["row", "active_generation", "format_version", "source_epoch", "partial", "config_revision"]},
         "exclude-columns": {"required": ["CDC_TABLE"], "optional": ["CDC_EXCLUDED_COLUMNS", "CDC_CONFIRM"], "confirm": "real_run_only",
           "literal": "EXCLUDE COLUMNS {table} {digest}", "triggers": "backfill",
-          "decision_fields": ["oid", "excluded", "widened", "columns", "resync", "format_version", "source_epoch", "partial", "config_revision"]}
+          "decision_fields": ["oid", "excluded", "widened", "columns", "resync", "format_version", "source_epoch", "partial", "config_revision"]},
+        "follow-rename": {"required": ["CDC_RELATION_ID"], "optional": [], "preview": "none", "confirm": "none", "triggers": null,
+          "started_by": "apply"}
       }
     },
     "epoch": {

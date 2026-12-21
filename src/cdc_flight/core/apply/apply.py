@@ -67,6 +67,10 @@ RETYPED_EFFECT = (
     "the replica table's column changed from {old} to {new} in place; its values are kept. "
     "No resync needed."
 )
+# A column dropped at the source (column_readded's and column_removed's detail), and
+# column_removed's effect: they reach the History, so they name no commit or mirror.
+DROPPED_DETAIL = "dropped at the source"
+REMOVED_EFFECT = "removed from the replica table"
 # The audit rows that are also schema changes the table followed (cdc_ops.schema_changes).
 SCHEMA_CHANGE_CODES = frozenset(
     {"column_retyped", "column_renamed", "column_readded", "column_removed"}
@@ -565,6 +569,9 @@ class Apply:
         # The schema changes this run followed (cdc_ops.schema_changes rows), each added once
         # its batch committed; ops_apply.report_apply writes them with the run's rows.
         self.schema_changes = []
+        # Tables held `renamed` whose rename this run asks the table-membership Flight to
+        # follow (ApplyRun._follows_rename): (relation_id, the hold's detail), started by cli.
+        self.follow_renames = []
         self.mirror = quoted(config.mirror_database)
         self.prefixes = {
             "{m}": f"{self.mirror}._cdc.",
@@ -1240,7 +1247,6 @@ class Apply:
                     token,
                 ],
             )
-        before = {r.column.name: r for r in current.get("retired", ())}
         live = {c.name for c in columns}
         types = mapping(self.reader.kind)
         audit = (
@@ -1248,9 +1254,7 @@ class Apply:
                 (
                     "column_readded",
                     name,
-                    f"dropped at commit {before[name].at}"
-                    if name in before
-                    else "dropped in this batch",
+                    DROPPED_DETAIL,
                     "back at the source: its old values were discarded; existing rows read NULL",
                 )
                 for name in columns.readded
@@ -1269,8 +1273,8 @@ class Apply:
                 (
                     "column_removed",
                     r.column.name,
-                    f"dropped at commit {r.at}",
-                    "removed from the mirror",
+                    DROPPED_DETAIL,
+                    REMOVED_EFFECT,
                 )
                 for r in columns.removed
                 if r.column.name not in live

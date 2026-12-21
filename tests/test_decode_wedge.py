@@ -250,7 +250,15 @@ def test_no_slot_create_slot_returns_hits_the_race_under_concurrent_ddl(raced_da
     """The gate: another session creates and alters tables while slots are created. Every slot
     create_slot returns streams cleanly, after its raced tables get changes first."""
     seconds = float(os.getenv("CDC_TEST_WEDGE_SECONDS", "15"))
+    # Slot names are cluster-wide: prefix them with this run's own database name, so another run on
+    # the same PostgreSQL (another suite, another worker) can never share, drop or stream one of them.
+    prefix = psycopg2.extensions.parse_dsn(raced_database)["dbname"]
     setup = _autocommit(raced_database)
+    # This database's OID: a decoding error names a relation file as base/<database OID>/<file>, so a
+    # failure says whether the file was this database's (the race) or another's (something else).
+    with setup.cursor() as cur:
+        cur.execute("SELECT oid FROM pg_database WHERE datname = current_database()")
+        database_oid = cur.fetchone()[0]
     with setup.cursor() as cur:
         cur.execute("CREATE TABLE published (id int PRIMARY KEY)")
         cur.execute("CREATE PUBLICATION p FOR TABLE published")
@@ -277,7 +285,7 @@ def test_no_slot_create_slot_returns_hits_the_race_under_concurrent_ddl(raced_da
     try:
         while time.monotonic() < deadline:
             slots += 1
-            name = f"gate_{slots}"
+            name = f"{prefix}_gate_{slots}"
             try:
                 capture.create_slot(setup, name, publication="p")
             except SlotUnusable:
@@ -304,7 +312,7 @@ def test_no_slot_create_slot_returns_hits_the_race_under_concurrent_ddl(raced_da
     # Shown with -rP/-s: a pass with recreates > 0 shows M1 engaged in this run.
     print(f"gate: {slots} slots, {recreates} recreated after the race, {recreated} unusable")
     assert slots > 3 and made, (slots, len(made))
-    assert failures == [], (failures, recreates)
+    assert failures == [], (f"gate database {prefix} (OID {database_oid})", failures, recreates)
 
 
 @pytest.mark.postgres

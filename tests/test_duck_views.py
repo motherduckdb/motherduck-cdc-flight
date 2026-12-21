@@ -24,7 +24,11 @@ FAILS_LATER = (
 
 
 def connection():
+    """One thread: on duckdb 2.0 a parallel scan runs ahead of the first fetch, so another thread
+    can reach FAILS_LATER's last row (and raise at fetchone()) or return a row other than 0 first.
+    These tests are about the state a partly read result leaves, not the scan order."""
     con = duckdb.connect()
+    con.execute("SET threads=1")
     con.execute("CREATE TABLE t(i INTEGER)")
     return con
 

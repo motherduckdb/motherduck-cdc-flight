@@ -10,6 +10,7 @@ import psycopg2.errors
 from psycopg2 import sql
 from psycopg2.extensions import parse_dsn
 
+from cdc_flight.core.adapter import renamed_detail
 from cdc_flight.core.errors import SlotUnusable
 from cdc_flight.core.runtime.config import table_name
 from cdc_flight.sources.postgres import ca as pg_ca
@@ -613,7 +614,7 @@ def classify(con, config, registry, identity_default=False):
                 else ("dropped", f"{name} was dropped")
             )
         else:
-            held[oid] = ("renamed", f"renamed to {current[0]}.{current[1]}")
+            held[oid] = ("renamed", renamed_detail(current[0], current[1]))
             tables.append(
                 dict(
                     oid=oid,

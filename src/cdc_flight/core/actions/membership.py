@@ -543,6 +543,70 @@ def _add(log, relation_id, schema, name, keys, row, current, retire):
     log.activate_member(relation_id, schema, name, keys, current)
 
 
+# follow-rename (schema_policy's table_renames): apply, finding a table held `renamed`, starts
+# this Flight with the table's relation id; each precondition is re-read here, live, and any
+# mismatch refuses and leaves the hold. Its audit row's actor is the run that started it (the
+# apply Flight's, action_base.whois), as for any Flight another starts.
+FOLLOW_NOT_RENAMED = "{table} isn't held as renamed: there's no rename to follow"
+FOLLOW_MOVED_ON = (
+    "{table}'s source table no longer has the name its hold gives (renamed again, or a hold "
+    "from an older release): it stays held as renamed"
+)
+FOLLOW_APPEND = "{table} is insert-only: its renames aren't followed, so it stays held as renamed"
+FOLLOW_GATE = (
+    "{table} stays held as renamed: renames are followed once every Flight runs a release that "
+    "follows schema changes"
+)
+FOLLOW_HOLD = "{table}'s table renames are hold: it stays held as renamed"
+# The History row of a followed rename (cdc_ops.schema_changes; approved by the user).
+RELABELLED_DETAIL = "source table renamed from {old!r} to {new!r}"
+RELABELLED_EFFECT = "the replica table was renamed to match. No resync needed."
+
+
+def follow_rename(log, apply, pg, relation_id, *, adapter, wait=0):
+    """Follow a same-schema rename onto a free name: the existing relabel (_relabel: the mirror
+    under the apply lease, then the registry under the ingest lease at a unit boundary), once
+    every precondition holds. Each is re-read here, never taken from the caller:
+    - the registry row is held `renamed`, keyed, with exactly preflight's hold text for the
+      OID's live name (adapter.relation_name), so a second rename or an older preflight's
+      text refuses;
+    - every log reader runs SCHEMA_FOLLOW (releases.schema_follow_ready);
+    - the table's effective table_renames is follow (its own setting, else the baked default).
+    _relabel itself refuses another schema and a name the mirror already holds. A refusal
+    changes nothing: the table stays held, and the next apply run decides again."""
+    from cdc_flight.core.adapter import renamed_detail
+    from cdc_flight.core.apply import schema_policy
+    from cdc_flight.core.ops.releases import schema_follow_ready
+
+    row = _row(log, relation_id=relation_id)
+    if row is None or row["held_reason"] != "renamed":
+        table = f"{row['schema_name']}.{row['table_name']}" if row else str(relation_id)
+        return MembershipResult("refused", table, FOLLOW_NOT_RENAMED.format(table=table))
+    table = f"{row['schema_name']}.{row['table_name']}"
+    if row["capture_mode"] is not None:
+        return MembershipResult("refused", table, FOLLOW_APPEND.format(table=table))
+    (detail,) = log.execute(
+        "SELECT held_detail FROM {s}tables WHERE relation_id=?", [relation_id]
+    ).fetchone()
+    found = adapter.relation_name(pg, relation_id)  # [(schema, name)], or [] once it's gone
+    live = tuple(found[0]) if found else None
+    if live is None or detail != renamed_detail(*live):
+        return MembershipResult("refused", table, FOLLOW_MOVED_ON.format(table=table))
+    rows = log.execute("SELECT command,keyless_guard,not_deployed_by FROM {s}releases").fetchall()
+    if not schema_follow_ready([{"c": c, "g": g, "n": n} for c, g, n in rows]):
+        return MembershipResult("refused", table, FOLLOW_GATE.format(table=table))
+    current = apply.state(relation_id)
+    own = current.get(schema_policy.TABLE_RENAMES) if current else None
+    if schema_policy.effective(schema_policy.TABLE_RENAMES, own) != "follow":
+        return MembershipResult("refused", table, FOLLOW_HOLD.format(table=table))
+
+    def action(run_id):
+        result = _relabel(log, apply, run_id, row, live[0], live[1])
+        return replace(result, observed=dict(old=table, new=f"{live[0]}.{live[1]}"))
+
+    return _leased(log, action, wait) or MembershipResult("busy", table, "ingest holds the lease")
+
+
 def _relabel(log, apply, run_id, row, schema, name, consume=None):
     """A renamed table, same OID: rename its mirror state and table, then the registry.
     Each step is idempotent, so a retry after a crash between them finishes the rest."""

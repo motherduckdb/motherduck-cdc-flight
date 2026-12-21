@@ -683,7 +683,7 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
         assert again == []  # idempotent: nothing on a current schema
     screens = every(path)
     assert screens.pop("statusAsOf") == [{"as_of_at_s": None}]  # an aggregate: no status yet
-    assert len(screens.pop("opsColumns")) == 20  # the probe: every optional column exists
+    assert len(screens.pop("opsColumns")) == 21  # the probe: every optional column exists
     assert all(rows == [] for rows in screens.values())
 
 
@@ -1322,7 +1322,9 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
     # CDC_MODE and CDC_IGNORE_DELETES (append-mode add): they reach the Dive with the
     # release that supports append capture. The Dive sends every key it lists, and a
     # table-membership Flight deployed earlier lacks them.
-    not_yet_sent = ("CDC_MODE", "CDC_IGNORE_DELETES")
+    # CDC_RELATION_ID is follow-rename's, which apply starts: the Dive never sends it, so a
+    # Dive works with table-membership Flights from before and after it.
+    not_yet_sent = ("CDC_MODE", "CDC_IGNORE_DELETES", "CDC_RELATION_ID")
 
     def accepted(flight):
         return tuple(k for k in FLIGHT_CONFIG[names[flight]] if k not in not_yet_sent)
@@ -1347,8 +1349,9 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
     assert flights_used == set(names)
     # start-snapshot and accept-types reach the Dive in a follow-up that wires their panel
     # forms; until then they run through MD_RUN_FLIGHT or the CLI. set-schema-policy has no
-    # Dive button by design: the agent runs it.
-    not_yet_rendered = {"start-snapshot", "accept-types", "set-schema-policy"}
+    # Dive button by design: the agent runs it. follow-rename is started by apply, never
+    # by the Dive or the agent.
+    not_yet_rendered = {"start-snapshot", "accept-types", "set-schema-policy", "follow-rename"}
     assert (
         set(SNAPSHOT["actions"])
         == (set(action_flight.USES) | {a for spec in list(specs.values())[1:] for a in spec.uses})
@@ -2510,7 +2513,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
             deploy_dive.create_schema(con)
     _, rows = read(full, "opsColumns")
     names = {r["col"] for r in rows}
-    assert len(names) == 20  # every optional column is one the deploy creates
+    assert len(names) == 21  # every optional column is one the deploy creates
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{old}' AS cdc_ops")
         con.execute("USE cdc_ops")
@@ -3069,6 +3072,103 @@ def test_the_setup_view_counts_starts_backfills_copied(tmp_path, monkeypatch):
     assert counts(("public.a", "published"), source="dropped") == (1, 2, True)
     assert counts(("public.b", "abandoned"), source="dropped") == (1, 2, False)
     assert "cdc_deploy" not in SNAPSHOT["queries"]["setupStatus"]["all"]
+
+
+def test_the_history_shows_followed_schema_changes_under_the_tables_current_name(tmp_path):
+    """The drawer's History unions cdc_ops.schema_changes with the audit rows. A followed rename
+    (s.t renamed to s.u, then to s.v) keeps the table's earlier rows under its current name, but a
+    new table created later under an old name keeps its own rows, also once it is renamed in turn
+    (the new s.t to s.w): each hop takes only a name's next rename, so no row shows twice. A follow-rename run that wrote
+    the relabel shows once, as the change; a refused one stays an action row. An ops db without
+    the table reads the audit rows only. The source page counts the last 7 days' changes."""
+    from cdc_flight.deploy import deploy_dive
+
+    path = tmp_path / "ops.duckdb"
+    now = datetime.now(timezone.utc)
+
+    def at(minutes):
+        return now - timedelta(minutes=minutes)
+
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        audit = [
+            # (minutes ago, table, action, status, run_id)
+            (60, "s.t", "pause", "done", "a1"),  # before both renames: shows under s.v
+            (40, "s.u", "resume", "done", "a2"),  # between them: shows under s.v
+            (35, "s.u", "follow-rename", "done", "rel2"),  # wrote the second relabel: shown once
+            (34, "s.u", "follow-rename", "refused", "ref1"),  # refused: stays an action row
+            (10, "s.t", "pause", "done", "a3"),  # a new s.t, after the rename: stays under s.t
+        ]
+        for minutes, table, action, status, run_id in audit:
+            con.execute(
+                "INSERT INTO cdc_ops.main.audit (source_id,run_id,written_at,action,inputs,dry_run,"
+                "result,token_user) VALUES ('shop',?,?,?,?,false,?,'owner@example.com')",
+                [
+                    run_id,
+                    at(minutes),
+                    action,
+                    json.dumps({"table": table}),
+                    json.dumps({"status": status, "table": table}),
+                ],
+            )
+        changes = [
+            # (minutes ago, table, code, column, old_name, run_id)
+            (50, "s.u", "table_relabelled", None, "s.t", "rel1"),
+            (45, "s.u", "column_retyped", "amount", None, "w1"),
+            (30, "s.v", "table_relabelled", None, "s.u", "rel2"),
+            (
+                60 * 24 * 8,
+                "s.v",
+                "column_retyped",
+                "old",
+                None,
+                "w0",
+            ),  # 8 days: History, not the count
+            (5, "s.w", "table_relabelled", None, "s.t", "rel3"),  # the new s.t, renamed in turn
+        ]
+        for minutes, table, code, column, old, run_id in changes:
+            con.execute(
+                "INSERT INTO cdc_ops.main.schema_changes (source_id,table_name,relation_id,"
+                "written_at,code,column_name,detail,effect,run_id,old_name) "
+                "VALUES ('shop',?,7,?,?,?,'d','e',?,?)",
+                [table, at(minutes), code, column, run_id, old],
+            )
+    _, rows = read(path, "tableHistory")
+    by_table = {}
+    for row in rows:
+        by_table.setdefault(row["table_name"], []).append(
+            (row["kind"], row["action"], row["status"])
+        )
+    assert sorted(by_table["s.v"]) == sorted(
+        [
+            ("action", "pause", "done"),  # a1, two hops
+            ("action", "resume", "done"),  # a2, one hop
+            ("action", "follow-rename", "refused"),  # ref1, one hop; rel2's audit row is gone
+            ("schema", "table_relabelled", "done"),  # rel1 (under s.u at the time: one hop)
+            ("schema", "column_retyped", "done"),  # w1, one hop
+            ("schema", "table_relabelled", "done"),  # rel2
+            ("schema", "column_retyped", "done"),  # w0, already s.v
+        ]
+    )
+    # The new s.t's own row and its rename, under s.w; none of the first s.t's rows follow it.
+    assert sorted(by_table["s.w"]) == [
+        ("action", "pause", "done"),
+        ("schema", "table_relabelled", "done"),
+    ]
+    assert set(by_table) == {"s.v", "s.w"}
+    assert len(rows) == 9  # every row once
+    schema = [r for r in rows if r["kind"] == "schema" and r["action"] == "column_retyped"]
+    assert {(r["column_name"], r["detail"], r["effect"], r["actor"]) for r in schema} == {
+        ("amount", "d", "e", None),
+        ("old", "d", "e", None),
+    }
+    _, counted = read(path, "schemaChanges")
+    assert counted == [{"source_id": "shop", "changes": 4}]  # 7 days: not the 8-day-old one
+    # An ops db from before the table: the audit rows only, under the names they were written.
+    _, old_rows = read(path, "tableHistoryOld")
+    assert {r["kind"] for r in old_rows} == {"action"} and len(old_rows) == 5
+    assert read(path, "schemaChangesOld")[1] == []
 
 
 # --- slot loss (A-4): the WAL peak behind the outage tolerance, and resync-all's lanes ---------------

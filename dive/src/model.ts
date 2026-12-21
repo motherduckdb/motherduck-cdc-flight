@@ -160,6 +160,33 @@ export const byProblem = (a: TableRow, b: TableRow): number =>
 
 /** A user name as the design writes it: the part before the @ ("alice"). */
 export const who = (user: string | null | undefined): string => (user ? S(user).split('@')[0] : 'someone');
+
+/** An audit row of an action another Flight starts, never the owner (flights/actions.json's
+ * started_by): the History names the Flight, not the run's actor, and never the API name. Its
+ * line when the action did what it's for (`done`), and when it didn't (refused, busy, failed). */
+export const FLIGHT_STARTED: Record<string, { done: string; other: string }> = {
+  'follow-rename': {
+    done: 'The "Apply" Flight followed the source table\u2019s rename',
+    other: 'The "Apply" Flight tried to follow the source table\u2019s rename',
+  },
+};
+
+/** The source page's count of schema changes the Flights followed (approved: group E). */
+export const SCHEMA_CHANGES_LABEL = 'Schema changes (7 days)';
+export const schemaChangesValue = (n: number): string => (n > 0 ? String(n) : 'None');
+
+/** The History line for a schema change the Flights followed (cdc_ops.schema_changes, approved
+ * texts): "Column 'c': <detail>; <effect>", or for a table's own change "<Detail>; <effect>". */
+export const schemaHistoryLine = (column: string | null, detail: string, effect: string): string =>
+  column ? `Column '${column}': ${detail}; ${effect}` : `${detail.charAt(0).toUpperCase()}${detail.slice(1)}; ${effect}`;
+
+/** The History line for an audit row: a Flight-started action's own line by its result
+ * (`status`), else the actor and verb. */
+export const historyLine = (action: string, actor: string, verb: string, status: string): string => {
+  const started = FLIGHT_STARTED[action];
+  if (started) return status === 'done' ? started.done : started.other;
+  return `${who(actor)} ${verb}`;
+};
 const ACTION_LABEL: Record<string, string> = { resync: 'Resync', add: 'Enable', 'resync-all': 'Resync all queued tables', 'recover-slot': 'Recover slot', pause: 'Pause' };
 
 /** The time left before a date, coarse ("9 h", "6 d"). */
