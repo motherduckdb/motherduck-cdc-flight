@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import SPEC from '../../flights/actions.json';
-import { FLIGHT_STARTED, historyLine } from './model.ts';
+import { FLIGHT_STARTED, historyLine, SCHEMA_CHANGES_LABEL, schemaChangesValue, schemaHistoryLine } from './model.ts';
 
 test('a followed rename names the "Apply" Flight, not the owner, by its result', () => {
   const done = 'The "Apply" Flight followed the source table\u2019s rename';
@@ -26,4 +26,26 @@ test('every action the spec marks as started by another Flight has its own Histo
   const started = Object.values(SPEC.flights as Record<string, { actions: Record<string, { started_by?: string }> }>)
     .flatMap((f) => Object.entries(f.actions).filter(([, a]) => a.started_by).map(([name]) => name));
   assert.deepEqual(started.sort(), Object.keys(FLIGHT_STARTED).sort());
+});
+
+test('a followed schema change reads as its approved detail and effect, with no actor', () => {
+  assert.equal(
+    schemaHistoryLine(
+      'amount',
+      'type changed from numeric(10,2) to numeric(12,2) in the source table',
+      "the replica table's column changed from DECIMAL(10,2) to DECIMAL(12,2) in place; its values are kept. No resync needed.",
+    ),
+    "Column 'amount': type changed from numeric(10,2) to numeric(12,2) in the source table; the replica table's column changed from DECIMAL(10,2) to DECIMAL(12,2) in place; its values are kept. No resync needed.",
+  );
+  // A table's own change: its first letter capitalised, nothing appended.
+  assert.equal(
+    schemaHistoryLine(null, "source table renamed from 's.old' to 's.new'", 'the replica table was renamed to match. No resync needed.'),
+    "Source table renamed from 's.old' to 's.new'; the replica table was renamed to match. No resync needed.",
+  );
+});
+
+test('the source page count: its approved label, the number, or "None"', () => {
+  assert.equal(SCHEMA_CHANGES_LABEL, 'Schema changes (7 days)');
+  assert.equal(schemaChangesValue(0), 'None');
+  assert.equal(schemaChangesValue(3), '3');
 });
