@@ -699,6 +699,30 @@
     },
     {
       "kind": "env",
+      "module": "core.runtime.chain",
+      "function": "matched",
+      "token": "<key>",
+      "slot": "config",
+      "effect": "reads",
+      "commands": [
+        "backfill"
+      ],
+      "not_executed": {
+        "apply": "only the backfill chain reads the lane keys",
+        "compact": "only the backfill chain reads the lane keys",
+        "delete-source": "only the backfill chain reads the lane keys",
+        "epoch": "only the backfill chain reads the lane keys",
+        "ingest": "only the backfill chain reads the lane keys",
+        "preflight": "only the backfill chain reads the lane keys",
+        "quarantine": "only the backfill chain reads the lane keys",
+        "setup": "setup reads no lane key from config",
+        "table-action": "only the backfill chain reads the lane keys",
+        "table-membership": "only the backfill chain reads the lane keys"
+      },
+      "note": "CDC_BACKFILL_LANE_SINCE and CDC_BACKFILL_LANE_ID (resync-all's lanes)"
+    },
+    {
+      "kind": "env",
       "module": "cli",
       "function": "require_token",
       "token": "MOTHERDUCK_TOKEN",
