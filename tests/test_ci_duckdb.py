@@ -29,11 +29,24 @@ def workflow(name):
 
 
 def test_ci_runs_the_locks_duckdb_only():
-    """Every job's duckdb is the lock's: no job passes the `duckdb` input or sets CDC_TEST_DUCKDB."""
-    for job_id, job in workflow("ci.yml")["jobs"].items():
-        assert "duckdb" not in job.get("with", {}), job_id
-        assert "CDC_TEST_DUCKDB" not in job.get("env", {}), job_id
-        assert "duckdb" not in str(job.get("strategy", {})), job_id
+    """Every job in every workflow runs the lock's duckdb: none passes the `duckdb` input, sets
+    CDC_TEST_DUCKDB or has a duckdb matrix; a workflow sets CDC_TEST_DUCKDB only from its input."""
+    flows = sorted(WORKFLOWS.glob("*.yml"))
+    assert {"ci.yml", "nightly.yml", "release.yml"} <= {f.name for f in flows}
+    for path in flows:
+        flow = yaml.safe_load(path.read_text())
+        env = flow.get("env", {})
+        assert env.get("CDC_TEST_DUCKDB", "${{ inputs.duckdb }}") == "${{ inputs.duckdb }}", (
+            path.name
+        )
+        for job_id, job in flow["jobs"].items():
+            where = f"{path.name}:{job_id}"
+            assert "duckdb" not in job.get("with", {}), where
+            assert "CDC_TEST_DUCKDB" not in job.get("env", {}), where
+            matrix = job.get("strategy", {}).get("matrix", {})
+            rows = matrix.get("include", []) if isinstance(matrix, dict) else []
+            assert isinstance(matrix, str) or "duckdb" not in matrix, where
+            assert not any("duckdb" in row for row in rows), where
 
 
 def leg_jobs():
