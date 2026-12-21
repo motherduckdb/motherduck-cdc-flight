@@ -5,6 +5,11 @@ partly read result can raise an error from a row the caller never reads (1.5.6 d
 per-row errors the product writes are the mirror casts (cast_sql, with its error() guards), so
 every function that builds them may only read results whole, or read one row of a statement that
 reads every source row before it returns (an aggregate). The allowlist says why for each one.
+
+The check is per function: a statement built in one function and read early by its caller escapes
+it (today every built statement runs whole, as a MERGE or an INSERT). It also doesn't look inside
+the SQL, so a LIMIT over a cast projection, which stops a result early without fetchone(), needs
+a reviewer's eye.
 """
 
 import ast
