@@ -115,6 +115,14 @@ class _Open:
         self.renewed = renewed  # when the lease was last taken or renewed (monotonic)
 
 
+# The mirror's runs status apply records once it has asked the table-membership Flight to
+# follow a table's rename; its detail is the registry's hold detail, so a new hold asks again.
+FOLLOW_REQUESTED = "follow_rename_requested"
+# A request suppresses asking again for this long: a follow-rename run that ended busy (a
+# long ingest run held its lease), failed or never ran leaves the hold, so it's asked again.
+FOLLOW_RETRY_MINUTES = 60
+
+
 class ApplyRun(SqlWrite, Apply):
     def __init__(self, con, config, *, retention=None, fold="sql"):
         if fold not in ("sql", "python"):
@@ -242,6 +250,8 @@ class ApplyRun(SqlWrite, Apply):
             # preflight.classify). Reported, never a failure, and never the idle path.
             applied = current["applied"] if current else 0
             key = head["key"]
+            if self._follows_rename(key, current, relation_id):
+                self.follow_renames.append((relation_id, key["held_detail"]))
             detail = f"source table {key['held_reason']}: {key['held_detail'] or ''}".strip()
             return TableResult(table, "source_missing", applied, detail=detail)
         key = head["key"]
@@ -285,6 +295,33 @@ class ApplyRun(SqlWrite, Apply):
             return TableResult(table, "busy", current["applied"])
         return _Open(
             table, run_id, relation_id, token, current, current["applied"], time.monotonic()
+        )
+
+    def _follows_rename(self, key, current, relation_id):
+        """Whether to ask the table-membership Flight to follow this table's rename
+        (follow-rename, which re-checks everything live): held `renamed`, keyed, every log
+        reader at SCHEMA_FOLLOW, the table's table_renames follow, apply's own table list unset
+        (it would still name the old table), and not asked for this hold in the last
+        FOLLOW_RETRY_MINUTES (a follow_rename_requested runs row for the same relation and
+        detail): a hold that persists is asked again, hourly."""
+        if key["held_reason"] != "renamed" or key["capture_mode"] is not None or not current:
+            return False
+        if not current.get("schema_follow") or current.get("renames_mode") != "follow":
+            return False
+        if self.config.tables:
+            return False
+        return not self.execute(
+            "SELECT count(*) FROM {m}runs WHERE relation_id=? AND status=? AND detail=? "
+            f"AND updated_at > current_timestamp - INTERVAL {FOLLOW_RETRY_MINUTES} MINUTE",
+            [relation_id, FOLLOW_REQUESTED, key["held_detail"]],
+        ).fetchone()[0]
+
+    def record_follow_request(self, relation_id, detail, run_id):
+        """Apply asked the table-membership Flight to follow this hold: once per hold."""
+        self.execute(
+            "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
+            "VALUES (?,?,?,NULL,?,current_timestamp) ON CONFLICT DO NOTHING",
+            [f"{run_id}:{FOLLOW_REQUESTED}:{relation_id}", relation_id, FOLLOW_REQUESTED, detail],
         )
 
     def _renew(self, t):

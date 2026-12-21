@@ -187,7 +187,12 @@ def test_each_flight_declares_exactly_the_spec_keys_and_actions(flight):
 
 @pytest.mark.parametrize(("flight", "action"), ACTIONS)
 def test_the_decision_fields_match(flight, action):
-    assert FLIGHTS[flight]["actions"][action]["decision_fields"] == list(DECISIONS[flight][action])
+    spec = FLIGHTS[flight]["actions"][action]
+    if spec.get("preview", "previewed") == "none" and flight not in OWN_PREVIEWS:
+        # Started by another Flight with no preview (follow-rename): nothing is promised.
+        assert "decision_fields" not in spec and action not in DECISIONS[flight]
+        return
+    assert spec["decision_fields"] == list(DECISIONS[flight][action])
 
 
 # Results --------------------------------------------------------------------------
@@ -355,7 +360,7 @@ def test_the_200_character_limit_on_confirmations(flight, action):
 def test_the_dry_run_and_its_real_run_hash_alike(flight, action):
     """What the spec tells a caller to send on each run spends the dry run's preview:
     for the same decision, both runs hash the same (the check that missed accept-types)."""
-    if flight in OWN_PREVIEWS:
+    if flight in OWN_PREVIEWS or FLIGHTS[flight]["actions"][action].get("preview") == "none":
         return
     dry = parse(flight, environ(flight, action, dry_run=True))
     real = parse(flight, environ(flight, action, dry_run=False))

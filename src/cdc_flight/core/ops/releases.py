@@ -41,10 +41,10 @@ IDENTITY_DEFAULT = 7
 # Soft deletes (deletes_mode.SOFT_DELETES, 8): a table's soft setting takes effect only once
 # every log reader handles a soft table (apply.soft_deletes).
 # Schema changes followed (schema_policy.SCHEMA_FOLLOW, 9): a type widening in place and a
-# table rename take effect only once every log reader follows them; below it both hold. The
-# stamp stays at SOFT_DELETES until the build that follows both: a release cut before then must
-# not record a level whose behaviour it lacks. That build raises STAMP in the same commit.
-STAMP = {command: SOFT_DELETES for command in LOG_READERS}
+# table rename take effect only once every log reader follows them; below it both hold. This
+# build follows both (apply's widening in place, membership's follow-rename), so it records
+# SCHEMA_FOLLOW.
+STAMP = {command: SCHEMA_FOLLOW for command in LOG_READERS}
 
 
 # The log readers a deploy file's `[destructive] enabled = false` leaves undeployed

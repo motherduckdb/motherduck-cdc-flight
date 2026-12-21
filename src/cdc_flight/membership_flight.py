@@ -179,10 +179,30 @@ def _check(action, table, values):
         raise InputError(f'a forced remove needs CDC_CONFIRM exactly "{confirmation(table)}"')
 
 
+def _relation_id(text):
+    try:
+        value = int(text)
+    except ValueError:
+        raise InputError(
+            "CDC_RELATION_ID must be a table's relation id (a positive integer)"
+        ) from None
+    if not 0 < value < 2**32:
+        raise InputError("CDC_RELATION_ID must be a table's relation id (a positive integer)")
+    return "relation_id", value
+
+
 MEMBERSHIP = Spec(
     KEYS,
-    {"add": ("CDC_TABLE",), "remove": ("CDC_TABLE",), "exclude-columns": ("CDC_TABLE",)},
     {
+        "add": ("CDC_TABLE",),
+        "remove": ("CDC_TABLE",),
+        "exclude-columns": ("CDC_TABLE",),
+        # Started by apply for a table held `renamed` (schema_policy's table_renames), never
+        # by the owner: no dry run or preview, every precondition re-read in the run.
+        "follow-rename": ("CDC_RELATION_ID",),
+    },
+    {
+        "CDC_RELATION_ID": _relation_id,
         "CDC_FORCE": _force,
         "CDC_CONFIRM": _confirm,
         "CDC_MODE": _mode,
@@ -197,6 +217,7 @@ MEMBERSHIP = Spec(
         "exclude-columns": ("CDC_EXCLUDED_COLUMNS", "CDC_CONFIRM"),
     },
     check=_check,
+    unpreviewed=("follow-rename",),
 )
 
 
@@ -286,6 +307,33 @@ def _out(inputs, result, run_id, **extra):
     )
 
 
+def followed(con, owner, inputs, out, run_id):
+    """A followed rename's History row (cdc_ops.schema_changes, table_relabelled), written
+    with the audit copy: finish's refresh hook, so best effort like it. None otherwise."""
+    if inputs.action != "follow-rename" or out.get("result") != "relabelled":
+        return None
+    from cdc_flight.core.ops.ops import Ops
+    from cdc_flight.core.ops.ops_apply import SCHEMA_CHANGES, write_schema_changes
+
+    old, new = out["observed"]["old"], out["observed"]["new"]
+    row = dict(
+        relation_id=inputs.values["relation_id"],
+        table_name=new,
+        run_id=run_id,
+        code="table_relabelled",
+        column_name=None,
+        detail=membership.RELABELLED_DETAIL.format(old=old, new=new),
+        effect=membership.RELABELLED_EFFECT,
+        old_name=old,
+    )
+
+    def refresh():
+        ops = Ops(con, owner.database, owner.source_id, owner.ops_database)
+        ops.report(SCHEMA_CHANGES, lambda: write_schema_changes(ops, owner.source_id, [row]))
+
+    return refresh
+
+
 def _snapshot_ready(log):
     """Whether the backfill Flight takes append snapshots."""
     try:
@@ -311,6 +359,23 @@ def perform(log, apply, pg, inputs, *, adapter, run_id, actor, owner, trigger, r
                 status="refused", action=inputs.action, table=table, detail=str(exc), run_id=run_id
             )
         )
+    if inputs.action == "follow-rename":
+        result = membership.follow_rename(
+            log, apply, pg(), inputs.values["relation_id"], adapter=adapter, wait=wait
+        )
+        wrote = result.status in DONE
+        run.step("decide", "ok", branch="act")
+        run.step(
+            "act",
+            "ok",
+            **({"effect": f"table:{owner.database}.{owner.source_id}.tables"} if wrote else {}),
+        )
+        outcome = "done" if wrote else result.status
+        run.step(
+            "outcome", "ok", branch=outcome if outcome in ("done", "busy", "already") else "refused"
+        )
+        run.step({"done": "done", "busy": "busy", "already": "already"}.get(outcome, "moved"), "ok")
+        return _out(inputs, result, run_id)
     hooks = {}
     if not inputs.dry_run:
         hooks = dict(
@@ -538,7 +603,9 @@ def main(owner, environ=None, *, adapter):
                 raise
         # Every result line has the envelope, whichever path built it.
         out = envelope(out)
-        finish(con, owner, inputs, out, run, started_by=started_by, tls=pg_ca.fields())
+        hook = followed(con, owner, inputs, out, run_id)  # a followed rename's History row
+        args = (con, owner, inputs, out, run)
+        finish(*args, refresh=hook, started_by=started_by, tls=pg_ca.fields())
     finally:
         flush_logs(con, owner, "table-membership", out, inputs, mirror=owner.mirror_database)
         if pg_con is not None:
