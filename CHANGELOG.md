@@ -3,14 +3,7 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
-## 0.5.3
-
-0.5.3 fixes a table's initial copy, and each resync, which stored `inet`, `character(n)` and `xml` values, and values
-of domains over them or over `boolean`, as different text from the change log, so a change keyed on such a value could
-miss the copied row. To upgrade, with 0.5.3's `cdc-flight-deploy`, plan and apply each source, then upgrade the org's
-"Setup" Flight (`cdc-flight-deploy setup bootstrap`). Rows already stored aren't repaired:
-[docs/upgrading.md](docs/upgrading.md#upgrading-to-053-text-from-the-initial-copy) has a query that finds the tables
-to resync once every Flight of the source runs 0.5.3.
+## Unreleased
 
 This release helps keep a source's replication slot from being lost to its WAL limit, and rebuilds every queued
 table with one action after a recovery. To upgrade, plan and apply each source, upgrade the org's "Setup" Flight
@@ -36,6 +29,16 @@ table with one action after a recovery. To upgrade, plan and apply each source, 
   upgrading the Flights, **redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows
   `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page` and
   `replica_feedback_off` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
+
+## 0.5.3
+
+0.5.3 fixes a table's initial copy, and each resync, which stored `inet`, `character(n)` and `xml` values, and values
+of domains over them or over `boolean`, as different text from the change log, so a change keyed on such a value could
+miss the copied row. To upgrade, with 0.5.3's `cdc-flight-deploy`, plan and apply each source, then upgrade the org's
+"Setup" Flight (`cdc-flight-deploy setup bootstrap`). Rows already stored aren't repaired:
+[docs/upgrading.md](docs/upgrading.md#upgrading-to-053-text-from-the-initial-copy) has a query that finds the tables
+to resync once every Flight of the source runs 0.5.3.
+
 - **Fixed: a table's initial copy (and each resync) stored some PostgreSQL values as different text from the change
   log, so a change keyed on such a value could miss the copied row.** The copy read `inet`, `character(n)` and `xml`
   columns, and columns of a domain over `boolean`, `inet`, `character(n)` or `xml`, in another form than the change
