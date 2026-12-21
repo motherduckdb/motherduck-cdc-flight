@@ -106,9 +106,12 @@ def test_absent_with_no_measured_rate_adds_nothing(db):
 
 
 def test_the_peak_is_the_highest_hour(db):
-    """Two hours at RATE and one at 3 × RATE: the 3 × hour is the peak."""
-    lsn = steady_runs(db, hours=2, until=80)
-    for m in range(70, 19, -10):
+    """Two hours at RATE, then over two at 3 × RATE: the 3 × hour is the peak. The fast runs span
+    more than two hours, so a whole UTC hour holds only their pairs, wherever now falls in the
+    hour (with under one, an hour could also hold the slower pair before them, and its average
+    rate would be the peak: a time-dependent result)."""
+    lsn = steady_runs(db, hours=2, until=170)
+    for m in range(160, 19, -10):
         run(db, m, lsn=lsn)
         lsn += 3 * RATE * 600
     safe = 3 * RATE * 3600 * 5
