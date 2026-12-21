@@ -189,7 +189,7 @@ jobs:
     name: ${{ matrix.name }}
     needs: plan
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 12
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(needs.plan.outputs.replicas) }}
@@ -214,8 +214,9 @@ jobs:
       # Pulls fall back from ECR Public to Google's mirror to Docker Hub (scripts/ci_images.sh).
       - run: scripts/ci_images.sh compose --profile replica -- "replica$PG_MAJOR-primary" "replica$PG_MAJOR-standby"
       # A hang diagnoses itself: a test running 60 s dumps every thread's stack (faulthandler;
-      # the slowest takes about 5 s), the cases stop at 4 minutes (they take about 1), and the step
-      # at 6, well inside the job's 10, so the diagnostics step below still runs and logs.
+      # the slowest takes about 5 s), and `timeout` stops the cases at 240 s (they take about 60),
+      # which is what ends a hang. The step's 6 minutes is only a backstop. The job's 12 leave room
+      # for the diagnostics step below (up to 6 bounded queries and the logs) to run and log.
       - name: Run replica cases
         timeout-minutes: 6
         env:
