@@ -217,7 +217,7 @@ mirror statement set both, so a later state change by an older build never shows
 | `key_cell` | needs_action | a replica identity cell isn't a value; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
 | `key_change_ambiguous` | needs_action | a key change with unchanged columns and no full old image; repair it and use the "Retry" action, the "Quarantine" action for the unit, or the "Resync" action |
 | `drop_failed` | needs_action | a column dropped at the source can't be removed from the mirror (the table's dropped columns are `remove`, and something depends on the column, such as an index); drop what depends on it, or change the table's dropped-columns setting to `retire` (ask the agent), then use the "Retry" action. Also a column the table now excludes that can't be removed: drop what depends on it, then the "Retry" action |
-| `retype_failed` | needs_action | a column's type widened at the source, and the mirror couldn't change it in place (the table's type widening is `in_place`, and something depends on the column, such as an index); remove what depends on the column, or change the table's type widening to `hold` (ask the agent), then the "Retry" action; or the "Resync" action |
+| `retype_failed` | needs_action | a column's type widened at the source, and the mirror couldn't change it in place (something depends on the column, such as an index, or a stored value doesn't fit; the table's type widening is `in_place`); remove what depends on the column, or change the table's type widening to `hold` (ask the agent), then the "Retry" action; or the "Resync" action |
 | `pin_invariant` | needs_action | completing the table's retention pin transfer found the registry inconsistent (an InvariantViolation, rolled back): inspect `_cdc.tables` and `retention_pins` for the table, repair, then use the "Retry" action; the other tables keep applying |
 | `key_changed` | needs_resync | the source's replica identity key changed; the "Resync" action |
 | `epoch_changed` | needs_resync | the source's position was reset (a new epoch); the "Resync" action |
@@ -236,7 +236,7 @@ mirror statement set both, so a later state change by an older build never shows
 **Followed schema changes.** Once every stamped Flight runs a release that follows schema changes, a type
 widening the mirror can take in place and a table renamed within its schema onto a free name are applied without
 a hold ([tables.md](tables.md#source-ddl)). Each change is a row in `cdc_ops.schema_changes` (the table, the
-column, the change's code and its History texts), which the Dive's table History and the daily digest's
+column, the change's code and its History texts), which the operations Dive's table History and the daily digest's
 `schema_followed` lines read. The deploy file's `[apply] type_widening` (`in_place`, the default, or `hold`) and
 `[apply] table_renames` (`follow`, the default, or `hold`) set the source's defaults; a table's own setting (the
 "Change schema policy" action, `set-schema-policy`; ask the agent) overrides them.
