@@ -129,14 +129,14 @@ def test_a_baked_source_kind_resolves_through_core_kinds(monkeypatch):
         exec(compile("SOURCE_KIND = 'other'\n" + KIND_BAKE_LINES, "<stub>", "exec"), {})
 
 
-# The alerts view's SQL at its VERSION. install() replaces a stored view only when VERSION is
+# The alerts view's SQL (its create statement) at its VERSION. install() replaces a stored view only when VERSION is
 # newer, so a change to alert_view.sql() without a higher VERSION would never reach a deployed
 # view: this fails until VERSION is raised and the digest re-pinned together.
-ALERTS_VIEW = (6, "ef7793f021a461142de58a5b11bdd86536d5c60f332b83cb1addeab6bad865db")
+ALERTS_VIEW = (6, "bd84c16badac475acc8626d61540c53f7f1e8280f5be0e9855c5fb2998b93705")
 
 
 def test_the_alerts_view_sql_changes_only_with_its_version():
     from cdc_flight import alert_view
 
-    digest = hashlib.sha256(alert_view.sql().encode()).hexdigest()
+    digest = hashlib.sha256(alert_view.create_statement().encode()).hexdigest()
     assert (alert_view.VERSION, digest) == ALERTS_VIEW
