@@ -29,6 +29,10 @@ table with one action after a recovery. To upgrade, plan and apply each source, 
   upgrading the Flights, **redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows
   `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page` and
   `replica_feedback_off` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
+- **duckdb 2.0.1.** The package now requires duckdb 2.0.1 (it pinned 1.5.6), and the notifier pins it too. Plan and
+  apply each source with this release's `cdc-flight-deploy`, redeploy the notifier, and upgrade the org's "Setup"
+  Flight (`cdc-flight-deploy setup bootstrap`). Sources can be upgraded one at a time, with nothing paused; see
+  [docs/upgrading.md](docs/upgrading.md#upgrading-to-060-duckdb-201).
 
 ## 0.5.3
 

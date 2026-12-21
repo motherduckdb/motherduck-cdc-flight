@@ -1,7 +1,9 @@
-"""The duckdb 2.0 CI leg: the suite on duckdb 2.0.1 while pyproject still pins 1.5.6.
+"""A duckdb CI leg: the suite on another duckdb than the lock's, through the reusable workflows'
+`duckdb` input. No job uses one now (pyproject pins 2.0.1, which the 2.0.1 leg tested before the
+pin moved); the input stays for the next version.
 
-`uv run` re-syncs a venv to the lock, so a leg that installed 2.0.1 and then ran `uv run pytest`
-would test 1.5.6 and pass. Each leg job therefore sets UV_NO_SYNC, installs the leg's duckdb right
+`uv run` re-syncs a venv to the lock, so a leg that installed another duckdb and then ran
+`uv run pytest` would test the lock's and pass. Each leg job therefore sets UV_NO_SYNC, installs the leg's duckdb right
 after `uv sync`, fails unless that's what's installed, and never syncs again; conftest also
 refuses a session whose CDC_TEST_DUCKDB isn't the installed duckdb.
 """
@@ -18,7 +20,7 @@ from duckdb_exemptions import VERSION_BOUND
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOWS = ROOT / ".github" / "workflows"
-LEG = "2.0.1"
+LEG = "9.9.9"  # any version: the planner and the checks only read it
 INSTALL = "Install the leg's duckdb"
 
 
@@ -26,25 +28,25 @@ def workflow(name):
     return yaml.safe_load((WORKFLOWS / name).read_text())
 
 
-def test_ci_runs_every_leg_job_on_the_same_duckdb():
-    jobs = workflow("ci.yml")["jobs"]
-    assert jobs["postgres-duckdb2"]["uses"].endswith("/postgres.yml")
-    assert jobs["postgres-duckdb2"]["with"] == {"duckdb": LEG}
-    assert jobs["nightly-tier-duckdb2"]["uses"].endswith("/nightly-postgres.yml")
-    assert jobs["nightly-tier-duckdb2"]["with"] == {"duckdb": LEG}
-    assert jobs["nightly-tier-duckdb2"]["if"] == jobs["nightly-tier"]["if"]
-    assert jobs["ssh-tunnel"]["strategy"]["matrix"]["duckdb"] == ["", LEG]
-    mysql = jobs["mysql"]["strategy"]["matrix"]["include"]
-    assert {(row["version"], row["duckdb"]) for row in mysql} == {
-        (v, d) for v in ("8.4", "8.0") for d in ("", LEG)
-    }
-
-
-def test_the_leg_jobs_are_required():
-    gate = workflow("ci.yml")["jobs"]["gate"]
-    assert {"postgres-duckdb2", "nightly-tier-duckdb2"} <= set(gate["needs"])
-    run = gate["steps"][0]["run"]
-    assert '.["nightly-tier-duckdb2"].result' in run
+def test_ci_runs_the_locks_duckdb_only():
+    """Every job in every workflow runs the lock's duckdb: none passes the `duckdb` input, sets
+    CDC_TEST_DUCKDB or has a duckdb matrix; a workflow sets CDC_TEST_DUCKDB only from its input."""
+    flows = sorted(WORKFLOWS.glob("*.yml"))
+    assert {"ci.yml", "nightly.yml", "release.yml"} <= {f.name for f in flows}
+    for path in flows:
+        flow = yaml.safe_load(path.read_text())
+        env = flow.get("env", {})
+        assert env.get("CDC_TEST_DUCKDB", "${{ inputs.duckdb }}") == "${{ inputs.duckdb }}", (
+            path.name
+        )
+        for job_id, job in flow["jobs"].items():
+            where = f"{path.name}:{job_id}"
+            assert "duckdb" not in job.get("with", {}), where
+            assert "CDC_TEST_DUCKDB" not in job.get("env", {}), where
+            matrix = job.get("strategy", {}).get("matrix", {})
+            rows = matrix.get("include", []) if isinstance(matrix, dict) else []
+            assert isinstance(matrix, str) or "duckdb" not in matrix, where
+            assert not any("duckdb" in row for row in rows), where
 
 
 def leg_jobs():
@@ -61,8 +63,6 @@ def test_every_leg_job_never_resyncs_and_checks_the_version():
     found = list(leg_jobs())
     names = {(name, job) for name, job, _, _ in found}
     assert names == {
-        ("ci.yml", "ssh-tunnel"),
-        ("ci.yml", "mysql"),
         ("postgres.yml", "tests"),
         ("postgres.yml", "replica"),
         ("nightly-postgres.yml", "nightly"),
@@ -130,7 +130,8 @@ def test_each_exemption_names_a_real_test():
 
 @pytest.mark.parametrize("installed_is_pin", [True, False])
 def test_an_exemption_applies_only_off_the_pin(monkeypatch, installed_is_pin):
-    node = next(iter(VERSION_BOUND))
+    node = "tests/test_ci_duckdb.py::test_the_pin_is_read_from_pyproject"
+    monkeypatch.setattr("duckdb_exemptions.VERSION_BOUND", {node: "a reason"})
     pin = duckdb.__version__ if installed_is_pin else "0.0.0"
     monkeypatch.setattr("conftest.pinned_duckdb", lambda: pin)
     markers = []
@@ -141,7 +142,7 @@ def test_an_exemption_applies_only_off_the_pin(monkeypatch, installed_is_pin):
     else:
         [mark] = markers
         assert mark.name == "xfail" and mark.kwargs["strict"] is True
-        assert mark.kwargs["reason"] == VERSION_BOUND[node]
+        assert mark.kwargs["reason"] == "a reason"
 
 
 def test_the_pin_is_read_from_pyproject():

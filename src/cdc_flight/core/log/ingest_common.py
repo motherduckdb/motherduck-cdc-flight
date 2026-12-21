@@ -626,7 +626,7 @@ class LogBase:
         a matching token and guard prove the epoch, slot and checkpoint read are the
         ones this lease covers. A run that acquired and released in between makes
         this one busy (retried by the next run)."""
-        # Never UPDATE ... RETURNING on a fenced row: DuckDB 1.5.6 skips write-write
+        # Never UPDATE ... RETURNING on a fenced row: DuckDB (1.5.6, 2.0.1) skips write-write
         # conflict detection for it (both writers commit). Plain read and UPDATE.
         self.acquired_lsn = self.acquired_at_us = None
         row = self.execute(
