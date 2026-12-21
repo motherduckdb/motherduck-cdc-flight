@@ -53,6 +53,7 @@ from pathlib import Path
 from cdc_flight import alert_rules, delete_source_flight
 from cdc_flight.core import kinds
 from cdc_flight.core.apply import deletes_mode, drop_mode
+from cdc_flight.core.apply import schema_policy as policy
 from cdc_flight.core.ops import ops_cleanup
 from cdc_flight.core.runtime import flight_schedules, run_logs
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
@@ -257,6 +258,12 @@ class Source:
     # [apply] deletes: what a source delete does to the mirror row (hard, the default, or
     # soft; deletes_mode.py), baked into the apply, backfill and table-action stubs.
     deletes: str = "hard"
+    # [apply] type_widening and table_renames: what apply does with a type widening the mirror
+    # can take in place (in_place, the default, or hold) and a table renamed at the source
+    # (follow, the default, or hold); schema_policy.py, baked into the apply and table-action
+    # stubs.
+    type_widening: str = "in_place"
+    table_renames: str = "follow"
     # [alerts]: (rule, threshold, enabled, muted_until) rows for cdc_ops.alert_settings; rule
     # '*' carries a source-wide muted_until. Not a Flight setting: no plan or stub changes.
     alerts: tuple = ()
@@ -335,7 +342,7 @@ SCHEMA = {
     "preflight": {"tables", "create_objects"},
     "ingest": {"enabled", "schedule"},
     "destructive": {"enabled"},
-    "apply": {"dropped_columns", "deletes"},
+    "apply": {"dropped_columns", "deletes", "type_widening", "table_renames"},
     "logs": {"enabled", "days"},
     "ssh": {"host", "port", "user", "host_key", "secret"},
     "flight": {"name", "schedule", "max_runtime_sec", "instance"},
@@ -511,6 +518,13 @@ def load_source_text(file_text, read_ca, *, for_check=False):
             raise SourceError(f"apply.deletes must be one of {', '.join(deletes_mode.MODES)}")
         return value
 
+    def schema_policy(setting, value):
+        if value is None:
+            return policy.DEFAULTS[setting]
+        if value not in policy.MODES[setting]:
+            raise SourceError(f"apply.{setting} must be one of {', '.join(policy.MODES[setting])}")
+        return value
+
     def logs_days(value):
         if value is None:
             return run_logs.DEFAULT_DAYS
@@ -649,6 +663,12 @@ def load_source_text(file_text, read_ca, *, for_check=False):
         destructive=flag(raw.get("destructive", {}).get("enabled"), "destructive.enabled", True),
         dropped_columns=dropped_columns(raw.get("apply", {}).get("dropped_columns")),
         deletes=deletes(raw.get("apply", {}).get("deletes")),
+        type_widening=schema_policy(
+            policy.TYPE_WIDENING, raw.get("apply", {}).get("type_widening")
+        ),
+        table_renames=schema_policy(
+            policy.TABLE_RENAMES, raw.get("apply", {}).get("table_renames")
+        ),
         flights=settings,
         alerts=alert_settings(raw.get("alerts", {}), kind.name),
         ssh=ssh,
@@ -925,6 +945,11 @@ def desired(src, command, ids, version):
         source_kind=src.kind if spec.bake_kind else None,
         kind_lines=spec.bake_lines(src, command) if spec.bake_lines else None,
         connect=spec.connect_for(src, command) if spec.connect_for else None,
+        schema_policy=(
+            {policy.TYPE_WIDENING: src.type_widening, policy.TABLE_RENAMES: src.table_renames}
+            if command in policy.COMMANDS
+            else None
+        ),
     )
     secrets = [token] if token else []
     if source_command:
@@ -1475,6 +1500,53 @@ DELETES_TO_SOFT = (
 )
 
 
+# The source's schema policy defaults (schema_policy.py): the approved plan lines, in the shape
+# of DELETES_TO_*. The step doesn't read the Flights' release levels, so the gate clause goes
+# on both lines that turn a policy on, always.
+SCHEMA_FOLLOW_CLAUSE = policy.GATE_CLAUSE
+SCHEMA_POLICY_LINES = {
+    ("type_widening", "hold"): (
+        "source default for type widening changes in_place → hold: in the tables that follow it, "
+        "a type widening the replica table could make in place holds the table until the "
+        '"Resync" action'
+    ),
+    ("type_widening", "in_place"): (
+        "source default for type widening changes hold → in_place: in the tables that follow "
+        "it, a type widening the replica table can make in place changes the column's type "
+        "there, values kept (a key column still holds)" + SCHEMA_FOLLOW_CLAUSE
+    ),
+    ("table_renames", "hold"): (
+        "source default for table renames changes follow → hold: a table that follows it and "
+        'is renamed at the source holds until the "Enable" action under its new name'
+    ),
+    ("table_renames", "follow"): (
+        "source default for table renames changes hold → follow: a table that follows it and "
+        "is renamed at the source, within its schema and onto a free name, has its replica "
+        "table renamed to match, with no resync" + SCHEMA_FOLLOW_CLAUSE
+    ),
+}
+
+
+def baked_schema_policy(source_code):
+    """{setting: mode} an apply stub bakes (build_flight.stub): each setting's baked mode,
+    else its default."""
+    out = {}
+    for setting, default in policy.DEFAULTS.items():
+        found = re.search(rf"^{setting.upper()} = '([a-z_]+)'$", source_code, re.M)
+        out[setting] = found.group(1) if found else default
+    return out
+
+
+def schema_policy_warnings(live_code, desired_code):
+    """The plan lines for each schema policy default an apply update changes."""
+    before, after = baked_schema_policy(live_code), baked_schema_policy(desired_code)
+    return [
+        SCHEMA_POLICY_LINES[(setting, after[setting])]
+        for setting in policy.DEFAULTS
+        if before[setting] != after[setting]
+    ]
+
+
 def baked_deletes(source_code):
     """The deletes default an apply stub bakes (build_flight.stub): soft, else hard."""
     return "soft" if re.search(r"^DELETES = 'soft'$", source_code, re.M) else "hard"
@@ -1679,13 +1751,15 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
         if "schedule" in fields:
             live = now["schedule"] or "none"
             note = f"schedule {live} -> {d.schedule or 'none'}"
-        warning = ""
+        flips = []
         if command == "apply":
             before, after = baked_deletes(now["source_code"]), baked_deletes(d.source_code)
             if before != after:
-                warning = DELETES_TO_HARD if after == "hard" else DELETES_TO_SOFT
+                flips.append(DELETES_TO_HARD if after == "hard" else DELETES_TO_SOFT)
+            flips += schema_policy_warnings(now["source_code"], d.source_code)
+        warning = "; ".join(flips)
         changes, warnings = baked_changes.describe(fields, now, d, warning)
-        warnings = ([warning] if warning else []) + warnings
+        warnings = flips + warnings
         if changes:
             note = baked_changes.PREFIX + "; ".join(changes + ([note] if note else []))
         steps.append(

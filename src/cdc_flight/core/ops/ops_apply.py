@@ -9,6 +9,7 @@ from cdc_flight.ops_schema import APPLY as APPLY
 from cdc_flight.ops_schema import APPLY_V2 as APPLY_V2
 from cdc_flight.ops_schema import BACKFILL as BACKFILL
 from cdc_flight.ops_schema import BACKFILL_V2 as BACKFILL_V2
+from cdc_flight.ops_schema import SCHEMA_CHANGES as SCHEMA_CHANGES
 
 # The newest quarantined commits listed across the whole source (apply rewrites every
 # row every run, so the bound must not grow with the table count); counts stay exact.
@@ -320,13 +321,17 @@ def report_apply(
     database="cdc_ops",
     format_version=2,
     times=None,
+    schema_changes=(),
 ):
     """Every table's state and its quarantined commits (one statement), then the run's own row and its per-table
     results (one INSERT, also for a run that failed before any table): 3 MotherDuck
     statements with the ATTACH, 4 on a pruning run (5 on format 2: stale not_started rows). `format_version=2` (apply2) adds
-    the format-2 columns; v1's statements are unchanged."""
+    the format-2 columns; v1's statements are unchanged. `schema_changes`: the schema
+    changes the run followed (Apply.schema_changes), one more INSERT into
+    cdc_ops.schema_changes only when there are any."""
     ops = Ops(con, config.database, config.source_id, database)
     v2 = format_version == 2
+    changes = list(schema_changes or ())
 
     def write():
         apply_snapshot(
@@ -365,6 +370,8 @@ def report_apply(
                 "INSERT INTO {o}apply_runs (" + columns + ") SELECT ?,?," + unnested,
                 [config.source_id, run_id] + [list(column) for column in zip(*rows)],
             )
+        if changes:
+            write_schema_changes(ops, config.source_id, changes)
         if prune_window():
             ops.execute(
                 "DELETE FROM {o}apply_runs WHERE source_id=? "
@@ -384,7 +391,30 @@ def report_apply(
                     [config.source_id, config.source_id, run_id],
                 )
 
-    return ops.report(APPLY_V2 if v2 else APPLY, write, remaining)
+    tables = APPLY_V2 if v2 else APPLY
+    return ops.report({**tables, **SCHEMA_CHANGES} if changes else tables, write, remaining)
+
+
+SCHEMA_CHANGE_FIELDS = (
+    "table_name",
+    "relation_id",
+    "code",
+    "column_name",
+    "detail",
+    "effect",
+    "run_id",
+)
+
+
+def write_schema_changes(ops, source_id, changes):
+    """The followed schema changes (cdc_ops.schema_changes): one INSERT of every row, each
+    {field: value} over SCHEMA_CHANGE_FIELDS (old_name: a relabel's, else NULL)."""
+    fields = (*SCHEMA_CHANGE_FIELDS, "old_name")
+    ops.execute(
+        "INSERT INTO {o}schema_changes (source_id,written_at," + ",".join(fields) + ") "
+        "SELECT ?,current_timestamp," + ",".join("unnest(?)" for _ in fields),
+        [source_id] + [[row.get(f) for row in changes] for f in fields],
+    )
 
 
 def report_table(

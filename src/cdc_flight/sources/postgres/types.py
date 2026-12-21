@@ -212,6 +212,12 @@ _INT_ARRAY_WIDTH = {1005: 2, 1007: 4, 1016: 8}  # int2[], int4[], int8[]
 # and interval are left out until a probe covers them (interval's typmod also packs its
 # field range).
 _PRECISION_KEPT = frozenset((1114, 1184, 1083))
+# Source types whose mirror column already holds PostgreSQL's text form, and whose text a
+# retype to text keeps exactly under any session settings (probed): int4[] and text[] (as text
+# under type mapping revision 1), numeric (unconstrained, or too wide for DECIMAL) and uuid (as
+# text under revision 1). Where the mirror type differs, a retype is a widening instead. Not
+# inet: its retype to text adds a host address's mask (192.168.1.5 becomes 192.168.1.5/32).
+_TEXT_KEPT = frozenset((1007, 1009, 1700, 2950))
 
 
 def _precision_kept(old, new):
@@ -222,7 +228,8 @@ def _precision_kept(old, new):
 def type_kept(old, new):
     """True when `new`'s source type (OID, typmod) holds `old`'s values unchanged: the
     same type, a varchar widening (a longer or unlimited varchar, or text), a wider
-    integer or integer array, or a larger precision of a timestamp, timestamptz or time.
+    integer or integer array, a larger precision of a timestamp, timestamptz or time, or one
+    of _TEXT_KEPT to text or unlimited varchar.
     Anything else under the same mirror type, a USING rewrite included, may have changed
     values; bpchar never widens (its padding changes values)."""
     if (old.type_oid, old.typmod) == (new.type_oid, new.typmod):
@@ -233,6 +240,10 @@ def type_kept(old, new):
         return _INT_ARRAY_WIDTH[new.type_oid] >= _INT_ARRAY_WIDTH[old.type_oid]
     if old.type_oid == new.type_oid and old.type_oid in _PRECISION_KEPT:
         return _precision_kept(old, new)
+    if old.type_oid in _TEXT_KEPT and (
+        new.type_oid == _TEXT or (new.type_oid == _VARCHAR and new.typmod == -1)
+    ):
+        return True
     if old.type_oid != _VARCHAR:
         return False
     if new.type_oid == _TEXT:
@@ -240,6 +251,56 @@ def type_kept(old, new):
     return new.type_oid == _VARCHAR and (
         new.typmod == -1 or (old.typmod != -1 and new.typmod >= old.typmod)
     )
+
+
+_NUMERIC, _DATE, _TIMESTAMP = 1700, 1082, 1114
+# The digits an integer type needs before the point (int2, int4, int8).
+_INT_DIGITS = {21: 5, 23: 10, 20: 19}
+# Source types whose PostgreSQL text equals DuckDB's VARCHAR cast of their mirror value under
+# any session settings (probed on both type mapping revisions): a column of one of them
+# retyped to text widens in place. Dates, timestamps, intervals, floats, bytea and revision-2
+# arrays aren't here: their text depends on the ALTER's session or differs. Nor inet: its retype
+# to text adds a host address's mask (192.168.1.5 becomes 192.168.1.5/32).
+_TEXT_WIDENS = frozenset({21, 23, 20, _NUMERIC, 16, 1083, 2950, 114, 3802})
+
+
+def _numeric_digits(typmod):
+    """(precision, scale) of a constrained numeric's typmod, else None."""
+    if typmod < 4:
+        return None
+    return ((typmod - 4) >> 16) & 0xFFFF, (((typmod - 4) & 0x7FF) ^ 1024) - 1024
+
+
+def type_widens(old, new, key=False):
+    """`new`'s mirror type when the mirror column can change from `old`'s in place with every
+    value kept (dev-docs/apply.md, type widening), else None: a numeric with no fewer digits
+    before or after the point, an integer to a numeric that holds it, a numeric or integer to
+    unconstrained numeric, date to timestamp, or a type in _TEXT_WIDENS to text or unlimited
+    varchar. Only where the mirror type changes (otherwise type_kept decides), and never a key
+    column (DuckDB refuses to retype one). `old` and `new` are Columns (dtype, OID, typmod)."""
+    if key or old.dtype == new.dtype:
+        return None
+    if new.type_oid == _NUMERIC:
+        before = _numeric_digits(old.typmod) if old.type_oid == _NUMERIC else None
+        after = _numeric_digits(new.typmod)
+        if after is None:  # unconstrained numeric, a VARCHAR mirror column
+            whole = old.type_oid in _INT_WIDTH or (
+                old.type_oid == _NUMERIC and old.dtype.startswith("DECIMAL")
+            )
+            return new.dtype if whole else None
+        if not new.dtype.startswith("DECIMAL"):
+            return None
+        if old.type_oid in _INT_DIGITS:
+            return new.dtype if after[0] - after[1] >= _INT_DIGITS[old.type_oid] else None
+        if before is not None and old.dtype.startswith("DECIMAL"):
+            widened = after[0] - after[1] >= before[0] - before[1] and after[1] >= before[1]
+            return new.dtype if widened else None
+        return None
+    if old.type_oid == _DATE and new.type_oid == _TIMESTAMP:
+        return new.dtype
+    if new.type_oid == _TEXT or (new.type_oid == _VARCHAR and new.typmod == -1):
+        return new.dtype if old.type_oid in _TEXT_WIDENS else None
+    return None
 
 
 NEGATIVE_ZERO = "-0"  # PostgreSQL's text for float -0 (any extra_float_digits)
@@ -275,6 +336,9 @@ class PostgresTypes:
 
     def kept(self, old, new):
         return type_kept(old, new)
+
+    def widen(self, old, new, key=False):
+        return type_widens(old, new, key)
 
     def float_keys(self, columns, keys):
         return float_keys(columns, keys)

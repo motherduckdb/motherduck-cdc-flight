@@ -70,7 +70,7 @@ export const resultNameOf = (spec: { action: ActionName; title?: string }) => {
 export const RUNNING: Record<ActionName, string> = {
   pause: 'Pausing table sync', resume: 'Resuming table sync', retry: 'Retrying table sync', resync: 'Resyncing table',
   'start-from-log': 'Starting table from the changelogs', 'map-columns': 'Resolving missing columns',
-  'set-dropped-columns': 'Changing the dropped-columns setting', 'set-deletes': 'Changing delete handling', 'resync-all': 'Resyncing next queued table', 'compact-now': 'Compacting change log',
+  'set-dropped-columns': 'Changing the dropped-columns setting', 'set-deletes': 'Changing delete handling', 'resync-all': 'Resyncing all queued tables', 'compact-now': 'Compacting change log',
   'exclude-columns': 'Changing excluded columns',
   add: 'Enabling table', remove: 'Removing table', quarantine: 'Quarantining batch', 'recover-slot': 'Recovering slot',
   'skip-to-lsn': 'Skipping to LSN', 'delete-source': 'Deleting source',
@@ -88,8 +88,8 @@ const DONE: Partial<Record<ActionName, string>> = {
   // approved (D): the mapping waits for a separate Retry; a setting applies to later drops
   'map-columns': 'Use the "Retry" action to apply the mapping.',
   'set-dropped-columns': 'Applies to columns dropped from now on; columns already dropped stay as they are.',
-  'recover-slot': 'A new replication slot and epoch have begun. Every replica table needs a rebuild (the "Resync next queued table" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
-  'skip-to-lsn': 'The slot has moved forward and a new epoch has begun. Every replica table needs a resync (the "Resync next queued table" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
+  'recover-slot': 'A new replication slot and epoch have begun. Every replica table needs a rebuild (the "Resync all queued tables" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
+  'skip-to-lsn': 'The slot has moved forward and a new epoch has begun. Every replica table needs a resync (the "Resync all queued tables" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
   'delete-source': 'This source has been deleted. The replica databases and the change log are kept.',
 };
 /** delete-source's Flights (approved copy, user 2026-12-02/03). Each is named by its role,
@@ -153,7 +153,7 @@ export const doneText = (action: ActionName, title?: string): string =>
 
 const STARTED: Partial<Record<ActionName, string>> = {
   resync: 'The replica table is being rebuilt from a fresh snapshot',
-  'resync-all': 'The queued table that waited longest is being rebuilt from a fresh snapshot',
+  'resync-all': 'The queued tables are being rebuilt from a fresh snapshot',
   add: 'The replica table is being built from a fresh snapshot',
   'compact-now': 'The change log is being compacted',
 };
@@ -396,7 +396,7 @@ export const ENABLE_EXCLUDE_FIELD = { label: 'Columns to exclude (optional)', he
 /** The preview button of a form with a text field. */
 export const FIELD_PREVIEW = 'Preview';
 /** Actions whose preview, refusal and result show the Flight's own text, unchanged. */
-export const VERBATIM: ActionName[] = ['exclude-columns', 'set-deletes'];
+export const VERBATIM: ActionName[] = ['exclude-columns', 'set-deletes', 'resync-all'];
 
 /** One missing column's answer in the Resolve missing columns form. */
 export type ColumnChoice = { kind: 'rename'; to: string } | { kind: 'drop'; mode: 'retire' | 'remove' };

@@ -32,7 +32,12 @@ SSH = dict(
 # Changed again when ops_schema gained cdc_ops.schema_changes and backfill_lanes and
 # ingest_runs.wal_lsn (TABLES_V2 and PER_SOURCE): only the embedded ops_schema differs; the release
 # that carries them redeploys the notifier once (its release notes say so).
-NOTIFIER_SOURCE_SHA256 = "03fb03bc74a5ee13cbe71cd1ed4d29d00571a61ef87a076912c80798fe526959"
+# Changed again in that same release when alert_rules and alert_view gained wal_time_to_loss(_page)
+# and replica_feedback_off (alerts view version 4): only the embedded alert_rules and alert_view
+# differ; still one notifier redeploy.
+# Changed again when alert_rules gained the retype_failed hold (HOLD_KIND and HOLD_NEXT, the
+# type widening's hold): only the embedded alert_rules differs.
+NOTIFIER_SOURCE_SHA256 = "e1276b2be9b1a8a7788e0d30551f521ca1194a5c118110de0b357506c0e03495"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"

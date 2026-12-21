@@ -18,7 +18,7 @@ import pyarrow as pa
 import pyarrow.parquet as pq
 
 from cdc_flight.core.adapter import mapping
-from cdc_flight.core.apply import deletes_mode, drop_mode
+from cdc_flight.core.apply import deletes_mode, drop_mode, schema_policy
 from cdc_flight.core.apply.mirror import (
     COLUMN_RETIRE,
     NATIVE,
@@ -46,11 +46,47 @@ from cdc_flight.core.log.retention import (
     table_owner,
 )
 from cdc_flight.core.log.retention_common import initializing
-from cdc_flight.core.ops.releases import deletes_ready
+from cdc_flight.core.ops.releases import deletes_ready, schema_follow_ready
 from cdc_flight.core.runtime.config import LeaseBusy, quoted, table_name  # noqa: F401 (re-exported)
 
 # The pre-0.4.0 name: run_logs persists the logger name (cdc_ops).
 logger = logging.getLogger("cdc_flight.apply")
+
+# Type widening in place (schema_policy.py; dev-docs/apply.md, type widening). The owner texts
+# (approved by the user, 2026-12-17): the hold when the mirror refuses the change, and the
+# History row of one it made. The error is shown by its class only: DuckDB's cast messages
+# quote the failing value.
+RETYPE_FAILED = (
+    "Column {column!r} changed type in the source table from {old} to {new}, but the replica "
+    "table couldn't change it in place ({error}). Remove what depends on the column, or change "
+    'the table\'s type widening to hold (ask the agent), then use the "Retry" action; or use '
+    'the "Resync" action.'
+)
+RETYPED_DETAIL = "type changed from {old} to {new} in the source table"
+RETYPED_EFFECT = (
+    "the replica table's column changed from {old} to {new} in place; its values are kept. "
+    "No resync needed."
+)
+# The audit rows that are also schema changes the table followed (cdc_ops.schema_changes).
+SCHEMA_CHANGE_CODES = frozenset(
+    {"column_retyped", "column_renamed", "column_readded", "column_removed"}
+)
+
+
+def retyped_columns(stored, columns, readded=(), renamed=()):
+    """[(stored column, new column)] for each live column whose mirror type changes in this
+    batch: a type widening reconcile accepted. A column re-added or a rename target is new,
+    never a retype."""
+    before = {c.name: c for c in stored or ()}
+    return [
+        (before[c.name], c)
+        for c in columns or ()
+        if c.name in before
+        and c.name not in readded
+        and c.name not in renamed
+        and before[c.name].dtype != c.dtype
+    ]
+
 
 # isolate_poison's detail (apply_run); table_actions recognises a poison hold by it (only
 # those can be quarantined). Here, not in apply_run, so the action Flights don't import
@@ -421,6 +457,8 @@ OPTIONAL_STATE = (
     "type_mapping",
     "excluded_columns",
     "deletes",
+    "type_widening",
+    "table_renames",
 )
 
 
@@ -510,6 +548,10 @@ class Apply:
                 # The table's own delete handling (hard | soft; NULL: the source's default,
                 # deletes_mode.py), set by the table-action set-deletes.
                 ("deletes", "VARCHAR"),
+                # The table's own schema policy (schema_policy.py; NULL: the source's
+                # default), set by the table-action set-schema-policy.
+                ("type_widening", "VARCHAR"),
+                ("table_renames", "VARCHAR"),
             ),
         }
     )
@@ -520,6 +562,9 @@ class Apply:
         # Tables this run moved into a held state (needs_action, needs_resync): a transition
         # the run made itself, so it starts the notifier at once (chain.kick_notifier).
         self.new_holds = []
+        # The schema changes this run followed (cdc_ops.schema_changes rows), each added once
+        # its batch committed; ops_apply.report_apply writes them with the run's rows.
+        self.schema_changes = []
         self.mirror = quoted(config.mirror_database)
         self.prefixes = {
             "{m}": f"{self.mirror}._cdc.",
@@ -930,7 +975,9 @@ class Apply:
             f"'dropped_columns':{optional['dropped_columns']},"
             f"'type_mapping':{optional['type_mapping']},"
             f"'excluded_columns':{optional['excluded_columns']},"
-            f"'deletes':{optional['deletes']},'detail':detail,"
+            f"'deletes':{optional['deletes']},"
+            f"'type_widening':{optional['type_widening']},"
+            f"'table_renames':{optional['table_renames']},'detail':detail,"
             "'held':coalesce(expires_at>current_timestamp,false),"
             # A resync in progress (a hold's text says so).
             "'resyncing':(SELECT count(*)>0 FROM {m}generations g WHERE "
@@ -971,10 +1018,12 @@ class Apply:
         current = held = None
         if state is not None:
             values = list(state.values())
-            current = self._state_dict(values[:17])
-            current["detail"], held = values[17], values[18]
-            current["exclusion"] = replace(current["exclusion"], resyncing=bool(values[19]))
-            soft_deletes(current, bool(values[20]), deletes_ready(releases))
+            current = self._state_dict(values[:19])
+            current["detail"], held = values[19], values[20]
+            current["exclusion"] = replace(current["exclusion"], resyncing=bool(values[21]))
+            soft_deletes(current, bool(values[22]), deletes_ready(releases))
+            # Schema changes followed (schema_policy.py): only at SCHEMA_FOLLOW.
+            current["schema_follow"] = schema_follow_ready(releases)
             current["retire"] = retire_active(releases)
             current["gate_closed"] = not current["retire"]  # only apply's own head says so
             current["maps"] = column_maps(maps)
@@ -1010,7 +1059,8 @@ class Apply:
             "schema_name,table_name,coalesce(key_version,0),token,"
             f"{optional['capture_mode']},{optional['ignore_deletes']},"
             f"{optional['retired_columns']},{optional['dropped_columns']},"
-            f"{optional['type_mapping']},{optional['excluded_columns']},{optional['deletes']} "
+            f"{optional['type_mapping']},{optional['excluded_columns']},{optional['deletes']},"
+            f"{optional['type_widening']},{optional['table_renames']} "
             "FROM {m}apply_state WHERE relation_id=?",
             [relation_id],
         ).fetchone()
@@ -1026,6 +1076,8 @@ class Apply:
         types = (row[14] if len(row) > 14 else None) or TEXT_TYPES
         exclusion = ExclusionState.from_json(row[15] if len(row) > 15 else None, generation)
         deletes = row[16] if len(row) > 16 else None
+        widening = row[17] if len(row) > 17 else None
+        renames = row[18] if len(row) > 18 else None
         columns = None if columns is None else [Column(*c) for c in json.loads(columns)]
         return dict(
             capture_mode=mode,  # None: keyed; "append": keyless insert-only
@@ -1042,12 +1094,23 @@ class Apply:
             drop_mode=drop_mode.effective(dropped, self.config.dropped_columns),
             deletes=deletes,  # the table's own delete handling (NULL: the source's)
             deletes_mode=deletes_mode.effective(deletes, self.config.deletes),
+            # The table's own schema policy (NULL: the source's) and the effective modes.
+            type_widening=widening,
+            table_renames=renames,
+            widening_mode=schema_policy.effective(
+                schema_policy.TYPE_WIDENING, widening, self.config.type_widening
+            ),
+            renames_mode=schema_policy.effective(
+                schema_policy.TABLE_RENAMES, renames, self.config.table_renames
+            ),
+            schema_follow=False,  # head() sets it from the release level (SCHEMA_FOLLOW)
             soft=False,  # soft deletes: head() sets it (soft_deletes)
             retire=False,  # dropped-column handling; head() sets it from the release level
             state=state,
             keys=tuple(json.loads(keys)),
             target=f"{self.mirror}.{quoted(schema)}.{quoted(name)}",
             schema=schema,
+            table=name,
             key_version=key_version,
             token=token,  # for acquire(token=...) right after this read
         )
@@ -1152,12 +1215,19 @@ class Apply:
                 [columns.exclusion.to_json(current["generation"]), relation_id, token],
             )
         unchanged = tuple(columns.retired) == tuple(current.get("retired", ()))
+        retyped = retyped_columns(
+            current["columns"],
+            columns,
+            columns.readded,
+            {new for _, new, _, _ in columns.renamed},
+        )
         if (
             unchanged
             and not columns.removed
             and not columns.readded
             and not columns.renamed
             and not columns.excluded
+            and not retyped
         ):
             return
         removed = (*current.get("removed", ()), *columns.removed)
@@ -1172,6 +1242,7 @@ class Apply:
             )
         before = {r.column.name: r for r in current.get("retired", ())}
         live = {c.name for c in columns}
+        types = mapping(self.reader.kind)
         audit = (
             [
                 (
@@ -1215,8 +1286,35 @@ class Apply:
                 )
                 for name, at, retired_copy in columns.excluded
             ]
+            + [
+                (
+                    "column_retyped",
+                    new.name,
+                    RETYPED_DETAIL.format(
+                        old=types.source_type_text(old.type_oid, old.typmod),
+                        new=types.source_type_text(new.type_oid, new.typmod),
+                    ),
+                    RETYPED_EFFECT.format(old=old.dtype, new=new.dtype),
+                )
+                for old, new in retyped
+            ]
         )
         run = current.get("run_id") or uuid.uuid4().hex
+        # The followed schema changes (cdc_ops.schema_changes, the Dive's History): the
+        # column changes apply made on its own or by the owner's mapping.
+        current.setdefault("pending_changes", []).extend(
+            dict(
+                relation_id=relation_id,
+                table_name=f"{current['schema']}.{current['table']}",
+                run_id=run,
+                code=status,
+                column_name=name,
+                detail=when,
+                effect=what,
+            )
+            for status, name, when, what in audit
+            if status in SCHEMA_CHANGE_CODES
+        )
         for status, name, when, what in audit:
             self.execute(
                 "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
@@ -1381,6 +1479,8 @@ class Apply:
                             else None,
                             hidden=exclusion.names,
                             kind=self.reader.kind,
+                            widen=bool(current.get("schema_follow"))
+                            and current.get("widening_mode") == "in_place",
                         )
                         if not retire:
                             _back_below_the_level(columns, current)
@@ -1466,6 +1566,7 @@ class Apply:
         dry_run=False,
     ):
         def commit_state():
+            current["pending_changes"] = []  # _set_retired's, for this transaction only
             self._set_state(
                 relation_id,
                 token,
@@ -1496,6 +1597,7 @@ class Apply:
             fault=fault,
             dry_run=dry_run,
         )
+        self.schema_changes.extend(current.pop("pending_changes", ()))  # committed
 
     def _write(self, current, columns, images, *, guard, commit_state, fault=None, dry_run=False):
         """One destination transaction: guard, create or ALTER ADD COLUMN, baseline
@@ -1603,6 +1705,25 @@ class Apply:
             if discards:  # the target was a retired column: its frozen values go
                 self.execute(f"ALTER TABLE {target} DROP COLUMN IF EXISTS {quoted(new)}")
             self.execute(f"ALTER TABLE {target} RENAME COLUMN {quoted(old)} TO {quoted(new)}")
+        for old, new in retyped_columns(current["columns"], columns, readded, targets):
+            # A type widening reconcile accepted (TypeMapping.widen): before any write, so
+            # the MERGE casts every cell into the new type; one transaction with it.
+            try:
+                self.execute(
+                    f"ALTER TABLE {target} ALTER COLUMN {quoted(new.name)} SET DATA TYPE {new.dtype}"
+                )
+            except duckdb.Error as exc:
+                types = mapping(self.reader.kind)
+                raise Blocked(
+                    "needs_action",
+                    RETYPE_FAILED.format(
+                        column=new.name,
+                        old=types.source_type_text(old.type_oid, old.typmod),
+                        new=types.source_type_text(new.type_oid, new.typmod),
+                        error=type(exc).__name__,  # never the message: it quotes values
+                    ),
+                    code="retype_failed",
+                ) from None
         if not added:
             return
         physical = {row[0] for row in self.con.execute(f"DESCRIBE {target}").fetchall()}

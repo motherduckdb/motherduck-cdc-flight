@@ -82,7 +82,14 @@ def test_per_type_rules_name_real_rules_and_registered_type_names():
     assert set(alert_rules.RULE_KIND) <= set(alert_rules.RULES)
     assert set(alert_rules.RULE_KIND.values()) <= set(formats.kinds())
     assert alert_rules.DEFAULT_KIND == kinds.POSTGRES == kinds.of_store(None).name
-    assert set(alert_rules.RULE_KIND) == {"wal_retained", "wal_retained_bytes", "slot_lost"}
+    assert set(alert_rules.RULE_KIND) == {
+        "wal_retained",
+        "wal_retained_bytes",
+        "slot_lost",
+        "wal_time_to_loss",
+        "wal_time_to_loss_page",
+        "replica_feedback_off",
+    }
 
 
 def test_a_rule_applies_to_its_own_type_and_a_neutral_rule_to_every_type():

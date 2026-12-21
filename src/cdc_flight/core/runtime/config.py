@@ -191,6 +191,11 @@ class ApplyConfig:
     # What a source delete does to the mirror row: "hard" or "soft"; "" is the baked
     # default (deletes_mode.py). Never read from the environment: an owner setting.
     deletes: str = ""
+    # A type widening the mirror can take in place ("in_place" or "hold") and a table renamed
+    # at the source ("follow" or "hold"); "" is the baked default (schema_policy.py). Never
+    # read from the environment: owner settings.
+    type_widening: str = ""
+    table_renames: str = ""
 
     def __post_init__(self):
         identifier(self.source_id)
@@ -198,6 +203,10 @@ class ApplyConfig:
             raise ValueError("dropped_columns must be retire or remove")
         if self.deletes not in ("", "hard", "soft"):
             raise ValueError("deletes must be hard or soft")
+        if self.type_widening not in ("", "in_place", "hold"):
+            raise ValueError("type_widening must be in_place or hold")
+        if self.table_renames not in ("", "follow", "hold"):
+            raise ValueError("table_renames must be follow or hold")
         identifier(self.database)
         if not self.mirror_database:
             object.__setattr__(self, "mirror_database", f"{self.source_id}_mirror")

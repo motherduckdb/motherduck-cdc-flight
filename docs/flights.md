@@ -462,6 +462,10 @@ The defaults (`[flights.<command>]` overrides `name`, `schedule`, `instance`,
 | `epoch` | none | 600 | default |
 | `delete-source` | none | 600 | default |
 
+F4 costs about a quarter as much per hour as F16 ([pricing](https://motherduck.com/docs/about-motherduck/billing/pricing/)). In a
+rough test on a different setup ([performance.md](performance.md#rough-figures-f4-flights-with-a-pulse-duckling-2026-12-16)),
+F4 at its 0.5 CPU quota kept up with about 2,100 tpmC of a TPC-C mix on `*/2` and `*/3`. Use F16 above that.
+
 The PostgreSQL Flights (preflight, ingest, backfill, table-membership, epoch,
 delete-source) get the `[postgres]` secret and the CA; every Flight gets the package
 secret. With the optional two-role hardening ([operations.md](operations.md),
@@ -887,6 +891,13 @@ already have a backfill generation. A run stopped for the whole source (deleted 
 store, a lost fence, refused config) ends its lane. A run killed at its max runtime hands off nothing, and the
 Setup Flight's `status` then names the lane's next table. A queue passed to a manual run starts one more lane,
 the same as starting that backfill by hand.
+
+**resync-all's lanes** ([operations.md](operations.md#rebuild-lanes)) also carry
+`CDC_BACKFILL_LANE_SINCE` (when the lane began, MotherDuck's clock) and `CDC_BACKFILL_LANE_ID` (its row in
+`cdc_ops.backfill_lanes`). Every table there already has a generation, its old one, so with a lane start the
+handoff skips only a table with a generation created since then that didn't fail or get abandoned. Each handoff
+moves the lane's row on, and its last table ends it. A lane whose row says it stopped hands nothing off. Setup's
+lanes carry neither key and behave as above.
 
 ## Updating and rolling back a Flight
 

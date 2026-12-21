@@ -183,6 +183,22 @@ An apply run pays most of the same. The ingest operations-status write takes 0.0
 
 The fixed cost covers start, catch-up and publication.
 
+## Rough figures: F4 Flights with a Pulse Duckling (2026-12-16)
+
+These figures are rough, from one test day, and aren't comparable with the F16 figures above. The source was PostgreSQL 16
+in Docker on an EC2 host, not RDS. The package was 0.5.1, not 0.4.1. The destination was a Pulse Duckling, not a Standard
+one.
+
+- In this test, an F4 run's CPU quota was 0.5 on about half the runs and 2.0 on the rest. The ingest run's timing line
+  shows which. Plan on 0.5.
+- Draining a backlog: about 113 transactions/s at 0.5 (2 runs), and about 200 at 2.0 (3 runs).
+- Sustained load at 0.5 (one judged run each, so rough): ingest kept up with about 2,100 tpmC of a TPC-C mix on a `*/2`
+  schedule, and with at least 2,100 on the default `*/3`.
+- Backfill: about 35k rows/s for a 15M-row table, with 2–3 other tables copying at once.
+- Apply: about 0.3 ms per event. Apply doesn't log its CPU quota, so this figure covers both.
+- Pulse: the whole test (a backfill of about 23.6M rows, the drains and the sustained runs) billed about 2.6 Pulse hours
+  over about 4 hours.
+
 ## Destination storage and compute per million events
 
 Storage is the compressed DuckDB size of the change log and the mirror, from local copies

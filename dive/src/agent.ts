@@ -90,6 +90,7 @@ export const PLACEHOLDERS = (db: string): Record<string, string> => ({
   digest: "returned by the dry run: send the dry run's whole confirm text, never build it",
   dropped_columns: 'the CDC_DROPPED_COLUMNS value sent (retire, remove or default); the dry run returns the whole confirm text',
   deletes: 'the CDC_DELETES value sent (hard, soft or default); the dry run returns the whole confirm text',
+  schema_policy: 'the CDC_SCHEMA_POLICY value sent (type_widening=in_place, hold or default, or table_renames=follow, hold or default); the dry run returns the whole confirm text',
 });
 
 /** The {placeholders} a template uses. */
@@ -103,6 +104,7 @@ const OWNER_LABEL: Record<string, string> = {
   ...Object.fromEntries(Object.entries(ACTIONS).map(([a, x]) => [a, x.label])),
   'accept-types': 'Confirm type change',
   'start-snapshot': 'Start first copy',
+  'set-schema-policy': 'Change schema policy',
 };
 
 /** Naming actions to the user (DEVELOPING.md "Docs rules"). */
@@ -129,7 +131,7 @@ export function actionRows(flights: SourceFlights): Omit<GuideRow, 'n'>[] {
       const parts = [
         `${command} Flight`,
         `CDC_ACTION=${action}`,
-        a.required.length ? `needs ${a.required.join(', ')}` : 'no other inputs',
+        ...(a.required.length ? [`needs ${a.required.join(', ')}`] : a.optional.length ? [] : ['no other inputs']),
         ...(a.optional.length ? [`optional ${a.optional.join(', ')}`] : []),
         CONFIRM[a.confirm](a.literal ?? ''),
         ...(a.triggers ? [`starts the ${a.triggers} Flight`] : []),
@@ -217,7 +219,7 @@ const ASK: Record<ActionName, (target: string, source: string) => string> = {
   'map-columns': (t) => `the "Resolve missing columns" action on ${t}`,
   'set-dropped-columns': (t) => `the "Change dropped-columns setting" action on ${t}`,
   'set-deletes': (t) => `the "Change delete handling" action on ${t}`,
-  'resync-all': (_, s) => `the "Resync next queued table" action on ${s}`,
+  'resync-all': (_, s) => `the "Resync all queued tables" action on ${s}`,
   'compact-now': (_, s) => `the "Compact now" action on ${s}`,
   add: (t) => `the "Enable" action on ${t}`,
   remove: (t) => `the "Remove" action on ${t}`,

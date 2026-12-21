@@ -70,11 +70,13 @@ The rules and their defaults are listed in `cdc_flight/alert_rules.py`, `RULES`.
 | `ingest_absent` | page | no successful ingest reported for 5 × its schedule's interval |
 | `wal_retained` | page | retained WAL over 0.5 of the slot's WAL limit (`max_slot_wal_keep_size`) |
 | `wal_retained_bytes` | page | retained WAL over 50 GiB, when the source sets no WAL limit |
+| `wal_time_to_loss_page` | page | retained WAL growing while ingest runs, at a rate that reaches the slot's WAL limit within 4 h |
 | `slot_lost` | page | the slot is lost, missing or invalidated, or can't decode (a PostgreSQL race at its creation; then the "Recover slot" action and a resync of every table) |
 | `mirror_behind_page` | page | a table over 60 min behind the source |
 | `recovery_stuck` | page | a recovery (a new epoch) still incomplete after 6 h |
 | `new_epoch` | notify | a recovery started (the "Recover slot" or "Skip to LSN" action) |
 | `ingest_failing` | notify | 3 failed ingest runs in a row |
+| `wal_time_to_loss` | notify | the same, within 24 h |
 | `mirror_behind` | notify | a table over 15 min behind the source |
 | `table_needs_action` | notify | a table in Needs action, at once (0 min) |
 | `table_held` | notify | a table needing a resync, or held by the source, for 15 min |
@@ -83,6 +85,7 @@ The rules and their defaults are listed in `cdc_flight/alert_rules.py`, `RULES`.
 | `backfill_stalled` | notify | a backfill without progress for 60 min |
 | `replica_heartbeat` | notify | a read replica's heartbeat older than 3 × its interval |
 | `replica_lag` | notify | a read replica over 5 min behind its primary |
+| `replica_feedback_off` | notify | `hot_standby_feedback` is off on the read replica (from ingest's last report) |
 | `paused_expiring` | notify | a paused table within 24 h of its retention expiry |
 | `flight_missing` | notify | a deployed Flight no longer exists |
 | `flight_stuck` | notify | a run 10 min past its Flight's max runtime |
@@ -118,8 +121,9 @@ enabled = false
   `[alerts]` changed after the plan was approved. A file without `[alerts]` prints
   `alerts: defaults` and keeps its earlier digest.
 - Rules without a threshold (`slot_lost`, `new_epoch`, `backfill_failed`,
-  `flight_missing`) refuse one.
-- **`wal_retained`, `wal_retained_bytes` and `slot_lost` are PostgreSQL rules**
+  `flight_missing`, `replica_feedback_off`) refuse one.
+- **`wal_retained`, `wal_retained_bytes`, `slot_lost`, `wal_time_to_loss`, `wal_time_to_loss_page` and
+  `replica_feedback_off` are PostgreSQL rules**
   (`alert_rules.RULE_KIND`). They're evaluated only for PostgreSQL sources, and a deploy file whose
   `source_database_type` is another type refuses their tables. The organization's defaults
   (`cdc-flight-deploy notifier`) may set any rule. A source's type is recorded at its first
