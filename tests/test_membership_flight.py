@@ -184,6 +184,7 @@ def test_the_flight_declares_only_its_inputs_and_owner_settings_are_validated():
         "CDC_IGNORE_DELETES",
         "CDC_EXCLUDE",
         "CDC_EXCLUDED_COLUMNS",
+        "CDC_RELATION_ID",  # follow-rename, started by apply
         "CDC_DRY_RUN",
         "CDC_PREVIEW_ID",
         "CDC_REQUEST_ID",

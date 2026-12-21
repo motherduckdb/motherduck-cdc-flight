@@ -1058,7 +1058,7 @@ def test_the_schema_policy_defaults_are_baked_into_apply_and_table_action_only(t
     for command in df.ORDER:
         before = df.desired(plain, command, ids, VERSION)
         after = df.desired(held, command, ids, VERSION)
-        baked = command in ("apply", "table-action")
+        baked = command in ("apply", "table-action", "table-membership")
         # A default bakes nothing, so a default stub is the stub of a build before them.
         assert "TYPE_WIDENING" not in before.source_code, command
         assert "TABLE_RENAMES" not in before.source_code, command

@@ -21,7 +21,8 @@ TABLE_RENAMES = "table_renames"
 MODES = {TYPE_WIDENING: ("in_place", "hold"), TABLE_RENAMES: ("follow", "hold")}
 DEFAULTS = {TYPE_WIDENING: "in_place", TABLE_RENAMES: "follow"}
 # The commands whose stub may bake a default (build_flight.stub, deploy_flights).
-COMMANDS = ("apply", "table-action")
+# table-membership: follow-rename resolves the table's table_renames itself.
+COMMANDS = ("apply", "table-action", "table-membership")
 # The release level from which every command that opens the change log follows a widening
 # or a rename (releases.LOG_READERS; releases.schema_follow_ready).
 SCHEMA_FOLLOW = 9
