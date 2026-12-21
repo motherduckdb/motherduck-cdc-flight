@@ -53,6 +53,12 @@ enabled = true                 # the epoch and delete-source Flights (the Dive's
 # What the replica does with a row deleted at the source: "hard" (the default) removes it;
 # "soft" keeps it, marked _cdc_deleted with its delete time in _cdc_deleted_at.
 # deletes = "hard"
+# What the replica does when a source column's type widens in a way the replica table can take in
+# place: "in_place" (the default) changes its type there, values kept; "hold" holds the table.
+# type_widening = "in_place"
+# What the replica does when a source table is renamed within its schema: "follow" (the default)
+# renames the replica table to match; "hold" holds it until the "Enable" action under the new name.
+# table_renames = "follow"
 
 # Alert thresholds and mutes for this source (docs/alerting.md); defaults apply otherwise.
 # [alerts]
