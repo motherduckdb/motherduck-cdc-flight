@@ -43,7 +43,7 @@ The ingest log therefore keeps statements few, without weakening any check:
 - `initialize` reads the client catalog (no round trip) and creates only what
   is missing, in one transaction. On an existing store it issues no statement.
 - Guarded writes stay ordinary `UPDATE`s with an affected-row check. DuckDB
-  1.5.6 skips write-write conflict detection for `UPDATE … RETURNING`, so it
+  (1.5.6 and 2.0.1) skips write-write conflict detection for `UPDATE … RETURNING`, so it
   is never used on a fenced row.
 
 `tests/test_roundtrips.py` pins each call's statement sequence. Measured on

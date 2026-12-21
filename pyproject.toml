@@ -1,6 +1,6 @@
 [project]
 name = "motherduck-cdc-flight"
-version = "0.5.2"
+version = "0.5.3"
 description = "Bounded PostgreSQL CDC ingestion into MotherDuck"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -20,7 +20,7 @@ classifiers = [
     "Programming Language :: Python :: 3.12",
     "Topic :: Database",
 ]
-dependencies = ["duckdb==1.5.6", "psycopg2-binary==2.9.11", "psycopg[binary]==3.3.7", "pyarrow==23.0.1"]
+dependencies = ["duckdb==2.0.1", "psycopg2-binary==2.9.11", "psycopg[binary]==3.3.7", "pyarrow==23.0.1"]
 
 # `[ssh]`: an SSH tunnel to a bastion host (cdc_flight/ssh_tunnel.py), installed only by the Flights of
 # a source with one. Pinned exactly, its whole closure (uv pip compile; tests/test_ssh_deploy.py).

@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.5.2, released 2026-12-16 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.5.3, released 2026-12-21 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -120,6 +120,12 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
   idle: every connection to the source sends TCP keepalives;
 - setup lists the Flight addresses of MotherDuck's Azure regions (East US and UK South), and `setup status` shows
   each of start's tables' backfill.
+
+**0.5.3, released 2026-12-21:** text from the initial copy ([CHANGELOG.md](CHANGELOG.md)):
+
+- a table's initial copy, and each resync, reads `inet`, `character(n)` and `xml` columns, and domains over them
+  or over `boolean`, in the change log's text form, so a change keyed on such a value finds the copied row;
+  docs/upgrading.md has a query that finds the tables to resync.
 
 **Planned for a later release** (roadmap only: each needs a design first):
 
@@ -199,7 +205,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
 9. **The operator drill** (**done**). Each destructive action ran for real on a test source, from the Dive and
    its agent: Quarantine, Recover slot and Skip to LSN on 0.3.0rc1; a forced Remove, Delete source and removing
    the leftover Flights on 0.4.1. Every scenario passed; the three findings were fixed before 0.3.0. Not planned: a separate source/mirror verifier.
-10. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
+10. **Small follow-ups:** consider
    mapping a registration conflict before lease acquisition to busy (today it fails loudly and can be
    retried); measure the named metadata projections in-region before claiming a gain; speed up the slowest
    remote md_suite nodes (31 nodes ran in 507 s of the 600 s cap); still unconverted to
@@ -358,7 +364,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
   columns (`tests/test_insert_columns.py`).
 - One database per correctness-critical write transaction. Lease takeover and guarded mutations update the
   **same guard column**, with an ordinary UPDATE and an affected-row check; stale workers must not commit.
-- DuckDB 1.5.6 skips write-write conflict detection for `UPDATE ... RETURNING`, and for a `DELETE` against
+- DuckDB (1.5.6 and 2.0.1) skips write-write conflict detection for `UPDATE ... RETURNING`, and for a `DELETE` against
   a concurrent `UPDATE`, and detects conflicts per column. A fence is always a plain UPDATE of the guard
   column, never `RETURNING` and never a `DELETE`; a `DELETE` is safe only after its transaction's guard
   UPDATE.

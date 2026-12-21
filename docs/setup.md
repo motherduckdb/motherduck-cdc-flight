@@ -103,7 +103,7 @@ Any other key is refused.
 The "Setup" Flight needs release 0.5.0 or later (0.5.1 or later for a read replica source, 0.5.2 or later for an org in an Azure region).
 
 There's one per org, named `cdc-setup`. Only its owner can run it, and it has no schedule and no secret. Its
-source is the stub below, for this release (0.5.2); copy it exactly.
+source is the stub below, for this release (0.5.3); copy it exactly.
 
 ```python
 # cdc_flight Flight stub. The code is the motherduck-cdc-flight package, which this
@@ -114,7 +114,7 @@ from pathlib import Path
 
 COMMAND = 'setup'
 EXPECTED_SHA = None
-EXPECTED_VERSION = '0.5.2'
+EXPECTED_VERSION = '0.5.3'
 
 
 

@@ -37,9 +37,11 @@ SSH = dict(
 # differ; still one notifier redeploy.
 # Changed again when alert_rules gained the retype_failed hold (HOLD_KIND and HOLD_NEXT, the
 # type widening's hold): only the embedded alert_rules differs.
+# Changed again in 0.6.0 by alerts view version 5 (exact WAL positions, S1 without a slot name,
+# the recovery next step): only the embedded alert_view differs.
 # Changed again when alert_rules gained schema_followed and EVENT_RULES, alert_view its rule (alerts
-# view version 5) and the notifier's digest header left event rules out of its counts.
-NOTIFIER_SOURCE_SHA256 = "ab54eb8b4cdd4acdb08733389656d3da48a9d24eeb8576b5d03bdd39bdbdc64c"
+# view version 6) and the notifier's digest header left event rules out of its counts.
+NOTIFIER_SOURCE_SHA256 = "57a5acd024cacb0f4292d4d701293fa05de00bc249c29a51339cb04e49055e89"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"
@@ -129,14 +131,19 @@ def test_a_baked_source_kind_resolves_through_core_kinds(monkeypatch):
         exec(compile("SOURCE_KIND = 'other'\n" + KIND_BAKE_LINES, "<stub>", "exec"), {})
 
 
-# The alerts view's SQL (its create statement) at its VERSION. install() replaces a stored view only when VERSION is
-# newer, so a change to alert_view.sql() without a higher VERSION would never reach a deployed
-# view: this fails until VERSION is raised and the digest re-pinned together.
-ALERTS_VIEW = (6, "bd84c16badac475acc8626d61540c53f7f1e8280f5be0e9855c5fb2998b93705")
+# The alerts view's SQL (its create statement) at each VERSION. install() replaces a stored view
+# only when VERSION is newer, so a change to the view's SQL without a higher VERSION would never
+# reach a deployed view: this fails until VERSION is raised and its digest added. An entry is never
+# edited once released, so a re-pin at an old VERSION shows as a changed line here.
+ALERTS_VIEWS = {
+    5: "240e56af0ea242925f889abf16d54a39d8658b9e1a5db95b6671e09ca67d484f",
+    6: "3c0f8499aab7a072031b01025dc412c14b802a4bf144919d15ff1bf561d4a467",
+}
 
 
 def test_the_alerts_view_sql_changes_only_with_its_version():
     from cdc_flight import alert_view
 
     digest = hashlib.sha256(alert_view.create_statement().encode()).hexdigest()
-    assert (alert_view.VERSION, digest) == ALERTS_VIEW
+    assert alert_view.VERSION == max(ALERTS_VIEWS)
+    assert digest == ALERTS_VIEWS[alert_view.VERSION]
