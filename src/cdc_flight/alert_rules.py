@@ -41,7 +41,12 @@ RULES = {
     "storage_budget": (DIGEST, 80.0, "percent of the storage budget"),
     "storage_growth": (DIGEST, 50.0, "percent over the prior 7 days"),
     "long_transaction": (DIGEST, 60.0, "minutes"),
+    "schema_followed": (DIGEST, None, None),
 }
+
+# Digest rules that report something that happened, not a problem: the digest lists them, but
+# its header's "opened" and "resolved" counts leave them out.
+EVENT_RULES = frozenset({"schema_followed"})
 
 
 # rule -> the source database type it belongs to (core.kinds' names, spelled out: this module

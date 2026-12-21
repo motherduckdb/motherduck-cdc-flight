@@ -27,10 +27,14 @@ VIEW = "alerts"
 # 4: wal_time_to_loss(_page), replica_feedback_off, and ingest_absent's time to the WAL limit.
 # 5: WAL positions read exactly (HUGEINT), S1's text with no double space when the slot report
 #    lacks its name, and the recovery rules' next step naming "Resync all queued tables".
-VERSION = 5
+# 6: schema_followed (cdc_ops.schema_changes).
+VERSION = 6
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
+# schema_followed: a followed schema change is listed for this long after it, so each daily
+# digest carries the changes since the one before.
+SCHEMA_FOLLOWED_HOURS = 24
 # Generation states still being built (the Dive's ACTIVE_GENERATION).
 ACTIVE_GENERATION = ("snapshotting", "catching_up")
 
@@ -575,6 +579,17 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
            json_object('restart_gap_bytes', TRY_CAST((s.i ->> 'restart_gap_bytes') AS BIGINT))
     FROM cur_slot s JOIN cfg c ON c.source_id = s.source_id AND c.rule = 'long_transaction'
     WHERE TRY_CAST((s.i ->> 'oldest_xact_age_s') AS DOUBLE) > c.threshold * 60
+    UNION ALL
+    -- one line per schema change a replica table followed (the table's History row's texts)
+    SELECT 'schema_followed', x.source_id, x.table_name,
+           'schema|' || x.source_id || '|' || x.table_name || '|' || x.code || '|'
+             || coalesce(x.column_name, '') || '|' || coalesce(x.run_id, '') || '|' || epoch_us(x.written_at),
+           'Table ''' || x.table_name || '''' || coalesce(', column ''' || x.column_name || '''', '')
+             || ': ' || x.detail || '; ' || rtrim(x.effect, '.'),
+           'see the table''s History in the operations Dive', epoch(x.written_at), NULL, NULL, epoch(x.written_at),
+           x.run_id, json_object('code', x.code, 'column', x.column_name)
+    FROM schema_changes x JOIN cfg c ON c.source_id = x.source_id AND c.rule = 'schema_followed'
+    WHERE x.written_at > current_timestamp - INTERVAL {SCHEMA_FOLLOWED_HOURS} HOUR
 )
 SELECT r.alert_key, r.rule, c.severity, r.source_id, coalesce(l.label, r.source_id) AS source_label,
        r.table_name, r.message, r.action, to_timestamp(r.since_s) AS since, r.value::DOUBLE AS value,

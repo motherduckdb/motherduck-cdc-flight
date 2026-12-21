@@ -95,6 +95,7 @@ The rules and their defaults are listed in `cdc_flight/alert_rules.py`, `RULES`.
 | `storage_budget` | digest | the change log over 80 % of its storage budget |
 | `storage_growth` | digest | the change log 50 % larger than the prior 7 days |
 | `long_transaction` | digest | a source transaction holding the slot for 60 min |
+| `schema_followed` | digest | a schema change a replica table followed in the last 24 h, one line each (the same texts as the table's History); not counted in the digest's opened and resolved totals |
 
 ## Per-source settings
 
@@ -121,7 +122,7 @@ enabled = false
   `[alerts]` changed after the plan was approved. A file without `[alerts]` prints
   `alerts: defaults` and keeps its earlier digest.
 - Rules without a threshold (`slot_lost`, `new_epoch`, `backfill_failed`,
-  `flight_missing`, `replica_feedback_off`) refuse one.
+  `flight_missing`, `replica_feedback_off`, `schema_followed`) refuse one.
 - **`wal_retained`, `wal_retained_bytes`, `slot_lost`, `wal_time_to_loss`, `wal_time_to_loss_page` and
   `replica_feedback_off` are PostgreSQL rules**
   (`alert_rules.RULE_KIND`). They're evaluated only for PostgreSQL sources, and a deploy file whose

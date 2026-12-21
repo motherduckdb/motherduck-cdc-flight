@@ -788,3 +788,20 @@ def test_an_alert_resolved_with_no_channels_is_never_sent(h):
     h.run(now_s=t0 + 600, settings=none)
     h.run(now_s=t0 + 900)
     assert h.t.sent == [] and h.outbox() == []
+
+
+def test_the_digest_header_counts_problems_not_followed_schema_changes(h):
+    """schema_followed (an event rule) is listed in the digest but never counted as opened or
+    resolved: a day of followed changes would read as a day of problems."""
+    settings = notifier.Settings({**ENV, "CDC_ALERT_ROUTES": "slack:digest"})
+    for rule in ("storage_growth", "schema_followed"):
+        h.con.execute(
+            "INSERT INTO cdc_ops.main.alert_state (alert_key, episode, rule, severity, source_id, "
+            "first_seen_at, last_seen_at, resolved_at, resolution) VALUES (?, 1, ?, 'digest', 's', "
+            "current_timestamp, current_timestamp, current_timestamp, 'resolved')",
+            [f"{rule}|s", rule],
+        )
+    late = dt.datetime(2026, 12, 1, 23, 0, tzinfo=dt.timezone.utc).timestamp()
+    assert h.run(now_s=late, settings=settings)["digest"] is True
+    (subject,) = [s for _, e, _, s, _ in h.t.sent if e == "digest"]
+    assert subject.endswith("last 24 h: 1 opened, 1 resolved.")
