@@ -5,10 +5,10 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
-This release helps keep a source's replication slot from being lost to its WAL limit, rebuilds every queued
-table with one action after a recovery, and follows some schema changes without a resync. To upgrade, plan and apply each source, upgrade the org's "Setup" Flight
-(`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the operations Dive
-([docs/upgrading.md](docs/upgrading.md)).
+This release helps keep a source's replication slot from being lost to its WAL limit, rebuilds every queued table
+with one action after a recovery, and follows some schema changes without a resync. To upgrade, plan and apply each
+source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the
+operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 
 - **"Resync all queued tables" replaces "Resync next queued table".** It rebuilds every table that needs a
   resync, 2 at a time by default (`CDC_LANES`, 1 to 4), each lane's smallest table first. The Dive shows a
