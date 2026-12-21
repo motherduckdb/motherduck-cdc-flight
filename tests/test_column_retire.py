@@ -367,8 +367,8 @@ def test_a_retired_column_back_alone_is_a_fresh_add(tmp_path):
         assert out["retired"] == []
         # The discard is recorded: the one irreversible step of retire mode.
         ((status, detail),) = out["audit"]
-        assert status == "column_readded" and detail.startswith("column 'b' (dropped ")
-        assert ("in this batch" in detail) is not between, detail
+        assert status == "column_readded", between
+        assert detail.startswith("column 'b' (dropped at the source): back at the source"), detail
         # No frozen value survives (not even b2x, written in the same page before the drop).
         assert out["rows"] == [
             dict(id="1", a="a1", b=None),
@@ -607,7 +607,8 @@ def test_remove_mode_drops_the_column_from_the_mirror(tmp_path):
     assert out["retired"] == [] and out["removed"] == ["b"]
     assert out["rows"] == [dict(id="1", a="a9"), dict(id="2", a="a2")]
     ((status, detail),) = out["audit"]
-    assert status == "column_removed" and detail.startswith("column 'b' (dropped at commit ")
+    assert status == "column_removed"
+    assert detail == "column 'b' (dropped at the source): removed from the replica table", detail
 
 
 def test_a_removed_column_back_is_a_new_column(tmp_path):

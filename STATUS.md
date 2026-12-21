@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.5.2, released 2026-12-16 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.5.3, released 2026-12-21 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -120,6 +120,12 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
   idle: every connection to the source sends TCP keepalives;
 - setup lists the Flight addresses of MotherDuck's Azure regions (East US and UK South), and `setup status` shows
   each of start's tables' backfill.
+
+**0.5.3, released 2026-12-21:** text from the initial copy ([CHANGELOG.md](CHANGELOG.md)):
+
+- a table's initial copy, and each resync, reads `inet`, `character(n)` and `xml` columns, and domains over them
+  or over `boolean`, in the change log's text form, so a change keyed on such a value finds the copied row;
+  docs/upgrading.md has a query that finds the tables to resync.
 
 **Planned for a later release** (roadmap only: each needs a design first):
 

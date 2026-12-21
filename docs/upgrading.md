@@ -47,6 +47,29 @@ form; `cdc-flight-deploy` refuses it.
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to 0.6.0: the notifier, rebuild lanes and the new cdc_ops tables
+
+- **Plan and apply each source** with 0.6.0's `cdc-flight-deploy`. The backfill and table-action Flights are
+  updated (they declare `CDC_BACKFILL_LANE_SINCE`, `CDC_BACKFILL_LANE_ID` and `CDC_LANES`).
+- **The new `cdc_ops` columns and tables** (`ingest_runs.wal_lsn`, `backfill_lanes`, `schema_changes`) appear in
+  a source's tables at its next ingest run. Until then, the Dive and the notifier read an ops database without
+  them: no outage tolerance yet ("measured after a day of runs"), and no lane counts.
+- **Upgrade the org's "Setup" Flight** (`cdc-flight-deploy setup bootstrap`): setup's check reports PostgreSQL
+  18's `idle_replication_slot_timeout`.
+- **Then redeploy the notifier** (`cdc-flight-deploy notifier <file>`): its plan shows `update: source_code`
+  once. **And the operations Dive**, once every source's Flights run 0.6.0 (its deploy refuses an older
+  table-action Flight).
+- **Until a source's backfill Flight runs 0.6.0,** "Resync all queued tables" starts one table at a time and
+  says so.
+- **Rolling back the backfill Flight while rebuild lanes run:** the older Flight doesn't declare the lane keys,
+  which every run of a lane passes on, so a lane's next run can't start: its table's own next run, or its
+  hand-off. That rebuild stops, and the tables left keep needing a resync. After upgrading again, use the
+  "Resync all queued tables" action again (and the "Resync" action on a table whose rebuild stopped).
+- **Rolling back a source's Flights:** roll back the operations Dive too, with the earlier release's
+  `cdc-flight-deploy dive`: this release's Dive sends the table-action Flight a key an older one doesn't
+  declare, so every table action from the Dive would fail. The Dive serves one release of the table-action
+  Flight at a time.
+
 ### Upgrading to 0.6.0: duckdb 2.0.1
 
 This release requires duckdb 2.0.1. Plan and apply each source with this release's `cdc-flight-deploy`, redeploy the

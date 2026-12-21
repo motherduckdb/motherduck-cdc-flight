@@ -5,10 +5,43 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+This release helps keep a source's replication slot from being lost to its WAL limit, and rebuilds every queued
+table with one action after a recovery. To upgrade, plan and apply each source, upgrade the org's "Setup" Flight
+(`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the operations Dive
+([docs/upgrading.md](docs/upgrading.md)).
+
+- **"Resync all queued tables" replaces "Resync next queued table".** It rebuilds every table that needs a
+  resync, 2 at a time by default (`CDC_LANES`, 1 to 4), each lane's smallest table first. The Dive shows a
+  queued table's place in its lane, and a rebuild queue that stopped. A backfill Flight on an older release
+  still starts one table, and the action says so.
+- **New alerts:**
+  - `wal_time_to_loss` (notify, under 24 h) and `wal_time_to_loss_page` (page, under 4 h): retained WAL is
+    growing while ingest runs, at a rate that reaches the slot's WAL limit in that time;
+  - `replica_feedback_off` (notify): `hot_standby_feedback` is off on the read replica.
+  - `ingest_absent` now says when the slot would reach its WAL limit, at the peak WAL rate of the last 7 days.
+- **The Dive's WAL limit card** shows how long an ingest outage the slot survives at that peak rate.
+- **PostgreSQL 18's `idle_replication_slot_timeout`:** preflight and setup's check refuse a timeout no longer
+  than the gap between ingest runs, and warn about one up to five times the ingest schedule's interval.
+- **Ingest records the source's WAL position on each run** (`ingest_runs.wal_lsn`; a read replica's received
+  position), and a read replica's report includes `hot_standby_feedback`.
+- **The notifier changes in this release.** The `cdc_ops` tables gain a column (`ingest_runs.wal_lsn`) and two
+  tables (`backfill_lanes`, `schema_changes`), and the notifier's bundled schema changes with them. So after
+  upgrading the Flights, **redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows
+  `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page` and
+  `replica_feedback_off` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
 - **duckdb 2.0.1.** The package now requires duckdb 2.0.1 (it pinned 1.5.6), and the notifier pins it too. Plan and
   apply each source with this release's `cdc-flight-deploy`, redeploy the notifier, and upgrade the org's "Setup"
   Flight (`cdc-flight-deploy setup bootstrap`). Sources can be upgraded one at a time, with nothing paused; see
   [docs/upgrading.md](docs/upgrading.md#upgrading-to-060-duckdb-201).
+
+## 0.5.3
+
+0.5.3 fixes a table's initial copy, and each resync, which stored `inet`, `character(n)` and `xml` values, and values
+of domains over them or over `boolean`, as different text from the change log, so a change keyed on such a value could
+miss the copied row. To upgrade, with 0.5.3's `cdc-flight-deploy`, plan and apply each source, then upgrade the org's
+"Setup" Flight (`cdc-flight-deploy setup bootstrap`). Rows already stored aren't repaired:
+[docs/upgrading.md](docs/upgrading.md#upgrading-to-053-text-from-the-initial-copy) has a query that finds the tables
+to resync once every Flight of the source runs 0.5.3.
 
 - **Fixed: a table's initial copy (and each resync) stored some PostgreSQL values as different text from the change
   log, so a change keyed on such a value could miss the copied row.** The copy read `inet`, `character(n)` and `xml`

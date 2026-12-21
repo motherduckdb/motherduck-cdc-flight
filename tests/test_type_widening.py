@@ -354,9 +354,9 @@ def test_todays_column_audit_rows_are_schema_changes_too(sides):
     assert (change["code"], change["column_name"], change["effect"]) == (
         "column_removed",
         "b",
-        "removed from the mirror",
+        "removed from the replica table",
     )
-    assert change["detail"].startswith("dropped at commit ")
+    assert change["detail"] == "dropped at the source"
 
 
 @pytest.mark.parametrize("stores", ["local"], indirect=True)
