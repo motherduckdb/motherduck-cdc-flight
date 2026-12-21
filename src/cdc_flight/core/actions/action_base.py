@@ -105,13 +105,16 @@ class Inputs:
 class Spec:
     """An action Flight's inputs: its declared keys, the keys each action requires
     (`uses`) or may set (`optional`), a parser per value key (text -> (argument, value),
-    raising InputError), and an optional cross-key `check(action, table, values)`."""
+    raising InputError), and an optional cross-key `check(action, table, values)`.
+    `unpreviewed`: actions another Flight starts, not the owner: no dry run and no preview;
+    their library re-checks every precondition itself (membership's follow-rename)."""
 
     keys: tuple
     uses: dict
     values: dict
     optional: dict = field(default_factory=dict)
     check: object = None
+    unpreviewed: tuple = ()
 
 
 # Framework keys, read the same way by every action Flight.
@@ -150,9 +153,12 @@ def parse(environ, spec):
     except ConfigError as exc:
         raise InputError(str(exc)) from None
     preview = raw["CDC_PREVIEW_ID"]
-    if dry_run and preview:
+    if action in spec.unpreviewed:
+        if dry_run or preview:
+            raise InputError(f"{action} has no dry run or preview; leave both blank")
+    elif dry_run and preview:
         raise InputError("CDC_PREVIEW_ID is not used by a dry run; leave it blank")
-    if not dry_run:
+    elif not dry_run:
         if not preview:
             raise InputError("CDC_PREVIEW_ID is required: run a dry run first (CDC_DRY_RUN=1)")
         try:

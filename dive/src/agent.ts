@@ -67,7 +67,11 @@ export const PACKAGE_ADVICE = (db: string): string =>
   + `the latest release is info.version at ${PYPI_JSON}. `
   + 'When a newer release is available, see docs/upgrading.md for upgrade instructions';
 
-type SpecAction = { required: string[]; optional: string[]; confirm: string; literal?: string; triggers: string | null };
+type SpecAction = {
+  required: string[]; optional: string[]; confirm: string; literal?: string; triggers: string | null;
+  /** Started by another Flight, never by the owner or the agent (membership's follow-rename). */
+  started_by?: string;
+};
 
 const CONFIRM: Record<string, (literal: string) => string> = {
   none: () => 'no confirmation',
@@ -128,6 +132,7 @@ export function actionRows(flights: SourceFlights): Omit<GuideRow, 'n'>[] {
     const actions = (SPEC.flights as Record<string, { actions: Record<string, SpecAction> }>)[command]?.actions;
     if (!actions) continue;
     for (const [action, a] of Object.entries(actions)) {
+      if (a.started_by) continue; // another Flight starts it: not an action the agent offers
       const parts = [
         `${command} Flight`,
         `CDC_ACTION=${action}`,
@@ -219,7 +224,7 @@ const ASK: Record<ActionName, (target: string, source: string) => string> = {
   'map-columns': (t) => `the "Resolve missing columns" action on ${t}`,
   'set-dropped-columns': (t) => `the "Change dropped-columns setting" action on ${t}`,
   'set-deletes': (t) => `the "Change delete handling" action on ${t}`,
-  'resync-all': (_, s) => `the "Resync next queued table" action on ${s}`,
+  'resync-all': (_, s) => `the "Resync all queued tables" action on ${s}`,
   'compact-now': (_, s) => `the "Compact now" action on ${s}`,
   add: (t) => `the "Enable" action on ${t}`,
   remove: (t) => `the "Remove" action on ${t}`,

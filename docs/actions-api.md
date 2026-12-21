@@ -178,14 +178,15 @@ No PostgreSQL connection.
 ### `table-membership`
 
 Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_FORCE`, `CDC_CONFIRM`, `CDC_MODE`,
-`CDC_IGNORE_DELETES`, `CDC_EXCLUDE`, `CDC_EXCLUDED_COLUMNS`, plus the framework keys. `add`
-and `exclude-columns` read PostgreSQL.
+`CDC_IGNORE_DELETES`, `CDC_EXCLUDE`, `CDC_EXCLUDED_COLUMNS`, `CDC_RELATION_ID`, plus the
+framework keys. `add`, `exclude-columns` and `follow-rename` read PostgreSQL.
 
 | Action | Inputs | Confirmation | Starts | Effect |
 | --- | --- | --- | --- | --- |
 | `add` | `CDC_TABLE`; optional `CDC_MODE` (`keyed` or `append`), `CDC_IGNORE_DELETES` (`0` or `1`, append only) and `CDC_EXCLUDE` (comma-separated column names) | – | backfill | Registers a published table, then starts its backfill. An append add starts the snapshot only when the backfill Flight can take one; otherwise the next step is `start-from-log`. `CDC_EXCLUDE` sets the table's excluded columns with the registration ([tables.md](tables.md#excluded-columns)). |
 | `exclude-columns` | `CDC_TABLE`; `CDC_EXCLUDED_COLUMNS` (comma-separated names, blank for none); `CDC_CONFIRM` on the real run | `EXCLUDE COLUMNS <schema.table> <digest>`, from the dry run | backfill, when a column is no longer excluded or after an unverified widening | The "Change excluded columns" action: sets the table's excluded columns, from the "Ingest" Flight's next run onward ([tables.md](tables.md#excluded-columns)). |
 | `remove` | `CDC_TABLE`; for a table that still exists, `CDC_FORCE=1` and `CDC_CONFIRM` | `REMOVE <schema.table>`, on both runs | – | Stops capturing the table. The mirror table is kept. |
+| `follow-rename` | `CDC_RELATION_ID`; no dry run and no preview | – | – | Started by the "Apply" Flight; not for the owner or the agent to run. It renames a table held as renamed to its new name in the same schema, in the mirror and the registry, with no resync. It re-checks everything first and otherwise refuses, leaving the hold. |
 
 ### `epoch`
 

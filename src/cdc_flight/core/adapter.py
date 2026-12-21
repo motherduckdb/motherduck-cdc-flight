@@ -301,6 +301,16 @@ class LogFormat:
     reader: int
 
 
+# A renamed table's registry hold detail (held_reason 'renamed'), as a source's preflight
+# writes it. Following a rename (schema_policy's table_renames) compares the new name against
+# exactly this text, so an older preflight's text, or a stale name, simply holds.
+RENAMED_DETAIL = "renamed to {schema}.{name}"
+
+
+def renamed_detail(schema, name):
+    return RENAMED_DETAIL.format(schema=schema, name=name)
+
+
 @runtime_checkable
 class TypeMapping(Protocol):
     """A source's types in the mirror (dev-docs/sources.md, "The interface")."""
