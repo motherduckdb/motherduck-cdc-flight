@@ -1,12 +1,9 @@
 """Tests that can't pass on a duckdb other than the one pyproject pins, by exact node id.
 
-The duckdb 2.0 CI leg runs the suite on duckdb 2.0.1 while the pin is still 1.5.6. Each entry is
-expected to fail there (strict xfail: if it passes, the run fails, so an entry can't outlive its
-reason). The pin-bump PR removes them. Nothing here applies when the installed duckdb is the pin.
+A duckdb CI leg (tests/test_ci_duckdb.py) runs the suite on another duckdb than the pin. Each entry
+is expected to fail there (strict xfail: if it passes, the run fails, so an entry can't outlive its
+reason), and the PR that moves the pin removes it. Nothing here applies when the installed duckdb is
+the pin. Empty since the pin moved to 2.0.1.
 """
 
-VERSION_BOUND = {
-    "tests/test_build_notifier.py::test_requirements_pin_the_packages_duckdb": (
-        "the notifier pins the installed duckdb, which differs from pyproject's until the pin moves"
-    ),
-}
+VERSION_BOUND: dict[str, str] = {}

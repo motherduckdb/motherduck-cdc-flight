@@ -3,7 +3,7 @@ name: PostgreSQL nightly tier
 on:
   workflow_call:
     inputs:
-      # A duckdb version to test instead of the lock's (the duckdb 2.0 leg): PG16 only.
+      # A duckdb version to test instead of the lock's (a duckdb leg, unused now): PG16 only.
       duckdb:
         type: string
         default: ""

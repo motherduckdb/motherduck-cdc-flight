@@ -485,7 +485,7 @@ def test_a_replaced_lease_fences_every_guarded_write(counted, tmp_path):
 
 
 def test_append_guard_detects_a_concurrent_writer(tmp_path):
-    """The fence must be an ordinary UPDATE: DuckDB 1.5.6 skips write-write conflict
+    """The fence must be an ordinary UPDATE: DuckDB (1.5.6, 2.0.1) skips write-write conflict
     detection for UPDATE ... RETURNING, so both writers could commit."""
     path = str(tmp_path / "rt.duckdb")
     first, second = duckdb.connect(path), duckdb.connect(path)

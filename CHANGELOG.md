@@ -5,6 +5,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **duckdb 2.0.1.** The package now requires duckdb 2.0.1 (it pinned 1.5.6), and the notifier pins it too. Plan and
+  apply each source with this release's `cdc-flight-deploy`, redeploy the notifier, and upgrade the org's "Setup"
+  Flight (`cdc-flight-deploy setup bootstrap`). Sources can be upgraded one at a time, with nothing paused; see
+  [docs/upgrading.md](docs/upgrading.md#upgrading-to-060-duckdb-201).
+
 - **Fixed: a table's initial copy (and each resync) stored some PostgreSQL values as different text from the change
   log, so a change keyed on such a value could miss the copied row.** The copy read `inet`, `character(n)` and `xml`
   columns, and columns of a domain over `boolean`, `inet`, `character(n)` or `xml`, in another form than the change

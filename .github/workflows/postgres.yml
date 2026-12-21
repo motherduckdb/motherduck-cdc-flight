@@ -6,7 +6,7 @@ on:
       separate_nightly_tier:
         type: boolean
         default: false
-      # A duckdb version to test instead of the lock's (the duckdb 2.0 leg): PG16's shards and
+      # A duckdb version to test instead of the lock's (a duckdb leg, unused now): PG16's shards and
       # replica only. Empty: the lock's duckdb and the planned matrix.
       duckdb:
         type: string

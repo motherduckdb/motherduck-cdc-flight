@@ -915,7 +915,7 @@ class Apply:
         requires the token to be unchanged, so the new token is `token + 1`. A run
         that acquired since that read makes this one busy (retried by the next run).
         Without it: the UPDATE, then a read of the new token. Never UPDATE ...
-        RETURNING on a fenced row: DuckDB 1.5.6 skips write-write conflict
+        RETURNING on a fenced row: DuckDB (1.5.6 and 2.0.1) skips write-write conflict
         detection for it."""
         return take_lease(
             self,
