@@ -6,6 +6,7 @@ CDC_TEST_PG_DSN, and the template test needs CDC_TEST_MD=1."""
 import os
 import subprocess
 import sys
+import time
 import uuid
 from pathlib import Path
 
@@ -125,6 +126,45 @@ def test_drop_md_databases_raises_other_exceptions_at_once(fake_md):
 TESTS_DIR = Path(conftest.__file__).parent
 
 
+def slot_state(admin, slot, pid, replication):
+    """What a failure needs to name its cause: the slot's row, and the walsender's backend."""
+    with admin.cursor() as cur:
+        cur.execute(
+            "SELECT active,active_pid,restart_lsn::text,confirmed_flush_lsn::text "
+            "FROM pg_replication_slots WHERE slot_name=%s",
+            [slot],
+        )
+        row = cur.fetchone()
+        cur.execute(
+            "SELECT backend_type,state,wait_event_type,wait_event FROM pg_stat_activity "
+            "WHERE pid=%s",
+            [pid],
+        )
+        backend = cur.fetchone()
+    return (
+        f"slot (active, active_pid, restart_lsn, confirmed_flush_lsn)={row}; "
+        f"walsender pid {pid} in pg_stat_activity={backend}; "
+        f"client connection closed={bool(replication.closed)}"
+    )
+
+
+def held_by(admin, slot, replication, timeout=10.0):
+    """The pid of the walsender holding `slot`, once pg_replication_slots shows one (bounded)."""
+    deadline = time.monotonic() + timeout
+    while True:
+        with admin.cursor() as cur:
+            cur.execute("SELECT active_pid FROM pg_replication_slots WHERE slot_name=%s", [slot])
+            row = cur.fetchone()
+        if row is not None and row[0] is not None:
+            return row[0]
+        if time.monotonic() > deadline:
+            pytest.fail(
+                f"no walsender held {slot} {timeout} s after start_replication: "
+                + slot_state(admin, slot, None, replication)
+            )
+        time.sleep(0.05)
+
+
 @pytest.mark.postgres
 def test_wait_slot_released_waits_for_the_walsender():
     dsn = os.getenv("CDC_TEST_PG_DSN")
@@ -142,8 +182,18 @@ def test_wait_slot_released_waits_for_the_walsender():
     try:
         replication = psycopg2.connect(dsn, connection_factory=LogicalReplicationConnection)
         replication.cursor().start_replication(slot_name=slot, decode=True)
-        with pytest.raises(AssertionError, match="still held"):
+        # Wait until a walsender shows as the holder (bounded): this check needs it held.
+        pid = held_by(admin, slot, replication)
+        try:
             conftest.wait_slot_released(admin, slot, timeout=0.5)
+        except AssertionError as exc:
+            assert "still held" in str(exc), exc
+        else:
+            # A held slot read as released: fail, naming what the slot and its walsender show.
+            pytest.fail(
+                "wait_slot_released returned while the slot was held: "
+                + slot_state(admin, slot, pid, replication)
+            )
         replication.close()
         conftest.wait_slot_released(admin, slot)
         with admin.cursor() as cur:

@@ -73,6 +73,16 @@ Steps that a store or a source created by an earlier version needs before or aft
   declare, so every table action from the Dive would fail. The Dive serves one release of the table-action
   Flight at a time.
 
+### Upgrading to 0.6.0: duckdb 2.0.1
+
+This release requires duckdb 2.0.1. Plan and apply each source with this release's `cdc-flight-deploy`, redeploy the
+notifier (its only dependency is the pinned duckdb), and upgrade the org's "Setup" Flight with
+`cdc-flight-deploy setup bootstrap`. Sources can be upgraded one at a time, with nothing paused: a MotherDuck database
+written through a duckdb 2.0.1 client is read and written through a 1.5.6 one, and the reverse (tested on
+MotherDuck). If you install `cdc-flight-deploy` with pip into an environment of your own, it brings duckdb 2.0.1
+there; `uvx` keeps it apart. Rolling back to a release on duckdb 1.5.6 is the same plan and apply, while MotherDuck
+still supports duckdb 1.5.6 clients.
+
 ### Upgrading to 0.5.3: text from the initial copy
 
 Releases before 0.5.3 stored some values from a table's initial copy, and from every resync, as different text from

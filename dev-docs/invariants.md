@@ -19,7 +19,7 @@ The decisions the protocols rest on, with the DuckDB behaviour behind them.
    write to another column is insufficient under DuckDB's column-level conflicts;
    UPDATE RETURNING also behaved differently in the local 1.5.6 probe. Active
    leases refuse overlap; expiry permits takeover. A fence must also **change the
-   value**: DuckDB 1.5.6, both local and MotherDuck (verified 2026-11-05), can report
+   value**: DuckDB 1.5.6, both local and MotherDuck (verified 2026-11-05), and 2.0.1 locally (2026-12-21) can report
    one affected row for an unchanged-value UPDATE without registering a conflicting
    write. Production guards assign a fresh UUID or increment a token; the same
    column alone is insufficient. Both stale-snapshot and

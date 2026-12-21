@@ -205,7 +205,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
 9. **The operator drill** (**done**). Each destructive action ran for real on a test source, from the Dive and
    its agent: Quarantine, Recover slot and Skip to LSN on 0.3.0rc1; a forced Remove, Delete source and removing
    the leftover Flights on 0.4.1. Every scenario passed; the three findings were fixed before 0.3.0. Not planned: a separate source/mirror verifier.
-10. **Small follow-ups:** recheck conflict-message matching when upgrading the pinned DuckDB 1.5.6; consider
+10. **Small follow-ups:** consider
    mapping a registration conflict before lease acquisition to busy (today it fails loudly and can be
    retried); measure the named metadata projections in-region before claiming a gain; speed up the slowest
    remote md_suite nodes (31 nodes ran in 507 s of the 600 s cap); still unconverted to
@@ -364,7 +364,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
   columns (`tests/test_insert_columns.py`).
 - One database per correctness-critical write transaction. Lease takeover and guarded mutations update the
   **same guard column**, with an ordinary UPDATE and an affected-row check; stale workers must not commit.
-- DuckDB 1.5.6 skips write-write conflict detection for `UPDATE ... RETURNING`, and for a `DELETE` against
+- DuckDB (1.5.6 and 2.0.1) skips write-write conflict detection for `UPDATE ... RETURNING`, and for a `DELETE` against
   a concurrent `UPDATE`, and detects conflicts per column. A fence is always a plain UPDATE of the guard
   column, never `RETURNING` and never a `DELETE`; a `DELETE` is safe only after its transaction's guard
   UPDATE.

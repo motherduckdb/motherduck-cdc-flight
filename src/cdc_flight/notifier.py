@@ -689,9 +689,13 @@ def digest(con, settings, now_s):
     active = con.execute(
         f"SELECT severity, coalesce(source_label, source_id), source_id, rule, message FROM {q}.main.alerts ORDER BY severity, source_id"
     ).fetchall()
+    # The header counts problems: an event rule's alerts (alert_rules.EVENT_RULES) aren't counted.
+    events = sorted(alert_rules.EVENT_RULES)
     opened = con.execute(
         f"SELECT count(*) FILTER (WHERE first_seen_at > current_timestamp - INTERVAL 1 DAY), "
-        f"count(*) FILTER (WHERE resolved_at > current_timestamp - INTERVAL 1 DAY AND resolution = 'resolved') FROM {q}.main.alert_state"
+        f"count(*) FILTER (WHERE resolved_at > current_timestamp - INTERVAL 1 DAY AND resolution = 'resolved') FROM {q}.main.alert_state "
+        f"WHERE rule NOT IN ({', '.join('?' for _ in events)})",
+        events,
     ).fetchone()
     lines = [f"Daily alert digest, {day.date().isoformat()}: {len(active)} active; last 24 h: {opened[0]} opened, {opened[1]} resolved."]  # fmt: skip
     for severity, label, source, rule, message in active:
