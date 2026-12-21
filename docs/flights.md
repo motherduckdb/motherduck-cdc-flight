@@ -444,6 +444,11 @@ scripts/deploy_flights.py ~/cdc/shop.toml`). The plan's first line says which co
   (only when `"remove"`, so a default stub is unchanged). It isn't a Flight config key, so
   nobody who can only run the Flight can change it. A table's own setting
   (`set-dropped-columns`) overrides it.
+- **`[apply] type_widening`** (`"in_place"`, the default, or `"hold"`) and **`[apply] table_renames`**
+  (`"follow"`, the default, or `"hold"`): the source's defaults for a type widening the replica table can
+  take in place and for a table renamed within its schema ([tables.md](tables.md#source-ddl)), baked into the
+  apply, table-action and table-membership stubs (only when `"hold"`, so a default stub is unchanged). Like
+  `dropped_columns`, they aren't Flight config keys. A table's own setting (`set-schema-policy`) overrides them.
 - **Rollback:** run it again with the previous `package` (it must still install: the release on PyPI, or the commit reachable and the token valid if there is one).
 
 The defaults (`[flights.<command>]` overrides `name`, `schedule`, `instance`,
