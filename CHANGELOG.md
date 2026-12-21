@@ -5,8 +5,8 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
-This release helps keep a source's replication slot from being lost to its WAL limit, and rebuilds every queued
-table with one action after a recovery. To upgrade, plan and apply each source, upgrade the org's "Setup" Flight
+This release helps keep a source's replication slot from being lost to its WAL limit, rebuilds every queued
+table with one action after a recovery, and follows some schema changes without a resync. To upgrade, plan and apply each source, upgrade the org's "Setup" Flight
 (`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the operations Dive
 ([docs/upgrading.md](docs/upgrading.md)).
 
@@ -24,11 +24,22 @@ table with one action after a recovery. To upgrade, plan and apply each source, 
   than the gap between ingest runs, and warn about one up to five times the ingest schedule's interval.
 - **Ingest records the source's WAL position on each run** (`ingest_runs.wal_lsn`; a read replica's received
   position), and a read replica's report includes `hot_standby_feedback`.
+- **Schema changes without a resync.** Once every Flight of a source runs 0.6.0, a column type change the replica
+  table can make in place (a wider numeric, an integer to numeric, date to timestamp, and several types to text:
+  [docs/tables.md](docs/tables.md#source-ddl) lists them) changes the replica column's type, values kept, and a table
+  renamed within its schema onto a free name has its replica table renamed to match. Both held the table before. The
+  deploy file's `[apply] type_widening = "hold"` and `[apply] table_renames = "hold"` keep that for a source, and a
+  table's own setting overrides it (the "Change schema policy" action; ask the agent).
+- **Kept with no hold:** a time or timestamp to a larger precision, an integer array to a wider one, and a retype to
+  text of a column the replica table already keeps as text.
+- **The operations Dive's table History** shows the schema changes the Flights followed, and a source's page counts
+  the last 7 days'.
+- **A new digest alert, `schema_followed`:** one line per followed schema change.
 - **The notifier changes in this release.** The `cdc_ops` tables gain a column (`ingest_runs.wal_lsn`) and two
   tables (`backfill_lanes`, `schema_changes`), and the notifier's bundled schema changes with them. So after
   upgrading the Flights, **redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows
-  `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page` and
-  `replica_feedback_off` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
+  `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page`,
+  `replica_feedback_off` and `schema_followed` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
 
 ## 0.5.3
 
