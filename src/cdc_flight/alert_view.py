@@ -68,7 +68,7 @@ FEEDBACK_OFF = (
     "hot_standby_feedback is off on the read replica. Without it the primary can remove catalog "
     "rows the replication slot needs, and the slot is lost"
 )
-# new_epoch's and recovery_stuck's next step (pending the user's approval).
+# new_epoch's and recovery_stuck's next step.
 RECOVERY_ACTION = (
     'follow the recovery in the operations Dive; its "Resync all queued tables" action rebuilds '
     "the queued tables"

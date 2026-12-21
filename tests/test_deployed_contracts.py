@@ -39,7 +39,7 @@ SSH = dict(
 # type widening's hold): only the embedded alert_rules differs.
 # Changed again in 0.6.0 by alerts view version 5 (exact WAL positions, S1 without a slot name,
 # the recovery next step): only the embedded alert_view differs.
-NOTIFIER_SOURCE_SHA256 = "a4abfb46a94952ca4aad15966cee80ebde7ee59cdedcd237f93d1718cf07ccab"
+NOTIFIER_SOURCE_SHA256 = "76302bff90c012278493394861107881f8b279f0ed8c48514658ea31f493d263"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"
