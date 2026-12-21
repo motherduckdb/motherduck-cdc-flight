@@ -171,6 +171,15 @@ export const FLIGHT_STARTED: Record<string, { done: string; other: string }> = {
   },
 };
 
+/** The source page's count of schema changes the Flights followed (approved: group E). */
+export const SCHEMA_CHANGES_LABEL = 'Schema changes (7 days)';
+export const schemaChangesValue = (n: number): string => (n > 0 ? String(n) : 'None');
+
+/** The History line for a schema change the Flights followed (cdc_ops.schema_changes, approved
+ * texts): "Column 'c': <detail>; <effect>", or for a table's own change "<Detail>; <effect>". */
+export const schemaHistoryLine = (column: string | null, detail: string, effect: string): string =>
+  column ? `Column '${column}': ${detail}; ${effect}` : `${detail.charAt(0).toUpperCase()}${detail.slice(1)}; ${effect}`;
+
 /** The History line for an audit row: a Flight-started action's own line by its result
  * (`status`), else the actor and verb. */
 export const historyLine = (action: string, actor: string, verb: string, status: string): string => {
