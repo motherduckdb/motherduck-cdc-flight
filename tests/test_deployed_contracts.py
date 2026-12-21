@@ -39,7 +39,7 @@ SSH = dict(
 # type widening's hold): only the embedded alert_rules differs.
 # Changed again when alert_rules gained schema_followed and EVENT_RULES, alert_view its rule (alerts
 # view version 5) and the notifier's digest header left event rules out of its counts.
-NOTIFIER_SOURCE_SHA256 = "7bf7bc12d300bcece202a84f75668df196acc7466a9f2bf1cfbd6df6cbaaeeb6"
+NOTIFIER_SOURCE_SHA256 = "ab54eb8b4cdd4acdb08733389656d3da48a9d24eeb8576b5d03bdd39bdbdc64c"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"
@@ -127,3 +127,16 @@ def test_a_baked_source_kind_resolves_through_core_kinds(monkeypatch):
     monkeypatch.setitem(kinds.KINDS, "other", kinds.KINDS["postgres"])  # a registered second name
     with pytest.raises(kinds.SourceMismatch, match="already baked as 'postgres'"):
         exec(compile("SOURCE_KIND = 'other'\n" + KIND_BAKE_LINES, "<stub>", "exec"), {})
+
+
+# The alerts view's SQL at its VERSION. install() replaces a stored view only when VERSION is
+# newer, so a change to alert_view.sql() without a higher VERSION would never reach a deployed
+# view: this fails until VERSION is raised and the digest re-pinned together.
+ALERTS_VIEW = (6, "ef7793f021a461142de58a5b11bdd86536d5c60f332b83cb1addeab6bad865db")
+
+
+def test_the_alerts_view_sql_changes_only_with_its_version():
+    from cdc_flight import alert_view
+
+    digest = hashlib.sha256(alert_view.sql().encode()).hexdigest()
+    assert (alert_view.VERSION, digest) == ALERTS_VIEW

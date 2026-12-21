@@ -25,8 +25,10 @@ VIEW = "alerts"
 # 2: a source in deleted_sources (delete-source's tombstone) has no alerts.
 # 3: a rule of another source database type (alert_rules.RULE_KIND) isn't evaluated for a source.
 # 4: wal_time_to_loss(_page), replica_feedback_off, and ingest_absent's time to the WAL limit.
-# 5: schema_followed (cdc_ops.schema_changes).
-VERSION = 5
+# 5: WAL positions read exactly (HUGEINT), S1's text with no double space when the slot report
+#    lacks its name, and the recovery rules' next step naming "Resync all queued tables".
+# 6: schema_followed (cdc_ops.schema_changes).
+VERSION = 6
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
