@@ -61,6 +61,9 @@ Steps that a store or a source created by an earlier version needs before or aft
   table-action Flight).
 - **Until a source's backfill Flight runs 0.6.0,** "Resync all queued tables" starts one table at a time and
   says so.
+- **Schema changes are followed once every Flight of a source runs 0.6.0.** Until then, and again if a Flight is
+  rolled back, a type widening or a table rename holds the table as before. Changes already followed stay: the
+  replica column keeps its new type, and a renamed replica table its new name.
 - **Rolling back the backfill Flight while rebuild lanes run:** the older Flight doesn't declare the lane keys,
   which every run of a lane passes on, so a lane's next run can't start: its table's own next run, or its
   hand-off. That rebuild stops, and the tables left keep needing a resync. After upgrading again, use the
