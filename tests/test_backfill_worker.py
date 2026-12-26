@@ -249,3 +249,102 @@ def test_compatible_follows_the_current_settings(flight):
     assert runs.backfill.compatible(gen)
     for changed in ({"key_version": gen["key_version"] + 1}, {"deletes": "soft"}):
         assert not runs.backfill.compatible(gen | changed)
+
+
+def test_a_runs_own_failure_blocks_its_request_even_when_it_changes_the_key(flight):
+    """The failure is the run's own generation's, whatever a new one would now look like."""
+    runs, source = flight
+    pairs = f"{source.schema}.pairs"
+    ask(runs.backfill, pairs)
+    runs.run({"CDC_BACKFILL_WORKER": "1"})
+    successor = next(t for t in runs.triggered if "CDC_BACKFILL_REQUEST" in t)
+    runs.triggered.clear()
+    source.execute("ALTER TABLE pairs DROP CONSTRAINT pairs_pkey")
+    source.execute("ALTER TABLE pairs ADD PRIMARY KEY (a, b, v)")
+    source.execute("INSERT INTO pairs SELECT a, b, v + 1000 FROM pairs WHERE a=1")
+    assert run_once(runs.ingest, runs.log, adapter=PostgresAdapter()).status == "drained"
+    code, state = runs.run(successor)
+    assert state.result.status == "failed" and code == 2, state.result
+    assert runs.requests() == [("pairs", "blocked")]
+    assert runs.backfill.execute("SELECT state,failure_code FROM {m}generations").fetchall() == [
+        ("failed", "key_changed")
+    ]
+
+
+def test_a_cancel_during_a_run_that_raises_is_finished(flight, monkeypatch):
+    runs, source = flight
+    big = f"{source.schema}.big"
+    ask(runs.backfill, big)
+    start = backfill_mod.Backfill.run_table
+
+    def cancel_then_fail(backfill, *args, **kwargs):
+        start(backfill, *args, **kwargs)
+        queue.cancel(backfill, end=queue.ender(backfill, "cancel"))
+        raise OSError("boom")
+
+    monkeypatch.setattr(backfill_mod.Backfill, "run_table", cancel_then_fail)
+    with pytest.raises(OSError):
+        runs.run({"CDC_BACKFILL_WORKER": "1"})
+    assert runs.requests() == [("big", "cancelled")]
+
+
+def test_a_resume_of_a_held_table_fails_it_and_claims_nothing_else(flight):
+    runs, source = flight
+    big, pairs = f"{source.schema}.big", f"{source.schema}.pairs"
+    runs.backfill.run_table(big, max_chunks=1)
+    ask(runs.backfill, pairs)
+    runs.backfill.execute(
+        "UPDATE {s}tables SET held_reason='source_missing' WHERE table_name='big'"
+    )
+    code, _ = runs.run({"CDC_BACKFILL_TABLE": big, "CDC_BACKFILL_START": "0"})
+    assert code == 2 and runs.requests() == [("pairs", "queued")]
+    assert runs.backfill.execute("SELECT state,failure_code FROM {m}generations").fetchall() == [
+        ("failed", "source_held")
+    ]
+
+
+def test_native_types_by_hand_ask_for_nothing_in_particular(flight):
+    runs, source = flight
+    big = f"{source.schema}.big"
+    assert runs.run({"CDC_BACKFILL_TABLE": big, "CDC_BACKFILL_TYPES": "native"})[0] == 0
+    types = runs.backfill.execute("SELECT types FROM {m}backfill_requests").fetchall()
+    assert types == [(None,)]
+
+
+def test_a_refusal_over_an_active_generation_counts(flight, monkeypatch):
+    runs, source = flight
+    big = f"{source.schema}.big"
+    runs.backfill.run_table(big, max_chunks=1)
+
+    def refuse(*args, **kwargs):
+        raise ApplyError("no")
+
+    monkeypatch.setattr(backfill_mod.Backfill, "run_table", refuse)
+    ask(runs.backfill, big)
+    with pytest.raises(ApplyError):
+        runs.run({"CDC_BACKFILL_WORKER": "1"})
+    row = runs.backfill.execute("SELECT state,attempts FROM {m}backfill_requests").fetchone()
+    assert row == ("retry_wait", 1)
+
+
+def test_a_failing_ramp_up_read_never_fails_the_run(flight, monkeypatch):
+    runs, source = flight
+    ask(runs.backfill, f"{source.schema}.big")
+
+    def broken(*args):
+        raise OSError("boom")
+
+    monkeypatch.setattr(queue, "wanted", broken)
+    assert runs.run({"CDC_BACKFILL_WORKER": "1"})[0] == 0
+
+
+def test_a_hand_off_that_ends_without_a_claim_starts_a_worker(flight):
+    runs, source = flight
+    ask(runs.backfill, f"{source.schema}.big")
+    runs.run({"CDC_BACKFILL_WORKER": "1"})
+    successor = next(t for t in runs.triggered if "CDC_BACKFILL_REQUEST" in t)
+    queue.cancel(runs.backfill, end=queue.ender(runs.backfill, "cancel"))
+    ask(runs.backfill, f"{source.schema}.pairs", batch="c")
+    runs.triggered.clear()
+    runs.run(successor)
+    assert [t.get("CDC_BACKFILL_WORKER") for t in runs.triggered] == ["1"]

@@ -15,11 +15,12 @@ import duckdb
 
 from cdc_flight.core import errors
 from cdc_flight.core.apply.apply import ApplyError, FenceLost
-from cdc_flight.core.backfill import concurrency, queue
+from cdc_flight.core.backfill import concurrency, queue, queue_spec
 from cdc_flight.core.backfill.step import open_backfill, run_table
 from cdc_flight.core.log.ingest_common import FenceLost as IngestFenceLost
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention_common import SourceDeleted
+from cdc_flight.core.runtime import explain
 from cdc_flight.core.runtime.chain import CARRIED, CONTINUE, ConfigError, after_backfill, emit
 from cdc_flight.core.runtime.config import LeaseBusy
 
@@ -46,6 +47,11 @@ class Entry:
     request_id: str = ""
     token: int = 0
     types: str | None = None
+
+
+def asked_types(types):
+    """CDC_BACKFILL_TYPES as a request stores it: "native" asks for nothing in particular."""
+    return "text" if types == "text" else None
 
 
 def entry(table, chain, abandon, types, environ):
@@ -78,7 +84,7 @@ class Worker:
         digest = hashlib.sha256(",".join(sorted(self.chain.queue)).encode()).hexdigest()[:32]
         stored = queue.enqueue(
             self.backfill,
-            [queue.Ask(name, types) for name in names],
+            [queue.Ask(name, asked_types(types)) for name in names],
             batch_id=f"import-{digest}",
             action="import",
             actor=self.run_id,
@@ -116,35 +122,48 @@ class Worker:
         """A table named by hand (start), or by a 0.5.x chain's next run (resume only)."""
         table = asked.table
         relation_id = self.backfill.registered(table, append_ok=True)[0]
-        request_id = queue.request_of(self.backfill, relation_id)
+        found = queue.request_of(self.backfill, relation_id)
+        request_id = found and found[0]
         if asked.start:
             stored = queue.enqueue(
                 self.backfill,
-                [queue.Ask(table, asked.types)],
+                [queue.Ask(table, asked_types(asked.types))],
                 batch_id=f"run-{self.run_id}",
                 action="backfill",
                 actor=self.run_id,
                 priority=queue.SINGLE,
             )[0]
-            if stored.outcome == "refused":
-                print(json.dumps(dict(status="refused", table=table, detail=stored.detail)))
-                raise SystemExit(2)
+            self.refused(table, stored)
             request_id = stored.request_id
         elif request_id is None:
             if self.backfill.active(relation_id) is None:
                 print(json.dumps(dict(status="idle", table=table)))
                 return None
-            request_id = queue.enqueue(
+            stored = queue.enqueue(
                 self.backfill,
-                [queue.Ask(table, asked.types)],
+                [queue.Ask(table, asked_types(asked.types))],
                 batch_id=f"run-{self.run_id}",
                 action="resume",
                 actor=self.run_id,
-            )[0].request_id
+            )[0]
+            if stored.outcome == "refused":
+                # The claim would have failed it for the same reason.
+                active = self.backfill.active(relation_id)
+                self.end(active["generation_id"], "failed", queue_spec.SOURCE_HELD, stored.detail)
+            self.refused(table, stored)
+            request_id = stored.request_id
         claim = self.claim(request_id)
         if claim is None:
-            print(json.dumps(dict(status="queued", table=table, request=request_id)))
+            state = queue.request_of(self.backfill, relation_id)
+            line = dict(status=state[1] if state else "idle", table=table, request=request_id)
+            print(json.dumps(line))
         return claim
+
+    def refused(self, table, stored):
+        """A table the queue won't take: the one-table path's refusal and exit code."""
+        if stored.outcome == "refused":
+            print(json.dumps(dict(status="refused", table=table, detail=stored.detail)))
+            raise SystemExit(2)
 
     def abandon(self, table):
         """An operator's abandon: cancel the request, or without one abandon the generation."""
@@ -153,10 +172,11 @@ class Worker:
             done = queue.cancel(self.backfill, [table], end=self.end)
             status = done[0].outcome if done else "cancelled"
             print(json.dumps(dict(status=status, table=table)))
+            self.state.abandoned = status == "cancelled"  # "cancelling": a run still holds it
         else:
             generation = self.backfill.abandon(table)
             print(json.dumps(dict(status="abandoned", table=table, generation=generation)))
-        self.state.abandoned = True
+            self.state.abandoned = True
 
     # The run ----------------------------------------------------------------------------
 
@@ -191,49 +211,62 @@ class Worker:
             if refusal and self.backfill.active(claim.relation_id) is None:
                 queue.block(self.backfill, claim, reason_code="refused", reason=str(exc))
                 return
-            transient = refusal or isinstance(exc, self.transient)
+            # A refusal over an active generation counts too, so it can't retry forever.
+            transient = isinstance(exc, self.transient)
             queue.retry(
                 self.backfill,
                 claim,
                 reason_code=type(exc).__name__,
                 unexplained=not transient,
             )
+            self.finish_cancel(claim.request_id, claim.token)
         except Exception as nested:  # the claim expires instead
             emit(event="queue_update_failed", error=type(nested).__name__)
 
     def settle(self, claim, result):
-        if result.generation and result.generation != claim.generation_id:
+        own = result.generation and (
+            result.generation == claim.generation_id
+            or queue.recorded(self.backfill, result.generation) == claim.request_id
+        )
+        if result.generation and not own:
             gen = self.backfill.generation(result.generation)
             # A generation this run resumed without creating it (another run's, found at the
             # start): the request takes it only if it gives what was asked.
             meets = queue.types_met(claim.types, gen.get("type_mapping")) and (
                 self.backfill.compatible(gen)
             )
-            if not meets and gen.get("request_id") != claim.request_id:
+            if not meets:
                 queue.retry(self.backfill, claim, reason_code="incompatible")
                 return 0, None
             queue.attach(self.backfill, claim, result.generation)
         status = result.status
         if status == "refused" and self.backfill.active(claim.relation_id) is None:
+            self.ran(result, "stopped")
             queue.block(self.backfill, claim, reason_code="refused", reason=result.detail or "")
             return 2, None
         if status in ("published", "failed", "cancelled", "abandoned", "idle"):
+            self.ran(result, "stopped")
             queue.settle(self.backfill, claim)
             return (2 if status == "failed" else 0), None
         if status in CONTINUE:
             return self.hand_on(claim, result)
+        self.ran(result, "stopped")
         queue.retry(self.backfill, claim, reason_code=status, reason=result.detail or "")
         return (2 if status == "refused" else 0), None
+
+    def ran(self, result, outcome, launched=None):
+        """The run record's ending (explain.backfill_outcome), as the one-table path writes it."""
+        explain.backfill_outcome(self.state.run, result, outcome, launched or {})
 
     def hand_on(self, claim, result):
         """The chain's next run takes the claim over (REQUEST and CLAIM), within
         chain.after_backfill's bounds. A stopped chain leaves the request to a later worker."""
-        owned = []
+        if not queue.renew(self.backfill, claim, limit=self.limit):
+            self.ran(result, "stopped")  # cancelled, or no slot for an expired claim
+            return 0, None
+        launched = {}
 
         def trigger(target, overrides):
-            owned.append(queue.renew(self.backfill, claim, limit=self.limit))
-            if not owned[-1]:
-                raise LeaseBusy("the request is no longer this run's")
             overrides.pop("CDC_BACKFILL_TABLE", None)
             overrides.pop("CDC_BACKFILL_START", None)
             overrides.pop("CDC_BACKFILL_QUEUE", None)  # imported above
@@ -242,10 +275,12 @@ class Worker:
             return self.trigger(overrides)
 
         chain = dataclasses.replace(self.chain, table=claim.table, queue=())
-        outcome, _ = after_backfill(result, chain, trigger, ingest_lsn=self.state.ingest_lsn)
+        traced = explain.traced_trigger(self.state.run, "retrigger", "backfill", trigger, launched)
+        outcome, _ = after_backfill(result, chain, traced, ingest_lsn=self.state.ingest_lsn)
+        self.ran(result, outcome, launched)
         if outcome == "triggered":
             self.state.chained = True
-        elif not (owned and not owned[-1]):
+        else:
             queue.retry(self.backfill, claim, reason_code=outcome)
         return 0, None
 
@@ -269,13 +304,13 @@ class Worker:
         apply wakes the queue when this is lost."""
         if not (self.chain.enabled and self.chain.self_flight_id):
             return
-        if not queue.wanted(self.backfill, self.limit):
-            return
-        overrides = {
-            k: v for k, v in self.chain.carried.items() if k in CARRIED and k not in _PER_TABLE
-        }
-        overrides["CDC_BACKFILL_WORKER"] = "1"
         try:
+            if not queue.wanted(self.backfill, self.limit):
+                return
+            overrides = {
+                k: v for k, v in self.chain.carried.items() if k in CARRIED and k not in _PER_TABLE
+            }
+            overrides["CDC_BACKFILL_WORKER"] = "1"
             run = self.trigger(overrides)
         except Exception as exc:
             emit(event="trigger_failed", target="backfill", error=type(exc).__name__)
@@ -301,6 +336,8 @@ def work(
             return 0, None
         claim = worker.take(asked)
         if claim is None:
+            if asked.request_id:  # its chain ends here: others may be waiting
+                worker.start_another()
             state.silent = True
             return 0, None
         state.table = claim.table

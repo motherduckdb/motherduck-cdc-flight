@@ -1066,14 +1066,14 @@ def block(
 # The worker's reads ---------------------------------------------------------------------------
 
 
-def request_of(store, relation_id) -> str | None:
-    """The id of the relation's live request."""
+def request_of(store, relation_id) -> tuple[str, str] | None:
+    """The relation's live request: (request_id, state)."""
     row = store.execute(
-        "SELECT request_id FROM {m}backfill_requests WHERE relation_id=? "
+        "SELECT request_id,state FROM {m}backfill_requests WHERE relation_id=? "
         f"AND state IN {_LIVE_SQL}",
         [relation_id],
     ).fetchone()
-    return row[0] if row else None
+    return (row[0], row[1]) if row else None
 
 
 def wanted(store, limit: int) -> bool:
@@ -1123,19 +1123,18 @@ def unasked(store, tables) -> list[str]:
     return out
 
 
+def recorded(store, generation_id: str) -> str | None:
+    """The request a generation is recorded on: its creator's (link) or its adopter's."""
+    row = store.execute(
+        "SELECT request_id FROM {m}generations WHERE generation_id=?", [generation_id]
+    ).fetchone()
+    return row[0] if row else None
+
+
 def attach(store, claim: Claim, generation_id: str, *, deadline: float | None = None) -> bool:
-    """Record on the claim's request a generation this run resumed but didn't create. A no-op
-    for one already recorded there; False when the request is no longer this run's."""
-
-    def work():
-        row = store.execute(
-            "SELECT request_id FROM {m}generations WHERE generation_id=?", [generation_id]
-        ).fetchone()
-        if row and row[0] == claim.request_id:
-            return True
-        return link(store, claim, generation_id)
-
-    return _guarded(store, work, deadline)
+    """Record on the claim's request a generation this run resumed but didn't create. False
+    when the request is no longer this run's."""
+    return _guarded(store, lambda: link(store, claim, generation_id), deadline)
 
 
 def cancelling(store, request_id: str, token: int) -> Claim | None:
