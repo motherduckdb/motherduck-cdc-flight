@@ -18,7 +18,7 @@ python3 scripts/md_suite.py artifacts/md-suite.log
 The tracked runner uses `.venv/bin/python` and runs two phases at the same time, each a
 pytest process with one-case scheduler chunks, under one supervisor and one deadline:
 
-- **Remote:** the 32 allowlisted node ids on four xdist workers, with `--md-suite` to
+- **Remote:** the 39 allowlisted node ids on four xdist workers, with `--md-suite` to
   require that all 32 are collected and pass. It enables MotherDuck, loads token
   authentication from the environment or the ignored `.env`, and refuses browser
   authentication.
