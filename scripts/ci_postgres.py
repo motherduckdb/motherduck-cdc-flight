@@ -30,6 +30,7 @@ CORE_PG_FILES = {
         "apply/sql_fold.py",
         "apply/sql_path.py",
         "apply/type_identity.py",  # the type identity report reads the source catalog
+        "backfill/step.py",  # drives the engine's source reads with the adapter's query
         "backfill/table_actions.py",
         "log/bootstrap.py",
         "log/format2.py",
