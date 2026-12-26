@@ -2,15 +2,18 @@
 releases have it: chains, the other entry modes, and what each outcome does to the request."""
 
 import time
+from types import SimpleNamespace
 
 import pytest
 from test_backfill import populated  # noqa: F401 (fixture)
 
+from cdc_flight import cli
 from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.backfill import backfill as backfill_mod
-from cdc_flight.core.backfill import queue, worker
+from cdc_flight.core.backfill import queue, queue_spec, worker
 from cdc_flight.core.backfill.step import BackfillState
 from cdc_flight.core.log.ingest import run_once
+from cdc_flight.core.ops import ops_apply
 from cdc_flight.core.ops.releases import QUEUE
 from cdc_flight.core.runtime.chain import BackfillChain, ConfigError
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
@@ -348,3 +351,53 @@ def test_a_hand_off_that_ends_without_a_claim_starts_a_worker(flight):
     runs.triggered.clear()
     runs.run(successor)
     assert [t.get("CDC_BACKFILL_WORKER") for t in runs.triggered] == ["1"]
+
+
+class CommandConnection:
+    """The fixture's connection as `backfill_main` opens its own: both databases are attached
+    already, and closing it leaves the test's open."""
+
+    def __init__(self, con):
+        self.con = con
+
+    def execute(self, statement, *args):
+        if statement.startswith(("ATTACH", "CREATE DATABASE")):
+            return self
+        return self.con.execute(statement, *args)
+
+    def __getattr__(self, name):
+        return getattr(self.con, name)
+
+    def close(self):
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        pass
+
+
+@pytest.mark.parametrize("config", [dict(queue_spec.WORKER_CONFIG), {}])
+def test_the_command_started_with_the_worker_config_claims_the_next_request(
+    flight, monkeypatch, config
+):
+    """The callers' contract (queue_spec.WORKER_CONFIG), through `backfill_main` itself."""
+    runs, source = flight
+    ask(runs.backfill, f"{source.schema}.big")
+    environ = {"MOTHERDUCK_FLIGHT_ID": SELF_ID, "CDC_BACKFILL_RETRIGGER_DELAY_SECONDS": "0"}
+    for name, value in {**environ, **config}.items():
+        monkeypatch.setenv(name, value)
+    monkeypatch.setattr(cli.BackfillConfig, "from_env", lambda: runs.backfill.config)
+    monkeypatch.setattr(cli.duckdb, "connect", lambda *a: CommandConnection(runs.backfill.con))
+    monkeypatch.setattr(cli, "run_flight", lambda *a: ("run", 1))
+    monkeypatch.setattr(cli, "flush_logs", lambda *a, **k: None)
+    monkeypatch.setattr(ops_apply, "report_backfill", lambda *a, **k: None)
+    command = SimpleNamespace(command="backfill", table="", abandon=False)
+    if not config:
+        with pytest.raises(SystemExit):  # no table and not a worker: refused before connecting
+            cli.backfill_main(command)
+        assert runs.requests() == [("big", "queued")]
+        return
+    cli.backfill_main(command)
+    assert runs.requests() == [("big", "running")]

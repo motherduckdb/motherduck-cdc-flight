@@ -310,7 +310,7 @@ class Worker:
             overrides = {
                 k: v for k, v in self.chain.carried.items() if k in CARRIED and k not in _PER_TABLE
             }
-            overrides["CDC_BACKFILL_WORKER"] = "1"
+            overrides.update(queue_spec.WORKER_CONFIG)
             run = self.trigger(overrides)
         except Exception as exc:
             emit(event="trigger_failed", target="backfill", error=type(exc).__name__)
