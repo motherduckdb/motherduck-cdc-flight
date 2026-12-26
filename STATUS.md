@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-15. What is built, the open work, and the constraints to preserve. This is an
+Updated 2026-12-26. What is built, the open work, and the constraints to preserve. This is an
 experimental release without official support. How to work in the repository is in
 [DEVELOPING.md](DEVELOPING.md).
 
@@ -296,12 +296,15 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      setup's start creates the replication slot on the read replica (PostgreSQL 16 or later,
      `hot_standby_feedback = on`). A self-managed read replica is still set up by hand
      ([docs/read-replica.md](docs/read-replica.md)).
-   - **Later: a stored backfill queue** (needs a design). Setup's start runs at most two backfills at once,
+   - **In progress for 0.6.0: a stored backfill queue.** Setup's start runs at most two backfills at once,
      each passing the tables still waiting in its lane to the next run as a setting (`CDC_BACKFILL_QUEUE`, at
-     most 64 KB, so start refuses a source whose tables wouldn't fit). A queue table in the source's store
-     would remove that limit, let a failed handoff resume from where it stopped instead of waiting to be
-     restarted, and let the operations Dive show each lane's progress. It needs a store table, a safe
-     concurrent take of the next table, and the Setup Flight writing to the source's store.
+     most 64 KB, so start refuses a source whose tables wouldn't fit), and a run that is killed hands
+     nothing on. The queue replaces that: one request row per table in the source's mirror database (its
+     `_cdc` schema, next to the generations, so a claim and a generation start commit together), one limit
+     on running backfills per source for Setup and every action, and the apply Flight restarting the queue
+     after a lost run. The module, the request link on each generation and the reason a backfill ended are
+     on main with no callers; the worker, the apply wakeup, the actions and Setup follow, and release
+     level 10 turns it on for a source.
 
 19. **Pluggable sources** (0.4.0, released 2026-12-05), then **MySQL as a source** (a later release).
    - **0.4.0:** the code splits into a core and source adapters, with no behaviour change for PostgreSQL.
@@ -364,10 +367,14 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
   columns (`tests/test_insert_columns.py`).
 - One database per correctness-critical write transaction. Lease takeover and guarded mutations update the
   **same guard column**, with an ordinary UPDATE and an affected-row check; stale workers must not commit.
-- DuckDB (1.5.6 and 2.0.1) skips write-write conflict detection for `UPDATE ... RETURNING`, and for a `DELETE` against
-  a concurrent `UPDATE`, and detects conflicts per column. A fence is always a plain UPDATE of the guard
-  column, never `RETURNING` and never a `DELETE`; a `DELETE` is safe only after its transaction's guard
-  UPDATE.
+- DuckDB (1.5.6 and 2.0.1) skips write-write conflict detection for a `DELETE` against a concurrent
+  `UPDATE`, and detects conflicts per column. A fence is always a plain UPDATE of the guard column, never a
+  `DELETE`; a `DELETE` is safe only after its transaction's guard UPDATE.
+- **No statement that writes a fenced row uses `RETURNING`.** When exactly one of two concurrent updates of
+  a row uses it, DuckDB 2.0.1 (the same locally and on MotherDuck) commits both and the plain writer's
+  update is lost, in either order; two `RETURNING` updates conflict, as two plain ones do. So the rule
+  covers every writer of a guard, lease, request or generation row, not only the one taking the fence
+  (`tests/test_claim_guard.py`; a source scan in `tests/test_backfill_queue.py` enforces it).
 - DuckDB treats an UPDATE that writes the stored value as no write: every fence writes a value that always
   changes (`uuid()`, `token+1`) ([dev-docs/invariants.md](dev-docs/invariants.md)).
 - `COMMIT` of a transaction that hit a conflict returns silently after rolling back: a COMMIT's return is
