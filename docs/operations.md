@@ -389,14 +389,16 @@ PostgreSQL connection or DSN.
 cdc-flight-doctor --source <source id>      # --json for scripts
 ```
 
-`--database` names the change-log database (default `CDC_DATABASE`, then `cdc_internal`) and
-`--ops-database` the status database (default `cdc_ops`).
+The token goes in `MOTHERDUCK_TOKEN`; there is no browser login. `--database` names the change-log
+database (default `CDC_DATABASE`, then `cdc_internal`) and `--ops-database` the status database (default
+`CDC_OPS_DATABASE`, then `cdc_ops`).
 
 Each line is one check:
 
 - **alerts**: the open rows of the `alerts` view, with their next steps ([alerting.md](alerting.md)),
   and the rules you muted or disabled.
-- **notifier Flight**: whether it evaluated the alerts in the last 15 minutes.
+- **notifier Flight**: whether it evaluated the alerts recently: within 15 minutes, or three intervals
+  of its schedule if that is longer.
 - **last runs**: the newest ingest, apply, backfill, compaction and preflight runs.
 - **tables**: those not live, and those being rebuilt.
 - **release levels**: Flights on an older release, and what waits for them

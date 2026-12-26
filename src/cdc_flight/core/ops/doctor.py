@@ -1,6 +1,6 @@
 """`cdc-flight-doctor`'s checks: one source's state, read from MotherDuck alone, as a list of
 results (docs/operations.md). No alert rule is repeated here: the alerts view's rows are the
-findings. Changes nothing: every statement goes through `read`."""
+findings. Changes nothing: it queries through `read`."""
 
 from dataclasses import asdict, dataclass, field
 
@@ -14,8 +14,6 @@ OK, NOTE, PROBLEM, UNCHECKED = "ok", "note", "problem", "unchecked"
 # The order the report prints in.
 ORDER = (PROBLEM, NOTE, UNCHECKED, OK)
 HEARTBEAT_STALE_S = 15 * 60
-# The generation states that are still being built (backfill_status.state).
-ACTIVE_GENERATION = ("snapshotting", "catching_up")
 # Tables whose rows make a source known: the alerts view's set, plus the label and tombstone rows.
 SOURCE_TABLES = (
     "ingest_status",
@@ -35,6 +33,16 @@ RUNS = (
 )
 # Preflight has no STATUS_HEALTH entry (the view raises nothing on it).
 PREFLIGHT_HEALTH = {"ready": "ok", "failed": "failed", "waiting_for_primary": "attention"}
+# How an unchecked line names its check.
+NAMES = {
+    "alerts": "open alerts",
+    "muted_rules": "muted or disabled alert rules",
+    "notifier": "the notifier Flight",
+    **{run[0]: f"the newest {run[1]} run" for run in RUNS},
+    "tables": "table states",
+    "rebuilds": "table rebuilds",
+    "release_levels": "release levels",
+}
 # (who waits, the level every log reader needs)
 FEATURES = (
     ("column exclusion", releases.EXCLUSION),
@@ -63,9 +71,10 @@ class ReadOnlyError(Exception):
 
 
 def read(con, sql, params=()):
-    """The command's only way to query: exactly one SELECT statement, as DuckDB parses it
-    (so `WITH ... DELETE` and `SELECT 1; INSERT ...` are refused). Rows as dicts. It covers
-    statement types, not functions with effects."""
+    """How the checks query: exactly one SELECT statement, as DuckDB parses it (so
+    `WITH ... DELETE` and `SELECT 1; INSERT ...` are refused). Rows as dicts. It covers
+    statement types, not functions with effects. The one query outside it is
+    alert_view.installed_version's own fixed SELECT."""
     statements = duckdb.extract_statements(sql)
     if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
         raise ReadOnlyError("cdc-flight-doctor runs only single SELECT statements")
@@ -182,9 +191,10 @@ def check_alerts(src):
         src.con,
         "SELECT source_id, rule, severity, table_name, message, action "
         f"FROM {src.ops}{alert_view.VIEW} WHERE source_id IN (?, '*') "
-        "ORDER BY severity, rule, table_name",
+        "ORDER BY rule, table_name",
         [src.source],
     )
+    rows.sort(key=lambda row: alert_view.SEVERITY_RANK[row["severity"]])
     for row in rows:
         state = NOTE if row["severity"] == alert_rules.DIGEST else PROBLEM
         out.append(
@@ -227,7 +237,7 @@ def check_muted(src):
 
 def check_notifier(src):
     deployed = src.rows(
-        "flights", "1 AS one", where="source_id = '*' AND command = 'notify'", params=[]
+        "flights", "interval_s", where="source_id = '*' AND command = 'notify'", params=[]
     )
     if not deployed:
         return [
@@ -235,7 +245,7 @@ def check_notifier(src):
                 "notifier",
                 NOTE,
                 "no notifier Flight is recorded, so nothing sends these alerts",
-                "deploy it with `cdc-flight-deploy` (alerting.md)",
+                "deploy it with `cdc-flight-deploy notifier <file>` (alerting.md)",
             )
         ]
     beat = src.rows(
@@ -246,17 +256,15 @@ def check_notifier(src):
         tail="ORDER BY evaluated_at DESC LIMIT 1",
     )
     age_s = beat[0]["age_s"] if beat else None
-    if age_s is None or age_s > HEARTBEAT_STALE_S:
-        last = "never evaluated the alerts" if age_s is None else f"last ran {age(age_s)}"
-        return [
-            Check(
-                "notifier",
-                PROBLEM,
-                f"the notifier Flight {last}",
-                "open the notifier Flight's runs in MotherDuck",
-            )
-        ]
-    return [Check("notifier", OK, f"the notifier Flight evaluated the alerts {age(age_s)}")]
+    interval_s = deployed[0]["interval_s"]  # NULL: an uneven schedule
+    stale_s = max(HEARTBEAT_STALE_S, 3 * (interval_s or 0))
+    if age_s is None:
+        summary, state = "the notifier Flight never evaluated the alerts", PROBLEM
+    else:
+        summary = f"the notifier Flight last evaluated the alerts {age(age_s)}"
+        state = OK if age_s <= stale_s else PROBLEM if interval_s else NOTE
+    step = None if state == OK else "open the notifier Flight's runs in MotherDuck"
+    return [Check("notifier", state, summary, step)]
 
 
 def check_run(src, check_id, label, table, own, writer):
@@ -271,14 +279,33 @@ def check_run(src, check_id, label, table, own, writer):
         return [Check(check_id, NOTE, f"no {label} run is recorded")]
     status, when = rows[0]["status"], age(rows[0]["age_s"])
     state = {"ok": OK, "failed": PROBLEM}.get(health.get(status), NOTE)
+    # Only a preflight run rewrites preflight_status: a later successful ingest outdates it.
+    if writer is None and state == PROBLEM and ingest_succeeded_within(src, rows[0]["age_s"]):
+        state = NOTE
     return [
         Check(
             check_id,
             state,
-            f"the newest {label} run is {status}, {when}",
+            f"the newest {label} run: {status}, {when}",
             f"open the {label} Flight's run log" if state == PROBLEM else None,
         )
     ]
+
+
+def ingest_succeeded_within(src, seconds):
+    good = [s for s, health in alert_rules.STATUS_HEALTH["ingest"].items() if health == "ok"]
+    good.remove("busy")  # a busy run did nothing
+    good.remove("conflict")
+    marks = ", ".join("?" for _ in good)
+    return bool(
+        src.rows(
+            "ingest_runs",
+            "1 AS one",
+            where=f"source_id = ? AND status IN ({marks}) AND {seconds_since('written_at')} < ?",
+            params=[src.source, *good, seconds],
+            tail="LIMIT 1",
+        )
+    )
 
 
 def check_tables(src):
@@ -307,7 +334,7 @@ def check_tables(src):
     if not rows:
         return [Check("tables", NOTE, "no table is recorded in the newest apply run")]
     if not waiting:
-        return [Check("tables", OK, f"all {len(rows)} tables are live")]
+        return [Check("tables", OK, f"every table is live ({len(rows)})")]
     listed = ", ".join(
         f"{r['table_name']} {r['state']}" + (f" ({r['hold_code']})" if r["hold_code"] else "")
         for r in waiting
@@ -331,7 +358,7 @@ def check_rebuilds(src):
         tail="QUALIFY row_number() OVER (PARTITION BY table_name ORDER BY created_at DESC) = 1 "
         "ORDER BY table_name",
     )
-    active = [r for r in rows if r["state"] in ACTIVE_GENERATION]
+    active = [r for r in rows if r["state"] in alert_view.ACTIVE_GENERATION]
     if not active:
         return [Check("rebuilds", OK, "no table is being rebuilt")]
     listed = ", ".join(
@@ -353,17 +380,23 @@ def check_releases(src):
     for command in releases.LOG_READERS:
         row = by_command.get(command)
         if row is None or (row["g"] is None and row["n"] is None):
-            old.append(f"{command} (none recorded)")
+            old.append(f"{command} (no level recorded)")
         elif row["g"] is not None and row["g"] < releases.STAMP[command]:
-            old.append(f"{command} ({row['g']})")
+            old.append(f"{command} (level {row['g']})")
     if not old:
-        return [Check("release_levels", OK, "every Flight records this package's release level")]
+        return [
+            Check(
+                "release_levels",
+                OK,
+                "every Flight records this package's release level or a newer one",
+            )
+        ]
     waiting = [name for name, level in FEATURES if not releases.log_readers_at(rows, level)]
     summary = f"Flights below this package's release level {releases.STAMP['apply']}: " + ", ".join(
         old
     )
     if waiting:
-        summary += ". Waiting for them: " + ", ".join(waiting)
+        summary += ". Not available until they run this release: " + ", ".join(waiting)
     return [
         Check(
             "release_levels",
@@ -408,7 +441,11 @@ def diagnose(con, source, database, ops_database):
             raise
         except Exception as exc:  # the type only: a message can name a connection
             checks.append(
-                Check(check_id, UNCHECKED, f"could not be checked ({type(exc).__name__})")
+                Check(
+                    check_id,
+                    UNCHECKED,
+                    f"{NAMES[check_id]} could not be checked ({type(exc).__name__})",
+                )
             )
     return checks
 

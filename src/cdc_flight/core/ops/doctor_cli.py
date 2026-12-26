@@ -50,13 +50,15 @@ def main(argv=None):
     parser.add_argument(
         "--database", help="the change-log database (default: CDC_DATABASE, else cdc_internal)"
     )
-    parser.add_argument("--ops-database", default="cdc_ops", help="the status database")
+    parser.add_argument(
+        "--ops-database", help="the status database (default: CDC_OPS_DATABASE, else cdc_ops)"
+    )
     parser.add_argument("--json", action="store_true", help="print JSON")
     args = parser.parse_args(argv)
     try:
         source = identifier(args.source or os.getenv("CDC_SOURCE_ID", ""))
         database = identifier(args.database or os.getenv("CDC_DATABASE") or "cdc_internal")
-        ops_database = identifier(args.ops_database)
+        ops_database = identifier(args.ops_database or os.getenv("CDC_OPS_DATABASE") or "cdc_ops")
     except ValueError as exc:
         raise SystemExit(f"cdc-flight-doctor: {exc}") from None
     if not (os.getenv("MOTHERDUCK_TOKEN") or os.getenv("motherduck_token")):

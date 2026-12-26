@@ -104,7 +104,7 @@ def test_a_healthy_source_exits_zero(db):
     assert {c.id: c.state for c in checks if c.state in (doctor.PROBLEM, doctor.UNCHECKED)} == {}
     assert doctor.exit_code(checks) == 0
     text = doctor.as_text("s", checks)
-    assert "all 1 tables are live" in text and "Not checked by this command:" in text
+    assert "every table is live (1)" in text and "Not checked by this command:" in text
     body = json.loads(json.dumps(doctor.as_json("s", checks)))
     assert body["v"] == 1 and {c["id"] for c in body["checks"]} >= {"alerts", "notifier", "tables"}
 
@@ -160,7 +160,9 @@ def test_the_newest_run_that_is_not_busy_decides(db, check_id, table, own):
     db.add(table, source_id="s", run_id="r1", written_at=ago(minutes=5), status="failed", **own)
     found = db.check(check_id)
     assert (
-        found.state == doctor.PROBLEM and "failed, 5 min ago" in found.summary and found.next_step
+        found.state == doctor.PROBLEM
+        and "run: failed, 5 min ago" in found.summary
+        and found.next_step
     )
     if table in ("ingest_runs", "apply_runs", "backfill_runs"):
         db.add(table, source_id="s", run_id="r2", written_at=ago(minutes=1), status="busy")
@@ -221,7 +223,7 @@ def test_release_levels_name_what_waits(db):
     db.release("epoch", declared="deploy")
     found = db.check("release_levels")
     assert found.state == doctor.NOTE and doctor.exit_code(db.run()) == 0
-    assert found.details == ["apply (7)", "ingest (none recorded)"]
+    assert found.details == ["apply (level 7)", "ingest (no level recorded)"]
     assert "soft deletes" in found.summary
 
 
@@ -268,6 +270,73 @@ def test_a_deleted_source_gets_one_note(db, how):
     [check] = db.run()
     assert check.state == doctor.NOTE and "deleted" in check.summary
     assert doctor_cli.run(db.con, "s", "cdc_internal", "cdc_ops")[0] == 0
+
+
+def test_an_unchecked_line_names_its_check(db, monkeypatch):
+    healthy(db)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("a connection string that must not print")
+
+    monkeypatch.setattr(doctor.Source, "rows", broken)
+    monkeypatch.setattr(doctor, "read", broken)
+    monkeypatch.setattr(doctor, "known_source", lambda src: (True, False, []))
+    text = doctor.as_text("s", db.run())
+    for name in doctor.NAMES.values():
+        assert f"{name} could not be checked (RuntimeError)" in text
+    assert "connection string" not in text
+
+
+@pytest.mark.parametrize(
+    "interval_s, minutes, state",
+    [
+        (3600, 20, doctor.OK),
+        (3600, 181, doctor.PROBLEM),
+        (180, 16, doctor.PROBLEM),
+        (None, 14, doctor.OK),
+        (None, 90, doctor.NOTE),  # an uneven schedule: how long is too long isn't known
+    ],
+)
+def test_the_notifier_is_judged_by_its_schedule(db, interval_s, minutes, state):
+    healthy(db, beat=False)
+    db.con.execute(
+        "UPDATE cdc_ops.main.flights SET interval_s = ? WHERE command = 'notify'", [interval_s]
+    )
+    heartbeat(db, ago(minutes=minutes))
+    assert db.check("notifier").state == state
+
+
+def test_page_alerts_print_before_notify_alerts(db):
+    healthy(db)
+    db.add("apply_status", source_id="s", relation_id=2, run_id="a1", as_of=10,
+           table_name="public.bad", state="needs_action")  # fmt: skip
+    db.add("ingest_status", source_id="s", slots_as_of=int(NOW.timestamp() * 1e6),
+           slots=json.dumps([{"v": 1, "name": "x", "is_current": True, "wal_status": "lost"}]))  # fmt: skip
+    ids = [c.id for c in db.run() if c.id.startswith("alert:")]
+    assert ids.index("alert:slot_lost") < ids.index("alert:table_needs_action")
+
+
+def test_a_failed_preflight_outdated_by_ingest_is_a_note(db):
+    healthy(db)  # ingest succeeded 2 minutes ago
+    db.add("preflight_status", source_id="s", run_id="p", written_at=ago(days=30), status="failed")
+    assert db.check("last_preflight_run").state == doctor.NOTE
+    db.con.execute("UPDATE cdc_ops.main.preflight_status SET written_at = ?", [ago(minutes=1)])
+    assert db.check("last_preflight_run").state == doctor.PROBLEM
+
+
+def test_the_status_database_default_follows_the_flights(monkeypatch):
+    seen = []
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "x")
+    monkeypatch.setenv("CDC_OPS_DATABASE", "my_ops")
+
+    def connect(database, ops_database):
+        seen.append(ops_database)
+        raise RuntimeError
+
+    monkeypatch.setattr(doctor_cli, "connect", connect)
+    with pytest.raises(SystemExit, match="status database my_ops"):
+        doctor_cli.main(["--source", "s"])
+    assert seen == ["my_ops"]
 
 
 def contents(con):
