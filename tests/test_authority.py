@@ -799,8 +799,6 @@ NOT_REACHED = {
     "backfill2": "format-2 aliases kept for one release; no command imports them",
     "core.ops.audits": "invariant audits, run by tests and operators, never by a Flight",
     "core.backfill.generation_spec_text": "prose for tests and docs; no command imports it (design property)",
-    "core.backfill.queue": "the durable backfill queue; no command calls it yet",
-    "core.backfill.queue_spec": "the queue's transitions; only core.backfill.queue imports it",
     "core.release_version": "release ordering, read by the deploy tools; no Flight reaches them",
     "core.backfill.lifecycle_spec_text": "prose for tests and docs; no command imports it (design property)",
     "core.ops.hold_codes": "the closed hold-code set, read by tests and docs",
