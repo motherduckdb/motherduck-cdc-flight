@@ -13,6 +13,7 @@ import duckdb
 import psycopg2
 from psycopg2.extensions import parse_dsn
 
+from cdc_flight import alert_rules
 from cdc_flight.core import errors, kinds
 from cdc_flight.core.log.ingest_common import NOT_SET_UP, NotSetUp
 from cdc_flight.core.ops import ops
@@ -286,11 +287,12 @@ def main():
                     remaining=config.runtime_seconds - (time.monotonic() - started),
                     database=OPS_DATABASE(),
                 )
-                if observed.get("slot_newly_bad"):
+                reason = ingest_kick_reason(con, OPS_DATABASE(), config.source_id, observed, notify)
+                if reason:
                     kick(
                         con,
                         notify,
-                        "slot_lost",
+                        reason,
                         config.runtime_seconds - (time.monotonic() - started),
                     )
             elif args.command == "preflight":
@@ -418,17 +420,44 @@ def follow_renames(con, apply, database, source_id, run_id, remaining):
     return started
 
 
-def failed_streak(con, database, source_id, runs=3):
-    """Did this failed run make the streak exactly `runs` long: the newest `runs` non-busy
-    apply runs failed, and the one before them (if any) didn't? So a persistent failure
-    kicks once, at its `runs`-th run, not on every run after. Read only on a failed run,
-    after its own row is written (best effort: unknown is no)."""
+# A Flight's run history, and the rows of it that are the run's own.
+STREAK_RUNS = {"apply": ("apply_runs", "AND table_name IS NULL "), "ingest": ("ingest_runs", "")}
+
+
+def failing_threshold(con, database, source_id, rule):
+    """`rule`'s threshold for the source, as the alerts view reads it: the source's
+    alert_settings row, else the '*' row, else the default. Read on its own: a failed read
+    means the default, never a silenced kick."""
+    try:
+        t = f"{quoted(database)}.main.alert_settings"
+        row = con.execute(
+            f"SELECT coalesce((SELECT threshold FROM {t} WHERE source_id = ? AND rule = ?), "
+            f"(SELECT threshold FROM {t} WHERE source_id = '*' AND rule = ?))",
+            [source_id, rule, rule],
+        ).fetchone()
+        if row and row[0] is not None:
+            return int(row[0])
+    except Exception:
+        pass
+    return int(alert_rules.RULES[rule][1])
+
+
+def failed_streak(con, database, source_id, command):
+    """Did this failed run make the streak exactly as long as `<command>_failing`'s
+    threshold: the newest that many non-busy runs failed, and the one before them (if any)
+    didn't? So a persistent failure kicks once, at the run that raises the alert, not on
+    every run after. Read only on a failed run, after its own row is written (best effort:
+    unknown is no)."""
+    table, own = STREAK_RUNS[command]
+    runs = failing_threshold(con, database, source_id, f"{command}_failing")
+    if runs < 1:
+        return False
     try:
         statuses = [
             r[0]
             for r in con.execute(
-                f"SELECT status FROM {quoted(database)}.main.apply_runs WHERE source_id = ? "
-                "AND table_name IS NULL AND status <> 'busy' ORDER BY written_at DESC LIMIT ?",
+                f"SELECT status FROM {quoted(database)}.main.{table} WHERE source_id = ? "
+                f"{own}AND status <> 'busy' ORDER BY written_at DESC LIMIT ?",
                 [source_id, runs + 1],
             ).fetchall()
         ]
@@ -436,6 +465,20 @@ def failed_streak(con, database, source_id, runs=3):
         return False
     newest, before = statuses[:runs], statuses[runs:]
     return len(newest) == runs and all(s == "failed" for s in newest) and before != ["failed"]
+
+
+def ingest_kick_reason(con, database, source_id, observed, target):
+    """Why ingest's run should start the notifier, or None: it found the slot newly lost, or
+    it is the failed run that makes `ingest_failing` true. One kick a run."""
+    if observed.get("slot_newly_bad"):
+        return "slot_lost"
+    if (
+        target
+        and observed.get("status") == "failed"
+        and failed_streak(con, database, source_id, "ingest")
+    ):
+        return "ingest_failing"
+    return None
 
 
 def require_token():
@@ -699,7 +742,7 @@ def apply_main(args):
                 elif (
                     failure.get("status") == "failed"
                     and notify
-                    and failed_streak(con, OPS_DATABASE(), config.source_id)
+                    and failed_streak(con, OPS_DATABASE(), config.source_id, "apply")
                 ):
                     kick(con, notify, "apply_failing", left)
         except Exception as exc:  # the status write never fails the run
