@@ -338,3 +338,17 @@ def test_resync_next_says_to_run_again_while_tables_remain(harness):
     env = dict(action="resync-all")
     out = go(harness, preview_id=dry(harness, **env), **env)
     assert out["status"] == "done" and out["next_steps"] == ["resync-all again"], out
+
+
+@LOCAL
+def test_resync_next_excepts_insert_only_tables_from_what_it_says(harness):
+    held_rebuild(harness)
+    needs_resync(harness, "public.other", 2)
+    mirror_sql(
+        harness,
+        "UPDATE {m}apply_state SET capture_mode='append' WHERE relation_id=?",
+        [rel(harness, "public.other")],
+    )
+    out = go(harness, action="resync-all", dry_run="1")
+    assert out["status"] == "already" and out["detail"] == action_flight.ALL_QUEUED, out
+    assert "except insert-only" in out["detail"]

@@ -915,7 +915,8 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
 
 
 ALL_QUEUED = (
-    "every table that needs a resync has a rebuild queued or running, or is held at the source"
+    "every table that needs a resync, except insert-only ones, has a rebuild queued or running, "
+    "or is held at the source"
 )
 
 
