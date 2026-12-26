@@ -764,3 +764,33 @@ def test_an_interrupted_copy_is_retried_once_by_the_queue(schema_source):  # noq
     assert result.status == "cancelled" and result.rows == 1, result
     assert queue.settle(snap, taken) == "cancelled"
     assert not _slots(source, snap)
+
+
+@PG
+def test_a_cancel_before_an_append_publication_publishes_nothing(schema_source):  # noqa: F811
+    source, ingest, log, snap, apply, table = _setup(schema_source)
+    queue.initialize(snap)
+    queue.enqueue(snap, [queue.Ask(table)], batch_id="b", action="test", actor="t")
+    taken = queue.claim(
+        snap,
+        run_id="worker",
+        limit=2,
+        compatible=lambda gen: True,
+        end=queue.ender(snap, "worker"),
+    )
+
+    def fault(stage):
+        if stage == "after_catch_up":
+            queue.cancel(snap, end=queue.ender(snap, "cancel"))
+
+    result = snap.run_table(table, claim=taken, fault=fault)
+    for _ in range(20):
+        if result.status in ("cancelled", "failed", "published"):
+            break
+        ingest_once(ingest, log)
+        result = snap.run_table(table, start=False, fault=fault)
+    assert result.status == "cancelled", result
+    assert queue.settle(snap, taken) == "cancelled"
+    assert snap.execute("SELECT state,failure_code FROM {m}generations").fetchall() == [
+        ("abandoned", "cancelled")
+    ]

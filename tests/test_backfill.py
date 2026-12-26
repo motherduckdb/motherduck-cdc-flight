@@ -853,3 +853,52 @@ def test_a_failed_generation_records_why_and_blocks_its_request(stores, populate
     assert backfill.run_table(big, max_chunks=1).status == "failed"
     assert generation_columns(backfill, "state,failure_code") == ("failed", "schema_changed")
     assert queue.settle(backfill, taken) == "blocked"
+
+
+def assert_cancelled(stores, backfill, relation_id, taken, result):
+    assert result.status == "cancelled", result
+    assert generation_columns(backfill, "state,failure_code") == ("abandoned", "cancelled")
+    assert backfill.active(relation_id) is None
+    assert staging_tables(stores, backfill, "big") == 0
+    assert queue.settle(backfill, taken) == "cancelled"
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("when", ["between_catch_up_pages", "before_publish"])
+def test_a_cancel_stops_catch_up_and_publication(stores, populated, monkeypatch, when):
+    source, _, ingest, log, backfill = populated
+    big = f"{source.schema}.big"
+    relation_id, _ = backfill.registered(big)
+    taken = claim_for(backfill, big)
+    assert backfill.run_table(big, claim=taken, max_chunks=1).status == "snapshotting"
+    # Several catch-up pages: more transactions than one page holds (max_batch_events=50).
+    for i in range(1, 121):
+        source.execute("UPDATE big SET note='c' WHERE id=%s", [i])
+
+    def fault(stage):
+        if stage == "after_catch_up" and when == "before_publish":
+            cancel(backfill)
+
+    if when == "between_catch_up_pages":
+        current, asked = backfill._catch_up_current, []
+
+        def cancel_at_the_first_page(*args):
+            if not asked:
+                asked.append(cancel(backfill))
+            return current(*args)
+
+        monkeypatch.setattr(backfill, "_catch_up_current", cancel_at_the_first_page)
+    result = drive_with_fault(backfill, big, ingest, log, fault)
+    assert_cancelled(stores, backfill, relation_id, taken, result)
+    caught_up, marker = generation_columns(backfill, "catchup_lsn,marker_lsn")
+    assert (caught_up < marker) == (when == "between_catch_up_pages")
+
+
+def drive_with_fault(backfill, table, ingest, log, fault, limit=200):
+    for _ in range(limit):
+        result = backfill.run_table(table, start=False, fault=fault)
+        if result.status in ("cancelled", "failed", "published"):
+            return result
+        if result.status in ("waiting_for_marker", "waiting_for_ingest", "catching_up"):
+            assert run_once(ingest, log, adapter=PostgresAdapter()).status == "drained"
+    raise AssertionError("backfill did not finish")

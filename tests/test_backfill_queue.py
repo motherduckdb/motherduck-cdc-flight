@@ -213,13 +213,13 @@ def test_initialize_writes_nothing_the_second_time(store):
 
 
 def test_every_failure_code_has_a_writer():
-    """By its literal or its queue_spec name, somewhere other than the list itself."""
+    """As a `code=` argument or its queue_spec name, outside the list itself."""
     root = Path(queue.__file__).parents[2]
     text = "".join(p.read_text() for p in root.rglob("*.py") if p.name != "queue_spec.py")
     unwritten = [
         code
         for code in queue_spec.FAILURE_CODES
-        if f'"{code}"' not in text and f"queue_spec.{code.upper()}" not in text
+        if f'code="{code}"' not in text and f"queue_spec.{code.upper()}" not in text
     ]
     assert unwritten == []
 
