@@ -3,6 +3,7 @@ first copy" store a request and start one backfill run; "Cancel queued rebuilds"
 is on once the source's backfill and apply Flights record releases.QUEUE; below that the
 actions behave as test_action_flight shows."""
 
+import duckdb
 import pytest
 from flight_stub import BACKFILL_FLIGHT
 from test_action_flight import (
@@ -20,6 +21,7 @@ from test_action_flight import (
 from test_phase2 import Harness
 from test_table_actions import LOCAL, caught_up_items
 
+from cdc_flight.core.actions import action_flight
 from cdc_flight.core.backfill import queue
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.ops.releases import QUEUE
@@ -145,18 +147,14 @@ def test_start_snapshot_queues_a_first_copy(harness):
 
 
 @LOCAL
-def test_cancel_drops_the_queued_requests_in_the_preview_and_no_later_ones(harness):
+def test_cancel_drops_every_queued_request_and_a_second_click_has_nothing(harness):
     held_rebuild(harness)
-    needs_resync(harness, "public.other", 1)
+    held_rebuild(harness, "public.other")
     env = dict(action="cancel-rebuilds")
     would = go(harness, dry_run="1", **env)
-    assert would["status"] == "would" and "cancels 1 queued rebuilds (1 queued)" in would["detail"]
-    resync(harness, "public.other")  # asked after the preview: it refuses the stale click
-    stale = go(harness, preview_id=would["preview_id"], **env)
-    assert stale["status"] == "refused", stale
-    preview = dry(harness, **env)
-    out = go(harness, preview_id=preview, **env)
-    assert out["status"] == "done" and out["detail"].startswith("cancelled 2;"), out
+    assert would["status"] == "would" and "cancels 2 rebuilds (2 queued)" in would["detail"]
+    out = go(harness, preview_id=would["preview_id"], **env)
+    assert out["status"] == "done" and out["detail"] == "cancelled 2", out
     assert sorted(r[1] for r in requests(harness)) == ["cancelled", "cancelled"]
     assert go(harness, dry_run="1", **env)["status"] == "already"
 
@@ -179,3 +177,97 @@ def test_cancel_is_refused_below_the_queue_level(stores, tmp_path):
     h = Harness(stores, tmp_path)
     out = go(h, dry_run="1", action="cancel-rebuilds")
     assert out["status"] == "refused" and "no rebuild queue" in out["detail"], out
+
+
+def generation(h, table, lease=False):
+    """A real unheld (or leased) snapshotting generation with its claim."""
+    start_generation(h, table)
+    mirror_sql(
+        h,
+        "INSERT INTO {m}generations (generation_id,relation_id,state,epoch,token,chunks,rows,"
+        "catchup_lsn,expires_at,created_at,updated_at) VALUES ('g-active',?,'snapshotting',"
+        "1,1,1,10,0,current_timestamp+?*INTERVAL '1 second',current_timestamp,current_timestamp)",
+        [rel(h, table), 900 if lease else -1],
+    )
+
+
+@LOCAL
+def test_a_completed_request_does_not_refuse_the_cancel_click(harness):
+    held_rebuild(harness)
+    held_rebuild(harness, "public.other")  # the newest ask
+    env = dict(action="cancel-rebuilds")
+    preview = dry(harness, **env)
+    mirror_sql(
+        harness,
+        "UPDATE {m}backfill_requests SET state='complete' WHERE table_name='other'",
+    )
+    out = go(harness, preview_id=preview, **env)
+    assert out["status"] == "done" and out["detail"] == "cancelled 1", out
+
+
+@LOCAL
+def test_a_rebuild_asked_for_after_the_preview_survives_the_cancel(harness):
+    held_rebuild(harness)
+    env = dict(action="cancel-rebuilds")
+    preview = dry(harness, **env)
+    needs_resync(harness, "public.other", 1)
+    resync(harness, "public.other")
+    out = go(harness, preview_id=preview, **env)
+    assert out["status"] == "done", out
+    assert [(r[0], r[1]) for r in requests(harness)] == [
+        (ITEMS_T, "cancelled"),
+        ("public.other", "queued"),
+    ]
+
+
+@LOCAL
+@pytest.mark.parametrize("lease,state", [(False, "cancelled"), (True, "cancelling")])
+def test_cancel_ends_an_unheld_generation_and_waits_for_a_held_one(harness, lease, state):
+    held_rebuild(harness)
+    generation(harness, ITEMS_T, lease)
+    env = dict(action="cancel-rebuilds")
+    out = go(harness, preview_id=dry(harness, **env), **env)
+    assert out["status"] == "done", out
+    assert [r[1] for r in requests(harness)] == [state]
+    ended = mirror_sql(
+        harness, "SELECT state,failure_code FROM {m}generations WHERE generation_id='g-active'"
+    ).fetchall()
+    assert ended == ([("abandoned", "cancelled")] if not lease else [("snapshotting", None)])
+
+
+def conflict(*args, **kwargs):
+    raise duckdb.TransactionException("TransactionContext Error: Conflict on tuple update!")
+
+
+@LOCAL
+def test_a_queue_that_stays_busy_leaves_the_preview_unspent(harness, monkeypatch):
+    needs_resync(harness, ITEMS_T, 1)
+    env = dict(action="resync", table=ITEMS_T, expected_state="needs_resync")
+    preview = dry(harness, **env)
+    monkeypatch.setattr(action_flight, "initializing", lambda step, **kw: conflict())
+    out = go(harness, trigger=Trigger(), preview_id=preview, **env)
+    assert out["status"] == "busy" and not previews(harness)[-1][2], out
+
+
+@LOCAL
+def test_a_refused_ask_rolls_the_preview_spend_back(harness, monkeypatch):
+    needs_resync(harness, ITEMS_T, 1)
+    env = dict(action="resync", table=ITEMS_T, expected_state="needs_resync")
+    preview = dry(harness, **env)
+    refused = queue.Enqueued(ITEMS_T, 1, None, "refused", "the source table is held (x)")
+    monkeypatch.setattr(queue, "enqueue_in", lambda *a, **k: [refused])
+    trigger = Trigger()
+    out = go(harness, trigger=trigger, preview_id=preview, **env)
+    assert out["status"] == "refused" and "held (x)" in out["detail"], out
+    assert not previews(harness)[-1][2] and trigger.calls == []
+
+
+@LOCAL
+def test_a_cancel_that_stays_busy_changes_nothing(harness, monkeypatch):
+    held_rebuild(harness)
+    env = dict(action="cancel-rebuilds")
+    preview = dry(harness, **env)
+    monkeypatch.setattr(queue, "cancel", conflict)
+    out = go(harness, preview_id=preview, **env)
+    assert out["status"] == "busy", out
+    assert [r[1] for r in requests(harness)] == ["queued"]

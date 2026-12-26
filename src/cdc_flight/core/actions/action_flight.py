@@ -780,27 +780,53 @@ def snapshot_check(apply, inputs):
 
 CANCEL_OFF = "this source has no rebuild queue yet: deploy its Flights to a release that has it"
 CANCEL_COST = (
-    "cancels {n} queued rebuilds ({states}). Rows a cancelled rebuild has copied are thrown away, "
-    "and a first copy is left with no replica table; existing replica tables keep their data, and "
-    "a table that needs a resync still does"
+    "cancels {n} ({states}). Rows a cancelled rebuild has copied are thrown away, and a first "
+    "copy is left with no replica table; existing replica tables keep their data, and a table "
+    "that needs a resync still does"
 )
-CANCEL_DONE = "cancelled {cancelled}; {cancelling} stop when their running rebuild does"
+CANCEL_DONE = "cancelled {cancelled}"
+CANCEL_STOPPING_ONE = "; 1 stops when its running rebuild does"
+CANCEL_STOPPING = "; {n} stop when their running rebuilds do"
+STATE_WORDS = {
+    "queued": "queued",
+    "running": "running",
+    "retry_wait": "waiting to retry",
+    "cancelling": "being cancelled",
+    "blocked": "blocked",
+}
+
+
+def _preview_row(apply, preview_id):
+    """(what the preview promised, whether it is spent), ({}, False) if it can't be read."""
+    try:
+        row = apply.execute(
+            "SELECT decided,used_at IS NOT NULL FROM {m}previews WHERE id=?", [preview_id]
+        ).fetchone()
+        return (json.loads(row[0])["decision"], row[1]) if row else ({}, False)
+    except Exception:
+        return {}, False
 
 
 def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
-    """cancel-rebuilds: the source's live requests, or one table's. The preview's scope holds
-    (`asked_through`): a rebuild asked for after it isn't cancelled."""
+    """cancel-rebuilds: the source's live requests, or one table's. The real run cancels
+    what the preview listed: requests asked for up to the preview's newest ask
+    (`asked_through`), so one asked for later is left and one that finished doesn't matter."""
     table, mirror = inputs.table, apply.config.mirror_database
     if not queue.enabled(apply):
         return decided("refused", ActionResult("refused", table, CANCEL_OFF))
     found = {r: v for r, v in queue.live(apply).items() if table is None or v.table == table}
+    cutoff = None
+    if not inputs.dry_run:
+        cutoff = _preview_row(apply, inputs.preview_id)[0].get("asked_through")
+    if cutoff is not None:
+        found = {r: v for r, v in found.items() if v.asked <= cutoff}
     live = list(found.values())
     states = {}
     for item in live:
         states[item.state] = states.get(item.state, 0) + 1
     observed = dict(
         scope=table,
-        asked_through=max((v.asked for v in live), default=None),
+        asked_through=cutoff if cutoff is not None else max((v.asked for v in live), default=None),
         states=states,
         tables=sorted(v.table for v in live),
     )
@@ -808,14 +834,14 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     if not live:
         return decided("already", ActionResult("already", table, "nothing is queued", [], shown))
     what = CANCEL_COST.format(
-        n=len(live), states=", ".join(f"{n} {state}" for state, n in sorted(states.items()))
+        n="1 rebuild" if len(live) == 1 else f"{len(live)} rebuilds",
+        states=", ".join(f"{n} {STATE_WORDS[state]}" for state, n in sorted(states.items())),
     )
     if inputs.dry_run:
         run.step("decide", "ok", branch="would")
         return preview(ActionResult("would", table, what, [], shown), observed)
     run.step("decide", "ok", branch="act")
     run.step("act", "running", effect=f"table:{mirror}._cdc.backfill_requests")
-    spent = {}
 
     def spend():
         spender(apply, inputs, run_id, actor)(observed)
@@ -825,7 +851,6 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
                 "VALUES (?,?,?,NULL,?,current_timestamp)",
                 [run_id, relation_id, inputs.action, f"{inputs.action} by {actor}"],
             )
-        spent["yes"] = True
 
     queue.initialize(apply)
     try:
@@ -841,6 +866,13 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
         run.step("moved", "ok")
         return _out(inputs, ActionResult("refused", table, str(exc), [], shown), run_id)
     except Exception as exc:
+        # A spent preview means the first transaction committed: the cancel is under way.
+        spent = _preview_row(apply, inputs.preview_id)[1]
+        if not spent and isinstance(exc, duckdb.TransactionException):
+            run.step("act", "ok")
+            run.step("outcome", "ok", branch="busy")
+            run.step("busy", "ok")
+            return _out(inputs, ActionResult("busy", table, BUSY_QUEUE, [], shown), run_id)
         run.step("act", "failed", error=type(exc).__name__)
         detail = f"cancel failed ({type(exc).__name__}); " + (
             "some rebuilds may be cancelled; run a new dry run"
@@ -852,7 +884,10 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     run.step("outcome", "ok", branch="done")
     run.step("done", "ok")
     now = sum(c.outcome == "cancelled" for c in cancelled)
-    text = CANCEL_DONE.format(cancelled=now, cancelling=len(cancelled) - now)
+    text = CANCEL_DONE.format(cancelled=now)
+    stopping = len(cancelled) - now
+    if stopping:
+        text += CANCEL_STOPPING_ONE if stopping == 1 else CANCEL_STOPPING.format(n=stopping)
     return _out(inputs, ActionResult("done", table, text, [], shown), run_id)
 
 

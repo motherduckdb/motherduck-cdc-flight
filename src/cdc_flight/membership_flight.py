@@ -386,6 +386,10 @@ def perform(log, apply, pg, inputs, *, adapter, run_id, actor, owner, trigger, r
             consume=_flat(spender(log, inputs, run_id, actor, PREVIEWS, FIELDS)),
             wait=wait,
         )
+    # Read before anything is committed: the registry change must not depend on it afterwards.
+    queued = False
+    if apply is not None and inputs.action != "remove" and not inputs.dry_run:
+        queued = queue.enabled(apply)
     if inputs.action == "add":
         result = membership.add_table(
             log,
@@ -476,7 +480,7 @@ def perform(log, apply, pg, inputs, *, adapter, run_id, actor, owner, trigger, r
         run.step({"done": "done", "busy": "busy", "already": "already"}.get(outcome, "moved"), "ok")
         return _out(inputs, result, run_id)
     run.step("outcome", "ok", branch="trigger")
-    if queue.enabled(apply):
+    if queued:
         return _queue_backfill(
             apply, inputs, result, run_id, owner, trigger, run, actor=actor, append=append
         )
@@ -553,9 +557,6 @@ def _not_queued(apply, result, inputs, run_id, run, why):
     replica table ("Start first copy" refuses one that does)."""
     table = inputs.table
     run.step("trigger", "failed", flight="backfill", error=why)
-    mirrored = apply.execute(
-        "SELECT count(*) FROM {m}apply_state WHERE schema_name||'.'||table_name=?", [table]
-    ).fetchone()[0]
     out = _out(inputs, result, run_id)
     changed = (
         "the excluded columns changed"
@@ -565,9 +566,24 @@ def _not_queued(apply, result, inputs, run_id, run, why):
     out.update(
         status="failed",
         detail=f"{table}: {changed}, but queuing its rebuild failed ({why})",
-        next_steps=['use the "Resync" action' if mirrored else 'use the "Start first copy" action'],
+        next_steps=[_queue_next_step(apply, table, result.status)],
     )
     return out
+
+
+def _queue_next_step(apply, table, status):
+    """ "Resync" for a table with a replica table, "Start first copy" for one without; both
+    named when that can't be read (the mirror may be what failed)."""
+    resync, first = 'use the "Resync" action', 'use the "Start first copy" action'
+    if status == "excluded_resync":
+        return resync
+    try:
+        mirrored = apply.execute(
+            "SELECT count(*) FROM {m}apply_state WHERE schema_name||'.'||table_name=?", [table]
+        ).fetchone()[0]
+    except Exception:
+        return f'{resync}, or "Start first copy" if the table has no replica table'
+    return resync if mirrored else first
 
 
 def started_steps(steps, table, append):

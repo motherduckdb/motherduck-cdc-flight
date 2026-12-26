@@ -885,3 +885,53 @@ def test_an_add_whose_request_fails_to_store_says_to_start_the_first_copy(
     assert out["status"] == "failed" and "was added" in out["detail"], out
     assert out["next_steps"] == ['use the "Start first copy" action']
     assert trigger.calls == [] and registry(schema_source, table)
+
+
+def excluded(schema_source, monkeypatch, *, ask=None):  # noqa: F811
+    """An exclude-columns run whose registry change already happened, with the queue on."""
+    queue_on(schema_source)
+    table = f"{schema_source[0].schema}.{CASES[0]}"
+    done = membership.MembershipResult("excluded_resync", table, "changed", [], {})
+    monkeypatch.setattr(membership, "exclude_columns", lambda *a, **k: done)
+    if ask is not None:
+        monkeypatch.setattr(queue, "enqueue", ask)
+    trigger = Trigger()
+    out = go(
+        schema_source,
+        trigger=trigger,
+        action="exclude-columns",
+        table=table,
+        excluded_columns="a",
+        confirm="EXCLUDE COLUMNS x",
+        preview_id=str(uuid.uuid4()),
+    )
+    return out, trigger, table
+
+
+@LOCAL
+@PG
+def test_an_exclusion_change_queues_its_resync(stores, schema_source, monkeypatch):  # noqa: F811
+    out, trigger, table = excluded(schema_source, monkeypatch)
+    assert out["status"] == "done" or out["status"] == "excluded_resync", out
+    assert trigger.calls == [(BACKFILL_FLIGHT, {})]
+    assert queued(schema_source, table)[0][0] == "queued"
+
+
+@LOCAL
+@PG
+@pytest.mark.parametrize("outcome", [RuntimeError("no"), "refused", "cancelling"])
+def test_an_exclusion_change_whose_resync_is_not_queued_says_to_resync(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+    outcome,
+):
+    def ask(*args, **kwargs):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return [queue.Enqueued("t", 1, None, outcome, "why")]
+
+    out, trigger, table = excluded(schema_source, monkeypatch, ask=ask)
+    assert out["status"] == "failed" and "excluded columns changed" in out["detail"], out
+    assert out["next_steps"] == ['use the "Resync" action']
+    assert trigger.calls == []

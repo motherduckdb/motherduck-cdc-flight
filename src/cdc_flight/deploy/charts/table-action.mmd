@@ -12,7 +12,7 @@ flowchart TD
   claim --> outcome
   outcome -->|done| done(Done):::transform
   outcome -->|already| already
-  outcome -->|busy| busy(An apply run holds the table; retry):::transform
+  outcome -->|busy| busy(Another run holds it; retry):::transform
   outcome -->|refused| moved(Refused: no matching preview, or the table changed):::transform
   outcome -->|trigger| trigger[Start the backfill or compaction Flight]:::flight
   trigger --> done
