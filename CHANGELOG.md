@@ -14,6 +14,9 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   resync, 2 at a time by default (`CDC_LANES`, 1 to 4), each lane's smallest table first. The Dive shows a
   queued table's place in its lane, and a rebuild queue that stopped. A backfill Flight on an older release
   still starts one table, and the action says so.
+- **Why a backfill run failed.** `cdc_ops.backfill_runs` has a new `reason` column, NULL unless the run failed,
+  that separates failures a later run may get past (such as `stalled` or `infra`) from ones it would meet again
+  (such as `generation_failed` or `refused`). The values are in [docs/operations.md](docs/operations.md).
 - **New alerts:**
   - `wal_time_to_loss` (notify, under 24 h) and `wal_time_to_loss_page` (page, under 4 h): retained WAL is
     growing while ingest runs, at a rate that reaches the slot's WAL limit in that time;
