@@ -271,3 +271,23 @@ def test_a_cancel_that_stays_busy_changes_nothing(harness, monkeypatch):
     out = go(harness, preview_id=preview, **env)
     assert out["status"] == "busy", out
     assert [r[1] for r in requests(harness)] == ["queued"]
+
+
+@LOCAL
+@pytest.mark.xfail(strict=True, reason="the queue doesn't yet handle a mirror only apply set up")
+def test_cancel_on_a_mirror_no_backfill_has_initialized(stores, tmp_path):
+    """Apply made its narrower generations table; no backfill has run."""
+    h = Harness(stores, tmp_path)
+    caught_up_items(h)
+    queue.initialize(h.apply)
+    for command in ("backfill", "apply"):
+        h.log.execute("DELETE FROM {s}releases WHERE command=?", [command])
+        h.log.execute(
+            "INSERT INTO {s}releases (command,keyless_guard,recorded_at) "
+            "VALUES (?,?,current_timestamp)",
+            [command, QUEUE],
+        )
+    held_rebuild(h)
+    env = dict(action="cancel-rebuilds")
+    out = go(h, preview_id=dry(h, **env), **env)
+    assert out["status"] == "done", out
