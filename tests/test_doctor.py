@@ -1,0 +1,462 @@
+"""`cdc-flight-doctor` (core/ops/doctor.py): each check over a local cdc_ops and change log,
+the read-only guard, the exit codes, and one node on MotherDuck."""
+
+import datetime as dt
+import inspect
+import json
+
+import duckdb
+import pytest
+
+from cdc_flight import alert_view, cli, notifier
+from cdc_flight.core.ops import doctor, doctor_cli, ops, releases
+
+NOW = dt.datetime.now(dt.timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def _clock():
+    global NOW
+    NOW = dt.datetime.now(dt.timezone.utc)
+
+
+def ago(**kw):
+    return NOW - dt.timedelta(**kw)
+
+
+class Db:
+    def __init__(self, con):
+        self.con = con
+
+    def add(self, table, **cols):
+        marks = ", ".join("?" for _ in cols)
+        self.con.execute(
+            f"INSERT INTO cdc_ops.main.{table} ({', '.join(cols)}) VALUES ({marks})",
+            list(cols.values()),
+        )
+
+    def release(self, command, level=None, declared=None):
+        self.con.execute(
+            "INSERT INTO cdc_internal.s.releases (command, keyless_guard, not_deployed_by) "
+            "VALUES (?, ?, ?)",
+            [command, level, declared],
+        )
+
+    def run(self, source="s"):
+        return doctor.diagnose(self.con, source, "cdc_internal", "cdc_ops")
+
+    def check(self, check_id):
+        [found] = [c for c in self.run() if c.id == check_id]
+        return found
+
+
+def make_stores(con, database="cdc_internal", ops_database="cdc_ops"):
+    ops.Ops(con, None, None, ops_database)._schema({}, bootstrap=True)
+    alert_view.install(con, ops_database)
+    con.execute(
+        f"CREATE TABLE IF NOT EXISTS {ops_database}.main.alerts_heartbeat "
+        f"({notifier.NOTIFIER_TABLES['alerts_heartbeat']})"
+    )
+    con.execute(f"CREATE SCHEMA IF NOT EXISTS {database}.s")
+    con.execute(
+        f"CREATE TABLE IF NOT EXISTS {database}.s.releases (command VARCHAR PRIMARY KEY, "
+        "keyless_guard INTEGER, flight_id VARCHAR, recorded_at TIMESTAMPTZ, "
+        "not_deployed_by VARCHAR, not_deployed_at TIMESTAMPTZ)"
+    )
+
+
+@pytest.fixture
+def db(tmp_path):
+    con = duckdb.connect()
+    con.execute("SET TimeZone='UTC'")
+    for name in ("cdc_ops", "cdc_internal"):
+        con.execute(f"ATTACH '{tmp_path / name}.duckdb' AS {name}")
+    make_stores(con)
+    yield Db(con)
+    con.close()
+
+
+def heartbeat(db, at):
+    db.con.execute(
+        "INSERT OR REPLACE INTO cdc_ops.main.alerts_heartbeat (id, evaluated_at) "
+        "VALUES ('notifier', ?)",
+        [at],
+    )
+
+
+def healthy(db, beat=True):
+    """A source with nothing to report."""
+    db.add("flights", source_id="s", command="ingest", flight_id="f", written_at=ago(days=1))
+    db.add("flights", source_id="*", command="notify", flight_id="n", written_at=ago(days=1))
+    if beat:
+        heartbeat(db, ago(minutes=1))
+    db.add("ingest_runs", source_id="s", run_id="i1", written_at=ago(minutes=2), status="drained")
+    db.add("apply_runs", source_id="s", run_id="a1", written_at=ago(minutes=2), status="done")
+    db.add("apply_status", source_id="s", relation_id=1, run_id="a1", as_of=10,
+           table_name="public.t", state="live")  # fmt: skip
+    for command in releases.LOG_READERS:
+        db.release(command, releases.STAMP[command])
+
+
+def test_a_healthy_source_exits_zero(db):
+    healthy(db)
+    checks = db.run()
+    assert {c.id: c.state for c in checks if c.state in (doctor.PROBLEM, doctor.UNCHECKED)} == {}
+    assert doctor.exit_code(checks) == 0
+    text = doctor.as_text("s", checks)
+    assert "every table is live (1)" in text and "Not checked by this command:" in text
+    body = json.loads(json.dumps(doctor.as_json("s", checks)))
+    assert body["v"] == 1 and {c["id"] for c in body["checks"]} >= {"alerts", "notifier", "tables"}
+
+
+def test_an_open_alert_is_a_problem_and_a_digest_one_a_note(db):
+    healthy(db)
+    db.add("apply_status", source_id="s", relation_id=2, run_id="a1", as_of=10,
+           table_name="public.bad", state="needs_action")  # fmt: skip
+    found = db.check("alert:table_needs_action")
+    assert found.state == doctor.PROBLEM and found.next_step
+    assert doctor.exit_code(db.run()) == 2
+    db.add("schema_changes", source_id="s", table_name="public.t", written_at=NOW, code="widened",
+           detail="a column widened", effect="nothing to do.")  # fmt: skip
+    assert db.check("alert:schema_followed").state == doctor.NOTE
+
+
+def test_the_tables_check_reads_the_rows_the_view_reads(db):
+    healthy(db)
+    for relation, name, run, as_of, state, code in (
+        (2, "public.stale", "a0", 5, "needs_action", None),
+        (3, "public.removed", "a1", 10, "removed", "removed"),
+        (4, "public.bad", "a1", 10, "needs_action", None),
+    ):
+        db.add("apply_status", source_id="s", relation_id=relation, run_id=run, as_of=as_of,
+               table_name=name, state=state, hold_code=code)  # fmt: skip
+    raised = [
+        r[0]
+        for r in db.con.execute(
+            "SELECT table_name FROM cdc_ops.main.alerts WHERE rule = 'table_needs_action'"
+        ).fetchall()
+    ]
+    assert raised == ["public.bad"]
+    found = db.check("tables")
+    assert [r["table_name"] for r in found.details] == raised
+    assert found.state == doctor.NOTE and "public.bad needs_action" in found.summary
+
+
+@pytest.mark.parametrize(
+    "check_id, table, own",
+    [
+        ("last_ingest_run", "ingest_runs", {}),
+        ("last_apply_run", "apply_runs", {}),
+        ("last_backfill_run", "backfill_runs", {}),
+        ("last_compaction_run", "compaction_status", {}),
+        ("last_preflight_run", "preflight_status", {}),
+    ],
+)
+def test_the_newest_run_that_is_not_busy_decides(db, check_id, table, own):
+    healthy(db)
+    for t in ("ingest_runs", "apply_runs"):
+        db.con.execute(f"DELETE FROM cdc_ops.main.{t}")
+    assert db.check(check_id).state == doctor.NOTE  # none recorded
+    db.add(table, source_id="s", run_id="r1", written_at=ago(minutes=5), status="failed", **own)
+    found = db.check(check_id)
+    assert (
+        found.state == doctor.PROBLEM
+        and "run: failed, 5 min ago" in found.summary
+        and found.next_step
+    )
+    if table in ("ingest_runs", "apply_runs", "backfill_runs"):
+        db.add(table, source_id="s", run_id="r2", written_at=ago(minutes=1), status="busy")
+        assert db.check(check_id).state == doctor.PROBLEM
+    if table == "apply_runs":  # a table's row isn't the run's
+        db.add(
+            table, source_id="s", run_id="r3", written_at=NOW, status="done", table_name="public.t"
+        )
+        assert db.check(check_id).state == doctor.PROBLEM
+
+
+def test_an_unknown_status_is_never_ok(db):
+    healthy(db)
+    db.add("ingest_runs", source_id="s", run_id="r9", written_at=NOW, status="something new")
+    assert db.check("last_ingest_run").state == doctor.NOTE
+
+
+def test_a_rebuild_is_a_note(db):
+    healthy(db)
+    db.add("backfill_status", source_id="s", generation_id="g0", table_name="public.t",
+           state="snapshotting", created_at=ago(days=2))  # fmt: skip
+    db.add("backfill_status", source_id="s", generation_id="g1", table_name="public.t",
+           state="published", created_at=ago(days=1))  # fmt: skip
+    assert db.check("rebuilds").state == doctor.OK
+    db.add("backfill_status", source_id="s", generation_id="g2", table_name="public.t",
+           state="catching_up", chunks=3, chunks_total=9, created_at=NOW)  # fmt: skip
+    found = db.check("rebuilds")
+    assert found.state == doctor.NOTE and "catching_up (chunk 3 of about 9)" in found.summary
+
+
+def test_muted_and_disabled_rules_are_named(db):
+    healthy(db)
+    assert not [c for c in db.run() if c.id == "muted_rules"]
+    db.add("alert_settings", source_id="s", rule="slot_lost", enabled=False)
+    db.add("alert_settings", source_id="*", rule="*", muted_until=NOW + dt.timedelta(hours=1))
+    db.add("alert_settings", source_id="s", rule="new_epoch", muted_until=ago(hours=1))
+    found = db.check("muted_rules")
+    assert found.state == doctor.NOTE
+    assert "slot_lost (disabled)" in found.summary and "every rule (muted)" in found.summary
+    assert "new_epoch" not in found.summary
+
+
+def test_the_notifier(db):
+    healthy(db, beat=False)
+    assert db.check("notifier").state == doctor.PROBLEM  # deployed, never evaluated
+    heartbeat(db, ago(minutes=20))
+    assert "20 min ago" in db.check("notifier").summary
+    heartbeat(db, ago(minutes=1))
+    assert db.check("notifier").state == doctor.OK
+    db.con.execute("DELETE FROM cdc_ops.main.flights WHERE command = 'notify'")
+    assert db.check("notifier").state == doctor.NOTE
+
+
+def test_release_levels_name_what_waits(db):
+    healthy(db)
+    db.con.execute("UPDATE cdc_internal.s.releases SET keyless_guard = 7 WHERE command = 'apply'")
+    db.con.execute("DELETE FROM cdc_internal.s.releases WHERE command IN ('ingest', 'epoch')")
+    db.release("epoch", declared="deploy")
+    found = db.check("release_levels")
+    assert found.state == doctor.NOTE and doctor.exit_code(db.run()) == 0
+    assert found.details == ["apply (level 7)", "ingest (no level recorded)"]
+    assert "soft deletes" in found.summary
+
+
+def test_an_older_view_and_no_view_are_unchecked(db, monkeypatch):
+    healthy(db)
+    monkeypatch.setattr(alert_view, "VERSION", alert_view.VERSION + 1)
+    assert db.check("alerts_view").state == doctor.UNCHECKED
+    assert doctor.exit_code(db.run()) == 3
+    monkeypatch.setattr(alert_view, "VERSION", alert_view.VERSION - 2)
+    assert db.check("alerts_view").state == doctor.NOTE
+    db.con.execute("DROP VIEW cdc_ops.main.alerts")
+    assert db.check("alerts").state == doctor.UNCHECKED
+
+
+def test_an_unreadable_input_never_reads_ok_and_stops_nothing(db):
+    healthy(db)
+    db.con.execute("DROP TABLE cdc_internal.s.releases")
+    db.con.execute("ALTER TABLE cdc_ops.main.backfill_status DROP COLUMN chunks")
+    db.con.execute("DROP TABLE cdc_ops.main.sources")
+    db.con.execute("CREATE TABLE cdc_ops.main.sources (other INTEGER)")
+    checks = {c.id: c for c in db.run()}
+    assert checks["release_levels"].state == doctor.UNCHECKED
+    assert checks["rebuilds"].state == doctor.UNCHECKED
+    assert checks["source"].state == doctor.UNCHECKED and "sources" in checks["source"].summary
+    assert checks["last_ingest_run"].state == doctor.OK
+
+
+def test_the_sources_it_knows(db):
+    db.add("flights", source_id="s", command="ingest", flight_id="f", written_at=NOW)
+    assert db.run()  # deployed, never ran
+    with pytest.raises(doctor.UnknownSource) as exc:
+        db.run("other")
+    assert exc.value.known == ["s"]
+    with pytest.raises(SystemExit, match="no source other .* known sources: s"):
+        doctor_cli.run(db.con, "other", "cdc_internal", "cdc_ops")
+
+
+@pytest.mark.parametrize("how", ["tombstone", "lifecycle"])
+def test_a_deleted_source_gets_one_note(db, how):
+    if how == "tombstone":
+        db.add("deleted_sources", source_id="s", deleted_at=NOW)
+    else:
+        db.add("ingest_status", source_id="s", lifecycle="deleting_or_deleted")
+    [check] = db.run()
+    assert check.state == doctor.NOTE and "deleted" in check.summary
+    assert doctor_cli.run(db.con, "s", "cdc_internal", "cdc_ops")[0] == 0
+
+
+def test_an_unchecked_line_names_its_check(db, monkeypatch):
+    healthy(db)
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("a connection string that must not print")
+
+    monkeypatch.setattr(doctor.Source, "rows", broken)
+    monkeypatch.setattr(doctor, "read", broken)
+    monkeypatch.setattr(doctor, "known_source", lambda src: (True, False, []))
+    text = doctor.as_text("s", db.run())
+    for name in doctor.NAMES.values():
+        assert f"{name} could not be checked (RuntimeError)" in text
+    assert "connection string" not in text
+
+
+@pytest.mark.parametrize(
+    "interval_s, minutes, state",
+    [
+        (3600, 20, doctor.OK),
+        (3600, 181, doctor.PROBLEM),
+        (180, 16, doctor.PROBLEM),
+        (None, 14, doctor.OK),
+        (None, 90, doctor.NOTE),  # an uneven schedule: how long is too long isn't known
+    ],
+)
+def test_the_notifier_is_judged_by_its_schedule(db, interval_s, minutes, state):
+    healthy(db, beat=False)
+    db.con.execute(
+        "UPDATE cdc_ops.main.flights SET interval_s = ? WHERE command = 'notify'", [interval_s]
+    )
+    heartbeat(db, ago(minutes=minutes))
+    assert db.check("notifier").state == state
+
+
+def test_page_alerts_print_before_notify_alerts(db):
+    healthy(db)
+    db.add("apply_status", source_id="s", relation_id=2, run_id="a1", as_of=10,
+           table_name="public.bad", state="needs_action")  # fmt: skip
+    db.add("ingest_status", source_id="s", slots_as_of=int(NOW.timestamp() * 1e6),
+           slots=json.dumps([{"v": 1, "name": "x", "is_current": True, "wal_status": "lost"}]))  # fmt: skip
+    ids = [c.id for c in db.run() if c.id.startswith("alert:")]
+    assert ids.index("alert:slot_lost") < ids.index("alert:table_needs_action")
+
+
+def test_a_failed_preflight_outdated_by_ingest_is_a_note(db):
+    healthy(db)  # ingest succeeded 2 minutes ago
+    db.add("preflight_status", source_id="s", run_id="p", written_at=ago(days=30), status="failed")
+    assert db.check("last_preflight_run").state == doctor.NOTE
+    db.con.execute("UPDATE cdc_ops.main.preflight_status SET written_at = ?", [ago(minutes=1)])
+    assert db.check("last_preflight_run").state == doctor.PROBLEM
+
+
+def test_the_status_database_default_follows_the_flights(monkeypatch):
+    seen = []
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "x")
+    monkeypatch.setenv("CDC_OPS_DATABASE", "my_ops")
+
+    def connect(database, ops_database):
+        seen.append(ops_database)
+        raise RuntimeError
+
+    monkeypatch.setattr(doctor_cli, "connect", connect)
+    with pytest.raises(SystemExit, match="status database my_ops"):
+        doctor_cli.main(["--source", "s"])
+    assert seen == ["my_ops"]
+
+
+def contents(con):
+    tables = con.execute(
+        "SELECT database_name, schema_name, table_name FROM duckdb_tables() ORDER BY ALL"
+    ).fetchall()
+    views = con.execute("SELECT view_name, sql FROM duckdb_views() WHERE NOT internal").fetchall()
+    rows = "SELECT COLUMNS(*)::VARCHAR FROM {}.{}.{}"
+    return views, {t: sorted(map(repr, con.execute(rows.format(*t)).fetchall())) for t in tables}
+
+
+def test_it_changes_nothing(db):
+    healthy(db)
+    before = contents(db.con)
+    db.run()
+    assert contents(db.con) == before
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "WITH x AS (SELECT 1) DELETE FROM t WHERE i IN (FROM x)",
+        "SELECT 1; INSERT INTO t VALUES (9)",
+        "UPDATE t SET i = 2",
+        "ATTACH 'x.duckdb'",
+        "EXPLAIN ANALYZE DELETE FROM t",
+    ],
+)
+def test_anything_but_one_select_is_refused(sql):
+    con = duckdb.connect()
+    con.execute("CREATE TABLE t AS SELECT 1 AS i")
+    with pytest.raises(doctor.ReadOnlyError):
+        doctor.read(con, sql)
+    assert con.execute("SELECT i FROM t").fetchall() == [(1,)]
+    assert doctor.read(con, "SELECT i FROM t WHERE i = ?", [1]) == [{"i": 1}]
+
+
+def test_the_command_connects_to_motherduck_without_saving_attachments(monkeypatch):
+    calls = []
+
+    class Con:
+        def execute(self, sql):
+            calls.append(sql)
+
+    monkeypatch.setattr(
+        doctor_cli.duckdb, "connect", lambda address: calls.append(address) or Con()
+    )
+    doctor_cli.connect("cdc_internal", "cdc_ops")
+    assert calls == [
+        "md:cdc_ops?attach_mode=single",
+        "SET TimeZone='UTC'",
+        "ATTACH IF NOT EXISTS 'md:cdc_internal' AS \"cdc_internal\"",
+    ]
+
+
+@pytest.mark.parametrize("argv", [["--nope"], ["--source"], ["--source", "Bad-Id"]])
+def test_a_usage_error_exits_one_not_two(argv, capsys):
+    with pytest.raises(SystemExit) as exc:
+        doctor_cli.main(argv)
+    assert isinstance(exc.value.code, str)  # a message: Python exits 1
+
+
+def test_no_token_never_opens_a_browser(monkeypatch):
+    monkeypatch.delenv("MOTHERDUCK_TOKEN", raising=False)
+    monkeypatch.delenv("motherduck_token", raising=False)
+    monkeypatch.setattr(doctor_cli.duckdb, "connect", lambda *a: pytest.fail("connected"))
+    with pytest.raises(SystemExit, match="MOTHERDUCK_TOKEN is required"):
+        doctor_cli.main(["--source", "s"])
+
+
+def test_preflight_statuses_are_the_ones_preflight_records():
+    source = inspect.getsource(cli.main)
+    for status, written in (
+        ("ready", 'or "ready"'),
+        ("failed", 'status="failed"'),
+        ("waiting_for_primary", 'status="waiting_for_primary"'),
+    ):
+        assert status in doctor.PREFLIGHT_HEALTH and written in source
+
+
+@pytest.mark.parametrize("stores", ["motherduck"], indirect=True)
+def test_doctor_reads_a_source_on_motherduck(stores, capsys):
+    """The command's own connection and queries, with the second database attached."""
+    store = stores[0]
+    database, ops_database = store.database.strip('"'), store.mirror_database.strip('"')
+    make_stores(store.con, database, ops_database)
+    add = f"INSERT INTO {ops_database}.main."
+    store.con.execute(
+        add + "flights (source_id, command, flight_id, written_at) "
+        "VALUES ('s', 'ingest', 'f', current_timestamp)"
+    )
+    store.con.execute(
+        add + "ingest_runs (source_id, run_id, written_at, status) "
+        "VALUES ('s', 'i1', current_timestamp, 'failed')"
+    )
+    store.con.execute(
+        f"INSERT OR IGNORE INTO {database}.s.releases (command, keyless_guard) VALUES ('apply', 1)"
+    )
+    before = store.con.execute(f"SELECT count(*) FROM {ops_database}.main.ingest_runs").fetchone()
+    con = doctor_cli.connect(database, ops_database)
+    try:
+        code, out = doctor_cli.run(con, "s", database, ops_database, as_json=True)
+    finally:
+        con.close()
+    checks = {c["id"]: c for c in json.loads(out)["checks"]}
+    assert code == 2 and checks["last_ingest_run"]["state"] == doctor.PROBLEM
+    assert not [c for c in checks.values() if c["state"] == doctor.UNCHECKED], checks
+    assert checks["release_levels"]["state"] == doctor.NOTE
+    after = store.con.execute(f"SELECT count(*) FROM {ops_database}.main.ingest_runs").fetchone()
+    assert after == before
+    # A missing database is an error or unchecked release levels, and is never created.
+    missing = database + "_absent"
+    with pytest.raises(Exception):
+        doctor_cli.connect(database, missing)
+    con = doctor_cli.connect(missing, ops_database)
+    try:
+        con_checks = doctor.diagnose(con, "s", missing, ops_database)
+    finally:
+        con.close()
+    assert [c.state for c in con_checks if c.id == "release_levels"] == [doctor.UNCHECKED]
+    assert "could not attach" in capsys.readouterr().err
+    names = store.con.execute("SELECT alias FROM MD_ALL_DATABASES()").fetchall()
+    assert (missing,) not in names
