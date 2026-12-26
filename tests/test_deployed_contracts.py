@@ -43,7 +43,9 @@ SSH = dict(
 # view version 6) and the notifier's digest header left event rules out of its counts.
 # Changed by alerts view version 7 (audited recoveries, crashed backfills) and the notifier's retry
 # margin and longer run listing; one notifier redeploy.
-NOTIFIER_SOURCE_SHA256 = "a8bf411e211115faf98aab85cf35a73516a31de815a87bce20d70aa70a0d647f"
+# Changed again in 0.6.0 when ops_schema lost the unreleased cdc_ops.backfill_lanes table: only the
+# embedded ops_schema differs; still that release's one notifier redeploy.
+NOTIFIER_SOURCE_SHA256 = "7c8e476293ab34191abb6f26f69a30364fb0703fb2da84058490f255f3cd0d13"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"
