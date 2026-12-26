@@ -33,6 +33,10 @@ test('a blocked table without its unit can\'t be quarantined; retry sends none',
 test('each state offers what applies and says why the rest don\'t', () => {
   assert.deepEqual(names(fixOptions(t({ kind: 'paused', state: 'paused' }))), ['Resume *', 'Quarantine (na)', 'Resync', 'Remove']);
   assert.deepEqual(names(fixOptions(t({ kind: 'rebuild_failed', state: 'needs_resync' }))), ['Retry (na)', 'Quarantine (na)', 'Resync *', 'Remove']);
+  // a failed first copy has no replica: "Resync" would be refused
+  for (const state of [null, 'not_started']) {
+    assert.deepEqual(names(fixOptions(t({ kind: 'rebuild_failed', state }))), ['Retry (na)', 'Quarantine (na)', 'Resync (na)', 'Remove']);
+  }
   assert.deepEqual(names(fixOptions(t({ kind: 'rebuilding', state: 'needs_resync' }))), ['Retry (na)', 'Quarantine (na)', 'Resync (na)', 'Remove']);
   assert.deepEqual(names(fixOptions(t({ kind: 'queued', state: 'needs_resync' }))), ['Retry (na)', 'Quarantine (na)', 'Resync *', 'Remove']);
   assert.deepEqual(names(fixOptions(t({}))), ['Retry (na)', 'Quarantine (na)', 'Resync', 'Pause', 'Remove']);

@@ -145,7 +145,7 @@ export const NEXT: Record<string, string> = {
 
 /** A backfill start triggered but hasn't begun (APPROVED, user 2026-12-12), once per table. */
 export const backfillUnconfirmed = (table: string) =>
-  `The backfill of the table ${table} hasn’t started yet. If it doesn’t start within the hour, use the "Resync" action on it.`;
+  `The backfill of the table ${table} hasn’t started yet. If it doesn’t start within the hour, ask the agent to run the "Start first copy" action on it.`;
 
 /** A done setup while start's backfills copy its tables (APPROVED, user 2026-12-15). */
 export const backfillProgress = (n: number, m: number) =>

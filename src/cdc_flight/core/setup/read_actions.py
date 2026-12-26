@@ -451,7 +451,7 @@ def lanes_of(tables):
 # run that couldn't claim its table's generation ends "busy" and nothing triggers it again.
 BACKFILL_UNCONFIRMED = (
     "The backfill of the table {table} hasn't started yet. If it doesn't start within the hour, "
-    'use the "Resync" action on it.'
+    'ask the agent to run the "Start first copy" action on it.'
 )
 
 
@@ -490,6 +490,11 @@ BACKFILL_COPIED = "The table {table} is copied."
 BACKFILL_FAILED = (
     'The backfill of the table {table} failed: {error}. Use the "Resync" action on it to try again.'
 )
+# A table with no replica yet: "Resync" is refused (resync_check), "Start first copy" isn't.
+BACKFILL_FIRST_FAILED = (
+    "The backfill of the table {table} failed: {error}. Ask the agent to run the "
+    '"Start first copy" action on it to try again.'
+)
 # A done setup while start's backfills copy its tables (approved 2026-12-15): the Dive's
 # backfillProgress (dive/src/setup/text.ts), under the same condition.
 BACKFILL_PROGRESS = "Setup is done. The backfills are copying the tables: {n} of {m} copied."
@@ -508,8 +513,9 @@ ENDED_GENERATION = ("failed", "abandoned")
 
 def backfill_states(tables, seen, unconfirmed):
     """Each of start's tables (plan order) with its state and owner line. `seen`: table ->
-    {copied, state, chunks, chunks_total, run_status, error}, from its newest generation (the
-    Dive's setupStatus and tableStatus rules). `unconfirmed`: the lane rule's tables.
+    {copied, state, chunks, chunks_total, run_status, error, mirrored}, from its newest
+    generation (the Dive's setupStatus and tableStatus rules) and whether apply_status shows a
+    replica of it. `unconfirmed`: the lane rule's tables.
 
     copied (any generation published, or later replaced) wins. Then the newest generation:
     running is copying (n of ~m chunks, m never below n; a read replica's wait in its place)
@@ -539,7 +545,8 @@ def backfill_states(tables, seen, unconfirmed):
         elif gen in ENDED_GENERATION:
             error = (row.get("error") or "").strip().split("\n", 1)[0].strip().rstrip(".")
             error = error or "unknown error"
-            state, text = "failed", BACKFILL_FAILED.format(table=table, error=error)
+            failed = BACKFILL_FAILED if row.get("mirrored") else BACKFILL_FIRST_FAILED
+            state, text = "failed", failed.format(table=table, error=error)
         elif table in unconfirmed:
             state, text = "not_started", BACKFILL_UNCONFIRMED.format(table=table)
         else:
