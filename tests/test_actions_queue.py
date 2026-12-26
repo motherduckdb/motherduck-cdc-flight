@@ -279,7 +279,6 @@ def test_a_cancel_that_stays_busy_changes_nothing(harness, monkeypatch):
 
 
 @LOCAL
-@pytest.mark.xfail(strict=True, reason="the queue doesn't yet handle a mirror only apply set up")
 def test_cancel_on_a_mirror_no_backfill_has_initialized(stores, tmp_path):
     """Apply made its narrower generations table; no backfill has run."""
     h = Harness(stores, tmp_path)
