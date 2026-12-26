@@ -300,11 +300,12 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      each passing the tables still waiting in its lane to the next run as a setting (`CDC_BACKFILL_QUEUE`, at
      most 64 KB, so start refuses a source whose tables wouldn't fit), and a run that is killed hands
      nothing on. The queue replaces that: one request row per table in the source's mirror database (its
-     `_cdc` schema, next to the generations, so a claim and a generation start commit together), one limit
-     on running backfills per source for Setup and every action, and the apply Flight restarting the queue
-     after a lost run. The module, the request link on each generation and the reason a backfill ended are
-     on main with no callers; the worker, the apply wakeup, the actions and Setup follow, and release
-     level 10 turns it on for a source.
+     `_cdc` schema, next to the generations, so a request is linked to its generation in the transaction
+     that starts it), one limit on running backfills per source for Setup and every action, and the apply
+     Flight restarting the queue after a lost run. On main: the queue module and the link from a request to
+     its generation, neither used yet, and the reason a failed or abandoned backfill ended, which every
+     backfill now records on its generation. The worker, the apply wakeup, the actions and Setup follow,
+     and release level 10 turns the queue on for a source.
 
 19. **Pluggable sources** (0.4.0, released 2026-12-05), then **MySQL as a source** (a later release).
    - **0.4.0:** the code splits into a core and source adapters, with no behaviour change for PostgreSQL.
