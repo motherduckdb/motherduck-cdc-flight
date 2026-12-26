@@ -28,7 +28,7 @@ export const RUNBOOK: RunbookRow[] = [
   { status: 'Needs action (a failed batch)', means: meaning('blocked'), first: 'Retry', other: 'Quarantine (rows in that batch may be wrong or missing until you use the "Resync" action), Resync, Remove', kind: 'blocked' },
   { status: 'Paused', means: meaning('paused'), first: 'Resume', other: 'Remove', kind: 'paused' },
   { status: 'Needs resync', means: meaning('needs_resync'), first: 'Resync', other: 'Remove', kind: 'needs_resync' },
-  { status: 'Rebuilding / rebuild failed', means: `${meaning('rebuilding')} ${meaning('rebuild_failed')}`, first: 'Wait; if the rebuild failed, Resync', other: 'The "Resync" action starts again: chunks done so far are discarded' },
+  { status: 'Rebuilding / rebuild failed', means: `${meaning('rebuilding')} ${meaning('rebuild_failed')}`, first: 'Wait; if the rebuild failed, Resync (a table with no replica yet: ask the agent for Start first copy)', other: 'The "Resync" action starts again: chunks done so far are discarded' },
   { status: 'Queued', means: meaning('queued'), first: 'Resync all queued tables (Source page)', other: '' },
   { status: 'Stale / Waiting', means: `${meaning('stale')} ${meaning('waiting')}`, first: 'No table action: the cause shows on the source', other: '' },
   { status: 'Not enabled', means: meaning('not_enabled'), first: 'Enable', other: '', kind: 'not_enabled' },

@@ -10,6 +10,8 @@ with one action after a recovery, and follows some schema changes without a resy
 source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the
 operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 
+- **Setup's status no longer suggests "Resync" where it is refused.** A backfill that never started, or a failed
+  first copy, has no replica table: the status and the Dive now name the "Start first copy" action for those.
 - **"Resync all queued tables" replaces "Resync next queued table".** It rebuilds every table that needs a
   resync, 2 at a time by default (`CDC_LANES`, 1 to 4), each lane's smallest table first. The Dive shows a
   queued table's place in its lane, and a rebuild queue that stopped. A backfill Flight on an older release

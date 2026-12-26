@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cueSpec, finishRecovery, fixOptions } from './fixes.ts';
+import { help } from './model.ts';
 import type { TableRow } from './model.ts';
 
 const t = (o: Partial<TableRow>): TableRow => ({
@@ -33,6 +34,8 @@ test('a blocked table without its unit can\'t be quarantined; retry sends none',
 test('each state offers what applies and says why the rest don\'t', () => {
   assert.deepEqual(names(fixOptions(t({ kind: 'paused', state: 'paused' }))), ['Resume *', 'Quarantine (na)', 'Resync', 'Remove']);
   assert.deepEqual(names(fixOptions(t({ kind: 'rebuild_failed', state: 'needs_resync' }))), ['Retry (na)', 'Quarantine (na)', 'Resync *', 'Remove']);
+  assert.match(help(t({ kind: 'rebuild_failed', state: null })), /first copy stopped/);
+  assert.match(help(t({ kind: 'rebuild_failed', state: 'needs_resync' })), /keeps the data it had before/);
   // a failed first copy has no replica: "Resync" would be refused
   for (const state of [null, 'not_started']) {
     assert.deepEqual(names(fixOptions(t({ kind: 'rebuild_failed', state }))), ['Retry (na)', 'Quarantine (na)', 'Resync (na)', 'Remove']);
