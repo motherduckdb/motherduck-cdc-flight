@@ -129,6 +129,7 @@ NOT_DUCKDB = {
     "src/cdc_flight/sources/postgres/ca.py": {"atexit"},
     "src/cdc_flight/deploy/deploy_flights.py": {"md"},  # the MotherDuck API client
     "src/cdc_flight/deploy/deploy_notifier.py": {"md"},
+    "scripts/fence_actor.py": {"store"},  # Store.sql, our own
     "src/cdc_flight/store.py": {"self"},  # Store.sql, our own
     "tests/ci_shard.py": {"config.pluginmanager"},
     "tests/conftest.py": {"config.pluginmanager"},
@@ -140,6 +141,7 @@ NOT_DUCKDB = {
     "tests/test_arrow_spool.py": {"arrow", "log", "parquet", "self.con", "super()"},
     "tests/test_backfill2_pg.py": {"log"},
     "tests/test_benchmark.py": {"s"},  # Store
+    "tests/test_claim_guard.py": {"self.store"},  # Store.sql
     "tests/test_delete_source.py": {"fresh"},
     "tests/test_deploy_flights.py": {"md"},
     "tests/test_epoch.py": {"IngestLog(h.store.con, h.ingest_config)", "expecting_one", "fresh"},

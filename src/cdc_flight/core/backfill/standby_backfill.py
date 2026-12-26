@@ -193,7 +193,9 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
         if deadline is not None:
             size = snap.size(gen["relation_id"])
             if time.monotonic() + size / ab.COPY_RATE > deadline:
-                raise GenerationFailed("the copy can't finish in this run: use start-from-log")
+                raise GenerationFailed(
+                    "the copy can't finish in this run: use start-from-log", code="copy_too_long"
+                )
         # Row-level security (row_security.py): the checks run on backfill.pg (the same
         # server, autocommit: current catalogs), not on the import's older snapshot. The
         # post-check runs before finish_scan, so a change mid-copy never sets scan_done
@@ -228,11 +230,16 @@ def append_copy(backfill, table, gen, token, *, deadline=None, fault=None):
         if faults.recovery_conflict(exc, snap.session if snap is not None else None):
             raise GenerationFailed(
                 "the snapshot copy was cancelled by a recovery conflict or a lost connection "
-                "on the standby; resync, or raise max_standby_streaming_delay"
+                "on the standby; resync, or raise max_standby_streaming_delay",
+                code="connection_lost",
             ) from exc
-        raise GenerationFailed(f"snapshot copy failed: {type(exc).__name__}") from exc
+        raise GenerationFailed(
+            f"snapshot copy failed: {type(exc).__name__}", code="connection_lost"
+        ) from exc
     except ab.DATA_ERRORS as exc:
-        raise GenerationFailed(f"{type(exc).__name__} in the snapshot copy") from exc
+        raise GenerationFailed(
+            f"{type(exc).__name__} in the snapshot copy", code="data_error"
+        ) from exc
     finally:
         if snap is not None:
             snap.close()  # each of its connections, errors ignored

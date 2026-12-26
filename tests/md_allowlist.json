@@ -184,6 +184,16 @@
     "reason": "Type widening: ALTER SET DATA TYPE, MERGE and checkpoint commit or roll back as one MotherDuck transaction."
   },
   {
+    "nodeid": "tests/test_claim_guard.py::test_one_guard_row_holds_the_slot_limit_and_one_claim_per_request[motherduck]",
+    "observed_seconds": 5.9,
+    "reason": "A queue claim's guard row holds its slot limit against a second MotherDuck client."
+  },
+  {
+    "nodeid": "tests/test_claim_guard.py::test_writes_a_fence_must_not_use[motherduck]",
+    "observed_seconds": 5.74,
+    "reason": "RETURNING, DELETE and unchanged-value writes that skip conflict detection on MotherDuck."
+  },
+  {
     "nodeid": "tests/test_backfill_queue_md.py::test_two_claims_cannot_both_take_the_last_slot[motherduck]",
     "observed_seconds": 10.14,
     "reason": "Two processes claiming at the limit: the queue's guard row holds the slot limit."

@@ -318,7 +318,7 @@ INVENTORY: Mapping[str, Site] = {
     "core.backfill.queue:_take": Site((), "out_of_scope", 1),
     "core.backfill.queue:link": Site((), "out_of_scope", 1),
     "core.backfill.queue:cancel.mark": Site((), "out_of_scope", 1),
-    "core.backfill.queue:ender.end": Site((), "out_of_scope", 1),
+    "core.backfill.generations:record_failure": Site((), "out_of_scope", 1),
 }
 
 
