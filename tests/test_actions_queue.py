@@ -298,9 +298,43 @@ def test_cancel_on_a_mirror_no_backfill_has_initialized(stores, tmp_path):
 def test_resync_next_passes_over_a_table_with_a_queued_rebuild(harness):
     held_rebuild(harness)
     out = go(harness, action="resync-all", dry_run="1")
-    assert out["status"] == "already", out
-    assert out["detail"] == action_flight.ALL_QUEUED, out
+    assert out["status"] == "already" and out["detail"] == action_flight.ALL_QUEUED, out
     needs_resync(harness, "public.other", 2)
     out = go(harness, action="resync-all", dry_run="1")
     assert out["status"] == "would" and out["table"] == "public.other", out
     assert out["remaining"] == 0
+
+
+@LOCAL
+def test_resync_next_asks_again_for_a_blocked_table(harness):
+    held_rebuild(harness)
+    mirror_sql(harness, "UPDATE {m}backfill_requests SET state='blocked'")
+    env = dict(action="resync-all")
+    trigger = Trigger()
+    out = go(harness, trigger=trigger, preview_id=dry(harness, **env), **env)
+    assert out["status"] == "done" and out["detail"].startswith("queued again: "), out
+    assert out["remaining"] == 0 and [r[1] for r in requests(harness)] == ["queued"]
+    assert out["next_steps"] == [], out
+    assert trigger.calls == [(BACKFILL_FLIGHT, {"CDC_BACKFILL_WORKER": "1"})]
+
+
+@LOCAL
+def test_resync_next_names_neither_a_queued_nor_a_held_table(harness):
+    held_rebuild(harness)
+    needs_resync(harness, "public.other", 2)
+    harness.log.execute(
+        "UPDATE {s}tables SET held_reason='dropped' WHERE relation_id=?",
+        [rel(harness, "public.other")],
+    )
+    out = go(harness, action="resync-all", dry_run="1")
+    assert out["status"] == "already" and out["detail"] == action_flight.ALL_QUEUED, out
+
+
+@LOCAL
+def test_resync_next_says_to_run_again_while_tables_remain(harness):
+    queue_on(harness)
+    needs_resync(harness, "public.items", 1)
+    needs_resync(harness, "public.other", 2)
+    env = dict(action="resync-all")
+    out = go(harness, preview_id=dry(harness, **env), **env)
+    assert out["status"] == "done" and out["next_steps"] == ["resync-all again"], out

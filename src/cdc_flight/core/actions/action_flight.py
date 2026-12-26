@@ -593,9 +593,22 @@ BUSY_QUEUE = "the rebuild queue is busy; nothing changed, so run the action agai
 
 
 def queued_resync(
-    apply, inputs, owner, ask, *, relation_id, observed, what, run_id, actor, trigger, run
+    apply,
+    inputs,
+    owner,
+    ask,
+    *,
+    relation_id,
+    observed,
+    what,
+    run_id,
+    actor,
+    trigger,
+    run,
+    steps,
+    **extra,
 ):
-    """The real run of resync or start-snapshot with the queue: spend the preview and store
+    """The real run of resync, resync-all's one table or start-snapshot with the queue: spend the preview and store
     the request in one mirror transaction, then start one backfill run to claim it."""
     table, shown = inputs.table, _shown(observed)
     previews = f"table:{apply.config.mirror_database}._cdc.previews"
@@ -621,25 +634,27 @@ def queued_resync(
     except Refused as exc:
         run.step("outcome", "ok", branch="refused")
         run.step("moved", "ok")
-        return _out(inputs, ActionResult("refused", table, str(exc), [], shown), run_id)
+        return _out(inputs, ActionResult("refused", table, str(exc), [], shown), run_id, **extra)
     except duckdb.TransactionException:
         run.step("outcome", "ok", branch="busy")
         run.step("busy", "ok")
-        return _out(inputs, ActionResult("busy", table, BUSY_QUEUE, [], shown), run_id)
+        return _out(inputs, ActionResult("busy", table, BUSY_QUEUE, [], shown), run_id, **extra)
     item = stored["item"]
     if item.outcome == "running_native":
         run.step("outcome", "ok", branch="already")
         run.step("already", "ok")
         detail = RUNNING_NATIVE.format(table=table)
-        return _out(inputs, ActionResult("already", table, detail, [], shown), run_id)
+        return _out(inputs, ActionResult("already", table, detail, [], shown), run_id, **extra)
     if item.outcome == "already_running":
         run.step("outcome", "ok", branch="already")
         run.step("already", "ok")
-        return _out(inputs, ActionResult("already", table, ALREADY_RUNNING, [], shown), run_id)
+        return _out(
+            inputs, ActionResult("already", table, ALREADY_RUNNING, [], shown), run_id, **extra
+        )
     run.step("outcome", "ok", branch="trigger")
     run.step("trigger", "running", flight="backfill")
     detail = QUEUED[item.outcome].format(what=what)
-    extra = {}
+    started_extra = {}
     try:
         started, number = trigger(owner.backfill_flight, dict(QUEUE_WORKER_CONFIG))
     except Exception as exc:
@@ -647,9 +662,10 @@ def queued_resync(
         detail += NOT_STARTED
     else:
         run.step("trigger", "ok", flight="backfill", run=number if number is not None else 0)
-        extra["triggered"] = dict(flight="backfill", run_id=started, run_number=number)
+        started_extra["triggered"] = dict(flight="backfill", run_id=started, run_number=number)
     run.step("done", "ok")
-    return _out(inputs, ActionResult("done", table, detail, [], shown), run_id, **extra)
+    extra = dict(extra, **started_extra)
+    return _out(inputs, ActionResult("done", table, detail, steps, shown), run_id, **extra)
 
 
 def resync_check(apply, inputs):
@@ -899,29 +915,35 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
 
 
 ALL_QUEUED = (
-    "no table can be queued now: each table that needs a resync has a rebuild queued or running, "
-    'is held at the source, or has a blocked rebuild (use the "Resync" action on a blocked table)'
+    "every table that needs a resync has a rebuild queued or running, or is held at the source"
 )
 
 
-def _queued(apply):
-    """The relation ids with a live request: the queue rebuilds those (none with it off)."""
-    return set(queue.live(apply)) if queue.enabled(apply) else set()
+def _rebuilding(apply):
+    """The relation ids resync-all passes over for a rebuild. With the queue off, an active
+    generation. With it on, a request that is queued, running, waiting to retry or being
+    cancelled, or a generation a run holds now; a blocked request is asked for again."""
+    if not queue.enabled(apply):
+        return _active(apply)
+    asked = {r for r, v in queue.live(apply).items() if v.state != "blocked"}
+    return asked | {r for r in _active(apply) if _lease_live(apply, r)}
 
 
-def _needs_resync(apply):
+def _passed_over(apply):
+    """Whether a table that needs a resync was passed over for its queued or running rebuild."""
+    if not queue.enabled(apply):
+        return False
     return apply.execute(
-        "SELECT count(*) FROM {m}apply_state WHERE state='needs_resync' AND relation_id IN "
-        "(SELECT unnest(?))",
-        [sorted(_queued(apply))],
+        "SELECT count(*) FROM {m}apply_state WHERE state='needs_resync' "
+        "AND capture_mode IS DISTINCT FROM 'append' AND relation_id IN (SELECT unnest(?))",
+        [sorted(_rebuilding(apply))],
     ).fetchone()[0]
 
 
 def resync_pick(apply):
-    """(observed, pick) for resync-all: every needs_resync table with no active
-    generation, no source hold and no queued rebuild, longest held first; pick is
-    (relation_id, table)."""
-    active = _active(apply) | _queued(apply)
+    """(observed, pick) for resync-all: every needs_resync table with no source hold and no
+    rebuild under way (_rebuilding), longest held first; pick is (relation_id, table)."""
+    active = _rebuilding(apply)
     held = {
         r[0]
         for r in apply.execute(
@@ -1074,9 +1096,7 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
     elif action == "resync-all":
         observed, pick = resync_pick(apply)
         if pick is None:
-            why = (
-                ALL_QUEUED if _queued(apply) and _needs_resync(apply) else "no table needs a resync"
-            )
+            why = ALL_QUEUED if _passed_over(apply) else "no table needs a resync"
             nothing = ActionResult("already", None, why, [], observed)
             return decided("already", nothing)
         relation_id, table = pick
@@ -1095,12 +1115,14 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
         run.step("decide", "ok", branch="would")
         return preview(ActionResult("would", table, what, steps, shown), observed, **extra)
     run.step("decide", "ok", branch="trigger")
-    if action in ("resync", "start-snapshot") and queue.enabled(apply):
-        size = _size(apply, table) if action == "resync" else 0
-        ask = queue.Ask(table, "text" if types else None, size)
+    if action in ("resync", "resync-all", "start-snapshot") and queue.enabled(apply):
+        size = 0 if action == "start-snapshot" else _size(apply, table)
+        text = action != "resync-all" and types
+        ask = queue.Ask(table, "text" if text else None, size)
         return queued_resync(
             apply, inputs, owner, ask, relation_id=relation_id, observed=observed, what=what,
             run_id=run_id, actor=actor, trigger=trigger, run=run,
+            steps=steps if action == "resync-all" else [], **extra,
         )  # fmt: skip
     try:
         explain.step(
