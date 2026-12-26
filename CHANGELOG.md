@@ -27,6 +27,9 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   - `flight_stuck` now looks at a Flight's newest runs (about 100), not 5;
   - a failed delivery is due again after about 4 minutes instead of 5, so the next 5-minute scheduled run
     normally retries it.
+- **Alerts for repeated failures arrive sooner.** The ingest Flight now starts the notifier on the failed run
+  that raises `ingest_failing`, and ingest and apply both use the source's own threshold (apply's start
+  assumed 3 runs).
 - **The Dive's WAL limit card** shows how long an ingest outage the slot survives at that peak rate.
 - **PostgreSQL 18's `idle_replication_slot_timeout`:** preflight and setup's check refuse a timeout no longer
   than the gap between ingest runs, and warn about one up to five times the ingest schedule's interval.
