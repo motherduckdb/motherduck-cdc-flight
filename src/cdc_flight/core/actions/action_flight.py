@@ -898,10 +898,27 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     return _out(inputs, ActionResult("done", table, text, [], shown), run_id)
 
 
+ALL_QUEUED = "every table that needs a resync already has a rebuild queued"
+
+
+def _queued(apply):
+    """The relation ids with a live request: the queue rebuilds those (none with it off)."""
+    return set(queue.live(apply)) if queue.enabled(apply) else set()
+
+
+def _needs_resync(apply):
+    return apply.execute(
+        "SELECT count(*) FROM {m}apply_state WHERE state='needs_resync' AND relation_id IN "
+        "(SELECT unnest(?))",
+        [sorted(_queued(apply))],
+    ).fetchone()[0]
+
+
 def resync_pick(apply):
     """(observed, pick) for resync-all: every needs_resync table with no active
-    generation and no source hold, longest held first; pick is (relation_id, table)."""
-    active = _active(apply)
+    generation, no source hold and no queued rebuild, longest held first; pick is
+    (relation_id, table)."""
+    active = _active(apply) | _queued(apply)
     held = {
         r[0]
         for r in apply.execute(
@@ -1054,7 +1071,10 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
     elif action == "resync-all":
         observed, pick = resync_pick(apply)
         if pick is None:
-            nothing = ActionResult("already", None, "no table needs a resync", [], observed)
+            why = (
+                ALL_QUEUED if _queued(apply) and _needs_resync(apply) else "no table needs a resync"
+            )
+            nothing = ActionResult("already", None, why, [], observed)
             return decided("already", nothing)
         relation_id, table = pick
         extra = dict(remaining=observed["remaining"] - 1)

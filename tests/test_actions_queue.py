@@ -292,3 +292,15 @@ def test_cancel_on_a_mirror_no_backfill_has_initialized(stores, tmp_path):
     env = dict(action="cancel-rebuilds")
     out = go(h, preview_id=dry(h, **env), **env)
     assert out["status"] == "done", out
+
+
+@LOCAL
+def test_resync_next_passes_over_a_table_with_a_queued_rebuild(harness):
+    held_rebuild(harness)
+    out = go(harness, action="resync-all", dry_run="1")
+    assert out["status"] == "already", out
+    assert out["detail"] == "every table that needs a resync already has a rebuild queued"
+    needs_resync(harness, "public.other", 2)
+    out = go(harness, action="resync-all", dry_run="1")
+    assert out["status"] == "would" and out["table"] == "public.other", out
+    assert out["remaining"] == 0
