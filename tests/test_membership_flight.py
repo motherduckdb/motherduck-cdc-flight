@@ -912,7 +912,7 @@ def excluded(schema_source, monkeypatch, *, ask=None):  # noqa: F811
 @PG
 def test_an_exclusion_change_queues_its_resync(stores, schema_source, monkeypatch):  # noqa: F811
     out, trigger, table = excluded(schema_source, monkeypatch)
-    assert out["status"] == "done" or out["status"] == "excluded_resync", out
+    assert out["status"] == "done", out
     assert trigger.calls == [(BACKFILL_FLIGHT, {})]
     assert queued(schema_source, table)[0][0] == "queued"
 

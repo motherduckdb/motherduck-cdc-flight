@@ -797,14 +797,14 @@ STATE_WORDS = {
 
 
 def _preview_row(apply, preview_id):
-    """(what the preview promised, whether it is spent), ({}, False) if it can't be read."""
+    """(what the preview promised, whether it is spent), ({}, None) if it can't be read."""
     try:
         row = apply.execute(
             "SELECT decided,used_at IS NOT NULL FROM {m}previews WHERE id=?", [preview_id]
         ).fetchone()
         return (json.loads(row[0])["decision"], row[1]) if row else ({}, False)
     except Exception:
-        return {}, False
+        return {}, None
 
 
 def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
@@ -832,7 +832,8 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     )
     shown = _shown(observed)
     if not live:
-        return decided("already", ActionResult("already", table, "nothing is queued", [], shown))
+        detail = "nothing is queued" if cutoff is None else "nothing the preview listed is queued"
+        return decided("already", ActionResult("already", table, detail, [], shown))
     what = CANCEL_COST.format(
         n="1 rebuild" if len(live) == 1 else f"{len(live)} rebuilds",
         states=", ".join(f"{n} {STATE_WORDS[state]}" for state, n in sorted(states.items())),
@@ -868,7 +869,7 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     except Exception as exc:
         # A spent preview means the first transaction committed: the cancel is under way.
         spent = _preview_row(apply, inputs.preview_id)[1]
-        if not spent and isinstance(exc, duckdb.TransactionException):
+        if spent is False and isinstance(exc, duckdb.TransactionException):
             run.step("act", "ok")
             run.step("outcome", "ok", branch="busy")
             run.step("busy", "ok")
@@ -876,7 +877,7 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
         run.step("act", "failed", error=type(exc).__name__)
         detail = f"cancel failed ({type(exc).__name__}); " + (
             "some rebuilds may be cancelled; run a new dry run"
-            if spent
+            if spent is not False
             else "nothing changed; run the action again"
         )
         return _out(inputs, ActionResult("failed", table, detail, [], shown), run_id)
