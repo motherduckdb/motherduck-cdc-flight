@@ -466,6 +466,7 @@ def report_backfill(
     units=None,
     fold=None,
     detail=None,
+    reason=None,
 ):
     """Every generation's progress (one statement; `totals`: {generation: chunks
     estimate}), then the run's row (one INSERT, also for a failed run): 3 MotherDuck
@@ -507,16 +508,16 @@ def report_backfill(
             "INSERT INTO {o}backfill_runs (source_id,run_id,written_at,table_name,"
             "generation_id,status,error,step,tls_mode,tls_ca,tls_in_use"
             + (
-                ",format_version,units_applied,sql_batches,fallback_batches,redo_batches,detail"
+                ",format_version,units_applied,sql_batches,fallback_batches,redo_batches,detail,reason"
                 if v2
                 else ""
             )
             + ") VALUES (?,?,current_timestamp,?,?,?,?,?,?,?,?"
-            + (",?,?,?,?,?,?" if v2 else "")
+            + (",?,?,?,?,?,?,?" if v2 else "")
             + ")",
             [config.source_id, run_id, table, generation, status, error, step]
             + [(tls or {}).get(c) for c in ("tls_mode", "tls_ca", "tls_in_use")]
-            + ([2, units, *batches, detail] if v2 else []),
+            + ([2, units, *batches, detail, reason] if v2 else []),
         )
 
     return ops.report(BACKFILL_V2 if format_version == 2 else BACKFILL, write, remaining)

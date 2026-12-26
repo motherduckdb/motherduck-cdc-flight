@@ -18,7 +18,7 @@ the authoritative stores.
 | `apply_status` | apply | one per table | state, `held_since` (first seen), detail, blocked commit, applied checkpoint, generation, key version, registry hold, table pin, and `quarantines` (JSON: the current generation's quarantined commits, the newest 200 across the source, with an exact per-table `quarantine_count`; the operator's reason stays in the audit row) Also `format_version`, `blocked_unit_start_lsn` (the held unit; equals the applied checkpoint while held; `blocked_commit_lsn` still names the original commit), `blocked_unit_end_lsn` (that unit's end, from the complete unit; the Dive builds Quarantine's confirmation from both), each `quarantines` item's `unit_start_lsn`/`unit_end_lsn` (the whole unit it skipped), and "current as of" (`applied_through_commit_ts` with its `applied_through_epoch`/`applied_through_lsn`), and `hold_code` (see Hold codes). A registered table with no generation yet has a row too, with state `not_started`. |
 | `apply_runs` | apply | one per table per run plus the run's own row (`table_name` NULL), 30 days | status, events, applied checkpoint; for the run's row, the exception type and step of a failed run. Also `format_version`, `units_applied` (whole units committed), `applied_through_commit_ts` (the commit time at the row's applied checkpoint; NULL when unknown and on the run's row). |
 | `backfill_status` | backfill | one per generation, kept (one per backfill) | state, chunks done and estimated total, rows, scan done, catch-up and marker LSNs, timestamps |
-| `backfill_runs` | backfill | one per run | table, generation, status, the exception type and step of a failed run, and PostgreSQL TLS. Also `format_version`, `units_applied`, and the run's catch-up batches by fold, `sql_batches`, `fallback_batches` and `redo_batches` (NULL before this build). |
+| `backfill_runs` | backfill | one per run | table, generation, status, the exception type and step of a failed run, its `reason` (`stalled`, `waiting`, `trigger_failed`, `busy`, `fence_lost` or `infra`: a later run may succeed; `generation_failed`, `refused`, `config`, `source_deleted` or `error`: it would meet the same thing), and PostgreSQL TLS. Also `format_version`, `units_applied`, and the run's catch-up batches by fold, `sql_batches`, `fallback_batches` and `redo_batches` (NULL before this build). |
 | `compaction_status` | compaction | one per source | the last run (status, drops, prunes, kept reason, budget, expiry counts, limits in force), `pins` (JSON: every retention pin's held day, last advance, rule and estimated expiry, and how many runs in a row reported it superseded), `days` (JSON: every retained log day's status, events, bytes and LSN range), `expirations` (JSON: the last 30 days of released pins, with rule, outcome and floor) Also `format_version`, `chunks_pruned`, `units_pruned`; `batches_pruned`/`manifests_pruned` are always NULL (an earlier log format's). |
 | `preflight_status` | preflight | one per source | status, exception type, warnings |
 | `sources` | ingest | one per source | the owner-set `label` and `description` (NULL when unset or withheld), `label_revision`, `label_withheld` (why a set label isn't shown), `owner_user` (the MotherDuck user of the token ingest ran with: the Flight owner), and `source_kind` (the source database type; NULL for PostgreSQL, so alerting skips another type's rules). See [Source label](#source-label) |
@@ -379,6 +379,38 @@ With [run logs](#run-logs) on, each run adds one INSERT of its lines (one statem
 own five-second watchdog), plus a DELETE on runs in the prune window. A source writes about
 15-25 lines per ingest run and 2 + 4 per table per apply run: about 130k rows over 7 days
 at the `*/3` ingest schedule with 5 tables, about 800k with 50.
+
+## Checking a source: `cdc-flight-doctor`
+
+One source's state, read from MotherDuck with the owner's token. It changes nothing and needs no
+PostgreSQL connection or DSN.
+
+```sh
+cdc-flight-doctor --source <source id>      # --json for scripts
+```
+
+The token goes in `MOTHERDUCK_TOKEN`; there is no browser login. `--database` names the change-log
+database (default `CDC_DATABASE`, then `cdc_internal`) and `--ops-database` the status database (default
+`CDC_OPS_DATABASE`, then `cdc_ops`).
+
+Each line is one check:
+
+- **alerts**: the open rows of the `alerts` view, with their next steps ([alerting.md](alerting.md)),
+  and the rules you muted or disabled.
+- **notifier Flight**: whether it evaluated the alerts recently: within 15 minutes, or three intervals
+  of its schedule if that is longer.
+- **last runs**: the newest ingest, apply, backfill, compaction and preflight runs.
+- **tables**: those not live, and those being rebuilt.
+- **release levels**: Flights on an older release, and what waits for them
+  ([upgrading.md](upgrading.md)).
+
+A line reads `problem`, `note`, `unchecked` (it couldn't be read) or `ok`. The exit code is 0 when
+there is no `problem` and nothing `unchecked`, 2 with any `problem`, 3 when something is `unchecked`
+and nothing is a `problem`, and 1 when the command couldn't run.
+
+It doesn't look at PostgreSQL, so its report is as old as each Flight's last run. It doesn't compare
+your deploy file (`cdc-flight-deploy` without `--apply` does) or check that alert channels receive
+messages.
 
 ## Deploying
 
