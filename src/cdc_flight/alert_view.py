@@ -500,7 +500,12 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     SELECT 'backfill_failed', g.source_id, g.table_name, 'bf_fail|' || g.source_id || '|' || g.generation_id,
            'The backfill of ' || g.table_name || ' failed' || coalesce(': ' || r.error, '')
              || coalesce(' at ' || r.step, ''),
-           'open the backfill Flight''s run log; the "Resync" action starts it again',
+           -- "Resync" is refused while the generation is active: that one is resumed
+           CASE WHEN g.state = 'failed'
+                THEN 'open the backfill Flight''s run log; the "Resync" action starts it again'
+                ELSE 'open the backfill Flight''s run log and fix the cause; then run the backfill Flight with '
+                     || 'CDC_BACKFILL_TABLE=' || g.table_name
+                     || ' and CDC_BACKFILL_START=0, which resumes this backfill' END,
            epoch(r.written_at), NULL, NULL, NULL, r.run_id, json_object('generation_id', g.generation_id)
     FROM gen g JOIN gen_run r USING (source_id, generation_id)
     WHERE r.status = 'failed' AND g.state IN ({active}, 'failed')

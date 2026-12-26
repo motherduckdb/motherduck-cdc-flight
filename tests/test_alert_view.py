@@ -843,3 +843,18 @@ def test_audited_recoveries_and_raised_backfills_on_the_server(stores):
     # a rebuilt store: a lower epoch read after the audited recovery
     ingest_run(db, "r2", epoch=1, as_of=ago(minutes=1), written_at=ago(minutes=1))
     assert con.execute("SELECT count(*) FROM alerts WHERE rule = 'new_epoch'").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("state", ["snapshotting", "catching_up", "failed"])
+def test_a_failed_backfills_next_step_follows_its_generation(db, state):
+    """ "Resync" is refused while the generation is active, so that one is resumed."""
+    generation(db, state=state)
+    backfill_run(db, "b1", at=ago(minutes=2), generation_id="g1")
+    action = db.one("backfill_failed")["action"]
+    if state == "failed":
+        assert action == 'open the backfill Flight\'s run log; the "Resync" action starts it again'
+    else:
+        assert action == (
+            "open the backfill Flight's run log and fix the cause; then run the backfill Flight "
+            "with CDC_BACKFILL_TABLE=public.a and CDC_BACKFILL_START=0, which resumes this backfill"
+        )

@@ -81,7 +81,7 @@ The rules and their defaults are listed in `cdc_flight/alert_rules.py`, `RULES`.
 | `table_needs_action` | notify | a table in Needs action, at once (0 min) |
 | `table_held` | notify | a table needing a resync, or held by the source, for 15 min |
 | `apply_failing` | notify | 3 failed apply runs in a row |
-| `backfill_failed` | notify | a backfill gave up |
+| `backfill_failed` | notify | a backfill gave up, or a run of it stopped on an error |
 | `backfill_stalled` | notify | a backfill without progress for 60 min |
 | `replica_heartbeat` | notify | a read replica's heartbeat older than 3 × its interval |
 | `replica_lag` | notify | a read replica over 5 min behind its primary |
@@ -243,8 +243,9 @@ Slack, PagerDuty, your webhook or your email provider. Use `ids` to keep them in
 ### Delivery
 
 - Each message is a row in `cdc_ops.main.alert_outbox`, one per channel. A failed send
-  retries with backoff (about 4, 9, 19 … minutes, at most about hourly, so the 5-minute schedule finds it due) and is marked `undelivered`
-  after 24 h. A failing channel never holds up another.
+  is due again after about 4, 9, 19 … minutes (at most about hourly), slightly early so that a
+  5-minute scheduled run picks it up, and is marked `undelivered` after 24 h. A failing channel never
+  holds up another.
 - Delivery is at least once: a crash between a send and its record can send a message
   twice. The webhook and PagerDuty deduplicate on `alert_key` plus `episode`; Slack and email
   can't.
@@ -268,9 +269,9 @@ immediate alert start it at once, after their status report:
 | backfill | failed (a failed backfill run never re-triggers itself) |
 | epoch ("Recover slot", "Skip to LSN") | registered a new epoch |
 
-- **A needs-resync table's alert waits for its threshold** (`table_held`, 15 minutes by default), so
-  the start at the change finds nothing to send, and the schedule sends it. It reaches you at once
-  only with that threshold set to 0.
+- **A needs-resync table's alert waits for its threshold** (`table_held`, 15 minutes by default). The
+  notifier the apply Flight starts at the change has nothing to send yet; a scheduled run sends the alert.
+  With the threshold set to 0 it's sent at once.
 - **Only on a transition the run made:** a run that finds an existing hold or a lost slot
   doesn't start it again.
 - **Best effort:** a failed start never fails or changes the run, and it's skipped with less
