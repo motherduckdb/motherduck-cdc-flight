@@ -38,7 +38,7 @@ def run(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(cli.duckdb, "connect", LocalMD(tmp_path))
     calls, reports, triggered = [], [], []
 
-    def go(outcome, *, abandon=False, initialize=None, trigger_error=None, **more):
+    def go(outcome, *, abandon=False, initialize=None, trigger_error=None, chunks=None, **more):
         for name, value in more.items():
             monkeypatch.setenv(name, value)
 
@@ -89,7 +89,7 @@ def run(tmp_path, monkeypatch, capsys):
         monkeypatch.setattr(table_set, "registered", lambda b: [("public.a", 1), ("public.b", 1)])
         monkeypatch.setattr("cdc_flight.core.ops.releases.record_release", lambda *a, **k: None)
         monkeypatch.setattr(cli, "has_generation", lambda backfill, table, since="": False)
-        monkeypatch.setattr(cli.explain, "estimate_chunks", lambda *a: None)
+        monkeypatch.setattr(cli.explain, "estimate_chunks", lambda *a: chunks)
         monkeypatch.setattr(ops_apply, "report_backfill", lambda *a, **k: reports.append(k))
         monkeypatch.setattr(cli, "flush_logs", lambda *a, **k: None)
         monkeypatch.setattr(cli, "run_flight", flight)
@@ -133,7 +133,8 @@ def test_a_failed_or_refused_table_exits_2_without_a_re_trigger_and_hands_off(ru
 
 
 def test_a_published_table_closes_the_session_before_its_chain_ends(run):
-    out = run(result("published"), CDC_BACKFILL_START="1")
+    out = run(result("published"), CDC_BACKFILL_START="1", chunks=4)
+    assert out.report["totals"] == {"g1": 4}
     assert out.code is None and out.report["status"] == "published"
     assert out.lines[-1]["status"] == "published" and "fold" in out.lines[-1]
     assert out.triggered == [] and out.calls[-1] == "close"
@@ -157,7 +158,11 @@ def test_a_stalled_chain_exits_3_and_is_reported_failed(run):
         CDC_BACKFILL_STALLED_RUNS="99",
     )
     assert out.code == 3 and out.lines[-1]["status"] == "stalled"
-    assert out.lines[-1]["bound"] == "stalled" and out.lines[-1]["last_status"] == stuck.status
+    assert out.lines[-1] == dict(
+        status="stalled", bound="stalled", table="public.a", generation="g1",
+        detail="neither the generation nor ingest moved; check ingest",
+        last_status=stuck.status, stalled_runs=100, waiting_runs=1,
+    )  # fmt: skip
     assert out.report["status"] == "failed" and out.report["error"] == "SystemExit"
 
 
@@ -197,6 +202,7 @@ def test_another_error_from_the_table_hands_off_to_the_next(run):
     out = run(RuntimeError("x"), CDC_BACKFILL_QUEUE="public.b", CDC_BACKFILL_START="1")
     assert isinstance(out.raised, RuntimeError) and out.handed == ["public.b"]
     assert out.report["error"] == "RuntimeError" and len(out.kicked) == 1
+    assert out.report["step"] == "pin"  # the Flight Explainer node that failed
 
 
 def test_a_types_value_outside_the_two_is_refused(run):
