@@ -415,7 +415,8 @@ def _ask(store, ask, epoch, registry, mirrors, live, batch_id, actor, priority):
     _update(
         store,
         request_id,
-        f"state='queued',{asked},types=?,priority=least(priority,?),not_before=NULL",
+        f"state='queued',{asked},types=?,priority=least(priority,?),not_before=NULL,"
+        "reason_code=NULL,reason=NULL",
         [*values, types, priority],
     )
     return Enqueued(ask.table, relation_id, request_id, "already_queued")
@@ -473,13 +474,20 @@ class _View:
 
 
 def _view(store):
-    claims = "SELECT generation_id FROM {m}backfills"
-    owned = (
-        "SELECT generation_id FROM {m}backfill_requests "
-        f"WHERE state IN {_LIVE_SQL} AND generation_id IS NOT NULL"
-    )
-    gens = _generations(store, f"{claims} UNION {owned}")
-    ids = [r[0] for r in store.execute(claims).fetchall()]
+    """A mirror that has never run a backfill has no `backfills` claims yet, and one Setup has
+    just made no `generations` either."""
+    catalog = _catalog(store)
+    gens, ids = {}, []
+    if "generations" in catalog:
+        owned = (
+            "SELECT generation_id FROM {m}backfill_requests "
+            f"WHERE state IN {_LIVE_SQL} AND generation_id IS NOT NULL"
+        )
+        claims = "SELECT generation_id FROM {m}backfills"
+        if "backfills" in catalog:
+            ids = [r[0] for r in store.execute(claims).fetchall()]
+            owned = f"{claims} UNION {owned}"
+        gens = _generations(store, owned)
     active = {
         gens[i]["relation_id"]: gens[i] for i in ids if i in gens and gens[i]["state"] in ACTIVE
     }
@@ -594,6 +602,8 @@ _END_DETAIL = {
     queue_spec.CANCELLED: "cancelled",
     queue_spec.NO_PROGRESS: "no progress in repeated backfill runs",
     queue_spec.SOURCE_HELD: "the source table is held",
+    queue_spec.EPOCH_CHANGED: "from an earlier source epoch",
+    queue_spec.TABLE_REMOVED: "the table is no longer replicated",
 }
 
 
@@ -639,7 +649,9 @@ def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, requ
         if _lease_live(view, request["relation_id"]):
             continue
         _settle_row(store, request, view.gens.get(request["generation_id"]))
-    _adopt_orphans(store, view, epoch, registry, mirrors)
+    obsolete = _adopt_orphans(store, view, epoch, registry, mirrors, skip)
+    if obsolete:
+        return obsolete
     live = [r for r in view.requests if r["state"] in queue_spec.LIVE]
     # 2. Requests no longer needed, and cancels no worker will finish.
     for request in live:
@@ -657,7 +669,11 @@ def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, requ
         found = registry.get(relation_id)
         mirror = mirrors.get(relation_id)
         if found is None or found["held_reason"] == "removed" or request["epoch"] < epoch:
-            code = "epoch_changed" if request["epoch"] < epoch else "table_removed"
+            code = queue_spec.EPOCH_CHANGED
+            if request["epoch"] >= epoch:
+                code = queue_spec.TABLE_REMOVED
+            if active:
+                return _end_own(store, request, active, "failed", code)
             _move(store, request, "cancelled", "reason_code=?", [code])
         elif found["held_reason"]:
             if active:
@@ -731,6 +747,8 @@ def _end_own(store, request, active, state, code):
 
 def _abandoned_since(store, relation_id, asked):
     """An operator abandoned a generation of the table after it was last asked for."""
+    if "generations" not in _catalog(store):
+        return False
     return bool(
         store.execute(
             "SELECT count(*) FROM {m}generations WHERE relation_id=? AND state='abandoned' "
@@ -740,15 +758,22 @@ def _abandoned_since(store, relation_id, asked):
     )
 
 
-def _adopt_orphans(store, view, epoch, registry, mirrors):
+def _adopt_orphans(store, view, epoch, registry, mirrors, skip):
     """An active generation with no live request, untouched for a while and unheld (a run
-    that died before there was a queue, or between two releases), gets one."""
+    that died before there was a queue, or between two releases), gets one. A blocked request
+    owns its table too: a generation a release without the queue started over it is resumed by
+    asking again, or ended by cancelling. One from an earlier epoch, or of a table no longer
+    replicated, needs no request: it is returned to be ended."""
     owned = {r["relation_id"] for r in view.requests if r["state"] in queue_spec.LIVE}
     added = False
     for relation_id, gen in view.active.items():
         found = registry.get(relation_id)
-        if relation_id in owned or found is None or gen["lease_live"] or not gen["old"]:
+        if relation_id in owned or gen["lease_live"] or not gen["old"] or relation_id in skip:
             continue
+        removed = found is None or found["held_reason"] == "removed"
+        if removed or gen["epoch"] < epoch:
+            code = queue_spec.TABLE_REMOVED if removed else queue_spec.EPOCH_CHANGED
+            return _End(relation_id, gen["generation_id"], "failed", code)
         mirror = mirrors.get(relation_id)
         store.execute(
             "INSERT INTO {m}backfill_requests (request_id,epoch,relation_id,schema_name,"
@@ -1049,12 +1074,8 @@ def cancel(
                     [active["generation_id"]],
                 )
                 _update(store, request["request_id"], "generation_id=?", [active["generation_id"]])
-            if request["state"] == "blocked" or not (active or held):
-                if request["state"] == "blocked":
-                    queue_spec.check("cancel", request["state"])
-                    _update(store, request["request_id"], "state='cancelled'")
-                else:
-                    _move(store, request, "cancelled")
+            if not (active or held):
+                _move(store, request, "cancelled")
                 out.append(Cancelled(table, request["request_id"], "cancelled"))
                 continue
             if request["state"] != "cancelling":

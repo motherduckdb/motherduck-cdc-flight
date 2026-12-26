@@ -40,7 +40,7 @@ TRANSITIONS: Mapping[str, Transition] = {
     "complete": Transition(("queued", "retry_wait", "running", "cancelling"), "complete"),
     # A cancel that may still have to stop a worker, then its end.
     "cancel": Transition(("queued", "retry_wait", "running", "blocked"), "cancelling"),
-    "cancelled": Transition(("queued", "retry_wait", "running", "cancelling"), "cancelled"),
+    "cancelled": Transition(LIVE, "cancelled"),
     # Ask again, and the one automatic retry of a lost copy.
     "requeue": Transition(("retry_wait", "running", "blocked", "queued"), "queued"),
     # A request from an older source epoch, replaced by a new one.
@@ -58,7 +58,9 @@ def check(event: str, state: str) -> State:
 
 # generations.failure_code -> what it does to the request. Anything else blocks it.
 RETRY_ONCE = frozenset({"copy_interrupted", "connection_lost"})
-OBSOLETE = frozenset({"epoch_changed", "table_removed"})
+EPOCH_CHANGED = "epoch_changed"
+TABLE_REMOVED = "table_removed"
+OBSOLETE = frozenset({EPOCH_CHANGED, TABLE_REMOVED})
 # The queue abandons an incompatible generation with this code; the request goes on.
 SUPERSEDED = "superseded"
 # An operator's cancel; a plain abandon (no code) means the same.

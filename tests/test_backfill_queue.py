@@ -522,6 +522,41 @@ def test_an_operators_abandon_cancels_the_request_but_the_queues_own_doesnt(stor
     assert store.state(2) == "cancelled"
 
 
+@pytest.mark.parametrize(
+    "change,code",
+    [
+        ("UPDATE {s}source SET epoch=2", "epoch_changed"),
+        ("UPDATE {s}tables SET held_reason='removed'", "table_removed"),
+        ("DELETE FROM {s}tables WHERE relation_id=1", "table_removed"),
+    ],
+)
+def test_an_obsolete_orphan_is_ended_once_not_adopted_for_ever(store, change, code):
+    store.generation(1, "g1")
+    store.execute(change)
+    for _ in range(3):
+        assert claim(store) is None
+    assert store.one("SELECT state,failure_code FROM {m}generations") == ("failed", code)
+    assert store.one("SELECT count(*) FROM {m}backfills") == (0,)
+    assert store.one("SELECT count(*) FROM {m}backfill_requests") == (0,)
+
+
+@pytest.mark.parametrize(
+    "change,code",
+    [
+        ("UPDATE {s}source SET epoch=2", "epoch_changed"),
+        ("DELETE FROM {s}tables WHERE relation_id=1", "table_removed"),
+    ],
+)
+def test_an_obsolete_requests_generation_is_ended_before_it_closes(store, change, code):
+    started(store)
+    store.execute("UPDATE {m}generations SET expires_at=NULL")
+    store.expire_claim(1)
+    store.execute(change)
+    assert claim(store) is None
+    assert store.one("SELECT state,failure_code FROM {m}generations") == ("failed", code)
+    assert (store.state(1), store.request(1)["reason_code"]) == ("cancelled", code)
+
+
 # Cancel ---------------------------------------------------------------------------------------
 
 
@@ -616,3 +651,33 @@ def test_live_says_what_a_check_needs(store):
         "running",
         True,
     )
+
+
+def test_cancelling_a_blocked_request_over_a_generation_ends_it(store):
+    """A release without the queue can start a generation over a blocked request."""
+    ask(store, "public.a")
+    queue.block(store, claim(store), reason_code="refused", reason="x")
+    store.generation(1, "g1")
+    assert [c.outcome for c in cancel(store)] == ["cancelled"]
+    assert store.one("SELECT state,failure_code FROM {m}generations") == ("abandoned", "cancelled")
+    assert claim(store) is None and store.state(1) == "cancelled"
+
+
+def test_asking_again_clears_the_last_reason(store):
+    taken = started(store)
+    queue.retry(store, taken, reason_code="stalled", reason="x")
+    ask(store, "public.a")
+    row = store.request(1)
+    assert (row["state"], row["reason_code"], row["reason"]) == ("queued", None, None)
+
+
+@pytest.mark.parametrize("missing", [("generations", "backfills"), ("backfills",)])
+def test_a_mirror_before_its_first_backfill(store, missing):
+    """Setup enqueues, and an owner may cancel, before any run made these tables."""
+    for table in missing:
+        store.execute(f"DROP TABLE {{m}}{table}")
+    queue.initialize(store)
+    ask(store, "public.a", "public.b")
+    assert claim(store).table in ("public.a", "public.b")
+    assert sorted(c.outcome for c in cancel(store)) == ["cancelled", "cancelling"]
+    assert len(queue.live(store)) == 1
