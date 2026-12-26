@@ -1,5 +1,5 @@
-"""Release version ordering, with no other imports: the setup CLI (which defers its own imports)
-and resync-all's lanes (core.backfill.lanes) both compare a Flight's package version."""
+"""Release version ordering, with no other imports: the setup CLI, which defers its own
+imports, compares package versions with it."""
 
 import re
 

@@ -5,15 +5,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
-This release helps keep a source's replication slot from being lost to its WAL limit, rebuilds every queued table
-with one action after a recovery, and follows some schema changes without a resync. To upgrade, plan and apply each
+This release helps keep a source's replication slot from being lost to its WAL limit and follows some schema
+changes without a resync. To upgrade, plan and apply each
 source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the
 operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 
-- **"Resync all queued tables" replaces "Resync next queued table".** It rebuilds every table that needs a
-  resync, 2 at a time by default (`CDC_LANES`, 1 to 4), each lane's smallest table first. The Dive shows a
-  queued table's place in its lane, and a rebuild queue that stopped. A backfill Flight on an older release
-  still starts one table, and the action says so.
 - **Why a backfill run failed.** `cdc_ops.backfill_runs` has a new `reason` column, NULL unless the run failed,
   that separates failures a later run may get past (such as `stalled` or `infra`) from ones it would meet again
   (such as `generation_failed` or `refused`). The values are in [docs/operations.md](docs/operations.md).
@@ -50,8 +46,7 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   the last 7 days'.
 - **A new digest alert, `schema_followed`:** one line per followed schema change.
 - **The notifier changes in this release.** The `cdc_ops` tables gain two columns (`ingest_runs.wal_lsn` and
-  `backfill_runs.reason`) and two tables (`backfill_lanes`, `schema_changes`), and the notifier's bundled
-  schema changes with them. So after
+  `backfill_runs.reason`) and a table (`schema_changes`), and the notifier's bundled schema changes with them. So after
   upgrading the Flights, **redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows
   `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page`,
   `replica_feedback_off` and `schema_followed` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
