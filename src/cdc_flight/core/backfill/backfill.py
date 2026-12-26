@@ -1031,7 +1031,8 @@ class Backfill(SqlWrite, Apply):
         if json.loads(gen.get("deferred_keys") or "[]"):
             # A partial update of a key staging never had, and no DELETE of it before H.
             raise GenerationFailed(
-                "needs_action: update of a row absent from the mirror lacks a full image"
+                "needs_action: update of a row absent from the mirror lacks a full image",
+                code="needs_full_image",
             )
         return True
 
@@ -1139,7 +1140,8 @@ class Backfill(SqlWrite, Apply):
                     f"{exc.state}: {exc.reason}", code=blocked_code(exc.state)
                 ) from exc
             raise GenerationFailed(
-                f"{type(exc).__name__} in catch-up (SQL fold) units {page[0].start}..{page[-1].end}"
+                f"{type(exc).__name__} in catch-up (SQL fold) units {page[0].start}..{page[-1].end}",
+                code="data_error",
             ) from exc
         return True
 

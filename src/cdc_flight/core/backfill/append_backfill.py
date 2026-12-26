@@ -492,7 +492,10 @@ def verify_source(backfill, table, gen):
             or other.dtype != column.dtype
             or not mapping(backfill.reader.kind).kept(column, other)
         ):
-            raise GenerationFailed(f"source schema changed during backfill: column {column.name!r}")
+            raise GenerationFailed(
+                f"source schema changed during backfill: column {column.name!r}",
+                code="schema_changed",
+            )
     why = backfill.adapter.table_refusal(backfill.pg, backfill.config, gen["relation_id"])
     if why:
         raise GenerationFailed(f"during backfill, the source table {why}")

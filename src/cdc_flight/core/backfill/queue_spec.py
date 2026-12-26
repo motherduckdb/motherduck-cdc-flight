@@ -80,7 +80,6 @@ def after_failure(code: str | None, failures: int) -> tuple[str, int]:
     return "block", failures
 
 
-# A request that runs this many lost or unexplained runs with no progress is given up.
 # Why a generation ended (generations.failure_code). Only `OBSOLETE`, `RETRY_ONCE` and
 # `SUPERSEDED` change what the request does; the rest block it and name the cause.
 FAILURE_CODES = frozenset(
@@ -106,6 +105,7 @@ FAILURE_CODES = frozenset(
     }
 )
 
+# A request that runs this many lost or unexplained runs with no progress is given up.
 MAX_ATTEMPTS = 5
 # Every retry_wait backs off through these (the last repeats); progress resets the step.
 BACKOFF_S: tuple[int, ...] = (60, 300, 900, 3600)
