@@ -108,6 +108,11 @@
           "target": "notify",
           "source": "config",
           "key": "CDC_NOTIFY_FLIGHT_ID"
+        },
+        {
+          "target": "table-membership",
+          "source": "ops_flights",
+          "key": "table-membership"
         }
       ],
       "network": [
