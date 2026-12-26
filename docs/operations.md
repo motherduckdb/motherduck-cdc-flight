@@ -380,6 +380,36 @@ own five-second watchdog), plus a DELETE on runs in the prune window. A source w
 15-25 lines per ingest run and 2 + 4 per table per apply run: about 130k rows over 7 days
 at the `*/3` ingest schedule with 5 tables, about 800k with 50.
 
+## Checking a source: `cdc-flight-doctor`
+
+One source's state, read from MotherDuck with the owner's token. It changes nothing and needs no
+PostgreSQL connection or DSN.
+
+```sh
+cdc-flight-doctor --source <source id>      # --json for scripts
+```
+
+`--database` names the change-log database (default `CDC_DATABASE`, then `cdc_internal`) and
+`--ops-database` the status database (default `cdc_ops`).
+
+Each line is one check:
+
+- **alerts**: the open rows of the `alerts` view, with their next steps ([alerting.md](alerting.md)),
+  and the rules you muted or disabled.
+- **notifier Flight**: whether it evaluated the alerts in the last 15 minutes.
+- **last runs**: the newest ingest, apply, backfill, compaction and preflight runs.
+- **tables**: those not live, and those being rebuilt.
+- **release levels**: Flights on an older release, and what waits for them
+  ([upgrading.md](upgrading.md)).
+
+A line reads `problem`, `note`, `unchecked` (it couldn't be read) or `ok`. The exit code is 0 when
+there is no `problem` and nothing `unchecked`, 2 with any `problem`, 3 when something is `unchecked`
+and nothing is a `problem`, and 1 when the command couldn't run.
+
+It doesn't look at PostgreSQL, so its report is as old as each Flight's last run. It doesn't compare
+your deploy file (`cdc-flight-deploy` without `--apply` does) or check that alert channels receive
+messages.
+
 ## Deploying
 
 Create the database once, as the Flights' owner (`CREATE DATABASE cdc_ops`, or the
