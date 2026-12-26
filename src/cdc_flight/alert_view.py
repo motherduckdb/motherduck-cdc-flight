@@ -26,11 +26,12 @@ VIEW = "alerts"
 # 3: a rule of another source database type (alert_rules.RULE_KIND) isn't evaluated for a source.
 # 4: wal_time_to_loss(_page), replica_feedback_off, and ingest_absent's time to the WAL limit.
 # 5: WAL positions read exactly (HUGEINT), S1's text with no double space when the slot report
-#    lacks its name, and the recovery rules' next step naming "Resync all queued tables".
+#    lacks its name, and the recovery rules' next step naming the Dive's resync action.
 # 6: schema_followed (cdc_ops.schema_changes).
 # 7: a recovery alerts from the epoch Flight's audit row, before ingest reports the new epoch;
 #    backfill_failed for a run that raised (no generation_id on its row).
-VERSION = 7
+# 8: the recovery rules' next step names "Resync next queued table", which rebuilds one.
+VERSION = 8
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
@@ -79,8 +80,8 @@ FEEDBACK_OFF = (
 )
 # new_epoch's and recovery_stuck's next step.
 RECOVERY_ACTION = (
-    'follow the recovery in the operations Dive; its "Resync all queued tables" action rebuilds '
-    "the queued tables"
+    'follow the recovery in the operations Dive; its "Resync next queued table" action rebuilds '
+    "the next one"
 )
 FEEDBACK_ACTION = (
     "turn hot_standby_feedback back on in the read replica's parameter group (it applies without "

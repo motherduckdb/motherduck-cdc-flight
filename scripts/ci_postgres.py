@@ -90,7 +90,6 @@ CORE_NEUTRAL_FILES = {
         "backfill/generation_spec.py",
         "backfill/generation_spec_text.py",
         "backfill/generations.py",
-        "backfill/lanes.py",
         "backfill/lifecycle_commands.py",
         "backfill/lifecycle_spec.py",
         "backfill/lifecycle_spec_text.py",

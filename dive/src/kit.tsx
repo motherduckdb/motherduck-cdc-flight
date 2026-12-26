@@ -7,7 +7,6 @@ import { rowsOf } from './format';
 import { OWNER, readOnlyReason, VIEWER_SQL } from './owner';
 import * as Q from './queries';
 import { standbyRow, type StandbyRow } from './model';
-import { aheadOf, laneView, type LaneRow, type LaneTable } from './lanes';
 import { LOG_DEFAULTS, type LogFilter } from './logs';
 import { availableLabel, latchedLatest, latestOf, PYPI_GIVE_UP_MS, pypiStep, releaseUrl, sourcePackage, type PackageRow, type PypiLatch, type SourcePackage } from './release';
 import { card, caps, CARD, INK, MONO, MUTED, pill, RULE, SOURCE_STATUS, STATUS, TICK, type SourceStatus, type Status, type Tick } from './theme';
@@ -111,22 +110,7 @@ export function useTableStatus(): Answer {
   const ready = probe.isSuccess || probe.isError;
   const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
   const t = useRows(Q.tableStatus(Q.ALL, has), { enabled: ready });
-  // each queued table's place in its rebuild lane (S8); without lanes, the rows as they are
-  const l = useRows(Q.backfillLanes(Q.ALL, has), { enabled: ready });
-  if (!ready) return NOT_YET;
-  if (l.error !== null || l.rows.length === 0) return t;
-  const view = laneView(l.rows as LaneRow[], t.rows as LaneTable[]);
-  return { ...t, rows: t.rows.map((r) => ({ ...r, lane_ahead: aheadOf(view, String(r.source_id), String(r.table_name)) })) };
-}
-
-/** resync-all's open lanes (queries.ts backfillLanes), after the column probe: an ops db without
- * backfill_lanes has none. A failure reads as none (no stopped line). */
-export function useLanes(): LaneRow[] {
-  const probe = useSQLQuery(Q.opsColumns());
-  const ready = probe.isSuccess || probe.isError;
-  const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
-  const l = useRows(Q.backfillLanes(Q.ALL, has), { enabled: ready });
-  return ready && l.error === null ? (l.rows as LaneRow[]) : [];
+  return ready ? t : NOT_YET;
 }
 
 /** Each source's WAL peak and history (queries.ts walPeak), after the column probe. Missing, a

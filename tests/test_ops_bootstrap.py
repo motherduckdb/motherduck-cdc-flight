@@ -28,7 +28,6 @@ EXPECTED = {
     "deleted_sources",  # written only by delete-source, created empty here
     "setup",  # written only by the Setup Flight, created empty here
     "schema_changes",  # no writer yet, created empty here
-    "backfill_lanes",  # no writer yet, created empty here
 }
 CONFIG = SimpleNamespace(database="memory", source_id="fresh")
 
