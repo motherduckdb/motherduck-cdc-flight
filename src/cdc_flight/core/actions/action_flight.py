@@ -898,7 +898,10 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     return _out(inputs, ActionResult("done", table, text, [], shown), run_id)
 
 
-ALL_QUEUED = "every table that needs a resync already has a rebuild queued"
+ALL_QUEUED = (
+    "no table can be queued now: each table that needs a resync has a rebuild queued or running, "
+    'is held at the source, or has a blocked rebuild (use the "Resync" action on a blocked table)'
+)
 
 
 def _queued(apply):

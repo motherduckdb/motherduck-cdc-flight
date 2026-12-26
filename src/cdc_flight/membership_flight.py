@@ -125,7 +125,7 @@ NOT_STARTED = (
 )
 CANCEL_FIRST = (
     'a rebuild of table {table} is active: cancel it with the "Cancel queued rebuilds" action, '
-    "then, when it has stopped, remove the table"
+    'then, when it has stopped, run the "Remove" action again'
 )
 STILL_CANCELLING = "an earlier backfill of the table is still being cancelled: do the next step when it has stopped"
 # A membership result that registered a table whose mirror a backfill must build.

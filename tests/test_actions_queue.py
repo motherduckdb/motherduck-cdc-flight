@@ -299,7 +299,7 @@ def test_resync_next_passes_over_a_table_with_a_queued_rebuild(harness):
     held_rebuild(harness)
     out = go(harness, action="resync-all", dry_run="1")
     assert out["status"] == "already", out
-    assert out["detail"] == "every table that needs a resync already has a rebuild queued"
+    assert out["detail"] == action_flight.ALL_QUEUED, out
     needs_resync(harness, "public.other", 2)
     out = go(harness, action="resync-all", dry_run="1")
     assert out["status"] == "would" and out["table"] == "public.other", out
