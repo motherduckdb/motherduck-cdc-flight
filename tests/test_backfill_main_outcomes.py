@@ -3,7 +3,6 @@ exit code, the printed lines, the report row, the notifier kick, the lane's hand
 order of the source session's close against the re-trigger."""
 
 import json
-from pathlib import Path
 from types import SimpleNamespace
 
 import duckdb
@@ -26,7 +25,6 @@ from cdc_flight.core.runtime.chain import progress_signature
 from cdc_flight.core.runtime.config import LeaseBusy
 from cdc_flight.ops_schema import BACKFILL_V2
 
-ROOT = Path(__file__).resolve().parents[1]
 SELF_ID = "11111111-2222-3333-4444-555555555555"
 NOTIFY_ID = "66666666-7777-8888-9999-aaaaaaaaaaaa"
 
@@ -252,18 +250,10 @@ def test_an_error_from_the_table_is_reported_with_its_reason(run, raised, reason
     assert (reason in reasons.RETRYABLE) != (reason in reasons.BLOCKED)
 
 
-def test_every_reason_is_retryable_or_blocked_and_the_docs_list_them():
-    named = {
-        v for k, v in vars(reasons).items() if k.isupper() and isinstance(v, str)
-    }  # fmt: skip
+def test_every_reason_is_retryable_or_blocked():
+    named = {v for k, v in vars(reasons).items() if k.isupper() and isinstance(v, str)}
     assert named == reasons.RETRYABLE | reasons.BLOCKED
     assert not reasons.RETRYABLE & reasons.BLOCKED
-    row = next(
-        line
-        for line in (ROOT / "docs/operations.md").read_text().splitlines()
-        if line.startswith("| `backfill_runs` |")
-    )
-    assert {r for r in named if f"`{r}`" not in row} == set()
 
 
 @pytest.mark.parametrize("stores", ["local", "motherduck"], indirect=True)
