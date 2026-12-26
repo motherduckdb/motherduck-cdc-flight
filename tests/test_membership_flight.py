@@ -526,7 +526,7 @@ def test_a_failed_resync_start_after_an_exclusion_change_says_so(
     assert out["detail"] == (
         f"{table}: the excluded columns changed, but starting its resync failed (RuntimeError)"
     )
-    assert out["next_steps"] == ['use the "Resync" action on the table']
+    assert out["next_steps"] == ['use the "Resync" action']
 
 
 @LOCAL
