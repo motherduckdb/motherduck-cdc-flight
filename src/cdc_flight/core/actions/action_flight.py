@@ -780,7 +780,7 @@ def snapshot_check(apply, inputs):
 
 CANCEL_OFF = "this source has no rebuild queue yet: deploy its Flights to a release that has it"
 CANCEL_COST = (
-    "cancels {n} queued rebuilds ({states}). Rows a running rebuild has copied are thrown away, "
+    "cancels {n} queued rebuilds ({states}). Rows a cancelled rebuild has copied are thrown away, "
     "and a first copy is left with no replica table; existing replica tables keep their data, and "
     "a table that needs a resync still does"
 )

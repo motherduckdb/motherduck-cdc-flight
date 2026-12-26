@@ -109,6 +109,7 @@ const OWNER_LABEL: Record<string, string> = {
   'accept-types': 'Confirm type change',
   'start-snapshot': 'Start first copy',
   'set-schema-policy': 'Change schema policy',
+  'cancel-rebuilds': 'Cancel queued rebuilds',
 };
 
 /** Naming actions to the user (DEVELOPING.md "Docs rules"). */
