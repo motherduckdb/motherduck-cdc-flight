@@ -742,6 +742,25 @@ class Backfill(SqlWrite, Apply):
                 )
         return names
 
+    def compatible(self, gen):
+        """Whether the queue may resume this generation, started by another request: its key
+        version, excluded columns and delete mode are the ones a new one would take. `gen`:
+        its row, as queue's claim reads it."""
+        relation_id = gen["relation_id"]
+        (version,) = self.execute(
+            "SELECT coalesce(key_version,0) FROM {s}tables WHERE relation_id=?", [relation_id]
+        ).fetchone() or (0,)
+        if gen["mode"] != "append_snapshot" and version != gen["key_version"]:
+            return False
+        if generation_excluded(gen) != self.registry_exclusion(relation_id):
+            return False
+        if gen["mode"] == "append_snapshot":
+            return True
+        schema, name = self.execute(
+            "SELECT schema_name,table_name FROM {s}tables WHERE relation_id=?", [relation_id]
+        ).fetchone()
+        return self.soft_wanted(relation_id, schema, name) == (gen["deletes"] == "soft")
+
     def acquire_generation(self, generation_id, run_id, *, token=None):
         """The generation lease; `token` as in Apply.acquire."""
         return generations.acquire_generation(self, generation_id, run_id, token=token)

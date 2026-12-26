@@ -89,6 +89,11 @@ FLIGHT_CONFIG = {
         # rebuilt since the lane began (cli.has_generation). "" = setup's lanes, as before.
         "CDC_BACKFILL_LANE_SINCE",
         "CDC_BACKFILL_LANE_ID",
+        # The queue's hand-off to the next run of a chain (core.backfill.worker).
+        "CDC_BACKFILL_REQUEST",
+        "CDC_BACKFILL_CLAIM",
+        # "1": a run the queue started to take the next request, naming no table.
+        "CDC_BACKFILL_WORKER",
         NOTIFY_KEY,
     ),
     # An action Flight (action_flight.py) declares only its action's inputs: owner
@@ -253,6 +258,9 @@ CHAIN_STATE = (
     "CDC_BACKFILL_STALLED_RUNS",
     "CDC_BACKFILL_WAITING_RUNS",
     "CDC_BACKFILL_LAST_PROGRESS",
+    "CDC_BACKFILL_REQUEST",
+    "CDC_BACKFILL_CLAIM",
+    "CDC_BACKFILL_WORKER",
 )
 CARRIED = tuple(k for k in FLIGHT_CONFIG["backfill"] if k not in CHAIN_STATE)
 

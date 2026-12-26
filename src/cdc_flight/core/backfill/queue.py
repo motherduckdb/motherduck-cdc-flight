@@ -142,7 +142,10 @@ def initialize(store, deadline=None):
 def enabled(store):
     """Whether this source uses the queue: its backfill and apply Flights both run a release
     that has it. `store` needs only the {s} prefix."""
-    levels = dict(store.execute("SELECT command,keyless_guard FROM {s}releases").fetchall())
+    try:
+        levels = dict(store.execute("SELECT command,keyless_guard FROM {s}releases").fetchall())
+    except duckdb.CatalogException:  # no release has stamped this store: today's path
+        return False
     return all((levels.get(command) or 0) >= QUEUE for command in ("backfill", "apply"))
 
 
@@ -451,7 +454,7 @@ def _requests(store, extra=""):
 # What the queue reads of a generation beyond the columns apply's own table has always had. A
 # mirror no backfill has initialized lacks the rest: they read as NULL (no lease, no progress).
 _READ = (
-    "generation_id", "relation_id", "state", "epoch", "type_mapping", "key_version",
+    "generation_id", "relation_id", "mode", "state", "epoch", "type_mapping", "key_version",
     "excluded_columns", "deletes", "chunks", "rows", "catchup_lsn", "staging", "token",
     "failure_code", "expires_at", "updated_at", "created_at",
 )  # fmt: skip
@@ -932,7 +935,14 @@ def continue_claim(
             ),
             None,
         )
-        if request is None or not _revive(store, view, request, limit):
+        if request is None:
+            return None
+        own = view.gens.get(request["generation_id"])
+        if own is not None and own["state"] not in ACTIVE:
+            # Its generation ended: nothing to continue, and never a second one.
+            _settle_row(store, request, own)
+            return None
+        if not _revive(store, view, request, limit):
             return None
         _extend(store, view, request, ttl, ",run_id=?,claim_token=claim_token+1", [run_id])
         active = view.active.get(request["relation_id"])
@@ -1051,6 +1061,115 @@ def block(
         return request["state"]
 
     return _guarded(store, work, deadline)
+
+
+# The worker's reads ---------------------------------------------------------------------------
+
+
+def request_of(store, relation_id) -> str | None:
+    """The id of the relation's live request."""
+    row = store.execute(
+        "SELECT request_id FROM {m}backfill_requests WHERE relation_id=? "
+        f"AND state IN {_LIVE_SQL}",
+        [relation_id],
+    ).fetchone()
+    return row[0] if row else None
+
+
+def wanted(store, limit: int) -> bool:
+    """A slot is free and a request could take it: worth starting another worker. Advisory
+    (no guard): the worker that starts claims under it, or finds nothing."""
+    view = _view(store)
+    used, append_busy = _slots(view)
+    return used < limit and any(
+        (
+            r["state"] == "queued"
+            or (r["state"] == "retry_wait" and r["due"])
+            or (r["state"] == "running" and not r["claim_live"])
+        )
+        and not _lease_live(view, r["relation_id"])
+        and not (append_busy and r["capture_mode"] == "append")
+        for r in view.requests
+    )
+
+
+def unasked(store, tables) -> list[str]:
+    """Of `tables` (schema.table), those the queue has never held a request for and that have
+    no generation: an older release's queue names what it hasn't started."""
+    seen = {
+        (r[0], r[1])
+        for r in store.execute("SELECT schema_name,table_name FROM {m}backfill_requests").fetchall()
+    }
+    registry = _source(store)[1]
+    started = set()
+    if "generations" in _catalog(store):
+        started = {
+            r[0]
+            for r in store.execute("SELECT DISTINCT relation_id FROM {m}generations").fetchall()
+        }
+    names = {
+        f"{row['schema_name']}.{row['table_name']}": relation_id
+        for relation_id, row in registry.items()
+        if row.get("held_reason") != "removed"
+    }
+    out = []
+    for table in tables:
+        if (
+            tuple(table.split(".", 1)) not in seen
+            and table in names
+            and names[table] not in started
+        ):
+            out.append(table)
+    return out
+
+
+def attach(store, claim: Claim, generation_id: str, *, deadline: float | None = None) -> bool:
+    """Record on the claim's request a generation this run resumed but didn't create. A no-op
+    for one already recorded there; False when the request is no longer this run's."""
+
+    def work():
+        row = store.execute(
+            "SELECT request_id FROM {m}generations WHERE generation_id=?", [generation_id]
+        ).fetchone()
+        if row and row[0] == claim.request_id:
+            return True
+        return link(store, claim, generation_id)
+
+    return _guarded(store, work, deadline)
+
+
+def cancelling(store, request_id: str, token: int) -> Claim | None:
+    """The claim of a request this token still owns and a cancel is waiting on, so its owner
+    can end the generation instead of leaving the claim to expire."""
+    view = _view(store)
+    request = next(
+        (
+            r
+            for r in view.requests
+            if r["request_id"] == request_id
+            and r["claim_token"] == token
+            and r["state"] == "cancelling"
+        ),
+        None,
+    )
+    if request is None:
+        return None
+    active = view.active.get(request["relation_id"])
+    return Claim(
+        request_id,
+        request["relation_id"],
+        f"{request['schema_name']}.{request['table_name']}",
+        request["capture_mode"],
+        request["kind"],
+        request["types"],
+        token,
+        active["generation_id"] if active else None,
+    )
+
+
+def types_met(asked, type_mapping) -> bool:
+    """Whether a generation of `type_mapping` gives what `asked` (None or "text") wants."""
+    return _types_met(asked, type_mapping)
 
 
 # Cancel ---------------------------------------------------------------------------------------
