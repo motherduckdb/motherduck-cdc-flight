@@ -98,3 +98,11 @@ CLAIM_SECONDS = 900
 ORPHAN_SECONDS = 30 * 60
 # Closed requests and batches are deleted after this.
 KEEP_DAYS = 30
+
+# Added to `generations` for the queue: the request that started or adopted it, why it ended
+# (queue_spec's failure codes), and a cancel asked of its worker.
+GENERATION_ADDED = (
+    ("request_id", "VARCHAR"),
+    ("failure_code", "VARCHAR"),
+    ("cancel_requested", "BOOLEAN"),
+)

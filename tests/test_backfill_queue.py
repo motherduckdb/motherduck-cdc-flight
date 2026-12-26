@@ -10,7 +10,9 @@ from types import SimpleNamespace
 import duckdb
 import pytest
 
+from cdc_flight.core.apply.apply import Apply
 from cdc_flight.core.backfill import queue, queue_spec
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.backfill.queue import Ask
 from cdc_flight.core.log import retention_common
 
@@ -701,18 +703,6 @@ def test_asking_again_clears_the_last_reason(store):
     assert (row["state"], row["reason_code"], row["reason"]) == ("queued", None, None)
 
 
-@pytest.mark.parametrize("missing", [("generations", "backfills"), ("backfills",)])
-def test_a_mirror_before_its_first_backfill(store, missing):
-    """Setup enqueues, and an owner may cancel, before any run made these tables."""
-    for table in missing:
-        store.execute(f"DROP TABLE {{m}}{table}")
-    queue.initialize(store)
-    ask(store, "public.a", "public.b")
-    assert claim(store).table in ("public.a", "public.b")
-    assert sorted(c.outcome for c in cancel(store)) == ["cancelled", "cancelling"]
-    assert len(queue.live(store)) == 1
-
-
 @pytest.mark.parametrize("caller", ["renew", "continue_claim"])
 def test_reviving_an_expired_append_claim_never_runs_two_appends(store, caller):
     store.execute("UPDATE {s}tables SET capture_mode='append' WHERE relation_id IN (1,2)")
@@ -754,6 +744,67 @@ def test_losing_the_first_initialize_to_another_run_is_retried(store, monkeypatc
     monkeypatch.setattr(retention_common, "_init_sleep", lambda seconds: None)
     queue.initialize(store)
     assert lost and store.one("SELECT count(*) FROM {m}backfill_queue") == (1,)
+
+
+# A mirror no backfill has initialized ----------------------------------------------------------
+
+
+def bare_mirror(store, shape, made):
+    """A mirror with no backfill tables: none at all (`fresh`: Setup), or only what apply makes
+    (`apply`: apply_state and its own narrow generations, before or after queue.initialize)."""
+    for table in ("generations", "backfills", "apply_state", "backfill_requests"):
+        store.execute(f"DROP TABLE {{m}}{table}")
+
+    def apply_tables():
+        for table in ("apply_state", "generations") if shape == "apply" else ():
+            store.execute(Apply.MIRROR_TABLES[table])
+            for column, dtype in Apply.ADDED_COLUMNS.get(table, ()):
+                store.execute(f"ALTER TABLE {{m}}{table} ADD COLUMN IF NOT EXISTS {column} {dtype}")
+
+    if made == "before":
+        apply_tables()
+    queue.initialize(store)
+    if made == "after":
+        apply_tables()
+
+
+@pytest.fixture(params=[("fresh", "before"), ("apply", "before"), ("apply", "after")])
+def bare(store, request):
+    bare_mirror(store, *request.param)
+    ask(store, "public.a")
+    return store
+
+
+def test_enqueue_and_live_on_a_bare_mirror(bare):
+    assert outcomes(ask(bare, "public.a", "public.b")) == ["already_queued", "queued"]
+    assert [found.table for found in queue.live(bare).values()] == ["public.a", "public.b"]
+
+
+def test_cancel_on_a_bare_mirror(bare):
+    claim(bare)
+    ask(bare, "public.b")
+    assert sorted(c.outcome for c in cancel(bare)) == ["cancelled", "cancelling"]
+
+
+def test_claim_and_reconcile_on_a_bare_mirror(bare):
+    assert claim(bare).table == "public.a"
+    bare.expire_claim(1)
+    assert claim(bare).token == 2
+
+
+def test_the_owners_calls_on_a_bare_mirror(bare):
+    taken = claim(bare)
+    taken = queue.continue_claim(bare, taken.request_id, taken.token, run_id="x", limit=2)
+    assert queue.renew(bare, taken, limit=2)
+    assert queue.settle(bare, taken) == "running"
+    assert queue.retry(bare, taken, reason_code="infra") == "retry_wait"
+    bare.due(1)
+    assert queue.block(bare, claim(bare), reason_code="refused", reason="x") == "blocked"
+
+
+def test_a_generations_table_backfill_makes_later_has_the_queues_columns():
+    added = {column for column, _ in Backfill.ADDED_COLUMNS["generations"]}
+    assert {column for column, _ in queue_spec.GENERATION_ADDED} <= added
 
 
 # No RETURNING --------------------------------------------------------------------------------

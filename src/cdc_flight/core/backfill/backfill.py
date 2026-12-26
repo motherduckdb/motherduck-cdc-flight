@@ -62,7 +62,7 @@ from cdc_flight.core.apply.sql_path import (
     versions_of,
 )
 from cdc_flight.core.backfill import generation_commands as commands
-from cdc_flight.core.backfill import generations
+from cdc_flight.core.backfill import generations, queue_spec
 from cdc_flight.core.backfill import publication_commands as pub
 from cdc_flight.core.backfill.generation_spec import STATES
 from cdc_flight.core.backfill.generation_spec import check as check_command
@@ -269,7 +269,11 @@ class Backfill(SqlWrite, Apply):
         "backfills": "CREATE TABLE IF NOT EXISTS {m}backfills "
         "(relation_id UINTEGER PRIMARY KEY, generation_id VARCHAR NOT NULL)",
     }
-    ADDED_COLUMNS = {**Apply.ADDED_COLUMNS, "generations": tuple(GENERATION_COLUMNS.items())}
+    ADDED_COLUMNS = {
+        **Apply.ADDED_COLUMNS,
+        # The queue's three too, so a table made after queue.initialize still gets them.
+        "generations": (*GENERATION_COLUMNS.items(), *queue_spec.GENERATION_ADDED),
+    }
 
     @property
     def pg(self):

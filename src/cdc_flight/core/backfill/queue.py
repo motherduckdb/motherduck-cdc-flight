@@ -55,14 +55,6 @@ TABLES = {
     "batch_id VARCHAR PRIMARY KEY, action VARCHAR, tables VARCHAR, created_at TIMESTAMPTZ, "
     "created_by VARCHAR)",
 }
-# Added to `generations` for the queue: the request that started or adopted it, why it ended
-# (queue_spec's failure codes), and a cancel asked of its worker.
-GENERATION_ADDED = (
-    ("request_id", "VARCHAR"),
-    ("failure_code", "VARCHAR"),
-    ("cancel_requested", "BOOLEAN"),
-)
-
 _LIVE_SQL = states_sql(queue_spec.LIVE)
 _EXPIRY = "current_timestamp+?*INTERVAL '1 second'"
 
@@ -126,7 +118,7 @@ def initialize(store, deadline=None):
         if "generations" in catalog:
             statements += [
                 f"ALTER TABLE {{m}}generations ADD COLUMN IF NOT EXISTS {column} {dtype}"
-                for column, dtype in GENERATION_ADDED
+                for column, dtype in queue_spec.GENERATION_ADDED
                 if column not in catalog["generations"]
             ]
         if statements:
@@ -456,18 +448,31 @@ def _requests(store, extra=""):
     )
 
 
-def _generations(store, ids_from):
+# What the queue reads of a generation beyond the columns apply's own table has always had. A
+# mirror no backfill has initialized lacks the rest: they read as NULL (no lease, no progress).
+_READ = (
+    "generation_id", "relation_id", "state", "epoch", "type_mapping", "key_version",
+    "excluded_columns", "deletes", "chunks", "rows", "catchup_lsn", "staging", "token",
+    "failure_code", "expires_at", "updated_at", "created_at",
+)  # fmt: skip
+
+
+def _column(catalog, name):
+    return name if name in catalog["generations"] else f"NULL AS {name}"
+
+
+def _generations(store, catalog, ids_from):
     """{generation_id: row} for the generations `ids_from` (a subquery) names."""
+    present = ",".join(_column(catalog, name) for name in _READ)
     return {
         r["generation_id"]: r
         for r in _rows(
             store,
-            "SELECT generation_id,relation_id,state,epoch,type_mapping,key_version,"
-            "excluded_columns,deletes,chunks,rows,catchup_lsn,staging,token,failure_code,"
-            "coalesce(expires_at>current_timestamp,false) AS lease_live,"
+            "SELECT *,coalesce(expires_at>current_timestamp,false) AS lease_live,"
             f"updated_at<current_timestamp-INTERVAL {queue_spec.ORPHAN_SECONDS} SECOND AS old,"
             "epoch_us(created_at) AS created "
-            f"FROM {{m}}generations WHERE generation_id IN ({ids_from})",
+            f"FROM (SELECT {present} FROM {{m}}generations "
+            f"WHERE generation_id IN ({ids_from}))",
         )
     }
 
@@ -493,7 +498,7 @@ def _view(store):
         if "backfills" in catalog:
             ids = [r[0] for r in store.execute(claims).fetchall()]
             owned = f"{claims} UNION {owned}"
-        gens = _generations(store, owned)
+        gens = _generations(store, catalog, owned)
     active = {
         gens[i]["relation_id"]: gens[i] for i in ids if i in gens and gens[i]["state"] in ACTIVE
     }
@@ -765,7 +770,9 @@ def _abandoned(store, catalog):
         return {}
     return dict(
         store.execute(
-            "SELECT relation_id,max(epoch_us(created_at)) FROM {m}generations "
+            "SELECT relation_id,max(epoch_us(created_at)) FROM "
+            f"(SELECT relation_id,state,created_at,{_column(catalog, 'failure_code')} "
+            "FROM {m}generations) "
             "WHERE state='abandoned' AND (failure_code IS NULL OR failure_code=?) "
             "GROUP BY relation_id",
             [queue_spec.CANCELLED],
