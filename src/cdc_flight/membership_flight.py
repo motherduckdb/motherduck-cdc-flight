@@ -114,8 +114,15 @@ def promised(observed):
     return merged(observed, position) if position else observed
 
 
-QUEUED_NOTE = {"queued": "its rebuild is queued", "already_running": "its rebuild is running"}
-NOT_STARTED = "; the backfill Flight didn't start, so the apply Flight starts it"
+QUEUED_NOTE = {
+    "queued": "the table's backfill is queued",
+    "already_running": "the table's backfill is already running",
+}
+NOT_STARTED = (
+    "; the backfill Flight didn't start, so the table waits in the rebuild queue until an apply "
+    "Flight run starts the backfill Flight"
+)
+STILL_CANCELLING = "an earlier backfill of the table is still being cancelled: do the next step when it has stopped"
 # A membership result that registered a table whose mirror a backfill must build.
 NEEDS_BACKFILL = ("added", "adopted", "reactivated", "excluded_resync")
 DONE = (*NEEDS_BACKFILL, "relabelled", "removed", "excluded")
@@ -533,7 +540,7 @@ def _queue_backfill(apply, inputs, result, run_id, owner, trigger, run, *, actor
     except Exception as exc:
         return _not_queued(apply, result, inputs, run_id, run, type(exc).__name__)
     if item.outcome in ("refused", "cancelling"):
-        why = item.detail or "its rebuild is being cancelled: ask again when it has stopped"
+        why = STILL_CANCELLING if item.outcome == "cancelling" else item.detail
         return _not_queued(apply, result, inputs, run_id, run, why)
     note = QUEUED_NOTE["already_running" if item.outcome == "already_running" else "queued"]
     extra = {}
@@ -541,7 +548,9 @@ def _queue_backfill(apply, inputs, result, run_id, owner, trigger, run, *, actor
         started, number = trigger(owner.backfill_flight, {})
     except Exception as exc:
         run.step("trigger", "failed", flight="backfill", error=type(exc).__name__)
-        note += NOT_STARTED
+        # A running backfill needs no start, so its failure is nothing to report.
+        if item.outcome != "already_running":
+            note += NOT_STARTED
     else:
         run.step("trigger", "ok", flight="backfill", run=number if number is not None else 0)
         extra["triggered"] = dict(flight="backfill", run_id=started, run_number=number)
@@ -559,13 +568,13 @@ def _not_queued(apply, result, inputs, run_id, run, why):
     run.step("trigger", "failed", flight="backfill", error=why)
     out = _out(inputs, result, run_id)
     changed = (
-        "the excluded columns changed"
+        f"table {table}: the excluded columns changed"
         if result.status == "excluded_resync"
-        else f"{table} was {result.status}"
+        else f"table {table} was {result.status}"
     )
     out.update(
         status="failed",
-        detail=f"{table}: {changed}, but queuing its rebuild failed ({why})",
+        detail=f"{changed}, but queuing its backfill failed ({why})",
         next_steps=[_queue_next_step(apply, table, result.status)],
     )
     return out
@@ -574,7 +583,8 @@ def _not_queued(apply, result, inputs, run_id, run, why):
 def _queue_next_step(apply, table, status):
     """ "Resync" for a table with a replica table, "Start first copy" for one without; both
     named when that can't be read (the mirror may be what failed)."""
-    resync, first = 'use the "Resync" action', 'use the "Start first copy" action'
+    resync = 'use the "Resync" action on the table'
+    first = 'use the "Start first copy" action on the table'
     if status == "excluded_resync":
         return resync
     try:
@@ -582,7 +592,7 @@ def _queue_next_step(apply, table, status):
             "SELECT count(*) FROM {m}apply_state WHERE schema_name||'.'||table_name=?", [table]
         ).fetchone()[0]
     except Exception:
-        return f'{resync}, or "Start first copy" if the table has no replica table'
+        return f'{resync}, or the "Start first copy" action if it has no replica table'
     return resync if mirrored else first
 
 

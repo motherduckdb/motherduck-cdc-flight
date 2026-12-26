@@ -524,7 +524,7 @@ def _shown(observed):
 # started to claim it.
 
 ALREADY_RUNNING = "a backfill is already running for this table"
-CANCELLING = "its rebuild is being cancelled: ask again when it has stopped"
+CANCELLING = "this table's rebuild is being cancelled: run the action again when it has stopped"
 
 
 def _lease_live(apply, relation_id):
@@ -589,10 +589,14 @@ QUEUED = {
     "requeued": "queued again: {what}",
     "already_queued": "already queued: {what}",
 }
-NOT_STARTED = "; the backfill Flight didn't start, so the apply Flight starts it"
+NOT_STARTED = (
+    "; the backfill Flight didn't start, so the table waits in the rebuild queue until an apply "
+    "Flight run starts the backfill Flight"
+)
 RUNNING_NATIVE = (
-    "a rebuild of {table} with native types is already running: cancel it with the "
-    '"Cancel queued rebuilds" action, then ask again with text types'
+    "a rebuild of table {table} with native types is already running: cancel it with the "
+    '"Cancel queued rebuilds" action, then, when it has stopped, run this action again with '
+    "CDC_TYPES=text"
 )
 BUSY_QUEUE = "the rebuild queue is busy; nothing changed, so run the action again"
 
@@ -778,15 +782,19 @@ def snapshot_check(apply, inputs):
     return relation_id, observed, None
 
 
-CANCEL_OFF = "this source has no rebuild queue yet: deploy its Flights to a release that has it"
-CANCEL_COST = (
-    "cancels {n} ({states}). Rows a cancelled rebuild has copied are thrown away, and a first "
-    "copy is left with no replica table; existing replica tables keep their data, and a table "
-    "that needs a resync still does"
+CANCEL_OFF = (
+    "this source doesn't use the rebuild queue yet, so there is nothing to cancel: deploy its "
+    "backfill and apply Flights on a release that has the queue"
 )
-CANCEL_DONE = "cancelled {cancelled}"
-CANCEL_STOPPING_ONE = "; 1 stops when its running rebuild does"
-CANCEL_STOPPING = "; {n} stop when their running rebuilds do"
+CANCEL_COST = (
+    "cancels {n} ({states}). Rows a cancelled rebuild has copied are thrown away. Replica tables "
+    "that already exist keep their data, a table in its first copy is left with no replica table, "
+    "and a table that needs a resync still needs one"
+)
+CANCEL_DONE_ONE = "cancelled 1 table rebuild"
+CANCEL_DONE = "cancelled {cancelled} table rebuilds"
+CANCEL_STOPPING_ONE = "1 table rebuild is being cancelled; a running one stops within a chunk"
+CANCEL_STOPPING = "{n} table rebuilds are being cancelled; running ones stop within a chunk"
 STATE_WORDS = {
     "queued": "queued",
     "running": "running",
@@ -832,10 +840,14 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     )
     shown = _shown(observed)
     if not live:
-        detail = "nothing is queued" if cutoff is None else "nothing the preview listed is queued"
+        detail = (
+            "no table rebuild is queued"
+            if cutoff is None
+            else "none of the table rebuilds the dry run listed is still queued"
+        )
         return decided("already", ActionResult("already", table, detail, [], shown))
     what = CANCEL_COST.format(
-        n="1 rebuild" if len(live) == 1 else f"{len(live)} rebuilds",
+        n="1 table rebuild" if len(live) == 1 else f"{len(live)} table rebuilds",
         states=", ".join(f"{n} {STATE_WORDS[state]}" for state, n in sorted(states.items())),
     )
     if inputs.dry_run:
@@ -875,20 +887,23 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
             run.step("busy", "ok")
             return _out(inputs, ActionResult("busy", table, BUSY_QUEUE, [], shown), run_id)
         run.step("act", "failed", error=type(exc).__name__)
-        detail = f"cancel failed ({type(exc).__name__}); " + (
-            "some rebuilds may be cancelled; run a new dry run"
+        detail = f"cancelling failed ({type(exc).__name__}); " + (
+            "some table rebuilds may be cancelled: run a new dry run"
             if spent is not False
-            else "nothing changed; run the action again"
+            else "nothing changed: run the action again"
         )
         return _out(inputs, ActionResult("failed", table, detail, [], shown), run_id)
     run.step("act", "ok", effect=f"table:{mirror}._cdc.backfill_requests")
     run.step("outcome", "ok", branch="done")
     run.step("done", "ok")
     now = sum(c.outcome == "cancelled" for c in cancelled)
-    text = CANCEL_DONE.format(cancelled=now)
     stopping = len(cancelled) - now
+    parts = []
+    if now or not stopping:
+        parts.append(CANCEL_DONE_ONE if now == 1 else CANCEL_DONE.format(cancelled=now))
     if stopping:
-        text += CANCEL_STOPPING_ONE if stopping == 1 else CANCEL_STOPPING.format(n=stopping)
+        parts.append(CANCEL_STOPPING_ONE if stopping == 1 else CANCEL_STOPPING.format(n=stopping))
+    text = "; ".join(parts)
     return _out(inputs, ActionResult("done", table, text, [], shown), run_id)
 
 

@@ -526,7 +526,7 @@ def test_a_failed_resync_start_after_an_exclusion_change_says_so(
     assert out["detail"] == (
         f"{table}: the excluded columns changed, but starting its resync failed (RuntimeError)"
     )
-    assert out["next_steps"] == ['use the "Resync" action']
+    assert out["next_steps"] == ['use the "Resync" action on the table']
 
 
 @LOCAL
@@ -843,7 +843,7 @@ def test_add_with_the_queue_stores_the_request_and_starts_one_run(stores, schema
     trigger = Trigger()
     done = go(schema_source, trigger=trigger, action="add", table=table, preview_id=preview)
     assert (done["status"], done["result"]) == ("done", "added"), done
-    assert done["detail"].endswith("its rebuild is queued"), done
+    assert done["detail"].endswith("the table's backfill is queued"), done
     assert trigger.calls == [(BACKFILL_FLIGHT, {})]
     assert queued(schema_source, table) == [("queued", "first_copy", preview)]
 
@@ -861,7 +861,7 @@ def test_add_with_the_queue_and_a_failed_trigger_keeps_the_request(stores, schem
         table=table,
         preview_id=preview,
     )
-    assert out["status"] == "done" and "apply Flight starts it" in out["detail"], out
+    assert out["status"] == "done" and "until an apply Flight run starts" in out["detail"], out
     assert [r[0] for r in queued(schema_source, table)] == ["queued"]
 
 
@@ -883,7 +883,7 @@ def test_an_add_whose_request_fails_to_store_says_to_start_the_first_copy(
     trigger = Trigger()
     out = go(schema_source, trigger=trigger, action="add", table=table, preview_id=preview)
     assert out["status"] == "failed" and "was added" in out["detail"], out
-    assert out["next_steps"] == ['use the "Start first copy" action']
+    assert out["next_steps"] == ['use the "Start first copy" action on the table']
     assert trigger.calls == [] and registry(schema_source, table)
 
 
@@ -933,5 +933,30 @@ def test_an_exclusion_change_whose_resync_is_not_queued_says_to_resync(
 
     out, trigger, table = excluded(schema_source, monkeypatch, ask=ask)
     assert out["status"] == "failed" and "excluded columns changed" in out["detail"], out
-    assert out["next_steps"] == ['use the "Resync" action']
+    assert out["next_steps"] == ['use the "Resync" action on the table']
     assert trigger.calls == []
+
+
+@LOCAL
+@PG
+def test_a_running_backfill_that_could_not_be_started_again_is_not_reported_as_waiting(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+):
+    queue_on(schema_source)
+    table = f"{schema_source[0].schema}.{CASES[0]}"
+    done = membership.MembershipResult("excluded_resync", table, "changed", [], {})
+    running = queue.Enqueued(table, 1, "r", "already_running", None)
+    monkeypatch.setattr(membership, "exclude_columns", lambda *a, **k: done)
+    monkeypatch.setattr(queue, "enqueue", lambda *a, **k: [running])
+    out = go(
+        schema_source,
+        trigger=Trigger(error=RuntimeError("no")),
+        action="exclude-columns",
+        table=table,
+        excluded_columns="a",
+        confirm="EXCLUDE COLUMNS x",
+        preview_id=str(uuid.uuid4()),
+    )
+    assert out["detail"].endswith("the table's backfill is already running"), out

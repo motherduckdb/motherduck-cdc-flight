@@ -89,7 +89,7 @@ def test_resync_stores_one_request_and_starts_one_backfill_run(harness):
 def test_a_trigger_that_fails_leaves_the_request_stored(harness):
     needs_resync(harness, ITEMS_T, 1)
     out, _ = resync(harness, trigger=Trigger(RuntimeError("no")))
-    assert out["status"] == "done" and "apply Flight starts it" in out["detail"], out
+    assert out["status"] == "done" and "until an apply Flight run starts" in out["detail"], out
     assert "triggered" not in out
     assert [r[1] for r in requests(harness)] == ["queued"]
 
@@ -130,7 +130,7 @@ def test_a_running_request_refuses_and_a_cancelling_one_says_to_ask_again(harnes
     assert running["status"] == "refused" and "already running" in running["detail"]
     mirror_sql(harness, "UPDATE {m}backfill_requests SET state='cancelling'")
     stopping = go(harness, dry_run="1", **env)
-    assert stopping["status"] == "refused" and "ask again" in stopping["detail"]
+    assert stopping["status"] == "refused" and "run the action again" in stopping["detail"]
     assert preview
 
 
@@ -152,9 +152,9 @@ def test_cancel_drops_every_queued_request_and_a_second_click_has_nothing(harnes
     held_rebuild(harness, "public.other")
     env = dict(action="cancel-rebuilds")
     would = go(harness, dry_run="1", **env)
-    assert would["status"] == "would" and "cancels 2 rebuilds (2 queued)" in would["detail"]
+    assert would["status"] == "would" and "cancels 2 table rebuilds (2 queued)" in would["detail"]
     out = go(harness, preview_id=would["preview_id"], **env)
-    assert out["status"] == "done" and out["detail"] == "cancelled 2", out
+    assert out["status"] == "done" and out["detail"] == "cancelled 2 table rebuilds", out
     assert sorted(r[1] for r in requests(harness)) == ["cancelled", "cancelled"]
     assert go(harness, dry_run="1", **env)["status"] == "already"
 
@@ -176,7 +176,7 @@ def test_cancel_one_table_leaves_the_rest(harness):
 def test_cancel_is_refused_below_the_queue_level(stores, tmp_path):
     h = Harness(stores, tmp_path)
     out = go(h, dry_run="1", action="cancel-rebuilds")
-    assert out["status"] == "refused" and "no rebuild queue" in out["detail"], out
+    assert out["status"] == "refused" and "use the rebuild queue yet" in out["detail"], out
 
 
 def generation(h, table, lease=False):
@@ -202,7 +202,7 @@ def test_a_completed_request_does_not_refuse_the_cancel_click(harness):
         "UPDATE {m}backfill_requests SET state='complete' WHERE table_name='other'",
     )
     out = go(harness, preview_id=preview, **env)
-    assert out["status"] == "done" and out["detail"] == "cancelled 1", out
+    assert out["status"] == "done" and out["detail"] == "cancelled 1 table rebuild", out
 
 
 @LOCAL
@@ -229,6 +229,11 @@ def test_cancel_ends_an_unheld_generation_and_waits_for_a_held_one(harness, leas
     out = go(harness, preview_id=dry(harness, **env), **env)
     assert out["status"] == "done", out
     assert [r[1] for r in requests(harness)] == [state]
+    assert out["detail"] == (
+        "1 table rebuild is being cancelled; a running one stops within a chunk"
+        if lease
+        else "cancelled 1 table rebuild"
+    )
     ended = mirror_sql(
         harness, "SELECT state,failure_code FROM {m}generations WHERE generation_id='g-active'"
     ).fetchall()
