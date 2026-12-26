@@ -920,12 +920,10 @@ def backfill_main(args):
     the run re-triggers itself (resume only) until the generation is published,
     failed or idle; see chain.after_backfill."""
     from cdc_flight.core.apply.apply import FenceLost as ApplyFenceLost
-    from cdc_flight.core.backfill import table_set
-    from cdc_flight.core.backfill.backfill import Backfill
+    from cdc_flight.core.backfill.step import BackfillState, backfill_step, classify_stop
     from cdc_flight.core.log.ingest_common import FenceLost
     from cdc_flight.core.log.retention_common import SourceDeleted
     from cdc_flight.core.ops import ops_apply
-    from cdc_flight.core.ops.releases import record_release
     from cdc_flight.sources.postgres import ca as pg_ca
     from cdc_flight.sources.postgres.connect import query
 
@@ -944,79 +942,37 @@ def backfill_main(args):
     clock, connecting = cpu.run_clock(), time.perf_counter()
     con = duckdb.connect(f"md:{config.mirror_database}?attach_mode=single")
     connect_timing(con, time.perf_counter() - connecting)
-    started, totals, run_id, failure = time.monotonic(), {}, uuid.uuid4().hex, {}
-    run, result, backfill = None, None, None
-    # The lane's handoff (setup's start): the source's managed tables, this run's chain outcome
-    # and any exception, read once in `finally` (lane_next).
-    managed, outcome, raised = None, None, None
+    started, run_id, failure = time.monotonic(), uuid.uuid4().hex, {}
+    state = BackfillState()
+    # The lane's handoff (setup's start): the run's chain outcome and any exception, read
+    # once in `finally` (lane_next).
+    outcome, raised = None, None
     try:
-        try:
-            con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
-            con.execute("SET TimeZone='UTC'")
-            backfill = Backfill(con, config, adapter=adapter)
+        con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
+        con.execute("SET TimeZone='UTC'")
+        backfill_step(
+            state,
+            con,
+            config,
+            adapter=adapter,
+            table=table,
+            start=chain.start,
+            abandon=abandon,
             # A new generation's types: "text" from the "Resync" action's CDC_TYPES.
-            backfill.requested_types = os.getenv("CDC_BACKFILL_TYPES", "") or None
-            if backfill.requested_types not in (None, "native", "text"):
-                raise SystemExit("CDC_BACKFILL_TYPES must be native or text")
-            backfill.initialize(deadline=started + config.runtime_seconds)
-            record_release(backfill.execute, "backfill", os.environ)  # D5: Flight only
-            if chain.queue:
-                managed = {name for name, _ in table_set.registered(backfill)}
-            if abandon:
-                generation = backfill.abandon(table)
-                print(json.dumps(dict(status="abandoned", table=table, generation=generation)))
-                failure = dict(status="abandoned")
-                return
-            deadline = time.monotonic() + config.runtime_seconds
-            run = Run()  # Flight Explainer lines; see src/cdc_flight/deploy/charts/backfill.mmd
-            gen = backfill.active(backfill.registered(table, append_ok=True)[0])
-            total = None
-            if gen is None and chain.start or gen and explain.resume_point(gen) == "scan":
-                total = explain.estimate_chunks(backfill.pg, table, config.chunk_rows, query)
-            schema, name = split_table(table)
-            result = explain.backfill(
-                run,
-                gen,
-                total,
-                f"{config.mirror_database}.{schema}.{name}",
-                lambda fault: backfill.run_table(
-                    table, run_id=run_id, deadline=deadline, start=chain.start, fault=fault
-                ),
-                start=chain.start,
-            )
-            if total is not None and result.generation:
-                totals[result.generation] = total
-            # `fold`: catch-up batches by path ("sql", "fallback:<reason>").
-            print(json.dumps(dict(asdict(result), fold=backfill.fold_stats)))
-            if result.status == "busy":
-                print(
-                    json.dumps(
-                        dict(
-                            status="busy",
-                            table=table,
-                            detail="another run or an unexpired lease holds this generation; "
-                            "its chain continues, or rerun with CDC_BACKFILL_START=0 after "
-                            "the lease expires"
-                            if result.generation
-                            # No generation: the retention guard or the mirror stayed busy at
-                            # start (the result's detail says which).
-                            else (
-                                result.detail or "the retention guard stayed busy; nothing started"
-                            )
-                            + ", so rerun with CDC_BACKFILL_START=1",
-                        )
-                    )
-                )
-            # The ingest checkpoint, so waiting on a draining ingest isn't a stall.
-            ingest_lsn = backfill.source_position()[1]
-        finally:
-            # run_table released the generation lease; close the snapshot source
-            # before the next run can start.
-            if backfill is not None:
-                backfill.close()
-        if result.status in ("failed", "refused"):
+            requested_types=os.getenv("CDC_BACKFILL_TYPES", "") or None,
+            queued=bool(chain.queue),
+            run_id=run_id,
+            started=started,
+            query=query,
+        )
+        if state.abandoned:
+            failure = dict(status="abandoned")
+            return
+        result, run = state.result, state.run
+        code, _ = classify_stop(result, table)
+        if code:
             explain.backfill_outcome(run, result, "stopped", {})
-            raise SystemExit(2)
+            raise SystemExit(code)
         launched = {}
         outcome, counts = after_backfill(
             result,
@@ -1024,35 +980,20 @@ def backfill_main(args):
             explain.traced_trigger(
                 run, "retrigger", "backfill", lambda target, o: run_flight(con, target, o), launched
             ),
-            ingest_lsn=ingest_lsn,
+            ingest_lsn=state.ingest_lsn,
         )
         explain.backfill_outcome(run, result, outcome, launched)
-        if outcome in ("stalled", "waiting", "trigger_failed"):
-            detail = {
-                "stalled": "neither the generation nor ingest moved; check ingest",
-                "waiting": "ingest moved but the generation did not; check apply leases "
-                "and this table's key checks",
-                "trigger_failed": "the re-trigger failed",
-            }[outcome]
-            print(
-                json.dumps(
-                    dict(
-                        status="retrigger_failed" if outcome == "trigger_failed" else "stalled",
-                        bound=outcome,
-                        detail=detail,
-                        table=table,
-                        generation=result.generation,
-                        last_status=result.status,
-                        **counts,
-                    )
-                )
-            )
-            raise SystemExit(3)
+        code, line = classify_stop(result, table, outcome, counts)
+        if code:
+            print(json.dumps(line))
+            raise SystemExit(code)
     except BaseException as exc:
         raised = exc
+        run = state.run
         failure = dict(status="failed", error=type(exc).__name__, step=run and run.failed_node)
         raise
     finally:
+        backfill, result, managed = state.backfill, state.result, state.managed
         # Stopped for the whole source before the table had an outcome (deleted or deleting,
         # another store or kind, a lost fence, refused config): the lane stops too.
         source_stops = (SystemExit, ConfigError, errors.SourceMismatch, SourceDeleted, FenceLost,
@@ -1070,7 +1011,7 @@ def backfill_main(args):
                 con,
                 config,
                 run_id,
-                totals=totals,
+                totals=state.totals,
                 table=table,
                 generation=result.generation if result else None,
                 **(failure or dict(status=result.status if result else "done")),
