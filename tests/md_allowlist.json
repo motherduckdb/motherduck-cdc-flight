@@ -182,5 +182,15 @@
   {
     "nodeid": "tests/test_type_widening.py::test_a_widening_commits_with_its_batch_in_one_transaction[motherduck]",
     "reason": "Type widening: ALTER SET DATA TYPE, MERGE and checkpoint commit or roll back as one MotherDuck transaction."
+  },
+  {
+    "nodeid": "tests/test_backfill_queue_md.py::test_two_claims_cannot_both_take_the_last_slot[motherduck]",
+    "observed_seconds": 10.14,
+    "reason": "Two processes claiming at the limit: the queue's guard row holds the slot limit."
+  },
+  {
+    "nodeid": "tests/test_backfill_queue_md.py::test_a_resume_claim_against_the_old_runs_late_renewal[motherduck-resume]",
+    "observed_seconds": 15.24,
+    "reason": "A resume claim and the old run's late renewal cannot both own one request."
   }
 ]
