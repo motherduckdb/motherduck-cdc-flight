@@ -111,6 +111,8 @@ CORE_NEUTRAL_FILES = {
         "ops/__init__.py",
         "ops/audits.py",
         "ops/deploy_cleanup.py",
+        "ops/doctor.py",
+        "ops/doctor_cli.py",
         "ops/hold_codes.py",
         "ops/label_cli.py",
         "ops/ops_apply.py",
