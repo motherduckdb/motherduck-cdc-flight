@@ -1,0 +1,488 @@
+"""`cdc-flight-doctor`'s checks: one source's state, read from MotherDuck alone, as a list of
+results (docs/operations.md). No alert rule is repeated here: the alerts view's rows are the
+findings. Changes nothing: it queries through `read`."""
+
+from dataclasses import asdict, dataclass, field
+
+import duckdb
+
+from cdc_flight import alert_rules, alert_view
+from cdc_flight.core.ops import releases
+from cdc_flight.core.runtime.config import quoted
+
+OK, NOTE, PROBLEM, UNCHECKED = "ok", "note", "problem", "unchecked"
+# The order the report prints in.
+ORDER = (PROBLEM, NOTE, UNCHECKED, OK)
+HEARTBEAT_STALE_S = 15 * 60
+# Tables whose rows make a source known: the alerts view's set, plus the label and tombstone rows.
+SOURCE_TABLES = (
+    "ingest_status",
+    "apply_status",
+    "flights",
+    "compaction_status",
+    "sources",
+    "deleted_sources",
+)
+# (check id, label, table, the run's own rows, its STATUS_HEALTH writer)
+RUNS = (
+    ("last_ingest_run", "ingest", "ingest_runs", "", "ingest"),
+    ("last_apply_run", "apply", "apply_runs", " AND table_name IS NULL", "apply"),
+    ("last_backfill_run", "backfill", "backfill_runs", "", "backfill"),
+    ("last_compaction_run", "compaction", "compaction_status", "", "compaction"),
+    ("last_preflight_run", "preflight", "preflight_status", "", None),
+)
+# Preflight has no STATUS_HEALTH entry (the view raises nothing on it).
+PREFLIGHT_HEALTH = {"ready": "ok", "failed": "failed", "waiting_for_primary": "attention"}
+# How an unchecked line names its check.
+NAMES = {
+    "alerts": "open alerts",
+    "muted_rules": "muted or disabled alert rules",
+    "notifier": "the notifier Flight",
+    **{run[0]: f"the newest {run[1]} run" for run in RUNS},
+    "tables": "table states",
+    "rebuilds": "table rebuilds",
+    "release_levels": "release levels",
+}
+# (who waits, the level every log reader needs)
+FEATURES = (
+    ("column exclusion", releases.EXCLUSION),
+    ("the default replica identity for tables with large values", releases.IDENTITY_DEFAULT),
+    ("soft deletes", releases.SOFT_DELETES),
+    ("following type widenings and table renames", releases.SCHEMA_FOLLOW),
+)
+NOT_CHECKED = (
+    "anything on PostgreSQL itself: this report is as old as each Flight's last run",
+    "differences from your deploy file (`cdc-flight-deploy` without --apply shows those)",
+    "whether your alert channels receive messages, beyond the notifier's own alerts",
+)
+
+
+@dataclass
+class Check:
+    id: str
+    state: str
+    summary: str
+    next_step: str | None = None
+    details: list = field(default_factory=list)
+
+
+class ReadOnlyError(Exception):
+    """A statement that isn't one SELECT."""
+
+
+def read(con, sql, params=()):
+    """How the checks query: exactly one SELECT statement, as DuckDB parses it (so
+    `WITH ... DELETE` and `SELECT 1; INSERT ...` are refused). Rows as dicts. It covers
+    statement types, not functions with effects. The one query outside it is
+    alert_view.installed_version's own fixed SELECT."""
+    statements = duckdb.extract_statements(sql)
+    if len(statements) != 1 or statements[0].type != duckdb.StatementType.SELECT:
+        raise ReadOnlyError("cdc-flight-doctor runs only single SELECT statements")
+    cursor = con.execute(sql, list(params))
+    names = [d[0] for d in cursor.description]
+    return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+
+def age(seconds):
+    if seconds is None:
+        return "at an unknown time"
+    seconds = max(0, seconds)
+    for size, unit in ((86400, "d"), (3600, "h"), (60, "min")):
+        if seconds >= size:
+            return f"{int(seconds // size)} {unit} ago"
+    return f"{int(seconds)} s ago"
+
+
+class Source:
+    """One source's rows in one database's `main` schema. A table that doesn't exist has no
+    rows (its writer never ran); a read that fails raises."""
+
+    def __init__(self, con, source, database, ops_database):
+        self.con, self.source, self.database = con, source, database
+        self.ops = f"{quoted(ops_database)}.main."
+        self.ops_database = ops_database
+        self._tables = None
+
+    def has(self, table):
+        if self._tables is None:
+            self._tables = {
+                r["table_name"]
+                for r in read(
+                    self.con,
+                    "SELECT table_name FROM duckdb_tables() WHERE database_name = ? "
+                    "AND schema_name = 'main'",
+                    [self.ops_database],
+                )
+            }
+        return table in self._tables
+
+    def rows(self, table, select, where="source_id = ?", params=None, tail=""):
+        if not self.has(table):
+            return []
+        return read(
+            self.con,
+            f"SELECT {select} FROM {self.ops}{table} WHERE {where} {tail}",
+            [self.source] if params is None else params,
+        )
+
+
+def seconds_since(column):
+    return f"epoch(current_timestamp) - epoch({column})"
+
+
+def known_source(src):
+    """(known, deleted, unreadable table names)."""
+    known, deleted, unreadable = False, False, []
+    for table in SOURCE_TABLES:
+        try:
+            if not src.rows(table, "1 AS one", tail="LIMIT 1"):
+                continue
+            known = True
+            if table == "deleted_sources":
+                deleted = True
+            elif table == "ingest_status":
+                deleted |= bool(
+                    src.rows(
+                        table,
+                        "1 AS one",
+                        where="source_id = ? AND lifecycle = 'deleting_or_deleted'",
+                    )
+                )
+        except ReadOnlyError:
+            raise
+        except Exception as exc:
+            unreadable.append(f"{table} ({type(exc).__name__})")
+    return known, deleted, unreadable
+
+
+def check_alerts(src):
+    have = alert_view.installed_version(src.con, src.ops_database)
+    if have is None:
+        return [
+            Check(
+                "alerts",
+                UNCHECKED,
+                "there is no alerts view in the database " + src.ops_database,
+                "deploy the notifier Flight (alerting.md)",
+            )
+        ]
+    out = []
+    if have < alert_view.VERSION:
+        out.append(
+            Check(
+                "alerts_view",
+                UNCHECKED,
+                f"the alerts view is version {have}, older than this package's "
+                f"{alert_view.VERSION}: its newer rules were not checked",
+                "redeploy the notifier Flight from this release",
+            )
+        )
+    elif have > alert_view.VERSION:
+        out.append(
+            Check(
+                "alerts_view",
+                NOTE,
+                f"the alerts view is version {have}, newer than this package's "
+                f"{alert_view.VERSION}",
+                "upgrade this package to match your Flights",
+            )
+        )
+    rows = read(
+        src.con,
+        "SELECT source_id, rule, severity, table_name, message, action "
+        f"FROM {src.ops}{alert_view.VIEW} WHERE source_id IN (?, '*') "
+        "ORDER BY rule, table_name",
+        [src.source],
+    )
+    rows.sort(key=lambda row: alert_view.SEVERITY_RANK[row["severity"]])
+    for row in rows:
+        state = NOTE if row["severity"] == alert_rules.DIGEST else PROBLEM
+        out.append(
+            Check(
+                f"alert:{row['rule']}",
+                state,
+                f"{row['severity']} alert {row['rule']}: {row['message']}",
+                row["action"],
+                [dict(table=row["table_name"])] if row["table_name"] else [],
+            )
+        )
+    if not rows:
+        out.append(Check("alerts", OK, "the alerts view shows no open alerts"))
+    return out
+
+
+def check_muted(src):
+    rows = src.rows(
+        "alert_settings",
+        "rule, enabled, muted_until > current_timestamp AS muted",
+        where="source_id IN (?, '*') AND (NOT coalesce(enabled, true) "
+        "OR muted_until > current_timestamp)",
+        tail="ORDER BY rule",
+    )
+    if not rows:
+        return []
+    names = sorted(
+        {("every rule" if r["rule"] == "*" else r["rule"])
+         + (" (muted)" if r["muted"] else " (disabled)") for r in rows}
+    )  # fmt: skip
+    return [
+        Check(
+            "muted_rules",
+            NOTE,
+            "alerts that can't show because they are muted or disabled: " + ", ".join(names),
+            "change [alerts] in your deploy file to see them",
+        )
+    ]
+
+
+def check_notifier(src):
+    deployed = src.rows(
+        "flights", "interval_s", where="source_id = '*' AND command = 'notify'", params=[]
+    )
+    if not deployed:
+        return [
+            Check(
+                "notifier",
+                NOTE,
+                "no notifier Flight is recorded, so nothing sends these alerts",
+                "deploy it with `cdc-flight-deploy notifier <file>` (alerting.md)",
+            )
+        ]
+    beat = src.rows(
+        "alerts_heartbeat",
+        f"{seconds_since('evaluated_at')} AS age_s",
+        where="id IS NOT NULL",
+        params=[],
+        tail="ORDER BY evaluated_at DESC LIMIT 1",
+    )
+    age_s = beat[0]["age_s"] if beat else None
+    interval_s = deployed[0]["interval_s"]  # NULL: an uneven schedule
+    stale_s = max(HEARTBEAT_STALE_S, 3 * (interval_s or 0))
+    if age_s is None:
+        summary, state = "the notifier Flight never evaluated the alerts", PROBLEM
+    else:
+        summary = f"the notifier Flight last evaluated the alerts {age(age_s)}"
+        state = OK if age_s <= stale_s else PROBLEM if interval_s else NOTE
+    step = None if state == OK else "open the notifier Flight's runs in MotherDuck"
+    return [Check("notifier", state, summary, step)]
+
+
+def check_run(src, check_id, label, table, own, writer):
+    health = alert_rules.STATUS_HEALTH.get(writer, PREFLIGHT_HEALTH)
+    rows = src.rows(
+        table,
+        f"status, {seconds_since('written_at')} AS age_s",
+        where=f"source_id = ? AND coalesce(status, '') <> 'busy'{own}",
+        tail="ORDER BY written_at DESC LIMIT 1",
+    )
+    if not rows:
+        return [Check(check_id, NOTE, f"no {label} run is recorded")]
+    status, when = rows[0]["status"], age(rows[0]["age_s"])
+    state = {"ok": OK, "failed": PROBLEM}.get(health.get(status), NOTE)
+    # Only a preflight run rewrites preflight_status: a later successful ingest outdates it.
+    if writer is None and state == PROBLEM and ingest_succeeded_within(src, rows[0]["age_s"]):
+        state = NOTE
+    return [
+        Check(
+            check_id,
+            state,
+            f"the newest {label} run: {status}, {when}",
+            f"open the {label} Flight's run log" if state == PROBLEM else None,
+        )
+    ]
+
+
+def ingest_succeeded_within(src, seconds):
+    good = [s for s, health in alert_rules.STATUS_HEALTH["ingest"].items() if health == "ok"]
+    good.remove("busy")  # a busy run did nothing
+    good.remove("conflict")
+    marks = ", ".join("?" for _ in good)
+    return bool(
+        src.rows(
+            "ingest_runs",
+            "1 AS one",
+            where=f"source_id = ? AND status IN ({marks}) AND {seconds_since('written_at')} < ?",
+            params=[src.source, *good, seconds],
+            tail="LIMIT 1",
+        )
+    )
+
+
+def check_tables(src):
+    """The current rows of apply_status by the alerts view's rule (its `apply_cur` and
+    `counted`): rows the newest apply run wrote or later, without removed and unmanaged ones."""
+    if not src.has("apply_status"):
+        return [Check("tables", NOTE, "no table has been applied yet")]
+    newest = src.rows(
+        "apply_runs",
+        "arg_max(run_id, written_at) AS run_id",
+        where="source_id = ? AND table_name IS NULL",
+    )
+    run_id = newest[0]["run_id"] if newest else None
+    where, params = "source_id = ?", [src.source]
+    if run_id is not None:
+        where += (
+            f" AND as_of >= (SELECT max(b.as_of) FROM {src.ops}apply_status b "
+            "WHERE b.source_id = ? AND b.run_id = ?)"
+        )
+        params += [src.source, run_id]
+    where += " AND coalesce(hold_code, '') NOT IN ('removed', 'unmanaged') AND state <> 'removed'"
+    rows = src.rows(
+        "apply_status", "table_name, state, hold_code", where, params, "ORDER BY table_name"
+    )
+    waiting = [r for r in rows if r["state"] != "live"]
+    if not rows:
+        return [Check("tables", NOTE, "no table is recorded in the newest apply run")]
+    if not waiting:
+        return [Check("tables", OK, f"every table is live ({len(rows)})")]
+    listed = ", ".join(
+        f"{r['table_name']} {r['state']}" + (f" ({r['hold_code']})" if r["hold_code"] else "")
+        for r in waiting
+    )
+    return [
+        Check(
+            "tables",
+            NOTE,
+            f"{len(waiting)} of {len(rows)} tables are not live: {listed}",
+            "the operations Dive shows each table's next step",
+            waiting,
+        )
+    ]
+
+
+def check_rebuilds(src):
+    rows = src.rows(
+        "backfill_status",
+        "table_name, state, chunks, chunks_total",
+        where="source_id = ?",
+        tail="QUALIFY row_number() OVER (PARTITION BY table_name ORDER BY created_at DESC) = 1 "
+        "ORDER BY table_name",
+    )
+    active = [r for r in rows if r["state"] in alert_view.ACTIVE_GENERATION]
+    if not active:
+        return [Check("rebuilds", OK, "no table is being rebuilt")]
+    listed = ", ".join(
+        f"{r['table_name']} {r['state']}"
+        + (f" (chunk {r['chunks']} of about {r['chunks_total']})" if r["chunks_total"] else "")
+        for r in active
+    )
+    return [Check("rebuilds", NOTE, f"tables being rebuilt: {listed}", details=active)]
+
+
+def check_releases(src):
+    rows = read(
+        src.con,
+        "SELECT command AS c, keyless_guard AS g, not_deployed_by AS n "
+        f"FROM {quoted(src.database)}.{quoted(src.source)}.releases",
+    )
+    by_command = {r["c"]: r for r in rows}
+    old = []
+    for command in releases.LOG_READERS:
+        row = by_command.get(command)
+        if row is None or (row["g"] is None and row["n"] is None):
+            old.append(f"{command} (no level recorded)")
+        elif row["g"] is not None and row["g"] < releases.STAMP[command]:
+            old.append(f"{command} (level {row['g']})")
+    if not old:
+        return [
+            Check(
+                "release_levels",
+                OK,
+                "every Flight records this package's release level or a newer one",
+            )
+        ]
+    waiting = [name for name, level in FEATURES if not releases.log_readers_at(rows, level)]
+    summary = f"Flights below this package's release level {releases.STAMP['apply']}: " + ", ".join(
+        old
+    )
+    if waiting:
+        summary += ". Not available until they run this release: " + ", ".join(waiting)
+    return [
+        Check(
+            "release_levels",
+            NOTE,
+            summary,
+            "redeploy this source's Flights from this release (upgrading.md)",
+            old,
+        )
+    ]
+
+
+def diagnose(con, source, database, ops_database):
+    """Every check for `source` on an open connection that has both databases."""
+    src = Source(con, source, database, ops_database)
+    known, deleted, unreadable = known_source(src)
+    if deleted:
+        return [Check("source", NOTE, f"the source {source} has been deleted")]
+    if not known and not unreadable:
+        raise UnknownSource(source_ids(src))
+    checks = []
+    if unreadable:
+        checks.append(
+            Check(
+                "source",
+                UNCHECKED,
+                "could not read every table that lists sources: " + ", ".join(unreadable),
+            )
+        )
+    wanted = [
+        ("alerts", lambda: check_alerts(src)),
+        ("muted_rules", lambda: check_muted(src)),
+        ("notifier", lambda: check_notifier(src)),
+        *((run[0], lambda run=run: check_run(src, *run)) for run in RUNS),
+        ("tables", lambda: check_tables(src)),
+        ("rebuilds", lambda: check_rebuilds(src)),
+        ("release_levels", lambda: check_releases(src)),
+    ]
+    for check_id, check in wanted:
+        try:
+            checks += check()
+        except ReadOnlyError:
+            raise
+        except Exception as exc:  # the type only: a message can name a connection
+            checks.append(
+                Check(
+                    check_id,
+                    UNCHECKED,
+                    f"{NAMES[check_id]} could not be checked ({type(exc).__name__})",
+                )
+            )
+    return checks
+
+
+class UnknownSource(Exception):
+    def __init__(self, known):
+        super().__init__(known)
+        self.known = known
+
+
+def source_ids(src):
+    found = set()
+    for table in SOURCE_TABLES:
+        found |= {
+            r["source_id"]
+            for r in src.rows(table, "DISTINCT source_id", where="source_id <> '*'", params=[])
+        }
+    return sorted(found)
+
+
+def exit_code(checks):
+    states = {c.state for c in checks}
+    return 2 if PROBLEM in states else 3 if UNCHECKED in states else 0
+
+
+def as_json(source, checks):
+    return dict(
+        v=1, source=source, checks=[asdict(c) for c in checks], not_checked=list(NOT_CHECKED)
+    )
+
+
+def as_text(source, checks):
+    lines = [f"Source {source}"]
+    for check in sorted(checks, key=lambda c: ORDER.index(c.state)):
+        lines.append(f"  {check.state:<9}  {check.summary}")
+        if check.next_step:
+            lines.append(f"  {'':<9}  next: {check.next_step}")
+    lines.append("Not checked by this command:")
+    lines += [f"  - {line}" for line in NOT_CHECKED]
+    return "\n".join(lines)
