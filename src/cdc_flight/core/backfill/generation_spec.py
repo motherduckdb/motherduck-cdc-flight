@@ -313,6 +313,12 @@ INVENTORY: Mapping[str, Site] = {
     "core.backfill.publication_commands:REPLACE_UNSTAMPED": Site(("replace",), "spec", 1),
     "core.apply.apply:Apply._start_from_log": Site(("create_log_only",), "spec", 1),
     "core.apply.append_apply:start_append": Site(("create_log_only_append",), "spec", 1),
+    # The backfill queue writes only its own columns (request_id, cancel_requested,
+    # failure_code): no state, no lease.
+    "core.backfill.queue:_take": Site((), "out_of_scope", 1),
+    "core.backfill.queue:link": Site((), "out_of_scope", 1),
+    "core.backfill.queue:cancel.mark": Site((), "out_of_scope", 1),
+    "core.backfill.queue:ender.end": Site((), "out_of_scope", 1),
 }
 
 
