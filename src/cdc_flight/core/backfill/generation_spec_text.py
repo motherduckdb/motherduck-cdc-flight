@@ -316,6 +316,7 @@ MIRROR_DDL: Mapping[str, tuple[str, int]] = {
     "core.apply.append_apply:_keep_mirror": ("spec", 1),  # keep_aside / start_append: renamed aside
     "core.backfill.backfill:Backfill.end": ("out_of_scope", 1),  # the staging table
     "core.backfill.generations:fail_generation": ("out_of_scope", 1),  # the staging table
+    "core.backfill.queue:ender.end": ("out_of_scope", 1),  # the staging table
     "core.actions.membership:_relabel": ("out_of_scope", 1),  # a relabel's rename
     "core.apply.append_apply:kept_refusal": ("out_of_scope", 1),  # an error message
     "core.actions.membership:FOLLOW_NOT_RENAMED": ("out_of_scope", 1),  # a refusal's text

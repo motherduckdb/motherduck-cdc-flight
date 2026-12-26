@@ -45,6 +45,10 @@ IDENTITY_DEFAULT = 7
 # build follows both (apply's widening in place, membership's follow-rename), so it records
 # SCHEMA_FOLLOW.
 STAMP = {command: SCHEMA_FOLLOW for command in LOG_READERS}
+# The durable backfill queue (core.backfill.queue): callers use it for a source once its backfill
+# and apply Flights record this level. No release stamps it yet: the change that completes the
+# queue raises STAMP.
+QUEUE = 10
 
 
 # The log readers a deploy file's `[destructive] enabled = false` leaves undeployed
