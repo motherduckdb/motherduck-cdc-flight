@@ -41,7 +41,9 @@ SSH = dict(
 # the recovery next step): only the embedded alert_view differs.
 # Changed again when alert_rules gained schema_followed and EVENT_RULES, alert_view its rule (alerts
 # view version 6) and the notifier's digest header left event rules out of its counts.
-NOTIFIER_SOURCE_SHA256 = "57a5acd024cacb0f4292d4d701293fa05de00bc249c29a51339cb04e49055e89"
+# Changed by alerts view version 7 (audited recoveries, crashed backfills) and the notifier's retry
+# margin and longer run listing; one notifier redeploy.
+NOTIFIER_SOURCE_SHA256 = "534d63a791c8feffdf18d49af6120b6c4410daf8a23cdc033677d97eba7abcdc"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"
@@ -138,6 +140,7 @@ def test_a_baked_source_kind_resolves_through_core_kinds(monkeypatch):
 ALERTS_VIEWS = {
     5: "240e56af0ea242925f889abf16d54a39d8658b9e1a5db95b6671e09ca67d484f",
     6: "3c0f8499aab7a072031b01025dc412c14b802a4bf144919d15ff1bf561d4a467",
+    7: "f9f474f1c38033539448d86315e602cdd0a7fde256aea7e635a8601e1d05195e",
 }
 
 

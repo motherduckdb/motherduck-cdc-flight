@@ -5,6 +5,7 @@ condition and clears without it, with the settings, mutes and the cases that mus
 import datetime as dt
 import json
 import re
+from types import SimpleNamespace
 
 import duckdb
 import pytest
@@ -698,3 +699,147 @@ def test_a_tombstoned_source_has_no_alerts(db):
     assert db.rules() != []
     db.add("deleted_sources", source_id="s", deleted_at=NOW)
     assert db.rules() == []
+
+
+# --- a recovery before ingest reports its new epoch ---------------------------------------
+
+
+def audit(db, at=None, status="done", action="recover-slot", epoch=2, dry_run=False, source="s"):
+    """The epoch Flight's audit row, its result built as the Flight builds it."""
+    from cdc_flight.core.actions.action_base import envelope
+    from cdc_flight.epoch_flight import _out
+
+    out = _out(SimpleNamespace(action=action), status, "", run_id="e", epoch=epoch)
+    db.add("audit", source_id=source, run_id="e", written_at=at or ago(seconds=20), action=action,
+           dry_run=dry_run, result=json.dumps(envelope(out), sort_keys=True))  # fmt: skip
+
+
+def before_the_recovery_is_ingested(db):
+    """A recovery has begun; ingest's last report is still the old epoch's."""
+    ingest(db, ok=NOW, epoch=1, slots=[slot(wal_status="lost")])
+    apply_run(db)
+    table(
+        db,
+        "public.a",
+        state="needs_resync",
+        hold_code="epoch_changed",
+        epoch=1,
+        held_since=ago(hours=1),
+    )
+
+
+def ingest_run(db, run, epoch, as_of, written_at):
+    db.add("ingest_runs", source_id="s", run_id=run, epoch=epoch, as_of=us(as_of),
+           written_at=written_at, status="drained")  # fmt: skip
+
+
+@pytest.mark.parametrize("action", ["recover-slot", "skip-to-lsn"])
+@pytest.mark.parametrize("status", ["done", "already"])
+def test_an_audited_recovery_alerts_before_ingest_reports_it(db, action, status):
+    before_the_recovery_is_ingested(db)
+    audit(db, action=action, status=status)
+    a = db.one("new_epoch")
+    assert a["alert_key"] == "epoch|s|2" and "1 tables" in a["message"]
+    assert a["since"] == pytest.approx(ago(seconds=20).timestamp(), abs=5)
+    # no table alert beside it, and the lost slot keeps its own key (the old epoch's)
+    assert db.rules() == ["new_epoch", "slot_lost"]
+    assert db.one("slot_lost")["alert_key"] == "slot|s|1"
+
+
+def test_a_recovery_ingest_never_reports_still_pages(db):
+    before_the_recovery_is_ingested(db)
+    audit(db, at=ago(hours=7))
+    assert db.one("recovery_stuck")["severity"] == "page"
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        dict(dry_run=True),
+        dict(status="refused"),
+        dict(status="waiting"),
+        dict(action="resync"),
+        dict(source="other"),
+    ],
+)
+def test_other_audit_rows_start_no_recovery(db, row):
+    before_the_recovery_is_ingested(db)
+    audit(db, **row)
+    assert "new_epoch" not in db.rules()
+
+
+def test_a_report_read_before_the_recovery_and_written_after_it_keeps_the_alert(db):
+    before_the_recovery_is_ingested(db)
+    audit(db, at=ago(minutes=2))
+    ingest_run(db, "r1", epoch=1, as_of=ago(minutes=3), written_at=ago(minutes=1))
+    assert "new_epoch" in db.rules()
+
+
+def test_a_later_read_of_a_lower_epoch_drops_a_stale_audit_row(db):
+    before_the_recovery_is_ingested(db)  # a store rebuilt under the same source id
+    audit(db, at=ago(days=2))
+    ingest_run(db, "r1", epoch=1, as_of=ago(minutes=3), written_at=ago(minutes=3))
+    assert "new_epoch" not in db.rules() and "recovery_stuck" not in db.rules()
+
+
+# --- a backfill run that raised ------------------------------------------------------------
+
+
+def generation(db, state="snapshotting"):
+    ingest(db, ok=NOW)
+    db.add("backfill_status", source_id="s", generation_id="g1", table_name="public.a",
+           state=state, created_at=ago(hours=1), updated_at=ago(minutes=1))  # fmt: skip
+
+
+def backfill_run(db, run, at, status="failed", generation_id=None, error="OperationalError"):
+    db.add("backfill_runs", source_id="s", run_id=run, generation_id=generation_id,
+           table_name="public.a", written_at=at, status=status, error=error)  # fmt: skip
+
+
+def test_a_backfill_run_that_raised_alerts_for_the_tables_generation(db):
+    generation(db)
+    backfill_run(db, "b1", at=ago(minutes=2))
+    a = db.one("backfill_failed")
+    assert a["message"] == "The backfill of public.a failed: OperationalError"
+    assert a["run_id"] == "b1" and a["alert_key"] == "bf_fail|s|g1"
+    backfill_run(db, "b2", at=ago(minutes=1), status="snapshotting", generation_id="g1", error=None)
+    assert "backfill_failed" not in db.rules()  # the chain went on
+
+
+@pytest.mark.parametrize(
+    "run",
+    [
+        dict(error="FenceLost"),  # lost its lease to another run, which carries on
+        dict(at="before"),  # an earlier generation's crash
+        dict(status="abandoned"),
+    ],
+)
+def test_runs_without_a_generation_that_dont_alert(db, run):
+    generation(db)
+    at = ago(hours=2) if run.pop("at", None) else ago(minutes=2)
+    backfill_run(db, "b1", at=at, **run)
+    assert "backfill_failed" not in db.rules()
+
+
+def test_audited_recoveries_and_raised_backfills_on_the_server(stores):
+    """The view's audit JSON reads, lease-read bound and NULL-generation union, installed as
+    a deploy installs it. Local in every run; [motherduck] by naming the node."""
+    con, name = stores[0].con, stores[0].database.strip('"')
+    assert alert_view.install(con, name) == "created"
+    con.execute(f"USE {stores[0].database}")
+    db = Ops(con)
+    before_the_recovery_is_ingested(db)
+    audit(db, at=ago(minutes=2))
+    ingest_run(db, "r1", epoch=1, as_of=ago(minutes=3), written_at=ago(minutes=1))
+    db.add("backfill_status", source_id="s", generation_id="g1", table_name="public.b",
+           state="snapshotting", created_at=ago(hours=1), updated_at=ago(minutes=1))  # fmt: skip
+    backfill_run(db, "b1", at=ago(minutes=2))
+    db.con.execute("UPDATE backfill_runs SET table_name = 'public.b'")
+    got = {
+        r[0]: r[1]
+        for r in con.execute("SELECT rule, alert_key FROM alerts WHERE source_id = 's'").fetchall()
+    }
+    assert got == {"new_epoch": "epoch|s|2", "slot_lost": "slot|s|1", "backfill_failed": "bf_fail|s|g1"}  # fmt: skip
+    # a rebuilt store: a lower epoch read after the audited recovery
+    ingest_run(db, "r2", epoch=1, as_of=ago(minutes=1), written_at=ago(minutes=1))
+    assert con.execute("SELECT count(*) FROM alerts WHERE rule = 'new_epoch'").fetchone()[0] == 0

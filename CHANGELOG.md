@@ -19,6 +19,12 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
     growing while ingest runs, at a rate that reaches the slot's WAL limit in that time;
   - `replica_feedback_off` (notify): `hot_standby_feedback` is off on the read replica.
   - `ingest_absent` now says when the slot would reach its WAL limit, at the peak WAL rate of the last 7 days.
+- **Alerts that could be missed or late:**
+  - a recovery (`new_epoch`, `recovery_stuck`) now alerts when the "Recover slot" or "Skip to LSN" action
+    finishes, not only once ingest next reports, and pages even if ingest never does;
+  - `backfill_failed` now covers a backfill run that stopped on an error;
+  - `flight_stuck` now looks at a Flight's newest runs (about 100), not 5;
+  - a failed delivery is retried by the next scheduled notifier run, not the one after.
 - **The Dive's WAL limit card** shows how long an ingest outage the slot survives at that peak rate.
 - **PostgreSQL 18's `idle_replication_slot_timeout`:** preflight and setup's check refuse a timeout no longer
   than the gap between ingest runs, and warn about one up to five times the ingest schedule's interval.

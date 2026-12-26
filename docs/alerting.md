@@ -88,7 +88,7 @@ The rules and their defaults are listed in `cdc_flight/alert_rules.py`, `RULES`.
 | `replica_feedback_off` | notify | `hot_standby_feedback` is off on the read replica (from ingest's last report) |
 | `paused_expiring` | notify | a paused table within 24 h of its retention expiry |
 | `flight_missing` | notify | a deployed Flight no longer exists |
-| `flight_stuck` | notify | a run 10 min past its Flight's max runtime |
+| `flight_stuck` | notify | a run 10 min past its Flight's max runtime, among the Flight's newest runs (about 100) |
 | `notifier_failing` | notify | a channel failing 3 runs in a row |
 | `compaction_problem` | digest | compaction failed or held, or no run for 26 h |
 | `consumer_expiry` | digest | a retention pin expiring within 72 h |
@@ -243,7 +243,7 @@ Slack, PagerDuty, your webhook or your email provider. Use `ids` to keep them in
 ### Delivery
 
 - Each message is a row in `cdc_ops.main.alert_outbox`, one per channel. A failed send
-  retries with backoff (5, 10, 20 … minutes, at most hourly) and is marked `undelivered`
+  retries with backoff (about 4, 9, 19 … minutes, at most about hourly, so the 5-minute schedule finds it due) and is marked `undelivered`
   after 24 h. A failing channel never holds up another.
 - Delivery is at least once: a crash between a send and its record can send a message
   twice. The webhook and PagerDuty deduplicate on `alert_key` plus `episode`; Slack and email
@@ -264,10 +264,13 @@ immediate alert start it at once, after their status report:
 | Flight | starts the notifier when the run |
 |---|---|
 | ingest | found the slot lost, missing or invalidated, and the stored status didn't say so yet |
-| apply | moved a table into Needs action or needs-resync, or failed for the 3rd time in a row (once per streak) |
+| apply | moved a table into Needs action or needs-resync (below), or failed for the 3rd time in a row (once per streak) |
 | backfill | failed (a failed backfill run never re-triggers itself) |
 | epoch ("Recover slot", "Skip to LSN") | registered a new epoch |
 
+- **A needs-resync table's alert waits for its threshold** (`table_held`, 15 minutes by default), so
+  the start at the change finds nothing to send, and the schedule sends it. It reaches you at once
+  only with that threshold set to 0.
 - **Only on a transition the run made:** a run that finds an existing hold or a lost slot
   doesn't start it again.
 - **Best effort:** a failed start never fails or changes the run, and it's skipped with less
@@ -286,7 +289,8 @@ immediate alert start it at once, after their status report:
 | Alert class | Time to a message |
 |---|---|
 | a lost slot, a new epoch | the ingest or epoch run that sees it, plus about a minute |
-| a table newly held, apply or backfill failing | the apply or backfill run, plus about a minute |
+| a table newly in Needs action, apply or backfill failing | the apply or backfill run, plus about a minute |
+| a table needing a resync, or held by the source | 15 minutes (`table_held`), plus up to 5 minutes |
 | thresholds (lag, WAL, the read replica) | the data's age, plus up to 5 minutes |
 | absent ingest | 5 × its schedule's interval, plus up to 5 minutes |
 
