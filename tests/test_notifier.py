@@ -6,6 +6,7 @@ import datetime as dt
 import hashlib
 import hmac
 import json
+import re
 
 import duckdb
 import pytest
@@ -805,3 +806,47 @@ def test_the_digest_header_counts_problems_not_followed_schema_changes(h):
     assert h.run(now_s=late, settings=settings)["digest"] is True
     (subject,) = [s for _, e, _, s, _ in h.t.sent if e == "digest"]
     assert subject.endswith("last 24 h: 1 opened, 1 resolved.")
+
+
+def test_a_hung_run_behind_many_newer_ones_is_still_seen(h):
+    """An ingest or apply run that hangs stays listed behind the runs started after it."""
+    h.con.execute(
+        "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name, max_runtime_sec) "
+        "VALUES ('s', 'apply', '00000000-0000-0000-0000-000000000001', 'cdc-s-apply', 900)"
+    )
+    asked = []
+
+    class Listing:
+        def execute(self, statement, parameters=None):
+            limit = int(re.search(r'"limit" := (\d+)', statement).group(1))
+            asked.append(limit)
+            now = NOW.timestamp()
+            newer = [(f"n{i}", "SUCCEEDED", now - 60 * i, now - 60 * i) for i in range(40)]
+            self.rows = (newer + [("hung", "RUNNING", now - 7200, None)])[:limit]
+            return self
+
+        def fetchall(self):
+            return self.rows
+
+    class Lister(notifier.MotherDuckFlights):
+        def flight_ids(self):
+            return {"00000000-0000-0000-0000-000000000001"}
+
+    h.run(lister=Lister(Listing()))
+    assert asked == [notifier.RUNS_LISTED]
+    assert h.con.execute(
+        "SELECT run_id FROM cdc_ops.main.alert_observations WHERE rule = 'flight_stuck'"
+    ).fetchall() == [("hung",)]
+
+
+def test_a_failed_send_is_due_before_the_next_sweep(h):
+    """The sweep is every 5 minutes: a retry due at exactly 300 s after the send would
+    often be found a moment early and wait another 5."""
+    h.lost()
+    h.t.down.add("pagerduty")
+    h.run()
+    due = h.con.execute(
+        "SELECT epoch(next_attempt_at) - epoch(current_timestamp) FROM cdc_ops.main.alert_outbox "
+        "WHERE status = 'retry'"
+    ).fetchone()[0]
+    assert 200 < due <= 300 - notifier.RETRY_EARLY_S

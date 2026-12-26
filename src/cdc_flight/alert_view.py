@@ -28,13 +28,18 @@ VIEW = "alerts"
 # 5: WAL positions read exactly (HUGEINT), S1's text with no double space when the slot report
 #    lacks its name, and the recovery rules' next step naming "Resync all queued tables".
 # 6: schema_followed (cdc_ops.schema_changes).
-VERSION = 6
+# 7: a recovery alerts from the epoch Flight's audit row, before ingest reports the new epoch;
+#    backfill_failed for a run that raised (no generation_id on its row).
+VERSION = 7
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
 # schema_followed: a followed schema change is listed for this long after it, so each daily
 # digest carries the changes since the one before.
 SCHEMA_FOLLOWED_HOURS = 24
+# The audit actions that begin a new epoch, and the statuses of a real run that did (or had).
+EPOCH_ACTIONS = ("recover-slot", "skip-to-lsn")
+EPOCH_BEGUN = ("done", "already")
 # Generation states still being built (the Dive's ACTIVE_GENERATION).
 ACTIVE_GENERATION = ("snapshotting", "catching_up")
 
@@ -119,6 +124,8 @@ def sql():
         for status, h in sorted(statuses.items())
     )
     active = ", ".join(_q(s) for s in ACTIVE_GENERATION)
+    epoch_actions = ", ".join(_q(a) for a in EPOCH_ACTIONS)
+    epoch_begun = ", ".join(_q(s) for s in EPOCH_BEGUN)
     now = "epoch(current_timestamp)"
     fresh = f"current_timestamp - INTERVAL {OBSERVATION_FRESH_MIN} MINUTE"
     return f"""
@@ -156,6 +163,27 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
            last_failure_at, last_failure_run_id, last_failure_step, last_failure_error,
            slots, slots_as_of, standby
     FROM ingest_status
+), audited AS (
+    SELECT source_id, written_at, TRY_CAST(TRY_CAST(result AS JSON) ->> 'epoch' AS INTEGER) AS ep
+    FROM audit
+    WHERE action IN ({epoch_actions}) AND NOT dry_run
+      AND (TRY_CAST(result AS JSON) ->> 'status') IN ({epoch_begun})
+), audit_epoch AS (
+    -- A row is stale once ingest has since read a lower epoch (a store rebuilt under the same
+    -- source id; delete-source keeps audit). as_of is the run's lease read, so a run that read
+    -- the old epoch before the recovery and reported after it doesn't count.
+    SELECT source_id, ep, epoch(min(written_at)) AS at_s FROM audited a
+    WHERE ep IS NOT NULL AND NOT EXISTS (
+        SELECT 1 FROM ingest_runs r WHERE r.source_id = a.source_id AND r.epoch < a.ep
+          AND r.as_of > epoch_us(a.written_at))
+    GROUP BY source_id, ep
+    QUALIFY row_number() OVER (PARTITION BY source_id ORDER BY ep DESC) = 1
+), src_epoch AS (
+    -- The source's epoch: ingest's last report, or the recovery the epoch Flight audited since
+    -- (ingest reports it on its next run). Not for slot_lost or walgrow: their rows are ingest's.
+    SELECT i.source_id, greatest(i.epoch, a.ep) AS epoch,
+           CASE WHEN a.ep >= coalesce(i.epoch, a.ep) THEN a.at_s END AS audited_s
+    FROM ing i LEFT JOIN audit_epoch a USING (source_id)
 ), cur_slot AS (
     SELECT source_id, slots_as_of, i FROM (
         SELECT source_id, slots_as_of, {items("slots")} AS i FROM ingest_status)
@@ -223,11 +251,11 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     SELECT * FROM apply_cur
     WHERE coalesce(hold_code, '') NOT IN ('removed', 'unmanaged') AND state <> 'removed'
 ), recovery AS (
-    SELECT c.source_id, i.epoch, count(*) AS behind, (
+    SELECT c.source_id, i.epoch, count(*) AS behind, least((
         SELECT min(epoch(r.written_at)) FROM ingest_runs r
-        WHERE r.source_id = c.source_id AND r.epoch = i.epoch) AS since_s
-    FROM counted c JOIN ing i USING (source_id)
-    WHERE c.epoch < i.epoch GROUP BY ALL
+        WHERE r.source_id = c.source_id AND r.epoch = i.epoch), i.audited_s) AS since_s
+    FROM counted c JOIN src_epoch i USING (source_id)
+    WHERE c.epoch < i.epoch GROUP BY c.source_id, i.epoch, i.audited_s
 ), behind AS (
     SELECT source_id, table_name,
            {now} - epoch(applied_through_commit_ts) AS lag_s
@@ -251,7 +279,7 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
            coalesce(a.epoch < i.epoch, false) AS behind_epoch
     FROM (SELECT * FROM apply_cur WHERE state IN ('needs_action', 'needs_resync')) a
     FULL JOIN registry r ON r.source_id = a.source_id AND r.table_name = a.table_name
-    LEFT JOIN ing i ON i.source_id = coalesce(r.source_id, a.source_id)
+    LEFT JOIN src_epoch i ON i.source_id = coalesce(r.source_id, a.source_id)
     WHERE NOT coalesce(r.code IS NULL AND a.state = 'needs_resync' AND a.epoch < i.epoch, false)
 ), run_streak AS (
     SELECT 'ingest' AS flight, source_id, run_id, status, written_at FROM ingest_runs WHERE status <> 'busy'
@@ -272,8 +300,17 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     SELECT * FROM backfill_status
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY created_at DESC) = 1
 ), gen_run AS (
-    SELECT source_id, generation_id, run_id, status, error, step, written_at
-    FROM backfill_runs WHERE generation_id IS NOT NULL
+    -- A run that raised has no generation_id (the run never got a result): a failed one counts
+    -- for the table's latest generation when written after it was created. Not FenceLost: that
+    -- run lost its lease to another, which carries on.
+    SELECT source_id, generation_id, run_id, status, error, step, written_at FROM (
+        SELECT source_id, generation_id, run_id, status, error, step, written_at
+        FROM backfill_runs WHERE generation_id IS NOT NULL
+        UNION ALL
+        SELECT r.source_id, g.generation_id, r.run_id, r.status, r.error, r.step, r.written_at
+        FROM backfill_runs r JOIN gen g ON g.source_id = r.source_id AND g.table_name = r.table_name
+        WHERE r.generation_id IS NULL AND r.status = 'failed'
+          AND r.error IS DISTINCT FROM 'FenceLost' AND r.written_at > g.created_at)
     QUALIFY row_number() OVER (PARTITION BY source_id, generation_id ORDER BY written_at DESC) = 1
 ), std AS (
     SELECT source_id, standby,
@@ -463,7 +500,12 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     SELECT 'backfill_failed', g.source_id, g.table_name, 'bf_fail|' || g.source_id || '|' || g.generation_id,
            'The backfill of ' || g.table_name || ' failed' || coalesce(': ' || r.error, '')
              || coalesce(' at ' || r.step, ''),
-           'open the backfill Flight''s run log; the "Resync" action starts it again',
+           -- "Resync" is refused while the generation is active: that one is resumed
+           CASE WHEN g.state = 'failed'
+                THEN 'open the backfill Flight''s run log; the "Resync" action starts it again'
+                ELSE 'open the backfill Flight''s run log and fix the cause; then run the backfill Flight with '
+                     || 'CDC_BACKFILL_TABLE=' || g.table_name
+                     || ' and CDC_BACKFILL_START=0, which resumes this backfill' END,
            epoch(r.written_at), NULL, NULL, NULL, r.run_id, json_object('generation_id', g.generation_id)
     FROM gen g JOIN gen_run r USING (source_id, generation_id)
     WHERE r.status = 'failed' AND g.state IN ({active}, 'failed')

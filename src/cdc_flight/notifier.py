@@ -46,6 +46,11 @@ RESOLVE_ABSENT_RUNS = 2  # an alert resolves once absent this many evaluations..
 RESOLVE_ABSENT_S = 240  # ...at least this far apart (the flap guard)
 FLAP_REOPENS, FLAP_WINDOW_S, FLAP_QUIET_S = 3, 3600, 3600
 RETRY_CAP_S = 3600
+# A retry is due this much before its backoff ends: the sweep runs every 5 minutes, and a row
+# due at exactly 300 s would often be read a moment early and wait another sweep.
+RETRY_EARLY_S = 60
+# The runs listed per Flight. A hung run stays behind every run started after it.
+RUNS_LISTED = 100
 UNDELIVERED_S = 24 * 3600
 CHANNEL_FAILING_RUNS = 3
 STATE_DAYS = 30
@@ -380,7 +385,7 @@ class MotherDuckFlights:
         if flight_id not in self._runs:
             rows = self.con.execute(
                 "SELECT run_id::VARCHAR, status::VARCHAR, epoch(started_at), epoch(ended_at) "
-                'FROM MD_LIST_FLIGHT_RUNS(flight_id := ?::UUID, "limit" := 5)',
+                f'FROM MD_LIST_FLIGHT_RUNS(flight_id := ?::UUID, "limit" := {RUNS_LISTED})',
                 [flight_id],
             ).fetchall()
             self._runs[flight_id] = [
@@ -840,7 +845,7 @@ def deliver(con, settings, transport, now_s, budget_s=60):
             continue
         if channel in down or time.monotonic() - start > budget_s:
             continue  # this run gave up on the channel; the next run retries
-        backoff = min(RETRY_CAP_S, 300 * 2**attempts)
+        backoff = min(RETRY_CAP_S, 300 * 2**attempts) - RETRY_EARLY_S
         con.execute(
             f"UPDATE {q}.main.alert_outbox SET status = 'sending', attempts = attempts + 1, "
             "next_attempt_at = current_timestamp + to_seconds(?) WHERE id = ?",
