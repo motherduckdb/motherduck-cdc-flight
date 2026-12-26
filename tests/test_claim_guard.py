@@ -198,22 +198,37 @@ def test_one_guard_row_holds_the_slot_limit_and_one_claim_per_request(stores):
         assert ok(a, "SELECT note FROM {m}claim_requests WHERE id='two'") == [[None]]
 
 
-NEW = "UPDATE {m}claim_requests SET holder=uuid()::VARCHAR WHERE id='one'"
-# name: A's statement, B's statement while A's is uncommitted, B's outcome.
+A = "UPDATE {m}claim_requests SET holder='a' WHERE id='one'"
+B = "UPDATE {m}claim_requests SET holder='b' WHERE id='one'"
+DELETE = "DELETE FROM {m}claim_requests WHERE id='one'"
+# name: A's statement, B's statement while A's is uncommitted, B's outcome, and the row
+# (state, note, holder) once both have ended. Where B isn't refused, one write can be lost.
 SKIPS = {
     # Controls: detection is per column.
-    "same column": (NEW, NEW, "conflict"),
-    "another column": (NEW, "UPDATE {m}claim_requests SET note='b' WHERE id='one'", "ok:1"),
-    # RETURNING: the conflict is skipped when one side has it and the other doesn't.
-    "returning first": (NEW + " RETURNING id", NEW, "ok:1"),
-    "returning second": (NEW, NEW + " RETURNING id", "ok:one"),
-    "returning both": (NEW + " RETURNING id", NEW + " RETURNING id", "conflict"),
-    "delete after update": (NEW, "DELETE FROM {m}claim_requests WHERE id='one'", "ok:1"),
-    "update after delete": ("DELETE FROM {m}claim_requests WHERE id='one'", NEW, "ok:1"),
+    "same column": (A, B, "conflict", [["queued", None, "a"]]),
+    "another column": (
+        A,
+        "UPDATE {m}claim_requests SET note='b' WHERE id='one'",
+        "ok:1",
+        [["queued", "b", "a"]],
+    ),
+    # RETURNING: the conflict is skipped when one side has it and the other doesn't, and the
+    # plain writer's update is lost, though both commits succeed.
+    "returning first": (A + " RETURNING id", B, "ok:1", [["queued", None, "a"]]),
+    "returning second": (A, B + " RETURNING id", "ok:one", [["queued", None, "b"]]),
+    "returning both": (
+        A + " RETURNING id",
+        B + " RETURNING id",
+        "conflict",
+        [["queued", None, "a"]],
+    ),
+    "delete after update": (A, DELETE, "ok:1", []),
+    "update after delete": (DELETE, B, "ok:1", []),
     "unchanged value": (
         "UPDATE {m}claim_requests SET state=state WHERE id='one'",
         "UPDATE {m}claim_requests SET state='claimed' WHERE id='one'",
         "ok:1",
+        [["claimed", None, None]],
     ),
 }
 
@@ -222,7 +237,7 @@ SKIPS = {
 def test_writes_a_fence_must_not_use(stores):
     seen = {}
     with clients(stores) as (a, b):
-        for name, (first, second, _) in SKIPS.items():
+        for name, (first, second, _, _) in SKIPS.items():
             reset(a, "one")
             ok(a, "BEGIN")
             ok(a, first)
@@ -230,11 +245,11 @@ def test_writes_a_fence_must_not_use(stores):
             at_statement = outcome(b.run(second))
             commits = [outcome(a.run("COMMIT"))]
             commits.append(outcome(b.run("ROLLBACK" if at_statement == "conflict" else "COMMIT")))
-            after = ok(a, "SELECT state,note,holder IS NULL FROM {m}claim_requests")
+            after = ok(a, "SELECT state,note,holder FROM {m}claim_requests")
             seen[name] = (at_statement, commits, after)
     print(seen)
     # Every commit succeeds: where B wasn't refused, both clients' writes are committed.
     assert [commits for _, commits, _ in seen.values()] == [["ok", "ok"]] * len(SKIPS), seen
-    assert {name: got[0] for name, got in seen.items()} == {
-        name: want for name, (_, _, want) in SKIPS.items()
+    assert {name: (got[0], got[2]) for name, got in seen.items()} == {
+        name: (want, row) for name, (_, _, want, row) in SKIPS.items()
     }, seen
