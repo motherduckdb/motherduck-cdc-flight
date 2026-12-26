@@ -13,6 +13,7 @@ from cdc_flight.core.log.ingest_common import FenceLost
 from cdc_flight.core.log.retention_common import SourceDeleted, is_conflict
 from cdc_flight.core.runtime.chain import ConfigError
 from cdc_flight.core.runtime.config import LeaseBusy
+from cdc_flight.core.tunnel.ssh import TunnelConfigError
 
 # A later run may succeed with nothing changed.
 STALLED = "stalled"  # neither the generation nor ingest moved
@@ -71,7 +72,8 @@ def reason_of(result, outcome, exc, *, source_errors=()):
         return FENCE_LOST
     if isinstance(exc, LeaseBusy) or is_conflict(exc):
         return BUSY
-    if isinstance(exc, (ConfigError, errors.SourceMismatch, SystemExit)):
+    # TunnelConfigError is also the source driver's connection error: check it before `infra`.
+    if isinstance(exc, (ConfigError, errors.SourceMismatch, TunnelConfigError, SystemExit)):
         return CONFIG
     if isinstance(exc, (ApplyError, errors.PreflightError)):
         return REFUSED

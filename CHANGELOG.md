@@ -49,8 +49,9 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 - **The operations Dive's table History** shows the schema changes the Flights followed, and a source's page counts
   the last 7 days'.
 - **A new digest alert, `schema_followed`:** one line per followed schema change.
-- **The notifier changes in this release.** The `cdc_ops` tables gain a column (`ingest_runs.wal_lsn`) and two
-  tables (`backfill_lanes`, `schema_changes`), and the notifier's bundled schema changes with them. So after
+- **The notifier changes in this release.** The `cdc_ops` tables gain two columns (`ingest_runs.wal_lsn` and
+  `backfill_runs.reason`) and two tables (`backfill_lanes`, `schema_changes`), and the notifier's bundled
+  schema changes with them. So after
   upgrading the Flights, **redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows
   `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page`,
   `replica_feedback_off` and `schema_followed` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.

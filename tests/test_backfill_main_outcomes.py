@@ -24,6 +24,7 @@ from cdc_flight.core.ops.ops import Ops
 from cdc_flight.core.runtime.chain import progress_signature
 from cdc_flight.core.runtime.config import LeaseBusy
 from cdc_flight.ops_schema import BACKFILL_V2
+from cdc_flight.sources.postgres import ssh_tunnel
 
 SELF_ID = "11111111-2222-3333-4444-555555555555"
 NOTIFY_ID = "66666666-7777-8888-9999-aaaaaaaaaaaa"
@@ -236,6 +237,8 @@ def test_a_types_value_outside_the_two_is_refused(run):
         (SourceDeleted("deleting"), "source_deleted"),
         (errors.SourceMismatch("another store"), "config"),
         (psycopg2.OperationalError("connection reset"), "infra"),
+        (ssh_tunnel.TunnelConfigError("no usable key"), "config"),
+        (ssh_tunnel.TunnelError("bastion refused"), "infra"),
         (duckdb.IOException("broken pipe"), "infra"),
         (duckdb.InvalidInputException("Request failed: DEADLINE_EXCEEDED"), "infra"),
         (duckdb.InvalidInputException("UNAUTHENTICATED: could not connect to MotherDuck"), "error"),
