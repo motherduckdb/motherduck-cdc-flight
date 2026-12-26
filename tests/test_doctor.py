@@ -4,6 +4,8 @@ the read-only guard, the exit codes, and one node on MotherDuck."""
 import datetime as dt
 import inspect
 import json
+import re
+import uuid
 
 import duckdb
 import pytest
@@ -72,6 +74,7 @@ def db(tmp_path):
     for name in ("cdc_ops", "cdc_internal"):
         con.execute(f"ATTACH '{tmp_path / name}.duckdb' AS {name}")
     make_stores(con)
+    con.execute(FAKE_FLIGHTS)
     yield Db(con)
     con.close()
 
@@ -84,10 +87,42 @@ def heartbeat(db, at):
     )
 
 
+FAKE_FLIGHTS = """
+CREATE TABLE fake_flights (id UUID, current_version INTEGER, schedule_cron VARCHAR,
+    schedule_status VARCHAR, status VARCHAR, config MAP(VARCHAR, VARCHAR));
+CREATE MACRO md_get_flight(flight_id := NULL) AS TABLE
+    SELECT current_version, schedule_cron, schedule_status, status FROM fake_flights
+    WHERE id = flight_id;
+CREATE MACRO md_get_flight_version(flight_id := NULL, version_number := NULL) AS TABLE
+    SELECT config FROM fake_flights WHERE id = flight_id AND current_version = version_number;
+CREATE MACRO md_user_info() AS TABLE SELECT 'owner' AS username;
+"""
+INGEST_ID, NOTIFY_ID = str(uuid.UUID(int=1)), str(uuid.UUID(int=2))
+
+
+def live(db, flight_id, version=1, cron=None, config=None, status="ACTIVE", schedule_status=None):
+    """What MotherDuck reports for a Flight."""
+    db.con.execute("DELETE FROM fake_flights WHERE id = ?", [flight_id])
+    db.con.execute(
+        "INSERT INTO fake_flights VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            flight_id,
+            version,
+            cron,
+            schedule_status or ("ACTIVE" if cron else None),
+            status,
+            config or {},
+        ],  # fmt: skip
+    )
+
+
 def healthy(db, beat=True):
     """A source with nothing to report."""
-    db.add("flights", source_id="s", command="ingest", flight_id="f", written_at=ago(days=1))
-    db.add("flights", source_id="*", command="notify", flight_id="n", written_at=ago(days=1))
+    for source, command, flight_id in (("s", "ingest", INGEST_ID), ("*", "notify", NOTIFY_ID)):
+        db.add("flights", source_id=source, command=command, flight_id=flight_id,
+               flight_version=1, package_version="1.0", schedule="none", written_by="owner",
+               written_at=ago(days=1))  # fmt: skip
+        live(db, flight_id)
     if beat:
         heartbeat(db, ago(minutes=1))
     db.add("ingest_runs", source_id="s", run_id="i1", written_at=ago(minutes=2), status="drained")
@@ -407,6 +442,78 @@ def test_no_token_never_opens_a_browser(monkeypatch):
         doctor_cli.main(["--source", "s"])
 
 
+def test_flights_that_match_their_deploy_are_ok(db):
+    healthy(db)
+    found = db.check("flights")
+    assert found.state == doctor.OK and "(2)" in found.summary
+
+
+@pytest.mark.parametrize(
+    "change, words",
+    [
+        (dict(version=2), "it was changed (version 2, deployed 1)"),
+        (dict(cron="* * * * *"), "its schedule is * * * * *, deployed none"),
+        (dict(status="DELETING"), "its status is DELETING"),
+        (dict(config={"CDC_DATABASE": "other"}), "its change-log database is other"),
+        (dict(config={"CDC_OPS_DATABASE": "other"}), "its status database is other"),
+        (dict(config={"CDC_SOURCE_ID": "other"}), "its source is other"),
+    ],
+)
+def test_a_flight_that_differs_is_a_problem(db, change, words):
+    healthy(db)
+    live(db, INGEST_ID, **change)
+    found = db.check("flight:ingest")
+    assert found.state == doctor.PROBLEM and words in found.summary and found.next_step
+    assert doctor.exit_code(db.run()) == 2
+
+
+def test_a_disabled_schedule_and_default_config_are_compared_as_they_run(db):
+    healthy(db)
+    # A disabled schedule keeps its cron; "" means the default database.
+    live(db, INGEST_ID, cron="* * * * *", schedule_status="DISABLED",
+         config={"CDC_DATABASE": "", "CDC_OPS_DATABASE": "", "CDC_SOURCE_ID": "s"})  # fmt: skip
+    assert db.check("flights").state == doctor.OK
+    db.con.execute(
+        "UPDATE cdc_ops.main.flights SET schedule = '* * * * *' WHERE command = 'ingest'"
+    )
+    assert "its schedule is none" in db.check("flight:ingest").summary
+
+
+@pytest.mark.parametrize(
+    "deployer, state", [("owner", doctor.PROBLEM), ("other", doctor.UNCHECKED)]
+)
+def test_a_flight_that_is_not_there(db, deployer, state):
+    healthy(db)
+    db.con.execute("DELETE FROM fake_flights WHERE id = ?", [INGEST_ID])
+    db.con.execute("UPDATE cdc_ops.main.flights SET written_by = ?", [deployer])
+    assert db.check("flight:ingest").state == state
+
+
+def test_one_unreadable_flight_does_not_hide_the_others(db):
+    healthy(db)
+    db.con.execute("UPDATE cdc_ops.main.flights SET flight_id = 'x' WHERE command = 'ingest'")
+    live(db, NOTIFY_ID, version=3)
+    assert db.check("flight:ingest").state == doctor.UNCHECKED
+    assert db.check("flight:notifier").state == doctor.PROBLEM
+
+
+def test_different_package_versions_are_a_problem(db):
+    healthy(db)
+    db.add("flights", source_id="s", command="apply", flight_id=INGEST_ID, flight_version=1,
+           package_version="0.9", schedule="none", written_by="owner", written_at=NOW)  # fmt: skip
+    found = db.check("flight_packages")
+    assert found.state == doctor.PROBLEM and "apply 0.9, ingest 1.0" in found.summary
+
+
+def test_the_only_motherduck_functions_called_are_reads():
+    source = inspect.getsource(doctor)
+    assert {name.lower() for name in re.findall(r"\b(?:MD|md)_\w+(?=\()", source)} == {
+        "md_get_flight",
+        "md_get_flight_version",
+        "md_user_info",
+    }
+
+
 def test_preflight_statuses_are_the_ones_preflight_records():
     source = inspect.getsource(cli.main)
     for status, written in (
@@ -424,10 +531,19 @@ def test_doctor_reads_a_source_on_motherduck(stores, capsys):
     database, ops_database = store.database.strip('"'), store.mirror_database.strip('"')
     make_stores(store.con, database, ops_database)
     add = f"INSERT INTO {ops_database}.main."
-    store.con.execute(
-        add + "flights (source_id, command, flight_id, written_at) "
-        "VALUES ('s', 'ingest', 'f', current_timestamp)"
-    )
+    # One of the account's own Flights, read only: recorded at its current version.
+    real = store.con.execute(
+        'SELECT flight_id::VARCHAR, current_version FROM MD_LIST_FLIGHTS("LIMIT" := 1, '
+        '"OFFSET" := 0, owner_only := true)'
+    ).fetchone()
+    assert real, "the test account owns no Flight"
+    me = store.con.execute("SELECT username FROM md_user_info()").fetchone()[0]
+    for command, flight_id, version in (("ingest", *real), ("apply", str(uuid.uuid4()), 1)):
+        store.con.execute(
+            add + "flights (source_id, command, flight_id, flight_version, written_by, written_at) "
+            "VALUES ('s', ?, ?, ?, ?, current_timestamp)",
+            [command, flight_id, version, me],
+        )
     store.con.execute(
         add + "ingest_runs (source_id, run_id, written_at, status) "
         "VALUES ('s', 'i1', current_timestamp, 'failed')"
@@ -445,6 +561,8 @@ def test_doctor_reads_a_source_on_motherduck(stores, capsys):
     assert code == 2 and checks["last_ingest_run"]["state"] == doctor.PROBLEM
     assert not [c for c in checks.values() if c["state"] == doctor.UNCHECKED], checks
     assert checks["release_levels"]["state"] == doctor.NOTE
+    assert "flight:ingest" not in checks, checks.get("flight:ingest")  # read, and it matches
+    assert "not found" in checks["flight:apply"]["summary"]
     after = store.con.execute(f"SELECT count(*) FROM {ops_database}.main.ingest_runs").fetchone()
     assert after == before
     # A missing database is an error or unchecked release levels, and is never created.

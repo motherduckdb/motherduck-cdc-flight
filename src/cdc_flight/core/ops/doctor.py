@@ -7,8 +7,8 @@ from dataclasses import asdict, dataclass, field
 import duckdb
 
 from cdc_flight import alert_rules, alert_view
-from cdc_flight.core.ops import releases
-from cdc_flight.core.runtime.config import quoted
+from cdc_flight.core.ops import ops, releases
+from cdc_flight.core.runtime.config import DEFAULT_DATABASE, quoted
 
 OK, NOTE, PROBLEM, UNCHECKED = "ok", "note", "problem", "unchecked"
 # The order the report prints in.
@@ -38,6 +38,7 @@ NAMES = {
     "alerts": "open alerts",
     "muted_rules": "muted or disabled alert rules",
     "notifier": "the notifier Flight",
+    "flights": "the deployed Flights",
     **{run[0]: f"the newest {run[1]} run" for run in RUNS},
     "tables": "table states",
     "rebuilds": "table rebuilds",
@@ -267,6 +268,128 @@ def check_notifier(src):
     return [Check("notifier", state, summary, step)]
 
 
+def check_flights(src):
+    """Each Flight the last deploys recorded for this source (and the notifier), against what
+    MotherDuck reports for it now. Reads only the fields it compares; never a Flight's source."""
+    rows = src.rows(
+        "flights",
+        "command, flight_id, flight_version, package_version, schedule, written_by",
+        where="source_id = ? OR (source_id = '*' AND command = 'notify')",
+        tail="ORDER BY command",
+    )
+    if not rows:
+        return [Check("flights", NOTE, "no deployed Flight is recorded for this source")]
+    me = read(src.con, "SELECT username FROM md_user_info()")[0]["username"]
+    out = []
+    for row in rows:
+        label = "notifier" if row["command"] == "notify" else row["command"]
+        try:
+            out += check_flight(src, row, label, me)
+        except ReadOnlyError:
+            raise
+        except Exception as exc:
+            out.append(
+                Check(
+                    f"flight:{label}",
+                    UNCHECKED,
+                    f"the {label} Flight could not be checked ({type(exc).__name__})",
+                )
+            )
+    versions = {
+        row["command"]: row["package_version"]
+        for row in rows
+        if row["command"] != "notify" and row["package_version"]
+    }
+    if len(set(versions.values())) > 1:
+        listed = ", ".join(f"{command} {version}" for command, version in versions.items())
+        out.append(
+            Check(
+                "flight_packages",
+                PROBLEM,
+                f"this source's Flights run different package versions: {listed}",
+                "redeploy this source's Flights from one release (upgrading.md)",
+            )
+        )
+    if not out:
+        out.append(
+            Check("flights", OK, f"every deployed Flight matches its last deploy ({len(rows)})")
+        )
+    return out
+
+
+def check_flight(src, row, label, me):
+    kind = "notifier" if row["command"] == "notify" else "flights"
+    step = f"run `cdc-flight-deploy {kind} <file>` to see the differences, then apply that plan"
+    flight_id = row["flight_id"]
+    try:
+        found = read(
+            src.con,
+            "SELECT current_version, schedule_cron, schedule_status::VARCHAR AS schedule_status, "
+            "status::VARCHAR AS status FROM MD_GET_FLIGHT(flight_id := ?::UUID)",
+            [flight_id],
+        )
+    except duckdb.CatalogException:  # MotherDuck's answer for an unknown id
+        found = []
+    if not found:
+        if row["written_by"] != me:
+            return [
+                Check(
+                    f"flight:{label}",
+                    UNCHECKED,
+                    f"the {label} Flight can't be seen with this token: another user deployed it",
+                    "run this command with the Flight owner's token",
+                )
+            ]
+        return [
+            Check(
+                f"flight:{label}",
+                PROBLEM,
+                f"the {label} Flight is not found: it was deleted after its last deploy",
+                step,
+            )
+        ]
+    live = found[0]
+    differs = []
+    if str(live["status"]) != "ACTIVE":
+        differs.append(f"its status is {live['status']}")
+    version = int(live["current_version"])
+    if row["flight_version"] is not None and version != row["flight_version"]:
+        differs.append(f"it was changed (version {version}, deployed {row['flight_version']})")
+    # A disabled schedule keeps its cron: only an ACTIVE one runs.
+    cron = live["schedule_cron"] if str(live["schedule_status"]) == "ACTIVE" else None
+    if row["schedule"] is not None and (cron or "none") != row["schedule"]:
+        differs.append(f"its schedule is {cron or 'none'}, deployed {row['schedule']}")
+    config = dict(
+        read(
+            src.con,
+            "SELECT config FROM MD_GET_FLIGHT_VERSION(flight_id := ?::UUID, "
+            "version_number := ?::UINTEGER)",
+            [flight_id, version],
+        )[0]["config"]
+        or {}
+    )
+    # A key set to "" means the default; a Flight without the key doesn't use it.
+    for key, default, wanted, what in (
+        ("CDC_SOURCE_ID", "", src.source, "source"),
+        ("CDC_DATABASE", DEFAULT_DATABASE, src.database, "change-log database"),
+        ("CDC_OPS_DATABASE", ops.DATABASE, src.ops_database, "status database"),
+    ):
+        if key in config:
+            value = config[key] or default
+            if value != wanted:
+                differs.append(f"its {what} is {value}, not {wanted}")
+    if not differs:
+        return []
+    return [
+        Check(
+            f"flight:{label}",
+            PROBLEM,
+            f"the {label} Flight differs from its last deploy: " + "; ".join(differs),
+            step,
+        )
+    ]
+
+
 def check_run(src, check_id, label, table, own, writer):
     health = alert_rules.STATUS_HEALTH.get(writer, PREFLIGHT_HEALTH)
     rows = src.rows(
@@ -429,6 +552,7 @@ def diagnose(con, source, database, ops_database):
         ("alerts", lambda: check_alerts(src)),
         ("muted_rules", lambda: check_muted(src)),
         ("notifier", lambda: check_notifier(src)),
+        ("flights", lambda: check_flights(src)),
         *((run[0], lambda run=run: check_run(src, *run)) for run in RUNS),
         ("tables", lambda: check_tables(src)),
         ("rebuilds", lambda: check_rebuilds(src)),
