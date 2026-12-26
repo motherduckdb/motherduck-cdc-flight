@@ -336,6 +336,8 @@ TREE_INTERNAL = [
         r"|\((?:a1|41|3e|f5|d3|d8|16|60|80), (?:\d{4}-\d\d-\d\d|round)"
         r"|\bround-(?!robin\b|trip)[a-z0-9][a-z0-9-]*"
     ),
+    # Numbered working names, alone or inside a longer name.
+    re.compile(r"\bteam[1-9]\d?\b"),
     # A PR number (a CSS colour such as #000; is not one).
     re.compile(r"(?<![\w&#/])#\d{2,3}\b(?!;)"),
     # A UUIDv7 is a real id from a run (fixtures use 00000000-... ids).
@@ -499,6 +501,9 @@ def test_canary_the_tree_checks_catch_internal_references():
         "C1 (41, round-d2-step4c-plan)",
         "see round-invalid-cell-201",
         "the round-2 repro",
+        "(team1-reviewer)",
+        "team2's step",
+        "cdc-pg-team3",
     ]
     assert [s for s in samples if not tree_internal_hits("x", s)] == []
     # Prose the session-name pattern must pass: numbers that are also session names, and
@@ -512,6 +517,8 @@ def test_canary_the_tree_checks_catch_internal_references():
         "the round-trips hold",
         "a value round-tripped through text",
         "(41 rows)",
+        "ask your database team first",
+        "a team of 3",
         "rng = random.Random(41)",
         "FROM (VALUES (41, 'unknown_time', 6000, 5000, 600)",
     ]
