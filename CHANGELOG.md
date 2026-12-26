@@ -12,6 +12,9 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 
 - **Setup's status no longer suggests "Resync" where it is refused.** A backfill that never started, or a failed
   first copy, has no replica table: the status and the Dive now name the "Start first copy" action for those.
+- **Why a backfill run failed.** `cdc_ops.backfill_runs` has a new `reason` column, NULL unless the run failed,
+  that separates failures a later run may get past (such as `stalled` or `infra`) from ones it would meet again
+  (such as `generation_failed` or `refused`). The values are in [docs/operations.md](docs/operations.md).
 - **New alerts:**
   - `wal_time_to_loss` (notify, under 24 h) and `wal_time_to_loss_page` (page, under 4 h): retained WAL is
     growing while ingest runs, at a rate that reaches the slot's WAL limit in that time;
@@ -44,8 +47,8 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 - **The operations Dive's table History** shows the schema changes the Flights followed, and a source's page counts
   the last 7 days'.
 - **A new digest alert, `schema_followed`:** one line per followed schema change.
-- **The notifier changes in this release.** The `cdc_ops` tables gain a column (`ingest_runs.wal_lsn`) and a
-  table (`schema_changes`), and the notifier's bundled schema changes with them. So after
+- **The notifier changes in this release.** The `cdc_ops` tables gain two columns (`ingest_runs.wal_lsn` and
+  `backfill_runs.reason`) and a table (`schema_changes`), and the notifier's bundled schema changes with them. So after
   upgrading the Flights, **redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows
   `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page`,
   `replica_feedback_off` and `schema_followed` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
@@ -53,6 +56,9 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   apply each source with this release's `cdc-flight-deploy`, redeploy the notifier, and upgrade the org's "Setup"
   Flight (`cdc-flight-deploy setup bootstrap`). Sources can be upgraded one at a time, with nothing paused; see
   [docs/upgrading.md](docs/upgrading.md#upgrading-to-060-duckdb-201).
+- **New command: `cdc-flight-doctor`.** It prints one source's state from MotherDuck (open alerts, latest
+  runs, tables that aren't live, rebuilds and release levels) and says what it couldn't check. It changes
+  nothing and needs no PostgreSQL connection ([docs/operations.md](docs/operations.md)).
 
 ## 0.5.3
 

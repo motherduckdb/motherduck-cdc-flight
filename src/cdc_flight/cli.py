@@ -881,6 +881,7 @@ def backfill_main(args):
     the run re-triggers itself (resume only) until the generation is published,
     failed or idle; see chain.after_backfill."""
     from cdc_flight.core.apply.apply import FenceLost as ApplyFenceLost
+    from cdc_flight.core.backfill.reasons import reason_of
     from cdc_flight.core.backfill.step import BackfillState, backfill_step, classify_stop
     from cdc_flight.core.log.ingest_common import FenceLost
     from cdc_flight.core.log.retention_common import SourceDeleted
@@ -951,7 +952,14 @@ def backfill_main(args):
     except BaseException as exc:
         raised = exc
         run = state.run
-        failure = dict(status="failed", error=type(exc).__name__, step=run and run.failed_node)
+        failure = dict(
+            status="failed",
+            error=type(exc).__name__,
+            step=run and run.failed_node,
+            reason=reason_of(
+                state.result, outcome, exc, source_errors=(psycopg2.OperationalError,)
+            ),
+        )
         raise
     finally:
         backfill, result, managed = state.backfill, state.result, state.managed
