@@ -286,11 +286,14 @@ immediate alert start it at once, after their status report:
   deploying each source again; until then its kicks go to the old id and fail harmlessly.
 - **Everything else waits for the scheduled run,** so it can be up to 5 minutes later than the data
   that shows it:
-  - the WAL alerts (`wal_retained`, `wal_retained_bytes`, `wal_time_to_loss`), the mirror's and the read
-    replica's lag, and registry holds;
-  - alerts that only time brings about: `ingest_absent`, `backfill_stalled`, `paused_expiring`, and every
-    alert of a source whose Flights have all stopped;
-  - every resolve.
+  - the WAL alerts (`wal_retained`, `wal_retained_bytes`, `wal_time_to_loss`, `wal_time_to_loss_page`),
+    mirror lag, the read replica's alerts, and registry holds (after `table_held`'s threshold);
+  - alerts that only time brings about: `ingest_absent`, `recovery_stuck`, `backfill_stalled`,
+    `paused_expiring`, and every alert of a source whose Flights have all stopped;
+  - what only the notifier itself sees: `flight_missing`, `flight_stuck`, `notifier_failing`.
+- **A resolve takes two evaluations** at least 4 minutes apart, so usually 5 to 10 minutes after the
+  condition clears.
+- **`digest` alerts** come with the daily digest.
 
 | Alert class | Time to a message |
 |---|---|
