@@ -29,7 +29,7 @@ SSH = dict(
 # alert_rules.HOLD_KIND as needs_resync: only the embedded alert_rules differs.
 # Changed again when ops_schema gained the Setup Flight's cdc_ops.setup table (TABLES_V2 and
 # PER_SOURCE): only the embedded ops_schema differs, in the same 0.5.0 notifier redeploy.
-# Changed again when ops_schema gained cdc_ops.schema_changes and backfill_lanes and
+# Changed again when ops_schema gained cdc_ops.schema_changes and
 # ingest_runs.wal_lsn (TABLES_V2 and PER_SOURCE): only the embedded ops_schema differs; the release
 # that carries them redeploys the notifier once (its release notes say so).
 # Changed again in that same release when alert_rules and alert_view gained wal_time_to_loss(_page)

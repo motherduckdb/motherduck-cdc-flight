@@ -3171,11 +3171,11 @@ def test_the_history_shows_followed_schema_changes_under_the_tables_current_name
     assert read(path, "schemaChangesOld")[1] == []
 
 
-# --- slot loss (A-4): the WAL peak behind the outage tolerance, and resync-all's lanes ---------------
+# --- slot loss (A-4): the WAL peak behind the outage tolerance ---------------
 
 
 def _ops_db(tmp_path):
-    path = tmp_path / "lanes.duckdb"
+    path = tmp_path / "walpeak.duckdb"
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{path}' AS cdc_ops")
         deploy_dive.create_schema(con)
@@ -3218,28 +3218,3 @@ def test_the_wal_peak_is_the_highest_hour_of_runs_within_one_epoch(tmp_path):
     assert by["s"]["history_s"] == pytest.approx(200 * 60, abs=60)
     assert by["r"]["peak_bytes_per_s"] == pytest.approx(500)
     assert read(path, "walPeakOld")[1] == []
-
-
-def test_resync_alls_open_lanes_and_their_idle_time(tmp_path):
-    """queries.ts backfillLanes: open lanes only, with the seconds since they last moved."""
-    path = _ops_db(tmp_path)
-    with duckdb.connect() as con:
-        con.execute(f"ATTACH '{path}' AS cdc_ops")
-        con.execute(
-            "INSERT INTO cdc_ops.main.backfill_lanes (source_id, lane_id, started_at, tables, running,"
-            " last_progress_at, ended_at, end_reason) VALUES"
-            " ('s', 'r:0', current_timestamp - INTERVAL 2 HOUR, '[\"public.a\",\"public.b\"]', 'public.b',"
-            "  current_timestamp - INTERVAL 10 MINUTE, NULL, NULL),"
-            " ('s', 'r:1', current_timestamp - INTERVAL 50 MINUTE, '[\"public.c\"]', 'public.c', NULL, NULL, NULL),"
-            " ('s', 'r:2', current_timestamp - INTERVAL 3 HOUR, '[\"public.d\"]', 'public.d', NULL,"
-            "  current_timestamp, 'done')"
-        )
-    _, got = read(path, "backfillLanes")
-    assert [r["lane_id"] for r in got] == ["r:0", "r:1"]
-    assert got[0]["idle_s"] == pytest.approx(600, abs=30) and got[1]["idle_s"] == pytest.approx(
-        3000, abs=30
-    )
-    assert (
-        json.loads(got[0]["tables"]) == ["public.a", "public.b"] and got[0]["running"] == "public.b"
-    )
-    assert read(path, "backfillLanesOld")[1] == []

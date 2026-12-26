@@ -2,10 +2,10 @@
 // retention, setup check and danger zone (read-only until phase 2 brings the actions).
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
-import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useOpenLogs, Available, OutLink, useTableStatus, useView, waitFor, useLanes, useWalPeak, useSchemaChanges } from '../kit';
+import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useOpenLogs, Available, OutLink, useTableStatus, useView, waitFor, useWalPeak, useSchemaChanges } from '../kit';
 import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow, SCHEMA_CHANGES_LABEL, schemaChangesValue } from '../model';
 import { OWNER } from '../owner';
-import { laneView, outageText, stoppedText, type LaneTable } from '../lanes';
+import { outageText } from '../outage';
 import { packageHead, UPGRADE_URL, type SourcePackage } from '../release';
 import * as Q from '../queries';
 import { caps, card, CARD, INK, MONO, MUTED, PAGE, pill, RULE, SOURCE_STATUS, STATUS, walColor, type SourceStatus } from '../theme';
@@ -294,7 +294,7 @@ function WalCard({ s }: { s: SourceRow }) {
   const peak = Math.max(limit ?? 0, ...hist.map((r) => N(r.retained_bytes)), 1);
   const pts = hist.filter((r) => r.retained_bytes != null).map((r) => `${(((N(r.at_s) - x0) / (7 * 86400)) * 560).toFixed(1)},${(122 - (N(r.retained_bytes) / peak) * 110).toFixed(1)}`).join(' ');
   const slotQ = useRows(Q.sourceSlots(Q.ALL));
-  // S3: the outage the slot survives at the 7-day peak WAL rate (lanes.ts outageText)
+  // S3: the outage the slot survives at the 7-day peak WAL rate (outage.ts outageText)
   const walPeak = useWalPeak().get(s.source_id);
   const tolerance = w.lost ? null : outageText({ limited: s.safe_wal_size != null, safe_wal_size: s.safe_wal_size == null ? null : N(s.safe_wal_size), peak_bytes_per_s: walPeak?.peak_bytes_per_s ?? null, history_s: walPeak?.history_s ?? null });
   const slots = slotQ.rows.filter((r) => r.source_id === s.source_id).map((r) => ({ ...r, retained_bytes: r.retained_bytes == null ? null : N(r.retained_bytes), epoch: r.epoch == null ? null : N(r.epoch) }) as unknown as SlotRow);
@@ -363,10 +363,6 @@ function WalCard({ s }: { s: SourceRow }) {
 }
 
 function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: number }) {
-  // S16: a rebuild lane that stopped with tables not started (lanes.ts laneView)
-  const lanes = useLanes().filter((l) => l.source_id === s.source_id);
-  const rows: LaneTable[] = [...rec.rebuilt, ...rec.rebuilding, ...rec.failed, ...rec.queued];
-  const stopped = laneView(lanes, rows).stopped.get(s.source_id) ?? [];
   const buckets: { name: string; color: string; list: TableRow[]; text: (t: TableRow) => string }[] = [
     { name: 'Rebuilt', color: STATUS.ok.bg, list: rec.rebuilt, text: (t) => t.table_name },
     { name: 'Rebuilding', color: STATUS.rebuilding.bg, list: rec.rebuilding, text: (t) => `${t.table_name} (${formatInt(t.chunks ?? 0)}${t.chunks_total ? ` of ~${formatInt(chunkTotal(t))}` : ''} chunks)` },
@@ -397,13 +393,13 @@ function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: n
           </div>
         ))}
       </div>
-      {stopped.map((k, i) => <p key={i} style={{ margin: 0, fontSize: 13 }}>{stoppedText(k)}</p>)}
       {rec.queued.length + rec.failed.length ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
           <ActionButton
-            label="Resync all queued tables"
+            label="Resync next queued table"
             spec={resyncNextSpec(s.source_id)}
           />
+          <span style={{ fontSize: 12, color: MUTED }}>Starts one rebuild per run; {rec.queued.length + rec.failed.length} left.</span>
           <AgentCue spec={resyncNextSpec(s.source_id)} />
         </div>
       ) : null}
@@ -567,6 +563,6 @@ export function DangerCard({ d, readOnly, owner }: { d: DangerCardSpec; readOnly
   );
 }
 
-/** The Recovery panel's "Resync all queued tables" and the retention card's "Compact now". */
-export const resyncNextSpec = (source: string): ActionSpec => ({ source, action: 'resync-all', verb: 'resync all queued tables', target: source, would: 'Rebuild every queued table from a fresh snapshot.', inputs: {} });
+/** The Recovery panel's "Resync next queued table" and the retention card's "Compact now". */
+export const resyncNextSpec = (source: string): ActionSpec => ({ source, action: 'resync-all', verb: 'resync the next table', target: source, would: 'Rebuild the queued table that has waited longest from a fresh snapshot. Run it again for the next one.', inputs: {} });
 export const compactSpec = (source: string): ActionSpec => ({ source, action: 'compact-now', verb: 'compaction', target: 'change log', would: 'Compact the change log in MotherDuck now, with the owner’s settings.', inputs: {} });
