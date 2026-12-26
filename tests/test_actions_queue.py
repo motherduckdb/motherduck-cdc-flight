@@ -1,7 +1,8 @@
 """The table-action Flight with the durable queue (core.backfill.queue): "Resync" and "Start
 first copy" store a request and start one backfill run; "Cancel queued rebuilds". The queue
 is on once the source's backfill and apply Flights record releases.QUEUE; below that the
-actions behave as test_action_flight shows."""
+actions behave as test_action_flight shows. A test without @LOCAL also has a [motherduck]
+variant, run by naming that one node with CDC_TEST_MD=1."""
 
 import duckdb
 import pytest
@@ -73,7 +74,6 @@ def harness(stores, tmp_path):
     return h
 
 
-@LOCAL
 def test_resync_stores_one_request_and_starts_one_backfill_run(harness):
     needs_resync(harness, ITEMS_T, 1)
     trigger = Trigger()
@@ -205,7 +205,6 @@ def test_a_completed_request_does_not_refuse_the_cancel_click(harness):
     assert out["status"] == "done" and out["detail"] == "cancelled 1 table rebuild", out
 
 
-@LOCAL
 def test_a_rebuild_asked_for_after_the_preview_survives_the_cancel(harness):
     held_rebuild(harness)
     env = dict(action="cancel-rebuilds")
@@ -220,7 +219,6 @@ def test_a_rebuild_asked_for_after_the_preview_survives_the_cancel(harness):
     ]
 
 
-@LOCAL
 @pytest.mark.parametrize("lease,state", [(False, "cancelled"), (True, "cancelling")])
 def test_cancel_ends_an_unheld_generation_and_waits_for_a_held_one(harness, lease, state):
     held_rebuild(harness)
@@ -254,7 +252,6 @@ def test_a_queue_that_stays_busy_leaves_the_preview_unspent(harness, monkeypatch
     assert out["status"] == "busy" and not previews(harness)[-1][2], out
 
 
-@LOCAL
 def test_a_refused_ask_rolls_the_preview_spend_back(harness, monkeypatch):
     needs_resync(harness, ITEMS_T, 1)
     env = dict(action="resync", table=ITEMS_T, expected_state="needs_resync")
