@@ -681,3 +681,46 @@ def test_a_mirror_before_its_first_backfill(store, missing):
     assert claim(store).table in ("public.a", "public.b")
     assert sorted(c.outcome for c in cancel(store)) == ["cancelled", "cancelling"]
     assert len(queue.live(store)) == 1
+
+
+@pytest.mark.parametrize("caller", ["renew", "continue_claim"])
+def test_reviving_an_expired_append_claim_never_runs_two_appends(store, caller):
+    store.execute("UPDATE {s}tables SET capture_mode='append' WHERE relation_id IN (1,2)")
+    ask(store, "public.a", "public.b")
+    first = claim(store, request_id=store.request(1)["request_id"])
+    store.expire_claim(1)
+    assert claim(store, request_id=store.request(2)["request_id"]).table == "public.b"
+    if caller == "renew":
+        assert not queue.renew(store, first, limit=2)
+    else:
+        found = queue.continue_claim(store, first.request_id, first.token, run_id="x", limit=2)
+        assert found is None
+    assert store.state(1) == "retry_wait" and queue._slots(queue._view(store)) == (1, True)
+
+
+def test_cancelling_a_waiting_request_takes_no_slot_if_its_end_is_refused(store):
+    taken = started(store)
+    queue.retry(store, taken, reason_code="stalled")
+    store.execute("UPDATE {m}generations SET expires_at=NULL")
+    assert [c.outcome for c in queue.cancel(store, end=lambda *a: False)] == ["cancelling"]
+    ask(store, "public.b")
+    assert claim(store, limit=1).table == "public.b"
+
+
+def test_losing_the_first_initialize_to_another_run_is_retried(store, monkeypatch):
+    """DuckDB reports the loser's commit as a duplicate key, not as a conflict."""
+    store.execute("DELETE FROM {m}backfill_queue")
+    execute, lost = store.execute, []
+
+    def losing(statement, parameters=None):
+        if statement.startswith("INSERT INTO {m}backfill_queue") and not lost:
+            lost.append(statement)
+            raise duckdb.TransactionException(
+                'Failed to commit: PRIMARY KEY or UNIQUE constraint violation: duplicate key "1"'
+            )
+        return execute(statement, parameters)
+
+    monkeypatch.setattr(store, "execute", losing)
+    monkeypatch.setattr(retention_common, "_init_sleep", lambda seconds: None)
+    queue.initialize(store)
+    assert lost and store.one("SELECT count(*) FROM {m}backfill_queue") == (1,)

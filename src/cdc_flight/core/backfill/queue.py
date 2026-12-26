@@ -134,9 +134,15 @@ def initialize(store, deadline=None):
                 for statement in statements:
                     store.execute(statement)
         if not store.execute("SELECT count(*) FROM {m}backfill_queue").fetchone()[0]:
-            store.execute(
-                "INSERT INTO {m}backfill_queue (id,guard) VALUES (1,'') ON CONFLICT DO NOTHING"
-            )
+            try:
+                store.execute(
+                    "INSERT INTO {m}backfill_queue (id,guard) VALUES (1,'') ON CONFLICT DO NOTHING"
+                )
+            except (duckdb.ConstraintException, duckdb.TransactionException) as exc:
+                if "duplicate key" not in str(exc).lower():
+                    raise
+                # Another initializer's row, not committed yet: a conflict, so retried.
+                raise duckdb.TransactionException("write-write conflict on the guard row") from exc
 
     initializing(step, deadline=deadline)
 
@@ -305,7 +311,8 @@ def enqueue_in(
         r["relation_id"]: r
         for r in _rows(
             store,
-            "SELECT request_id,relation_id,state,epoch,types FROM {m}backfill_requests "
+            "SELECT request_id,relation_id,state,epoch,types,claim_token "
+            "FROM {m}backfill_requests "
             f"WHERE state IN {_LIVE_SQL}",
         )
     }
@@ -369,8 +376,7 @@ def _ask(store, ask, epoch, registry, mirrors, live, batch_id, actor, priority):
     kind = "resync" if mirror else "first_copy"
     current = live.get(relation_id)
     if current and current["epoch"] < epoch:
-        queue_spec.check("obsolete", current["state"])
-        _update(store, current["request_id"], "state='cancelled',reason_code='epoch_changed'")
+        _move(store, current, "obsolete", "reason_code=?", [queue_spec.EPOCH_CHANGED])
         current = None
     if current is None:
         request_id = uuid.uuid4().hex
@@ -385,7 +391,7 @@ def _ask(store, ask, epoch, registry, mirrors, live, batch_id, actor, priority):
              ask.size_estimate, actor],
         )  # fmt: skip
         live[relation_id] = dict(
-            request_id=request_id, state="queued", epoch=epoch, types=ask.types
+            request_id=request_id, state="queued", epoch=epoch, types=ask.types, claim_token=0
         )
         return Enqueued(ask.table, relation_id, request_id, "queued")
     request_id, state = current["request_id"], current["state"]
@@ -401,22 +407,22 @@ def _ask(store, ask, epoch, registry, mirrors, live, batch_id, actor, priority):
         outcome = "running_native" if native else "already_running"
         return Enqueued(ask.table, relation_id, request_id, outcome)
     if state == "blocked":
-        queue_spec.check("requeue", state)
-        _update(
+        _move(
             store,
-            request_id,
-            f"state='queued',{asked},types=?,priority=?,attempts=0,stalls=0,failures=0,"
+            current,
+            "requeue",
+            f"{asked},types=?,priority=?,attempts=0,stalls=0,failures=0,"
             "progress=NULL,progressed_at=NULL,reason_code=NULL,reason=NULL,not_before=NULL,"
             "last_generation_id=coalesce(generation_id,last_generation_id),generation_id=NULL",
             [*values, ask.types, priority],
         )
         return Enqueued(ask.table, relation_id, request_id, "requeued")
     # queued or retry_wait: a person asked, so it doesn't wait out its back-off.
-    _update(
+    _move(
         store,
-        request_id,
-        f"state='queued',{asked},types=?,priority=least(priority,?),not_before=NULL,"
-        "reason_code=NULL,reason=NULL",
+        current,
+        "requeue",
+        f"{asked},types=?,priority=least(priority,?),not_before=NULL,reason_code=NULL,reason=NULL",
         [*values, types, priority],
     )
     return Enqueued(ask.table, relation_id, request_id, "already_queued")
@@ -519,8 +525,12 @@ def _slots(view, exclude=""):
 
 
 def _move(store, request, event, assignments="", parameters=()):
-    """Apply `event` to a request read in this transaction, and keep the row current."""
+    """Apply `event` to a request read in this transaction, and keep the row current. Every
+    change of a stored state comes through here."""
     state = queue_spec.check(event, request["state"])
+    if state not in queue_spec.HOLDS_SLOT:
+        # A claim left behind would hold a slot again if the request were cancelled.
+        assignments += ("," if assignments else "") + "claim_expires_at=NULL"
     extra = f",{assignments}" if assignments else ""
     count = _update(
         store,
@@ -859,10 +869,12 @@ def _owned(view, claim_):
 
 def _revive(store, view, request, limit):
     """Before a claim is renewed: one that expired, with its lease dead, was counted by
-    nobody, so it needs a slot again. False: none free, and the request waits."""
+    nobody, so it needs a slot again, under the same rules as a new claim. False: none free,
+    and the request waits."""
     if request["claim_live"] or _lease_live(view, request["relation_id"]):
         return True
-    if _slots(view, exclude=request["request_id"])[0] < limit:
+    used, append_busy = _slots(view, exclude=request["request_id"])
+    if used < limit and not (append_busy and request["capture_mode"] == "append"):
         return True
     _move(store, request, "wait", "not_before=current_timestamp")
     return False
@@ -1090,17 +1102,17 @@ def cancel(
     for request_id, generation_id in to_end:
         if not end(generation_id, "abandoned", queue_spec.CANCELLED, "cancelled"):
             continue
-        _guarded(
-            store,
-            lambda request_id=request_id: _update(
-                store, request_id, "state='cancelled'", where="AND state='cancelling'"
-            ),
-            deadline,
-        )
+        _guarded(store, lambda request_id=request_id: _finish_cancel(store, request_id), deadline)
         done.add(request_id)
     return [
         Cancelled(c.table, c.request_id, "cancelled") if c.request_id in done else c for c in out
     ]
+
+
+def _finish_cancel(store, request_id):
+    for request in _requests(store):
+        if request["request_id"] == request_id and request["state"] == "cancelling":
+            _move(store, request, "cancelled")
 
 
 # Ending a generation --------------------------------------------------------------------------
