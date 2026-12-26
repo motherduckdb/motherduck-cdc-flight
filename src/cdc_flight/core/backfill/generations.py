@@ -54,7 +54,16 @@ def generation_row(owner, generation_id):
     return None if row is None else dict(zip(("relation_id", "state", "token", "staging"), row))
 
 
-def fail_generation(owner, gen, generation_id, token, detail, fence_lost, *, fault=None):
+def record_failure(owner, generation_id, code):
+    """Why a generation ended (queue_spec.FAILURE_CODES), in the transaction that ends it."""
+    owner.execute(
+        "UPDATE {m}generations SET failure_code=? WHERE generation_id=?", [code, generation_id]
+    )
+
+
+def fail_generation(
+    owner, gen, generation_id, token, detail, fence_lost, *, code="retention_expired", fault=None
+):
     """Fail an active generation under its lease (compaction's expiry): the guard
     first, a compare-and-set to `failed` on its state, then its claim on the table
     and its staging table go, in one mirror transaction. Its pin is released after,
@@ -63,12 +72,20 @@ def fail_generation(owner, gen, generation_id, token, detail, fence_lost, *, fau
     schema = owner.execute(
         "SELECT schema_name FROM {s}tables WHERE relation_id=?", [gen["relation_id"]]
     ).fetchone()[0]
+    # Expiry runs on mirrors no newer backfill has upgraded.
+    coded = owner.execute(
+        "SELECT count(*) FROM duckdb_columns() WHERE database_name=? AND schema_name='_cdc' "
+        "AND table_name='generations' AND column_name='failure_code'",
+        [owner.mirror.strip('"')],
+    ).fetchone()[0]
     with commands.held(
         owner, generation_id, token, owner.config.lease_seconds, fence_lost
     ) as lease:
         repaired = lease.end(
             "fail_expiry", gen, detail, after=fault and (lambda: fault("after_generation_failed"))
         )
+        if coded:
+            record_failure(owner, generation_id, code)
         if gen["staging"]:
             owner.con.execute(
                 f"DROP TABLE IF EXISTS {owner.mirror}.{quoted(schema)}.{quoted(gen['staging'])}"
