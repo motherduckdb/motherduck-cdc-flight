@@ -62,7 +62,7 @@ from cdc_flight.core.apply.sql_path import (
     versions_of,
 )
 from cdc_flight.core.backfill import generation_commands as commands
-from cdc_flight.core.backfill import generations, queue_spec
+from cdc_flight.core.backfill import generations, queue, queue_spec
 from cdc_flight.core.backfill import publication_commands as pub
 from cdc_flight.core.backfill.generation_spec import STATES
 from cdc_flight.core.backfill.generation_spec import check as check_command
@@ -177,7 +177,7 @@ def rls_failures():
     try:
         yield
     except ReadRefused as exc:
-        raise GenerationFailed(str(exc)) from exc
+        raise GenerationFailed(str(exc), code="row_security") from exc
 
 
 def standby_backfill():
@@ -189,9 +189,37 @@ def standby_backfill():
 
 
 class GenerationFailed(Exception):
-    def __init__(self, reason):
+    """Ends the generation as `failed`; `code` (queue_spec.FAILURE_CODES) is recorded with it."""
+
+    def __init__(self, reason, code="other"):
         super().__init__(reason)
-        self.reason = reason
+        self.reason, self.code = reason, code
+
+
+def blocked_code(state):
+    return state if state in queue_spec.FAILURE_CODES else "other"
+
+
+class Cancelled(Exception):
+    """The generation's cancel was asked for (queue.cancel): the run abandons it."""
+
+
+class ClaimLost(Exception):
+    """The queue claim is no longer this run's (cancelled or taken over): nothing is started."""
+
+
+CLAIM_LOST = "the backfill request is no longer this run's"
+
+
+def link_claim(backfill, claim, generation):
+    """In the transaction creating `generation`: record it on the claim's request."""
+    if claim and not queue.link(backfill, claim, generation):
+        raise ClaimLost(CLAIM_LOST)
+
+
+def stop_if_cancelled(gen):
+    if gen.get("cancel_requested"):
+        raise Cancelled
 
 
 @dataclass(frozen=True)
@@ -340,11 +368,14 @@ class Backfill(SqlWrite, Apply):
                 or not mapping(self.reader.kind).kept(column, other)
             ):
                 raise GenerationFailed(
-                    f"source schema changed during backfill: column {column.name!r}"
+                    f"source schema changed during backfill: column {column.name!r}",
+                    code="schema_changed",
                 )
         key = self.adapter.key(self.pg, gen["relation_id"])
         if key is None or tuple(key) != tuple(gen["key_columns"]):
-            raise GenerationFailed("source replica identity key changed during backfill")
+            raise GenerationFailed(
+                "source replica identity key changed during backfill", code="key_changed"
+            )
         return types
 
     # Generation state -------------------------------------------------------
@@ -376,6 +407,7 @@ class Backfill(SqlWrite, Apply):
         names = ["generation_id", "relation_id", "mode", "epoch", "pin_lsn", "marker_lsn", "state"]
         # TIMESTAMPTZ lease columns stay in SQL; fetching them would need pytz.
         names += [c for c in GENERATION_COLUMNS if c not in ("expires_at", "updated_at")]
+        names.append("cancel_requested")  # queue.cancel's ask of this run
         row = self.execute(
             f"SELECT {','.join(names)} FROM {{m}}generations WHERE generation_id=?",
             [generation_id],
@@ -434,7 +466,7 @@ class Backfill(SqlWrite, Apply):
         )
         return current
 
-    def start(self, table, *, fault=None, deadline=None):
+    def start(self, table, *, claim=None, fault=None, deadline=None):
         """Register a generation at the durable ingest boundary L: its retention pin
         first (cdc_internal), then the generation and its empty staging table in one
         mirror transaction."""
@@ -515,6 +547,7 @@ class Backfill(SqlWrite, Apply):
                 relation_id, generation, epoch, low, staging, keys, columns, current, version,
                 writer, types, ExclusionState(excluded).to_json(generation) if excluded else None,
                 soft=soft,
+                claim=claim,
             ),
             deadline=deadline,
         )  # fmt: skip
@@ -559,6 +592,9 @@ class Backfill(SqlWrite, Apply):
 
         try:
             initializing(attempt, deadline=deadline)
+        except ClaimLost:
+            self._release_quietly(generation_owner(generation), generation)
+            raise
         except _NotAClaim as wrapped:
             raise wrapped.args[0] from None  # keep the pin
         except _Claimed as claimed:
@@ -600,7 +636,9 @@ class Backfill(SqlWrite, Apply):
             "SELECT held_reason FROM {s}tables WHERE relation_id=?", [gen["relation_id"]]
         ).fetchone()
         if row and row[0]:
-            raise GenerationFailed(f"source table {row[0]} during the backfill")
+            raise GenerationFailed(
+                f"source table {row[0]} during the backfill", code=queue_spec.SOURCE_HELD
+            )
         return False
 
     def sweep_pins(self, relation_id):
@@ -639,6 +677,7 @@ class Backfill(SqlWrite, Apply):
         excluded=None,
         *,
         soft=False,
+        claim=None,
     ):
         with self.transaction():
             commands.inserted(
@@ -676,6 +715,7 @@ class Backfill(SqlWrite, Apply):
             create_mirror_table(self.con, self.mirror, current, columns)
             if soft:
                 deletes_mode.ddl(self.execute, current["target"], "add")
+            link_claim(self, claim, generation)
 
     def start_exclusion(self, relation_id, table, epoch, columns, keys):
         """A new generation's excluded names: the registry's list (refused while an
@@ -721,7 +761,7 @@ class Backfill(SqlWrite, Apply):
         """The lease's guard and checkpoints without a transaction, for `_write`."""
         return commands.lease(self, generation_id, token, self.config.lease_seconds, FenceLost)
 
-    def end(self, gen, token, state, detail, *, fault=None):
+    def end(self, gen, token, state, detail, *, code=None, fault=None):
         """Terminal failure or abandonment: release the table and drop staging, then
         (after that commit) the generation's retention pin."""
         schema = self.execute(
@@ -730,10 +770,16 @@ class Backfill(SqlWrite, Apply):
         name = {"failed": "fail", "abandoned": "abandon"}[state]
         with self.held(gen["generation_id"], token) as lease:
             lease.end(name, gen, detail)  # a missing claim: reported there (detail, WARNING)
+            if code:
+                generations.record_failure(self, gen["generation_id"], code)
             self.con.execute(f"DROP TABLE IF EXISTS {self.staging_current(gen, schema)['target']}")
         if fault:
             fault("after_end_commit")
         self._release_quietly(generation_owner(gen["generation_id"]), gen["generation_id"])
+
+    def cancel_generation(self, generation_id, token):
+        gen = self.generation(generation_id)
+        self.end(gen, token, "abandoned", "cancelled", code=queue_spec.CANCELLED)
 
     def abandon(self, table, run_id="abandon", *, fault=None):
         # An append table's snapshot generation ends the same way.
@@ -928,6 +974,7 @@ class Backfill(SqlWrite, Apply):
         high = gen["marker_lsn"]
         defer_on = identity_default_from(self.execute)  # once per run: the level
         while gen["catchup_lsn"] < high:
+            stop_if_cancelled(gen)
             if deadline is not None and time.monotonic() >= deadline:
                 return False
             current = self._catch_up_current(gen, schema, defer_on)
@@ -972,10 +1019,13 @@ class Backfill(SqlWrite, Apply):
                     fault=fault,
                 )
             except Blocked as exc:
-                raise GenerationFailed(f"{exc.state}: {exc.reason}") from exc
+                raise GenerationFailed(
+                    f"{exc.state}: {exc.reason}", code=blocked_code(exc.state)
+                ) from exc
             except DATA_ERRORS as exc:
                 raise GenerationFailed(
-                    f"{type(exc).__name__} in catch-up commits {chosen[0]}..{chosen[-1]}"
+                    f"{type(exc).__name__} in catch-up commits {chosen[0]}..{chosen[-1]}",
+                    code="data_error",
                 ) from exc
             gen = self.generation(gen["generation_id"])
         if json.loads(gen.get("deferred_keys") or "[]"):
@@ -1025,7 +1075,9 @@ class Backfill(SqlWrite, Apply):
         except duckdb.OutOfMemoryException as exc:
             if not page:
                 raise
-            raise GenerationFailed(CATCHUP_OOM.format(page[0].start, page[-1].end)) from exc
+            raise GenerationFailed(
+                CATCHUP_OOM.format(page[0].start, page[-1].end), code="out_of_memory"
+            ) from exc
         facts = PageFacts(*row[4:])
         reason, columns, layout = decide(
             relation_id,
@@ -1067,7 +1119,9 @@ class Backfill(SqlWrite, Apply):
                 fault=fault,
             )
         except duckdb.OutOfMemoryException as exc:
-            raise GenerationFailed(CATCHUP_OOM.format(page[0].start, page[-1].end)) from exc
+            raise GenerationFailed(
+                CATCHUP_OOM.format(page[0].start, page[-1].end), code="out_of_memory"
+            ) from exc
         except (Blocked, *DATA_ERRORS) as exc:
             if sum(u.bytes for u in page) <= sql_path.CACHE_CAP_BYTES:
                 # Counted apart from "sql" and "fallback:*" (which partition the batches):
@@ -1081,7 +1135,9 @@ class Backfill(SqlWrite, Apply):
                 )
                 return False
             if isinstance(exc, Blocked):
-                raise GenerationFailed(f"{exc.state}: {exc.reason}") from exc
+                raise GenerationFailed(
+                    f"{exc.state}: {exc.reason}", code=blocked_code(exc.state)
+                ) from exc
             raise GenerationFailed(
                 f"{type(exc).__name__} in catch-up (SQL fold) units {page[0].start}..{page[-1].end}"
             ) from exc
@@ -1112,7 +1168,10 @@ class Backfill(SqlWrite, Apply):
             relation_id, current, presented, descriptors=v1_descriptors
         )
         if blocked:
-            raise GenerationFailed(f"{blocked.state}: {blocked.reason} at {blocked.commit_lsn}")
+            raise GenerationFailed(
+                f"{blocked.state}: {blocked.reason} at {blocked.commit_lsn}",
+                code=blocked_code(blocked.state),
+            )
         # For the caller's error text: the commits replayed, else the units.
         chosen = sorted({e["commit_lsn"] for e in events}) or [u.start for u in page]
         return chosen, page[-1].end, columns, images
@@ -1172,7 +1231,7 @@ class Backfill(SqlWrite, Apply):
                 [self.config.mirror_database, schema, name],
             ).fetchone()[0]
         ):
-            raise GenerationFailed(refusal)
+            raise GenerationFailed(refusal, code="kept_table_in_way")
         staged = gen.get("deletes") == "soft"
         soft = staged if append else self.soft_wanted(relation_id, schema, name)
         if soft and not staged:
@@ -1218,7 +1277,7 @@ class Backfill(SqlWrite, Apply):
                     self.con.execute(f"ALTER TABLE {staging} RENAME TO {quoted(name)}")
                 except duckdb.CatalogException as exc:
                     if previous is None and "already exists" in str(exc):
-                        raise GenerationFailed(refusal) from None
+                        raise GenerationFailed(refusal, code="kept_table_in_way") from None
                     raise
                 if fault:
                     fault("after_rename")
@@ -1374,12 +1433,21 @@ class Backfill(SqlWrite, Apply):
     # Driver -----------------------------------------------------------------
 
     def run_table(
-        self, table, *, run_id=None, deadline=None, max_chunks=None, fault=None, start=True
+        self,
+        table,
+        *,
+        run_id=None,
+        deadline=None,
+        max_chunks=None,
+        fault=None,
+        start=True,
+        claim=None,
     ):
         """Advance this table's generation as far as the deadline allows: start or
         resume it, snapshot, mark, catch up and publish. Safe to repeat. With
         start=False (a retry or self-re-trigger) it only resumes, so a retry after
-        an ambiguous publication never begins another generation."""
+        an ambiguous publication never begins another generation. `claim` (queue.Claim):
+        a generation started here is recorded on its request, or not started at all."""
         run_id = run_id or uuid.uuid4().hex
         kinds.same(self.adapter.kind, self.reader.kind)  # the adapter serves its own kind's store
         # External mode's retry state is per run, however long the instance.
@@ -1397,6 +1465,7 @@ class Backfill(SqlWrite, Apply):
                 deadline=deadline,
                 fault=fault,
                 start_new=start,
+                claim=claim,
             )
         relation_id, _ = self.registered(table)
         gen = self.active(relation_id)
@@ -1404,7 +1473,9 @@ class Backfill(SqlWrite, Apply):
             return BackfillResult(table, "", "idle")
         if gen is None:
             try:
-                gen = self.start(table, fault=fault, deadline=deadline)
+                gen = self.start(table, claim=claim, fault=fault, deadline=deadline)
+            except ClaimLost as exc:
+                return BackfillResult(table, "", "cancelled", detail=str(exc))
             except LeaseBusy as exc:
                 # Nothing started: the retention guard, or the mirror (MIRROR_BUSY), stayed busy.
                 return BackfillResult(table, "", "busy", detail=str(exc))
@@ -1434,11 +1505,13 @@ class Backfill(SqlWrite, Apply):
                 standby.check_identity(self)
             while True:
                 gen = self.generation(generation_id)
+                if gen["state"] in ACTIVE:
+                    stop_if_cancelled(gen)
                 # A generation started under an earlier epoch can't finish: its
                 # history ends at the transition (begin_epoch).
                 epoch, _ = self.source_position()
                 if epoch != gen["epoch"]:
-                    raise GenerationFailed("source epoch changed")
+                    raise GenerationFailed("source epoch changed", code=queue_spec.EPOCH_CHANGED)
                 if gen["state"] in ACTIVE:
                     self.require_pin(gen)
                 if gen["state"] == "snapshotting" and not gen["scan_done"]:
@@ -1449,7 +1522,9 @@ class Backfill(SqlWrite, Apply):
                     try:
                         self.scan_chunk(table, gen, token, fault=fault)
                     except DATA_ERRORS as exc:
-                        raise GenerationFailed(f"{type(exc).__name__} in snapshot chunk") from exc
+                        raise GenerationFailed(
+                            f"{type(exc).__name__} in snapshot chunk", code="data_error"
+                        ) from exc
                     except Exception as exc:
                         if not standby:
                             raise
@@ -1505,15 +1580,22 @@ class Backfill(SqlWrite, Apply):
                         [gen["relation_id"]],
                     ).fetchone()
                     if version != gen["key_version"]:
-                        raise GenerationFailed("source key changed during backfill")
+                        raise GenerationFailed(
+                            "source key changed during backfill", code="key_changed"
+                        )
                     if key_epoch != gen["epoch"]:
-                        raise GenerationFailed("source epoch changed")
+                        raise GenerationFailed(
+                            "source epoch changed", code=queue_spec.EPOCH_CHANGED
+                        )
                     if checked is None or checked < high:
                         # Format 2 freezes a held table's key_checked_lsn, so waiting
                         # would never end: a table held meanwhile fails the generation
                         # (fail_if_held's outcome, read with the key: no extra poll read).
                         if held:
-                            raise GenerationFailed(f"source table {held} during the backfill")
+                            raise GenerationFailed(
+                                f"source table {held} during the backfill",
+                                code=queue_spec.SOURCE_HELD,
+                            )
                         return self.result(table, generation_id, "waiting_for_ingest")
                     with self.held(generation_id, token) as lease:
                         lease.progress_catchup(gen, marker_lsn=high)
@@ -1527,13 +1609,18 @@ class Backfill(SqlWrite, Apply):
                     if fault:
                         fault("after_catch_up")
                     gen = self.generation(generation_id)
+                    stop_if_cancelled(gen)
                     self.fail_if_held(gen)
                     if not self.publish(table, gen, token, run_id, fault=fault):
                         return self.result(table, generation_id, "busy_publish")
                     return self.result(table, generation_id, "published")
         except GenerationFailed as exc:
-            self.end(self.generation(generation_id), token, "failed", exc.reason)
+            gen = self.generation(generation_id)
+            self.end(gen, token, "failed", exc.reason, code=exc.code)
             return self.result(table, generation_id, "failed")
+        except Cancelled:
+            self.cancel_generation(generation_id, token)
+            return self.result(table, generation_id, "cancelled")
         finally:
             try:
                 self.release_generation(generation_id, token)

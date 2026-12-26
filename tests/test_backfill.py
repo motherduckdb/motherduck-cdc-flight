@@ -13,6 +13,7 @@ from test_phase2 import assert_mirror_equals_source
 
 from cdc_flight.core.apply.apply import ApplyError, FenceLost
 from cdc_flight.core.apply.apply_run import ApplyRun
+from cdc_flight.core.backfill import queue
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
@@ -755,3 +756,100 @@ def test_publish_never_replaces_a_table_without_apply_state(stores, populated, s
     pins = backfill.retention.pins()
     assert not any(owner.startswith("generation:") for owner in pins), pins
     assert table_owner(relation_id) not in pins
+
+
+# The backfill queue's claim at a generation's start, and the worker's cancel --------------
+
+
+def claim_for(backfill, table):
+    """The table's request, asked for and claimed as a queue worker does."""
+    queue.initialize(backfill)
+    queue.enqueue(backfill, [queue.Ask(table)], batch_id=table, action="test", actor="t")
+    taken = queue.claim(
+        backfill,
+        run_id="worker",
+        limit=2,
+        compatible=lambda gen: True,
+        end=queue.ender(backfill, "worker"),
+    )
+    assert taken is not None and taken.table == table
+    return taken
+
+
+def generation_columns(backfill, names):
+    return backfill.execute(
+        f"SELECT {names} FROM {{m}}generations ORDER BY created_at DESC LIMIT 1"
+    ).fetchone()
+
+
+def request_row(backfill, names):
+    return backfill.execute(f"SELECT {names} FROM {{m}}backfill_requests").fetchone()
+
+
+def cancel(backfill):
+    return queue.cancel(backfill, end=queue.ender(backfill, "cancel"))
+
+
+@pytest.mark.postgres
+def test_a_claimed_start_records_the_generation_on_its_request(stores, populated):
+    source, _, ingest, log, backfill = populated
+    big = f"{source.schema}.big"
+    taken = claim_for(backfill, big)
+    result = backfill.run_table(big, claim=taken, max_chunks=1)
+    assert generation_columns(backfill, "request_id") == (taken.request_id,)
+    assert request_row(backfill, "generation_id") == (result.generation,)
+
+
+@pytest.mark.postgres
+def test_a_cancel_before_the_start_creates_nothing(stores, populated):
+    source, _, ingest, log, backfill = populated
+    big = f"{source.schema}.big"
+    relation_id, _ = backfill.registered(big)
+    taken = claim_for(backfill, big)
+    assert [c.outcome for c in cancel(backfill)] == ["cancelling"]
+    assert backfill.run_table(big, claim=taken).status == "cancelled"
+    assert backfill.active(relation_id) is None
+    assert staging_tables(stores, backfill, "big") == 0
+    pins = backfill.execute(
+        "SELECT count(*) FROM {s}retention_pins WHERE owner LIKE 'generation:%'"
+    )
+    assert pins.fetchone() == (0,)
+    assert queue.settle(backfill, taken) == "cancelled"
+
+
+@pytest.mark.postgres
+@pytest.mark.parametrize("when", ["between_runs", "within_a_run"])
+def test_a_cancel_stops_the_copy_and_abandons_it(stores, populated, when):
+    source, _, ingest, log, backfill = populated
+    big = f"{source.schema}.big"
+    relation_id, _ = backfill.registered(big)
+    taken = claim_for(backfill, big)
+    chunks = []
+
+    def fault(stage):
+        if stage == "after_chunk_commit" and not chunks:
+            chunks.append(cancel(backfill))
+
+    if when == "between_runs":
+        assert backfill.run_table(big, claim=taken, max_chunks=1).status == "snapshotting"
+        assert [c.outcome for c in cancel(backfill)] == ["cancelling"]
+        result = backfill.run_table(big, start=False)
+    else:
+        result = backfill.run_table(big, claim=taken, fault=fault)
+    assert result.status == "cancelled" and result.chunks == 1, result
+    assert generation_columns(backfill, "state,failure_code") == ("abandoned", "cancelled")
+    assert backfill.active(relation_id) is None
+    assert staging_tables(stores, backfill, "big") == 0
+    assert queue.settle(backfill, taken) == "cancelled"
+
+
+@pytest.mark.postgres
+def test_a_failed_generation_records_why_and_blocks_its_request(stores, populated):
+    source, _, ingest, log, backfill = populated
+    big = f"{source.schema}.big"
+    taken = claim_for(backfill, big)
+    assert backfill.run_table(big, claim=taken, max_chunks=1).status == "snapshotting"
+    source.execute("ALTER TABLE big DROP COLUMN note")
+    assert backfill.run_table(big, max_chunks=1).status == "failed"
+    assert generation_columns(backfill, "state,failure_code") == ("failed", "schema_changed")
+    assert queue.settle(backfill, taken) == "blocked"

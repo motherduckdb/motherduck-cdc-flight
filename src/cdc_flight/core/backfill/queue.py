@@ -1162,10 +1162,7 @@ def ender(apply, run_id: str) -> End:
                 apply, generation_id, token, apply.config.lease_seconds, FenceLost
             ) as lease:
                 lease.end(name, gen, detail)
-                apply.execute(
-                    "UPDATE {m}generations SET failure_code=? WHERE generation_id=?",
-                    [code, generation_id],
-                )
+                generations.record_failure(apply, generation_id, code)
                 if gen["staging"] and schema:
                     apply.execute(
                         f"DROP TABLE IF EXISTS {apply.mirror}.{quoted(schema[0])}."

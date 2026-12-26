@@ -799,7 +799,6 @@ NOT_REACHED = {
     "backfill2": "format-2 aliases kept for one release; no command imports them",
     "core.ops.audits": "invariant audits, run by tests and operators, never by a Flight",
     "core.backfill.generation_spec_text": "prose for tests and docs; no command imports it (design property)",
-    "core.backfill.queue": "the durable backfill queue; no command calls it yet",
     "core.backfill.lifecycle_spec_text": "prose for tests and docs; no command imports it (design property)",
     "core.ops.hold_codes": "the closed hold-code set, read by tests and docs",
     "notifier": "the notifier Flight, built self-contained by scripts/build_notifier.py (no package install)",

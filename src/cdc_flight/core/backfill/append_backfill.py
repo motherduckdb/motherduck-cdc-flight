@@ -46,14 +46,20 @@ from cdc_flight.core.apply.mirror import (
     ExclusionState,
 )
 from cdc_flight.core.backfill import generation_commands as commands
+from cdc_flight.core.backfill import queue_spec
 from cdc_flight.core.backfill.backfill import (
     BackfillResult,
+    Cancelled,
+    ClaimLost,
     GenerationFailed,
     WaitingForIngest,
+    blocked_code,
     exclusion_change,
     generation_excluded,
+    link_claim,
     rls_failures,
     standby_backfill,
+    stop_if_cancelled,
 )
 from cdc_flight.core.backfill.generations import ACTIVE
 from cdc_flight.core.errors import ReadFailed
@@ -104,7 +110,7 @@ def refusal(backfill, table, relation_id):
     return backfill.adapter.append_refusal(pg, config, relation_id)
 
 
-def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
+def start(backfill, table, relation_id, run_id, *, claim=None, deadline=None, fault=None):
     """Pin L, then one mirror transaction: the claim, the generation (leased by this run
     from its insert) and its empty append staging table."""
     why = refusal(backfill, table, relation_id)
@@ -159,6 +165,7 @@ def start(backfill, table, relation_id, run_id, *, deadline=None, fault=None):
             target = f"{backfill.mirror}.{quoted(schema)}.{quoted(staging)}"
             current = dict(target=target, keys=(), schema=schema, capture_mode="append")
             create_mirror_table(backfill.con, backfill.mirror, current, columns)
+            link_claim(backfill, claim, generation)
 
     # Backfill._claim: a conflict reads as a claim only when another generation holds it.
     backfill._claim(table, relation_id, generation, write, deadline=deadline)
@@ -176,7 +183,9 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
     if deadline is not None:
         wait = min(wait, deadline - time.monotonic())
     if wait <= 0:
-        raise GenerationFailed("no time left in this run for the snapshot copy")
+        raise GenerationFailed(
+            "no time left in this run for the snapshot copy", code="copy_too_long"
+        )
     snap = None
     try:
         with failing():
@@ -199,7 +208,9 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
         if deadline is not None:
             size = snap.size(gen["relation_id"])
             if time.monotonic() + size / COPY_RATE > deadline:
-                raise GenerationFailed("the copy can't finish in this run: use start-from-log")
+                raise GenerationFailed(
+                    "the copy can't finish in this run: use start-from-log", code="copy_too_long"
+                )
         # Row-level security (row_security.py): the checks run on backfill.pg (the same
         # server, autocommit: current catalogs), not on the import's older snapshot. The
         # post-check runs before finish_scan, so a change mid-copy never sets scan_done
@@ -220,11 +231,17 @@ def copy(backfill, table, gen, token, *, deadline=None, fault=None):
         if fault:
             fault("after_scan_done")
     except backfill.adapter.faults.STOPPED as exc:
-        raise GenerationFailed(f"snapshot copy stopped: {type(exc).__name__}") from exc
+        raise GenerationFailed(
+            f"snapshot copy stopped: {type(exc).__name__}", code="connection_lost"
+        ) from exc
     except backfill.adapter.faults.DRIVER_ERROR as exc:  # a lost source connection mid-copy
-        raise GenerationFailed(f"snapshot copy failed: {type(exc).__name__}") from exc
+        raise GenerationFailed(
+            f"snapshot copy failed: {type(exc).__name__}", code="connection_lost"
+        ) from exc
     except DATA_ERRORS as exc:  # a value staging can't take
-        raise GenerationFailed(f"{type(exc).__name__} in the snapshot copy") from exc
+        raise GenerationFailed(
+            f"{type(exc).__name__} in the snapshot copy", code="data_error"
+        ) from exc
     finally:
         if snap is not None:
             snap.close()  # each of its connections, errors ignored
@@ -247,7 +264,9 @@ def _copy_rows(backfill, snap, table, gen, token, deadline, fault):
             if deadline is not None:
                 seconds = min(seconds, deadline - time.monotonic())
             if seconds <= 0:
-                raise GenerationFailed("the copy didn't finish in one run: use start-from-log")
+                raise GenerationFailed(
+                    "the copy didn't finish in one run: use start-from-log", code="copy_too_long"
+                )
             snap.batch_timeout(seconds)
             batch, size = [], 0
             while len(batch) < config.chunk_rows and size < config.max_chunk_bytes:
@@ -277,6 +296,7 @@ def _copy_rows(backfill, snap, table, gen, token, deadline, fault):
             if fault:
                 fault("after_chunk_commit")
             gen = backfill.generation(gen["generation_id"])
+            stop_if_cancelled(gen)
     return gen
 
 
@@ -289,6 +309,7 @@ def catch_up(backfill, table, gen, token, *, deadline, fault=None):
         "SELECT coalesce(ignore_deletes,false) FROM {s}tables WHERE relation_id=?", [relation_id]
     ).fetchone()
     while gen["catchup_lsn"] < high:
+        stop_if_cancelled(gen)
         if deadline is not None and time.monotonic() >= deadline:
             return False
         current = dict(
@@ -310,7 +331,10 @@ def catch_up(backfill, table, gen, token, *, deadline, fault=None):
             relation_id, current, presented, descriptors=v1
         )
         if blocked:  # every hold fails the generation (append_update, schema, ...)
-            raise GenerationFailed(f"{blocked.state}: {blocked.reason} at {blocked.commit_lsn}")
+            raise GenerationFailed(
+                f"{blocked.state}: {blocked.reason} at {blocked.commit_lsn}",
+                code=blocked_code(blocked.state),
+            )
         changes = dict(
             catchup_lsn=page[-1].end,
             columns=column_json(columns),
@@ -332,23 +356,32 @@ def catch_up(backfill, table, gen, token, *, deadline, fault=None):
                 count_state=False,  # counted on the generation, not the live row
             )
         except Blocked as exc:
-            raise GenerationFailed(f"{exc.state}: {exc.reason}") from exc
+            raise GenerationFailed(
+                f"{exc.state}: {exc.reason}", code=blocked_code(exc.state)
+            ) from exc
         except DATA_ERRORS as exc:  # as the keyed catch-up
             raise GenerationFailed(
-                f"{type(exc).__name__} in catch-up units {page[0].start}..{page[-1].end}"
+                f"{type(exc).__name__} in catch-up units {page[0].start}..{page[-1].end}",
+                code="data_error",
             ) from exc
         gen = backfill.generation(gen["generation_id"])
     return True
 
 
-def run_table(backfill, table, relation_id, *, run_id, deadline=None, fault=None, start_new=True):
+def run_table(
+    backfill, table, relation_id, *, run_id, deadline=None, fault=None, start_new=True, claim=None
+):
     """Backfill.run_table for an append table; a refusal to start is `refused`."""
     gen, token = backfill.active(relation_id), None
     if gen is None and not start_new:
         return BackfillResult(table, "", "idle")
     if gen is None:
         try:
-            gen, token = start(backfill, table, relation_id, run_id, deadline=deadline, fault=fault)
+            gen, token = start(
+                backfill, table, relation_id, run_id, claim=claim, deadline=deadline, fault=fault
+            )
+        except ClaimLost as exc:
+            return BackfillResult(table, "", "cancelled", detail=str(exc))
         except LeaseBusy:
             return BackfillResult(table, "", "busy")
         except WaitingForIngest as exc:
@@ -375,13 +408,17 @@ def run_table(backfill, table, relation_id, *, run_id, deadline=None, fault=None
             standby.check_identity(backfill)
         while True:
             gen = backfill.generation(generation_id)
+            if gen["state"] in ACTIVE:
+                stop_if_cancelled(gen)
             if backfill.source_position()[0] != gen["epoch"]:
-                raise GenerationFailed("source epoch changed")
+                raise GenerationFailed("source epoch changed", code=queue_spec.EPOCH_CHANGED)
             if gen["state"] in ACTIVE:
                 backfill.require_pin(gen)
             if gen["state"] == "snapshotting":
                 if gen["copy_started"]:  # its snapshot died with the run that took it
-                    raise GenerationFailed("the snapshot copy was interrupted; start over")
+                    raise GenerationFailed(
+                        "the snapshot copy was interrupted; start over", code="copy_interrupted"
+                    )
                 if standby:
                     stop = standby.append_copy(
                         backfill, table, gen, token, deadline=deadline, fault=fault
@@ -419,13 +456,18 @@ def run_table(backfill, table, relation_id, *, run_id, deadline=None, fault=None
                 if fault:
                     fault("after_catch_up")
                 gen = backfill.generation(generation_id)
+                stop_if_cancelled(gen)
                 backfill.fail_if_held(gen)
                 if not backfill.publish(table, gen, token, run_id, fault=fault):
                     return backfill.result(table, generation_id, "busy_publish")
                 return backfill.result(table, generation_id, "published")
     except GenerationFailed as exc:
-        backfill.end(backfill.generation(generation_id), token, "failed", exc.reason)
+        gen = backfill.generation(generation_id)
+        backfill.end(gen, token, "failed", exc.reason, code=exc.code)
         return backfill.result(table, generation_id, "failed")
+    except Cancelled:
+        backfill.cancel_generation(generation_id, token)
+        return backfill.result(table, generation_id, "cancelled")
     finally:
         try:
             backfill.release_generation(generation_id, token)

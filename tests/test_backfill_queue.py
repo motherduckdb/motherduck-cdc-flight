@@ -812,38 +812,71 @@ def test_a_generations_table_backfill_makes_later_has_the_queues_columns():
 # both commit and the plain writer's update is lost. So no writer of a row a fence rests on may
 # use it, not only the queue.
 
-FENCED = re.compile(
-    r"\b(backfill_requests|backfill_queue|backfill_batches|generations|backfills)\b"
+# Every table a guard, a lease or a compare-and-set rests on: the mirror's and the log store's.
+FENCED_TABLES = (
+    "backfill_requests",
+    "backfill_queue",
+    "backfill_batches",
+    "generations",
+    "backfills",
+    "apply_state",
+    "previews",
+    "source",
+    "tables",
+    "retention",
+    "pins",
+    "consumers",
+    "partitions",
+    "leases",
 )
-WRITES = re.compile(r"\b(UPDATE|INSERT|DELETE|MERGE)\b")
+# A name as SQL writes it: bare, or after the {m}/{s}/schema prefix.
+FENCED = re.compile(
+    r"\b(?:UPDATE|INSERT\s+(?:OR\s+\w+\s+)?INTO|DELETE\s+FROM|MERGE\s+INTO)\s+"
+    r"(?:[^\s(]*?[.}])?\"?(" + "|".join(FENCED_TABLES) + r")\b",
+    re.I,
+)
 RETURNS = re.compile(r"\bRETURNING\b", re.I)
 
 
 def texts(source):
-    """Every string in a module except docstrings, an f-string's parts joined."""
+    """Every string in a module except docstrings: an f-string's parts and `+` pieces joined."""
     tree = ast.parse(source)
-    skip = set()
+    used = set()
+
+    def text_of(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.JoinedStr):
+            return "".join(
+                text_of(p) if isinstance(p, ast.Constant) else "{x}" for p in node.values
+            )
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = text_of(node.left), text_of(node.right)
+            if left is None and right is None:
+                return None
+            return ("{x}" if left is None else left) + ("{x}" if right is None else right)
+        return None
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
-            skip.add(id(node.value))
-        if isinstance(node, ast.JoinedStr):
-            parts = [p for p in node.values if isinstance(p, ast.Constant)]
-            skip.update(id(p) for p in parts)
-            yield " ".join(p.value for p in parts)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip:
-            yield node.value
+            used.add(id(node.value))
+    for node in ast.walk(tree):  # parents first
+        if id(node) in used:
+            continue
+        found = text_of(node)
+        if found is not None:
+            used.update(id(child) for child in ast.walk(node))
+            yield found
 
 
 def returning(sources):
     """(module, text) for each statement that may not use RETURNING: any in the queue's own
-    modules, elsewhere a write naming a fenced table."""
+    modules, elsewhere a write of a fenced table."""
     return [
         (name, text)
         for name, source in sources.items()
         for text in texts(source)
-        if RETURNS.search(text)
-        and ("queue" in name or (WRITES.search(text) and FENCED.search(text)))
+        if RETURNS.search(text) and ("queue" in name or FENCED.search(text))
     ]
 
 
@@ -854,13 +887,25 @@ def test_no_writer_of_a_fenced_row_uses_returning():
     assert returning(sources) == []
 
 
+@pytest.mark.parametrize("table", FENCED_TABLES)
+def test_canary_returning_is_caught_per_table(table):
+    for line in (
+        f'x = "UPDATE {{m}}{table} SET a=1 RETURNING a"',
+        f'x = "delete from {table} where a=1 returning *"',
+        f'x = "INSERT INTO _cdc.{table} VALUES (1) " + "Returning a"',
+    ):
+        assert returning({"x.py": line}), line
+
+
 @pytest.mark.parametrize(
     "name,line",
     [
-        ("x.py", 'x = "UPDATE {m}generations SET guard=1 RETURNING token"'),
-        ("x.py", 'x = f"DELETE FROM {m}backfills WHERE a=1 " "returning *"'),
+        ("x.py", 'x = f"MERGE INTO {m}generations USING s ON 1 " f"RETURNING {a}"'),
         ("core/backfill/queue.py", 'x = "UPDATE {t} SET a=1 RETURNING a"'),
     ],
 )
 def test_canary_returning_is_caught(name, line):
     assert returning({name: line})
+
+
+# The queue's claim at a generation's start, and the worker's cancel ----------------------------

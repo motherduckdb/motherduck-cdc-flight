@@ -19,6 +19,7 @@ from test_table_hold import add_to_publication, ingest_once
 from cdc_flight.core.actions.membership import add_table
 from cdc_flight.core.apply.append_apply import kept_aside
 from cdc_flight.core.backfill import append_backfill as ab
+from cdc_flight.core.backfill import queue
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.ops.releases import (
     APPEND_SNAPSHOT,
@@ -718,3 +719,48 @@ def test_publication_passes_older_catalog_holds(schema_source):  # noqa: F811
     source.execute("INSERT INTO t_p2 VALUES ('again', 2)")
     ingest_once(ingest, log)
     assert apply.apply_table(table, "a2").status != "caught_up"
+
+
+@PG
+def test_an_interrupted_copy_is_retried_once_by_the_queue(schema_source):  # noqa: F811
+    """The failure code an interrupted append copy records, and a cancel between batches."""
+    source, ingest, log, snap, apply, table = _setup(schema_source)
+    snap.config = dataclasses.replace(snap.config, chunk_rows=1)
+    queue.initialize(snap)
+    queue.enqueue(snap, [queue.Ask(table)], batch_id="b", action="test", actor="t")
+
+    def claim():
+        return queue.claim(
+            snap,
+            run_id="worker",
+            limit=2,
+            compatible=lambda gen: True,
+            end=queue.ender(snap, "worker"),
+        )
+
+    class Crash(Exception):
+        pass
+
+    def crash(stage):
+        if stage == "after_chunk_commit":
+            raise Crash
+
+    taken = claim()
+    with pytest.raises(Crash):
+        snap.run_table(table, claim=taken, fault=crash)
+    snap.execute("UPDATE {m}generations SET expires_at=current_timestamp-INTERVAL 1 SECOND")
+    assert snap.run_table(table, start=False).status == "failed"
+    code = snap.execute("SELECT failure_code,request_id FROM {m}generations").fetchall()
+    assert code == [("copy_interrupted", taken.request_id)]
+    assert queue.settle(snap, taken) == "queued"
+
+    taken = claim()
+
+    def cancel(stage):
+        if stage == "after_chunk_commit":
+            queue.cancel(snap, end=queue.ender(snap, "cancel"))
+
+    result = snap.run_table(table, claim=taken, fault=cancel)
+    assert result.status == "cancelled" and result.rows == 1, result
+    assert queue.settle(snap, taken) == "cancelled"
+    assert not _slots(source, snap)

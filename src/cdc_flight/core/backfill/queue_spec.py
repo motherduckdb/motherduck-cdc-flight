@@ -81,6 +81,31 @@ def after_failure(code: str | None, failures: int) -> tuple[str, int]:
 
 
 # A request that runs this many lost or unexplained runs with no progress is given up.
+# Why a generation ended (generations.failure_code). Only `OBSOLETE`, `RETRY_ONCE` and
+# `SUPERSEDED` change what the request does; the rest block it and name the cause.
+FAILURE_CODES = frozenset(
+    {
+        EPOCH_CHANGED,
+        TABLE_REMOVED,
+        "copy_interrupted",
+        "connection_lost",
+        SUPERSEDED,
+        CANCELLED,
+        "data_error",
+        SOURCE_HELD,
+        "key_changed",
+        "schema_changed",
+        "needs_full_image",
+        "out_of_memory",
+        "row_security",
+        "copy_too_long",
+        "kept_table_in_way",
+        "retention_expired",
+        NO_PROGRESS,
+        "other",
+    }
+)
+
 MAX_ATTEMPTS = 5
 # Every retry_wait backs off through these (the last repeats); progress resets the step.
 BACKOFF_S: tuple[int, ...] = (60, 300, 900, 3600)
