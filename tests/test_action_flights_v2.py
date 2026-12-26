@@ -542,6 +542,7 @@ def test_specs_keys_and_decision_fields_are_pinned():
             "dropped_columns",
         ),
         "compact-now": (),
+        "cancel-rebuilds": ("scope", "asked_through"),
         "quarantine": ("state", "generation", "epoch", "blocked", *af.UNIT_FIELDS),
     }
     assert qf.QUARANTINE.uses == {"quarantine": ("CDC_TABLE", "CDC_EXPECTED_EPOCH", "CDC_CONFIRM")}

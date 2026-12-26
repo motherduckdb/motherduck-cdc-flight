@@ -824,6 +824,20 @@
     },
     {
       "kind": "md_create",
+      "module": "core.backfill.queue",
+      "function": "initialize.step",
+      "token": "SCHEMA",
+      "effect": "executes",
+      "commands": [
+        "table-action"
+      ],
+      "not_executed": {
+        "quarantine": "quarantine never calls a queue action",
+        "setup": "setup calls no queue action yet"
+      }
+    },
+    {
+      "kind": "md_create",
       "module": "core.backfill.backfill",
       "function": "Backfill.mirror_schema",
       "token": "SCHEMA",
