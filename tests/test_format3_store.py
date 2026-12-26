@@ -345,7 +345,7 @@ def test_every_log_reader_records_the_format3_level():
 RECORDED_IN = {
     "ingest": "cli",
     "apply": "cli",
-    "backfill": "cli",
+    "backfill": "core.backfill.step",
     "compact": "core.log.compact",
     "epoch": "epoch_flight",
     "delete-source": "delete_source_flight",
