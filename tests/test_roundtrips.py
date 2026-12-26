@@ -995,7 +995,7 @@ def test_mirror_initialize_upgrades_an_older_store(mirror):
         "alter:apply_state",  # type_widening (the table's own schema policy)
         "alter:apply_state",  # table_renames (the table's own schema policy)
         "alter:apply_state",  # blocked_unit_start_lsn (format 2)
-        *["alter:generations"] * len(GENERATION_COLUMNS),
+        *["alter:generations"] * (len(GENERATION_COLUMNS) + 3),  # and the backfill queue's
         *["alter:quarantine"] * 3,  # the quarantined unit's start, end and digest
         "alter:previews",  # decided (what a preview promised, for a stale refusal's text)
         "create:backfills",

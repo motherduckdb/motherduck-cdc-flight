@@ -849,6 +849,16 @@
     },
     {
       "kind": "md_create",
+      "module": "core.backfill.queue",
+      "function": "initialize.step",
+      "token": "SCHEMA",
+      "effect": "executes",
+      "commands": [
+        "backfill"
+      ]
+    },
+    {
+      "kind": "md_create",
       "module": "cli",
       "function": "apply_main",
       "token": "DATABASE",

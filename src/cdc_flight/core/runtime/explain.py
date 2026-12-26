@@ -366,7 +366,7 @@ def backfill(run, gen, total, target, run_table, *, start=True):
             if node == "scan":
                 extra.update(done=result.chunks)
             run.step(node, status, **extra)
-            if status == "ok" and result.status != "published":
+            if status == "ok" and result.status not in ("published", "cancelled"):
                 flightlog.note(
                     "resume",
                     f"{node} {result.status}; the next run resumes here",

@@ -10,7 +10,9 @@ from types import SimpleNamespace
 import duckdb
 import pytest
 
+from cdc_flight.core.apply.apply import Apply
 from cdc_flight.core.backfill import queue, queue_spec
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.backfill.queue import Ask
 from cdc_flight.core.log import retention_common
 
@@ -208,6 +210,18 @@ def test_initialize_writes_nothing_the_second_time(store):
     assert store.one("SELECT guard FROM {m}backfill_queue") == guard
     assert store.one("SELECT count(*) FROM {m}backfill_queue") == (1,)
     store.execute("SELECT request_id,failure_code,cancel_requested FROM {m}generations")
+
+
+def test_every_failure_code_has_a_writer():
+    """As a `code=` argument or its queue_spec name, outside the list itself."""
+    root = Path(queue.__file__).parents[2]
+    text = "".join(p.read_text() for p in root.rglob("*.py") if p.name != "queue_spec.py")
+    unwritten = [
+        code
+        for code in queue_spec.FAILURE_CODES
+        if f'code="{code}"' not in text and f"queue_spec.{code.upper()}" not in text
+    ]
+    assert unwritten == []
 
 
 # Enqueue --------------------------------------------------------------------------------------
@@ -701,18 +715,6 @@ def test_asking_again_clears_the_last_reason(store):
     assert (row["state"], row["reason_code"], row["reason"]) == ("queued", None, None)
 
 
-@pytest.mark.parametrize("missing", [("generations", "backfills"), ("backfills",)])
-def test_a_mirror_before_its_first_backfill(store, missing):
-    """Setup enqueues, and an owner may cancel, before any run made these tables."""
-    for table in missing:
-        store.execute(f"DROP TABLE {{m}}{table}")
-    queue.initialize(store)
-    ask(store, "public.a", "public.b")
-    assert claim(store).table in ("public.a", "public.b")
-    assert sorted(c.outcome for c in cancel(store)) == ["cancelled", "cancelling"]
-    assert len(queue.live(store)) == 1
-
-
 @pytest.mark.parametrize("caller", ["renew", "continue_claim"])
 def test_reviving_an_expired_append_claim_never_runs_two_appends(store, caller):
     store.execute("UPDATE {s}tables SET capture_mode='append' WHERE relation_id IN (1,2)")
@@ -756,43 +758,137 @@ def test_losing_the_first_initialize_to_another_run_is_retried(store, monkeypatc
     assert lost and store.one("SELECT count(*) FROM {m}backfill_queue") == (1,)
 
 
+# A mirror no backfill has initialized ----------------------------------------------------------
+
+
+def bare_mirror(store, shape, made):
+    """A mirror with no backfill tables: none at all (`fresh`: Setup), or only what apply makes
+    (`apply`: apply_state and its own narrow generations, before or after queue.initialize)."""
+    for table in ("generations", "backfills", "apply_state", "backfill_requests"):
+        store.execute(f"DROP TABLE {{m}}{table}")
+
+    def apply_tables():
+        for table in ("apply_state", "generations") if shape == "apply" else ():
+            store.execute(Apply.MIRROR_TABLES[table])
+            for column, dtype in Apply.ADDED_COLUMNS.get(table, ()):
+                store.execute(f"ALTER TABLE {{m}}{table} ADD COLUMN IF NOT EXISTS {column} {dtype}")
+
+    if made == "before":
+        apply_tables()
+    queue.initialize(store)
+    if made == "after":
+        apply_tables()
+
+
+@pytest.fixture(params=[("fresh", "before"), ("apply", "before"), ("apply", "after")])
+def bare(store, request):
+    bare_mirror(store, *request.param)
+    ask(store, "public.a")
+    return store
+
+
+def test_enqueue_and_live_on_a_bare_mirror(bare):
+    assert outcomes(ask(bare, "public.a", "public.b")) == ["already_queued", "queued"]
+    assert [found.table for found in queue.live(bare).values()] == ["public.a", "public.b"]
+
+
+def test_cancel_on_a_bare_mirror(bare):
+    claim(bare)
+    ask(bare, "public.b")
+    assert sorted(c.outcome for c in cancel(bare)) == ["cancelled", "cancelling"]
+
+
+def test_claim_and_reconcile_on_a_bare_mirror(bare):
+    assert claim(bare).table == "public.a"
+    bare.expire_claim(1)
+    assert claim(bare).token == 2
+
+
+def test_the_owners_calls_on_a_bare_mirror(bare):
+    taken = claim(bare)
+    taken = queue.continue_claim(bare, taken.request_id, taken.token, run_id="x", limit=2)
+    assert queue.renew(bare, taken, limit=2)
+    assert queue.settle(bare, taken) == "running"
+    assert queue.retry(bare, taken, reason_code="infra") == "retry_wait"
+    bare.due(1)
+    assert queue.block(bare, claim(bare), reason_code="refused", reason="x") == "blocked"
+
+
+def test_a_generations_table_backfill_makes_later_has_the_queues_columns():
+    added = {column for column, _ in Backfill.ADDED_COLUMNS["generations"]}
+    assert {column for column, _ in queue_spec.GENERATION_ADDED} <= added
+
+
 # No RETURNING --------------------------------------------------------------------------------
 # On MotherDuck and DuckDB, when exactly one of two concurrent updates of a row uses RETURNING,
 # both commit and the plain writer's update is lost. So no writer of a row a fence rests on may
 # use it, not only the queue.
 
-FENCED = re.compile(
-    r"\b(backfill_requests|backfill_queue|backfill_batches|generations|backfills)\b"
+# Every table a guard, a lease or a compare-and-set rests on: the mirror's and the log store's.
+FENCED_TABLES = (
+    "backfill_requests",
+    "backfill_queue",
+    "backfill_batches",
+    "generations",
+    "backfills",
+    "apply_state",
+    "previews",
+    "source",
+    "tables",
+    "retention",
+    "pins",
+    "consumers",
+    "partitions",
+    "leases",
 )
-WRITES = re.compile(r"\b(UPDATE|INSERT|DELETE|MERGE)\b")
+# A name as SQL writes it: bare, or after the {m}/{s}/schema prefix.
+FENCED = re.compile(
+    r"\b(?:UPDATE|INSERT\s+(?:OR\s+\w+\s+)?INTO|DELETE\s+FROM|MERGE\s+INTO)\s+"
+    r"(?:[^\s(]*?[.}])?\"?(" + "|".join(FENCED_TABLES) + r")\b",
+    re.I,
+)
 RETURNS = re.compile(r"\bRETURNING\b", re.I)
 
 
 def texts(source):
-    """Every string in a module except docstrings, an f-string's parts joined."""
+    """Every string in a module except docstrings: an f-string's parts and `+` pieces joined."""
     tree = ast.parse(source)
-    skip = set()
+    used = set()
+
+    def text_of(node):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.JoinedStr):
+            return "".join(
+                text_of(p) if isinstance(p, ast.Constant) else "{x}" for p in node.values
+            )
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            left, right = text_of(node.left), text_of(node.right)
+            if left is None and right is None:
+                return None
+            return ("{x}" if left is None else left) + ("{x}" if right is None else right)
+        return None
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
-            skip.add(id(node.value))
-        if isinstance(node, ast.JoinedStr):
-            parts = [p for p in node.values if isinstance(p, ast.Constant)]
-            skip.update(id(p) for p in parts)
-            yield " ".join(p.value for p in parts)
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip:
-            yield node.value
+            used.add(id(node.value))
+    for node in ast.walk(tree):  # parents first
+        if id(node) in used:
+            continue
+        found = text_of(node)
+        if found is not None:
+            used.update(id(child) for child in ast.walk(node))
+            yield found
 
 
 def returning(sources):
     """(module, text) for each statement that may not use RETURNING: any in the queue's own
-    modules, elsewhere a write naming a fenced table."""
+    modules, elsewhere a write of a fenced table."""
     return [
         (name, text)
         for name, source in sources.items()
         for text in texts(source)
-        if RETURNS.search(text)
-        and ("queue" in name or (WRITES.search(text) and FENCED.search(text)))
+        if RETURNS.search(text) and ("queue" in name or FENCED.search(text))
     ]
 
 
@@ -803,13 +899,25 @@ def test_no_writer_of_a_fenced_row_uses_returning():
     assert returning(sources) == []
 
 
+@pytest.mark.parametrize("table", FENCED_TABLES)
+def test_canary_returning_is_caught_per_table(table):
+    for line in (
+        f'x = "UPDATE {{m}}{table} SET a=1 RETURNING a"',
+        f'x = "delete from {table} where a=1 returning *"',
+        f'x = "INSERT INTO _cdc.{table} VALUES (1) " + "Returning a"',
+    ):
+        assert returning({"x.py": line}), line
+
+
 @pytest.mark.parametrize(
     "name,line",
     [
-        ("x.py", 'x = "UPDATE {m}generations SET guard=1 RETURNING token"'),
-        ("x.py", 'x = f"DELETE FROM {m}backfills WHERE a=1 " "returning *"'),
+        ("x.py", 'x = f"MERGE INTO {m}generations USING s ON 1 " f"RETURNING {a}"'),
         ("core/backfill/queue.py", 'x = "UPDATE {t} SET a=1 RETURNING a"'),
     ],
 )
 def test_canary_returning_is_caught(name, line):
     assert returning({name: line})
+
+
+# The queue's claim at a generation's start, and the worker's cancel ----------------------------
