@@ -80,6 +80,31 @@ def after_failure(code: str | None, failures: int) -> tuple[str, int]:
     return "block", failures
 
 
+# Why a generation ended (generations.failure_code). Only `OBSOLETE`, `RETRY_ONCE` and
+# `SUPERSEDED` change what the request does; the rest block it and name the cause.
+FAILURE_CODES = frozenset(
+    {
+        EPOCH_CHANGED,
+        TABLE_REMOVED,
+        "copy_interrupted",
+        "connection_lost",
+        SUPERSEDED,
+        CANCELLED,
+        "data_error",
+        SOURCE_HELD,
+        "key_changed",
+        "schema_changed",
+        "needs_full_image",
+        "out_of_memory",
+        "row_security",
+        "copy_too_long",
+        "kept_table_in_way",
+        "retention_expired",
+        NO_PROGRESS,
+        "other",
+    }
+)
+
 # A request that runs this many lost or unexplained runs with no progress is given up.
 MAX_ATTEMPTS = 5
 # Every retry_wait backs off through these (the last repeats); progress resets the step.
@@ -98,3 +123,11 @@ CLAIM_SECONDS = 900
 ORPHAN_SECONDS = 30 * 60
 # Closed requests and batches are deleted after this.
 KEEP_DAYS = 30
+
+# Added to `generations` for the queue: the request that started or adopted it, why it ended
+# (queue_spec's failure codes), and a cancel asked of its worker.
+GENERATION_ADDED = (
+    ("request_id", "VARCHAR"),
+    ("failure_code", "VARCHAR"),
+    ("cancel_requested", "BOOLEAN"),
+)
