@@ -289,19 +289,6 @@ SCHEMA_CHANGES = {
 }
 
 
-# The rebuild lanes of resync-all: one row per lane, keyed by the run that started it and the
-# lane's index (lane_id). `tables` is the lane's queue in order (JSON list), `running` the table
-# its backfill is on, `started_at` MotherDuck's current_timestamp when the lane began (a
-# generation created since then counts as started), `last_progress_at` the last hand-off or
-# chunk, `ended_at` and `end_reason` once the queue is empty or the lane stopped. Removed by
-# delete-source. Nothing writes it yet.
-BACKFILL_LANES = {
-    "backfill_lanes": "source_id VARCHAR,lane_id VARCHAR,started_at TIMESTAMPTZ,tables VARCHAR,"
-    "running VARCHAR,last_progress_at TIMESTAMPTZ,ended_at TIMESTAMPTZ,end_reason VARCHAR,"
-    "PRIMARY KEY(source_id,lane_id)"
-}
-
-
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
@@ -317,7 +304,6 @@ TABLES_V2 = {
     **DELETED_SOURCES,
     **SETUP,
     **SCHEMA_CHANGES,
-    **BACKFILL_LANES,
 }
 
 
@@ -336,7 +322,6 @@ PER_SOURCE = {
     "schema_changes": "source_id = ?",
     "backfill_status": "source_id = ?",
     "backfill_runs": "source_id = ?",
-    "backfill_lanes": "source_id = ?",
     "compaction_status": "source_id = ?",
     "sources": "source_id = ?",
     "alert_settings": "source_id = ?",
