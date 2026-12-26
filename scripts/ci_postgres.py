@@ -92,6 +92,8 @@ CORE_NEUTRAL_FILES = {
         "backfill/lifecycle_spec.py",
         "backfill/lifecycle_spec_text.py",
         "backfill/publication_commands.py",
+        "backfill/queue.py",
+        "backfill/queue_spec.py",
         "backfill/standby_backfill.py",
         "backfill/table_set.py",
         "deploy_spec.py",
