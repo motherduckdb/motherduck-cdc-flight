@@ -2,6 +2,9 @@
 queue_spec, the slot limit, and the ways a request could be lost, doubled or stuck. The log
 database holds only what the queue reads from it; the mirror the columns it reads and writes."""
 
+import ast
+import re
+from pathlib import Path
 from types import SimpleNamespace
 
 import duckdb
@@ -724,3 +727,62 @@ def test_losing_the_first_initialize_to_another_run_is_retried(store, monkeypatc
     monkeypatch.setattr(retention_common, "_init_sleep", lambda seconds: None)
     queue.initialize(store)
     assert lost and store.one("SELECT count(*) FROM {m}backfill_queue") == (1,)
+
+
+# No RETURNING --------------------------------------------------------------------------------
+# On MotherDuck and DuckDB, when exactly one of two concurrent updates of a row uses RETURNING,
+# both commit and the plain writer's update is lost. So no writer of a row a fence rests on may
+# use it, not only the queue.
+
+FENCED = re.compile(
+    r"\b(backfill_requests|backfill_queue|backfill_batches|generations|backfills)\b"
+)
+WRITES = re.compile(r"\b(UPDATE|INSERT|DELETE|MERGE)\b")
+RETURNS = re.compile(r"\bRETURNING\b", re.I)
+
+
+def texts(source):
+    """Every string in a module except docstrings, an f-string's parts joined."""
+    tree = ast.parse(source)
+    skip = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            skip.add(id(node.value))
+        if isinstance(node, ast.JoinedStr):
+            parts = [p for p in node.values if isinstance(p, ast.Constant)]
+            skip.update(id(p) for p in parts)
+            yield " ".join(p.value for p in parts)
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in skip:
+            yield node.value
+
+
+def returning(sources):
+    """(module, text) for each statement that may not use RETURNING: any in the queue's own
+    modules, elsewhere a write naming a fenced table."""
+    return [
+        (name, text)
+        for name, source in sources.items()
+        for text in texts(source)
+        if RETURNS.search(text)
+        and ("queue" in name or (WRITES.search(text) and FENCED.search(text)))
+    ]
+
+
+def test_no_writer_of_a_fenced_row_uses_returning():
+    root = Path(queue.__file__).parents[2]
+    sources = {p.relative_to(root).as_posix(): p.read_text() for p in root.rglob("*.py")}
+    assert "core/backfill/queue.py" in sources
+    assert returning(sources) == []
+
+
+@pytest.mark.parametrize(
+    "name,line",
+    [
+        ("x.py", 'x = "UPDATE {m}generations SET guard=1 RETURNING token"'),
+        ("x.py", 'x = f"DELETE FROM {m}backfills WHERE a=1 " "returning *"'),
+        ("core/backfill/queue.py", 'x = "UPDATE {t} SET a=1 RETURNING a"'),
+    ],
+)
+def test_canary_returning_is_caught(name, line):
+    assert returning({name: line})
