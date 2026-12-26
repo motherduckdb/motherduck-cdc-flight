@@ -844,7 +844,7 @@ def test_add_with_the_queue_stores_the_request_and_starts_one_run(stores, schema
     done = go(schema_source, trigger=trigger, action="add", table=table, preview_id=preview)
     assert (done["status"], done["result"]) == ("done", "added"), done
     assert done["detail"].endswith("the table's backfill is queued"), done
-    assert trigger.calls == [(BACKFILL_FLIGHT, {})]
+    assert trigger.calls == [(BACKFILL_FLIGHT, {"CDC_BACKFILL_WORKER": "1"})]
     assert queued(schema_source, table) == [("queued", "first_copy", preview)]
 
 
@@ -913,7 +913,7 @@ def excluded(schema_source, monkeypatch, *, ask=None):  # noqa: F811
 def test_an_exclusion_change_queues_its_resync(stores, schema_source, monkeypatch):  # noqa: F811
     out, trigger, table = excluded(schema_source, monkeypatch)
     assert out["status"] == "done", out
-    assert trigger.calls == [(BACKFILL_FLIGHT, {})]
+    assert trigger.calls == [(BACKFILL_FLIGHT, {"CDC_BACKFILL_WORKER": "1"})]
     assert queued(schema_source, table)[0][0] == "queued"
 
 
@@ -960,3 +960,23 @@ def test_a_running_backfill_that_could_not_be_started_again_is_not_reported_as_w
         preview_id=str(uuid.uuid4()),
     )
     assert out["detail"].endswith("the table's backfill is already running"), out
+
+
+@LOCAL
+@PG
+@pytest.mark.parametrize("requested", [True, False])
+def test_removing_a_table_with_a_queued_rebuild_says_to_cancel_it(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+    requested,
+):
+    queue_on(schema_source)
+    table = f"{schema_source[0].schema}.{CASES[0]}"
+    refused = membership.MembershipResult("refused", table, membership.ACTIVE_GENERATION, [], {})
+    live = {1: queue.Live(table, "running", True, 1)} if requested else {}
+    monkeypatch.setattr(membership, "remove_table", lambda *a, **k: refused)
+    monkeypatch.setattr(queue, "live", lambda store: live)
+    out = go(schema_source, action="remove", table=table, preview_id=str(uuid.uuid4()))
+    assert out["status"] == "refused", out
+    assert ('"Cancel queued rebuilds"' in out["detail"]) is requested, out

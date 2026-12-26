@@ -34,6 +34,7 @@ import duckdb
 from cdc_flight.core.actions import membership
 from cdc_flight.core.actions.action_base import (
     EXIT,
+    QUEUE_WORKER_CONFIG,
     InputError,
     Refused,
     Spec,
@@ -121,6 +122,10 @@ QUEUED_NOTE = {
 NOT_STARTED = (
     "; the backfill Flight didn't start, so the table waits in the rebuild queue until an apply "
     "Flight run starts the backfill Flight"
+)
+CANCEL_FIRST = (
+    'a rebuild of table {table} is active: cancel it with the "Cancel queued rebuilds" action, '
+    "then, when it has stopped, remove the table"
 )
 STILL_CANCELLING = "an earlier backfill of the table is still being cancelled: do the next step when it has stopped"
 # A membership result that registered a table whose mirror a backfill must build.
@@ -435,6 +440,8 @@ def perform(log, apply, pg, inputs, *, adapter, run_id, actor, owner, trigger, r
             dry_run=inputs.dry_run,
             **hooks,
         )
+        if result.detail == membership.ACTIVE_GENERATION:
+            result = _cancel_first(apply, result)
     if inputs.dry_run:
         branch = "drain" if result.status == "drain_required" else result.status
         run.step("decide", "ok", branch=branch)
@@ -545,7 +552,7 @@ def _queue_backfill(apply, inputs, result, run_id, owner, trigger, run, *, actor
     note = QUEUED_NOTE["already_running" if item.outcome == "already_running" else "queued"]
     extra = {}
     try:
-        started, number = trigger(owner.backfill_flight, {})
+        started, number = trigger(owner.backfill_flight, dict(QUEUE_WORKER_CONFIG))
     except Exception as exc:
         run.step("trigger", "failed", flight="backfill", error=type(exc).__name__)
         # A running backfill needs no start, so its failure is nothing to report.
@@ -594,6 +601,20 @@ def _queue_next_step(apply, table, status):
     except Exception:
         return f'{resync}, or the "Start first copy" action if it has no replica table'
     return resync if mirrored else first
+
+
+def _cancel_first(apply, result):
+    """With a queued rebuild behind the active generation, the refusal names the action that
+    cancels it. A generation with no request keeps the refusal as it is."""
+    try:
+        asked = queue.enabled(apply) and any(
+            live.table == result.table for live in queue.live(apply).values()
+        )
+    except Exception:
+        asked = False
+    if not asked:
+        return result
+    return dataclasses.replace(result, detail=CANCEL_FIRST.format(table=result.table))
 
 
 def started_steps(steps, table, append):

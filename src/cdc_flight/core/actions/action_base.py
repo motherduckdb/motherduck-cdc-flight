@@ -312,6 +312,10 @@ def ensure_previews(log):
     return True
 
 
+# The config of a backfill run that names no table: it claims the queue's next request.
+QUEUE_WORKER_CONFIG = {"CDC_BACKFILL_WORKER": "1"}
+
+
 def backfill_config(table, types=""):
     """The only config resync passes to the backfill Flight. `types`: the new
     generation's type mapping, "text" or "" (native once gated; apply.types_for)."""

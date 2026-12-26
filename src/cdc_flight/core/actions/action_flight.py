@@ -45,6 +45,7 @@ from cdc_flight.core.actions.action_base import (  # noqa: F401 (re-exported)
     NO_PREVIEW,
     PREVIEW_MINUTES,
     PREVIEWS_DDL,
+    QUEUE_WORKER_CONFIG,
     WHOIS_SECONDS,
     WHOIS_SQL,
     InputError,
@@ -640,7 +641,7 @@ def queued_resync(
     detail = QUEUED[item.outcome].format(what=what)
     extra = {}
     try:
-        started, number = trigger(owner.backfill_flight, {})
+        started, number = trigger(owner.backfill_flight, dict(QUEUE_WORKER_CONFIG))
     except Exception as exc:
         run.step("trigger", "failed", flight="backfill", error=type(exc).__name__)
         detail += NOT_STARTED

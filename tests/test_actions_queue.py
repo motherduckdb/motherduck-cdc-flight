@@ -79,7 +79,7 @@ def test_resync_stores_one_request_and_starts_one_backfill_run(harness):
     trigger = Trigger()
     out, preview = resync(harness, trigger=trigger)
     assert out["status"] == "done" and out["detail"].startswith("queued: resync"), out
-    assert trigger.calls == [(BACKFILL_FLIGHT, {})]
+    assert trigger.calls == [(BACKFILL_FLIGHT, {"CDC_BACKFILL_WORKER": "1"})]
     assert out["triggered"]["flight"] == "backfill"
     assert requests(harness) == [(ITEMS_T, "queued", "resync", None, queue.SINGLE, preview)]
     assert previews(harness)[-1][2]  # spent
@@ -142,7 +142,7 @@ def test_start_snapshot_queues_a_first_copy(harness):
     trigger = Trigger()
     out = go(harness, trigger=trigger, preview_id=preview, **env)
     assert out["status"] == "done", out
-    assert trigger.calls == [(BACKFILL_FLIGHT, {})]
+    assert trigger.calls == [(BACKFILL_FLIGHT, {"CDC_BACKFILL_WORKER": "1"})]
     assert requests(harness)[0][:3] == ("public.fourth", "queued", "first_copy")
 
 
