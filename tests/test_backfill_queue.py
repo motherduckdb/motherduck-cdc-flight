@@ -560,6 +560,33 @@ def test_an_obsolete_requests_generation_is_ended_before_it_closes(store, change
     assert (store.state(1), store.request(1)["reason_code"]) == ("cancelled", code)
 
 
+def test_a_stale_request_leaves_a_current_epochs_generation_alone(store):
+    """Started after the epoch changed by a release without the queue: between two of its runs."""
+    ask(store, "public.a")
+    store.execute("UPDATE {s}source SET epoch=2")
+    store.generation(1, "g2", epoch=2, age=10)
+    assert claim(store) is None
+    assert store.one("SELECT state,failure_code FROM {m}generations") == ("snapshotting", None)
+    assert (store.state(1), store.request(1)["reason_code"]) == ("cancelled", "epoch_changed")
+
+
+@pytest.mark.parametrize(
+    "change,code",
+    [
+        ("UPDATE {s}source SET epoch=2", "epoch_changed"),
+        ("UPDATE {s}tables SET held_reason='removed'", "table_removed"),
+    ],
+)
+def test_a_blocked_request_turns_obsolete_too(store, change, code):
+    ask(store, "public.a")
+    queue.block(store, claim(store), reason_code="refused", reason="x")
+    store.generation(1, "g1")
+    store.execute(change)
+    assert claim(store) is None
+    assert (store.state(1), store.request(1)["reason_code"]) == ("cancelled", code)
+    assert store.one("SELECT state,failure_code FROM {m}generations") == ("failed", code)
+
+
 # Cancel ---------------------------------------------------------------------------------------
 
 

@@ -663,12 +663,12 @@ def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, requ
     if obsolete:
         return obsolete
     live = [r for r in view.requests if r["state"] in queue_spec.LIVE]
-    # 2. Requests no longer needed, and cancels no worker will finish.
+    # 2. Requests no longer needed, and cancels no worker will finish. A blocked request only
+    # turns obsolete here.
+    abandoned = _abandoned(store, catalog)
     for request in live:
         relation_id = request["relation_id"]
-        if request["state"] == "blocked" or request["claim_live"] or relation_id in skip:
-            continue
-        if _lease_live(view, relation_id):
+        if request["claim_live"] or relation_id in skip or _lease_live(view, relation_id):
             continue
         active = view.active.get(relation_id)
         if request["state"] == "cancelling":
@@ -677,15 +677,18 @@ def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, requ
             _move(store, request, "cancelled")
             continue
         found = registry.get(relation_id)
-        mirror = mirrors.get(relation_id)
-        if found is None or found["held_reason"] == "removed" or request["epoch"] < epoch:
-            code = queue_spec.EPOCH_CHANGED
-            if request["epoch"] >= epoch:
-                code = queue_spec.TABLE_REMOVED
-            if active:
+        removed = found is None or found["held_reason"] == "removed"
+        if removed or request["epoch"] < epoch:
+            code = queue_spec.TABLE_REMOVED if removed else queue_spec.EPOCH_CHANGED
+            # A stale request never ends a current generation: that one is left for adoption.
+            if active and (removed or active["epoch"] < epoch):
                 return _end_own(store, request, active, "failed", code)
             _move(store, request, "cancelled", "reason_code=?", [code])
-        elif found["held_reason"]:
+            continue
+        if request["state"] == "blocked":
+            continue
+        mirror = mirrors.get(relation_id)
+        if found["held_reason"]:
             if active:
                 return _end_own(store, request, active, "failed", queue_spec.SOURCE_HELD)
             _move(store, request, "block", "reason_code=?", [queue_spec.SOURCE_HELD])
@@ -697,7 +700,7 @@ def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, requ
             and not active
         ):
             _move(store, request, "complete")
-        elif not active and _abandoned_since(store, relation_id, request["asked"]):
+        elif not active and abandoned.get(relation_id, 0) > request["asked"]:
             _move(store, request, "cancelled", "reason_code=?", [queue_spec.CANCELLED])
     # 3. One request for a slot.
     used, append_busy = _slots(view)
@@ -755,16 +758,18 @@ def _end_own(store, request, active, state, code):
     return _End(request["relation_id"], active["generation_id"], state, code)
 
 
-def _abandoned_since(store, relation_id, asked):
-    """An operator abandoned a generation of the table after it was last asked for."""
-    if "generations" not in _catalog(store):
-        return False
-    return bool(
+def _abandoned(store, catalog):
+    """{relation_id: when an operator last started a generation they abandoned}: a request asked
+    for before that is cancelled."""
+    if "generations" not in catalog:
+        return {}
+    return dict(
         store.execute(
-            "SELECT count(*) FROM {m}generations WHERE relation_id=? AND state='abandoned' "
-            "AND epoch_us(created_at)>? AND (failure_code IS NULL OR failure_code=?)",
-            [relation_id, asked, queue_spec.CANCELLED],
-        ).fetchone()[0]
+            "SELECT relation_id,max(epoch_us(created_at)) FROM {m}generations "
+            "WHERE state='abandoned' AND (failure_code IS NULL OR failure_code=?) "
+            "GROUP BY relation_id",
+            [queue_spec.CANCELLED],
+        ).fetchall()
     )
 
 
