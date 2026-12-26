@@ -27,8 +27,12 @@ from test_table_hold import add_to_publication, ingest_once, recreate
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.actions import action_flight as af
 from cdc_flight.core.actions import membership
+from cdc_flight.core.backfill import queue
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.ingest_log import IngestLog, LeaseBusy
+from cdc_flight.core.ops.releases import QUEUE
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.core.runtime.flightlog import Run
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
@@ -795,3 +799,89 @@ def test_a_started_append_add_drops_its_start_from_log_step():
         membership._start_step(table),
         "check the Dive",
     ]
+
+
+# With the durable queue ------------------------------------------------------------------
+
+
+def queue_on(fixture):
+    _, _, log, _, apply = fixture
+    c = apply.config
+    config = BackfillConfig(c.source_id, (), database=c.database, mirror_database=c.mirror_database)
+    Backfill(apply.con, config, adapter=None).initialize()
+    queue.initialize(apply)
+    for command in ("backfill", "apply"):
+        log.execute("DELETE FROM {s}releases WHERE command=?", [command])
+        log.execute(
+            "INSERT INTO {s}releases (command,keyless_guard,recorded_at) "
+            "VALUES (?,?,current_timestamp)",
+            [command, QUEUE],
+        )
+
+
+def queued(fixture, table):
+    apply = fixture[4]
+    return apply.execute(
+        "SELECT state,kind,batch_id FROM {m}backfill_requests WHERE schema_name||'.'||table_name=?",
+        [table],
+    ).fetchall()
+
+
+def new_published_table(schema_source):  # noqa: F811
+    source, ingest, *_ = schema_source
+    recreate(source, "t_new")
+    add_to_publication(source, ingest, "t_new")
+    return f"{source.schema}.t_new"
+
+
+@LOCAL
+@PG
+def test_add_with_the_queue_stores_the_request_and_starts_one_run(stores, schema_source):  # noqa: F811
+    queue_on(schema_source)
+    table = new_published_table(schema_source)
+    preview = dry(schema_source, action="add", table=table)
+    trigger = Trigger()
+    done = go(schema_source, trigger=trigger, action="add", table=table, preview_id=preview)
+    assert (done["status"], done["result"]) == ("done", "added"), done
+    assert done["detail"].endswith("its rebuild is queued"), done
+    assert trigger.calls == [(BACKFILL_FLIGHT, {})]
+    assert queued(schema_source, table) == [("queued", "first_copy", preview)]
+
+
+@LOCAL
+@PG
+def test_add_with_the_queue_and_a_failed_trigger_keeps_the_request(stores, schema_source):  # noqa: F811
+    queue_on(schema_source)
+    table = new_published_table(schema_source)
+    preview = dry(schema_source, action="add", table=table)
+    out = go(
+        schema_source,
+        trigger=Trigger(RuntimeError("no")),
+        action="add",
+        table=table,
+        preview_id=preview,
+    )
+    assert out["status"] == "done" and "apply Flight starts it" in out["detail"], out
+    assert [r[0] for r in queued(schema_source, table)] == ["queued"]
+
+
+@LOCAL
+@PG
+def test_an_add_whose_request_fails_to_store_says_to_start_the_first_copy(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+):
+    queue_on(schema_source)
+    table = new_published_table(schema_source)
+    preview = dry(schema_source, action="add", table=table)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(queue, "enqueue", fail)
+    trigger = Trigger()
+    out = go(schema_source, trigger=trigger, action="add", table=table, preview_id=preview)
+    assert out["status"] == "failed" and "was added" in out["detail"], out
+    assert out["next_steps"] == ['use the "Start first copy" action']
+    assert trigger.calls == [] and registry(schema_source, table)

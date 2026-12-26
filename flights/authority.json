@@ -829,7 +829,8 @@
       "token": "SCHEMA",
       "effect": "executes",
       "commands": [
-        "table-action"
+        "table-action",
+        "table-membership"
       ],
       "not_executed": {
         "quarantine": "quarantine never calls a queue action",

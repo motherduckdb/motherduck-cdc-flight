@@ -54,6 +54,7 @@ from cdc_flight.core.actions.action_base import (
 )
 from cdc_flight.core.actions.action_base import refusal as refusal_line
 from cdc_flight.core.apply.apply import Apply
+from cdc_flight.core.backfill import queue
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.ops import ops
@@ -113,6 +114,8 @@ def promised(observed):
     return merged(observed, position) if position else observed
 
 
+QUEUED_NOTE = {"queued": "its rebuild is queued", "already_running": "its rebuild is running"}
+NOT_STARTED = "; the backfill Flight didn't start, so the apply Flight starts it"
 # A membership result that registered a table whose mirror a backfill must build.
 NEEDS_BACKFILL = ("added", "adopted", "reactivated", "excluded_resync")
 DONE = (*NEEDS_BACKFILL, "relabelled", "removed", "excluded")
@@ -473,6 +476,10 @@ def perform(log, apply, pg, inputs, *, adapter, run_id, actor, owner, trigger, r
         run.step({"done": "done", "busy": "busy", "already": "already"}.get(outcome, "moved"), "ok")
         return _out(inputs, result, run_id)
     run.step("outcome", "ok", branch="trigger")
+    if queue.enabled(apply):
+        return _queue_backfill(
+            apply, inputs, result, run_id, owner, trigger, run, actor=actor, append=append
+        )
     run.step("trigger", "running", flight="backfill")
     try:
         started, number = trigger(owner.backfill_flight, backfill_config(table))
@@ -500,6 +507,66 @@ def perform(log, apply, pg, inputs, *, adapter, run_id, actor, owner, trigger, r
     triggered = dict(flight="backfill", run_id=started, run_number=number)
     out = _out(inputs, result, run_id, triggered=triggered)
     out["next_steps"] = started_steps(out["next_steps"], table, append)
+    return out
+
+
+def _queue_backfill(apply, inputs, result, run_id, owner, trigger, run, *, actor, append):
+    """With the durable queue: the rebuild is stored as a request, then one backfill run is
+    started to claim it. The registry change is already committed, so a failure here says what
+    did happen and what to run."""
+    table = inputs.table
+    run.step("trigger", "running", flight="backfill")
+    try:
+        queue.initialize(apply)
+        (item,) = queue.enqueue(
+            apply,
+            [queue.Ask(table)],
+            batch_id=inputs.preview_id or run_id,
+            action=inputs.action,
+            actor=actor,
+            priority=queue.SINGLE,
+        )
+    except Exception as exc:
+        return _not_queued(apply, result, inputs, run_id, run, type(exc).__name__)
+    if item.outcome in ("refused", "cancelling"):
+        why = item.detail or "its rebuild is being cancelled: ask again when it has stopped"
+        return _not_queued(apply, result, inputs, run_id, run, why)
+    note = QUEUED_NOTE["already_running" if item.outcome == "already_running" else "queued"]
+    extra = {}
+    try:
+        started, number = trigger(owner.backfill_flight, {})
+    except Exception as exc:
+        run.step("trigger", "failed", flight="backfill", error=type(exc).__name__)
+        note += NOT_STARTED
+    else:
+        run.step("trigger", "ok", flight="backfill", run=number if number is not None else 0)
+        extra["triggered"] = dict(flight="backfill", run_id=started, run_number=number)
+    run.step("done", "ok")
+    out = _out(inputs, result, run_id, **extra)
+    out["detail"] = f"{out['detail']}; {note}" if out["detail"] else note
+    out["next_steps"] = started_steps(out["next_steps"], table, append)
+    return out
+
+
+def _not_queued(apply, result, inputs, run_id, run, why):
+    """The table changed but no rebuild was stored: the next step depends on whether it has a
+    replica table ("Start first copy" refuses one that does)."""
+    table = inputs.table
+    run.step("trigger", "failed", flight="backfill", error=why)
+    mirrored = apply.execute(
+        "SELECT count(*) FROM {m}apply_state WHERE schema_name||'.'||table_name=?", [table]
+    ).fetchone()[0]
+    out = _out(inputs, result, run_id)
+    changed = (
+        "the excluded columns changed"
+        if result.status == "excluded_resync"
+        else f"{table} was {result.status}"
+    )
+    out.update(
+        status="failed",
+        detail=f"{table}: {changed}, but queuing its rebuild failed ({why})",
+        next_steps=['use the "Resync" action' if mirrored else 'use the "Start first copy" action'],
+    )
     return out
 
 
