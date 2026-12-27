@@ -41,14 +41,12 @@ IDENTITY_DEFAULT = 7
 # Soft deletes (deletes_mode.SOFT_DELETES, 8): a table's soft setting takes effect only once
 # every log reader handles a soft table (apply.soft_deletes).
 # Schema changes followed (schema_policy.SCHEMA_FOLLOW, 9): a type widening in place and a
-# table rename take effect only once every log reader follows them; below it both hold. This
-# build follows both (apply's widening in place, membership's follow-rename), so it records
-# SCHEMA_FOLLOW.
-STAMP = {command: SCHEMA_FOLLOW for command in LOG_READERS}
-# The durable backfill queue (core.backfill.queue): callers use it for a source once its backfill
-# and apply Flights record this level. No release stamps it yet: the change that completes the
-# queue raises STAMP.
+# table rename take effect only once every log reader follows them; below it both hold.
+# The durable backfill queue (core.backfill.queue, 10): callers use it for a source once its
+# backfill and apply Flights record this level.
 QUEUE = 10
+# The levels are cumulative: this build has every guard up to QUEUE, so it records it.
+STAMP = {command: QUEUE for command in LOG_READERS}
 
 
 # The log readers a deploy file's `[destructive] enabled = false` leaves undeployed

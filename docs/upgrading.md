@@ -66,6 +66,28 @@ Steps that a store or a source created by an earlier version needs before or aft
   declare, so every table action from the Dive would fail. The Dive serves one release of the table-action
   Flight at a time.
 
+### Upgrading to 0.6.0: the rebuild queue
+
+A source uses the [rebuild queue](operations.md#the-rebuild-queue) as soon as you've applied 0.6.0 to it. There
+is nothing to turn on.
+
+- **What changes:** "Resync", "Start first copy" and adding a table store the rebuild and answer `done`; the
+  backfill Flight does it when a slot is free, two at a time unless `[backfill] concurrency` in the source file
+  says otherwise. "Resync tables that need it" queues every table that needs a resync at once, except
+  insert-only and source-held ones. A rebuild that can't succeed by retrying is blocked, and the Dive,
+  `cdc-flight-doctor` and an alert say why.
+- **The "Setup" Flight** queues its first copies once you've upgraded it too. Until then its `start` runs two
+  lanes of backfills, as before.
+- **Backfills running while you upgrade** carry on, and join the queue when their current run ends. Until then
+  they take none of the queue's slots, so up to two of those runs and the queue's limit can copy at once, for at
+  most the backfill Flight's max runtime. Each insert-only copy briefly needs its own temporary replication slot
+  and walsender on the source: with fewer than two of either free, one of two such copies fails. If it's the
+  earlier run's, that table's copy fails; if it's a queued one, its rebuild is blocked, and asking again runs it.
+  If your source can't take the extra load, set `[backfill] concurrency = 1` in the source file you apply, or
+  upgrade while no first copy or resync is running.
+- **Rolling back:** an earlier release has no queue, so rebuilds still waiting or blocked don't run on it. Ask
+  for each again there.
+
 ### Upgrading to 0.6.0: renamed labels
 
 The "Resync next queued table" action is now called "Resync tables that need it". It does the same, and
