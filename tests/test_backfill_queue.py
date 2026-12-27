@@ -979,6 +979,8 @@ def test_a_claim_closes_a_blocked_request_that_is_over(store, gone, expected):
     assert claim(store) is None
     row = store.request(1)
     assert (row["state"], row["reason_code"]) == expected
+    if gone == "mirror_native":
+        assert row["reason"] == queue.REPLACED_REASON
 
 
 def test_a_held_table_keeps_its_block(store):

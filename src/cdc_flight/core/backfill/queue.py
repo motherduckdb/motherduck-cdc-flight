@@ -787,9 +787,17 @@ def _over(request, epoch, found, mirror):
     return "cancelled", queue_spec.SUPERSEDED
 
 
+# What the owner reads (backfill_requests.reason) when a newer copy didn't give what they asked.
+REPLACED_REASON = (
+    "a newer copy replaced the one you asked to rebuild, and it doesn't keep values as text: "
+    "for a text copy, ask again with CDC_TYPES=text"
+)
+
+
 def _close(store, request, over):
     event, code = over
-    _move(store, request, event, "reason_code=?,reason=NULL", [code])
+    reason = REPLACED_REASON if code == queue_spec.SUPERSEDED else None
+    _move(store, request, event, "reason_code=?,reason=?", [code, reason])
 
 
 def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, request_id, ttl, skip):

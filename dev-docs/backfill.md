@@ -145,7 +145,7 @@ the other tables are still claimed; a run with nothing else to claim fails with 
 A blocked request is closed by the queue, whatever the owner did (`queue._over`): its table is
 no longer replicated or it is from an earlier epoch (`cancelled`), or another action has copied
 the table since it was asked ("Start from log", a run by hand): `complete` when that copy has the
-asked types, else `cancelled` as superseded. A held table's request stays. A claim applies this,
+asked types, else `cancelled` as superseded, its `reason` saying to ask again. A held table's request stays. A claim applies this,
 and so does apply after each run, which needs no worker unless a generation is still to be ended.
 
 ### Workers
