@@ -19,6 +19,7 @@ the authoritative stores.
 | `apply_runs` | apply | one per table per run plus the run's own row (`table_name` NULL), 30 days | status, events, applied checkpoint; for the run's row, the exception type and step of a failed run. Also `format_version`, `units_applied` (whole units committed), `applied_through_commit_ts` (the commit time at the row's applied checkpoint; NULL when unknown and on the run's row). |
 | `backfill_status` | backfill | one per generation, kept (one per backfill) | state, chunks done and estimated total, rows, scan done, catch-up and marker LSNs, timestamps |
 | `backfill_runs` | backfill | one per run | table, generation, status, the exception type and step of a failed run, its `reason` (`stalled`, `waiting`, `trigger_failed`, `busy`, `fence_lost` or `infra`: a later run may succeed; `generation_failed`, `refused`, `config`, `source_deleted` or `error`: it would meet the same thing), and PostgreSQL TLS. Also `format_version`, `units_applied`, and the run's catch-up batches by fold, `sql_batches`, `fallback_batches` and `redo_batches` (NULL before this build). |
+| `backfill_requests` | whatever changes the [rebuild queue](#the-rebuild-queue), and apply after its runs | one per rebuild; closed ones for 30 days | a copy of the queue: table, `kind` (`first_copy` or `resync`), `state`, `reason_code` and `reason`, `priority`, `attempts`, estimated size, when it was queued, last asked for, may run again (`not_before`) and last progressed, and its generation. The mirror's `_cdc.backfill_requests` stays the authority. |
 | `compaction_status` | compaction | one per source | the last run (status, drops, prunes, kept reason, budget, expiry counts, limits in force), `pins` (JSON: every retention pin's held day, last advance, rule and estimated expiry, and how many runs in a row reported it superseded), `days` (JSON: every retained log day's status, events, bytes and LSN range), `expirations` (JSON: the last 30 days of released pins, with rule, outcome and floor) Also `format_version`, `chunks_pruned`, `units_pruned`; `batches_pruned`/`manifests_pruned` are always NULL (an earlier log format's). |
 | `preflight_status` | preflight | one per source | status, exception type, warnings |
 | `sources` | ingest | one per source | the owner-set `label` and `description` (NULL when unset or withheld), `label_revision`, `label_withheld` (why a set label isn't shown), `owner_user` (the MotherDuck user of the token ingest ran with: the Flight owner), and `source_kind` (the source database type; NULL for PostgreSQL, so alerting skips another type's rules). See [Source label](#source-label) |
@@ -516,9 +517,9 @@ uv run python scripts/build_flight.py table-action out/table_action.py --package
 | `pause` | `CDC_TABLE`, `CDC_EXPECTED_STATE` | `live` → `paused`: apply skips it, and its pin stays (retention may expire it) |
 | `resume` | `CDC_TABLE`, `CDC_EXPECTED_STATE` | `paused` → `live`; a `needs_resync` table is refused with "resync" |
 | `retry` | `CDC_TABLE`, `CDC_EXPECTED_BLOCKED_LSN` (`X/Y`, or `none` for a hold with no blocked commit) | `needs_action` → `live`, after a repair |
-| `resync` | `CDC_TABLE`, `CDC_EXPECTED_STATE` | Starts the backfill Flight for the table. Allowed from `needs_resync`, `needs_action`, `paused` and `live` (a full reload; from `paused` it ends the pause); refused while a backfill runs or the source table is held. For an append table it is an exact re-snapshot (below): the current mirror is kept aside as `<table>__gen_<generation>`, refused while an older kept-aside table exists (the refusal gives its `DROP TABLE`) and for a paused table. Under `ignore_deletes` the preview says that rows the source has purged leave the mirror and remain only in the kept table |
+| `resync` | `CDC_TABLE`, `CDC_EXPECTED_STATE` | Starts the backfill Flight for the table. Allowed from `needs_resync`, `needs_action`, `paused` and `live` (a full reload; from `paused` it ends the pause); refused while the source table is held, or while a backfill of this table is running. A backfill that stopped unfinished also refuses it without the [rebuild queue](#the-rebuild-queue); with the queue the action queues it again. For an append table it is an exact re-snapshot (below): the current mirror is kept aside as `<table>__gen_<generation>`, refused while an older kept-aside table exists (the refusal gives its `DROP TABLE`) and for a paused table. Under `ignore_deletes` the preview says that rows the source has purged leave the mirror and remain only in the kept table |
 | `start-from-log` | `CDC_TABLE` | An append (insert-only) table's first mirror generation, from the log at the current durable position S (any epoch). Rows already in the table are **not** copied: the dry run says so, and the confirmed preview accepts it. The result reports the epoch and S. It replaces a generation that can't apply: held, keyed (the table was added again in append mode), or with its pins released (removed and added again). The old mirror table is renamed to `<table>__gen_<generation>` and its rows are kept. A healthy live generation is never replaced (`already`). Refused for a keyed table (resync instead) and while the source table is held |
-| `start-snapshot` | `CDC_TABLE` | A registered table's **first** snapshot (keyed or append; it has no mirror generation yet): starts the backfill Flight with that table and start, as a backfill run does. `already` when the table has a generation (resync instead). Refused while a backfill runs, when the source table is held, and for an append table while the backfill Flight predates append snapshots. The backfill run's own refusals (such as an append table over `CDC_APPEND_SNAPSHOT_MAX_BYTES`: start-from-log, or raise the limit) are in its `backfill_runs.detail` |
+| `start-snapshot` | `CDC_TABLE` | A registered table's **first** snapshot (keyed or append; it has no mirror generation yet): starts the backfill Flight with that table and start, as a backfill run does. `already` when the table has a generation (resync instead). Refused while the source table is held, while a backfill of this table is running (without the [rebuild queue](#the-rebuild-queue), also while one stopped unfinished), and for an append table while the backfill Flight predates append snapshots. The backfill run's own refusals (such as an append table over `CDC_APPEND_SNAPSHOT_MAX_BYTES`: start-from-log, or raise the limit) are in its `backfill_runs.detail` |
 | `accept-types` | `CDC_TABLE`; the real run also `CDC_CONFIRM` | For a table held `needs_action` on a source type change under the same mirror type (hold code `type_changed`): rewrites the changed columns' stored source type (OID, typmod) to the blocked commit's own schema version, so the next `retry` reconciles. The dry run lists the columns and returns `confirm`, the exact `ACCEPT TYPES <schema.table> <digest>` (the digest names the change, its schema version and the blocked unit); the real run needs it. Accept only if every existing value was kept: a value-changing `USING` rewrite needs a resync. The table stays `needs_action` until `retry` |
 | `resync-all` | none | Starts **one** backfill, for the `needs_resync` table held longest that has no backfill running, and reports `remaining`. Run it again for the next. Once the source uses the rebuild queue, it queues every such table at once instead, except insert-only and source-held ones |
 | `compact-now` | none | Starts the compaction Flight with the owner's settings |
@@ -532,6 +533,59 @@ real run needs, or null); table-action adds `triggered` (a started Flight) and `
 See the [action Flights API](actions-api.md#results) for every Flight's fields.
 `cdc-flight-tables pause|resume|retry` runs the same library functions, so the CLI and
 the Flight give the same answer for the same state.
+
+### The rebuild queue
+
+A source uses the rebuild queue once its backfill and apply Flights both run a release that
+has it. Until then every rebuild starts its own backfill run, as the table above says.
+
+**Asking.** "Resync", "Start first copy" and adding a table store a rebuild in the queue and
+start one backfill Flight run; "Resync tables that need it" stores one for every table that
+needs a resync, except insert-only and source-held ones. The Setup Flight's `start` stores
+the first copies the same way ([flights.md](flights.md)). The action answers `done` as soon
+as the rebuild is stored; a worker does it when one of the source's slots is free (two at a
+time unless `[backfill] concurrency` in the deploy file says otherwise, and one insert-only
+copy at a time). A table you ask for by name goes before a batch. Within each, resyncs asked
+for with the table actions go smallest replica table first; first copies and other rebuilds
+count as the smallest and go in the order asked.
+
+**Asking again.** The answer depends on the table's rebuild:
+
+| Its rebuild is | Asking again |
+| --- | --- |
+| queued, or waiting to retry | `done`, "already queued"; a wait ends at once |
+| running | `refused`, "a backfill is already running for this table". To rebuild it with `CDC_TYPES=text`, cancel it and ask again |
+| being cancelled | `refused`: run the action again when it has stopped |
+| blocked after a failure | `done`, "queued again" |
+
+**Waiting and blocked.** A run that stops for a reason that may pass (a lost connection, a
+busy table) leaves its rebuild waiting: 1 minute, then 5, 15 and 60 while nothing advances. A
+failure that would repeat blocks the rebuild, as do 5 lost or unexplained runs without
+progress. [`backfill_requests`](#tables) says why (`reason_code`, `reason`). Fix the cause,
+then ask again.
+
+**If the backfill Flight doesn't start,** the action still says `done`, adds that the Flight
+didn't start, and the rebuild waits in the queue until an apply Flight run starts one.
+
+**After each apply run**, the apply Flight starts one backfill run if a rebuild is waiting and
+none is running, so a lost or failed start is made up. While no rebuild moves, it waits 3
+minutes before doing so again, then doubles the wait up to 1 hour.
+
+**If adding a table can't queue its rebuild,** the table change has happened and the result
+is `failed`. Run "Resync" on a table that already has a replica table, or "Start first copy"
+on one that doesn't; `next_steps` names it.
+
+**Watching it.** [`backfill_requests`](#tables) has a row per rebuild with its state and
+reason; `cdc-flight-doctor` and the operations Dive show the same. Three alerts cover it
+([alerting.md](alerting.md)): `backfill_blocked` for a rebuild that waits for you,
+`backfill_not_progressing` for one without progress for 3 hours, which includes one that
+keeps waiting for a lost connection to come back, and `backfill_queue_stuck` when rebuilds
+have been ready for an hour and none moves.
+
+**Cancelling.** "Cancel queued rebuilds" (`cancel-rebuilds` on the table-action Flight) takes
+one table, or every table in the queue, after a dry run
+([actions-api.md](actions-api.md#table-action)). While a table's rebuild is running or stopped
+partway, "Remove" is refused until you cancel it.
 
 ### The quarantine Flight
 
@@ -941,7 +995,9 @@ declares **only its action's inputs**, each with a `""` default, which means uns
 - **A started Flight gets config this Flight builds:**
   - for a resync: exactly `CDC_BACKFILL_TABLE` (the registered name) and
     `CDC_BACKFILL_START=1`;
-  - for compact-now: nothing.
+  - for compact-now: nothing;
+  - once the source uses the [rebuild queue](#the-rebuild-queue), for a rebuild: exactly
+    `CDC_BACKFILL_WORKER=1`. The table is in the queue, not in the config.
 
   The backfill and compaction Flights' own owner settings stay in force; their
   compaction thresholds are never passed through.
@@ -1083,6 +1139,6 @@ doesn't exist yet.
   before it expires or drops anything. It writes only a `busy` row to the compactions
   ledger and `last_busy_*` in `cdc_ops.compaction_status`. A lease that expired is taken
   over.
-- **resync on a table with a running backfill:** refused. Two resyncs that race
+- **resync on a table with a running backfill:** refused. Without the queue, two resyncs that race
   past that check both start a backfill, but a backfill start claims the table's one
   active generation (`_cdc.backfills` is keyed by table), so only one generation runs.
