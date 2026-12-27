@@ -10,8 +10,8 @@ from test_backfill import populated  # noqa: F401 (fixture)
 from test_backfill_worker import SELF_ID, CommandConnection, Flight, ask
 
 from cdc_flight import cli
-from cdc_flight.core.apply.apply import Apply
-from cdc_flight.core.backfill import queue_spec
+from cdc_flight.core.apply.apply import Apply, ApplyError
+from cdc_flight.core.backfill import backfill, queue_spec, wake, worker
 from cdc_flight.core.ops import ops_apply
 
 pytestmark = pytest.mark.postgres
@@ -28,7 +28,7 @@ def flight(stores, populated):  # noqa: F811
     yield Flight(backfill, ingest, log), h, source
 
 
-def start_backfill(runs, config, monkeypatch):
+def start_backfill(runs, config, monkeypatch, *, kicked=None, shown=None):
     """The `backfill` command as the Flight runs it, with `config` as its overrides."""
     environ = {"MOTHERDUCK_FLIGHT_ID": SELF_ID, "CDC_BACKFILL_RETRIGGER_DELAY_SECONDS": "0"}
     with monkeypatch.context() as m:  # `duckdb.connect` is the fixtures' teardown's too
@@ -37,6 +37,11 @@ def start_backfill(runs, config, monkeypatch):
         m.setattr(cli.BackfillConfig, "from_env", lambda: runs.backfill.config)
         m.setattr(cli.duckdb, "connect", lambda *a: CommandConnection(runs.backfill.con))
         m.setattr(cli, "run_flight", lambda *a: ("run", 1))
+        if kicked is not None:
+            m.setattr(cli, "notify_flight", lambda: "notifier")
+            m.setattr(cli, "kick", lambda con, target, reason, left: kicked.append(reason))
+        if shown is not None:
+            m.setattr(wake, "project_now", lambda *a: shown.append(runs.requests()) or True)
         m.setattr(cli, "flush_logs", lambda *a, **k: None)
         m.setattr(ops_apply, "report_backfill", lambda *a, **k: None)
         cli.backfill_main(SimpleNamespace(command="backfill", table="", abandon=False))
@@ -71,3 +76,41 @@ def test_the_run_an_action_starts_claims_its_request(flight, monkeypatch, action
     [(_, config)] = trigger.calls
     start_backfill(runs, config, monkeypatch)
     assert runs.requests() == before + [("big", "running")]
+
+
+def test_a_run_that_blocks_its_table_shows_it_and_starts_the_notifier(flight, monkeypatch):
+    runs, _, source = flight
+    ask(runs.backfill, f"{source.schema}.big")
+
+    def refuse(*args, **kwargs):
+        raise ApplyError("no key")
+
+    kicked, shown = [], []
+    with monkeypatch.context() as m:
+        m.setattr(backfill.Backfill, "run_table", refuse)
+        with pytest.raises(ApplyError):
+            start_backfill(
+                runs, dict(queue_spec.WORKER_CONFIG), monkeypatch, kicked=kicked, shown=shown
+            )
+    # Shown once when claimed and once at the end; one kick, the failed run's own.
+    assert shown == [[("big", "running")], [("big", "blocked")]]
+    assert kicked == ["backfill_failed"]
+
+
+def test_a_table_blocked_by_a_run_that_succeeds_starts_the_notifier_once_it_shows(
+    flight, monkeypatch
+):
+    runs, _, source = flight
+    ask(runs.backfill, f"{source.schema}.big")
+
+    def block_at_claim(state, *args, **kwargs):
+        runs.backfill.execute("UPDATE {m}backfill_requests SET state='blocked'")
+        state.silent = True
+        return 0, None
+
+    monkeypatch.setattr(worker, "work", block_at_claim)
+    kicked, shown = [], []
+    start_backfill(runs, dict(queue_spec.WORKER_CONFIG), monkeypatch, kicked=kicked, shown=shown)
+    assert shown == [[("big", "blocked")]] and kicked == ["backfill_blocked"]
+    start_backfill(runs, dict(queue_spec.WORKER_CONFIG), monkeypatch, kicked=kicked, shown=shown)
+    assert kicked == ["backfill_blocked"]  # an old blocked request is not this run's

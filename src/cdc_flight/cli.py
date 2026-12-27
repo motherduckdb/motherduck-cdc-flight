@@ -26,7 +26,9 @@ from cdc_flight.core.runtime.chain import (
     after_ingest,
     blank_to_unset,
     flag,
+    flight_id,
     hand_off,
+    if_deployed,
     kick_notifier,
     notify_flight,
     run_flight,
@@ -385,29 +387,21 @@ def kick(con, target, reason, remaining):
     return kick_notifier(target, lambda t, o: run_flight(con, t, o), reason)
 
 
-def follow_renames(con, apply, database, source_id, run_id, remaining):
+def follow_renames(con, apply, flight, run_id, remaining):
     """Ask the table-membership Flight to follow each rename this run decided on
-    (Apply.follow_renames): its id from cdc_ops.flights, then one follow-rename run per table,
-    recorded so the same hold isn't asked again. Best effort: no Flight, a failed lookup or
-    start, or too little budget leaves the table held, and the next run asks again."""
+    (Apply.follow_renames): one follow-rename run of `flight` (its baked id) per table,
+    recorded so the same hold isn't asked again. Best effort: no Flight, a failed start, or
+    too little budget leaves the table held, and the next run asks again."""
     if not apply.follow_renames or remaining < KICK_MARGIN_S:
         return 0
-    try:
-        row = con.execute(
-            f"SELECT flight_id FROM {quoted(database)}.main.flights WHERE source_id=? "
-            "AND command='table-membership'",
-            [source_id],
-        ).fetchone()
-    except Exception:
-        return 0
-    if not row or not row[0]:
+    if not flight:
         return 0
     started = 0
     for relation_id, detail in apply.follow_renames:
         try:
             run_flight(
                 con,
-                row[0],
+                flight,
                 {"CDC_ACTION": "follow-rename", "CDC_RELATION_ID": str(relation_id)},
             )
         except Exception as exc:
@@ -659,13 +653,15 @@ def apply_main(args):
     cdc_internal in separate transactions, so the change log stays attached
     read-write."""
     from cdc_flight.core.apply.apply_run import ApplyRun
-    from cdc_flight.core.backfill import table_set
+    from cdc_flight.core.backfill import table_set, wake
     from cdc_flight.core.ops import ops_apply
     from cdc_flight.core.ops.releases import record_release
 
     config = ApplyConfig.from_env()
     try:
         notify = notify_flight() if args.command == "apply" else ""
+        membership = if_deployed(flight_id(os.environ, "CDC_MEMBERSHIP_FLIGHT_ID"))
+        backfill_flight = if_deployed(flight_id(os.environ, "CDC_BACKFILL_FLIGHT_ID"))
     except ConfigError as exc:
         raise SystemExit(str(exc)) from None
     if args.command == "start-from-log":
@@ -736,7 +732,9 @@ def apply_main(args):
                 )
                 left = config.runtime_seconds - (time.monotonic() - started)
                 if apply is not None:
-                    follow_renames(con, apply, OPS_DATABASE(), config.source_id, run_id, left)
+                    follow_renames(con, apply, membership, run_id, left)
+                    if args.command == "apply" and left >= KICK_MARGIN_S:
+                        wake.after_apply(con, config, OPS_DATABASE(), backfill_flight, run_flight)
                 if apply is not None and apply.new_holds:
                     kick(con, notify, "held", left)
                 elif (
@@ -881,7 +879,7 @@ def backfill_main(args):
     the run re-triggers itself (resume only) until the generation is published,
     failed or idle; see chain.after_backfill."""
     from cdc_flight.core.apply.apply import FenceLost as ApplyFenceLost
-    from cdc_flight.core.backfill import queue, worker
+    from cdc_flight.core.backfill import queue, wake, worker
     from cdc_flight.core.backfill.reasons import reason_of
     from cdc_flight.core.backfill.step import BackfillState, backfill_step, classify_stop
     from cdc_flight.core.log.ingest_common import FenceLost
@@ -915,12 +913,14 @@ def backfill_main(args):
     # The lane's handoff (setup's start): the run's chain outcome and any exception, read
     # once in `finally` (lane_next).
     outcome, raised = None, None
+    queued_run, blocked_before = None, set()  # the queue's store, on a source that uses it
     try:
         con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
         con.execute("SET TimeZone='UTC'")
         types = os.getenv("CDC_BACKFILL_TYPES", "") or None
         store = queue.QueueStore(con, config.database, config.source_id, config.mirror_database)
         if queue.enabled(store):
+            queued_run, blocked_before = store, wake.blocked(store)
             code, line = worker.work(
                 state,
                 con,
@@ -933,6 +933,7 @@ def backfill_main(args):
                 query=query,
                 trigger=lambda o: run_flight(con, chain.self_flight_id, o),
                 transient=(psycopg2.OperationalError,),
+                claimed=lambda: wake.project_now(con, store, config, OPS_DATABASE()),
             )
             if line:
                 print(json.dumps(line))
@@ -1009,6 +1010,18 @@ def backfill_main(args):
         if handoff_line:
             print(json.dumps(handoff_line))
         table = state.table or table
+        # The queue's rows in cdc_ops, whatever this run did with them; a table it blocked
+        # starts the notifier once it shows there.
+        newly_blocked = False
+        if queued_run is not None:
+            shown = wake.project_now(
+                con,
+                queued_run,
+                config,
+                OPS_DATABASE(),
+                config.runtime_seconds - (time.monotonic() - started),
+            )
+            newly_blocked = shown and bool(wake.blocked(queued_run) - blocked_before)
         try:
             if not state.silent:  # the queue had nothing for this run
                 ops_apply.report_backfill(
@@ -1034,6 +1047,13 @@ def backfill_main(args):
                         "backfill_failed",
                         config.runtime_seconds - (time.monotonic() - started),
                     )
+            if newly_blocked and failure.get("status") != "failed":
+                kick(
+                    con,
+                    notify,
+                    "backfill_blocked",
+                    config.runtime_seconds - (time.monotonic() - started),
+                )
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:

@@ -269,7 +269,7 @@ immediate alert start it at once, after their status report:
 |---|---|
 | ingest | found the slot lost, missing or invalidated, and the stored status didn't say so yet; or made `ingest_failing` true: the failed run that completes its threshold of failures in a row (3 by default), once per streak |
 | apply | moved a table into Needs action or needs-resync (below), or made `apply_failing` true: the failed run that completes its threshold of failures in a row (3 by default), once per streak |
-| backfill | failed (a failed backfill run never re-triggers itself) |
+| backfill | failed (a failed backfill run never re-triggers itself); or, with the rebuild queue, left a table's rebuild newly blocked |
 | epoch ("Recover slot", "Skip to LSN") | registered a new epoch |
 
 - **A needs-resync table's alert waits for its threshold** (`table_held`, 15 minutes by default). The
