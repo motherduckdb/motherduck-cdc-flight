@@ -988,3 +988,17 @@ def test_a_held_table_keeps_its_block(store):
     store.mirrored(1, "other")
     store.execute("UPDATE {s}tables SET held_reason='source_missing' WHERE relation_id=1")
     assert claim(store) is None and store.state(1) == "blocked"
+
+
+@pytest.mark.parametrize("state", ["queued", "running", "retry_wait", "cancelling"])
+@pytest.mark.parametrize("code", sorted(queue_spec.FAILURE_CODES))
+def test_a_claim_settles_a_failed_generation_from_every_state(store, state, code):
+    """A run can stop after its generation's end committed, leaving its request in any
+    live state for the next claim."""
+    started(store)
+    store.end_generation("g1", "failed", code)
+    store.execute("UPDATE {m}backfill_requests SET state=?", [state])
+    store.expire_claim(1)
+    claim(store)
+    assert store.state(1) != state or state in ("running", "retry_wait")
+    assert store.request(1)["failures"] == (0 if state == "cancelling" else 1)

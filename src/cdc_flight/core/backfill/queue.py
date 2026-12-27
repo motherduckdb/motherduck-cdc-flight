@@ -747,6 +747,8 @@ def claim(
 
 def _record_end_failure(store, relation_id, exc, deadline):
     reason = f"its old copy couldn't be removed: {exc}"[:500]
+    # An orphan has no request to carry it.
+    logger.error("relation %s: a generation couldn't be ended: %s", relation_id, type(exc).__name__)
     _guarded(
         store,
         lambda: store.execute(

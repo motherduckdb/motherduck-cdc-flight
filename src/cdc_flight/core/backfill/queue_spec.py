@@ -36,7 +36,7 @@ TRANSITIONS: Mapping[str, Transition] = {
     "claim": Transition(("queued", "retry_wait", "running"), "running"),
     # The next run of a chain, and the renewal at the end of a run that chains on.
     "renew": Transition(("running",), "running"),
-    "wait": Transition(("running", "queued"), "retry_wait"),
+    "wait": Transition(("running", "queued", "retry_wait"), "retry_wait"),
     "block": Transition(("queued", "retry_wait", "running"), "blocked"),
     "complete": Transition(
         ("queued", "retry_wait", "running", "blocked", "cancelling"), "complete"

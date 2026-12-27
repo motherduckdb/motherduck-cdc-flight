@@ -77,12 +77,15 @@ def after_apply(con, config, database, flight_id, run_flight) -> None:
         if not queue.enabled(store):
             return
         read = queue.read_for_wake(store)
-        if read.over:
-            queue.close_over(store)
-            read = queue.read_for_wake(store)
     except Exception as exc:
         emit(event="queue_wake_failed", step="read", error=type(exc).__name__)
         return
+    try:
+        if read.over:
+            queue.close_over(store)
+            read = queue.read_for_wake(store)
+    except Exception as exc:  # the wake and the projection still run; the next apply tries again
+        emit(event="queue_wake_failed", step="close", error=type(exc).__name__)
     try:
         if read.due and flight_id and queue.record_wake(store, read):
             run = run_flight(con, flight_id, dict(queue_spec.WORKER_CONFIG))
