@@ -25,11 +25,15 @@ from cdc_flight.sources.postgres.preflight import query
 
 pytestmark = pytest.mark.postgres
 
-# This database's snapshot slots: the names carry each test's own generation ids.
-SLOTS = (
-    "SELECT slot_name FROM pg_replication_slots "
-    "WHERE slot_name LIKE 'cdc_snap%%' AND database=current_database()"
-)
+
+def slots_left(snap, source):
+    """This test's snapshot slots still on the server: a copy's slot is named after its
+    generation, and other tests in the database hold their own."""
+    rows = snap.execute("SELECT generation_id FROM {m}generations").fetchall()
+    names = [f"cdc_snap_{generation[:12]}" for (generation,) in rows]
+    with source.con.cursor() as cur:
+        cur.execute("SELECT slot_name FROM pg_replication_slots WHERE slot_name = ANY(%s)", [names])
+        return cur.fetchall()
 
 
 def two_tables(schema_source):  # noqa: F811
@@ -121,7 +125,7 @@ def test_an_old_append_copy_and_a_queued_one_run_at_once(schema_source):  # noqa
         source.execute(sql.SQL("INSERT INTO {} VALUES ('late',3)").format(sql.Identifier("t_app2")))
         ask(snap, second)
         drain(other, ingest, log, second)
-        seen["slots"] = query(source.con, SLOTS)
+        seen["slots"] = slots_left(snap, source)
 
     result = _drive(snap, first, ingest, log, fault=while_the_old_copy_runs)
     assert result.status == "published", result
@@ -129,7 +133,7 @@ def test_an_old_append_copy_and_a_queued_one_run_at_once(schema_source):  # noqa
     for table in (first, second):
         assert published(snap, table) == 1
         assert_rows(snap, source, table)
-    assert not query(source.con, SLOTS)
+    assert not slots_left(snap, source)
     assert state_of(snap, first) == []  # the old run never had a request
 
 
@@ -177,7 +181,7 @@ def test_with_no_free_slot_the_queued_copy_blocks_and_asking_again_runs_it(
     assert again.outcome in ("queued", "requeued"), again
     drain(snap, ingest, log, second)
     assert_rows(snap, source, second)
-    assert not query(source.con, SLOTS)
+    assert not slots_left(snap, source)
 
 
 @pytest.mark.xfail(
