@@ -567,9 +567,15 @@ def test_doctor_reads_a_source_on_motherduck(stores, capsys):
         con.close()
     checks = {c["id"]: c for c in json.loads(out)["checks"]}
     assert code == 2 and checks["last_ingest_run"]["state"] == doctor.PROBLEM
-    assert not [c for c in checks.values() if c["state"] == doctor.UNCHECKED], checks
+    # The real Flight is whichever the account lists first, so only its read is asserted: it may
+    # well differ from this made-up source.
+    assert not [
+        c
+        for c in checks.values()
+        if c["state"] == doctor.UNCHECKED and not c["id"].startswith("flight_")
+    ], checks
     assert checks["release_levels"]["state"] == doctor.NOTE
-    assert "flight:ingest" not in checks, checks.get("flight:ingest")  # read, and it matches
+    assert "not found" not in checks.get("flight:ingest", {}).get("summary", "")
     assert "not found" in checks["flight:apply"]["summary"]
     after = store.con.execute(f"SELECT count(*) FROM {ops_database}.main.ingest_runs").fetchone()
     assert after == before

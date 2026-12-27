@@ -273,7 +273,7 @@ def check_flights(src):
     MotherDuck reports for it now. Reads only the fields it compares; never a Flight's source."""
     rows = src.rows(
         "flights",
-        "command, flight_id, flight_version, package_version, schedule, written_by",
+        "command, flight_id, flight_version, schedule, written_by",
         where="source_id = ? OR (source_id = '*' AND command = 'notify')",
         tail="ORDER BY command",
     )
