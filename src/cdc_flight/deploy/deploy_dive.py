@@ -37,7 +37,7 @@ from pathlib import Path
 from cdc_flight.core.ops import ops, ops_init
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import quoted
-from cdc_flight.deploy import origin
+from cdc_flight.deploy import inspection, origin
 
 # The bundled Dive source and its description: the checkout's npm build (dive/.build) and
 # dive/src/meta.ts, or the copies a release ships as package data (cdc_flight/deploy/dive/).
@@ -333,8 +333,8 @@ def dive_statements(con, title, content, share):
 
 # The org-wide Setup Flight's registry row: the Dive runs it too (dive/src/flights.ts).
 ORG_WIDE, SETUP = "*", "setup"
-# deploy/inspection.py's states, and one more. Not imported: the Setup Flight reaches this module.
-UNKNOWN, ABSENT, PRESENT, AMBIGUOUS = "unknown", "absent", "present", "ambiguous"
+PRESENT, ABSENT, UNKNOWN = inspection.PRESENT, inspection.ABSENT, inspection.UNKNOWN
+AMBIGUOUS = "ambiguous"
 
 
 @dataclass(frozen=True)
@@ -531,6 +531,141 @@ def inspect(con, *, title, database, share, expect_user, flights=None):
         dropped=dropped,
         **live,
     )
+
+
+def _flight_problems(add, unchecked, source, flight, owner):
+    """What one action Flight of the inspection asks of the owner."""
+    where = "org" if source == ORG_WIDE else source
+    what = (
+        'the "Setup" Flight' if source == ORG_WIDE else f"source {source}'s {flight.command} Flight"
+    )
+    code = f"{where}:{flight.command}"
+    again = (
+        'run `cdc-flight-deploy setup bootstrap --visibility <owner|org> --confirm "BOOTSTRAP <org>"` '
+        "with this release and the visibility used before"
+        if source == ORG_WIDE
+        else "plan and apply the source with this release"
+    )
+    if flight.state == UNKNOWN:
+        unchecked(f"{code}:unreadable", f"couldn't read {what}")
+        return
+    if flight.state == ABSENT:
+        named = "cdc_ops records" if flight.mapped_by == "registry" else "the Dive's source names"
+        add(
+            f"{code}:absent",
+            inspection.PROBLEM,
+            f"{named} {what}, which MotherDuck doesn't list",
+            again,
+            inspection.VERIFICATION,
+        )
+        return
+    if flight.owner != owner:
+        add(
+            f"{code}:owner",
+            inspection.PROBLEM,
+            f"{what} isn't the Dive owner's, so the Dive's deploy refuses it",
+            "have one owner own the Dive and its action Flights",
+            inspection.DECISION,
+        )
+    if flight.other_run_grantees:
+        add(
+            f"{code}:grants",
+            inspection.PROBLEM,
+            f"others are granted RUN on {what}: actions are the owner's only",
+            "revoke the RUN grants on it in MotherDuck",
+            inspection.DECISION,
+        )
+    if flight.missing or flight.extra:
+        add(
+            f"{code}:inputs",
+            inspection.PROBLEM,
+            f"{what} takes other action inputs than this release's Dive sends",
+            again if not flight.extra else "use the release that deployed it, or a newer one",
+            inspection.INCOMPATIBLE,
+        )
+
+
+def problems(found):
+    """What a report says about inspect()'s result: inspection.Problem tuples. A summary
+    names sources and commands, never a share, a Flight id or a user."""
+    out = []
+    # inspect reads nothing more unless connected as the expected owner
+    expect_user = found.user
+
+    def add(code, state, summary, next_step=None, kind=None):
+        out.append(inspection.Problem(f"dive:{code}", state, summary, next_step, kind))
+
+    def unchecked(code, summary, next_step=inspection.READ_AGAIN):
+        add(code, inspection.UNCHECKED, summary, next_step, inspection.VERIFICATION)
+
+    if found.state == UNKNOWN:
+        unchecked(
+            "unreadable",
+            "couldn't read the Dive",
+            "run this command as the Dive's owner; if it fails again, check what this token can read",
+        )
+    elif found.state == AMBIGUOUS:
+        add(
+            "ambiguous",
+            inspection.PROBLEM,
+            "more than one Dive has the Dive's title",
+            "keep one in MotherDuck and delete or rename the others",
+            inspection.DECISION,
+        )
+    elif found.state == ABSENT:
+        add("absent", inspection.NOTE, "no Dive of that title was found")
+    else:
+        if found.owner_matches is None:
+            unchecked("owner_unknown", "couldn't read who owns the Dive")
+        elif not found.owner_matches:
+            add(
+                "owner",
+                inspection.PROBLEM,
+                "the Dive of that title is another user's",
+                "connect as its owner, or give this installation's Dive another title",
+                inspection.DECISION,
+            )
+        if found.live_fingerprint is None:
+            unchecked("source_unreadable", "couldn't read the Dive's source")
+        elif found.bundle_flights is None:
+            unchecked(
+                "source_unrecognised",
+                "couldn't tell which action Flights are written into the Dive's source",
+                "deploy the Dive again with this release, with the --flights file it was "
+                "deployed with, if any",
+            )
+        elif found.rendered_fingerprint not in (None, found.live_fingerprint):
+            add(
+                "differs",
+                inspection.NOTE,
+                "the Dive differs from what this release would deploy",
+            )
+        if found.share is None:
+            unchecked("share_unreadable", "couldn't read which share the Dive reads")
+    if found.rendered_fingerprint is None:
+        unchecked(
+            "no_bundle",
+            "this install can't build the Dive",
+            "run the released command, which ships the Dive",
+        )
+    if found.state not in (UNKNOWN, AMBIGUOUS):
+        if found.registry == UNKNOWN:
+            unchecked("registry_unreadable", "couldn't read cdc_ops.flights")
+        for source, flights in sorted((found.sources or {}).items()):
+            for flight in flights:
+                _flight_problems(add, unchecked, source, flight, expect_user)
+        if found.dropped:
+            add(
+                "dropped",
+                inspection.PROBLEM,
+                "deploying the Dive would remove the action buttons of " + ", ".join(found.dropped),
+                "plan and apply those sources first, or pass their ids with --flights",
+                inspection.DECISION,
+            )
+    if not any(p.state in (inspection.PROBLEM, inspection.UNCHECKED) for p in out):
+        if found.state == PRESENT:
+            add("ok", inspection.OK, "the Dive and its action Flights were read and agree")
+    return tuple(out)
 
 
 def token():
