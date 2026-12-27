@@ -187,6 +187,10 @@ QUEUE_REASONS = {
         "the source had no free replication slot or walsender",
         "free one, or raise max_replication_slots, max_wal_senders or max_connections on the source",
     ),
+    "no_key": (
+        "the table has no primary key or replica identity index",
+        "add one on the source table, and wait for the next ingest run to see it",
+    ),
     "retention_expired": ("the changes it needed expired before it finished", ""),
     "no_progress": ("repeated runs made no progress", "open the backfill Flight's run log"),
     "refused": ("the table can't be rebuilt as it is", "open the backfill Flight's run log"),
