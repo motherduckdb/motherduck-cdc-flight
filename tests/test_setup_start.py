@@ -1872,7 +1872,7 @@ class QueueDeploy(Deploy):
         self.calls.append(("queue", tuple(tables), batch_id))
         if isinstance(self.asked[0] if self.asked else None, Exception):
             raise self.asked[0]
-        return self.asked, [t for t in tables if t not in self.asked]
+        return self.asked, [t for t in tables if t not in self.asked], {}
 
     def trigger_worker(self, source):
         self.calls.append(("worker", source))
@@ -1994,6 +1994,11 @@ def test_status_of_a_queued_start_shows_the_requests_and_flags_nothing():
     assert blocked("new_code") == line.format(
         "it failed (first: open the backfill Flight's run log)"
     )
+    # no request and no generation: nothing will copy it, so it never reads as waiting
+    assert status({"public.shared": ("held", None, "dropped")}) == [
+        ("failed", read_actions.BACKFILL_NOT_QUEUED.format(table="public.orders")),
+        ("failed", read_actions.BACKFILL_HELD.format(table="public.shared")),
+    ]
     assert status({"public.orders": ("cancelled", None, None)})[0] == (
         "failed",
         read_actions.BACKFILL_CANCELLED.format(table="public.orders"),

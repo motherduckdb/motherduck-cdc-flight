@@ -190,7 +190,9 @@ class Deploy:
         None  # (source_id, *, dry_run) -> "absent" | "kept: registered" | ...
     )
     # With the durable queue (core.backfill.queue):
-    queue_backfills: object = None  # (source_id, tables, batch_id) -> (queued, left), or None
+    queue_backfills: object = (
+        None  # (source_id, tables, batch_id) -> (queued, left, refused), or None
+    )
     trigger_worker: object = None  # (source_id) -> the run, or None
     queue_requests: object = None  # (source_id) -> {table: (state, reason_code, reason)}
     drop_empty_mirror: object = (
@@ -528,6 +530,16 @@ BACKFILL_CANCELLED = (
 )
 
 
+BACKFILL_HELD = (
+    "The table {table} is held, so it isn't queued for its first copy. The Dive shows why on the "
+    "table."
+)
+BACKFILL_NOT_QUEUED = (
+    "The table {table} isn't queued for its first copy. Ask the agent to run the \"Start first "
+    'copy" action on it.'
+)
+
+
 def _blocked_why(code, reason):
     """A blocked request's words (alert_rules.QUEUE_REASONS), never its stored free text, but
     for a refusal's first line, which is written for the owner."""
@@ -551,7 +563,8 @@ def backfill_states(tables, seen, unconfirmed, requests=None):
 
     `requests` (a queued start): table -> (state, reason_code, reason) of its newest request. A queued or
     retrying one is waiting and a blocked one failed, whatever its last generation did; a
-    cancelled one is cancelled."""
+    cancelled one is cancelled. With no request and no generation nothing will copy it: held
+    or not queued, never waiting."""
     out = []
     lanes = {t: n for n, lane in enumerate(lanes_of(tables)) for t in lane}
     for table in tables:
@@ -569,6 +582,9 @@ def backfill_states(tables, seen, unconfirmed, requests=None):
             state, text = "waiting", BACKFILL_WAITING.format(table=table)
         elif asked == "blocked":
             state, text = "failed", failed.format(table=table, error=_blocked_why(code, reason))
+        elif requests is not None and gen is None and asked in (None, "held"):
+            line = BACKFILL_HELD if asked == "held" else BACKFILL_NOT_QUEUED
+            state, text = "failed", line.format(table=table)
         elif asked in QUEUE_CANCELLED and gen not in ACTIVE_GENERATION:
             state, text = "failed", BACKFILL_CANCELLED.format(table=table)
         elif gen in ACTIVE_GENERATION:

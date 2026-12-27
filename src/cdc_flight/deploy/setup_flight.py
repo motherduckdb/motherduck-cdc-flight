@@ -818,9 +818,10 @@ def _queue_store(con, source_id):
 
 def make_queue_backfills(con, user):
     def queue_backfills(source_id, tables, batch_id):
-        """Store a request for each of `tables` the queue has never held one for and that has no
-        generation, as one batch: (those, the others). None when the source doesn't use the
-        queue, so start runs its lanes."""
+        """Store a request for each of `tables` the queue has never held one for and that was
+        never published, as one batch: (the tables now queued, those left alone because they
+        were asked for or copied before, {table: why the queue refused it}). None when the
+        source doesn't use the queue, so start runs its lanes."""
         from cdc_flight.core.backfill import queue
 
         store = _queue_store(con, source_id)
@@ -829,9 +830,11 @@ def make_queue_backfills(con, user):
         con.execute(f"CREATE DATABASE IF NOT EXISTS {quoted(f'{source_id}_mirror')}")
         _attach(con, f"{source_id}_mirror")
         queue.initialize(store)
-        asked = queue.unasked(store, tables)
+        asked = queue.unasked(store, tables, published_only=True)
+        left = [t for t in tables if t not in asked]
+        outcomes = []
         if asked:
-            queue.enqueue(
+            outcomes = queue.enqueue(
                 store,
                 [queue.Ask(table) for table in asked],
                 batch_id=batch_id,
@@ -839,7 +842,8 @@ def make_queue_backfills(con, user):
                 actor=user,
                 priority=queue.BATCH,
             )
-        return asked, [t for t in tables if t not in asked]
+        refused = {o.table: o.detail for o in outcomes if o.outcome == "refused"}
+        return [t for t in asked if t not in refused], left, refused
 
     return queue_backfills
 
@@ -866,14 +870,21 @@ QUEUE_REQUESTS_SQL = (
 )
 
 
+HELD_TABLES_SQL = (
+    "SELECT schema_name||'.'||table_name,held_reason FROM {s}tables WHERE held_reason IS NOT NULL"
+)
+
+
 def make_queue_requests(con):
     def queue_requests(source_id):
-        """{table: (state, reason_code, reason)} of each table's newest rebuild request."""
+        """{table: (state, reason_code, reason)} of each table's newest rebuild request, and
+        ("held", None, held_reason) for a held table that has none."""
         store = _queue_store(con, source_id)
         if store is None or not _attach(con, f"{source_id}_mirror"):
             return {}
+        held = {t: ("held", None, why) for t, why in store.execute(HELD_TABLES_SQL).fetchall()}
         rows = store.execute(QUEUE_REQUESTS_SQL).fetchall()
-        return {table: tuple(rest) for table, *rest in rows}
+        return held | {table: tuple(rest) for table, *rest in rows}
 
     return queue_requests
 

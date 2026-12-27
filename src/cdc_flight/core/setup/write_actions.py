@@ -367,9 +367,9 @@ QUEUE_NOT_STARTED = (
 
 def _queued_start(ctx, source, tables, queued, progress, extra):
     """`queued`: (the tables now queued, those left alone because they were asked for or
-    copied before)."""
-    asked, skipped = queued
-    extra = dict(extra, queued=asked, not_queued=skipped)
+    copied before, {table: why the queue refused it})."""
+    asked, skipped, refused = queued
+    extra = dict(extra, queued=asked, not_queued=skipped + list(refused), refused_tables=refused)
     if asked:
         try:
             started = ctx.deploy.trigger_worker(source)
