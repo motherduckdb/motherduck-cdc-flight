@@ -60,6 +60,9 @@ def operate(store, op):
         if op["name"] == "renew":
             claim = queue.Claim(**op["claim"])
             return {"ok": queue.renew(store, claim, limit=2, deadline=now)}
+        if op["name"] == "wake":  # apply's, after its run
+            read = queue.read_for_wake(store)
+            return {"ok": read.due and queue.record_wake(store, read)}
         if op["name"] == "advance":
             with store.transaction():
                 advance(store)
@@ -207,3 +210,19 @@ def test_a_cancel_and_a_workers_advance_of_one_generation_both_land(pair, opened
         assert "ok" in peer(op)
     print(f"opened={opened} first={result} second={second}")
     assert first.one("SELECT cancel_requested,chunks FROM {m}generations") == (True, 2)
+
+
+def test_applys_wake_against_a_claim_in_flight(pair):
+    """The claim resets the wake row under the guard, apply writes it without: the later
+    writer loses (apply drops the error and wakes another time), never the claim."""
+    first, peer = pair
+    operate(first, {"name": "enqueue"})
+    wake = {"name": "wake"}
+    assert peer(wake) == {"ok": True}
+    assert peer(wake) == {"ok": False}  # too soon
+    first.execute("UPDATE {m}backfill_wake SET woke_at=current_timestamp-INTERVAL 1 HOUR")
+    claim = {"name": "claim", "limit": 1}
+    mine, theirs = during(first, peer, wake, lambda: operate(first, claim))
+    assert mine["ok"] and theirs == CONFLICT
+    assert first.one("SELECT unclaimed_wakes FROM {m}backfill_wake") == (0,)
+    assert peer(wake) == {"ok": False}  # the claim holds its slot
