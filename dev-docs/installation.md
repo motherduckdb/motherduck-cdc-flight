@@ -1,8 +1,10 @@
 # The installation
 
 An installation is a set of sources one owner runs in one MotherDuck organization, with one
-operations database. This page describes what is built so far: the descriptor that selects it
-and the identity check. No command reads them yet.
+operations database. This page describes what is built so far: the descriptor that selects it,
+the identity check and the
+[source inventory](design.md#source-inventory), which takes the selected sources and their override files. No
+command reads them yet.
 
 ## The descriptor
 
@@ -18,7 +20,7 @@ database = "cdc_internal"    # optional: the change-log database
 ops_database = "cdc_ops"     # optional
 sources = ["orders", "billing"]
 
-[source.billing]             # optional: a file for a source with no usable stored revision
+[source.billing]             # optional: a file for a source with no stored revision
 file = "billing.toml"
 
 [setup]
