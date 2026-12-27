@@ -536,7 +536,10 @@ def check_queue(src):
             text += f" (not before {r['not_before']})"
         elif r["state"] == "running" and r["table_name"] in heard:
             last, after = heard[r["table_name"]]
-            text += f" (last heard from {last}; if it stays quiet, another run can take it over after {after})"
+            text += (
+                f" (its backfill run was last heard from {last}; if it stays quiet, another "
+                f"backfill run can take it over after {after})"
+            )
         listed.append(text)
     blocked = any(r["state"] == "blocked" for r in rows)
     return [

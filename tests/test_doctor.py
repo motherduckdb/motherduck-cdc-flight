@@ -708,6 +708,7 @@ def test_a_running_rebuild_says_when_its_worker_was_last_heard_from(db, tmp_path
     db.con.execute("INSERT INTO s_mirror._cdc.generations VALUES (1, 'snapshotting', ?)", [lease])
     heard, after = ("14:25", "14:40") if lease else ("14:05", "14:20")
     assert db.check("queue").summary == (
-        f"rebuild queue: public.t running (last heard from 2026-12-27 {heard} UTC; if it stays "
-        f"quiet, another run can take it over after 2026-12-27 {after} UTC)"
+        "rebuild queue: public.t running (its backfill run was last heard from "
+        f"2026-12-27 {heard} UTC; if it stays quiet, another backfill run can take it over after "
+        f"2026-12-27 {after} UTC)"
     )
