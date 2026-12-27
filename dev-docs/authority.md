@@ -21,9 +21,7 @@ against the code. Neither is shipped in a Flight.
   authority is the union of its sites, that the commands holding the PostgreSQL secret are
   the ones built with `--pg-ca` and the ones `deploy_flights.py` attaches the PostgreSQL
   secret to, and that trigger targets come only from declared
-  `*_FLIGHT_ID` config, an owner `*_flight` setting, the runtime's own id, or a command's row
-  in `cdc_ops.flights` (source `ops_flights`): apply reads the table-membership Flight's id there
-  to follow a rename, without checking the Flight's name or owner.
+  `*_FLIGHT_ID` config, an owner `*_flight` setting, or the runtime's own id.
 - **`flights/budgets.json`**: every runtime, size, wait and retry budget, with its scope,
   caps, overshoot rule, owner, enforcer and exhaustion behaviour. Each entry points at its
   value in the code, and the test fails if they differ. A hard budget names a test (or a doc,
