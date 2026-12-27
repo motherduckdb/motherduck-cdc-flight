@@ -147,6 +147,10 @@ export const NEXT: Record<string, string> = {
 export const backfillUnconfirmed = (table: string) =>
   `The backfill of the table ${table} hasn’t started yet. If it doesn’t start within the hour, ask the agent to run the "Start first copy" action on it.`;
 
+/** A done setup whose queued first copy of a table is blocked. */
+export const backfillBlocked = (table: string, why: string) =>
+  `The first copy of the table ${table} is blocked: ${why}. Open the table to see what to do.`;
+
 /** A done setup while start's backfills copy its tables (APPROVED, user 2026-12-15). */
 export const backfillProgress = (n: number, m: number) =>
   `Setup is done. The backfills are copying the tables: ${n} of ${m} copied.`;

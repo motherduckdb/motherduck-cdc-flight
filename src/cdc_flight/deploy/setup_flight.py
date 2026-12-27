@@ -434,6 +434,9 @@ def deploy_steps(
         trigger_backfill=make_trigger_backfill(con, user),
         backfills_unconfirmed=make_backfills_unconfirmed(con),
         backfills_progress=make_backfills_progress(con),
+        queue_backfills=make_queue_backfills(con, user),
+        trigger_worker=make_trigger_worker(con, user),
+        queue_requests=make_queue_requests(con),
         time_left=lambda: MAX_RUNTIME_S - RUNTIME_MARGIN_S - (time.monotonic() - started),
         mark_running=make_mark_running(con, user),
         slot_drop_statement=slot_drop_statement,
@@ -800,6 +803,90 @@ def make_backfills_progress(con):
         return {t: dict(zip(keys, rest, strict=True)) for t, *rest in rows}
 
     return backfills_progress
+
+
+def _queue_store(con, source_id):
+    """The queue's store for a source setup deployed: its log database, and the mirror setup's
+    deploy file implies. None when the log database isn't there."""
+    from cdc_flight.core.backfill import queue
+    from cdc_flight.core.runtime.config import DEFAULT_DATABASE
+
+    if not _attach(con, DEFAULT_DATABASE):
+        return None
+    return queue.QueueStore(con, DEFAULT_DATABASE, source_id, f"{source_id}_mirror")
+
+
+def make_queue_backfills(con, user):
+    def queue_backfills(source_id, tables, batch_id):
+        """Store a request for each of `tables` the queue has never held one for and that was
+        never published, as one batch: (the tables now queued, those left alone because they
+        were asked for or copied before, {table: why the queue refused it}). None when the
+        source doesn't use the queue, so start runs its lanes."""
+        from cdc_flight.core.backfill import queue
+
+        store = _queue_store(con, source_id)
+        if store is None or not queue.enabled(store):
+            return None
+        con.execute(f"CREATE DATABASE IF NOT EXISTS {quoted(f'{source_id}_mirror')}")
+        _attach(con, f"{source_id}_mirror")
+        queue.initialize(store)
+        asked = queue.unasked(store, tables, published_only=True)
+        left = [t for t in tables if t not in asked]
+        outcomes = []
+        if asked:
+            outcomes = queue.enqueue(
+                store,
+                [queue.Ask(table) for table in asked],
+                batch_id=batch_id,
+                action="setup-start",
+                actor=user,
+                priority=queue.BATCH,
+            )
+        refused = {o.table: o.detail for o in outcomes if o.outcome == "refused"}
+        return [t for t in asked if t not in refused], left, refused
+
+    return queue_backfills
+
+
+def make_trigger_worker(con, user):
+    def trigger_worker(source_id):
+        """Start one backfill run that claims the queue's next request; None when it didn't."""
+        from cdc_flight.core.backfill import queue_spec
+
+        flight = _flight_of(con, source_id, "backfill", user)
+        if flight is None:
+            return None
+        config = queue_spec.WORKER_CONFIG
+        row = con.execute(RUN_FLIGHT_SQL, [flight, list(config), list(config.values())]).fetchone()
+        return (flight, row[0]) if row and row[0] is not None else None
+
+    return trigger_worker
+
+
+QUEUE_REQUESTS_SQL = (
+    "SELECT schema_name||'.'||table_name,state,reason_code,reason "
+    "FROM {m}backfill_requests QUALIFY row_number() OVER "
+    "(PARTITION BY schema_name,table_name ORDER BY created_at DESC)=1"
+)
+
+
+HELD_TABLES_SQL = (
+    "SELECT schema_name||'.'||table_name,held_reason FROM {s}tables WHERE held_reason IS NOT NULL"
+)
+
+
+def make_queue_requests(con):
+    def queue_requests(source_id):
+        """{table: (state, reason_code, reason)} of each table's newest rebuild request, and
+        ("held", None, held_reason) for a held table that has none."""
+        store = _queue_store(con, source_id)
+        if store is None or not _attach(con, f"{source_id}_mirror"):
+            return {}
+        held = {t: ("held", None, why) for t, why in store.execute(HELD_TABLES_SQL).fetchall()}
+        rows = store.execute(QUEUE_REQUESTS_SQL).fetchall()
+        return held | {table: tuple(rest) for table, *rest in rows}
+
+    return queue_requests
 
 
 def lane_rule(lanes, seen):

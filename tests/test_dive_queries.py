@@ -2922,6 +2922,15 @@ def test_the_setup_view_derives_backfills_that_havent_started(tmp_path):
                 "INSERT INTO cdc_ops.main.ingest_status (source_id, written_at, status) VALUES (?, now(), 'drained')",
                 [source],
             )
+        # a start that queued its backfills: a queued table waits its turn, never flagged
+        queued = json.dumps(
+            dict(json.loads(body("start_ok", old)), progress=progress | {"queue": True})
+        )
+        con.execute("INSERT INTO cdc_ops.main.setup VALUES ('queued', ?, now(), 'x')", [queued])
+        con.execute(
+            "INSERT INTO cdc_ops.main.ingest_status (source_id, written_at, status) "
+            "VALUES ('queued', now(), 'drained')"
+        )
         # items' backfill row exists but hasn't started: still unconfirmed
         row = dict(source="old", relation=7, schema="public", table="items", state="not_started")
         con.execute(dive_preview.APPLY_ROW.format(db="cdc_ops.main.", **row))
@@ -2929,6 +2938,7 @@ def test_the_setup_view_derives_backfills_that_havent_started(tmp_path):
         "old": (["public.orders", "public.items"], True),
         "recent": ([], False),
         "marked": (["public.orders", "public.items"], True),
+        "queued": ([], False),
     }
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{path}' AS cdc_ops")
@@ -2940,7 +2950,9 @@ def test_the_setup_view_derives_backfills_that_havent_started(tmp_path):
                 )
                 con.execute(dive_preview.APPLY_ROW.format(db="cdc_ops.main.", **row))
     # apply saw them start: the card goes, with no status run
-    assert unconfirmed() == {"old": ([], False), "recent": ([], False), "marked": ([], False)}
+    assert unconfirmed() == {
+        "old": ([], False), "recent": ([], False), "marked": ([], False), "queued": ([], False),
+    }  # fmt: skip
     assert "cdc_deploy" not in SNAPSHOT["queries"]["setupStatus"]["all"]
 
 
@@ -3288,3 +3300,42 @@ def test_the_wal_peak_is_the_highest_hour_of_runs_within_one_epoch(tmp_path):
     assert by["s"]["history_s"] == pytest.approx(200 * 60, abs=60)
     assert by["r"]["peak_bytes_per_s"] == pytest.approx(500)
     assert read(path, "walPeakOld")[1] == []
+
+
+def test_the_setup_card_stays_while_a_queued_first_copy_is_blocked(tmp_path):
+    """A queued start: no lane rule; its blocked tables and their codes come from the requests."""
+    path = tmp_path / "cdc_ops.duckdb"
+    progress = dict(backfills=["public.orders", "public.items"], queue=True)
+    body = json.dumps(dict(stop="done", state="ok", code="start_ok", progress=progress))
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute("INSERT INTO cdc_ops.main.setup VALUES ('q', ?, now(), 'x')", [body])
+        con.execute(
+            "INSERT INTO cdc_ops.main.ingest_status (source_id, written_at, status) "
+            "VALUES ('q', now(), 'drained')"
+        )
+        con.execute(
+            "INSERT INTO cdc_ops.main.backfill_requests (source_id, request_id, batch_id, "
+            "table_name, state, reason_code, priority, attempts, size_estimate, queued_at, "
+            "asked_at, updated_at) VALUES "
+            "('q','r1','b','public.orders','blocked','out_of_memory',1,0,0,now(),now(),now()), "
+            "('q','r2','b','public.items','queued',NULL,1,0,0,now(),now(),now())"
+        )
+
+    def row():
+        return read(path, "setupStatus")[1][0]
+
+    got = row()
+    assert (got["blocked"], got["blocked_codes"]) == (["public.orders"], ["out_of_memory"])
+    assert got["shown"] and got["unconfirmed"] == [] and got["backfilling"]  # items still waits
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        con.execute(
+            "UPDATE cdc_ops.main.backfill_requests SET state='blocked' WHERE request_id='r2'"
+        )
+    assert row()["blocked"] == ["public.items", "public.orders"] and not row()["backfilling"]
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        con.execute("DELETE FROM cdc_ops.main.backfill_requests")
+    assert row()["blocked"] == [] and not row()["shown"]

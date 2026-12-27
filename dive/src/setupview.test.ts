@@ -48,7 +48,7 @@ const ROWS = [
 
 function render(name: 'cards' | 'page', who: 'owner' | 'viewer', setup: StubAnswer, source = 'setup_b_secret'): string {
   const g = globalThis as unknown as { __answer: (sql: string) => StubAnswer; __diveState: Record<string, unknown> };
-  const setupSql = Q.setupStatus(Q.ALL);
+  const setupSql = Q.setupStatus(Q.ALL, new Set()); // the stub's column probe finds none
   g.__answer = (sql) => (sql.startsWith(setupSql) ? setup : { data: [] });
   g.__diveState = { view: name === 'page' ? 'setup' : 'overview', source };
   return mod.exports.render(name, who).replace(/<[^>]+>/g, ' ').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&').replace(/\s+/g, ' ');
@@ -102,4 +102,10 @@ test('the Setup page: the owner gets the stop\'s buttons; any other viewer sees 
   // a source with no setup row
   assert.match(render('page', 'viewer', { data: ROWS }, 'nope'), /No setup is recorded for this source\./);
   assert.match(render('page', 'viewer', { isLoading: true }), /Loading…/);
+});
+
+test('a queued first copy that is blocked keeps the card and says why', () => {
+  const rows = [row('setup_blocked', { stop: 'done', state: 'ok', code: 'start_ok', ingest_seen: true, shown: true, blocked: ['public.orders'], blocked_codes: ['out_of_memory'] })];
+  const html = render('cards', 'owner', { data: rows });
+  assert.match(html, /The first copy of the table public\.orders is blocked: the copy ran out of memory\. Open the table to see what to do\./);
 });
