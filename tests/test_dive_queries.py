@@ -867,8 +867,8 @@ def test_the_one_outside_read_is_pypis_latest_release(tmp_path):
 
 
 def test_the_dive_reads_each_sources_package_from_cdc_ops(tmp_path):
-    """sourcePackages: one row per source from the rows deploy_flights.py --apply writes
-    (the same package on every command's row); a source without rows has none."""
+    """sourcePackages: a row per source and command from the rows deploy_flights.py --apply
+    writes; a source without rows has none."""
     path = tmp_path / "cdc_ops.duckdb"
     sha = "4d8002f0123456789abcdef0123456789abcdef0"
     with duckdb.connect() as con:
@@ -888,13 +888,14 @@ def test_the_dive_reads_each_sources_package_from_cdc_ops(tmp_path):
                 [source, command, f"{source}-{command}", f"cdc-{source}-{command}", package],
             )
     names, rows = read(path, "sourcePackages")
-    assert names == ["source_id", "package", "package_version"]
+    assert names == ["source_id", "command", "package", "package_version"]
     assert [tuple(r.values()) for r in rows] == [
-        ("other", sha, "0.1.0"),
-        ("phase2", "0.1.0", "0.1.0"),
+        ("other", "apply", sha, "0.1.0"),
+        ("phase2", "apply", "0.1.0", "0.1.0"),
+        ("phase2", "ingest", "0.1.0", "0.1.0"),
     ]
     _, rows = read(path, "sourcePackages", "source")
-    assert [r["source_id"] for r in rows] == [SOURCE]
+    assert [r["source_id"] for r in rows] == [SOURCE] * len(rows)
 
 
 def _log_run(con, monkeypatch, command, run_id, flight, emit, result):
