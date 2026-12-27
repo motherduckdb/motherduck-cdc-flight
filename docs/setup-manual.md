@@ -601,7 +601,7 @@ away from busy hours).
 - **Keyed tables** that preflight registered: run the backfill Flight once per table with
   `CDC_BACKFILL_TABLE=<schema.table>`. It re-triggers itself until the table is published.
   With the [rebuild queue](operations.md#the-rebuild-queue), the run queues the table first and
-  copies it when a slot is free.
+  copies it when its turn comes.
 - **Append tables** need every keyed-path Flight to have recorded its release stamp first.
   A Flight records it on any run that gets past input validation:
   - table-action: a dry run, `CDC_ACTION=compact-now`, `CDC_DRY_RUN=1`;

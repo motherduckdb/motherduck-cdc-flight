@@ -79,6 +79,6 @@ As a Flight, the table comes from `CDC_BACKFILL_TABLE` and abandonment from
 advances the generation until its runtime cap, or until it must wait for ingest
 to commit the end marker. Repeat it, with ingest running, until it reports
 `published`. Exit status 2 means the generation failed. On a source that uses the
-[rebuild queue](operations.md#the-rebuild-queue), the run queues the table first: if no slot is
-free it reports the rebuild's state and copies nothing, and a blocked rebuild says why in
+[rebuild queue](operations.md#the-rebuild-queue), the run queues the table first: if the source's
+limit of backfills is already running, it reports the rebuild's state and copies nothing, and a blocked rebuild says why in
 `cdc_ops.backfill_requests`.

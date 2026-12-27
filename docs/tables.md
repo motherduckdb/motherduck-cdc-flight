@@ -41,13 +41,13 @@ flowchart LR
 
 A source uses the [rebuild queue](operations.md#the-rebuild-queue) once its backfill and apply
 Flights both run a release that has it. Then "Resync", "Start first copy" and adding a table don't
-start a backfill at once: the rebuild waits for a free slot, and each arrow into Rebuilding above
+start a backfill at once: the rebuild waits its turn, and each arrow into Rebuilding above
 passes through this:
 
 ```mermaid
 flowchart LR
     ASK(["a rebuild is asked for"]) --> P["Rebuild pending"]
-    P -->|a slot is free| RB["Rebuilding<br/>(or waiting to retry)"]
+    P -->|its turn comes| RB["Rebuilding<br/>(or waiting to retry)"]
     RB -->|the backfill publishes| LV["Live"]
     RB -->|a failure that would repeat| BL["Needs action:<br/>Rebuild blocked"]
     BL -->|ask again| P

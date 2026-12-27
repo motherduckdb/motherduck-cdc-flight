@@ -173,8 +173,9 @@ These are shorter, and each points to the same screens:
   `backfill_not_progressing`, `backfill_queue_stuck`): the Source page's Queued rebuilds card and
   `cdc-flight-doctor` show each rebuild and why. For a blocked one, fix the cause, then use the
   "Resync" action (or "Start first copy") again. A waiting one retries by itself; if it waits on
-  the source, check the connection. To give up on it, use the **"Cancel queued rebuilds"
-  action**.
+  the source, check the connection. To give up on one table's rebuild, use the **"Cancel queued
+  rebuilds" action** in that table's drawer (the same-named button on the Source page cancels
+  every rebuild of the source).
 - **Pause a table:** its drawer → the **"Pause" action** (a live table). Use the "Resume"
   action before its pin's estimated expiry (R3).
 - **Add a table:** a Not enabled table (Source page → Not enabled) is in the publication:
@@ -184,7 +185,8 @@ These are shorter, and each points to the same screens:
   - A table that still exists needs `REMOVE <schema.table>` typed. Only a re-add plus a full
     backfill undoes it. The replica table is kept.
   - While a rebuild of the table is running or stopped partway, "Remove" is refused: use the
-    "Cancel queued rebuilds" action first (rebuild queue), or wait for the backfill to end.
+    "Cancel queued rebuilds" action in the same drawer first (rebuild queue), or wait for the
+    backfill to end.
 - **Skip to LSN (destructive):** Source page → Danger zone → the **"Skip to LSN" action**. Type the LSN,
   then `SKIP <source> TO <X/Y>`, then preview: it shows the WAL it abandons. Then run. It
   begins a new epoch: every table needs a resync, and the skipped changes are lost.

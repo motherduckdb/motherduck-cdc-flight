@@ -841,7 +841,7 @@ Flights both run a release that has it. Without the queue, starting a backfill i
 action: run the backfill Flight with `CDC_BACKFILL_TABLE=<schema.table>`. With it, the actions,
 adding a table and the "Setup" Flight store rebuilds and start a run, apply starts one when a
 rebuild is waiting, and a run given `CDC_BACKFILL_TABLE` queues that table first and copies it
-only when a slot is free. How a run continues one table's copy is the same either way. Each run advances the generation until its
+only when its turn comes. How a run continues one table's copy is the same either way. Each run advances the generation until its
 deadline. Then, while the status is `snapshotting`, `catching_up`,
 `waiting_for_marker`, `waiting_for_ingest`, `busy_publish`, or (a read replica source)
 `waiting_for_replay`, `waiting_past_replay` or `waiting_for_primary`, the run starts the same Flight again (its
@@ -856,7 +856,7 @@ own `MOTHERDUCK_FLIGHT_ID`, never a config value).
 - The chain stops on `published`, `failed` (exit 2), `idle`, or `busy`. `busy`
   means another run or an unexpired lease holds the generation, and that run's
   chain continues. With the queue, a run that is done with one table starts another run if a
-  rebuild is waiting and a slot is free.
+  rebuild is waiting and the queue can run another.
 - The waiting statuses sleep `CDC_BACKFILL_RETRIGGER_DELAY_SECONDS` (default 30)
   before re-triggering, so the chain doesn't outrun the ingest cron.
 - The operator's one-off overrides, such as `CDC_BACKFILL_CHUNK_ROWS` or
