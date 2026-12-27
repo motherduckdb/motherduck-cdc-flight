@@ -136,10 +136,10 @@ def test_a_half_copied_table_that_keeps_failing_keeps_the_wait(store, woken):
     queue.retry(store, taken, reason_code="stalled")  # these rows did land
     assert wake_row(store) == (0,)
     for count in (1, 2):
-        age_wake(store, 3600)
-        assert len(woken()) == 1
         store.execute("UPDATE {m}generations SET expires_at=NULL")
         store.due(1)
+        age_wake(store, 3600)
+        assert len(woken()) == 1
         again = claim(store)
         assert again.generation_id == "g1"
         assert queue.renew(store, again, limit=2)
