@@ -645,3 +645,65 @@ def test_the_release_defaults_drift_compares_are_stable():
         "epoch": (None, 600, None),
         "delete-source": (None, 600, None),
     }
+
+
+# --- report lines -------------------------------------------------------------------------
+
+
+def test_every_code_has_report_wording():
+    codes_defined = {v for k, v in vars(si).items() if k.isupper() and isinstance(v, str)
+                     and v == v.lower() and k not in ("PRESENT", "ABSENT", "UNKNOWN", "PROBLEM",
+                     "UNCHECKED", "NOTE", "OK", "RETRY", "APPROVAL", "VERIFICATION",
+                     "INCOMPATIBLE", "DECISION", "READ_AGAIN", "_DEPLOY")}  # fmt: skip
+    assert codes_defined == set(si.REPORTED)
+    for state, kind, next_step in si.REPORTED.values():
+        assert (kind is None) == (next_step is None) == (state == inspection.NOTE)
+
+
+def test_a_clean_source_has_one_ok_line(world):
+    world.deploy("shop")
+    [line] = si.problems(world.inventory()[0]["shop"])
+    assert (line.code, line.state, line.next_step, line.kind) == ("inventory:ok", "ok", None, None)
+
+
+def test_report_lines_name_commands_and_settings_and_nothing_else(world):
+    world.deploy("shop", **ENABLED)
+    flight = world.fake.flights_[world.id("shop", "ingest")]
+    flight["summary"]["schedule_status"] = "DISABLED"
+    world.sync()
+    lines = si.problems(world.inventory()[0]["shop"])
+    assert {line.code for line in lines} == {"inventory:drift:ingest"}
+    assert lines[0].summary.startswith("the ingest command's Flight: ")
+    assert lines[0].summary.endswith("(schedule)") and lines[0].kind == inspection.DECISION
+    text = repr(lines)
+    for private in (world.id("shop", "ingest"), "cdc-shop-ingest", "cdc_pg", "public.orders"):
+        assert private not in text
+
+
+def test_a_failed_shared_read_is_reported_once_and_never_reads_as_ok(world, monkeypatch):
+    world.deploy("shop")
+    world.deploy("billing")
+    monkeypatch.setattr(df.MD, "flight_registry", lambda self, database="cdc_ops": 1 / 0)
+    found, whole = world.inventory()
+    for source in found.values():
+        assert "inventory:ok" not in {line.code for line in si.problems(source)}
+    [line] = si.shared_problems(whole)
+    assert (line.code, line.state, line.kind) == ("inventory:unknown", "unchecked", "verification")
+    assert line.next_step == inspection.READ_AGAIN
+
+
+def test_unselected_sources_are_a_note(world):
+    world.deploy("shop")
+    world.deploy("billing")
+    _, whole = world.inventory(sources=["shop"])
+    [line] = si.shared_problems(whole)
+    assert (line.state, line.kind) == ("note", None) and line.summary.endswith(": billing")
+
+
+def test_an_opted_out_flight_is_a_note_beside_ok(world):
+    world.deploy("shop")
+    world.con.execute("DELETE FROM cdc_ops.main.flights")
+    world.con.execute("DELETE FROM cdc_deploy.main.deploy_files")
+    world.deploy("shop", **{"[destructive]\nenabled = true": "[destructive]\nenabled = false"})
+    lines = si.problems(world.inventory()[0]["shop"])
+    assert sorted(line.state for line in lines) == ["note", "note", "ok"]

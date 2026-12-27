@@ -28,7 +28,20 @@ import duckdb
 
 from cdc_flight.deploy import build_flight
 from cdc_flight.deploy import deploy_flights as df
-from cdc_flight.deploy.inspection import ABSENT, PRESENT, UNKNOWN
+from cdc_flight.deploy.inspection import (
+    ABSENT,
+    DECISION,
+    INCOMPATIBLE,
+    NOTE,
+    OK,
+    PRESENT,
+    PROBLEM,
+    READ_AGAIN,
+    UNCHECKED,
+    UNKNOWN,
+    VERIFICATION,
+)
+from cdc_flight.deploy.inspection import Problem as Line
 
 # Problem codes.
 DELETED = "deleted"
@@ -65,6 +78,7 @@ class Problem:
     command: str | None = None
     fields: tuple = ()  # the names of the settings or properties that differ
     blocks: bool = True
+    shared: bool = False  # from a read every source depends on
 
 
 @dataclasses.dataclass(frozen=True)
@@ -171,7 +185,8 @@ class _Listing:
             self.every = {f["flight_id"]: f for f in md.flights(False)}
         except (Exception, SystemExit) as exc:  # a partial listing is a SystemExit
             self.ok = False
-            problems.append(Problem(UNREADABLE, f"can't list the Flights ({type(exc).__name__})"))
+            detail = f"can't list the Flights ({type(exc).__name__})"
+            problems.append(Problem(UNREADABLE, detail, shared=True))
 
     def state(self, flight_id):
         """(summary, version), or None when MotherDuck has no such Flight for this token;
@@ -475,6 +490,58 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
                            tuple(problems), desired)  # fmt: skip
 
 
+# How a report words each code: (state, kind, next step). No step for a note.
+_DEPLOY = "plan the source's deploy file with `cdc-flight-deploy flights <file>`"
+REPORTED = {
+    DELETED: (PROBLEM, DECISION, "take the source out of the installation file's sources"),
+    UNREGISTERED: (PROBLEM, DECISION, "check the Flight in MotherDuck, then " + _DEPLOY),
+    MISSING: (PROBLEM, DECISION, _DEPLOY + " to see what it would create"),
+    INACCESSIBLE: (PROBLEM, DECISION, "connect as the Flight's owner to change it"),
+    DUPLICATE: (PROBLEM, DECISION, "keep one in MotherDuck and remove the other"),
+    CONFLICTING: (PROBLEM, DECISION, "find which record is right, then " + _DEPLOY),
+    NO_REVISION: (PROBLEM, DECISION, "name the source's deploy file in the installation file"),
+    INVALID_FILE: (PROBLEM, DECISION, "correct the deploy file, then " + _DEPLOY),
+    COMMIT_PIN: (PROBLEM, INCOMPATIBLE, "set the file's package to a release"),
+    DRIFT: (PROBLEM, DECISION, "change the deploy file to match, or " + _DEPLOY + " to undo it"),
+    UNRECORDED: (PROBLEM, VERIFICATION, "check what changed, then " + _DEPLOY),
+    OPTED_OUT: (NOTE, None, None),
+    UNREADABLE: (UNCHECKED, VERIFICATION, READ_AGAIN),
+}
+
+
+def _line(p):
+    state, kind, next_step = REPORTED[p.code]
+    if not p.blocks:
+        state, kind, next_step = NOTE, None, None
+    code = f"inventory:{p.code}" + (f":{p.command}" if p.command else "")
+    subject = f"the {p.command} command's Flight: " if p.command else ""
+    differs = f" ({', '.join(p.fields)})" if p.fields else ""
+    return Line(code, state, subject + p.detail + differs, next_step, kind)
+
+
+def problems(found):
+    """What a report says about one SourceInventory: inspection.Problem tuples. A summary names
+    commands and settings, never a Flight's id or name or a value of the file. The reads shared
+    by every source are shared_problems'."""
+    out = [_line(p) for p in found.problems if not p.shared]
+    if not found.blocked:
+        if found.state == PRESENT:
+            out.append(Line("inventory:ok", OK, "the source's Flights match what was deployed"))
+        elif found.state == ABSENT:
+            out.append(Line("inventory:absent", NOTE, "nothing records the source"))
+    return tuple(out)
+
+
+def shared_problems(found):
+    """What a report says about an Inventory beside its sources."""
+    out = [_line(p) for p in found.problems]
+    if found.unselected:
+        names = ", ".join(found.unselected)
+        note = f"sources with records that the installation file doesn't list: {names}"
+        out.append(Line("inventory:unselected", NOTE, note))
+    return tuple(out)
+
+
 def inventory(md, store, sources, *, org, target, ops_database="cdc_ops",
               database="cdc_internal", overrides=None):  # fmt: skip
     """The Inventory of `sources` in the organization `org` (its identity already checked),
@@ -488,7 +555,8 @@ def inventory(md, store, sources, *, org, target, ops_database="cdc_ops",
         try:
             return call()
         except (Exception, SystemExit) as exc:
-            problems.append(Problem(UNREADABLE, f"can't read {what} ({type(exc).__name__})"))
+            detail = f"can't read {what} ({type(exc).__name__})"
+            problems.append(Problem(UNREADABLE, detail, shared=True))
             return None
 
     rows = read("the registry", lambda: md.flight_registry(ops_database))
