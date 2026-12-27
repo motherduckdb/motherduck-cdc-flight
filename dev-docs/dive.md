@@ -91,7 +91,7 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   A Flight id that isn't a UUID reaches no
   statement. What couldn't be read is unknown, not absent (a live source that can't be read
   leaves every source's mappings unknown, since it may inject some): an inspection made as anyone but the expected
-  owner doesn't list that owner's Dive. No command prints it yet; `--apply` keeps its own
+  owner doesn't list that owner's Dive. `deploy_dive.problems` turns the result into report lines (`inspection.Problem`, codes starting `dive:`),\n  which name sources and commands, never a share, Flight id or user. No command prints it yet; `--apply` keeps its own
   checks, which cover the source Flights' rows and `--flights`.
 - **The Setup view reads only public progress.** The Setup Flight is one per org, so its
   registry row in `cdc_ops.flights` has `source_id = '*'`, like the Notifier's. `flightIn`

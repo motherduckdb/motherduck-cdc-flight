@@ -251,3 +251,63 @@ def test_a_database_that_isnt_attached_is_unknown_and_a_missing_table_absent(ops
 )
 def test_an_unrecognised_bundle_is_unknown(content):
     assert deploy_dive.bundle_flights(content) is None
+
+
+def seen(found):
+    out = deploy_dive.problems(found)
+    for p in out:
+        assert p.code.startswith("dive:")
+        assert bool(p.next_step) == bool(p.kind) == (p.state in ("problem", "unchecked")), p
+        for private in (SHARE, SHOP, BILLING, OLD, "eve"):
+            assert private not in p.summary + str(p.next_step), p
+    return {p.code.removeprefix("dive:"): (p.state, p.kind) for p in out}
+
+
+def test_problems_of_a_dive_that_matches_is_one_ok_line(ops):
+    register(ops, ("shop", "table-action", SHOP))
+    flights = {SHOP: (OWNER, keys("table-action"), [])}
+    content = deploy_dive.render(SHARE, owner=OWNER)
+    found = inspect(ReadOnly(ops, listed(), flights, content=content))
+    assert seen(found) == {"ok": ("ok", None)}
+
+
+def test_problems_name_each_sources_blockers(ops):
+    register(
+        ops,
+        ("shop", "table-action", SHOP),
+        ("billing", "table-action", BILLING),
+        ("*", "setup", SETUP),
+    )
+    flights = {
+        SHOP: ("eve", keys("table-action"), [("user", "eve", "RUN")]),
+        BILLING: (OWNER, keys("table-action", without={"CDC_TYPES"}), []),
+    }
+    content = deploy_dive.inject_flights(BUNDLE, {"legacy": {"table_action": OLD}})
+    found = inspect(ReadOnly(ops, listed(owner="eve"), flights, content=content))
+    assert seen(found) == {
+        "owner": ("problem", "decision"),
+        "differs": ("note", None),
+        "shop:table-action:owner": ("problem", "decision"),
+        "shop:table-action:grants": ("problem", "decision"),
+        "billing:table-action:inputs": ("problem", "incompatible"),
+        "org:setup:absent": ("problem", "verification"),
+        "legacy:table-action:absent": ("problem", "verification"),
+        "dropped": ("problem", "decision"),
+    }
+
+
+def test_problems_never_read_an_unknown_as_fine(ops):
+    register(ops, ("shop", "table-action", SHOP))
+    flights = {SHOP: (OWNER, keys("table-action"), [])}
+    for fail, code in (
+        ("MD_LIST_DIVES", "unreadable"),
+        ("MD_GET_DIVE(", "source_unreadable"),
+        ("MD_GET_DIVE_VERSION", "share_unreadable"),
+        ("main.flights", "registry_unreadable"),
+        ("MD_GET_FLIGHT(", "shop:table-action:unreadable"),
+    ):
+        found = seen(inspect(ReadOnly(ops, listed(), flights, content=BUNDLE, fail=(fail,))))
+        assert found[code] == ("unchecked", "verification") and "ok" not in found, fail
+    assert seen(inspect(ReadOnly(ops, [], flights)))["absent"] == ("note", None)
+    two = [(DIVE, OWNER, "d", 1), (str(uuid.uuid4()), OWNER, "d", 1)]
+    assert seen(inspect(ReadOnly(ops, two, flights))) == {"ambiguous": ("problem", "decision")}
