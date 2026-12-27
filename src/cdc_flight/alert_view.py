@@ -622,8 +622,8 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
            count(*) || ' rebuild(s) due for a try have waited for ' || {dur(f"{now} - min(q.eligible_s)")}
              || ' and none has moved',
            CASE WHEN bool_or(u.source_id IS NOT NULL)
-                THEN 'the ingest Flight''s last run couldn''t connect to the source: check that the '
-                     || 'source database is reachable'
+                THEN 'the ingest Flight''s last run couldn''t connect to the source, or lost its '
+                     || 'connection: check that the source database is reachable'
                 ELSE 'check that the apply Flight is running, then open the backfill Flight''s runs' END,
            min(q.eligible_s) + c.threshold * 60, {now} - min(q.eligible_s), c.threshold * 60, NULL, NULL,
            json_object('waiting', count(*))
