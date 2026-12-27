@@ -305,7 +305,7 @@ def test_resync_all_stores_every_eligible_table_as_one_batch(harness):
     assert requests(harness) == []
     trigger = Trigger()
     out = go(harness, trigger=trigger, preview_id=would["preview_id"], **env)
-    assert out["status"] == "done" and out["detail"] == "rebuild queue: queued 2", out
+    assert out["status"] == "done" and out["detail"] == "rebuild queue: queued 2 tables", out
     assert trigger.calls == [(BACKFILL_FLIGHT, {"CDC_BACKFILL_WORKER": "1"})]
     rows = requests(harness)
     assert sorted(r[0] for r in rows) == [ITEMS_T, "public.other"]
@@ -325,7 +325,7 @@ def test_resync_all_counts_the_queued_and_asks_again_for_the_blocked(harness):
     env = dict(action="resync-all")
     out = go(harness, preview_id=dry(harness, **env), **env)
     assert out["status"] == "done", out
-    assert out["detail"] == "rebuild queue: queued 1 again, 1 already queued", out
+    assert out["detail"] == "rebuild queue: queued 1 table again, 1 table already queued", out
     assert [r[1] for r in requests(harness)] == ["queued", "queued"]
 
 
@@ -364,3 +364,54 @@ def test_resync_all_with_a_failed_trigger_keeps_the_batch(harness):
     out = go(harness, trigger=Trigger(RuntimeError("no")), preview_id=dry(harness, **env), **env)
     assert out["status"] == "done" and "until an apply Flight run starts" in out["detail"], out
     assert [r[1] for r in requests(harness)] == ["queued"]
+
+
+@LOCAL
+@pytest.mark.parametrize("state", ["running", "cancelling"])
+def test_a_request_from_an_earlier_epoch_is_asked_for_again(harness, state):
+    held_rebuild(harness)
+    mirror_sql(harness, f"UPDATE {{m}}backfill_requests SET state='{state}', epoch=epoch-1")
+    env = dict(action="resync", table=ITEMS_T, expected_state="needs_resync")
+    assert go(harness, dry_run="1", **env)["status"] == "would"
+    out = go(harness, action="resync-all", dry_run="1")
+    assert out["status"] == "would" and ITEMS_T in out["detail"], out
+
+
+def answered(monkeypatch, outcomes):
+    """`enqueue_in` answering each ask with `outcomes` in turn (a refusal or a race)."""
+
+    def enqueue_in(store, asks, **kwargs):
+        return [
+            queue.Enqueued(a.table, rel, "r", outcome, "it is held")
+            for rel, (a, outcome) in enumerate(zip(asks, outcomes, strict=True), 90)
+        ]
+
+    monkeypatch.setattr(queue, "enqueue_in", enqueue_in)
+
+
+@LOCAL
+def test_resync_all_that_queues_no_table_leaves_the_preview_unspent(harness, monkeypatch):
+    needs_resync(harness, ITEMS_T, 1)
+    env = dict(action="resync-all")
+    preview = dry(harness, **env)
+    answered(monkeypatch, ["refused"])
+    out = go(harness, preview_id=preview, **env)
+    assert out["status"] == "refused", out
+    assert out["detail"] == f"no table was queued: {ITEMS_T}: it is held", out
+    assert not previews(harness)[-1][2]
+
+
+@LOCAL
+def test_resync_all_names_the_tables_it_could_not_queue(harness, monkeypatch):
+    needs_resync(harness, ITEMS_T, 1)
+    needs_resync(harness, "public.other", 2)
+    env = dict(action="resync-all")
+    preview = dry(harness, **env)
+    answered(monkeypatch, ["queued", "cancelling"])
+    out = go(harness, preview_id=preview, **env)
+    assert out["status"] == "done", out
+    assert out["detail"] == (
+        f"rebuild queue: queued 1 table, not queued: {ITEMS_T}: {action_flight.CANCELLING}"
+    ), out
+    audit = mirror_sql(harness, "SELECT relation_id FROM {m}runs WHERE status='resync-all'")
+    assert audit.fetchall() == [(90,)]

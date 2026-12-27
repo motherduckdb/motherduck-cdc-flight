@@ -331,6 +331,7 @@ class Live:
     state: str
     lease_live: bool  # a run holds its active generation now
     asked: int  # microseconds since the epoch: the last ask
+    stale: bool = False  # from an earlier source epoch: the next ask replaces it
 
 
 def live(store) -> dict[int, Live]:
@@ -347,12 +348,14 @@ def live(store) -> dict[int, Live]:
                 "USING (generation_id) WHERE g.expires_at>current_timestamp"
             ).fetchall()
         }
+    source = store.execute("SELECT epoch FROM {s}source WHERE id=1").fetchone()
     return {
         r["relation_id"]: Live(
             f"{r['schema_name']}.{r['table_name']}",
             r["state"],
             r["relation_id"] in held,
             r["asked"],
+            source is not None and r["epoch"] < source[0],
         )
         for r in _requests(store)
     }

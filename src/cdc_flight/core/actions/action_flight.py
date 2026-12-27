@@ -538,9 +538,10 @@ def _rebuild_refusal(apply, relation_id, observed):
     if not queue.enabled(apply):
         return ALREADY_RUNNING if observed["active_generation"] else None
     live = queue.live(apply).get(relation_id)
-    if live and live.state == "cancelling":
+    state = None if live is None or live.stale else live.state
+    if state == "cancelling":
         return CANCELLING
-    if (live and (live.state == "running" or live.lease_live)) or _lease_live(apply, relation_id):
+    if state == "running" or (live and live.lease_live) or _lease_live(apply, relation_id):
         return ALREADY_RUNNING
     return None
 
@@ -943,19 +944,23 @@ BATCH_NOT_STARTED = (
     "; the backfill Flight didn't start, so the tables wait in the rebuild queue until an apply "
     "Flight run starts the backfill Flight"
 )
-COUNTED = (  # outcome -> what the result line says
-    ("queued", "queued {n}"),
-    ("requeued", "queued {n} again"),
-    ("already_queued", "{n} already queued"),
-    ("already_running", "{n} already running"),
+COUNTED = (  # outcome -> what the result line says, {t} "1 table" or "2 tables"
+    ("queued", "queued {t}"),
+    ("requeued", "queued {t} again"),
+    ("already_queued", "{t} already queued"),
+    ("already_running", "{t} already running"),
 )
 NAMED = 10  # tables named in the preview
 
 
 def _rebuilding(apply):
-    """The relation ids the batch passes over: a running or cancelling request, or a
-    generation a run holds now. Queued, waiting and blocked requests are asked for again."""
-    busy = {r for r, v in queue.live(apply).items() if v.state in ("running", "cancelling")}
+    """The relation ids the batch passes over: a running or cancelling request of this source
+    epoch, or a generation a run holds now. Every other request is asked for again."""
+    busy = {
+        r
+        for r, v in queue.live(apply).items()
+        if v.state in ("running", "cancelling") and not v.stale
+    }
     return busy | {r for r in _active(apply) if _lease_live(apply, r)}
 
 
@@ -1007,13 +1012,12 @@ def resync_batch(apply, inputs, owner, *, run_id, actor, trigger, run, decided, 
         ]
         if len(refused) == len(items):  # nothing to record: the preview isn't spent
             raise Refused("no table was queued: " + "; ".join(refused))
-        for item in items:
-            if item.outcome not in ("refused", "cancelling"):
-                apply.execute(
-                    "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
-                    "VALUES (?,?,?,NULL,?,current_timestamp)",
-                    [run_id, item.relation_id, inputs.action, f"{inputs.action} by {actor}"],
-                )
+        recorded = [i.relation_id for i in items if i.outcome not in ("refused", "cancelling")]
+        apply.execute(  # one statement: the queue's guard is held until the commit
+            "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
+            "SELECT ?,unnest(?),?,NULL,?,current_timestamp",
+            [run_id, recorded, inputs.action, f"{inputs.action} by {actor}"],
+        )
         stored.update(items=items, refused=refused)
 
     def step():
@@ -1042,7 +1046,9 @@ def resync_batch(apply, inputs, owner, *, run_id, actor, trigger, run, decided, 
         run.step("busy", "ok")
         return done("busy", BUSY_QUEUE)
     outcomes = [i.outcome for i in stored["items"]]
-    parts = [text.format(n=outcomes.count(name)) for name, text in COUNTED if name in outcomes]
+    parts = [
+        text.format(t=_tables(outcomes.count(name))) for name, text in COUNTED if name in outcomes
+    ]
     if stored["refused"]:
         parts.append("not queued: " + "; ".join(stored["refused"]))
     detail = "rebuild queue: " + ", ".join(parts)
