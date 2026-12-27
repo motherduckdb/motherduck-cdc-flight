@@ -446,6 +446,8 @@ You can also say what there is besides the sources, in `[setup]`, `[notifier]` a
 ```toml
 [dive]
 mode = "inspect-only"            # or "absent" (there is none), or "managed"
+title = "CDC operations"         # the Dive's title and share, as you deploy it with
+share = "md:_share/cdc_ops/<id>"
 
 [notifier]
 mode = "managed"
