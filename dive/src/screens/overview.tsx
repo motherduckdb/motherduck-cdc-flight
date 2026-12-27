@@ -158,7 +158,7 @@ function SourceCard({ s, tables, head, marks, only, readOnly, collapsedOnly = fa
           <span style={{ fontSize: 14, minWidth: 0 }}>{head.headline}</span>
         </div>
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: '10px 18px', alignItems: 'center' }}>
-          <LastSync s={s} extra={pkg?.newer ? <>{' · '}<Available newer={pkg.newer} /></> : null} />
+          <LastSync s={s} extra={pkg?.newer || pkg?.state === 'mixed' ? <>{pkg.state === 'mixed' ? ' · mixed packages' : null}{pkg.newer ? <>{' · '}<Available newer={pkg.newer} /></> : null}</> : null} />
           <WalMeter s={s} />
           {head.rank === 0 && readOnly ? <CopyLink select={() => v.go('source', s.source_id)} /> : null}
           {wal(s).lost && !readOnly ? (

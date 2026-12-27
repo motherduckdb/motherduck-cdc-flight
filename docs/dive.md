@@ -60,7 +60,7 @@ the Source page's rows of fixed columns (slots, pins, the drawer's History) stac
 | **Overview** | "Status as of" (the newest status any Flight wrote); one card per source, problems first: its status and headline, last sync and its usual interval (and a newer release, when there is one), WAL limit used; its tables, problems first, with status, details, Last updated, 28 sync marks of 6 h and changes over 7 days. Filters: one source, only issues. Above them, a card per source being set up (a failed setup stays until it's done or deleted; a done one until its first sync), linked to its Setup page. | `tableStatus`, `sourceStatus`, `syncMarks`, `statusAsOf`, `sourcePackages`, `latestRelease`, `setupStatus` |
 | **Setup page** | One source's setup, from the Setup Flight's public progress (`cdc_ops.setup`): the four steps (1 the answers, 2 the server, 3 the database and the secret, 4 the approval and start), where it stands, who acts next and the next step; the connection test's and the database check's results (never a host, database or user); for the owner, the buttons for that step: "Test the connection" (one run), "Check the database" and "Plan and start" (each a preview, then a run; the plan's preview lists what the start will do); the setup guide. At done, it links to the Source page. | `setupStatus` |
 | **Sources** | The same cards, collapsed. With one source, its Source page. | the same |
-| **Source page** | The deployed package and any newer release (see [Package version](#package-version)); the pipeline (Postgres, Ingest, Change log, Apply, MotherDuck replica); WAL limit and slot, with every slot (current, pending, leftover: the last two keep retaining WAL) and 7 days of retained WAL; recovery progress while a recovery runs; the tables, then those not enabled; the Queued rebuilds card while any rebuild is left to do or blocked; change log retention and its pins; the setup check (preflight, TLS); the danger zone's context. A read replica source (see [Read replica sources](#read-replica-sources)) also shows the Read replica card. | the above, `sourcePipeline`, `sourceSlots`, `walHistory`, `sourcePins`, `sourceSetup`, `tls`, `sourceStandby`, `sourcePackages`, `latestRelease` |
+| **Source page** | The registered packages and any newer release (see [Package version](#package-version)); the pipeline (Postgres, Ingest, Change log, Apply, MotherDuck replica); WAL limit and slot, with every slot (current, pending, leftover: the last two keep retaining WAL) and 7 days of retained WAL; recovery progress while a recovery runs; the tables, then those not enabled; the Queued rebuilds card while any rebuild is left to do or blocked; change log retention and its pins; the setup check (preflight, TLS); the danger zone's context. A read replica source (see [Read replica sources](#read-replica-sources)) also shows the Read replica card. | the above, `sourcePipeline`, `sourceSlots`, `walHistory`, `sourcePins`, `sourceSetup`, `tls`, `sourceStandby`, `sourcePackages`, `latestRelease` |
 | **Help** | How actions work; operating through the agent, with the Agent guide's eight rules for every viewer and each source's full guide (its Flights, actions and placeholders) for the owner; a runbook per table status (what it means, from the drawer's help text, the first step and the other options); source problems and their runbooks. Text in `dive/src/runbook.ts`. | the agent guide query per source |
 | **Logs** | One source's log lines (`run_logs`), grouped by run, with filters; see [Logs](#logs). Linked from the Source page, its Pipeline card, and the table drawer. | `runLogs`, `logsSetting`, `lastRuns` |
 | **Table drawer** | The table's status, details and fixed help text; its fix options (read-only); backfill progress; sync marks; gaps and quarantines over 30 days; its retention pin; its action history, each run linked to its log lines; technical details (epoch, generation, LSNs). | `tableStatus`, `syncMarks`, `tableGaps`, `tableHistory` |
@@ -102,16 +102,21 @@ run has none at all. The screen says so under its heading.
 
 ### Package version
 
-Each source's deployed package comes from `cdc_ops.flights` (`package_version`, and `package`, a
-release or a commit; [deploy_flights.py](flights.md#deploy-a-sources-flights) writes it).
+Each source's registered packages come from `cdc_ops.flights`, one row per Flight
+(`package_version`, and `package`, a release or a commit;
+[deploy_flights.py](flights.md#deploy-a-sources-flights) writes them).
 
-The Source page shows the deployed package version. When a newer release is available, the
-version link opens that release’s PyPI page and ‘How to upgrade’ opens the
-[upgrade guide](upgrading.md). The Overview shows the same release link on the source card.
+The Source page shows **Registered package** and its version when every Flight records the
+same one, **Mixed packages** with each package's Flights when they differ, and **Registered
+package unknown** when none records a version. When a newer release is available, the version
+link opens that release’s PyPI page; ‘How to upgrade’ opens the [upgrade guide](upgrading.md)
+then, and whenever the packages are mixed. The Overview card says the same in short.
 
-- **Newer** means a greater X.Y.Z than `package_version`, so a commit that already carries the
-  next version isn't flagged. When PyPI can't be read, the version shows without a flag. A
-  source with no `flights` rows (deployed before the table existed) shows no package.
+- This is the deployment's record, not a check of the live Flights: an upgrade interrupted
+  before it was recorded still shows the old packages.
+- **Newer** means a greater X.Y.Z than a registered `package_version`, so a commit that already
+  carries the next version isn't flagged. When PyPI can't be read, the version shows without a
+  flag. A source with no `flights` rows (deployed before the table existed) shows no package.
 
 **Wording on screen:** "replica", never "mirror"; "Blocked", not "held"; "WAL limit", not
 "slot", on the Overview, which also keeps LSNs, `wal_status` and epochs off. Sources show

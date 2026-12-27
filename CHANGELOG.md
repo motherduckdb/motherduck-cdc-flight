@@ -5,6 +5,9 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **The operations Dive shows mixed packages.** It compares the package recorded for each of a source's Flights
+  and says **Mixed packages**, with the Flights on each, instead of showing only the highest version. Redeploy the
+  Dive to get it ([docs/dive.md](docs/dive.md#package-version)).
 - **`cdc-flight-doctor --installation <file>` checks several sources at once.** An owner-local file names the
   sources you run together; the command checks you're connected as their owner, in their organization, then reports
   each source and the next step of each problem. It reads only. It compares each source's Flights with what was last

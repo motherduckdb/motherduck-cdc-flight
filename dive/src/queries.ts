@@ -1173,12 +1173,12 @@ export const actionFlights = () => `
   SELECT source_id, command, flight_id FROM ${T('flights')}
   ORDER BY source_id, command`;
 
-/** Each source's deployed package (cdc_ops.flights: deploy_flights.py --apply writes the same
- * `package` and `package_version` on every command's row of a source). */
+/** The package each of a source's Flights is registered with (cdc_ops.flights), a row per
+ * command: package and version stay on their row, and src/release.ts compares the whole set. */
 export const sourcePackages = (f: Filters) => `
-  SELECT source_id, max(package) AS package, max(package_version) AS package_version
+  SELECT source_id, command, package, package_version
   FROM ${T('flights')} WHERE source_id <> ${q(ORG_WIDE)}${bySource(f)}
-  GROUP BY source_id ORDER BY source_id`;
+  ORDER BY source_id, command`;
 
 /** PyPI's latest release of the package: the only read outside the ops share (docs/dive.md).
  * Run once per page, never on the refresh tick; a failure shows no flag. Not in QUERIES: it
@@ -1391,7 +1391,7 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   },
   opsColumns: { sql: opsColumns, columns: ['col'] },
   actionFlights: { sql: () => actionFlights(), columns: ['source_id', 'command', 'flight_id'] },
-  sourcePackages: { sql: sourcePackages, columns: ['source_id', 'package', 'package_version'] },
+  sourcePackages: { sql: sourcePackages, columns: ['source_id', 'command', 'package', 'package_version'] },
   syncMarks: { sql: syncMarks, columns: ['source_id', 'table_name', 'marks'] },
   sourceStatus: {
     sql: sourceStatus,
