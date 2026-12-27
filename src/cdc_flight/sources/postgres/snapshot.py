@@ -30,6 +30,8 @@ from cdc_flight.sources.postgres.connect import check_formats, connect, query
 from cdc_flight.sources.postgres.positions import STANDBY, current_lsn
 
 CAPABILITY = "the backfill's role lacks replication capability (needed for the snapshot's slot)"
+# core.backfill.queue_spec.NO_FREE_SLOT_TEXT begins it.
+NO_FREE = "no free replication slot or walsender for the snapshot; retry later"
 # Which server a session reached: its address, port and start time (a restarted or
 # another instance at the same address differs).
 SERVER = "SELECT host(inet_server_addr()),inet_server_port(),pg_postmaster_start_time()"
@@ -46,7 +48,7 @@ def connect_refusal(exc):
     if "permission" in lower or "replication role" in lower or "superuser" in lower:
         return CAPABILITY
     if "max_wal_senders" in lower or "too many" in lower or "slots are in use" in lower:
-        return "no free replication slot or walsender for the snapshot; retry later"
+        return NO_FREE
     return "replication connection failed: " + (text.splitlines() or ["unknown"])[0]
 
 
@@ -153,10 +155,12 @@ def export_primary(repl, slot, wait):
         ) from exc
     except errors.InsufficientPrivilege as exc:
         raise SnapshotRefused(CAPABILITY) from exc
-    except (errors.ConfigurationLimitExceeded, errors.ObjectNotInPrerequisiteState) as exc:
+    except errors.ConfigurationLimitExceeded as exc:
+        raise SnapshotRefused(NO_FREE) from exc
+    except errors.ObjectNotInPrerequisiteState as exc:
         raise SnapshotRefused(
-            f"the server refused the snapshot's slot ({type(exc).__name__}): no free "
-            "replication slot or walsender, or a setting it needs; retry later"
+            f"the server refused the snapshot's slot ({type(exc).__name__}): a setting it "
+            "needs; retry later"
         ) from exc
     finally:
         done.set()
@@ -211,6 +215,8 @@ def export_standby(config, repl, slot, wait):
         raise ExportWaiting() from exc
     except psycopg2.errors.InsufficientPrivilege as exc:
         raise SnapshotRefused(CAPABILITY) from exc
+    except psycopg2.errors.ConfigurationLimitExceeded as exc:
+        raise SnapshotRefused(NO_FREE) from exc
     finally:
         done.set()
         for timer in timers:
