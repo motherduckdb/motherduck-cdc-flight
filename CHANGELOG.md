@@ -5,6 +5,12 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+## 0.6.1
+
+A patch release for 0.6.0's rebuild queue. To upgrade from 0.6.0, plan and apply each source, upgrade the org's
+"Setup" Flight if it has one, and redeploy the operations Dive ([docs/upgrading.md](docs/upgrading.md)). Nothing
+changes on the source database, and the notifier doesn't need a redeploy.
+
 - **The operations Dive's Agent guide and Help tab cover the rebuild queue.** The agent is told that `done` on a
   rebuild means it is queued and where to follow it, that the "Cancel queued rebuilds" action with no table cancels
   every unfinished rebuild of the source, and what to do about a `retype_failed` hold. The Help tab has a row for a
