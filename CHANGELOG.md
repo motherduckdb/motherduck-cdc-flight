@@ -5,6 +5,10 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **The operations Dive's Agent guide and Help tab cover the rebuild queue.** The agent is told that `done` on a
+  rebuild means it is queued, where to follow it, that a blank table cancels every unfinished rebuild, and what to do
+  about a `retype_failed` hold. The Help tab has a row for a blocked rebuild. Redeploy the Dive to get it.
+
 ## 0.6.0
 
 This release helps keep a source's replication slot from being lost to its WAL limit, follows some schema changes

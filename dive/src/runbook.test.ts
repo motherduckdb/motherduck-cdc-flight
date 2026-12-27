@@ -10,7 +10,7 @@ import { AGENT_POINTER, DESCRIPTION } from './meta.ts';
 
 test('the runbook reads the Dive’s own per-status help', () => {
   assert.deepEqual(RUNBOOK.map((r) => r.status), [
-    'Needs action (a failed batch)', 'Paused', 'Needs resync', 'Rebuilding / rebuild failed', 'Rebuild pending', 'Stale / Waiting', 'Not enabled',
+    'Needs action (a failed batch)', 'Paused', 'Needs resync', 'Rebuilding / rebuild failed', 'Rebuild pending', 'Rebuild blocked', 'Stale / Waiting', 'Not enabled',
     'Insert-only table had a row changed or deleted', 'Source table changed (catalog)', 'Column type changed',
     'Source table changed; the pipeline won’t guess', 'Insert-only setup not valid',
   ]);
@@ -47,7 +47,7 @@ const row = (o: Partial<TableRow>): TableRow => ({
 
 test('each runbook first step is the drawer’s suggested option, or its only one (fixes.ts)', () => {
   const pinned = RUNBOOK.filter((r) => r.kind);
-  assert.deepEqual(pinned.map((r) => r.kind), ['blocked', 'paused', 'needs_resync', 'not_enabled', 'append_changed', 'catalog_changed', 'type_changed', 'registry', 'append_invalid']);
+  assert.deepEqual(pinned.map((r) => r.kind), ['blocked', 'paused', 'needs_resync', 'rebuild_blocked', 'not_enabled', 'append_changed', 'catalog_changed', 'type_changed', 'registry', 'append_invalid']);
   for (const r of pinned) {
     const opts = fixOptions(row({ kind: r.kind, capture_mode: r.append ? 'append' : 'keyed' }));
     if (r.kind === 'type_changed') {
