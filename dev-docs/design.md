@@ -171,7 +171,7 @@ For each live table, apply takes the table's fencing token and selects contiguou
 units above its checkpoint through the captured high. It reads only the frame days those
 units touch. Checkpoints and poison holds stay on whole-unit boundaries.
 
-Apply handles additive schema changes and supported isolated column drops. The dropped-column
+Apply handles additive schema changes, supported isolated column drops, in-place type widenings and followed renames. The dropped-column
 setting controls whether to retire or remove an eligible column. Incompatible changes can
 hold the table at `needs_action`. The fold builds row images in commit order from partial
 updates, keeping unchanged TOAST, SQL NULL and absent cells distinct. A changed key becomes a
@@ -197,7 +197,7 @@ docs/operations.md, "Action Flights", has the inputs and refusals.
 | Action Flight | Actions | Guard |
 | :---- | :---- | :---- |
 | table-action | pause, resume, retry, resync, resync-all, cancel-rebuilds, start-snapshot, start-from-log (append tables), accept-types, map-columns, compact-now, and per-table settings | The table's expected state; rebuilds are queued and a backfill run is started, which takes the generation lease |
-| table-membership | add (keyed or append), remove | Holds the source's PostgreSQL secret (as epoch and delete-source do; table-action and quarantine never do); never alters the publication |
+| table-membership | add (keyed or append), remove, exclude-columns, follow-rename (started by apply) | Holds the source's PostgreSQL secret (as epoch and delete-source do; table-action and quarantine never do); never alters the publication |
 | quarantine | Skips one whole unit for one table's generation and records the gap | Apply lease for that table; the unit named in the confirmation |
 | epoch | recover-slot (a lost, missing or ahead slot), skip-to-lsn; both begin a new source epoch, and every table needs a resync | Exclusive ingest lease |
 | delete-source | Drops the slot, publication and heartbeat; marks the source deleted, for good. Mirrors and the log are kept | The one action that drops the slot |
@@ -252,7 +252,7 @@ Typed columns from the Relation message plus _cdc_commit_lsn and _cdc_updated_at
 | tables, key_changes | log source schema | Membership and deferred ordered key activation at verified complete cuts |
 | retention, retention_pins | log source schema | Strict floor and guarded consumer/generation pins |
 | apply_state, generations, backfills, quarantine, previews | mirror _cdc schema | Per-table fencing/checkpoint, resumable snapshot publication and whole-unit action confirmations |
-| backfill_requests, backfill_batches, backfill_queue, backfill_wake | mirror _cdc schema | The rebuild queue: one request per table, the batches asked together, the row that guards a claim, and apply's wake back-off |
+| backfill_requests, backfill_batches, backfill_queue, backfill_wake | mirror _cdc schema | The rebuild queue: one live request per table, the batches asked together, the row that guards a claim, and apply's wake back-off |
 | status/run/audit tables | ops | Derived status, v2 unit/partial fields and leased conflict outcomes; never correctness authority |
 
 The log append, ledgers and ingest checkpoint commit in ONE log transaction. MERGE
@@ -357,7 +357,7 @@ runbooks: [docs/read-replica.md](../docs/read-replica.md). The design:
 
 ## Schema evolution and type mapping
 
-Additive change is automatic; every other transition is unsupported, detected, and surfaced for action. Each event carries the schema_version it was decoded under, so a batch that spans a Relation change applies correctly.
+Changes that keep every stored value are applied; every other transition is unsupported, detected, and surfaced for action. Each event carries the schema_version it was decoded under, so a batch that spans a Relation change applies correctly.
 
 ### DDL support matrix
 

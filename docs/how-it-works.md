@@ -58,7 +58,7 @@ flowchart LR
     QUEUE[(rebuild queue<br/>source_mirror)] -->|next rebuild| BF
     ACT -->|queues a rebuild| QUEUE
     ACT -->|starts| BF
-    APPLY -->|starts when one is due| BF
+    APPLY -->|starts when one is waiting| BF
     COMP[Compaction] -->|drops sealed days| LOG
     ING & APPLY & BF & COMP -.->|status| OPS[(cdc_ops)]
     OPS --> DIVE[Operations Dive]

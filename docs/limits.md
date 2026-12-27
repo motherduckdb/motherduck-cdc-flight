@@ -80,8 +80,8 @@ just like a still-active lease.
 - **ALTER COLUMN TYPE is resolved by the "Resync" action,** or, when the source type changed but
   no value did, by the "Confirm type change" action (a dry run, then its typed confirmation; no
   Dive button yet: ask the agent, or run `cdc-flight-tables accept-types`).
-  Some type widenings need neither: the mirror column changes type in place
-  ([tables.md](tables.md#source-ddl)).
+  Some type widenings need neither: the mirror column changes type in place (not a key column or
+  an insert-only table; [tables.md](tables.md#source-ddl)).
 - **Some DDL writes no logical changes for existing rows.** The catalog checks hold most of
   it ([tables.md](tables.md#source-ddl)). What they don't see, the table keeps reading caught
   up, and its mirror differs until a resync:

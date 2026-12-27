@@ -393,7 +393,7 @@ The queue's contract is in [backfill.md](backfill.md#the-backfill-queue).
 | Behaviour | Test |
 | -- | -- |
 | Each request transition, the slot limit, lost or doubled requests | `test_backfill_queue.py` |
-| Claims against a second writer, and the guard row (with `[motherduck]` nodes) | `test_backfill_queue_md.py`, `test_claim_guard.py`, `test_backfill_claim.py` |
+| Claims against a second writer, and the guard row (with `[motherduck]` nodes) | `test_backfill_queue_md.py`, `test_claim_guard.py` |
 | One backfill run on the queue, and how each way it ends is reported | `test_backfill_worker.py`, `test_backfill_main_outcomes.py` |
 | Apply's wakeup | `test_backfill_wake.py` |
 | The table actions, and the run each starts | `test_actions_queue.py`, `test_actions_queue_worker.py` |
