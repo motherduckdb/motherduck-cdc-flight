@@ -24,7 +24,7 @@ def test_every_code_that_blocks_a_request_has_words_and_no_words_are_left_over()
 def test_every_code_a_run_fails_a_generation_with_is_a_known_code():
     """A new `code="..."` in the copy paths must join FAILURE_CODES, and so get words above."""
     found = set()
-    for path in SOURCES.glob("*.py"):
+    for path in SOURCES.rglob("*.py"):
         text = path.read_text()
         found |= set(re.findall(r'\bcode="([a-z_]+)"', text))
         found |= set(re.findall(r'reason_code="([a-z_]+)"', text))
