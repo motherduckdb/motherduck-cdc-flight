@@ -19,11 +19,15 @@ The approval (the setup interface, sections 2 and 3):
 from __future__ import annotations
 
 import functools
+import logging
 
 from cdc_flight.core.actions.action_types import Refused
+from cdc_flight.core.ops.releases import QUEUE, STAMP
 from cdc_flight.core.runtime.chain import queue_fits
 from cdc_flight.core.setup import plan_text
 from cdc_flight.core.setup.read_actions import Outcome, _answer, _draft, lanes_of
+
+log = logging.getLogger(__name__)
 
 # R3-T2 (approved owner text). The full result carries it filled in; the public body carries the
 # code and progress, from which the Dive builds the same text.
@@ -169,7 +173,8 @@ def start(ctx, inputs, *, decide, body=None):
     if not draft.get("toml"):
         raise Refused("run check first: the deploy file comes from a passing check")
     planned = _plan(ctx, inputs.source_id, draft, disable_ingest=True)
-    _lanes_fit(planned["tables"])
+    if STAMP["backfill"] < QUEUE:  # a release with the queue has no lanes to fit
+        _lanes_fit(planned["tables"])
     if planned["refused"]:
         full = dict(status="refused", action="start", detail="; ".join(planned["refused"]))
         return Outcome(full)
@@ -186,7 +191,7 @@ def start(ctx, inputs, *, decide, body=None):
     if inputs.confirm != wrapper:
         raise Refused("the plan changed since its preview; run start's dry run again")
     decide(decided)  # spends the preview, or refuses (a newer draft changes `decided`)
-    return _roll(ctx, inputs, draft, planned)
+    return _roll(ctx, inputs, draft, planned, wrapper)
 
 
 def _done_text(progress, source_id, registered, replica=False):
@@ -232,7 +237,7 @@ def _stopped(
     return Outcome(full, update)
 
 
-def _roll(ctx, inputs, draft, planned):
+def _roll(ctx, inputs, draft, planned, wrapper):
     """The real run, after the approval: roll forward step by step, each wait bounded by the
     run's time left."""
     source = inputs.source_id
@@ -313,6 +318,20 @@ def _roll(ctx, inputs, draft, planned):
     extra["ingest_plan_digest"] = second["digest"]
     ctx.deploy.mark_running(source, dict(progress), registered=True)
 
+    queue_backfills = ctx.deploy.queue_backfills
+    try:
+        queued = queue_backfills and queue_backfills(source, planned["tables"], wrapper)
+        if queued is None and STAMP["backfill"] >= QUEUE:
+            _lanes_fit(planned["tables"])  # the dry run skipped it
+    except Exception as exc:
+        reason = str(exc) if isinstance(exc, Refused) else (
+            f"queuing the backfills failed ({type(exc).__name__})"
+        )  # fmt: skip
+        return stopped(source, "the backfills", "start_failed_backfill", reason, progress,
+                        True, extra)  # fmt: skip
+    if queued is not None:
+        return _queued_start(ctx, source, planned["tables"], queued, progress, extra)
+
     lanes = lanes_of(planned["tables"])
     extra["lanes"] = lanes
     triggered = set()
@@ -330,6 +349,37 @@ def _roll(ctx, inputs, draft, planned):
         progress["backfills"] = [t for t in planned["tables"] if t in triggered]
         ctx.deploy.mark_running(source, dict(progress), registered=True)
 
+    full = dict(status="done", action="start", code="start_ok", progress=progress, **extra)
+    update = dict(
+        stop="done", state="ok", code="start_ok", next_actor="owner",
+        registered=True, progress=progress,
+    )  # fmt: skip
+    return Outcome(full, update)
+
+
+# start's backfills with the durable queue: the tables are stored as requests before anything
+# runs, so a worker that didn't start loses nothing.
+QUEUE_NOT_STARTED = (
+    "The backfill Flight didn't start, so the tables wait in the rebuild queue until an apply "
+    "Flight run starts the backfill Flight."
+)
+
+
+def _queued_start(ctx, source, tables, queued, progress, extra):
+    """`queued`: (the tables now queued, those left alone because they were asked for or
+    copied before, {table: why the queue refused it})."""
+    asked, skipped, refused = queued
+    extra = dict(extra, queued=asked, not_queued=skipped + list(refused), refused_tables=refused)
+    if asked:
+        try:
+            started = ctx.deploy.trigger_worker(source)
+        except Exception as exc:
+            log.warning("start: the backfill Flight didn't start (%s)", type(exc).__name__)
+            started = None
+        if not started:
+            extra["detail"] = QUEUE_NOT_STARTED
+    progress.update(backfills=list(tables), queue=True)
+    ctx.deploy.mark_running(source, dict(progress), registered=True)
     full = dict(status="done", action="start", code="start_ok", progress=progress, **extra)
     update = dict(
         stop="done", state="ok", code="start_ok", next_actor="owner",

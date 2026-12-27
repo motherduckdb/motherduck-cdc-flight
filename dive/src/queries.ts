@@ -1127,6 +1127,10 @@ export const logsSetting = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
 
 // ── Setup (the Setup Flight's public progress, cdc_ops.setup) ──────────────────────────
 
+/** A setup whose start ran its backfills in lanes. One that queued them says so in its row, and a
+ * queued table waits its turn, so the lane rule can't tell it hasn't started. To be replaced by
+ * the request's own state, read from cdc_ops.backfill_requests once the Flights publish it. */
+export const STARTED_IN_LANES = `coalesce(body -> 'progress' ->> 'queue', 'false') <> 'true'`;
 /** How many backfill lanes start runs: read_actions.BACKFILLS_IN_FLIGHT (a test holds them
  * equal). setupStatus groups start's tables into lanes the same way. */
 export const BACKFILLS_IN_FLIGHT = 2;
@@ -1157,6 +1161,7 @@ export const setupStatus = (f: Filters) => `
     SELECT source_id, from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]') AS tables
     FROM s
     WHERE (body ->> 'stop') = 'done' AND (body ->> 'code') IN ('start_ok', 'backfill_unconfirmed')
+      AND ${STARTED_IN_LANES}
       AND ((body ->> 'code') = 'backfill_unconfirmed'
            OR current_timestamp - TRY_CAST((body ->> 'at') AS TIMESTAMPTZ) >= INTERVAL 30 MINUTE)
   ), placed AS (
