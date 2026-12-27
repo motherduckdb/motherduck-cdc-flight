@@ -12,6 +12,9 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 
 - **Setup's status no longer suggests "Resync" where it is refused.** A backfill that never started, or a failed
   first copy, has no replica table: the status and the Dive now name the "Start first copy" action for those.
+- **The apply Flight's config gains two Flight ids** (`CDC_BACKFILL_FLIGHT_ID`, `CDC_MEMBERSHIP_FLIGHT_ID`),
+  which the next plan shows as an update. To follow a rename it now uses the baked "table-membership" id
+  instead of reading it from `cdc_ops.flights`.
 - **Why a backfill run failed.** `cdc_ops.backfill_runs` has a new `reason` column, NULL unless the run failed,
   that separates failures a later run may get past (such as `stalled` or `infra`) from ones it would meet again
   (such as `generation_failed` or `refused`). The values are in [docs/operations.md](docs/operations.md).

@@ -177,6 +177,26 @@ def test_the_read_carries_what_the_projection_compares(store):
     assert {"request_id", "state", "not_before", "updated_at"} <= row.keys()
 
 
+@pytest.mark.parametrize(
+    "waiting, statements",
+    [(False, 6), (True, 8)],
+    ids=["idle", "waiting"],
+)
+def test_the_wake_costs_this_many_statements_a_run(store, woken, monkeypatch, waiting, statements):
+    """Every apply run on the queue pays the idle count; two more when it starts a worker."""
+    if waiting:
+        ask(store, "public.a")
+    seen, execute = [], store.execute
+
+    def counting(statement, parameters=None):
+        seen.append(statement)
+        return execute(statement, parameters)
+
+    monkeypatch.setattr(store, "execute", counting)
+    woken()
+    assert len(seen) == statements, seen
+
+
 # The deploy ------------------------------------------------------------------------------------
 
 
