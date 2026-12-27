@@ -19,7 +19,7 @@ from deploy_golden import _host_key  # noqa: E402
 
 from cdc_flight import ops_schema  # noqa: E402
 from cdc_flight.deploy import deploy_flights as df  # noqa: E402
-from cdc_flight.deploy import deploy_store, inspection  # noqa: E402
+from cdc_flight.deploy import deploy_store, inspection, support  # noqa: E402
 from cdc_flight.deploy import source_inventory as si  # noqa: E402
 
 HOST_KEY = _host_key()
@@ -149,6 +149,13 @@ class World:
             df.MD(guard), deploy_store.Store(guard), list(sources), org=ORG, target=TARGET, **kw
         )
         return {s.source: s for s in found.sources}, found
+
+
+@pytest.fixture(autouse=True)
+def releases(monkeypatch):
+    """The fixtures' pins are releases this tool deploys, as its own is in life."""
+    for version in (PIN, TARGET):
+        monkeypatch.setitem(support.TIERS, version, support.DEPLOY)
 
 
 @pytest.fixture
@@ -563,7 +570,7 @@ def test_a_first_apply_that_recorded_nothing_is_unregistered(world):
 def test_a_commit_pin_is_reported(world):
     world.deploy("shop", **{f'package = "{t.SHA}"': f'package = "{t.SHA}"'})
     source = world.inventory()[0]["shop"]
-    assert si.COMMIT_PIN in codes(source)
+    assert si.COMMIT_PIN in codes(source) and source.desired is None
 
 
 def test_an_invalid_saved_file_leaks_nothing(world, caplog):
@@ -813,6 +820,26 @@ def test_the_secrets_compared_without_a_render_are_the_renders(world, ssh):
     src = df.load_source(world.path("shop", **replace))
     for command in src.commands():
         assert si._saved_secrets(src, command) == df.desired(src, command, {}, PIN).secrets
+
+
+@pytest.mark.parametrize("pin", ["0.9.0", "0.5.2"])
+def test_a_release_this_tool_doesnt_know_blocks_and_has_no_desired_file(world, pin):
+    world.deploy("shop", **{f'package = "{t.SHA}"': f'package = "{pin}"'})
+    source = world.inventory()[0]["shop"]
+    assert source.blocked and codes(source) == [si.UNKNOWN_RELEASE] and source.desired is None
+    [line] = si.problems(source)
+    assert (line.state, line.kind) == ("problem", "incompatible") and pin in line.summary
+
+
+def test_an_unknown_live_release_blocks_too(world):
+    world.deploy("shop")
+    flight = world.fake.flights_[world.id("shop", "apply")]
+    flight["versions"][-1]["requirements_txt"] = "motherduck-cdc-flight==0.9.0\n"
+    flight["summary"]["current_version"] += 1
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert si.UNKNOWN_RELEASE in codes(source) and source.desired is None
+    assert "inventory:ok" not in {line.code for line in si.problems(source)}
 
 
 def test_an_opted_out_flight_is_a_note_beside_ok(world):

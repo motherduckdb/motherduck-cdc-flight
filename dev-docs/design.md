@@ -252,6 +252,8 @@ and the owned Flights, under the rules above, and returns one result per source 
   can be older than the last apply (instance, runtime, secrets, config, `OWNER`, baked settings). Stubs
   aren't re-rendered for another release: this tool renders only its own code.
 - **Opt-outs are kept:** a leftover Flight of a command the file opts out of is noted and doesn't block.
+- **A release this tool doesn't know** (in no `support.py` tier, older or newer), in the file, the registry or
+  a live Flight, blocks: nothing is rendered for it and there is no desired file. A commit pin has none either.
 - **A recognised release** (`deploy/support.py`, 0.5.3 today) is never rendered. The schedule, status,
   instance, runtime, secret names and grantees are still compared, and an unrecorded version change still
   blocks; its config, `OWNER` and baked settings are reported as not compared, which never blocks. So for such a

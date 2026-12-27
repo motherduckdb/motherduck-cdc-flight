@@ -58,6 +58,7 @@ DRIFT = "drift"
 UNRECORDED = "unrecorded_change"
 OPTED_OUT = "opted_out"  # a leftover Flight of a command the file opts out of: never blocks
 NOT_COMPARED = "not_compared"  # a recognised release's settings: this tool can't render them
+UNKNOWN_RELEASE = "unknown_release"  # in no tier: inspect what is readable, change nothing
 UNREADABLE = "unknown"
 
 # The registry columns a result keeps (written_by is a user name, often an email).
@@ -314,9 +315,11 @@ def _saved_secrets(src, command):
     return tuple(sorted(secrets))
 
 
-def recognised_release(package):
-    """Whether this tool can inspect `package` but never renders it."""
-    return support.tier(package, origin.version()) == support.RECOGNISED
+def release_tier(package):
+    """`package`'s support tier for this tool, or None for a commit."""
+    if not build_flight.released(package):
+        return None
+    return support.tier(package, origin.version())
 
 
 def _compare(src, command, ids, row, listing, flight_id, problems):
@@ -366,7 +369,7 @@ def _compare(src, command, ids, row, listing, flight_id, problems):
             )
             if differs
         ]
-        if not recognised_release(src.package):
+        if release_tier(src.package) == support.DEPLOY:
             d = df.desired(src, command, ids, src.package)
             saved += [f"config {k}" for k in differing(d.config, now["config"])]
             wanted, live = baked(d.source_code), baked(now["source_code"])
@@ -411,7 +414,7 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
                 src = None
         if src is not None:
             src = dataclasses.replace(src, notify_flight=notify)
-            if recognised_release(package):
+            if release_tier(package) == support.RECOGNISED:
                 detail = f"settings not compared: this tool can't render release {package}"
                 problems.append(Problem(NOT_COMPARED, detail, blocks=False))
             if not build_flight.released(package):
@@ -515,6 +518,13 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
         state = UNKNOWN
     else:
         state = ABSENT
+    # Every release the source is at, by its file, registry and live Flights.
+    pins = {package, *(r.get("package") for r in mine), *(f.package for f in seen)}
+    for pin in sorted(p for p in pins if p and release_tier(p) == support.UNKNOWN):
+        detail = f"this tool doesn't know release {pin}"
+        problems.append(Problem(UNKNOWN_RELEASE, detail))
+    if any(p.code in (COMMIT_PIN, UNKNOWN_RELEASE) for p in problems):
+        desired = None  # nothing to deploy for a release this tool doesn't deploy from
     registered = tuple(
         {**{k: r.get(k) for k in REGISTERED}, "written_by_you": r.get("written_by") == listing.me}
         for r in mine
@@ -540,6 +550,12 @@ REPORTED = {
     DRIFT: (PROBLEM, DECISION, None),  # by field: _drift_step
     UNRECORDED: (PROBLEM, VERIFICATION, "check what changed, then " + _DEPLOY),
     OPTED_OUT: (NOTE, None, None),
+    UNKNOWN_RELEASE: (
+        PROBLEM,
+        INCOMPATIBLE,
+        "run this command with a tool that knows that release, or upgrade through an "
+        "intermediate release",
+    ),
     NOT_COMPARED: (UNCHECKED, VERIFICATION, "review every setting an upgrade changes"),
     UNREADABLE: (UNCHECKED, VERIFICATION, READ_AGAIN),
 }
