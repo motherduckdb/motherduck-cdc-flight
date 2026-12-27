@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.6.0, released 2026-12-27 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.6.1, released 2026-12-27 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -140,6 +140,13 @@ the replication slot to its WAL limit ([CHANGELOG.md](CHANGELOG.md), [docs/upgra
 - a new command, `cdc-flight-doctor`, prints one source's state from MotherDuck;
 - the package requires duckdb 2.0.1;
 - breaking, for source adapter authors: a type-mapping lookup requires `kind`.
+
+**0.6.1, released 2026-12-27:** a patch with no new release level; nothing changes on the source database
+([docs/upgrading.md](docs/upgrading.md#upgrading-to-061)):
+
+- the docs, the Flight charts, and the Dive's Agent guide and Help tab describe the rebuild queue;
+- fixed: after "add" adds a table but its backfill doesn't start (a source not yet on the rebuild queue), the next
+  step is "Start first copy" for a table with no replica table, and "Resync" for one that has a replica table.
 
 **Planned for a later release** (roadmap only: each needs a design first):
 
@@ -283,7 +290,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      `updated_at` column alone misses hard deletes, so it must never silently replace a resync of current
      state. A transaction-id cutoff must also handle in-flight transactions and wraparound, and a filtered
      read may not use an index.
-18. **Easier first-time setup** (0.5.0: the Setup Flight; 0.6.0: the stored backfill queue below). Upgrades are a single command since 0.3.0 (`cdc-flight-deploy`), but a
+18. **Easier first-time setup** (0.5.0: the Setup Flight; 0.6.0: the stored backfill queue below). Upgrades use one command, `cdc-flight-deploy`, since 0.3.0, run once per step (each source, the Setup Flight, the notifier, the Dive: [docs/upgrading.md](docs/upgrading.md)), but a
    first setup ([docs/setup-manual.md](docs/setup-manual.md)) still stops nine times for a person: server settings and a
    reboot, the DBA script's role part (and the `.env` line), the MotherDuck secrets, choosing the tables, the
    DBA script's second part, approving the Flights' plan, preflight and ingest, the backfills, and the
