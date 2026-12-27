@@ -406,7 +406,7 @@ def test_each_frozen_function_says_it_needs_a_kind(entry):
         "from cdc_flight.core.adapter import mapping as m\nm(None).kept\n",  # an alias
         "def f(adapter):\n    adapter.mapping(kind=None)\n",
         "from cdc_flight.core.adapter import mapping\nmapping('postgres').cast_sql\n",  # hard-coded
-        "from cdc_flight.core.apply.mirror import _types\n_types(LEGACY).duck_type\n",
+        "from cdc_flight.core.apply.mirror import _types\n_types(None).duck_type\n",
         "from cdc_flight.core.adapter import mapping\nlookup = mapping\n",  # a value reference
         "import functools\nfrom cdc_flight.core.apply.mirror import fold\nf = functools.partial(fold, x=1)\n",  # a partial
         "from cdc_flight.core.apply.mirror import fold\nfold(state, events, keys, names, float_keys=f)\n",  # no kind=
