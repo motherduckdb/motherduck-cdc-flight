@@ -92,7 +92,11 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   statement. What couldn't be read is unknown, not absent (a live source that can't be read
   leaves every source's mappings unknown, since it may inject some): an inspection made as anyone but the expected
   owner doesn't list that owner's Dive. `deploy_dive.problems` turns the result into report lines (`inspection.Problem`, codes starting `dive:`),
-  which name sources and commands, never a share, Flight id or user. No command prints it yet; `--apply` keeps its own
+  which name sources and commands, never a share, Flight id or user. `deploy_dive.planned` is the Dive's
+  step of an installation upgrade (`inspection.PlannedStep`): unchanged, update (naming source,
+  description or share), blocked where the deploy would refuse or remove buttons, or unknown.
+  The sources the same plan upgrades first don't block on their inputs. No command prints either
+  yet; `--apply` keeps its own
   checks, which cover the source Flights' rows and `--flights`.
 - **The Setup view reads only public progress.** The Setup Flight is one per org, so its
   registry row in `cdc_ops.flights` has `source_id = '*'`, like the Notifier's. `flightIn`
