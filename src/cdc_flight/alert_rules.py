@@ -28,6 +28,9 @@ RULES = {
     "apply_failing": (NOTIFY, 3.0, "runs"),
     "backfill_failed": (NOTIFY, None, None),
     "backfill_stalled": (NOTIFY, 60.0, "minutes"),
+    "backfill_blocked": (NOTIFY, None, None),
+    "backfill_not_progressing": (NOTIFY, 180.0, "minutes"),
+    "backfill_queue_stuck": (NOTIFY, 60.0, "minutes"),
     "replica_heartbeat": (NOTIFY, 3.0, "x heartbeat interval"),
     "replica_lag": (NOTIFY, 5.0, "minutes"),
     "replica_feedback_off": (NOTIFY, None, None),
@@ -141,6 +144,51 @@ HOLD_NEXT = {
         "dropped", "renamed", "replaced", "unpublished", "invalid_kind", "no_select", "no_key",
         "identity_not_full", "leaf_invalid", "publication_filter")},
 }  # fmt: skip
+
+
+# Why a queued rebuild is blocked: the request's reason_code -> (what happened, what to fix first;
+# "" when asking again is enough). The codes are core.backfill.queue_spec's failure codes that
+# block, and "refused"; alerts never show the request's free-text reason. A test holds the keys.
+QUEUE_REASONS = {
+    "copy_interrupted": ("the copy was interrupted", ""),
+    "connection_lost": (
+        "the copy lost its connection to the source",
+        "on a read replica, raise max_standby_streaming_delay",
+    ),
+    "data_error": (
+        "a value couldn't be written to the replica",
+        "open the backfill Flight's run log",
+    ),
+    "source_held": ("the source table is held", "fix the cause shown on the table"),
+    "key_changed": ("the table's key (replica identity) changed during the copy", ""),
+    "schema_changed": ("the table's columns changed during the copy", ""),
+    "needs_full_image": (
+        "an update needs the full old row",
+        "set REPLICA IDENTITY FULL on the source table",
+    ),
+    "out_of_memory": (
+        "the copy ran out of memory",
+        "give the backfill Flight a larger instance in your deploy file",
+    ),
+    "row_security": (
+        "row-level security stops the role from reading the whole table",
+        "grant the role BYPASSRLS or change the policy",
+    ),
+    "copy_too_long": (
+        "the copy can't finish within one run",
+        'give the backfill Flight a longer max runtime, or use "Start from log"',
+    ),
+    "kept_table_in_way": (
+        "a kept table in the mirror has the same name",
+        "rename or drop that table",
+    ),
+    "retention_expired": ("the changes it needed expired before it finished", ""),
+    "no_progress": ("repeated runs made no progress", "open the backfill Flight's run log"),
+    "refused": ("the table can't be rebuilt as it is", "see the reason on the table in the Dive"),
+    "other": ("the copy failed", "open the backfill Flight's run log"),
+}
+# A code this release doesn't know.
+QUEUE_REASON_UNKNOWN = ("it failed", "open the backfill Flight's run log")
 
 
 # Each writer's run statuses -> health (the Dive's STATUS_HEALTH, same values). A status not
