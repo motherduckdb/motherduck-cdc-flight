@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.5.3, released 2026-12-21 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.6.0, released 2026-12-27 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -126,6 +126,19 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
 - a table's initial copy, and each resync, reads `inet`, `character(n)` and `xml` columns, and domains over them
   or over `boolean`, in the change log's text form, so a change keyed on such a value finds the copied row;
   docs/upgrading.md has a query that finds the tables to resync.
+
+**0.6.0, released 2026-12-27:** the rebuild queue, schema changes without a resync, and protection against losing
+the replication slot to its WAL limit ([CHANGELOG.md](CHANGELOG.md), [docs/upgrading.md](docs/upgrading.md)):
+
+- table rebuilds are stored in a queue per source and run two at a time by default; a lost run is replaced, a
+  rebuild that can't succeed is blocked with its reason, and "Resync tables that need it" queues every table that
+  needs a resync (item 18);
+- some column type changes are followed without a resync once every Flight of a source runs 0.6.0;
+- ingest records the source's WAL position on each run, the Dive's WAL limit card shows how long an ingest outage
+  the slot survives, and new alerts warn before the slot is lost;
+- a new command, `cdc-flight-doctor`, prints one source's state from MotherDuck;
+- the package requires duckdb 2.0.1;
+- breaking, for source adapter authors: a type-mapping lookup requires `kind`.
 
 **Planned for a later release** (roadmap only: each needs a design first):
 
