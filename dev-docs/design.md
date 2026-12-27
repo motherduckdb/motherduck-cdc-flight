@@ -229,6 +229,12 @@ for planning an upgrade of a whole installation; no command calls it yet. Its ru
   or name, a route or a value of a file.
 - **Nothing private:** ids, releases, schedules, routes and secret names only.
 
+Each module also has a `planned()` returning `inspection.Planned`: `unchanged`, `update`, `create`, `blocked` or
+`unknown`, the digest of what this tool would deploy, the live version and fingerprint it was compared with,
+and the dependents. Setup is compared by content with `setup_flight.definition` and never bootstrapped; a newer
+release, or a Flight that isn't yours or isn't recorded, is `blocked`. The notifier's is `deploy_notifier.plan`,
+blocked where the file names another Flight than the deployed one, and `unknown` when its dependents are.
+
 ## Data model
 
 Three kinds of MotherDuck database, chosen so that every correctness-critical transaction writes exactly one of them: cdc_internal (change log, batch manifests, ingestion checkpoints, schema history, retention pins; shared across sources), one `<source>_mirror` database per source (mirror tables, apply checkpoints, generation state, fencing state), and cdc_ops (derived status for the Dive; eventually consistent).

@@ -379,6 +379,42 @@ def problems(found):
     return tuple(out)
 
 
+def planned(md, nf):
+    """What applying the notifier file would do (inspection.Planned): plan()'s step, blocked or
+    unknown where plan(), which looks by name, can't be trusted. Read only."""
+    found = inspect(md, nf)
+
+    def result(action, reason=None, **more):
+        return inspection.Planned(
+            action, reason, flight_id=found.flight_id, dependents=found.dependents, **more
+        )
+
+    flight = "the notifier Flight"
+    if found.state == inspection.UNKNOWN:
+        if found.facts.get("duplicates"):
+            return result(inspection.BLOCKED, f"more than one Flight has {flight}'s name")
+        return result(inspection.UNKNOWN, f"couldn't tell whether {flight} exists")
+    if found.dependents is None:
+        return result(inspection.UNKNOWN, f"couldn't read which sources start {flight}")
+    if "name" in found.facts.get("differs", ()):
+        return result(
+            inspection.BLOCKED,
+            "the notifier file names another Flight than the deployed notifier",
+        )
+    try:
+        step = plan(md, nf)
+        state = None
+        if step.flight_id:
+            summary, live = md.state(step.flight_id)
+            state = inspection.before(summary, df.observed(summary, live))
+        content = df.content(desired(nf))
+    except (Exception, SystemExit) as exc:
+        return result(inspection.UNKNOWN, f"couldn't plan {flight} ({type(exc).__name__})")
+    if step.action == "REFUSE":
+        return result(inspection.BLOCKED, step.reason, content=content, before=state)
+    return result(step.action, content=content, before=state, changes=tuple(step.fields))
+
+
 def main(argv=None, md=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("file", type=Path)
