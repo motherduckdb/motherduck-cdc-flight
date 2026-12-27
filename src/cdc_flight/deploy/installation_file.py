@@ -46,7 +46,7 @@ class Installation:
     region: str | None = None
     database: str = DEFAULT_DATABASE
     ops_database: str = "cdc_ops"
-    # {source id: a source TOML to use when there is no usable stored revision}
+    # {source id: a source TOML to use when there is no stored revision}
     overrides: dict = dataclasses.field(default_factory=dict, repr=False)
     setup: Component = Component()
     notifier: Component = Component()

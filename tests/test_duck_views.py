@@ -167,6 +167,7 @@ NOT_DUCKDB = {
     "tests/test_source_kind.py": {"log"},
     "tests/test_sql_fold_e2e.py": {"self.log"},
     "tests/test_table_hold.py": {"log"},
+    "tests/test_source_inventory.py": {"df.MD(guard)"},  # the registry writer
     "tests/test_unit_keys.py": {"log"},
     "tests/test_unit_lifecycle.py": {"fresh"},
     "tests/test_unit_store.py": {"log"},
