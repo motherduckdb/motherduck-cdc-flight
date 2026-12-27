@@ -34,7 +34,6 @@ import duckdb
 from cdc_flight.core.actions import membership
 from cdc_flight.core.actions.action_base import (
     EXIT,
-    QUEUE_WORKER_CONFIG,
     InputError,
     Refused,
     Spec,
@@ -55,7 +54,7 @@ from cdc_flight.core.actions.action_base import (
 )
 from cdc_flight.core.actions.action_base import refusal as refusal_line
 from cdc_flight.core.apply.apply import Apply
-from cdc_flight.core.backfill import queue
+from cdc_flight.core.backfill import queue, queue_spec
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.ops import ops
@@ -552,7 +551,7 @@ def _queue_backfill(apply, inputs, result, run_id, owner, trigger, run, *, actor
     note = QUEUED_NOTE["already_running" if item.outcome == "already_running" else "queued"]
     extra = {}
     try:
-        started, number = trigger(owner.backfill_flight, dict(QUEUE_WORKER_CONFIG))
+        started, number = trigger(owner.backfill_flight, dict(queue_spec.WORKER_CONFIG))
     except Exception as exc:
         run.step("trigger", "failed", flight="backfill", error=type(exc).__name__)
         # A running backfill needs no start, so its failure is nothing to report.

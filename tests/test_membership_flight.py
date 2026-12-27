@@ -16,8 +16,10 @@ from dataclasses import replace
 import pytest
 from flight_stub import BACKFILL_FLIGHT, assert_stub_ok, stub_env, stub_for
 from test_action_flight import OWNER_ONLY, SHIM, FakeCon, Trigger
+from test_actions_queue_worker import start_backfill
 from test_actions_spec import enveloped
 from test_backfill import drive
+from test_backfill_worker import Flight
 from test_explainer import branches, drift
 from test_phase2 import Harness
 from test_schema_cases import CASES, schema_source  # noqa: F401 (fixture)
@@ -836,7 +838,11 @@ def new_published_table(schema_source):  # noqa: F811
 
 @LOCAL
 @PG
-def test_add_with_the_queue_stores_the_request_and_starts_one_run(stores, schema_source):  # noqa: F811
+def test_add_with_the_queue_stores_the_request_and_starts_one_run(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+):
     queue_on(schema_source)
     table = new_published_table(schema_source)
     preview = dry(schema_source, action="add", table=table)
@@ -846,6 +852,10 @@ def test_add_with_the_queue_stores_the_request_and_starts_one_run(stores, schema
     assert done["detail"].endswith("the table's backfill is queued"), done
     assert trigger.calls == [(BACKFILL_FLIGHT, {"CDC_BACKFILL_WORKER": "1"})]
     assert queued(schema_source, table) == [("queued", "first_copy", preview)]
+    _, ingest, log, _, apply = schema_source
+    backfill = Backfill(apply.con, apply.config, adapter=PostgresAdapter())
+    start_backfill(Flight(backfill, ingest, log), trigger.calls[0][1], monkeypatch)
+    assert [r[0] for r in queued(schema_source, table)] != ["queued"]
 
 
 @LOCAL
