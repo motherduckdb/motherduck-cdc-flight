@@ -225,8 +225,8 @@ DEFAULT_NAME = "cdc-notifier"
 
 
 def _dependents(md, rows, flight_id, problems):
-    """The sources whose live Flights bake `flight_id` for their immediate kicks; None when
-    any of them can't be read."""
+    """The sources whose Flights, as cdc_ops.flights records them, bake `flight_id` live for
+    their immediate kicks; None when any of them can't be read."""
     out, complete = set(), rows is not None
     for row in rows or ():
         source, command, source_flight = row["source_id"], row["command"], row["flight_id"]
@@ -245,7 +245,8 @@ def _dependents(md, rows, flight_id, problems):
 def inspect(md, nf=None, database=None):
     """The notifier Flight as it is, read only (inspection.Component). `md`:
     deploy_flights.MD. `nf`: the notifier file, when the owner has it; then the facts say
-    whether the live Flight matches it. Secrets are named, never read; addresses and the
+    whether the live Flight matches it. "absent" assumes the caller can see the database of
+    cdc_ops.flights: one it can't see reads as one that isn't there. Secrets are named, never read; addresses and the
     Dive link are left out."""
     database = database or (nf.database if nf else notifier.DATABASE)
     problems = inspection.Problems()
@@ -262,6 +263,8 @@ def inspect(md, nf=None, database=None):
     if nf:
         facts["file_fingerprint"] = df.content(desired(nf))
     if found.state == inspection.PRESENT:
+        # plan() refuses a notifier with grantees: it is owner-only.
+        facts["grantees"] = problems.read("its grantees", lambda: md.grantees(found.flight_id))
         current = problems.read(
             "the Flight's version", lambda: df.observed(*md.state(found.flight_id))
         )
@@ -274,6 +277,8 @@ def inspect(md, nf=None, database=None):
             )
             if nf:
                 differs = df.differences(desired(nf), current)
+                if found.name != nf.name:  # plan() looks by name: it would create another
+                    differs = ["name", *differs]
                 facts.update(matches_file=not differs, differs=tuple(differs))
         dependents = _dependents(md, rows, found.flight_id, problems)
     elif found.state == inspection.UNKNOWN:

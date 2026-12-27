@@ -1,6 +1,7 @@
 """The read-only inspection of the Setup and notifier Flights (deploy/inspection.py): no
 write, Flight start, registration or bootstrap, and a failed read is "unknown"."""
 
+import dataclasses
 import json
 
 import duckdb
@@ -142,6 +143,35 @@ def test_the_notifier_facts_dependents_and_no_private_value(tmp_path):
     shown = json.dumps(found.facts, default=str)
     for private in ("CDC_ALERT_EMAIL_TO", "CDC_ALERT_DIVE_URL", "smtp"):
         assert private not in shown
+
+
+def test_a_renamed_file_does_not_match(tmp_path):
+    md = ReadOnly()
+    notify = deployed_notifier(md, notifier_file(tmp_path))
+    md.freeze()
+    renamed = dataclasses.replace(notifier_file(tmp_path), name="ops-notifier")
+    found = dn.inspect(md, renamed)
+    assert (found.state, found.flight_id) == (inspection.PRESENT, notify)
+    assert not found.facts["matches_file"] and found.facts["differs"] == ("name",)
+
+
+def test_a_deployed_flight_behind_an_unreadable_registry(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    notify, setup = deployed_notifier(md, nf), setup_deployed(md)
+    md.freeze()
+    md.broken.add("registry")
+    for found, fid in ((dn.inspect(md, nf), notify), (setup_cli.inspect(md), setup)):
+        assert (found.state, found.flight_id) == (inspection.PRESENT, fid)
+        said = " | ".join(found.problems)
+        assert "found by its name only" in said and "records" not in said
+
+
+def test_grantees_are_reported(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    md.grants[deployed_notifier(md, nf)] = 2
+    assert dn.inspect(md.freeze(), nf).facts["grantees"] == 2
 
 
 def test_a_changed_file_and_an_unreadable_source(tmp_path):

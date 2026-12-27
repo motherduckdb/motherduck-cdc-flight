@@ -219,8 +219,9 @@ for planning an upgrade of a whole installation; no command calls it yet. Its ru
 
 - **Read only.** No bootstrap (which creates or updates the Setup Flight before its run), no create or update,
   no registry write, no Flight start.
-- **A failed read is `unknown`,** never absent or healthy.
-- **Dependents:** the sources whose live Flights bake the notifier's id; the sources the Setup Flight has a row
+- **A failed read is `unknown`,** never absent or healthy. One limit: a `cdc_ops` this user can't see reads as
+  one that isn't there, so `absent` assumes the caller can see it.
+- **Dependents:** the sources whose Flights, as `cdc_ops.flights` records them, bake the notifier's id; the sources the Setup Flight has a row
   for in `cdc_ops.setup`. `None` means they couldn't all be read.
 - **Not read:** the Setup Flight's visibility, which only the share's access records.
 - **Nothing private:** ids, releases, schedules, routes and secret names only.
