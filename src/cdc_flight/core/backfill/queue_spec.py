@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from types import MappingProxyType
 from typing import Literal
 
 State = Literal["queued", "running", "retry_wait", "cancelling", "blocked", "complete", "cancelled"]
@@ -123,6 +124,11 @@ CLAIM_SECONDS = 900
 ORPHAN_SECONDS = 30 * 60
 # Closed requests and batches are deleted after this.
 KEEP_DAYS = 30
+
+# The config that starts the backfill Flight as a queue worker, to take the next request:
+# what every caller that has just enqueued passes (the Flight refuses a run naming neither a
+# table nor this).
+WORKER_CONFIG: Mapping[str, str] = MappingProxyType({"CDC_BACKFILL_WORKER": "1"})
 
 # Added to `generations` for the queue: the request that started or adopted it, why it ended
 # (queue_spec's failure codes), and a cancel asked of its worker.
