@@ -458,10 +458,11 @@ it is `present`, `absent`, `deleted` or `unknown` (it couldn't be read), and say
 what kind of step it needs: `retry` (it may clear on another run), `verification` (check something),
 `incompatible` (releases or versions don't match) or `decision` (you choose what to do).
 
-It also looks at the "Setup" Flight and the notifier when the file marks them `managed` or
-`inspect-only` (for the notifier, give `file` to compare the Flight with it): one that isn't there is a
-problem. It doesn't inspect the Dive yet: a `managed` or `inspect-only` Dive is reported `unchecked`,
-so the exit code is then 3 at best. It changes nothing. Its
+For each source it also compares the live Flights with what was last deployed (the saved deploy file,
+or the `file` you give under `[source.<id>]` when none was saved), so a change made by hand shows.
+It looks at the "Setup" Flight, the notifier and the Dive when the file marks them `managed` or
+`inspect-only` (for the notifier, give `file` to compare the Flight with it; for the Dive, its `title`
+and `share`): one that isn't there is a problem. It changes nothing. Its
 `--json` output has its own version (`"installation": 1`); the `--source` output is unchanged.
 
 ## Deploying

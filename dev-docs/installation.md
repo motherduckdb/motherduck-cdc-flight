@@ -67,7 +67,9 @@ separate and unchanged.
 
 `shared`: Setup and the notifier, when `managed` or `inspect-only`, take their `state` and checks from
 `setup_cli.inspect`/`problems` and `deploy_notifier.inspect`/`problems` (the notifier file is compared when
-`file` is given); listed but not found is a `decision` problem. The Dive is `unchecked` until it has the same.
+`file` is given); listed but not found is a `decision` problem. The Dive takes its lines from
+`deploy_dive.inspect`/`problems` (it needs `title` and `share`). Each source's checks end with
+`source_inventory.problems` of its inventory, and `shared_problems` fills the envelope's top `checks`.
 
 Its tests run on a connection that executes only single SELECTs naming an allowed `md_` function
 (`tests/readonly_connection.py`), since a SELECT can start a Flight.

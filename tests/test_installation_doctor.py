@@ -13,9 +13,11 @@ from readonly_connection import ReadOnlyQueries
 from test_deploy_notifier import FILE, write
 from test_doctor import _clock, db, healthy  # noqa: F401 (fixtures)
 from test_inspection import ReadOnly, deployed_notifier, registered
+from test_source_inventory import Guard, World
 
 from cdc_flight.core.ops import doctor, doctor_cli
-from cdc_flight.deploy import deploy_notifier, installation_file
+from cdc_flight.deploy import deploy_flights as df
+from cdc_flight.deploy import deploy_notifier, installation_file, origin, source_inventory, support
 from cdc_flight.deploy import installation_doctor as report
 
 DESCRIPTOR = """
@@ -39,6 +41,21 @@ def installation(text=DESCRIPTOR):
     return installation_file.load_text(text, "/base")
 
 
+REAL_INVENTORY = source_inventory.inventory
+
+
+@pytest.fixture(autouse=True)
+def clean_inventory(monkeypatch):
+    """The stand-in database holds no Flights or saved files: each source compares clean.
+    The wiring to the real inventory has its own tests (REAL_INVENTORY)."""
+
+    def inventory(md, store, sources, **kwargs):
+        found = [source_inventory.SourceInventory(s, "present", False) for s in sources]
+        return source_inventory.Inventory(tuple(found))
+
+    monkeypatch.setattr(source_inventory, "inventory", inventory)
+
+
 @pytest.fixture
 def seen(db):  # noqa: F811
     healthy(db)
@@ -51,6 +68,10 @@ def seen(db):  # noqa: F811
         "INSERT INTO databases VALUES ('cdc_internal', 'motherduck'), ('cdc_ops', 'motherduck')"
     )
     db.con.execute("CREATE MACRO MD_ALL_DATABASES() AS TABLE SELECT * FROM databases")
+    if not db.con.execute(
+        "SELECT 1 FROM duckdb_databases() WHERE database_name = 'cdc_internal'"
+    ).fetchone():  # the command's connect() attaches it
+        db.con.execute("ATTACH ':memory:' AS cdc_internal")
     guarded = ReadOnlyQueries(db.con)
     yield guarded
     assert guarded.refused == []
@@ -69,10 +90,10 @@ def test_the_envelope(seen):
     assert (source["source"], source["state"]) == ("s", "present")
     assert {tuple(c) for c in source["checks"]} == {("id", "state", "summary", "next_step", "kind")}
     assert {c["kind"] for c in source["checks"] if c["state"] in ("ok", "note")} == {None}
-    assert [(p["component"], p["mode"], len(p["checks"])) for p in out["shared"]] == [
-        ("setup", "unspecified", 0),
-        ("notifier", "unspecified", 0),
-        ("dive", "managed", 1),
+    assert [(p["component"], p["mode"], bool(p["checks"])) for p in out["shared"]] == [
+        ("setup", "unspecified", False),
+        ("notifier", "unspecified", False),
+        ("dive", "managed", True),
     ]
     assert any("by name" in line for line in out["unchecked"])
 
@@ -95,7 +116,9 @@ def test_source_states(seen, db):  # noqa: F811
     ]
     assert report.exit_code(out) == 2
     missing = out["sources"][2]["checks"]
-    assert [(c["state"], c["kind"]) for c in missing] == [("problem", "verification")]
+    assert [(c["state"], c["kind"]) for c in missing if not c["id"].startswith("inventory:")] == [
+        ("problem", "verification")
+    ]
 
 
 def test_a_failed_read_is_unknown_never_absent(seen, monkeypatch):
@@ -258,7 +281,9 @@ def test_each_source_has_its_mirror_attached(tmp_path, monkeypatch, seen):
     two = DESCRIPTOR.replace('["s"]', '["s", "other"]')
     run_command(tmp_path, monkeypatch, execute, two)
     # the first source's mirror is connect()'s; the rest are attached here
-    assert attached == ["ATTACH IF NOT EXISTS 'md:other_mirror' AS \"other_mirror\""]
+    assert [sql for sql in attached if "_mirror" in sql] == [
+        "ATTACH IF NOT EXISTS 'md:other_mirror' AS \"other_mirror\""
+    ]
 
 
 def test_a_failed_identity_read_names_only_its_type(tmp_path, monkeypatch):
@@ -339,3 +364,55 @@ def test_the_real_md_reads_of_the_inspection_are_read_only(seen, db, tmp_path): 
     # cdc_ops records a notifier the empty listing doesn't show: unknown, never absent.
     assert [shared(out, n)["state"] for n in ("setup", "notifier")] == ["absent", "unknown"]
     assert any("MD_LIST_FLIGHTS" in sql for sql in seen.ran)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    for version in ("0.0.1", "0.0.2"):
+        monkeypatch.setitem(support.TIERS, version, support.DEPLOY)
+    monkeypatch.setattr(origin, "version", lambda: "0.0.2")
+    monkeypatch.setattr(source_inventory, "inventory", REAL_INVENTORY)
+    built = World(tmp_path)
+    yield built
+    built.con.close()
+
+
+def compared(world):
+    guard = Guard(world.con)
+    installed = installation(
+        '[installation]\norg = "my-org"\nowner = "owner"\nsources = ["shop"]\n'
+    )
+    return report._inventory(guard, installed, df.MD(guard))
+
+
+def test_each_source_gets_its_inventory_lines(world):
+    world.deploy("shop")
+    sources, shared_lines = compared(world)
+    assert [(c["id"], c["state"]) for c in sources["shop"]] == [("inventory:ok", "ok")]
+    assert shared_lines == []
+    fid = world.id("shop", "apply")
+    world.fake.flights_[fid]["summary"]["schedule_cron"] = "0 0 * * *"
+    world.sync()
+    lines = compared(world)[0]["shop"]
+    assert {c["state"] for c in lines} == {"problem"}
+    assert all(c["id"].startswith("inventory:") and c["next_step"] and c["kind"] for c in lines)
+    assert str(fid) not in json.dumps(lines)
+
+
+def test_an_inventory_that_fails_is_unchecked_for_every_source(world, monkeypatch):
+    def broken(*args, **kwargs):
+        raise duckdb.IOException("private-share-ref")
+
+    monkeypatch.setattr(source_inventory, "inventory", broken)
+    sources, _ = compared(world)
+    (line,) = sources["shop"]
+    assert line["state"] == "unchecked" and "IOException" in line["summary"]
+    assert "private-share-ref" not in line["summary"]
+
+
+def test_a_dive_without_a_title_and_share_is_unchecked(seen):
+    out = report.report(
+        seen, installation(DESCRIPTOR.split("[dive]")[0] + '[dive]\nmode = "inspect-only"\n')
+    )
+    (check,) = shared(out, "dive")["checks"]
+    assert check["state"] == "unchecked" and "title and share" in check["summary"]
