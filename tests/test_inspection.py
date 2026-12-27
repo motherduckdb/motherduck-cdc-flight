@@ -1,0 +1,238 @@
+"""The read-only inspection of the Setup and notifier Flights (deploy/inspection.py): no
+write, Flight start, registration or bootstrap, and a failed read is "unknown"."""
+
+import dataclasses
+import json
+
+import duckdb
+import pytest
+from test_deploy_flights import FakeMD
+from test_deploy_notifier import FILE, write
+
+from cdc_flight.core.runtime import chain
+from cdc_flight.deploy import deploy_dive, inspection, setup_cli, setup_flight
+from cdc_flight.deploy import deploy_flights as df
+from cdc_flight.deploy import deploy_notifier as dn
+
+WRITES = ("create", "update", "register", "record_releases", "install_alerts_view")
+
+
+class ReadOnly(FakeMD):
+    """FakeMD after its fixtures are built: every write fails the test."""
+
+    def __init__(self):
+        super().__init__(secrets=("cdc_alerts",))
+        self.rows, self.sources = [], []
+        self.broken = set()  # reads that fail
+
+    def _read(self, what):
+        if what in self.broken:
+            raise RuntimeError("boom: md:secret_host")
+
+    def flight_registry(self, database="cdc_ops"):
+        self._read("registry")
+        return list(self.rows)
+
+    def setup_sources(self, database="cdc_ops"):
+        self._read("setup_sources")
+        return list(self.sources)
+
+    def flights(self, owner_only):
+        self._read("flights")
+        return super().flights(owner_only)
+
+    def state(self, fid):
+        self._read(fid)
+        return super().state(fid)
+
+    def freeze(self):
+        def refuse(*args, **kwargs):
+            pytest.fail("an inspection wrote")
+
+        for name in WRITES:
+            setattr(self, name, refuse)
+        return self
+
+
+def registered(source, command, flight_id):
+    return dict(source_id=source, command=command, flight_id=flight_id)
+
+
+def notifier_file(tmp_path):
+    return dn.load(write(tmp_path, FILE))
+
+
+def deployed_notifier(md, nf, owner=None):
+    d = dn.desired(nf)
+    fid = md.add(
+        d.name,
+        owner=owner,
+        source_code=d.source_code,
+        requirements_txt=d.requirements_txt,
+        config=dict(d.config),
+        flight_secret_names=list(d.secrets),
+        instance_type=d.instance,
+        max_runtime_sec=d.max_runtime_sec,
+        metadata={"chart": d.chart},
+    )
+    md.flights_[fid]["summary"].update(schedule_cron=d.schedule, schedule_status="ACTIVE")
+    md.rows.append(registered("*", "notify", fid))
+    return fid
+
+
+def source_flight(md, source, notify_id):
+    fid = md.add(f"cdc-{source}-apply", config={chain.NOTIFY_KEY: notify_id})
+    md.rows.append(registered(source, "apply", fid))
+    return fid
+
+
+def setup_deployed(md, owner=None, version="0.6.0"):
+    d = setup_flight.definition(version, version)
+    fid = md.add(d.name, owner=owner, source_code=d.source_code, config=dict(d.config))
+    md.rows.append(registered("*", "setup", fid))
+    return fid
+
+
+def test_missing_optional_components_are_absent(tmp_path):
+    md = ReadOnly().freeze()
+    for found in (dn.inspect(md, notifier_file(tmp_path)), setup_cli.inspect(md)):
+        assert found.state == inspection.ABSENT and found.flight_id is None
+        assert found.problems == () and found.dependents == ()
+
+
+@pytest.mark.parametrize("failing", ["registry", "flights"])
+def test_a_failed_read_is_unknown_never_absent(tmp_path, failing):
+    md = ReadOnly().freeze()
+    md.broken.add(failing)
+    notifier, setup = dn.inspect(md, notifier_file(tmp_path)), setup_cli.inspect(md)
+    assert notifier.dependents is None  # not knowing the Flight, not knowing who uses it
+    for found in (notifier, setup):
+        assert found.state == inspection.UNKNOWN, found
+        assert any("RuntimeError" in p for p in found.problems)
+        assert "secret_host" not in repr(found)
+
+
+def test_an_inaccessible_owner_is_reported_without_its_facts(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    notify = deployed_notifier(md, nf, owner="someone_else")
+    setup = setup_deployed(md, owner="someone_else")
+    md.freeze()
+    md.broken |= {notify, setup}
+    for found in (dn.inspect(md, nf), setup_cli.inspect(md)):
+        assert found.state == inspection.PRESENT and found.owned is False, found
+        assert "release" not in found.facts and "schedule" not in found.facts
+        assert any("version" in p for p in found.problems)
+        assert "someone_else" not in repr(found)
+
+
+def test_the_notifier_facts_dependents_and_no_private_value(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    notify = deployed_notifier(md, nf)
+    source_flight(md, "billing", notify)
+    source_flight(md, "orders", "another-id")
+    md.freeze()
+    found = dn.inspect(md, nf)
+    assert (found.state, found.flight_id, found.owned) == (inspection.PRESENT, notify, True)
+    assert found.facts["matches_file"] and found.facts["recognised"]
+    assert found.facts["routes"] == nf.config["CDC_ALERT_ROUTES"]
+    assert found.facts["schedule"] == nf.schedule
+    assert found.facts["secrets"] == (nf.secret,)
+    assert found.dependents == ("billing",) and found.problems == ()
+    shown = json.dumps(found.facts, default=str)
+    for private in ("CDC_ALERT_EMAIL_TO", "CDC_ALERT_DIVE_URL", "smtp"):
+        assert private not in shown
+
+
+def test_a_renamed_file_does_not_match(tmp_path):
+    md = ReadOnly()
+    notify = deployed_notifier(md, notifier_file(tmp_path))
+    md.freeze()
+    renamed = dataclasses.replace(notifier_file(tmp_path), name="ops-notifier")
+    found = dn.inspect(md, renamed)
+    assert (found.state, found.flight_id) == (inspection.PRESENT, notify)
+    assert not found.facts["matches_file"] and found.facts["differs"] == ("name",)
+
+
+def test_a_deployed_flight_behind_an_unreadable_registry(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    notify, setup = deployed_notifier(md, nf), setup_deployed(md)
+    md.freeze()
+    md.broken.add("registry")
+    for found, fid in ((dn.inspect(md, nf), notify), (setup_cli.inspect(md), setup)):
+        assert (found.state, found.flight_id) == (inspection.PRESENT, fid)
+        said = " | ".join(found.problems)
+        assert "found by its name only" in said and "records" not in said
+
+
+def test_grantees_are_reported(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    md.grants[deployed_notifier(md, nf)] = 2
+    assert dn.inspect(md.freeze(), nf).facts["grantees"] == 2
+
+
+def test_a_changed_file_and_an_unreadable_source(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    notify = deployed_notifier(md, nf)
+    md.flights_[notify]["summary"]["schedule_cron"] = "*/10 * * * *"
+    broken = source_flight(md, "billing", notify)
+    md.freeze()
+    md.broken.add(broken)
+    found = dn.inspect(md, nf)
+    assert not found.facts["matches_file"] and found.facts["differs"] == ("schedule",)
+    assert found.dependents is None  # one source couldn't be read: not "no dependents"
+
+
+def test_setup_reports_its_release_and_the_sources_it_set_up():
+    md = ReadOnly()
+    fid = setup_deployed(md, version="0.5.3")
+    md.sources = ["billing", "orders"]
+    md.freeze()
+    found = setup_cli.inspect(md)
+    assert (found.state, found.flight_id, found.owned) == (inspection.PRESENT, fid, True)
+    assert found.facts["release"] == "0.5.3" and found.facts["setup_stub"]
+    assert found.facts["visibility"] == inspection.UNKNOWN
+    assert found.dependents == ("billing", "orders") and found.problems == ()
+
+
+def test_an_unregistered_or_duplicated_flight_is_not_called_absent():
+    md = ReadOnly()
+    fid = setup_deployed(md)
+    md.rows.clear()
+    md.freeze()
+    found = setup_cli.inspect(md)
+    assert (found.state, found.flight_id) == (inspection.PRESENT, fid) and found.problems
+    md.add(setup_flight.NAME)
+    assert setup_cli.inspect(md).state == inspection.UNKNOWN
+
+
+class Recorded:
+    """A local DuckDB connection that fails anything but a SELECT."""
+
+    def __init__(self, con):
+        self.con = con
+
+    def execute(self, statement, params=()):
+        assert statement.lstrip().startswith("SELECT"), statement
+        return self.con.execute(statement, params)
+
+
+def test_the_motherduck_reads_only_select(tmp_path):
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute(
+            "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name, "
+            "package_version, written_at, schedule) "
+            "VALUES ('*', 'setup', 'f1', 'cdc-setup', '0.6.0', now(), 'none')"
+        )
+        con.execute("INSERT INTO cdc_ops.main.setup VALUES ('shop', '{}', now(), 'x')")
+        md = df.MD(Recorded(con))
+        (row,) = md.flight_registry()
+        assert (row["source_id"], row["command"], row["flight_id"]) == ("*", "setup", "f1")
+        assert row["package_version"] == "0.6.0" and row["schedule"] == "none"
+        assert md.setup_sources() == ["shop"]
