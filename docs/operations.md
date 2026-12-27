@@ -454,8 +454,10 @@ it is `present`, `absent`, `deleted` or `unknown` (it couldn't be read), and say
 what kind of step it needs: `retry` (it may clear on another run), `verification` (check something),
 `incompatible` (releases or versions don't match) or `decision` (you choose what to do).
 
-It doesn't inspect the "Setup" Flight, the notifier or the Dive yet: one the file marks `managed` or
-`inspect-only` is reported `unchecked`, so the exit code is then 3 at best. It changes nothing. Its
+It also looks at the "Setup" Flight and the notifier when the file marks them `managed` or
+`inspect-only` (for the notifier, give `file` to compare the Flight with it): one that isn't there is a
+problem. It doesn't inspect the Dive yet: a `managed` or `inspect-only` Dive is reported `unchecked`,
+so the exit code is then 3 at best. It changes nothing. Its
 `--json` output has its own version (`"installation": 1`); the `--source` output is unchanged.
 
 ## Deploying

@@ -229,6 +229,12 @@ for planning an upgrade of a whole installation; no command calls it yet. Its ru
   or name, a route or a value of a file.
 - **Nothing private:** ids, releases, schedules, routes and secret names only.
 
+Each module also has a `planned()` returning `inspection.PlannedStep`: `unchanged`, `update`, `create`, `blocked` or
+`unknown`, the digest of what this tool would deploy, the live version and fingerprint it was compared with,
+and the dependents. Setup is compared by content with `setup_flight.definition` and never bootstrapped; a newer
+release, or a Flight that isn't yours or isn't recorded, is `blocked`. The notifier's is `deploy_notifier.plan`,
+blocked where the file names another Flight than the deployed one, and `unknown` when its dependents are.
+
 ### Source inventory
 
 `deploy/source_inventory.py`'s `inventory()` does the same for an explicit list of sources; no command calls
@@ -252,6 +258,16 @@ and the owned Flights, under the rules above, and returns one result per source 
   can be older than the last apply (instance, runtime, secrets, config, `OWNER`, baked settings). Stubs
   aren't re-rendered for another release: this tool renders only its own code.
 - **Opt-outs are kept:** a leftover Flight of a command the file opts out of is noted and doesn't block.
+- **A release this tool doesn't know** (in no `support.py` tier, older or newer), in the file, the registry or
+  a live Flight, blocks: nothing is rendered for it and there is no desired file. A commit pin has none either.
+- **A recognised release** (`deploy/support.py`, 0.5.3 today) is never rendered. The schedule, status,
+  instance, runtime, secret names and grantees are still compared, and an unrecorded version change still
+  blocks; its config, `OWNER` and baked settings are reported as not compared, which never blocks. So for such a
+  release a saved file older than the last apply isn't caught by those settings: an upgrade plan has to show
+  every setting it changes on each live Flight.
+- **Report lines:** `problems()` turns one source's result, and `shared_problems()` the reads and unselected
+  sources beside them, into `inspection.Problem` lines, one per code and command, as the shared Flights'
+  inspections do. They name commands and settings, never a Flight id or name or a value of a file.
 
 ## Data model
 
