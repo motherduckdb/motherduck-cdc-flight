@@ -236,3 +236,99 @@ def test_the_motherduck_reads_only_select(tmp_path):
         assert (row["source_id"], row["command"], row["flight_id"]) == ("*", "setup", "f1")
         assert row["package_version"] == "0.6.0" and row["schedule"] == "none"
         assert md.setup_sources() == ["shop"]
+
+
+def codes(problems):
+    return {p.code: p.state for p in problems}
+
+
+def every_problem(found, problems):
+    for p in problems:
+        actionable = p.state in (inspection.PROBLEM, inspection.UNCHECKED)
+        assert bool(p.next_step) == bool(p.kind) == actionable, p
+        for private in (found.flight_id, "someone_else", "CDC_ALERT", "cdc_alerts", "secret_host"):
+            assert not private or private not in p.summary + (p.next_step or ""), p
+    return codes(problems)
+
+
+def test_problems_of_components_in_order(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    deployed_notifier(md, nf)
+    setup_deployed(md, version="0.6.0")
+    md.freeze()
+    for module, found, kind in (
+        (dn, dn.inspect(md, nf), "notifier"),
+        (setup_cli, setup_cli.inspect(md), "setup"),
+    ):
+        got = every_problem(found, module.problems(found))
+        assert got[f"{kind}:ok"] == inspection.OK, got
+
+
+def test_problems_of_absent_unknown_and_duplicated(tmp_path):
+    md = ReadOnly().freeze()
+    nf = notifier_file(tmp_path)
+    assert codes(dn.problems(dn.inspect(md, nf))) == {"notifier:absent": "note"}
+    assert codes(setup_cli.problems(setup_cli.inspect(md))) == {"setup:absent": "note"}
+    md.broken.add("flights")
+    for module, found in ((dn, dn.inspect(md, nf)), (setup_cli, setup_cli.inspect(md))):
+        assert "unchecked" in every_problem(found, module.problems(found)).values()
+    md.broken.clear()
+    md.add(setup_flight.NAME), md.add(setup_flight.NAME), md.add(nf.name), md.add(nf.name)
+    assert codes(dn.problems(dn.inspect(md, nf))) == {"notifier:duplicates": "problem"}
+    got = codes(setup_cli.problems(setup_cli.inspect(md)))
+    assert got == {"setup:duplicates": "problem"}
+
+
+def test_problems_an_owner_has_to_act_on(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    notify = deployed_notifier(md, nf, owner="someone_else")
+    md.grants[notify] = 1
+    setup_deployed(md, version="9.0.0")
+    md.freeze()
+    found = dn.inspect(md, dataclasses.replace(nf, name="ops-notifier"))
+    got = every_problem(found, dn.problems(found))
+    for code in ("not_owner", "grantees", "renamed"):
+        assert got[f"notifier:{code}"] == inspection.PROBLEM, got
+    assert "notifier:ok" not in got
+    found = setup_cli.inspect(md)
+    got = every_problem(found, setup_cli.problems(found, tool_version="0.6.1"))
+    assert got["setup:newer_release"] == inspection.PROBLEM, got
+    assert codes(setup_cli.problems(found, tool_version="9.0.1"))["setup:older_release"] == "note"
+
+
+@pytest.mark.parametrize("failing", ["registry", "setup_sources", "flights", "version"])
+@pytest.mark.parametrize("deployed", [True, False])
+def test_a_failed_read_is_never_in_order(tmp_path, failing, deployed):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    ids = [deployed_notifier(md, nf), setup_deployed(md)] if deployed else []
+    md.freeze()
+    md.broken |= set(ids) if failing == "version" else {failing}
+    for module, found in ((dn, dn.inspect(md, nf)), (setup_cli, setup_cli.inspect(md))):
+        if not found.facts["failed_reads"]:
+            continue  # this component doesn't make that read here
+        got = codes(module.problems(found))
+        assert inspection.UNCHECKED in got.values(), got
+        assert not any(code.endswith(":ok") for code in got), got
+
+
+def test_a_disabled_notifier_schedule_is_a_problem(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    fid = deployed_notifier(md, nf)
+    md.flights_[fid]["summary"]["schedule_status"] = "DISABLED"
+    md.freeze()
+    for found in (dn.inspect(md, nf), dn.inspect(md)):
+        got = codes(dn.problems(found))
+        assert got["notifier:unscheduled"] == inspection.PROBLEM and "notifier:ok" not in got
+
+
+def test_a_commit_built_setup_flight_is_said():
+    md = ReadOnly()
+    d = setup_flight.definition("a" * 40, "0.6.0")
+    fid = md.add(d.name, source_code=d.source_code, config=dict(d.config))
+    md.rows.append(registered("*", "setup", fid))
+    found = setup_cli.inspect(md.freeze())
+    assert codes(setup_cli.problems(found))["setup:commit_build"] == inspection.NOTE

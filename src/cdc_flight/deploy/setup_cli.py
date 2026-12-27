@@ -200,7 +200,9 @@ def inspect(md, database="cdc_ops"):
             (r["flight_id"] for r in rows if (r["source_id"], r["command"]) == key), ""
         )
     found = inspection.find_flight(md, setup_flight.NAME, registered, problems)
-    facts = dict(visibility=inspection.UNKNOWN)
+    facts = dict(
+        visibility=inspection.UNKNOWN, registered=found.registered, duplicates=found.duplicates
+    )
     if found.state == inspection.PRESENT:
         now = problems.read(
             "the Flight's version",
@@ -214,6 +216,7 @@ def inspect(md, database="cdc_ops"):
                 commit=baked.get("EXPECTED_SHA"),
             )
     sources = problems.read("cdc_ops.setup", lambda: md.setup_sources(database))
+    facts["failed_reads"] = problems.failed_reads
     return inspection.Component(
         "setup",
         found.state,
@@ -223,6 +226,101 @@ def inspect(md, database="cdc_ops"):
         None if sources is None else tuple(sources),
         tuple(problems),
     )
+
+
+def problems(found, tool_version=None):
+    """What a report says about inspect()'s result: inspection.Problem tuples."""
+    from cdc_flight.deploy import inspection, origin
+
+    P = inspection.Problem
+    flight = 'the "Setup" Flight'
+    out = []
+
+    def add(code, state, summary, next_step=None, kind=None):
+        out.append(P(f"setup:{code}", state, summary, next_step, kind))
+
+    def unchecked(code, summary):
+        add(code, inspection.UNCHECKED, summary, inspection.READ_AGAIN, inspection.VERIFICATION)
+
+    def decide(code, summary, next_step):
+        add(code, inspection.PROBLEM, summary, next_step, inspection.DECISION)
+
+    facts = found.facts
+    if found.state == inspection.UNKNOWN:
+        if facts.get("duplicates"):
+            decide(
+                "duplicates",
+                f"more than one Flight has {flight}'s name",
+                "keep one in MotherDuck and delete or rename the others",
+            )
+        else:
+            unchecked("unreadable", f"couldn't tell whether {flight} exists")
+    elif found.state == inspection.ABSENT:
+        add("absent", inspection.NOTE, f"{flight} wasn't found")
+    else:
+        if not found.owned:
+            decide("not_owner", f"{flight} isn't yours", "connect as its owner to change it")
+        if facts.get("registered") is False:
+            add(
+                "not_recorded",
+                inspection.PROBLEM,
+                f"cdc_ops doesn't record {flight}",
+                "check in MotherDuck that this is the Flight you mean",
+                inspection.VERIFICATION,
+            )
+        if "setup_stub" not in facts:
+            unchecked("version_unreadable", f"couldn't read what {flight} runs")
+        elif not facts["setup_stub"]:
+            decide(
+                "not_setup_flight",
+                "the Flight under the Setup Flight's name isn't one this tool built",
+                "check it in MotherDuck; rename it if it isn't the Setup Flight",
+            )
+        elif facts.get("commit"):
+            add("commit_build", inspection.NOTE, f"{flight} was built from a commit, not a release")
+        else:
+            _release(facts.get("release"), tool_version or origin.version(), add)
+        add(
+            "visibility",
+            inspection.NOTE,
+            "who can see the operations Dive can't be read here; check it in MotherDuck",
+        )
+    if found.dependents is None and found.state != inspection.UNKNOWN:
+        unchecked("sources_unreadable", f"couldn't read which sources {flight} set up")
+    _incomplete(facts, out, unchecked, flight)
+    if not any(p.state in (inspection.PROBLEM, inspection.UNCHECKED) for p in out):
+        if found.state == inspection.PRESENT:
+            add("ok", inspection.OK, f"{flight} is in order")
+    return tuple(out)
+
+
+def _incomplete(facts, out, unchecked, flight):
+    """A read that failed and that no other line says."""
+    from cdc_flight.deploy import inspection
+
+    if facts.get("failed_reads") and not any(p.state == inspection.UNCHECKED for p in out):
+        unchecked("incomplete", f"couldn't read everything about {flight}")
+
+
+def _release(release, tool, add):
+    from cdc_flight.deploy import inspection
+
+    if not release or tool in (None, "unknown") or release == tool:
+        return
+    if release_key(release) > release_key(tool):
+        add(
+            "newer_release",
+            inspection.PROBLEM,
+            f'the "Setup" Flight runs release {release}, newer than this tool ({tool})',
+            "run this command with that release or a later one",
+            inspection.INCOMPATIBLE,
+        )
+    else:
+        add(
+            "older_release",
+            inspection.NOTE,
+            f'the "Setup" Flight runs release {release}; this tool is {tool}',
+        )
 
 
 def run(con, flight_id, values, *, wait_s=900, sleep=time.sleep, clock=time.monotonic):

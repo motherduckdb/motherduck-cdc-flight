@@ -224,6 +224,9 @@ for planning an upgrade of a whole installation; no command calls it yet. Its ru
 - **Dependents:** the sources whose Flights, as `cdc_ops.flights` records them, bake the notifier's id; the sources the Setup Flight has a row
   for in `cdc_ops.setup`. `None` means they couldn't all be read.
 - **Not read:** the Setup Flight's visibility, which only the share's access records.
+- **Report lines:** each module's `problems()` turns a `Component` into `inspection.Problem`s (code, state,
+  summary, next step, kind). Every `problem` and `unchecked` says what to do next; no summary holds a Flight id
+  or name, a route or a value of a file.
 - **Nothing private:** ids, releases, schedules, routes and secret names only.
 
 ## Data model
