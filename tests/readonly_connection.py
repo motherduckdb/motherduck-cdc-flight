@@ -32,6 +32,9 @@ class ReadOnlyQueries(ReadOnlyConnection):
             "md_get_flight_version",
             "md_list_flights",
             "md_list_flight_grantees",
+            "md_list_dives",
+            "md_get_dive",
+            "md_get_dive_version",
         )
     )
 
@@ -39,6 +42,11 @@ class ReadOnlyQueries(ReadOnlyConnection):
         super().__init__(con, ())
 
     def execute(self, sql, params=()):
+        attach = re.fullmatch(r"""ATTACH IF NOT EXISTS 'md:(\w+)' AS "\1\"""", sql)
+        if attach:  # nothing to do for an attached database; never forwarded to md:
+            names = self.con.execute("SELECT database_name FROM duckdb_databases()").fetchall()
+            if (attach[1],) in names:
+                return None
         statements = duckdb.extract_statements(sql)
         allowed = (
             len(statements) == 1
