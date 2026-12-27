@@ -566,6 +566,7 @@ ACTION_IMPORT_SITES = frozenset(
         ("deploy.build_flight", "owner_settings"),
         ("deploy.deploy_flights", "owner_values"),
         ("deploy.deploy_flights", "depends"),
+        ("deploy.manifest", "_owner_fields"),
     }
 )
 

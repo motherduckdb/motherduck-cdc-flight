@@ -3,8 +3,19 @@
 A Flight installs one release of the package (its pin). A deploy tool may be newer than that
 release, so what it needs to know about the release is data, not the tool's own code.
 
-The tools don't read the manifests yet: an installed tool still deploys only its own release
-(`deploy/origin.py`).
+A source deploy takes its facts from `manifest.facts(pin)`: the release's committed manifest
+when the tool is installed, else the running code (a checkout deploy is of the commit it has
+checked out). An installed tool still deploys only its own release (`deploy/origin.py`).
+
+## What a deploy takes from the release
+
+The Flights and their order, dependencies, config keys, Owner fields, bake settings and their
+defaults, Flight Explainer charts, package extras, and the release levels it records
+(`record_releases`). A setting the source file doesn't state stays unstated, so the release's
+own default applies; a stated value is baked when it differs from that default; a setting or
+value the release doesn't have is refused. The deploy tool's own code still computes the
+values (the source type's spec), filtered to what the release has. The tool's version is not
+in the plan digest; the rendered Flights are.
 
 ## The stub contract
 
@@ -30,12 +41,16 @@ deployed, its Flight Explainer charts.
 | `commands` | per command: entry point, config keys, dependencies, owner fields, defaults (schedule, instance, run time), and each bake setting with the release's own default and what it accepts (`values`, the choices, or `range`, inclusive bounds) |
 
 A recognition record (a release that can only be inspected and upgraded from) keeps `version`,
-`levels`, `log_readers` and `actions`.
+`levels`, `log_readers` and `actions`. For such a release the tool can't check the saved deploy
+file's settings against the live Flights: the source inventory reports them as not compared.
 
 `deploy/manifest.py` generates it from code; `scripts/release_manifest.py` writes it, and checks
 it against a checkout of the tag, or an installed wheel plus the tag's `flights/actions.json`.
 A committed manifest is never edited by hand; a new key is regenerated from the release's tag.
 The release workflow refuses to publish a wheel that its manifest doesn't describe.
+
+Inspecting a source never needs a manifest: listing its commands falls back to this code's
+(what to look for), while rendering a Flight of a release without one refuses.
 
 ## Tiers
 

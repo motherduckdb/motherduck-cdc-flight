@@ -96,10 +96,12 @@ def owner_settings(command, owner):
     return module.Owner.from_dict(owner)
 
 
-def owner_literal(owner):
+def owner_literal(owner, fields=None):
     """The OWNER JSON. `heartbeat_writer` only when `external` (replica capture): a
     primary source's stub bakes exactly what it baked before the field existed."""
     values = dataclasses.asdict(owner)
+    if fields is not None:  # the pinned release's Owner reads only its own fields
+        values = {k: v for k, v in values.items() if k in fields}
     if values.get("heartbeat_writer") == "self":
         del values["heartbeat_writer"]
     return json.dumps(values, sort_keys=True)
@@ -365,6 +367,7 @@ def stub(
     connect=None,
     schema_policy=None,
     concurrency=None,
+    release=None,
 ):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
     `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
@@ -383,7 +386,9 @@ def stub(
     SOURCE_KIND and before SSH; it needs `source_kind`. `schema_policy`: {setting: mode}, the
     source's schema policy defaults (schema_policy.py), baked into apply and table-action
     only when a mode isn't its default, so a default stub is unchanged. `concurrency`: the
-    queue's `[backfill] concurrency`, baked into backfill only when it isn't the default."""
+    queue's `[backfill] concurrency`, baked into backfill only when it isn't the default.
+    `release`: the pinned release's facts (manifest.facts) when it may differ from this code:
+    "its default" above then means that release's, and OWNER holds only its Owner's fields."""
     owner = _settings(command, owner, pg_ca, pg_ca_file)
     ssh = _ssh_settings(command, ssh, token)
     from cdc_flight.core.apply import deletes_mode, drop_mode
@@ -410,9 +415,15 @@ def stub(
         policy.check(setting, mode)
         if command not in policy.COMMANDS:
             raise ValueError(f"{setting}: {command} doesn't apply schema changes")
+    of_release = release["commands"][command] if release else {}
+
+    def default(setting, own):
+        entry = of_release.get("bake", {}).get(setting)
+        return own if entry is None else entry["default"]
+
     owner_line, argv = "", ""
     if owner is not None:
-        values = owner_literal(owner)
+        values = owner_literal(owner, of_release.get("owner_fields"))
         owner_line = f"OWNER = {values!r}\n"
         argv = ' + ["--owner", OWNER]'
     pg_ca_line, bake = "", ""
@@ -452,19 +463,19 @@ def stub(
             raise ValueError(f"--pg-ca-file: {exc}") from None
         pg_ca_line += f"PG_CA_PEM = {pem!r}\nPG_CA_SHA256 = {pin!r}\n"
         bake += "from cdc_flight import pg_ca\n\npg_ca.bake_pem(PG_CA_PEM, PG_CA_SHA256)\n"
-    if dropped_columns not in (None, drop_mode.DEFAULT):
+    if dropped_columns not in (None, default("dropped_columns", drop_mode.DEFAULT)):
         pg_ca_line += f"DROPPED_COLUMNS = {dropped_columns!r}\n"
         bake += "from cdc_flight import drop_mode\n\ndrop_mode.bake(DROPPED_COLUMNS)\n"
-    if deletes not in (None, deletes_mode.DEFAULT):
+    if deletes not in (None, default("deletes", deletes_mode.DEFAULT)):
         pg_ca_line += f"DELETES = {deletes!r}\n"
         bake += "from cdc_flight import deletes_mode\n\ndeletes_mode.bake(DELETES)\n"
-    if concurrency not in (None, slots.DEFAULT):
+    if concurrency not in (None, default("concurrency", slots.DEFAULT)):
         pg_ca_line += f"CONCURRENCY = {concurrency!r}\n"
         bake += (
             "from cdc_flight.core.backfill import concurrency\n\nconcurrency.bake(CONCURRENCY)\n"
         )
     for setting, mode in sorted((schema_policy or {}).items()):
-        if mode != policy.DEFAULTS[setting]:
+        if mode != default(setting, policy.DEFAULTS[setting]):
             name = setting.upper()
             pg_ca_line += f"{name} = {mode!r}\n"
             bake += (

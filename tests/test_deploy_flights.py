@@ -135,8 +135,9 @@ class FakeMD:
         f["versions"].append(v)
         f["summary"]["current_version"] += 1
 
-    def record_releases(self, source, rows, absent=()):
+    def record_releases(self, source, rows, release, absent=()):
         self.recorded.append((source, [r["command"] for r in rows]))
+        self.levels = release["levels"]
         self.absent = tuple(absent)
         if isinstance(self.releases, Exception):
             raise self.releases
@@ -861,8 +862,8 @@ def test_register_reports_the_original_error_when_rollback_cannot_run():
 
 
 def test_record_releases_writes_the_levels_in_the_sources_change_log(monkeypatch):
-    """MD.record_releases on a real (local) store: each read-back stamped command at this
-    code's level, in one transaction; no change log yet is skipped; a failure leaves
+    """MD.record_releases on a real (local) store: each read-back stamped command at the
+    deployed release's level (never this code's STAMP), in one transaction; no change log yet is skipped; a failure leaves
     nothing behind."""
     import duckdb
 
@@ -872,30 +873,34 @@ def test_record_releases_writes_the_levels_in_the_sources_change_log(monkeypatch
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS cdc_internal")
     md = df.MD(con)
-    rows = [dict(command=c, id=f"id-{c}") for c in ("apply", "backfill", "preflight")]
-    assert md.record_releases("shop", rows) == "skipped:no_store"  # no schema, no table
+    # A release behind this code: every level below this code's STAMP.
+    release = dict(
+        log_readers=list(releases.LOG_READERS),
+        levels={c: releases.STAMP[c] - 1 for c in releases.LOG_READERS},
+    )
+    rows = [dict(command=c, id=f"id-{c}") for c in (*releases.LOG_READERS, "preflight")]
+    assert md.record_releases("shop", rows, release) == "skipped:no_store"  # no schema, no table
     con.execute('CREATE SCHEMA cdc_internal."shop"')
     con.execute(TABLES["releases"].replace("{s}", 'cdc_internal."shop".'))
-    assert md.record_releases("shop", rows) == "written"
+    assert md.record_releases("shop", rows, release) == "written"
     got = con.execute(
         'SELECT command,keyless_guard,flight_id FROM cdc_internal."shop".releases ORDER BY 1'
     ).fetchall()
-    assert got == [
-        ("apply", releases.STAMP["apply"], "id-apply"),
-        ("backfill", releases.STAMP["backfill"], "id-backfill"),
-    ]  # preflight is unstamped: skipped
+    assert got == sorted(
+        (c, releases.STAMP[c] - 1, f"id-{c}") for c in releases.LOG_READERS
+    )  # preflight is unstamped: skipped
     con.execute('DELETE FROM cdc_internal."shop".releases')
 
     original = releases.record_deployed
 
-    def boom(execute, command, flight_id):
+    def boom(execute, command, flight_id, level):
         if command == "backfill":
             raise RuntimeError("second write fails")
-        return original(execute, command, flight_id)
+        return original(execute, command, flight_id, level)
 
     monkeypatch.setattr(releases, "record_deployed", boom)
     with pytest.raises(RuntimeError, match="second write fails"):
-        md.record_releases("shop", rows)
+        md.record_releases("shop", rows, release)
     assert con.execute('SELECT count(*) FROM cdc_internal."shop".releases').fetchone() == (0,)
 
 
@@ -910,7 +915,7 @@ def test_record_releases_records_only_this_packages_level(monkeypatch, tmp_path)
     con = duckdb.connect()
     con.execute("ATTACH ':memory:' AS cdc_internal")
     md = df.MD(con)
-    assert md.record_releases("shop", []) == "skipped:no_store"  # this package's own module
+    assert md.record_releases("shop", [], {}) == "skipped:no_store"  # this package's own module
     root = df.origin.HERE.parent.resolve()
     shadows = (
         tmp_path / "cdc_flight/core/ops/releases.py",
@@ -919,7 +924,7 @@ def test_record_releases_records_only_this_packages_level(monkeypatch, tmp_path)
     for shadow in shadows:
         monkeypatch.setattr(releases, "__file__", str(shadow))
         with pytest.raises(RuntimeError, match="cdc_flight is imported from") as raised:
-            md.record_releases("shop", [])
+            md.record_releases("shop", [], {})
         assert str(shadow) in str(raised.value) and str(root) in str(raised.value)
 
 
@@ -971,7 +976,7 @@ def test_the_dropped_columns_default_is_baked_into_apply_and_table_action_only(t
     bakes it into the apply and table-action stubs, never a config key; anything else is
     refused before any network call."""
     plain = df.load_source(source_file(tmp_path))
-    assert plain.dropped_columns == "retire"
+    assert plain.dropped_columns is None  # not stated: the pinned release's default
     uncommented = {'# [apply]\n# dropped_columns = "retire"': '[apply]\ndropped_columns = "remove"'}
     removed = df.load_source(source_file(tmp_path, name="remove.toml", **uncommented))
     assert removed.dropped_columns == "remove"
@@ -997,7 +1002,7 @@ def test_the_deletes_default_is_baked_into_apply_and_table_action_only(tmp_path)
     the apply, backfill and table-action stubs (backfill resolves a new generation's
     setting), never a config key; anything else is refused."""
     plain = df.load_source(source_file(tmp_path))
-    assert plain.deletes == "hard"
+    assert plain.deletes is None
     soft = df.load_source(source_file(tmp_path, name="soft.toml", **SOFT))
     assert soft.deletes == "soft"
     ids = {c: str(uuid.UUID(int=i + 1)) for i, c in enumerate(df.ORDER)}
@@ -1051,7 +1056,7 @@ def test_the_schema_policy_defaults_are_baked_into_apply_and_table_action_only(t
     leave every stub as before; "hold" bakes each into the apply and table-action stubs,
     never a config key; anything else is refused."""
     plain = df.load_source(source_file(tmp_path))
-    assert (plain.type_widening, plain.table_renames) == ("in_place", "follow")
+    assert (plain.type_widening, plain.table_renames) == (None, None)
     held = df.load_source(source_file(tmp_path, name="held.toml", **HOLD_BOTH))
     assert (held.type_widening, held.table_renames) == ("hold", "hold")
     ids = {c: str(uuid.UUID(int=i + 1)) for i, c in enumerate(df.ORDER)}
@@ -1420,7 +1425,7 @@ def test_logs_are_baked_into_every_stub_and_never_a_config_key(tmp_path):
     absent = df.load_source(
         source_file(tmp_path, name="absent.toml", **{"[logs]\nenabled = true\ndays = 7": ""})
     )
-    assert (absent.logs_enabled, absent.logs_days) == (True, 7)  # the default: on, 7 days
+    assert (absent.logs_enabled, absent.baked_logs_days) == (True, 7)  # the default: on, 7 days
     off = df.load_source(
         source_file(
             tmp_path, name="off.toml", **{"[logs]\nenabled = true": "[logs]\nenabled = false"}

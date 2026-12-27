@@ -348,7 +348,7 @@ def test_a_deploy_records_the_release_level_and_an_older_run_lowers_it(stores):
     execute = env.apply.execute
     declare_not_deployed(execute, "quarantine", "cli:owner")
     for command in (*LOG_READERS, "preflight"):
-        record_deployed(execute, command, f"id-{command}")
+        record_deployed(execute, command, f"id-{command}", STAMP.get(command, 0))
     rows = {
         c: (g, f, by)
         for c, g, f, by in execute(

@@ -48,10 +48,10 @@ def as_format3(log):
 
 def stamp_soft(log):
     """Every log reader at SOFT_DELETES, as a deploy of this release records it."""
-    from cdc_flight.core.ops.releases import LOG_READERS, record_deployed
+    from cdc_flight.core.ops.releases import LOG_READERS, STAMP, record_deployed
 
     for command in LOG_READERS:
-        record_deployed(log.execute, command, f"flight-{command}")
+        record_deployed(log.execute, command, f"flight-{command}", STAMP[command])
 
 
 class Side:

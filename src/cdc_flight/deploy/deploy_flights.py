@@ -59,7 +59,7 @@ from cdc_flight.core.ops import ops_cleanup
 from cdc_flight.core.runtime import flight_schedules, run_logs
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import DEFAULT_DATABASE, identifier
-from cdc_flight.deploy import baked_changes, build_flight, deploy_store, origin
+from cdc_flight.deploy import baked_changes, build_flight, deploy_store, manifest, origin
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS
 from cdc_flight.sources.postgres import ssh_tunnel
 
@@ -256,19 +256,19 @@ class Source:
     flights: dict  # command -> FlightSettings
     # [apply] dropped_columns: what apply does with a column dropped at the source (retire,
     # the default, or remove; drop_mode.py), baked into the apply and table-action stubs.
-    dropped_columns: str = "retire"
+    dropped_columns: str | None = None
     # [apply] deletes: what a source delete does to the mirror row (hard, the default, or
     # soft; deletes_mode.py), baked into the apply, backfill and table-action stubs.
-    deletes: str = "hard"
+    deletes: str | None = None
     # [apply] type_widening and table_renames: what apply does with a type widening the mirror
     # can take in place (in_place, the default, or hold) and a table renamed at the source
     # (follow, the default, or hold); schema_policy.py, baked into the apply and table-action
     # stubs.
-    type_widening: str = "in_place"
-    table_renames: str = "follow"
+    type_widening: str | None = None
+    table_renames: str | None = None
     # [backfill] concurrency: how many tables the backfill queue rebuilds at once (1 to 4,
     # default 2; core/backfill/concurrency.py), baked into the backfill stub.
-    concurrency: int = slots.DEFAULT
+    concurrency: int | None = None  # None: not stated, so the pinned release's default
     # [alerts]: (rule, threshold, enabled, muted_until) rows for cdc_ops.alert_settings; rule
     # '*' carries a source-wide muted_until. Not a Flight setting: no plan or stub changes.
     alerts: tuple = ()
@@ -279,7 +279,7 @@ class Source:
     # [logs]: each run's structured log lines in cdc_ops.run_logs (run_logs.py), kept
     # logs_days days. On by default; baked into every stub, never a Flight config key.
     logs_enabled: bool = True
-    logs_days: int = run_logs.DEFAULT_DAYS
+    logs_days: int | None = None
     # [ssh]: an SSH tunnel through a bastion (ssh_tunnel.SETTINGS), baked into the PostgreSQL
     # commands' stubs with the `[ssh]` extra in their requirements; None = direct.
     ssh: dict | None = None
@@ -305,7 +305,12 @@ class Source:
     @property
     def baked_logs_days(self):
         """What the stubs bake: the retention, or None (logs off)."""
-        return self.logs_days if self.logs_enabled else None
+        if not self.logs_enabled:
+            return None
+        if self.logs_days is not None:
+            return self.logs_days
+        release = manifest.facts(self.package)
+        return bake_default(release, "logs_days", run_logs.DEFAULT_DAYS)
 
     @property
     def dsn_env(self):
@@ -320,11 +325,35 @@ class Source:
         return self.spec.dsn_env_for(self, command)
 
     def commands(self):
-        """The Flights this source deploys: its type's commands, less the destructive ones
-        when [destructive] enabled = false."""
-        allowed = kinds.get(self.kind).commands
-        destructive = self.spec.destructive
-        return [c for c in ORDER if c in allowed and (self.destructive or c not in destructive)]
+        """The Flights this source deploys: the pinned release's commands for its type, less
+        the destructive ones when [destructive] enabled = false. Inspection lists them too, for
+        any pin, so this never refuses: without the release's manifest it names this code's
+        commands (what to look for). Rendering one (desired) still refuses."""
+        try:
+            release = manifest.facts(self.package)
+        except manifest.UnknownRelease:
+            allowed, destructive = kinds.get(self.kind).commands, self.spec.destructive
+            listed = [c for c in ORDER if c in allowed]
+        else:
+            listed, destructive = kind_commands(release, self.kind), release["destructive"]
+        return [c for c in listed if self.destructive or c not in destructive]
+
+
+def _of_kind(release, key, kind, running):
+    found = release[key].get(kind)
+    if found is None and release.get("running"):
+        return running()  # a type the manifests don't record: this code's
+    if found is None:
+        raise SystemExit(
+            f"refused: release {release['version']} doesn't deploy {kind} sources; pin a release that does"
+        )
+    return found
+
+
+def kind_commands(release, kind):
+    """The release's Flight commands for a source type, in deploy order."""
+    allowed = _of_kind(release, "kinds", kind, lambda: kinds.get(kind).commands)
+    return [c for c in release["order"] if c in allowed]
 
 
 SCHEMA = {
@@ -514,21 +543,21 @@ def load_source_text(file_text, read_ca, *, for_check=False):
 
     def dropped_columns(value):
         if value is None:
-            return drop_mode.DEFAULT
+            return None
         if value not in drop_mode.MODES:
             raise SourceError(f"apply.dropped_columns must be one of {', '.join(drop_mode.MODES)}")
         return value
 
     def deletes(value):
         if value is None:
-            return deletes_mode.DEFAULT
+            return None
         if value not in deletes_mode.MODES:
             raise SourceError(f"apply.deletes must be one of {', '.join(deletes_mode.MODES)}")
         return value
 
     def concurrency(value):
         if value is None:
-            return slots.DEFAULT
+            return None
         try:
             return slots.check(value)
         except ValueError as exc:
@@ -536,14 +565,14 @@ def load_source_text(file_text, read_ca, *, for_check=False):
 
     def schema_policy(setting, value):
         if value is None:
-            return policy.DEFAULTS[setting]
+            return None
         if value not in policy.MODES[setting]:
             raise SourceError(f"apply.{setting} must be one of {', '.join(policy.MODES[setting])}")
         return value
 
     def logs_days(value):
         if value is None:
-            return run_logs.DEFAULT_DAYS
+            return None
         try:
             return run_logs.check(value)
         except ValueError:
@@ -627,8 +656,14 @@ def load_source_text(file_text, read_ca, *, for_check=False):
     except ValueError as exc:
         raise SourceError(str(exc)) from None
     settings = {}
+    try:
+        release = manifest.facts(package)
+    except manifest.UnknownRelease:
+        release = None  # the version check refuses the pin, saying what to set
     for command in ORDER:
-        d, table = DEFAULTS[command], flights.get(command, {})
+        of_release = release and release["commands"].get(command)
+        d = Defaults(**of_release["defaults"]) if of_release else DEFAULTS[command]
+        table = flights.get(command, {})
         name = text(table.get("name"), f"flights.{command}.name", f"cdc-{source}-{command}")
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
             raise SourceError(f"flights.{command}.name: letters, digits, '-', '_', '.'")
@@ -889,10 +924,14 @@ class Desired:
 PLACEHOLDER = "00000000-0000-0000-0000-000000000000"
 
 
-def config_values(src, command, ids):
+def config_values(src, command, ids, release=None):
     """The Flight's config: its declared template (every key, "" meaning the default) with
     the values this source sets. Action Flights take their settings in OWNER instead."""
-    values = dict.fromkeys(FLIGHT_CONFIG[command], "")
+    release = release or manifest.facts(src.package)
+    keys = release["commands"][command]["config_keys"]
+    # This code's order first (the manifest's list is sorted).
+    own = [k for k in FLIGHT_CONFIG[command] if k in keys]
+    values = dict.fromkeys(own + [k for k in keys if k not in own], "")
     if command in build_flight.ACTION_COMMANDS:
         return values
     sets = {"CDC_SOURCE_ID": src.source, **src.spec.config_values(src, command)}
@@ -914,12 +953,14 @@ def config_values(src, command, ids):
     return values
 
 
-def owner_values(src, command, ids):
+def owner_values(src, command, ids, release=None):
     """The OWNER settings an action Flight bakes in: only its Owner class's fields."""
     if command not in build_flight.ACTION_COMMANDS:
         return None
     module = importlib.import_module(f"cdc_flight.{build_flight.ACTION_COMMANDS[command]}")
     names = {f.name for f in dataclasses.fields(module.Owner)}
+    release = release or manifest.facts(src.package)
+    names &= set(release["commands"][command]["owner_fields"])
     candidates = dict(
         source_id=src.source,
         backfill_flight=ids.get("backfill", PLACEHOLDER),
@@ -945,9 +986,12 @@ def depends(command):
 
 def desired(src, command, ids, version):
     """What the Flight should be, given the ids of the Flights it depends on."""
+    release = manifest.facts(src.package)
+    of_release = release["commands"][command]
     s = src.flights[command]
     spec = src.spec
-    source_command = command in spec.source_commands
+    source_commands = _of_kind(release, "source_commands", src.kind, lambda: spec.source_commands)
+    source_command = command in source_commands
     pg_ca = src.pg_ca if source_command else None
     pg_ca_file = src.pg_ca_file if source_command else None
     ssh = src.ssh if source_command else None
@@ -956,23 +1000,27 @@ def desired(src, command, ids, version):
         command,
         src.package,
         version,
-        owner_values(src, command, ids),
+        owner_values(src, command, ids, release),
         pg_ca=pg_ca,
         token=token,
-        dropped_columns=src.dropped_columns if command in drop_mode.COMMANDS else None,
-        deletes=src.deletes if command in deletes_mode.COMMANDS else None,
+        dropped_columns=src.dropped_columns if "dropped_columns" in of_release["bake"] else None,
+        deletes=src.deletes if "deletes" in of_release["bake"] else None,
         logs_days=src.baked_logs_days,
         ssh=ssh,
         pg_ca_file=pg_ca_file,
-        concurrency=src.concurrency if command in slots.COMMANDS else None,
+        concurrency=src.concurrency if "concurrency" in of_release["bake"] else None,
         source_kind=src.kind if spec.bake_kind else None,
         kind_lines=spec.bake_lines(src, command) if spec.bake_lines else None,
         connect=spec.connect_for(src, command) if spec.connect_for else None,
-        schema_policy=(
-            {policy.TYPE_WIDENING: src.type_widening, policy.TABLE_RENAMES: src.table_renames}
-            if command in policy.COMMANDS
-            else None
-        ),
+        schema_policy={
+            setting: mode
+            for setting, mode in (
+                (policy.TYPE_WIDENING, src.type_widening),
+                (policy.TABLE_RENAMES, src.table_renames),
+            )
+            if mode is not None and setting in of_release["bake"]
+        },
+        release=release,
     )
     secrets = [token] if token else []
     if source_command:
@@ -986,15 +1034,18 @@ def desired(src, command, ids, version):
         name=s.name,
         source_code=code,
         requirements_txt=build_flight.requirements(
-            src.package, token=token, ssh=ssh is not None, extra=spec.extra
+            src.package,
+            token=token,
+            ssh=ssh is not None,
+            extra=release["extras"].get(src.kind, spec.extra),
         ),
-        config=config_values(src, command, ids),
+        config=config_values(src, command, ids, release),
         secrets=tuple(sorted(secrets)),
         instance=s.instance,
         max_runtime_sec=s.max_runtime_sec,
         schedule=schedule,
-        chart=build_flight.chart(command),
-        pending=tuple(d for d in depends(command) if d not in ids),
+        chart=manifest.flight_chart(release, command),
+        pending=tuple(d for d in of_release["depends"] if d not in ids),
     )
 
 
@@ -1331,7 +1382,7 @@ class MD:
                 pass
         return result
 
-    def record_releases(self, source, rows, database=DEFAULT_DATABASE, absent=()):
+    def record_releases(self, source, rows, release, database=DEFAULT_DATABASE, absent=()):
         """Record each deployed stamped command's release level in the source's change log
         (releases.record_deployed), in one transaction: 'written', or 'skipped:no_store'
         when the source has no change log yet (its first preflight creates it, and its
@@ -1340,8 +1391,8 @@ class MD:
         from cdc_flight.core.ops import releases
         from cdc_flight.core.runtime.config import quoted
 
-        # The level recorded is this code's: the cdc_flight these deploy tools belong to (the
-        # checkout pinned() checked, or the installed release), never some other copy.
+        # The level recorded is the deployed release's (`release`: its facts), never this
+        # tool's. The recording code is this tool's own, never some other copy.
         # releases lives in a subpackage since the 0.4.0 refactor (core/ops): the module
         # imported (never an alias shim's file) must resolve inside this package, at any depth;
         # a path comparison, so a sibling like cdc_flight_old/ is outside.
@@ -1368,7 +1419,11 @@ class MD:
         self.con.execute("BEGIN TRANSACTION")
         try:
             for row in rows:
-                releases.record_deployed(execute, row["command"], row["id"])
+                command = row["command"]
+                if command in release["log_readers"]:
+                    releases.record_deployed(
+                        execute, command, row["id"], release["levels"][command]
+                    )
             # A log reader this source opted out of ([destructive]): declared not
             # deployed, so the format-3 cutover's gate needn't wait for its Flight.
             for command in absent:
@@ -1650,19 +1705,29 @@ SCHEMA_POLICY_LINES = {
 }
 
 
-def baked_schema_policy(source_code):
+def bake_default(release, setting, own):
+    """The release's default for a bake setting (`own`, this code's, when it has none or no
+    release is given)."""
+    if release is None:
+        return own
+    found = (c["bake"].get(setting) for c in release["commands"].values())
+    return next((entry["default"] for entry in found if entry), own)
+
+
+def baked_schema_policy(source_code, release=None):
     """{setting: mode} an apply stub bakes (build_flight.stub): each setting's baked mode,
     else its default."""
     out = {}
     for setting, default in policy.DEFAULTS.items():
         found = re.search(rf"^{setting.upper()} = '([a-z_]+)'$", source_code, re.M)
-        out[setting] = found.group(1) if found else default
+        out[setting] = found.group(1) if found else bake_default(release, setting, default)
     return out
 
 
-def schema_policy_warnings(live_code, desired_code):
+def schema_policy_warnings(live_code, desired_code, release):
     """The plan lines for each schema policy default an apply update changes."""
-    before, after = baked_schema_policy(live_code), baked_schema_policy(desired_code)
+    before = baked_schema_policy(live_code, release)
+    after = baked_schema_policy(desired_code, release)
     return [
         SCHEMA_POLICY_LINES[(setting, after[setting])]
         for setting in policy.DEFAULTS
@@ -1670,9 +1735,10 @@ def schema_policy_warnings(live_code, desired_code):
     ]
 
 
-def baked_deletes(source_code):
-    """The deletes default an apply stub bakes (build_flight.stub): soft, else hard."""
-    return "soft" if re.search(r"^DELETES = 'soft'$", source_code, re.M) else "hard"
+def baked_deletes(source_code, release=None):
+    """The deletes default an apply stub bakes (build_flight.stub), else the release's."""
+    found = re.search(r"^DELETES = '([a-z]+)'$", source_code, re.M)
+    return found.group(1) if found else bake_default(release, "deletes", deletes_mode.DEFAULT)
 
 
 def content(d):
@@ -1766,6 +1832,41 @@ def store_kind_check(md, src):
         raise SystemExit(STORE_KIND_CHANGED.format(source=src.source, stored=stored, new=src.kind))
 
 
+def refuse_unknown_settings(src, release):
+    """A stated setting the pinned release can't take is refused, never silently dropped:
+    one it doesn't have, or a value it doesn't accept."""
+    stated = {
+        "apply.dropped_columns": ("dropped_columns", src.dropped_columns),
+        "apply.deletes": ("deletes", src.deletes),
+        "apply.type_widening": (policy.TYPE_WIDENING, src.type_widening),
+        "apply.table_renames": (policy.TABLE_RENAMES, src.table_renames),
+        "backfill.concurrency": ("concurrency", src.concurrency),
+        "logs.days": ("logs_days", src.logs_days if src.logs_enabled else None),
+        "pg_ca": ("pg_ca", src.pg_ca),
+        "pg_ca_file": ("pg_ca_file", src.pg_ca_file),
+        "[ssh]": ("ssh", src.ssh),
+    }
+    for key, (setting, value) in stated.items():
+        if value is None:
+            continue
+        entry = next(
+            (c["bake"][setting] for c in release["commands"].values() if setting in c["bake"]), None
+        )
+        if entry is None:
+            raise SystemExit(
+                f"refused: release {src.package[:12]} has no {key} setting; remove it, or pin a "
+                "release that has it"
+            )
+        low, high = entry.get("range", (None, None))
+        if ("values" in entry and value not in entry["values"]) or (
+            low is not None and not low <= value <= high
+        ):
+            raise SystemExit(
+                f"refused: release {src.package[:12]} doesn't accept this value of {key}; change "
+                "it, or pin a release that accepts it"
+            )
+
+
 def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, everyone=None):
     """One Step per Flight of the source, in ORDER. Reads only. `md` None plans offline against
     the given listings (an empty organization), without reading a store.
@@ -1784,10 +1885,10 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
         replica_clash_check(md, src, listed)
     ids = {c: mine[src.flights[c].name]["flight_id"] for c in ORDER if src.flights[c].name in mine}
     steps, warned = [], False  # warned: the new password-only source's warning is given once
-    allowed = kinds.get(src.kind).commands
-    for command in ORDER:
-        if command not in allowed:
-            continue  # not a Flight of this source's type: no step at all
+    release = manifest.facts(src.package)
+    refuse_unknown_settings(src, release)
+    # A command the source's type or the pinned release doesn't have gets no step at all.
+    for command in kind_commands(release, src.kind):
         name = src.flights[command].name
         if command not in src.commands():
             steps.append(
@@ -1876,10 +1977,11 @@ def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, ever
             note = f"schedule {live} -> {d.schedule or 'none'}"
         flips = []
         if command == "apply":
-            before, after = baked_deletes(now["source_code"]), baked_deletes(d.source_code)
+            before = baked_deletes(now["source_code"], release)
+            after = baked_deletes(d.source_code, release)
             if before != after:
                 flips.append(DELETES_TO_HARD if after == "hard" else DELETES_TO_SOFT)
-            flips += schema_policy_warnings(now["source_code"], d.source_code)
+            flips += schema_policy_warnings(now["source_code"], d.source_code, release)
         warning = "; ".join(flips)
         changes, warnings = baked_changes.describe(fields, now, d, warning)
         warnings = flips + warnings
@@ -2266,12 +2368,13 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
     }.get(summary["result"], "skipped")
     if ok:
         try:
-            from cdc_flight.core.ops.releases import LOG_READERS
+            release = manifest.facts(src.package)
+            readers = release["log_readers"]
 
             # An opted-out log reader is declared not deployed only when it has no Flight:
             # one left from an earlier deploy may still run (an older build would refuse a
             # format-3 store), so the format-3 cutover's gate keeps waiting for it.
-            skipped = [s for s in steps if s.action == "opted out" and s.command in LOG_READERS]
+            skipped = [s for s in steps if s.action == "opted out" and s.command in readers]
             opted_out = tuple(s.command for s in skipped if s.flight_id is None)
             waiting = [s.command for s in skipped if s.flight_id is not None]
             if waiting:
@@ -2280,7 +2383,7 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
                     "unless it already runs release level 5, redeploy it with this release or "
                     "delete it"
                 )
-            summary["releases"] = md.record_releases(src.source, rows, absent=opted_out)
+            summary["releases"] = md.record_releases(src.source, rows, release, absent=opted_out)
         except Exception as exc:
             summary.update(releases=f"failed:{type(exc).__name__}", result="releases_failed")
             ok = False
