@@ -276,3 +276,20 @@ def test_a_backfill_runs_table_from_before_the_reason_is_extended_in_place(store
     assert store.con.execute(
         f"SELECT reason FROM {store.mirror_database}.main.backfill_runs"
     ).fetchall() == [("stalled",)]
+
+
+@pytest.mark.parametrize(
+    ("status", "reason"), [("failed", "generation_failed"), ("refused", "refused")]
+)
+def test_a_run_on_the_queue_records_why_it_failed(run, monkeypatch, status, reason):
+    """The worker returns the exit code; the reason comes from its result."""
+    from cdc_flight.core.backfill import queue, worker
+
+    def work(state, *args, **kwargs):
+        state.result, state.table = result(status, "no"), "public.a"
+        return 2, None
+
+    monkeypatch.setattr(queue, "enabled", lambda store: True)
+    monkeypatch.setattr(worker, "work", work)
+    done = run(result(status))
+    assert done.code == 2 and done.report["reason"] == reason

@@ -881,6 +881,7 @@ def backfill_main(args):
     the run re-triggers itself (resume only) until the generation is published,
     failed or idle; see chain.after_backfill."""
     from cdc_flight.core.apply.apply import FenceLost as ApplyFenceLost
+    from cdc_flight.core.backfill import queue, worker
     from cdc_flight.core.backfill.reasons import reason_of
     from cdc_flight.core.backfill.step import BackfillState, backfill_step, classify_stop
     from cdc_flight.core.log.ingest_common import FenceLost
@@ -892,7 +893,11 @@ def backfill_main(args):
     config = BackfillConfig.from_env()
     adapter = kinds.resolved().adapter()  # the source kind's adapter: backfill's source reads
     table = args.table or os.getenv("CDC_BACKFILL_TABLE", "")
-    member(table, config, "--table" if args.table else "CDC_BACKFILL_TABLE", "backfill table")
+    named = "--table" if args.table else "CDC_BACKFILL_TABLE"
+    # A queue hand-off or new worker names no table (core.backfill.worker).
+    unnamed = os.getenv("CDC_BACKFILL_REQUEST") or os.getenv("CDC_BACKFILL_WORKER")
+    if table or not unnamed:
+        member(table, config, named, "backfill table")
     try:
         abandon = args.abandon or flag(os.environ, "CDC_BACKFILL_ABANDON", False)
         chain = BackfillChain.from_env(table)
@@ -912,6 +917,30 @@ def backfill_main(args):
     try:
         con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
         con.execute("SET TimeZone='UTC'")
+        types = os.getenv("CDC_BACKFILL_TYPES", "") or None
+        store = queue.QueueStore(con, config.database, config.source_id, config.mirror_database)
+        if queue.enabled(store):
+            code, line = worker.work(
+                state,
+                con,
+                config,
+                adapter=adapter,
+                asked=worker.entry(table, chain, abandon, types, os.environ),
+                chain=chain,
+                run_id=run_id,
+                started=started,
+                query=query,
+                trigger=lambda o: run_flight(con, chain.self_flight_id, o),
+                transient=(psycopg2.OperationalError,),
+            )
+            if line:
+                print(json.dumps(line))
+            if state.abandoned:
+                failure = dict(status="abandoned")
+            if code:
+                raise SystemExit(code)
+            return
+        member(table, config, named, "backfill table")
         backfill_step(
             state,
             con,
@@ -921,7 +950,7 @@ def backfill_main(args):
             start=chain.start,
             abandon=abandon,
             # A new generation's types: "text" from the "Resync" action's CDC_TYPES.
-            requested_types=os.getenv("CDC_BACKFILL_TYPES", "") or None,
+            requested_types=types,
             queued=bool(chain.queue),
             run_id=run_id,
             started=started,
@@ -974,30 +1003,32 @@ def backfill_main(args):
         handoff_exit, handoff_line = handoff_failure(handed, failure, raised, table)
         if handoff_line:
             print(json.dumps(handoff_line))
+        table = state.table or table
         try:
-            ops_apply.report_backfill(
-                con,
-                config,
-                run_id,
-                totals=state.totals,
-                table=table,
-                generation=result.generation if result else None,
-                **(failure or dict(status=result.status if result else "done")),
-                remaining=config.runtime_seconds - (time.monotonic() - started),
-                database=OPS_DATABASE(),
-                tls=pg_ca.fields(),
-                fold=backfill.fold_stats if backfill is not None else None,
-                detail=(result.detail or None) if result else None,
-            )
-            # A failed backfill run never re-triggers (chain.after_backfill): the chain gave
-            # up, the transition backfill_failed alerts on.
-            if failure.get("status") == "failed":
-                kick(
+            if not state.silent:  # the queue had nothing for this run
+                ops_apply.report_backfill(
                     con,
-                    notify,
-                    "backfill_failed",
-                    config.runtime_seconds - (time.monotonic() - started),
+                    config,
+                    run_id,
+                    totals=state.totals,
+                    table=table,
+                    generation=result.generation if result else None,
+                    **(failure or dict(status=result.status if result else "done")),
+                    remaining=config.runtime_seconds - (time.monotonic() - started),
+                    database=OPS_DATABASE(),
+                    tls=pg_ca.fields(),
+                    fold=backfill.fold_stats if backfill is not None else None,
+                    detail=(result.detail or None) if result else None,
                 )
+                # A failed backfill run never re-triggers (chain.after_backfill): the chain gave
+                # up, the transition backfill_failed alerts on.
+                if failure.get("status") == "failed":
+                    kick(
+                        con,
+                        notify,
+                        "backfill_failed",
+                        config.runtime_seconds - (time.monotonic() - started),
+                    )
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:
