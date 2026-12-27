@@ -252,8 +252,14 @@ and the owned Flights, under the rules above, and returns one result per source 
   can be older than the last apply (instance, runtime, secrets, config, `OWNER`, baked settings). Stubs
   aren't re-rendered for another release: this tool renders only its own code.
 - **Opt-outs are kept:** a leftover Flight of a command the file opts out of is noted and doesn't block.
-- **Report lines:** `problems()` turns one source's result, and `shared_problems()` the reads and
-  unselected sources beside them, into `inspection.Problem` lines, as the shared Flights' inspections do. They name commands and settings, never a Flight id or name or a value of a file.
+- **A recognised release** (`deploy/support.py`, 0.5.3 today) is never rendered. The schedule, status,
+  instance, runtime, secret names and grantees are still compared, and an unrecorded version change still
+  blocks; its config, `OWNER` and baked settings are reported as not compared, which never blocks. So for such a
+  release a saved file older than the last apply isn't caught by those settings: an upgrade plan has to show
+  every setting it changes on each live Flight.
+- **Report lines:** `problems()` turns one source's result, and `shared_problems()` the reads and unselected
+  sources beside them, into `inspection.Problem` lines, one per code and command, as the shared Flights'
+  inspections do. They name commands and settings, never a Flight id or name or a value of a file.
 
 ## Data model
 

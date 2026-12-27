@@ -26,7 +26,7 @@ from pathlib import Path
 
 import duckdb
 
-from cdc_flight.deploy import build_flight
+from cdc_flight.deploy import build_flight, origin, support
 from cdc_flight.deploy import deploy_flights as df
 from cdc_flight.deploy.inspection import (
     ABSENT,
@@ -57,6 +57,7 @@ DRIFT = "drift"
 # A live Flight changed with no registry record of it: an interrupted deploy or a manual change.
 UNRECORDED = "unrecorded_change"
 OPTED_OUT = "opted_out"  # a leftover Flight of a command the file opts out of: never blocks
+NOT_COMPARED = "not_compared"  # a recognised release's settings: this tool can't render them
 UNREADABLE = "unknown"
 
 # The registry columns a result keeps (written_by is a user name, often an email).
@@ -79,6 +80,7 @@ class Problem:
     fields: tuple = ()  # the names of the settings or properties that differ
     blocks: bool = True
     shared: bool = False  # from a read every source depends on
+    step: str | None = None  # a next step that fits this finding better than its code's
 
 
 @dataclasses.dataclass(frozen=True)
@@ -215,7 +217,8 @@ def _recognised(listing, sources, problems):
             now = df.observed(*state)
         except Exception as exc:
             complete = False
-            problems.append(Problem(UNREADABLE, f"can't read a Flight ({type(exc).__name__})"))
+            detail = f"can't read a Flight ({type(exc).__name__})"
+            problems.append(Problem(UNREADABLE, detail, shared=True))
             continue
         for source in sources:
             for command in df.ORDER:
@@ -249,7 +252,13 @@ def _saved(store, source, revisions, override, org):
         if revisions is None:
             return None, None, None, [Problem(UNREADABLE, "can't tell whether a file is saved")]
         if source in revisions:
-            return None, None, None, [Problem(CONFLICTING, "an override file, and a saved one")]
+            step = "remove the source's [source.<id>] entry from the installation file"
+            return (
+                None,
+                None,
+                None,
+                [Problem(CONFLICTING, "an override file, and a saved one", step=step)],
+            )
         try:
             src = df.load_source(Path(override))
         except (OSError, ValueError) as exc:
@@ -293,12 +302,29 @@ def _alerts(md, src, source, ops_database, problems):
         problems.append(Problem(DRIFT, "differs from the saved file", fields=("alerts",)))
 
 
+def _saved_secrets(src, command):
+    """The Flights secrets deploy_flights.desired() gives `command`, without rendering a stub
+    (a test holds them equal)."""
+    source_command = command in src.spec.source_commands
+    secrets = [src.package_secret] if src.package_secret else []
+    if source_command:
+        secrets.append(src.secret_for(command))
+        if src.ssh is not None:
+            secrets.append(src.ssh["secret"])
+    return tuple(sorted(secrets))
+
+
+def recognised_release(package):
+    """Whether this tool can inspect `package` but never renders it."""
+    return support.tier(package, origin.version()) == support.RECOGNISED
+
+
 def _compare(src, command, ids, row, listing, flight_id, problems):
     """The registered Flight `flight_id` against the registry row and the saved file `src`
     (None: the registry only). Appends to `problems`."""
 
-    def add(code, detail, fields=()):
-        problems.append(Problem(code, detail, command, tuple(fields)))
+    def add(code, detail, fields=(), step=None):
+        problems.append(Problem(code, detail, command, tuple(fields), step=step))
 
     summary, version = listing.state(flight_id)
     now = df.observed(summary, version)
@@ -316,7 +342,7 @@ def _compare(src, command, ids, row, listing, flight_id, problems):
         add(DRIFT, "the Flight has grantees", ("grantees",))
     changed = False
     if row.get("flight_version") is None:
-        add(UNREADABLE, "the registry doesn't record the Flight's version")
+        add(UNREADABLE, "the registry doesn't record the Flight's version", step=_REDEPLOY)
     else:
         changed = int(summary["current_version"]) != int(row["flight_version"])
     # What a Flight's version covers: with an unrecorded change, part of that one finding.
@@ -326,26 +352,30 @@ def _compare(src, command, ids, row, listing, flight_id, problems):
         if not changed:
             add(CONFLICTING, "the live requirements pin differs from the registry", ("package",))
     if src is not None:
-        d = df.desired(src, command, ids, src.package)
-        if d.schedule != now["schedule"]:
+        # What needs no render: the schedule, size, runtime and secret names the file gives.
+        flight = src.flights[command]
+        schedule = df.schedule_of(src, command)
+        if (None if schedule == "none" else schedule) != now["schedule"]:
             add(DRIFT, "differs from the saved file", ("schedule",))
         saved = [
             name
             for name, differs in (
-                ("instance", d.instance is not None and d.instance != now["instance"]),
-                ("max_runtime_sec", d.max_runtime_sec != now["max_runtime_sec"]),
-                ("secrets", d.secrets != now["secrets"]),
+                ("instance", flight.instance is not None and flight.instance != now["instance"]),
+                ("max_runtime_sec", flight.max_runtime_sec != now["max_runtime_sec"]),
+                ("secrets", _saved_secrets(src, command) != now["secrets"]),
             )
             if differs
         ]
-        saved += [f"config {k}" for k in differing(d.config, now["config"])]
-        wanted, live = baked(d.source_code), baked(now["source_code"])
-        saved += sorted(k for k in set(wanted) | set(live) if wanted.get(k) != live.get(k))
-        try:
-            owners = owner_of(d.source_code), owner_of(now["source_code"])
-            saved += [f"owner {k}" for k in differing(*owners)]
-        except (ValueError, SyntaxError):
-            add(UNREADABLE, "the Flight's OWNER can't be read")
+        if not recognised_release(src.package):
+            d = df.desired(src, command, ids, src.package)
+            saved += [f"config {k}" for k in differing(d.config, now["config"])]
+            wanted, live = baked(d.source_code), baked(now["source_code"])
+            saved += sorted(k for k in set(wanted) | set(live) if wanted.get(k) != live.get(k))
+            try:
+                owners = owner_of(d.source_code), owner_of(now["source_code"])
+                saved += [f"owner {k}" for k in differing(*owners)]
+            except (ValueError, SyntaxError):
+                add(UNREADABLE, "the Flight's OWNER can't be read", step=_REDEPLOY)
         if saved and not changed:
             add(DRIFT, "differs from the saved file", saved)
         versioned += saved
@@ -359,10 +389,10 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
     mine = [r for r in rows or () if r["source_id"] == source]
     commands = [r["command"] for r in mine]
     for command in sorted({c for c in commands if commands.count(c) > 1}):
-        problems.append(Problem(DUPLICATE, "two registry rows", command))
+        problems.append(Problem(DUPLICATE, "two registry rows", command, step=_REWRITE_ROWS))
     for r in mine:
         if any(o["flight_id"] == r["flight_id"] and o["source_id"] != source for o in rows):
-            problems.append(Problem(DUPLICATE, "another source's row names the Flight", r["command"]))  # fmt: skip
+            problems.append(Problem(DUPLICATE, "another source's row names the Flight", r["command"], step=_REWRITE_ROWS))  # fmt: skip
     if len({(r.get("package"), r.get("package_version")) for r in mine}) > 1:
         problems.append(Problem(CONFLICTING, "the registry's rows have different packages"))
 
@@ -381,6 +411,9 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
                 src = None
         if src is not None:
             src = dataclasses.replace(src, notify_flight=notify)
+            if recognised_release(package):
+                detail = f"settings not compared: this tool can't render release {package}"
+                problems.append(Problem(NOT_COMPARED, detail, blocks=False))
             if not build_flight.released(package):
                 problems.append(Problem(COMMIT_PIN, "the file pins a commit"))
             new = repin(text, target)
@@ -492,6 +525,8 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
 
 # How a report words each code: (state, kind, next step). No step for a note.
 _DEPLOY = "plan the source's deploy file with `cdc-flight-deploy flights <file>`"
+_REDEPLOY = "plan and apply the source's deploy file, which records it"
+_REWRITE_ROWS = "plan and apply the source's deploy file, which rewrites its registry rows"
 REPORTED = {
     DELETED: (PROBLEM, DECISION, "take the source out of the installation file's sources"),
     UNREGISTERED: (PROBLEM, DECISION, "check the Flight in MotherDuck, then " + _DEPLOY),
@@ -502,39 +537,67 @@ REPORTED = {
     NO_REVISION: (PROBLEM, DECISION, "name the source's deploy file in the installation file"),
     INVALID_FILE: (PROBLEM, DECISION, "correct the deploy file, then " + _DEPLOY),
     COMMIT_PIN: (PROBLEM, INCOMPATIBLE, "set the file's package to a release"),
-    DRIFT: (PROBLEM, DECISION, "change the deploy file to match, or " + _DEPLOY + " to undo it"),
+    DRIFT: (PROBLEM, DECISION, None),  # by field: _drift_step
     UNRECORDED: (PROBLEM, VERIFICATION, "check what changed, then " + _DEPLOY),
     OPTED_OUT: (NOTE, None, None),
+    NOT_COMPARED: (UNCHECKED, VERIFICATION, "review every setting an upgrade changes"),
     UNREADABLE: (UNCHECKED, VERIFICATION, READ_AGAIN),
 }
 
 
-def _line(p):
-    state, kind, next_step = REPORTED[p.code]
-    if not p.blocks:
-        state, kind, next_step = NOTE, None, None
-    code = f"inventory:{p.code}" + (f":{p.command}" if p.command else "")
-    subject = f"the {p.command} command's Flight: " if p.command else ""
-    differs = f" ({', '.join(p.fields)})" if p.fields else ""
-    return Line(code, state, subject + p.detail + differs, next_step, kind)
+def _drift_step(fields):
+    """What undoes each difference: an apply can't rename a Flight back (it would create a
+    second one) or remove a grant."""
+    steps = []
+    if "name" in fields:
+        steps.append("rename the Flight back in MotherDuck")
+    if "grantees" in fields:
+        steps.append("remove the grant on the Flight in MotherDuck")
+    if "status" in fields:
+        steps.append("check the Flight's status in MotherDuck")
+    if set(fields) - {"name", "grantees", "status"}:
+        steps.append("change the deploy file to match, or " + _DEPLOY + " to overwrite it")
+    return "; ".join(steps)
+
+
+def _line(code, found):
+    """One line for the findings `found`, which share a code and a command."""
+    state, kind, next_step = REPORTED[found[0].code]
+    command = found[0].command
+    subject = f"the {command} command's Flight: " if command else ""
+    said = [p.detail + (f" ({', '.join(p.fields)})" if p.fields else "") for p in found]
+    if state != NOTE:
+        steps = [p.step or (_drift_step(p.fields) if p.code == DRIFT else next_step) for p in found]
+        next_step = "; ".join(dict.fromkeys(steps))
+    return Line(code, state, subject + "; ".join(dict.fromkeys(said)), next_step, kind)
+
+
+def _lines(found):
+    grouped = {}
+    for p in found:
+        code = f"inventory:{p.code}" + (f":{p.command}" if p.command else "")
+        grouped.setdefault(code, []).append(p)
+    return [_line(code, same) for code, same in grouped.items()]
 
 
 def problems(found):
-    """What a report says about one SourceInventory: inspection.Problem tuples. A summary names
-    commands and settings, never a Flight's id or name or a value of the file. The reads shared
-    by every source are shared_problems'."""
-    out = [_line(p) for p in found.problems if not p.shared]
-    if not found.blocked:
-        if found.state == PRESENT:
-            out.append(Line("inventory:ok", OK, "the source's Flights match what was deployed"))
-        elif found.state == ABSENT:
-            out.append(Line("inventory:absent", NOTE, "nothing records the source"))
+    """What a report says about one SourceInventory: inspection.Problem tuples, one per code
+    and command. A summary names commands and settings, never a Flight's id or name or a value
+    of the file. The reads shared by every source are shared_problems'."""
+    own = [p for p in found.problems if not p.shared]
+    if found.state == ABSENT and all(p.code == NO_REVISION for p in own):
+        step = "deploy it, or take it out of the installation file's sources"
+        return (Line("inventory:absent", PROBLEM, "nothing records the source", step, DECISION),)
+    out = _lines(own)
+    unchecked = any(line.state == UNCHECKED for line in out)
+    if found.state == PRESENT and not found.blocked and not unchecked:
+        out.append(Line("inventory:ok", OK, "the source's Flights match what was deployed"))
     return tuple(out)
 
 
 def shared_problems(found):
     """What a report says about an Inventory beside its sources."""
-    out = [_line(p) for p in found.problems]
+    out = _lines(found.problems)
     if found.unselected:
         names = ", ".join(found.unselected)
         note = f"sources with records that the installation file doesn't list: {names}"
