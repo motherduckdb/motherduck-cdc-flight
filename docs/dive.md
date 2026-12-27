@@ -141,6 +141,9 @@ what moves a table between them, are in [tables.md](tables.md#table-states).
 | Rebuilding | `needs_resync`, or an add or resync, with a generation snapshotting or catching up | Backfill · {done} of ~{total} chunks · Started {ts} by {who} ({action}) |
 | Needs action | `needs_resync` and its newest generation failed | Rebuild failed: {error} · Newest backfill run {ts} |
 | Queued | During a recovery: `needs_resync`, or still `live` before apply marks it, on an epoch behind the source's (the larger of ingest's and the one the last done "Recover slot" or "Skip to LSN" began, from its audit row); never an insert-only table, which needs its own Resync | Queued for rebuild |
+| Queued | its queued rebuild (`cdc_ops.backfill_requests`) is `queued`; a queued rebuild's state decides the line, over apply's state and the generation | Queued ({n} ahead) |
+| Rebuilding | its rebuild is `running`, waiting to retry (`retry_wait`) or `cancelling` | Backfill · {done} of ~{total} chunks, Waiting to retry, or Stopping the rebuild |
+| Needs action | its rebuild is `blocked` | Rebuild blocked: {fixed text for its reason code} |
 | Needs action | `needs_resync`, a keyed table's catalog-check detail | Source table changed: {reason} · or "Resync waits for the next ingest run" |
 | Needs action | `needs_resync` otherwise | Needs resync: {detail} |
 | Paused | paused (Needs action within 24 h of its pin's estimated expiry) | Paused · retention expires in {left} · Paused by {who} {ts} · est. expiry {ts} |
@@ -322,6 +325,10 @@ expirations over 30 days.
   audit row (quarantined from the CLI) is listed without open or closed, while its generation is current.
 - **An expiration** is open while the table still serves the expired generation or isn't
   `live`; a resync closes it.
+
+While the source's newest batch of queued rebuilds has one left to do or blocked, the source
+reads "{R} of {N} rebuilt · {B} rebuilding · {Q} queued · {X} blocked". Cancelled ones aren't
+counted.
 
 ## Actions
 
