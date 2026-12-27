@@ -1,8 +1,10 @@
 # The installation
 
 An installation is a set of sources one owner runs in one MotherDuck organization, with one
-operations database. This page describes what is built so far: the descriptor that selects it
-the identity check, and the report of `cdc-flight-doctor --installation`.
+operations database. This page describes what is built so far: the descriptor that selects it,
+the identity check, the report of `cdc-flight-doctor --installation`, and the
+[source inventory](design.md#source-inventory), which takes the selected sources and their override files and
+which no command calls yet.
 
 ## The descriptor
 
@@ -18,7 +20,7 @@ database = "cdc_internal"    # optional: the change-log database
 ops_database = "cdc_ops"     # optional
 sources = ["orders", "billing"]
 
-[source.billing]             # optional: a file for a source with no usable stored revision
+[source.billing]             # optional: a file for a source with no stored revision
 file = "billing.toml"
 
 [setup]
@@ -62,6 +64,10 @@ reports them), `checks`, `sources` (`source`, `state`, `checks`), `shared` (`com
 `ALERT_KINDS`) and is null on `ok` and `note`. Exit codes are doctor's, over every check in the
 report; the `unchecked` list of standing limits doesn't count. `--source`'s version 1 output is
 separate and unchanged.
+
+`shared`: Setup and the notifier, when `managed` or `inspect-only`, take their `state` and checks from
+`setup_cli.inspect`/`problems` and `deploy_notifier.inspect`/`problems` (the notifier file is compared when
+`file` is given); listed but `absent` is a `decision` problem. The Dive is `unchecked` until it has the same.
 
 Its tests run on a connection that executes only single SELECTs naming an allowed `md_` function
 (`tests/readonly_connection.py`), since a SELECT can start a Flight.

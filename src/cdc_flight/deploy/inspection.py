@@ -6,8 +6,33 @@ The results hold ids, releases, schedules and secret names, never a value from a
 a secret or an owner's address."""
 
 import dataclasses
+import hashlib
+import json
 
 PRESENT, ABSENT, UNKNOWN = "present", "absent", "unknown"
+
+# A Problem's state, and what a "problem" or "unchecked" one asks of the owner.
+PROBLEM, UNCHECKED, NOTE, OK = "problem", "unchecked", "note", "ok"
+RETRY, APPROVAL, VERIFICATION, INCOMPATIBLE, DECISION = (
+    "retry",
+    "approval",
+    "verification",
+    "incompatible",
+    "decision",
+)
+READ_AGAIN = "run this command again; if it fails again, check what this token can read"
+
+
+@dataclasses.dataclass(frozen=True)
+class Problem:
+    """One line of a report about a component. The summary names components by what they
+    are, never a Flight id or name, a route, or a value of a file or secret."""
+
+    code: str
+    state: str  # PROBLEM, UNCHECKED, NOTE or OK
+    summary: str
+    next_step: str | None = None
+    kind: str | None = None  # None only for NOTE and OK
 
 
 @dataclasses.dataclass(frozen=True)
@@ -22,14 +47,46 @@ class Component:
     problems: tuple = ()
 
 
+# A PlannedStep's action.
+UNCHANGED, UPDATE, CREATE, BLOCKED = "unchanged", "update", "create", "blocked"
+
+
+@dataclasses.dataclass(frozen=True)
+class PlannedStep:
+    """What an upgrade would do to a component. `reason` and `changes` hold no id, route or
+    value of a file or secret."""
+
+    action: str  # UNCHANGED, UPDATE, CREATE, BLOCKED or UNKNOWN
+    reason: str | None = None  # why it is blocked or unknown
+    content: str | None = None  # sha256 of what this tool would deploy
+    # The live state the plan was made against, name -> value: a name says what moved.
+    before: dict | None = None
+    id: str | None = None  # the live Flight or Dive
+    dependents: tuple | None = None
+    changes: tuple = ()
+
+
+def before(summary, observed):
+    """A live Flight's state as an approval binds it: its version number and a fingerprint of
+    deploy_flights.observed(), so a change inside a field that already differs still shows."""
+    canonical = json.dumps(observed, sort_keys=True, separators=(",", ":"), default=str)
+    return dict(
+        current_version=str(summary.get("current_version")),
+        fingerprint=hashlib.sha256(canonical.encode()).hexdigest(),
+    )
+
+
 class Problems(list):
     """The inspection's sanitized findings: a failed read names what and its error type."""
+
+    failed_reads = 0
 
     def read(self, what, call):
         """call()'s value, or None with the failure recorded."""
         try:
             return call()
         except (Exception, SystemExit) as exc:  # MD refuses a partial listing with SystemExit
+            self.failed_reads += 1
             self.append(f"can't read {what} ({type(exc).__name__})")
             return None
 
@@ -40,6 +97,9 @@ class Found:
     flight_id: str | None = None
     owned: bool | None = None
     name: str | None = None
+    # Whether cdc_ops.flights records this Flight; None when not found or unreadable.
+    registered: bool | None = None
+    duplicates: bool = False
 
 
 def find_flight(md, name, registered, problems):
@@ -53,7 +113,7 @@ def find_flight(md, name, registered, problems):
     visible = {f["flight_id"]: f["flight_name"] for f in [*mine, *every]}
     if registered:
         if registered in visible:
-            return Found(PRESENT, registered, registered in owned, visible[registered])
+            return Found(PRESENT, registered, registered in owned, visible[registered], True)
         problems.append("the registry names a Flight that doesn't exist or isn't visible")
     named = sorted(
         {f["flight_id"] for f in [*mine, *every] if f["flight_name"] == name},
@@ -61,14 +121,15 @@ def find_flight(md, name, registered, problems):
     )
     if len(named) > 1:
         problems.append(f"more than one Flight is named {name}")
-        return Found(UNKNOWN)
+        return Found(UNKNOWN, duplicates=True)
     if named:
         problems.append(
             f"the Flight {name} was found by its name only"
             if registered is None
             else f"the Flight {name} isn't the one cdc_ops.flights records"
         )
-        return Found(PRESENT, named[0], named[0] in owned, name)
+        recorded = None if registered is None else False
+        return Found(PRESENT, named[0], named[0] in owned, name, recorded)
     # A registry row we couldn't read, or one naming a Flight we can't see, might be
     # somebody's under another name: not absent.
     return Found(ABSENT if registered == "" else UNKNOWN, registered or None)

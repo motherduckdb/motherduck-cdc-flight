@@ -224,7 +224,40 @@ for planning an upgrade of a whole installation; no command calls it yet. Its ru
 - **Dependents:** the sources whose Flights, as `cdc_ops.flights` records them, bake the notifier's id; the sources the Setup Flight has a row
   for in `cdc_ops.setup`. `None` means they couldn't all be read.
 - **Not read:** the Setup Flight's visibility, which only the share's access records.
+- **Report lines:** each module's `problems()` turns a `Component` into `inspection.Problem`s (code, state,
+  summary, next step, kind). Every `problem` and `unchecked` says what to do next; no summary holds a Flight id
+  or name, a route or a value of a file.
 - **Nothing private:** ids, releases, schedules, routes and secret names only.
+
+Each module also has a `planned()` returning `inspection.PlannedStep`: `unchanged`, `update`, `create`, `blocked` or
+`unknown`, the digest of what this tool would deploy, the live version and fingerprint it was compared with,
+and the dependents. Setup is compared by content with `setup_flight.definition` and never bootstrapped; a newer
+release, or a Flight that isn't yours or isn't recorded, is `blocked`. The notifier's is `deploy_notifier.plan`,
+blocked where the file names another Flight than the deployed one, and `unknown` when its dependents are.
+
+### Source inventory
+
+`deploy/source_inventory.py`'s `inventory()` does the same for an explicit list of sources; no command calls
+it yet. It reads the saved deploy files (`cdc_deploy`), the registry (`cdc_ops.flights`), the deletion records
+and the owned Flights, under the rules above, and returns one result per source with its problems.
+
+- **The approved revision** is the latest saved one: the last apply that read back clean and stored its file.
+  There is no separate approval record.
+- **Saved files are evidence, not membership.** `Store.sources()` lists what past applies saved. A source is
+  inventoried only when selected; others it finds are listed as unselected and left alone.
+- **A deleted source is never rebuilt:** the tombstone decides, and so do `ingest_status.lifecycle` and the
+  store's lifecycle, which read deleted before the tombstone is written. If one of them can't be read, nothing
+  is rebuilt.
+- **The desired file** is the latest saved file (or, for a source with none, an override file) with only the
+  `package` value changed, validated as any deploy file.
+- **Two kinds of difference, both blocking.** `unrecorded_change`: a live Flight version other than the
+  registered one, so it changed with no record (an interrupted deploy or a manual change); it carries the
+  names of the settings that differ, and each result carries the live pin, so a resume can tell an upgrade it
+  made from an owner's edit. `drift`: what a version doesn't cover (schedule, status, name, grantees,
+  alert settings), and, on an unchanged version, settings that differ from the saved file, since the saved file
+  can be older than the last apply (instance, runtime, secrets, config, `OWNER`, baked settings). Stubs
+  aren't re-rendered for another release: this tool renders only its own code.
+- **Opt-outs are kept:** a leftover Flight of a command the file opts out of is noted and doesn't block.
 
 ## Data model
 
