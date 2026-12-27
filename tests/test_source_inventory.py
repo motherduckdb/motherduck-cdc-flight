@@ -866,11 +866,12 @@ def step_of(world, source="shop"):
 def releases_table(world, **levels):
     world.con.execute("CREATE SCHEMA IF NOT EXISTS cdc_internal.shop")
     world.con.execute(
-        "CREATE OR REPLACE TABLE cdc_internal.shop.releases (command VARCHAR, keyless_guard INT)"
+        "CREATE OR REPLACE TABLE cdc_internal.shop.releases "
+        "(command VARCHAR, keyless_guard INT, not_deployed_by VARCHAR)"
     )
     for command, level in levels.items():
         world.con.execute(
-            "INSERT INTO cdc_internal.shop.releases VALUES (?, ?)",
+            "INSERT INTO cdc_internal.shop.releases VALUES (?, ?, NULL)",
             [command.replace("_", "-"), level],
         )
 
@@ -918,24 +919,51 @@ def test_a_change_inside_a_differing_field_moves_the_fingerprint(world):
     assert seen[0].before["preflight:live"] != seen[1].before["preflight:live"]
 
 
-def test_a_level_raise_is_a_change_even_when_the_flights_are_current(world):
-    world.deploy("shop")
+def current_source(world, **replace):
+    """A source whose Flights are already the target's, so a release record is all that can
+    change."""
+    world.deploy("shop", **{f'package = "{t.SHA}"': f'package = "{TARGET}"'}, **replace)
     found = world.inventory()[0]["shop"]
-    world.fake.flights_.clear()
-    world.con.execute("DELETE FROM cdc_ops.main.flights")
-    df.run(world.fake, found.desired, TARGET)
     plan = df.run(world.fake, found.desired, TARGET)
     df.run(world.fake, found.desired, TARGET, apply=True, expect=plan.summary["digest"])
     world.sync()
-    current = dataclasses.replace(found, problems=())
-    releases_table(world, apply=releases.QUEUE - 1, ingest=releases.QUEUE)
-    step = si.planned(df.MD(Guard(world.con)), current, TARGET)
+    return dataclasses.replace(found, problems=())
+
+
+def record(world, found, **levels):
+    stamped = {c.replace("-", "_"): releases.QUEUE for c in releases.STAMP}
+    releases_table(world, **{**stamped, **levels})
+    return si.planned(df.MD(Guard(world.con)), found, TARGET)
+
+
+def test_a_release_record_write_is_a_change_even_when_the_flights_are_current(world):
+    found = current_source(world)
+    assert record(world, found).action == "unchanged"
+    step = record(world, found, apply=releases.QUEUE - 1, compact=releases.QUEUE + 1)
     assert step.action == "update"
-    assert f"apply: release level {releases.QUEUE - 1} -> {releases.QUEUE}" in step.changes
-    assert f"compact: release level none -> {releases.QUEUE}" in step.changes
+    assert set(step.changes) == {
+        f"apply: release level {releases.QUEUE - 1} -> {releases.QUEUE}",
+        f"compact: release level {releases.QUEUE + 1} -> {releases.QUEUE}",
+    }
     assert step.before["ingest:level"] == str(releases.QUEUE)
-    releases_table(world, **{c.replace("-", "_"): releases.QUEUE for c in releases.STAMP})
-    assert si.planned(df.MD(Guard(world.con)), current, TARGET).action == "unchanged"
+    assert step.before["revision"] == "1"
+    world.con.execute("DELETE FROM cdc_internal.shop.releases WHERE command = 'compact'")
+    step = si.planned(df.MD(Guard(world.con)), found, TARGET)
+    assert f"compact: release level none -> {releases.QUEUE}" in step.changes
+
+
+def test_declaring_an_opted_out_reader_is_a_change(world):
+    off = {"[destructive]\nenabled = true": "[destructive]\nenabled = false"}
+    found = current_source(world, **off)
+    reader = releases.DESTRUCTIVE_READERS[0]
+    assert record(world, found).action == "unchanged"  # a level recorded: left alone
+    world.con.execute("DELETE FROM cdc_internal.shop.releases WHERE command = ?", [reader])
+    step = si.planned(df.MD(Guard(world.con)), found, TARGET)
+    assert step.action == "update" and step.before[f"{reader}:level"] == "none"
+    assert step.changes == (f"{reader}: release record none -> not deployed",)
+    world.con.execute("INSERT INTO cdc_internal.shop.releases VALUES (?, NULL, 'owner')", [reader])
+    step = si.planned(df.MD(Guard(world.con)), found, TARGET)
+    assert step.action == "unchanged" and step.before[f"{reader}:level"] == "not deployed"
 
 
 def test_a_blocking_finding_blocks_the_step_and_a_failed_read_makes_it_unknown(world, monkeypatch):
@@ -957,6 +985,7 @@ def test_a_blocking_finding_blocks_the_step_and_a_failed_read_makes_it_unknown(w
     [
         ("refused: missing Flights secret(s) ['cdc_pg']", "blocked"),
         ("refused: couldn't read the source's store (OSError); retry", "unknown"),
+        ("refused: can't list every Flight in one page of 1000", "unknown"),
     ],
 )
 def test_the_deploys_refusals_keep_their_text_to_themselves(world, monkeypatch, message, action):

@@ -704,12 +704,19 @@ def _overwritten(command, now, wanted):
     return out + _moved(command, "setting", live, target)
 
 
+def _recorded(level, declared):
+    """A release record as the plan shows it."""
+    if level is not None:
+        return str(level)
+    return "not deployed" if declared else "none"
+
+
 def planned(md, found, version):
     """What deploying a SourceInventory's desired file would do (inspection.PlannedStep), by the
     same plan_source() `cdc-flight-deploy flights` approves. Read only."""
     own = [p for p in found.problems if p.blocks]
-    refused = [p for p in own if p.code != UNREADABLE]
-    if refused or own:
+    if own:
+        refused = [p for p in own if p.code != UNREADABLE]
         action = inspection.BLOCKED if refused else inspection.UNKNOWN
         reason = "; ".join(line.summary for line in _lines(refused or own))
         return inspection.PlannedStep(action, reason)
@@ -718,7 +725,7 @@ def planned(md, found, version):
     try:
         return _planned(md, found, version)
     except SystemExit as exc:  # the deploy's own refusals; their text can hold values
-        if re.search(r"(?:couldn't|can't) read", str(exc)):
+        if re.search(r"(?:couldn't|can't) (?:read|list)", str(exc)):
             return inspection.PlannedStep(
                 inspection.UNKNOWN, "a read the source's plan needs failed"
             )
@@ -736,10 +743,18 @@ def _planned(md, found, version):
     ids = {s.command: s.flight_id for s in plan.steps if s.flight_id}
     levels = md.release_levels(plan.src.source)
     before, changes, actions, refused = {}, [], set(), []
+    before["revision"] = "none" if found.revision is None else str(found.revision)
     for step in plan.steps:
-        if step.action == "opted out":
-            continue
         command = step.command
+        if step.action == "opted out":
+            # An apply declares a log reader with no Flight as not deployed (declare_absent).
+            if levels is not None and command in releases.LOG_READERS and not step.flight_id:
+                level, declared = levels.get(command, (None, False))
+                before[f"{command}:level"] = _recorded(level, declared)
+                if level is None and not declared:
+                    changes.append(f"{command}: release record none -> not deployed")
+                    actions.add("update")
+            continue
         actions.add(step.action)
         now = None
         if step.flight_id:
@@ -756,13 +771,13 @@ def _planned(md, found, version):
         if step.action == "update":
             changes += _overwritten(command, now, df.desired(plan.src, command, ids, version))
         changes += [f"{command}: {warning}" for warning in step.warnings]
-        # A deploy records this code's level; a raise is a write of its own (it opens a gate).
+        # A deploy records this code's level over whatever is there: a write of its own
+        # (a raise opens a gate, a lower level closes one).
         target = releases.STAMP.get(command)
         if levels is not None and target is not None:
-            recorded = levels.get(command)
-            before[f"{command}:level"] = "none" if recorded is None else str(recorded)
-            if recorded is None or recorded < target:
-                shown = before[f"{command}:level"]
+            recorded, declared = levels.get(command, (None, False))
+            before[f"{command}:level"] = shown = _recorded(recorded, declared)
+            if recorded != target:
                 changes.append(f"{command}: release level {shown} -> {target}")
                 actions.add("update")
     deployed = [[s.command, s.content] for s in plan.steps if s.action != "opted out"]
@@ -774,8 +789,6 @@ def _planned(md, found, version):
             f"the source's own plan refuses the Flight of: {', '.join(refused)}; "
             "plan its deploy file to see why"
         )
-    elif actions == {"create"}:
-        action = inspection.CREATE
     elif actions & {"create", "update"}:
         action = inspection.UPDATE
     else:
