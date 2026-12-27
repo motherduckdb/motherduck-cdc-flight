@@ -227,6 +227,16 @@ export function fixOptions(t: TableRow): FixOption[] {
     case 'paused':
       return [resume(), na(quarantine(), NOTHING_FAILED), resync(), remove()];
     case 'rebuild_failed':
+      // No replica yet (a failed first copy): "Resync" is refused, "Start first copy" isn't.
+      if (!t.state || t.state === 'not_started') {
+        return [
+          na(retry(), 'Doesn’t apply to a failed rebuild.'),
+          na(quarantine(), 'Doesn’t apply to a failed rebuild.'),
+          na(resync(), 'A table with no replica yet can’t use the "Resync" action: ask the agent to run the "Start first copy" action on it.'),
+          ...(append ? [startFromLog()] : []),
+          remove(),
+        ];
+      }
       return [
         na(retry(), 'Doesn’t apply to a failed rebuild.'),
         na(quarantine(), 'Doesn’t apply to a failed rebuild.'),

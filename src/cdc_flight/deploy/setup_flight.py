@@ -476,21 +476,27 @@ BACKFILL_SEEN_SQL = (
 )
 SINCE_SQL = "SELECT current_timestamp - CAST(? AS TIMESTAMPTZ) >= INTERVAL 30 MINUTE"
 # status's per-table progress, the Dive's rules (setupStatus's copied and latest, tableStatus's
-# gen_run): copied = any generation published (or later replaced); the newest generation's
+# gen_run): copied = any generation published (or later replaced); mirrored = apply_status shows
+# a replica (which of the two rebuild actions applies); the newest generation's
 # state and chunks; that generation's newest run's status and failure reason. The reason is
 # backfill_runs.detail, else error (an ops db from an older writer has no detail: RUNS_DETAIL_SQL).
 BACKFILL_PROGRESS_SQL = (
     "WITH u AS (SELECT t FROM unnest(?::VARCHAR[]) AS u(t)), "
     "copied AS (SELECT DISTINCT table_name AS t FROM {ops}.main.backfill_status "
     "WHERE source_id = ? AND state IN ('published', 'replaced')), "
+    "mirrored AS (SELECT DISTINCT schema_name || '.' || table_name AS t "
+    "FROM {ops}.main.apply_status WHERE source_id = ? "
+    "AND coalesce(state, 'not_started') <> 'not_started'), "
     "latest AS (SELECT table_name AS t, generation_id, state, chunks, chunks_total "
     "FROM {ops}.main.backfill_status WHERE source_id = ? AND table_name IS NOT NULL "
     "QUALIFY row_number() OVER (PARTITION BY table_name ORDER BY created_at DESC) = 1), "
     "gen_run AS (SELECT generation_id, status, {reason} AS reason FROM {ops}.main.backfill_runs "
     "WHERE source_id = ? "
     "QUALIFY row_number() OVER (PARTITION BY generation_id ORDER BY written_at DESC) = 1) "
-    "SELECT u.t, c.t IS NOT NULL, l.state, l.chunks, l.chunks_total, r.status, r.reason "
+    "SELECT u.t, c.t IS NOT NULL, l.state, l.chunks, l.chunks_total, r.status, r.reason, "
+    "m.t IS NOT NULL "
     "FROM u LEFT JOIN copied c ON c.t = u.t LEFT JOIN latest l ON l.t = u.t "
+    "LEFT JOIN mirrored m ON m.t = u.t "
     "LEFT JOIN gen_run r ON r.generation_id = l.generation_id"
 )
 RUNS_DETAIL_SQL = (
@@ -507,11 +513,11 @@ START_STATEMENTS = {
     "since": (SINCE_SQL, ["2026-12-11 00:00:00+00"]),
     "backfill_progress": (
         BACKFILL_PROGRESS_SQL.replace("{reason}", "coalesce(detail, error)"),
-        [["public.t"], "shop", "shop", "shop"],
+        [["public.t"], "shop", "shop", "shop", "shop"],
     ),
     "backfill_progress_old": (
         BACKFILL_PROGRESS_SQL.replace("{reason}", "error"),
-        [["public.t"], "shop", "shop", "shop"],
+        [["public.t"], "shop", "shop", "shop", "shop"],
     ),
     "runs_detail": (RUNS_DETAIL_SQL, ["cdc_ops"]),
 }
@@ -782,15 +788,15 @@ def make_backfills_unconfirmed(con):
 
 def make_backfills_progress(con):
     def backfills_progress(source_id, tables):
-        """{table: {copied, state, chunks, chunks_total, run_status, error}} for the tables
-        with a generation (read_actions.backfill_states). Empty when cdc_ops isn't there."""
+        """{table: {copied, state, chunks, chunks_total, run_status, error, mirrored}} for
+        the tables with a generation (read_actions.backfill_states). Empty when cdc_ops isn't there."""
         if not _attach(con, OPS):
             return {}
         detail = con.execute(RUNS_DETAIL_SQL, [OPS]).fetchone()[0]
         reason = "coalesce(detail, error)" if detail else "error"
         sql = BACKFILL_PROGRESS_SQL.replace("{reason}", reason).format(ops=quoted(OPS))
-        rows = con.execute(sql, [list(tables), source_id, source_id, source_id]).fetchall()
-        keys = ("copied", "state", "chunks", "chunks_total", "run_status", "error")
+        rows = con.execute(sql, [list(tables), *([source_id] * 4)]).fetchall()
+        keys = ("copied", "state", "chunks", "chunks_total", "run_status", "error", "mirrored")
         return {t: dict(zip(keys, rest, strict=True)) for t, *rest in rows}
 
     return backfills_progress

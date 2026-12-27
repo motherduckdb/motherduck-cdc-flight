@@ -882,11 +882,13 @@ def backfill_main(args):
     failed or idle; see chain.after_backfill."""
     from cdc_flight.core.apply.apply import FenceLost as ApplyFenceLost
     from cdc_flight.core.backfill import queue, worker
+    from cdc_flight.core.backfill.reasons import reason_of
     from cdc_flight.core.backfill.step import BackfillState, backfill_step, classify_stop
     from cdc_flight.core.log.ingest_common import FenceLost
     from cdc_flight.core.log.retention_common import SourceDeleted
     from cdc_flight.core.ops import ops_apply
     from cdc_flight.sources.postgres import ca as pg_ca
+    from cdc_flight.sources.postgres import ssh_tunnel
     from cdc_flight.sources.postgres.connect import query
 
     config = BackfillConfig.from_env()
@@ -980,7 +982,18 @@ def backfill_main(args):
     except BaseException as exc:
         raised = exc
         run = state.run
-        failure = dict(status="failed", error=type(exc).__name__, step=run and run.failed_node)
+        failure = dict(
+            status="failed",
+            error=type(exc).__name__,
+            step=run and run.failed_node,
+            reason=reason_of(
+                state.result,
+                outcome,
+                exc,
+                source_errors=(psycopg2.OperationalError,),
+                source_config_errors=(ssh_tunnel.TunnelConfigError,),
+            ),
+        )
         raise
     finally:
         backfill, result, managed = state.backfill, state.result, state.managed
