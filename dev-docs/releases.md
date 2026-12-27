@@ -5,7 +5,8 @@ release, so what it needs to know about the release is data, not the tool's own 
 
 A source deploy takes its facts from `manifest.facts(pin)`: the release's committed manifest
 when the tool is installed, else the running code (a checkout deploy is of the commit it has
-checked out). An installed tool still deploys only its own release (`deploy/origin.py`).
+checked out). An installed tool deploys the releases `deploy/support.py` lists as `DEPLOY`, and its own
+(`deploy/origin.py`).
 
 ## What a deploy takes from the release
 
