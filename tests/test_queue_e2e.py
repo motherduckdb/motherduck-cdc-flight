@@ -58,6 +58,7 @@ class Platform:
         self.apply = ApplyRun(backfill.con, backfill.config)
         self.apply.initialize()
         self.writes = self.written = 0  # rounds of source writes still to make, and made
+        self.during_copy = 0  # rounds made while a generation was still copying
         self.tables = tuple(f"{source.schema}.{name}" for name in NAMES)
 
     # Starting and running -----------------------------------------------------------------
@@ -113,6 +114,11 @@ class Platform:
             return
         self.writes -= 1
         self.written += 1
+        self.during_copy += bool(
+            self.rows(
+                "SELECT count(*) FROM {m}generations WHERE state IN ('snapshotting','catching_up')"
+            )[0][0]
+        )
         n = self.written
         for name in NAMES:
             self.other.execute(f"INSERT INTO {name} VALUES (%s,'new')", [1000 + n])
@@ -128,6 +134,12 @@ class Platform:
         self.ingest_once()
         self.run_apply()  # the schedule's: it may wake the queue
         return code
+
+    def step_first(self, matches):
+        """Step the first pending run whose config `matches`, ahead of the others."""
+        index = next(i for i, (_, config) in enumerate(self.pending) if matches(config))
+        self.pending.insert(0, self.pending.pop(index))
+        return self.step()
 
     def pump(self, limit=300):
         for _ in range(limit):
@@ -277,19 +289,21 @@ def test_first_copies_and_a_resync_all_run_two_at_a_time_under_writes(platform, 
     assert platform.requests() == dict.fromkeys(NAMES, "complete")
     assert platform.most_slots == 2 and max(claimed) == 2
     assert [code for _, code in platform.ran if code] == []
+    assert platform.during_copy > 0
     platform.assert_copied()
     assert platform.run_apply() == []  # nothing left to wake for
 
     platform.backfill.execute(
         "UPDATE {m}apply_state SET state='needs_resync',held_since=current_timestamp"
     )
-    for remaining in (2, 1, 0):  # "resync all" queues one table a run
-        assert platform.action(action="resync-all")["remaining"] == remaining
+    # Until nothing is left over, whether an action run queues one table or all of them.
+    while platform.action(action="resync-all").get("remaining"):
+        pass
     assert list(platform.requests().values()) == ["queued"] * 3
-    platform.writes = 6
+    platform.writes, platform.during_copy = 6, 0
     platform.pump()
     assert platform.requests() == dict.fromkeys(NAMES, "complete")
-    assert platform.most_slots == 2
+    assert platform.most_slots == 2 and platform.during_copy > 0
     platform.assert_copied()
 
 
@@ -374,25 +388,42 @@ def test_a_lost_trigger_is_recovered_by_applys_wake(platform):
     recover(platform, "big", generation, chunks - 1)
 
 
-def test_cancelling_a_queued_and_a_running_copy_frees_the_slot(platform):
-    platform.copy_all()
-    platform.step()
-    while platform.slots() < 2:
-        platform.step()
-    requests = platform.requests()
-    running = [name for name, state in requests.items() if state == "running"]
-    (waiting,) = [name for name, state in requests.items() if state == "queued"]
-    table = f"{platform.source.schema}.{waiting}"
-    platform.action(action="cancel-rebuilds", table=table)
-    assert platform.requests()[waiting] == "cancelled"
-    platform.action(action="cancel-rebuilds", table=f"{platform.source.schema}.{running[0]}")
-    platform.pump()
-    assert platform.requests() == {**requests, running[0]: "cancelled", running[1]: "complete",
-                                   waiting: "cancelled"}  # fmt: skip
-    assert platform.slots() == 0
+def no_generation_is_left_copying(platform):
     assert platform.rows(
         "SELECT count(*) FROM {m}generations WHERE state IN ('snapshotting','catching_up')"
     ) == [(0,)]
+
+
+def test_a_cancelled_queued_copy_is_never_started(platform):
+    platform.copy_all()
+    platform.action(action="cancel-rebuilds", table=platform.tables[2])
+    platform.pump()
+    assert platform.requests() == {"big": "complete", "pairs": "complete", "third": "cancelled"}
+    assert platform.rows("SELECT count(*) FROM {m}generations") == [(2,)]
+    no_generation_is_left_copying(platform)
+
+
+def test_cancelling_a_running_copy_gives_its_slot_to_the_waiting_one(platform):
+    platform.copy_all()
+    while platform.slots() < 2:
+        platform.step()
+    requests = platform.requests()
+    cancelled, other = [name for name, state in requests.items() if state == "running"]
+    (waiting,) = [name for name, state in requests.items() if state == "queued"]
+    ((request_id,),) = platform.rows(
+        f"SELECT request_id FROM {{m}}backfill_requests WHERE table_name='{cancelled}'"
+    )
+    platform.action(action="cancel-rebuilds", table=f"{platform.source.schema}.{cancelled}")
+    # The cancelled copy's next run ends it and starts a worker; the other copy hasn't moved.
+    assert platform.step_first(lambda c: c.get("CDC_BACKFILL_REQUEST") == request_id) == 0
+    assert platform.requests()[cancelled] == "cancelled"
+    assert platform.step_first(lambda c: c == queue_spec.WORKER_CONFIG) == 0
+    # The waiting copy took the cancelled one's slot.
+    assert platform.requests() == {cancelled: "cancelled", other: "running", waiting: "running"}
+    platform.pump()
+    assert platform.requests() == {cancelled: "cancelled", other: "complete", waiting: "complete"}
+    assert platform.slots() == 0 and platform.most_slots == 2
+    no_generation_is_left_copying(platform)
 
 
 def test_a_cancel_during_a_chunk_stops_the_copy_there(platform, monkeypatch):
