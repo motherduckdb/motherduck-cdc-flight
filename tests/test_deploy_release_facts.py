@@ -131,7 +131,7 @@ def test_a_value_the_release_doesnt_accept_is_refused(tmp_path, capsys, monkeypa
                 command["bake"]["pg_ca"]["values"] = ["rds-us-east-1"]
 
     older(monkeypatch, d=fewer)
-    with pytest.raises(SystemExit, match="doesn't accept this pg_ca"):
+    with pytest.raises(SystemExit, match="doesn't accept this value of pg_ca"):
         run(FakeMD(), source_file(tmp_path), capsys=capsys)
 
 

@@ -340,7 +340,9 @@ def _of_kind(release, key, kind, running):
     if found is None and release.get("running"):
         return running()  # a type the manifests don't record: this code's
     if found is None:
-        raise SystemExit(f"refused: release {release['version']} doesn't deploy {kind} sources")
+        raise SystemExit(
+            f"refused: release {release['version']} doesn't deploy {kind} sources; pin a release that does"
+        )
     return found
 
 
@@ -1787,7 +1789,10 @@ def refuse_unknown_settings(src, release):
         if ("values" in entry and value not in entry["values"]) or (
             low is not None and not low <= value <= high
         ):
-            raise SystemExit(f"refused: release {src.package[:12]} doesn't accept this {key}")
+            raise SystemExit(
+                f"refused: release {src.package[:12]} doesn't accept this value of {key}; change "
+                "it, or pin a release that accepts it"
+            )
 
 
 def plan(md, src, version, *, adopt=False, disable_ingest=False, mine=None, everyone=None):
