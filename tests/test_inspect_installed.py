@@ -45,3 +45,14 @@ def test_listing_a_sources_commands_needs_no_manifest_and_rendering_still_refuse
     assert "apply" in src.commands()
     with pytest.raises(manifest.UnknownRelease):
         df.desired(src, "preflight", {}, pin)
+
+
+@pytest.mark.parametrize("pin", PINS)
+def test_an_installed_deploy_of_such_a_pin_is_still_refused(tmp_path, monkeypatch, pin):
+    path = inv.t.source_file(tmp_path, **{f'package = "{inv.t.SHA}"': f'package = "{pin}"'})
+    monkeypatch.setattr(origin, "checkout_root", lambda: None)
+    monkeypatch.setattr(origin, "installed_version", lambda: "1.0.0")
+    md = inv.t.FakeMD()
+    with pytest.raises(SystemExit, match=f'pins package = "{pin}"'):
+        df.main([str(path)], md=md)
+    assert md.calls == [] and md.flights_ == {}
