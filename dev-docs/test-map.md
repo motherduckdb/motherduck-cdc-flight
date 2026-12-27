@@ -453,3 +453,8 @@ The release workflow checks the tag's manifest against the built wheel.
 `test_deploy_release_facts.py`: a deploy of an older release takes its commands, settings,
 defaults, Owner fields and levels from that release's facts; `test_record_releases_writes_the_levels_in_the_sources_change_log`
 fails if the deploy records this code's level instead, per command.
+`test_release_interface.py` (CI's `release-interface` job; skipped without the releases'
+environments): each older release the tool may deploy matches its manifest and accepts the
+stubs this code renders for it.
+`test_inspect_installed.py`: an installed tool inspects a source of any pin without its manifest,
+and refuses to deploy it.

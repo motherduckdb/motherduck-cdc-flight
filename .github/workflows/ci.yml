@@ -161,6 +161,32 @@ jobs:
       - run: uv pip install --python "$RUNNER_TEMP/pkg/bin/python" .
       - run: '"$RUNNER_TEMP/pkg/bin/python" -I scripts/check_package.py .'
 
+  release-interface:
+    # Every older release this deploy tool may deploy (support.TIERS), installed from PyPI,
+    # takes what this code renders for it: stubs, arguments, owner settings, and matches its
+    # committed manifest (tests/test_release_interface.py). No secrets, no MotherDuck.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0 # the releases' tags
+      - uses: astral-sh/setup-uv@v10.3.0
+        with:
+          python-version: "3.12"
+      - run: uv sync --dev --locked
+      - name: Install each release from the package index
+        run: |
+          releases=$(uv run python -c 'from cdc_flight.deploy import support
+          print(*(r for r, t in support.TIERS.items() if t == support.DEPLOY))')
+          for release in $releases; do
+            uv venv "$RUNNER_TEMP/releases/$release"
+            uv pip install --python "$RUNNER_TEMP/releases/$release/bin/python" \
+              "motherduck-cdc-flight[ssh]==$release"
+          done
+      - run: uv run pytest -q -rs tests/test_release_interface.py
+        env:
+          CDC_RELEASE_VENVS: ${{ runner.temp }}/releases
+
   dive:
     # The operations Dive (dive/): types, unit tests, the query snapshot's freshness,
     # and the bundle deploy_dive.py uploads. No secrets, no MotherDuck.
@@ -192,7 +218,7 @@ jobs:
   gate:
     name: CI gate
     if: always()
-    needs: [lint, postgres, ssh-tunnel, mysql, package, dive, nightly-plan, nightly-tier]
+    needs: [lint, postgres, ssh-tunnel, mysql, package, release-interface, dive, nightly-plan, nightly-tier]
     runs-on: ubuntu-24.04
     env:
       CHECKS: ${{ toJSON(needs) }}
