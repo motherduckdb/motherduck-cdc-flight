@@ -52,7 +52,8 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   Flight (`cdc-flight-deploy setup bootstrap`). Sources can be upgraded one at a time, with nothing paused; see
   [docs/upgrading.md](docs/upgrading.md#upgrading-to-060-duckdb-201).
 - **New command: `cdc-flight-doctor`.** It prints one source's state from MotherDuck (open alerts, latest
-  runs, tables that aren't live, rebuilds and release levels) and says what it couldn't check. It changes
+  runs, tables that aren't live, rebuilds, release levels, and deployed Flights that changed since their
+  deploy) and says what it couldn't check. It changes
   nothing and needs no PostgreSQL connection ([docs/operations.md](docs/operations.md)).
 
 ## 0.5.3
