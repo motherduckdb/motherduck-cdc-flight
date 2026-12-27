@@ -136,8 +136,7 @@ READS = (
     "SELECT type FROM MD_ALL_DATABASES() WHERE lower(alias) = ?",
 )
 WHO = (
-    '[installation]\norg = "private-org-name"\nowner = "private-owner-name"\n'
-    'sources = ["orders"]\n'
+    '[installation]\norg = "private-org-name"\nowner = "private-owner-name"\nsources = ["orders"]\n'
 )
 PRIVATE_IDENTITY = ("private-org-name", "private-owner-name", "private-other", "eu-central-1")
 
@@ -147,7 +146,9 @@ def connection():
     """MotherDuck's md_user_info() and MD_ALL_DATABASES() as local tables, on a connection
     that runs only the check's two reads; `.con` is the unguarded one, to set a case up."""
     con = duckdb.connect()
-    con.execute("CREATE TABLE who (username VARCHAR, org_id UUID, org_name VARCHAR, region VARCHAR)")
+    con.execute(
+        "CREATE TABLE who (username VARCHAR, org_id UUID, org_name VARCHAR, region VARCHAR)"
+    )
     con.execute(
         "INSERT INTO who VALUES ('private-owner-name', uuid(), 'private-org-name', 'us-east-1')"
     )
