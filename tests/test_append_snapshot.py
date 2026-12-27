@@ -796,3 +796,51 @@ def test_a_cancel_before_an_append_publication_publishes_nothing(schema_source):
     assert snap.execute("SELECT state,failure_code FROM {m}generations").fetchall() == [
         ("abandoned", "cancelled")
     ]
+
+
+@PG
+def test_start_from_log_closes_the_blocked_request(schema_source):  # noqa: F811
+    """The owner takes the alert's own advice for a copy that can't finish."""
+    from cdc_flight.core.actions.append_action import start_from_log_action
+
+    _, _, _, snap, apply, table = _setup(schema_source)
+    queue.initialize(snap)
+    queue.enqueue(snap, [queue.Ask(table)], batch_id="b", action="t", actor="t")
+    taken = queue.claim(snap, run_id="r", limit=1, compatible=lambda g: True, end=None)
+    queue.block(snap, taken, reason_code="copy_too_long", reason="too long")
+    assert not queue.read_for_wake(snap).over
+    done = start_from_log_action(apply, table, run_id="s", actor="owner")
+    assert done.status == "done", done
+    assert queue.read_for_wake(snap).over
+    queue.close_over(snap)
+    state = snap.execute("SELECT state FROM {m}backfill_requests").fetchall()
+    assert state == [("complete",)]
+
+
+@PG
+@pytest.mark.parametrize("full", ["slots", "walsenders"])
+def test_a_full_server_fails_the_generation_as_no_free_slot(schema_source, monkeypatch, full):  # noqa: F811
+    """The server's own errors (13 to 18 say the same), raised where the driver raises them:
+    filling the cluster's slots for real would break every other test on it."""
+    *_, snap, _, table = _setup(schema_source)
+    message = "FATAL:  number of requested standby connections exceeds max_wal_senders"
+
+    class Full:
+        def cursor(self):
+            raise psycopg2.errors.ConfigurationLimitExceeded("all replication slots are in use")
+
+        def cancel(self):
+            pass
+
+        def close(self):
+            pass
+
+    def refuse(config):
+        if full == "walsenders":
+            raise snapshot.SnapshotRefused(snapshot.connect_refusal(Exception(message)))
+        return Full()
+
+    monkeypatch.setattr(snapshot, "replication", refuse)
+    assert snap.run_table(table).status == "failed"
+    codes = snap.execute("SELECT failure_code FROM {m}generations").fetchall()
+    assert codes == [("no_free_slot",)]

@@ -176,3 +176,22 @@ def test_a_failed_backfill_is_queued_to_run_again_only_while_it_waits(db, state)
 def test_a_cancelling_rebuild_is_already_stopping(db):
     request(db, "cancelling", progressed_at=ago(hours=4))
     assert db.one("backfill_not_progressing")["action"] == "open the backfill Flight's run log"
+
+
+@pytest.mark.parametrize(
+    "runs, alerts",
+    [
+        ([], 1),  # no apply run row says anything
+        ([(True, "done")], 1),
+        ([(False, "done")], 0),
+        ([(True, "done"), (None, "done")], 0),  # rolled back: the earlier release records nothing
+        ([(True, "done"), (None, "failed")], 1),  # a run that never opened the store
+        ([(None, "done"), (True, "done")], 1),  # upgraded again
+    ],
+)
+def test_a_source_that_doesnt_use_the_queue_has_its_rows_ignored(db, runs, alerts):
+    for i, (on_queue, status) in enumerate(runs):
+        db.add("apply_runs", source_id="s", run_id=f"a{i}", status=status,
+               written_at=ago(minutes=len(runs) - i), rebuild_queue=on_queue)  # fmt: skip
+    request(db, "blocked", reason_code="other")
+    assert [a["rule"] for a in db.alerts()].count("backfill_blocked") == alerts

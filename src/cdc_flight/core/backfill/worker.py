@@ -254,7 +254,9 @@ class Worker:
         status = result.status
         if status == "refused" and self.backfill.active(claim.relation_id) is None:
             self.ran(result, "stopped")
-            queue.block(self.backfill, claim, reason_code="refused", reason=result.detail or "")
+            detail = result.detail or ""
+            code = queue_spec.failure_code(detail, "refused")
+            queue.block(self.backfill, claim, reason_code=code, reason=detail)
             return 2, None
         if status in ("published", "failed", "cancelled", "abandoned", "idle"):
             self.ran(result, "stopped")
@@ -368,7 +370,15 @@ def work(
         claimed()
         worker.reach_source(claim)
         worker.start_another()
-        code, line = worker.run(claim, config, query)
+        try:
+            code, line = worker.run(claim, config, query)
+        except _LEAVE:
+            raise
+        except Exception:
+            # This table's failure, recorded on its request: the others still get a run.
+            if not state.chained:
+                worker.start_another()
+            raise
         if not state.chained:
             worker.start_another()
         return code, line

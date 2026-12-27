@@ -631,12 +631,16 @@ def test_the_queue_lists_live_requests_blocked_first(db):
     queued(db, "queued", "public.a")
     queued(db, "blocked", "public.b", reason_code="out_of_memory")
     queued(db, "retry_wait", "public.c")
+    db.con.execute(
+        "UPDATE cdc_ops.main.backfill_requests SET not_before = '2026-12-27 15:05:40+01' "
+        "WHERE table_name = 'public.c'"
+    )
     queued(db, "complete", "public.d")
     found = db.check("queue")
     assert found.state == doctor.NOTE
     assert found.summary == (
-        "rebuild queue: public.b blocked (the copy ran out of memory), public.c waiting to retry, "
-        "public.a queued"
+        "rebuild queue: public.b blocked (the copy ran out of memory), public.c waiting to retry "
+        "(not before 2026-12-27 14:05 UTC), public.a queued"
     )
     assert found.next_step == "the operations Dive shows what to do for a blocked table"
     assert "free text" not in str(found)

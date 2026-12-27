@@ -144,7 +144,9 @@ DECISION_FIELDS = {
         "capture_mode",
         "ignore_deletes",
     ),
-    "resync-all": ("needs_resync",),
+    # `queued`: one table now or a batch of all of them, so a preview made before the source
+    # switched to the rebuild queue doesn't confirm a batch.
+    "resync-all": ("needs_resync", "queued"),
     "start-from-log": ("capture_mode", "generation", "format_version"),
     "start-snapshot": ("generation", "active_generation", "capture_mode", "source_held"),
     "accept-types": ("state", "generation", "epoch", "blocked", *UNIT_FIELDS, "type_digest"),
@@ -930,7 +932,9 @@ def resync_pick(apply):
     """(observed, pick) for resync-all without the queue: every resyncable table with no
     active generation, longest held first; pick is (relation_id, table)."""
     eligible = _resyncable(apply, _active(apply))
-    observed = dict(needs_resync=sorted(r for r, _ in eligible), remaining=len(eligible))
+    observed = dict(
+        needs_resync=sorted(r for r, _ in eligible), remaining=len(eligible), queued=False
+    )
     return observed, eligible[0] if eligible else None
 
 
@@ -972,7 +976,7 @@ def resync_batch(apply, inputs, owner, *, run_id, actor, trigger, run, decided, 
     """resync-all with the queue: spend the preview and store every eligible table's request
     in one mirror transaction, then start one backfill run to claim the first."""
     eligible = _resyncable(apply, _rebuilding(apply))
-    observed = dict(needs_resync=sorted(r for r, _ in eligible))
+    observed = dict(needs_resync=sorted(r for r, _ in eligible), queued=True)
     if not eligible:
         why = ALL_QUEUED if _resyncable(apply, set()) else "no table needs a resync"
         return decided("already", ActionResult("already", None, why, [], observed))

@@ -834,7 +834,7 @@
         "setup"
       ],
       "not_executed": {
-        "apply": "apply's wakeup only reads the queue, and creates its own wake table in a schema a run made",
+        "apply": "apply's wakeup reads the queue, closes blocked requests that are over (rows only, under the queue's guard), and creates its own wake table in a schema a run made",
         "quarantine": "quarantine never calls a queue action"
       }
     },

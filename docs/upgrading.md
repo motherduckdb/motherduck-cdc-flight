@@ -78,13 +78,14 @@ is nothing to turn on.
   `cdc-flight-doctor` and an alert say why.
 - **The "Setup" Flight** queues its first copies once you've upgraded it too. Until then its `start` runs two
   lanes of backfills, as before.
-- **Backfills running while you upgrade** carry on, and join the queue when their current run ends. Until then
-  they take none of the queue's slots, so all of them (the "Setup" Flight's two lanes and any you started) and up
-  to the queue's limit more can copy at once, for at most the backfill Flight's max runtime. Each insert-only
-  copy briefly needs its own temporary replication slot and walsender on the source: if too few are free for the
-  copies running at once, one fails. If it's an earlier run's, that table's copy fails; if it's a queued one, it
-  is tried once more and then blocked, and asking again runs it. If your source can't take the extra load, set
-  `[backfill] concurrency = 1` in the deploy file you apply, or upgrade while no first copy or resync is running.
+- **Backfills running while you upgrade** carry on, and join the queue when their current run ends. Until then they
+  take none of the queue's slots, so all of them (the "Setup" Flight's two lanes and any you started) and up to the
+  queue's limit more can copy at once, for at most the backfill Flight's max runtime. Each insert-only copy briefly
+  needs its own temporary replication slot and walsender on the source: if too few are free for the copies running
+  at once, one fails. If it's an earlier run's, that table's copy fails; if it's a queued one, it is tried again
+  after a few minutes and blocked if that fails too; asking again then runs it. If your source can't take the extra
+  load, set `[backfill] concurrency = 1` in the deploy file you apply, or upgrade while no first copy or resync is
+  running.
 - **Rolling back:** first let the running and waiting rebuilds finish, or use the "Cancel queued rebuilds"
   action and wait until none shows. An earlier release has no queue: nothing waiting runs on it, and it refuses
   "Resync" and "Start first copy" for a table left with an unfinished backfill. To finish such a table's

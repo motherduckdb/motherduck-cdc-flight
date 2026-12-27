@@ -326,9 +326,9 @@ expirations over 30 days.
 - **An expiration** is open while the table still serves the expired generation or isn't
   `live`; a resync closes it.
 
-While the source's newest batch of queued rebuilds has one left to do or blocked, the source
-reads "{R} of {N} rebuilt · {B} rebuilding · {Q} queued · {X} blocked". Cancelled ones aren't
-counted.
+While any batch of queued rebuilds has one left to do or blocked, the source reads "{R} of {N}
+rebuilt · {B} rebuilding · {Q} queued · {X} blocked", counted over those batches. Cancelled ones
+aren't counted, and a batch leaves the count once it is finished.
 
 ## Actions
 
@@ -347,7 +347,7 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
 | Table drawer → Dropped columns | The columns dropped at the source whose old values the replica keeps (`apply_status.retired_columns`), and the table's setting for the next drop: keep old values or remove them from MotherDuck, set for the table or the source's default. The "Change dropped-columns setting" action offers: keep old values, remove from MotherDuck, or use the source default. |
 | Table drawer → Deletes | What a source delete does to the table's replica rows (`apply_status.deletes`): "kept and marked" or "removed", set for the table or the source's default (`deletes_source`). For kept rows: "Deleted rows stay in the replica with `_cdc_deleted` set; filter with `WHERE NOT _cdc_deleted`." Not shown for an insert-only table. The owner's "Change delete handling" action offers "Keep deleted rows", "Remove deleted rows" or "Use the source default". Its preview, refusals and results are the Flight's own text, unchanged ([tables.md](tables.md#soft-deletes)). |
 | Overview and Source page rows | Fix / Resume / Enable / Progress open the table's drawer; Source page → Not enabled → Enable opens the panel for the "Enable" action. |
-| Source page → Queued rebuilds | "Cancel queued rebuilds", for every queued rebuild of the source; shown while the newest batch has one left to do or blocked. |
+| Source page → Queued rebuilds | "Cancel queued rebuilds", for every queued rebuild of the source; shown while any rebuild is left to do or blocked. |
 | Source page → Change log retention | "Compact now" |
 | Source page → Recovery | "Resync tables that need it" (with the rebuild queue, one use queues every table that needs a resync, except insert-only ones; without it, one rebuild per use, and it says how many remain) |
 | Source page → WAL limit and slot → a leftover slot | Finish recovery: the newest completed transition again, exactly (`lastTransition`), which drops the old slot and never begins another epoch. With no recorded transition (the audit copy is best effort), the "Recover slot" action that began the current epoch E (expected E − 1, `RECOVER <source> EPOCH E`); if E began with a skip instead, the run is refused (nothing changes), and the skip is repeated with the epoch Flight and its original LSN |

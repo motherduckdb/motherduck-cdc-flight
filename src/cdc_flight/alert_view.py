@@ -35,7 +35,10 @@ VIEW = "alerts"
 #    next step is "Start first copy".
 # 8: the recovery rules' next step names "Resync next queued table", which rebuilds one.
 # 10: the recovery rules name the action by its new label, "Resync tables that need it".
-VERSION = 10
+# 11: a rebuild blocked for no free replication slot or walsender says so.
+# 12: the backfill queue's rows of a source that doesn't use the queue are ignored;
+#     copy_too_long's fix says which tables "Start from log" takes.
+VERSION = 12
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
@@ -313,8 +316,15 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     {queue_reason}
 ), requests AS (
     -- the source's queued rebuilds, live ones first per table (core.ops.ops_queue's copy)
+    -- Not of a source whose newest apply run says it doesn't use the queue (a rollback: an
+    -- earlier release records nothing and leaves the rows as they were).
     SELECT * FROM backfill_requests
     WHERE state IN ('queued', 'running', 'retry_wait', 'cancelling', 'blocked')
+      AND source_id NOT IN (
+          SELECT source_id FROM apply_runs WHERE table_name IS NULL AND source_id IS NOT NULL
+            AND (rebuild_queue IS NOT NULL OR status <> 'failed')
+          GROUP BY source_id HAVING NOT arg_max(coalesce(rebuild_queue, false), written_at)
+      )
 ), blocked_shown AS (
     -- blocked rebuilds that backfill_blocked reports (not muted or disabled): only those stand
     -- in for another alert about the table
