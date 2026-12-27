@@ -804,7 +804,8 @@ def planned(
     if found.state == ABSENT:
         return result(
             inspection.BLOCKED,
-            "there is no Dive of that title: create it with `cdc-flight-deploy dive`",
+            "there is no Dive of that title: create it with `cdc-flight-deploy dive "
+            "--share md:_share/cdc_ops/<id> --expect-user <owner> --apply`",
         )
     if not SHARE.fullmatch(share) or share.split("/")[1] != database:
         return result(inspection.BLOCKED, "the share isn't one named after the status database")
