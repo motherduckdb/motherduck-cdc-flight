@@ -71,7 +71,8 @@ def _override(installation, source):
 
 def source_steps(md, store, installation, version):
     """([(source id, PlannedStep, binds)] in the file's order, each from the source inventory,
-    {source: the commands its step registers} for the sources that step moves)."""
+    {source: the commands its step registers} for the sources that step moves, the recorded
+    sources the file doesn't list)."""
     try:
         found = source_inventory.inventory(
             md,
@@ -96,10 +97,10 @@ def source_steps(md, store, installation, version):
             steps.append((one.source, step, binds))
             if _moves(step):
                 registers[one.source] = set(one.desired.commands())
-        return steps, registers
+        return steps, registers, found.unselected
     except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
         step = _unplanned(inspection.UNKNOWN, f"couldn't plan it ({type(exc).__name__})")
-        return [(source, step, {}) for source in installation.sources], {}
+        return [(source, step, {}) for source in installation.sources], {}, ()
 
 
 def _dive(md, component, installation, upgrading):
@@ -175,7 +176,7 @@ def _said(step):
     return dict(action=step.action, reason=step.reason, changes=list(step.changes))
 
 
-def assemble(identity, installation, version, sources, shared):
+def assemble(identity, installation, version, sources, shared, unselected=()):
     """The plan's envelope. `sources`: [(source id, PlannedStep, binds)] in the file's order;
     `shared`: shared_steps(). `digest` is None unless every step is known and none is blocked:
     nothing partial can be approved, so a source of the file without a step is unknown."""
@@ -199,6 +200,7 @@ def assemble(identity, installation, version, sources, shared):
         databases=dict(database=installation.database, ops_database=installation.ops_database),
         target=version,
         modes={name: mode for name, mode, _, _ in shared},
+        unselected=sorted(unselected),
     )
     approvable = None
     if not blocked and not unknown:
@@ -213,6 +215,7 @@ def assemble(identity, installation, version, sources, shared):
             user=identity.username,
         ),
         sources=[dict(source=source, **_said(step)) for source, step, _ in sources],
+        unselected=sorted(unselected),
         shared=[
             dict(
                 component=name,
@@ -221,6 +224,10 @@ def assemble(identity, installation, version, sources, shared):
                 dependents=None
                 if step is None or step.dependents is None
                 else sorted(step.dependents),
+                # Who else this component serves: a change here reaches them too.
+                unlisted_dependents=[]
+                if step is None or step.dependents is None
+                else sorted(set(step.dependents) - set(installation.sources)),
             )
             for name, mode, step, _ in shared
         ],
@@ -265,6 +272,14 @@ def as_text(plan):
         lines += _lines(name, part)
         if part["dependents"]:
             lines.append(f"  used by: {', '.join(part['dependents'])}")
+        if part["unlisted_dependents"] and part["action"] != inspection.UNCHANGED:
+            names = ", ".join(part["unlisted_dependents"])
+            lines.append(f"  this reaches sources the installation file doesn't list: {names}")
+    if plan["unselected"]:
+        lines.append(
+            "Sources with records that the installation file doesn't list (not planned): "
+            + ", ".join(plan["unselected"])
+        )
     lines.append("fingerprints (compare two plans to see which part moved):")
     lines += [f"  {name}: {value}" for name, value in plan["fingerprints"].items()]
     if plan["digest"]:
@@ -279,9 +294,10 @@ def plan(con, installation, version):
     installation_identity.IdentityError before anything else is read."""
     identity = installation_identity.check(con, installation)
     md = deploy_flights.MD(con)
-    sources, registers = source_steps(md, deploy_store.Store(con), installation, version)
+    store = deploy_store.Store(con)
+    sources, registers, unselected = source_steps(md, store, installation, version)
     shared = shared_steps(md, installation, version, version, registers)
-    return assemble(identity, installation, version, sources, shared)
+    return assemble(identity, installation, version, sources, shared, unselected)
 
 
 def main(argv=None):
