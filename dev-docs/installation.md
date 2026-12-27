@@ -48,5 +48,5 @@ share = "<existing share reference>"
 
 `deploy/installation_identity.py`, SELECTs only. Refused: a user or organization other than
 the descriptor's; a `region`, when given, that differs or can't be read; a `database` or
-`ops_database` that is missing, shared by more than one name, or a share. MotherDuck exposes no
+`ops_database` that is missing, whose name more than one database has, or that is a share. MotherDuck exposes no
 database id, so a database dropped and created again under the same name is not told apart.

@@ -5,6 +5,7 @@ from pathlib import Path
 
 import duckdb
 import pytest
+from readonly_connection import ReadOnlyConnection
 
 from cdc_flight.deploy import installation_file as file
 from cdc_flight.deploy import installation_identity as identity
@@ -129,35 +130,57 @@ def test_an_unreadable_descriptor(tmp_path):
     assert "private-dir" not in str(refused.value)
 
 
+# Written out, not imported: a changed or added statement fails here first.
+READS = (
+    "SELECT * FROM md_user_info()",
+    "SELECT type FROM MD_ALL_DATABASES() WHERE lower(alias) = ?",
+)
+WHO = (
+    '[installation]\norg = "private-org-name"\nowner = "private-owner-name"\n'
+    'sources = ["orders"]\n'
+)
+PRIVATE_IDENTITY = ("private-org-name", "private-owner-name", "private-other", "eu-central-1")
+
+
 @pytest.fixture
 def connection():
-    """MotherDuck's md_user_info() and MD_ALL_DATABASES() as local tables."""
+    """MotherDuck's md_user_info() and MD_ALL_DATABASES() as local tables, on a connection
+    that runs only the check's two reads; `.con` is the unguarded one, to set a case up."""
     con = duckdb.connect()
+    con.execute("CREATE TABLE who (username VARCHAR, org_id UUID, org_name VARCHAR, region VARCHAR)")
     con.execute(
-        "CREATE TABLE who (username VARCHAR, org_id UUID, org_name VARCHAR, region VARCHAR)"
+        "INSERT INTO who VALUES ('private-owner-name', uuid(), 'private-org-name', 'us-east-1')"
     )
-    con.execute("INSERT INTO who VALUES ('u', uuid(), 'o', 'us-east-1')")
     con.execute("CREATE TABLE databases (alias VARCHAR, type VARCHAR)")
     con.execute(
         "INSERT INTO databases VALUES ('cdc_internal', 'motherduck'), ('cdc_ops', 'motherduck')"
     )
     con.execute("CREATE MACRO md_user_info() AS TABLE SELECT * FROM who")
     con.execute("CREATE MACRO MD_ALL_DATABASES() AS TABLE SELECT * FROM databases")
-    yield con
+    guarded = ReadOnlyConnection(con, READS)
+    yield guarded
+    assert guarded.refused == []
     con.close()
 
 
 def test_the_identity(connection):
-    got = identity.check(connection, load(MINIMAL))
-    assert (got.username, got.org_name, got.region) == ("u", "o", "us-east-1")
-    assert isinstance(got.org_id, str)
+    got = identity.check(connection, load(WHO))
+    assert (got.username, got.org_name) == ("private-owner-name", "private-org-name")
+    assert got.region == "us-east-1" and isinstance(got.org_id, str)
+    assert set(connection.ran) == set(READS)
+
+
+def refused(connection, installation, message):
+    with pytest.raises(identity.IdentityError, match=message) as error:
+        identity.check(connection, installation)
+    assert not [value for value in PRIVATE_IDENTITY if value in str(error.value)]
 
 
 @pytest.mark.parametrize(
     "change, message",
     [
-        ("UPDATE who SET username = 'other'", "owner"),
-        ("UPDATE who SET org_name = 'other'", "org"),
+        ("UPDATE who SET username = 'private-other'", "owner"),
+        ("UPDATE who SET org_name = 'private-other'", "org"),
         ("UPDATE who SET org_name = NULL", "didn't report"),
         ("INSERT INTO who SELECT * FROM who", "exactly one"),
         ("DELETE FROM who", "exactly one"),
@@ -168,29 +191,21 @@ def test_the_identity(connection):
     ],
 )
 def test_identity_refusals(connection, change, message):
-    connection.execute(change)
-    with pytest.raises(identity.IdentityError, match=message):
-        identity.check(connection, load(MINIMAL))
+    connection.con.execute(change)
+    refused(connection, load(WHO), message)
 
 
 @pytest.mark.parametrize(
     "value, message", [("'eu-central-1'", "region isn't"), ("NULL", "can't be read")]
 )
 def test_a_declared_region_must_be_the_connected_one(connection, value, message):
-    connection.execute(f"UPDATE who SET region = {value}")
-    installation = load(MINIMAL.replace('owner = "u"', 'owner = "u"\nregion = "us-east-1"'))
-    with pytest.raises(identity.IdentityError, match=message):
-        identity.check(connection, installation)
+    connection.con.execute(f"UPDATE who SET region = {value}")
+    declared = WHO.replace("sources", 'region = "us-east-1"\nsources')
+    refused(connection, load(declared), message)
 
 
-def test_the_identity_check_only_selects(connection):
-    class Recorder:
-        statements = []
-
-        def execute(self, sql, params=()):
-            self.statements.append(sql)
-            return connection.execute(sql, params)
-
-    identity.check(Recorder(), load(MINIMAL))
-    kinds = {s.type for sql in Recorder.statements for s in duckdb.extract_statements(sql)}
-    assert Recorder.statements and kinds == {duckdb.StatementType.SELECT}
+def test_the_guard_refuses_before_executing(connection):
+    with pytest.raises(AssertionError):
+        connection.execute("DELETE FROM who")
+    assert connection.con.execute("SELECT count(*) FROM who").fetchone() == (1,)
+    assert connection.refused.pop() == "DELETE FROM who"
