@@ -397,6 +397,8 @@ export const OPTIONAL_COLUMNS: Record<string, string> = {
   'schema_changes.code': 'VARCHAR',
   // the backfill queue's requests (cdc_ops.backfill_requests): its column marks the table present
   'backfill_requests.state': 'VARCHAR',
+  // whether the source used the queue at an apply run: without it no queue row is filtered
+  'apply_runs.rebuild_queue': 'BOOLEAN',
   'ingest_status.standby': 'VARCHAR',
   'ingest_runs.standby': 'VARCHAR',
   // the source's WAL position at each run's end (slot-loss A-1): the WAL generation rate
@@ -445,7 +447,7 @@ export const QUEUE_REASONS: Record<string, [string, string]> = {
   needs_full_image: ['an update needs the full old row', 'set REPLICA IDENTITY FULL on the source table'],
   out_of_memory: ['the copy ran out of memory', 'give the backfill Flight a larger instance in your deploy file'],
   row_security: ['row-level security stops the role from reading the whole table', 'grant the role BYPASSRLS or change the policy'],
-  copy_too_long: ['the copy can\'t finish within one run', 'use the table\'s "Start from log" action instead, or give the backfill Flight a longer max runtime in your deploy file'],
+  copy_too_long: ['the copy can\'t finish within one run', 'give the backfill Flight a longer max runtime in your deploy file, or, for an insert-only table, use its "Start from log" action instead'],
   kept_table_in_way: ['a kept table in the mirror has the same name', 'rename or drop that table'],
   retention_expired: ['the changes it needed expired before it finished', ''],
   no_progress: ['repeated runs made no progress', 'open the backfill Flight\'s run log'],
@@ -466,8 +468,15 @@ const queueRows = (f: Filters, has: ReadonlySet<string>) =>
            CASE WHEN state = 'queued' THEN count(*) FILTER (WHERE state = 'queued') OVER (
              PARTITION BY source_id ORDER BY priority, attempts, size_estimate, asked_at, request_id
              ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) END AS queue_ahead,
-           batch_id = arg_max(batch_id, queued_at) OVER (PARTITION BY source_id) AS in_batch
-    FROM ${T('backfill_requests')} WHERE true${bySource(f)}
+           -- the newest batch that still has a live request: a later single rebuild that has
+           -- finished doesn't hide the batch still running
+           batch_id = arg_max(batch_id, queued_at) FILTER (WHERE state IN (${LIVE_REQUEST.map(q).join(', ')}))
+             OVER (PARTITION BY source_id) AS in_batch
+    FROM ${T('backfill_requests')} WHERE true${bySource(f)}${has.has('apply_runs.rebuild_queue') ? `
+      -- not of a source whose newest apply run says it doesn't use the queue (a rollback)
+      AND source_id NOT IN (SELECT source_id FROM ${T('apply_runs')} WHERE table_name IS NULL AND source_id IS NOT NULL
+                              AND (rebuild_queue IS NOT NULL OR status <> 'failed')
+                            GROUP BY source_id HAVING NOT arg_max(coalesce(rebuild_queue, false), written_at))` : ''}
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY asked_at DESC) = 1`
     : `
     SELECT NULL::VARCHAR AS source_id, NULL::VARCHAR AS table_name, NULL::VARCHAR AS req_state,

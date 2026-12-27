@@ -96,7 +96,9 @@ APPLY = {
     # and for a failed run the exception type and the step.
     "apply_runs": "source_id VARCHAR,run_id VARCHAR,table_name VARCHAR,"
     "written_at TIMESTAMPTZ,status VARCHAR,events BIGINT,applied_lsn UBIGINT,"
-    "error VARCHAR,step VARCHAR",
+    # rebuild_queue: whether the source used the rebuild queue at this run (releases
+    # QUEUE_IN_USE_SQL). NULL: an earlier release's apply wrote the row.
+    "error VARCHAR,step VARCHAR,rebuild_queue BOOLEAN",
 }
 
 

@@ -683,7 +683,7 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
         assert again == []  # idempotent: nothing on a current schema
     screens = every(path)
     assert screens.pop("statusAsOf") == [{"as_of_at_s": None}]  # an aggregate: no status yet
-    assert len(screens.pop("opsColumns")) == 21  # the probe: every optional column exists
+    assert len(screens.pop("opsColumns")) == 22  # the probe: every optional column exists
     assert all(rows == [] for rows in screens.values())
 
 
@@ -2581,7 +2581,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
             deploy_dive.create_schema(con)
     _, rows = read(full, "opsColumns")
     names = {r["col"] for r in rows}
-    assert len(names) == 21  # every optional column is one the deploy creates
+    assert len(names) == 22  # every optional column is one the deploy creates
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{old}' AS cdc_ops")
         con.execute("USE cdc_ops")
@@ -3339,3 +3339,49 @@ def test_the_setup_card_stays_while_a_queued_first_copy_is_blocked(tmp_path):
         con.execute(f"ATTACH '{path}' AS cdc_ops")
         con.execute("DELETE FROM cdc_ops.main.backfill_requests")
     assert row()["blocked"] == [] and not row()["shown"]
+
+
+def test_the_dive_ignores_queue_rows_of_a_source_that_doesnt_use_the_queue(tmp_path):
+    """The alerts view's rule: the newest apply run row that says, or the earlier release's."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute(
+            "INSERT INTO cdc_ops.main.backfill_requests (source_id, request_id, batch_id, "
+            "table_name, state, priority, attempts, size_estimate, queued_at, asked_at, updated_at) "
+            "VALUES ('q','r1','b','public.t','queued',1,0,0,now(),now(),now())"
+        )
+
+    def shown(on_queue, status, minute):
+        with duckdb.connect() as con:
+            con.execute(f"ATTACH '{path}' AS cdc_ops")
+            con.execute(
+                "INSERT INTO cdc_ops.main.apply_runs (source_id, run_id, written_at, status, "
+                "rebuild_queue) VALUES ('q', uuid()::VARCHAR, "
+                "now() - INTERVAL (?) MINUTE, ?, ?)",
+                [10 - minute, status, on_queue],
+            )
+        return [r["table_name"] for r in read(path, "tableStatus")[1] if r["req_state"]]
+
+    assert shown(True, "done", 1) == ["public.t"]
+    assert shown(None, "failed", 2) == ["public.t"]  # a run that never opened the store
+    assert shown(None, "done", 3) == []  # rolled back
+    assert shown(True, "done", 4) == ["public.t"]
+    assert shown(False, "done", 5) == []
+
+
+def test_the_batch_line_stays_after_a_later_single_rebuild_finishes(tmp_path):
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute(
+            "INSERT INTO cdc_ops.main.backfill_requests (source_id, request_id, batch_id, "
+            "table_name, state, priority, attempts, size_estimate, queued_at, asked_at, updated_at) "
+            "SELECT 'q', t, b, 'public.' || t, s, 1, 0, 0, now() - INTERVAL (m) MINUTE, "
+            "now() - INTERVAL (m) MINUTE, now() FROM (VALUES ('a', 'all', 'running', 9), "
+            "('b', 'all', 'queued', 9), ('c', 'one', 'complete', 1)) v(t, b, s, m)"
+        )
+    by = {r["table_name"]: r["in_batch"] for r in read(path, "tableStatus")[1]}
+    assert by == {"public.a": True, "public.b": True}  # c is rebuilt: no longer of the batch shown

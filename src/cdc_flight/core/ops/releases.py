@@ -49,6 +49,12 @@ STAMP = {command: SCHEMA_FOLLOW for command in LOG_READERS}
 # and apply Flights record this level. No release stamps it yet: the change that completes the
 # queue raises STAMP.
 QUEUE = 10
+# Whether a source uses the queue, over its releases table: doctor asks it, and apply records
+# the answer on its run row (apply_runs.rebuild_queue) for the readers of cdc_ops.
+QUEUE_IN_USE_SQL = (
+    "SELECT count(*) = 2 AS on_queue FROM {releases} "
+    f"WHERE command IN ('backfill', 'apply') AND keyless_guard >= {QUEUE}"
+)
 
 
 # The log readers a deploy file's `[destructive] enabled = false` leaves undeployed
