@@ -652,9 +652,12 @@ def load_source_text(file_text, read_ca, *, for_check=False):
     except ValueError as exc:
         raise SourceError(str(exc)) from None
     settings = {}
-    release = manifest.facts(package)
+    try:
+        release = manifest.facts(package)
+    except manifest.UnknownRelease:
+        release = None  # the version check refuses the pin, saying what to set
     for command in ORDER:
-        of_release = release["commands"].get(command)
+        of_release = release and release["commands"].get(command)
         d = Defaults(**of_release["defaults"]) if of_release else DEFAULTS[command]
         table = flights.get(command, {})
         name = text(table.get("name"), f"flights.{command}.name", f"cdc-{source}-{command}")

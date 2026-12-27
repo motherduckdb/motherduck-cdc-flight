@@ -171,6 +171,10 @@ class UnknownRelease(ValueError):
     """An installed tool has no manifest for the pinned release, so it knows nothing about it."""
 
 
+class UnknownRelease(ValueError):
+    """An installed tool has no manifest for the pinned release, so it knows nothing about it."""
+
+
 def facts(package):
     """What a deploy of `package` needs to know about it: a release's committed manifest when
     this tool is installed, else the running code's (a checkout deploy is of the commit it
@@ -181,6 +185,10 @@ def facts(package):
         committed = load(package)
         if committed and "commands" in committed:
             return committed
+        raise UnknownRelease(  # never describe it by this code instead
+            f"this tool has no manifest for release {package}: run that release's tool, or a "
+            "newer one"
+        )
     return dict(build("running", contract=False), running=True)
 
 
