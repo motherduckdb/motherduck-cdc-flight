@@ -52,3 +52,11 @@ def test_a_rebuild_refused_for_a_missing_key_says_to_wait_for_ingest():
     assert action_flight._held_refusal("dropped") == (
         "the source table is held (dropped); see cdc-flight-tables"
     )
+
+
+def test_the_missing_key_texts_are_the_ones_the_sources_raise():
+    """Rewording a source's text would otherwise block the request as plain "refused"."""
+    package = SOURCES.parents[1]
+    backfill, preflight = queue_spec.NO_KEY_TEXTS
+    assert backfill in (package / "core" / "backfill" / "backfill.py").read_text()
+    assert preflight in (package / "sources" / "postgres" / "preflight.py").read_text()

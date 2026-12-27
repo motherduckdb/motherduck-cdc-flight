@@ -1605,6 +1605,8 @@ def test_start_refuses_a_table_set_its_lanes_cant_carry(monkeypatch):
 
     from cdc_flight.core.setup.read_actions import lanes_of
 
+    # A release below the queue's level: only there do lanes carry the tables up front.
+    monkeypatch.setitem(write_actions.STAMP, "backfill", write_actions.QUEUE - 1)
     at_cap = interleaved(queue_of(QUEUE_MAX_BYTES))
     assert len(",".join(lanes_of(at_cap)[0][1:])) == QUEUE_MAX_BYTES
     write_actions._lanes_fit(at_cap)  # exactly the cap: fine
