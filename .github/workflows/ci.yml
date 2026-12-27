@@ -181,7 +181,11 @@ jobs:
           for release in $releases; do
             uv venv "$RUNNER_TEMP/releases/$release"
             uv pip install --python "$RUNNER_TEMP/releases/$release/bin/python" \
-              "motherduck-cdc-flight[ssh]==$release"
+              "motherduck-cdc-flight[ssh]==$release" || {
+              echo "::error title=Package index::couldn't install release $release from the" \
+                "package index: check PyPI and rerun; this isn't a finding about the change"
+              exit 1
+            }
           done
       - run: uv run pytest -q -rs tests/test_release_interface.py
         env:
