@@ -59,8 +59,9 @@ The reasons behind choices the code alone doesn't explain. What each screen show
     when its unit closes.
   - A pin shows when it "last moved", not when it was set ("pinned since"), because
     `pin_updated_at` changes on every apply run.
-  - Quarantined batches have no open or closed state. The writer lists only the current
-    generation's batches, so a resync removes them.
+  - A quarantined batch reads open or closed only when the "Quarantine" action's audit row
+    records it ([docs/dive.md](../docs/dive.md#gaps)). `apply_status.quarantines` lists only the
+    current generation's batches, with no such state.
 - **Times are viewer-local.** Queries return epoch seconds, and the browser formats them as
   `YYYY-MM-DD HH:MM:SS TZ` in the viewer's zone.
 - **Actions are owner-only, and they fail closed.**

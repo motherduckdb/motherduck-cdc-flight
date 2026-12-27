@@ -47,18 +47,39 @@ export const RULES: readonly string[] = [
 export type GuideRow = { n: number; kind: 'rule' | 'flight' | 'action' | 'advice' | 'placeholder' | 'context'; name: string; value: string };
 
 /** What to do about a column type change (approved): no default fix; the owner confirms.
- * "Confirm type change" is the owner-facing name of the accept-types action. */
+ * "Confirm type change" is the owner-facing name of the accept-types action. The safe
+ * examples and the retype_failed hold were added after that approval (2026-12-27). */
 export const TYPE_CHANGED_ADVICE = (db: string): string =>
   'A table held because a source column changed type has no default fix. First, read each changed column with its old '
   + `and new source types from the "changed" list in ${db}.main.apply_status.schema_diff (when that is NULL, the hold's `
   + 'detail names them as "(from <old> to <new>)") and tell the user plainly, for example "full_name changed from text to '
   + 'character varying(10000)". If neither names the types, say so, and treat the change as one you can\'t tell. Then judge '
-  + 'whether the change can have changed any value. If it can\'t (a length or precision limit raised, or set where every '
-  + 'value already fits; text to varchar or back; smallint or integer to bigint), recommend the "Confirm type change" '
+  + 'whether the change can have changed any value. If it can\'t (for example a length or precision limit set where every '
+  + 'value already fits; a widening that keeps every value, such as a longer varchar or integer to bigint, is normally '
+  + 'kept with no hold), recommend the "Confirm type change" '
   + 'action, then the "Retry" action. If it can (a precision or scale cut, timestamp to timestamptz or back, a cast to or '
   + 'from an enum, any other type change), or you can\'t tell, recommend the "Resync" action. Say why. Also say that you can\'t see '
   + 'whether the ALTER used a USING expression, which can rewrite values even when the types are compatible. Ask the '
-  + 'owner to confirm the choice before any dry run, then follow the rules above.';
+  + 'owner to confirm the choice before any dry run, then follow the rules above. '
+  // the other type hold: the mirror couldn't change the column in place
+  + `A hold whose ${db}.main.apply_status.hold_code is retype_failed is different: the source column was widened and `
+  + 'the replica table couldn\'t be changed to match, and the "Confirm type change" action is refused there. Fix it by '
+  + 'removing what depends on the column (such as an index), or by setting the table\'s type widening to hold with the '
+  + '"Change schema policy" action, then use the "Retry" action; or use the "Resync" action.';
+
+/** The rebuild queue, for the agent. */
+export const REBUILDS_ADVICE = (db: string): string =>
+  'A source uses the rebuild queue once its backfill and apply Flights both run a release that has it: rebuild_queue '
+  + `on the newest ${db}.main.apply_runs row whose table_name is NULL says whether it did at that apply run. Without `
+  + 'it, the backfill Flight a rebuild action starts is that table\'s own run. With it, done on a "Resync", "Start first '
+  + 'copy", "Resync tables that need it" or "Enable" action, or a "Change excluded columns" action that rebuilds the '
+  + 'table, means the rebuild is stored, not finished: a backfill run takes it when one is free, so say it is queued. If the result '
+  + 'says the backfill Flight didn\'t start, the rebuild still waits and an apply run starts one. Check '
+  + `${db}.main.backfill_requests before saying a table is rebuilt: state, reason_code, reason and not_before. States: `
+  + 'queued (waiting for a run); running; retry_wait (stopped for a reason that may pass, tried again after '
+  + 'not_before); cancelling; blocked (waits for the owner: tell them the reason, have the cause fixed, then ask for '
+  + 'the rebuild again); complete and cancelled (finished). Asking again: queued or retry_wait answers "already '
+  + 'queued" and ends a wait; running is refused; cancelling is refused until it has stopped; blocked is queued again.';
 
 /** Where the deployed package and the latest release are, then the user's sentence, exactly
  * (USER-APPROVED 2026-11-30). */
@@ -117,7 +138,13 @@ export const NAMING_ACTIONS =
   + 'for example the "Retry" action; each action row gives the label. Never name an action by its API name '
   + '(CDC_ACTION) in a reply, and never describe it in words that could be mistaken for another action.';
 
+/** What an action row's "starts the … Flight" leaves out for a backfill: with the rebuild
+ * queue the action queues the rebuild (the "Table rebuilds" row). */
+const QUEUES = ' (with the rebuild queue it queues the rebuild: see the "Table rebuilds" row)';
+
 const NOTES: Record<string, string> = {
+  'cancel-rebuilds': 'with no CDC_TABLE it cancels every unfinished rebuild of the source, running ones included: send CDC_TABLE unless the user asked to cancel them all',
+  remove: 'with the rebuild queue, refused while the table\'s rebuild is running or stopped partway: use the "Cancel queued rebuilds" action first, then "Remove" once it has stopped',
   add: 'CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support, and CDC_EXCLUDE one built with column exclusion (an older one refuses them)',
 };
 
@@ -139,7 +166,7 @@ export function actionRows(flights: SourceFlights): Omit<GuideRow, 'n'>[] {
         ...(a.required.length ? [`needs ${a.required.join(', ')}`] : a.optional.length ? [] : ['no other inputs']),
         ...(a.optional.length ? [`optional ${a.optional.join(', ')}`] : []),
         CONFIRM[a.confirm](a.literal ?? ''),
-        ...(a.triggers ? [`starts the ${a.triggers} Flight`] : []),
+        ...(a.triggers ? [`starts the ${a.triggers} Flight${a.triggers === 'backfill' ? QUEUES : ''}`] : []),
         ...(NOTES[action] ? [NOTES[action]] : []),
         ...(OWNER_LABEL[action] ? [`the owner sees it as the "${OWNER_LABEL[action]}" action`] : []),
       ];
@@ -166,6 +193,8 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
     if (id && kind !== 'setup') rows.push({ n: rows.length + 1, kind: 'flight', name: command, value: id });
   }
   for (const r of actionRows(flights)) rows.push({ n: rows.length + 1, ...r });
+  // the Flights whose actions rebuild tables
+  if (flights.table_action || flights.table_membership) rows.push({ n: rows.length + 1, kind: 'advice', name: 'Table rebuilds', value: REBUILDS_ADVICE(db) });
   // accept-types and retry are table-action actions: the advice needs that Flight
   if (flights.table_action) rows.push({ n: rows.length + 1, kind: 'advice', name: 'If a column changed type', value: TYPE_CHANGED_ADVICE(db) });
   rows.push({ n: rows.length + 1, kind: 'advice', name: 'Naming actions', value: NAMING_ACTIONS });
@@ -177,6 +206,8 @@ export function guideRows(source: string, flights: SourceFlights, db = 'cdc_ops'
   }
   rows.push({ n: rows.length + 1, kind: 'context', name: 'source', value: source });
   rows.push({ n: rows.length + 1, kind: 'context', name: 'ops database', value: `${db} (this Dive reads its share as "ops"); results are in ${db}.main.audit` });
+  rows.push({ n: rows.length + 1, kind: 'context', name: 'rebuilds', value: `Table rebuilds: ${db}.main.backfill_requests, one row per rebuild, by (source_id, table_name)` });
+  rows.push({ n: rows.length + 1, kind: 'context', name: 'alerts', value: `Open problems and their next steps: ${db}.main.alerts` });
   // approved (log view copy, 2026-11-30)
   rows.push({ n: rows.length + 1, kind: 'context', name: 'log lines', value: `Log lines: ${db}.main.run_logs, one row per line, by (source_id, run_id); fields is JSON.` });
   return rows;

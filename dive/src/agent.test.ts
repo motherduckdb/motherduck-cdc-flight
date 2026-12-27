@@ -1,18 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { actionRows, AI_CHAT_NOTE, askAgent, askTypeChange, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES, TYPE_CHANGED_ADVICE, PACKAGE_ADVICE } from './agent.ts';
+import { actionRows, AI_CHAT_NOTE, askAgent, askTypeChange, PLACEHOLDERS, placeholdersOf, COMMANDS, guideRows, guideSql, opsDatabase, REFERENCE_URL, RULES, TYPE_CHANGED_ADVICE, PACKAGE_ADVICE, REBUILDS_ADVICE } from './agent.ts';
 import { PLACEHOLDER } from './share.ts';
 import { FLIGHT_KEYS, PREVIEW_MINUTES } from './actions.ts';
 
 const ids = { table_action: '00000000-0000-0000-0000-000000000001', epoch: '00000000-0000-0000-0000-000000000004' };
 
-test('the guide holds the seven rules, then only the Flights the source has and their actions, then where things are', () => {
+test('the guide holds the eight rules, then only the Flights the source has and their actions, then where things are', () => {
   const rows = guideRows('shop', ids);
   assert.deepEqual(rows.map((r) => r.n), rows.map((_, i) => i + 1));
   assert.deepEqual(rows.filter((r) => r.kind === 'rule').map((r) => r.value), [...RULES]);
   assert.deepEqual(rows.filter((r) => r.kind === 'flight').map((r) => [r.name, r.value]), [['table-action', ids.table_action], ['epoch', ids.epoch]]);
-  assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database', 'log lines']);
-  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(14).fill('action'), 'action', 'action', 'advice', 'advice', 'advice', ...Array(8).fill('placeholder'), 'context', 'context', 'context']);
+  assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database', 'rebuilds', 'alerts', 'log lines']);
+  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(14).fill('action'), 'action', 'action', 'advice', 'advice', 'advice', 'advice', ...Array(8).fill('placeholder'), 'context', 'context', 'context', 'context', 'context']);
   assert.deepEqual(rows.filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{source}', '{next_epoch}', '{to_lsn}', '{digest}', '{dropped_columns}', '{deletes}', '{schema_policy}']);
   assert.equal(rows.find((r) => r.name === 'source')?.value, 'shop');
 });
@@ -68,13 +68,15 @@ test('each action row comes from flights/actions.json, for the Flights the sourc
   assert.deepEqual(all.map((r) => r.name), ['pause', 'resume', 'retry', 'resync', 'start-from-log', 'start-snapshot', 'accept-types', 'set-dropped-columns', 'set-deletes', 'set-schema-policy', 'map-columns', 'resync-all', 'cancel-rebuilds', 'compact-now', 'quarantine', 'add', 'remove', 'exclude-columns', 'recover-slot', 'skip-to-lsn', 'delete-source']);
   const row = (name: string) => all.find((r) => r.name === name)?.value;
   assert.equal(row('pause'), 'table-action Flight; CDC_ACTION=pause; needs CDC_TABLE, CDC_EXPECTED_STATE; no confirmation; the owner sees it as the "Pause" action');
-  assert.equal(row('resync-all'), 'table-action Flight; CDC_ACTION=resync-all; no other inputs; no confirmation; starts the backfill Flight; the owner sees it as the "Resync tables that need it" action');
+  assert.equal(row('resync-all'), 'table-action Flight; CDC_ACTION=resync-all; no other inputs; no confirmation; starts the backfill Flight (with the rebuild queue it queues the rebuild: see the "Table rebuilds" row); the owner sees it as the "Resync tables that need it" action');
   assert.equal(row('quarantine'), 'quarantine Flight; CDC_ACTION=quarantine; needs CDC_TABLE, CDC_EXPECTED_EPOCH, CDC_CONFIRM; confirmation on both runs, exactly: QUARANTINE {table} UNIT {epoch} {unit_start_lsn}..{unit_end_lsn}; the owner sees it as the "Quarantine" action');
   assert.equal(row('accept-types'), 'table-action Flight; CDC_ACTION=accept-types; needs CDC_TABLE; optional CDC_CONFIRM; confirmation on the real run only, as the dry run returns it: ACCEPT TYPES {table} {digest}; the owner sees it as the "Confirm type change" action (no Dive button; ask the agent)');
-  assert.equal(row('start-snapshot'), 'table-action Flight; CDC_ACTION=start-snapshot; needs CDC_TABLE; optional CDC_TYPES; no confirmation; starts the backfill Flight; the owner sees it as the "Start first copy" action (no Dive button; ask the agent)');
+  assert.equal(row('start-snapshot'), 'table-action Flight; CDC_ACTION=start-snapshot; needs CDC_TABLE; optional CDC_TYPES; no confirmation; starts the backfill Flight (with the rebuild queue it queues the rebuild: see the "Table rebuilds" row); the owner sees it as the "Start first copy" action (no Dive button; ask the agent)');
+  // a blank table cancels every rebuild: the agent is told before it sends one
+  assert.match(row('cancel-rebuilds') ?? '', /with no CDC_TABLE it cancels every unfinished rebuild of the source, running ones included/);
   assert.deepEqual(all.filter((r) => r.value.endsWith('(no Dive button; ask the agent)')).map((r) => r.name), ['start-snapshot', 'accept-types', 'set-schema-policy']);
-  assert.equal(row('add'), 'table-membership Flight; CDC_ACTION=add; needs CDC_TABLE; optional CDC_MODE, CDC_IGNORE_DELETES, CDC_EXCLUDE; no confirmation; starts the backfill Flight; CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support, and CDC_EXCLUDE one built with column exclusion (an older one refuses them); the owner sees it as the "Enable" action');
-  assert.equal(row('remove'), 'table-membership Flight; CDC_ACTION=remove; needs CDC_TABLE; optional CDC_FORCE, CDC_CONFIRM; with CDC_FORCE=1, confirmation on both runs, exactly: REMOVE {table}; the owner sees it as the "Remove" action');
+  assert.equal(row('add'), 'table-membership Flight; CDC_ACTION=add; needs CDC_TABLE; optional CDC_MODE, CDC_IGNORE_DELETES, CDC_EXCLUDE; no confirmation; starts the backfill Flight (with the rebuild queue it queues the rebuild: see the "Table rebuilds" row); CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support, and CDC_EXCLUDE one built with column exclusion (an older one refuses them); the owner sees it as the "Enable" action');
+  assert.equal(row('remove'), 'table-membership Flight; CDC_ACTION=remove; needs CDC_TABLE; optional CDC_FORCE, CDC_CONFIRM; with CDC_FORCE=1, confirmation on both runs, exactly: REMOVE {table}; with the rebuild queue, refused while the table\'s rebuild is running or stopped partway: use the "Cancel queued rebuilds" action first, then "Remove" once it has stopped; the owner sees it as the "Remove" action');
   assert.deepEqual(actionRows({ epoch: 'd' }).map((r) => r.name), ['recover-slot', 'skip-to-lsn']);
   assert.deepEqual(actionRows({}), []);
 });
@@ -93,10 +95,11 @@ test('the Overview note is the approved text', () => {
 
 test('a column type change: an advice row after the actions, only with a table-action Flight', () => {
   const rows = guideRows('shop', { table_action: 'ta', table_membership: 'tm' }, 'ops_db');
-  const i = rows.findIndex((r) => r.kind === 'advice');
+  const i = rows.findIndex((r) => r.name === 'If a column changed type');
   assert.equal(rows[i].name, 'If a column changed type');
   assert.equal(rows[i].value, TYPE_CHANGED_ADVICE('ops_db'));
-  assert.equal(rows[i - 1].kind, 'action');
+  assert.equal(rows[i - 1].name, 'Table rebuilds');
+  assert.equal(rows[i - 2].kind, 'action');
   assert.equal(rows[i + 1].name, 'Naming actions');
   assert.equal(rows[i + 2].name, 'Package version');
   assert.ok(rows.slice(i + 3).every((r) => r.kind === 'placeholder' || r.kind === 'context'));
@@ -106,6 +109,7 @@ test('a column type change: an advice row after the actions, only with a table-a
   assert.match(rows[i].value, /no default fix/);
   assert.match(rows[i].value, /Ask the owner to confirm the choice before any dry run/);
   assert.doesNotMatch(rows[i].value, /Accept types/);
+  assert.match(rows[i].value, /hold_code is retype_failed .* "Confirm type change" action is refused there/);
   assert.deepEqual(placeholdersOf(rows[i].value), []);
   assert.equal(guideRows('shop', { table_membership: 'tm' }).some((r) => r.name === 'If a column changed type'), false);
 });
@@ -128,4 +132,14 @@ test('the log lines row (approved): where run_logs is and how to read it', () =>
   const row = guideRows('shop', {}, 'ops_db').find((r) => r.name === 'log lines')!;
   assert.equal(row.kind, 'context');
   assert.equal(row.value, 'Log lines: ops_db.main.run_logs, one row per line, by (source_id, run_id); fields is JSON.');
+});
+
+test('table rebuilds: done means queued on a queue source, and where to follow it', () => {
+  const row = guideRows('shop', { table_membership: 'tm' }, 'ops_db').find((r) => r.name === 'Table rebuilds')!;
+  assert.equal(row.value, REBUILDS_ADVICE('ops_db'));
+  assert.match(row.value, /"Change excluded columns" action that rebuilds the table, means the rebuild is stored, not finished/);
+  assert.match(row.value, /rebuild_queue on the newest ops_db\.main\.apply_runs row whose table_name is NULL/);
+  assert.match(row.value, /ops_db\.main\.backfill_requests .*state, reason_code, reason and not_before/);
+  assert.match(row.value, /blocked \(waits for the owner: .* then ask for the rebuild again\)/);
+  assert.equal(guideRows('shop', { epoch: 'e' }).some((r) => r.name === 'Table rebuilds'), false);
 });

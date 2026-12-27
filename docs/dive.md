@@ -60,7 +60,7 @@ the Source page's rows of fixed columns (slots, pins, the drawer's History) stac
 | **Overview** | "Status as of" (the newest status any Flight wrote); one card per source, problems first: its status and headline, last sync and its usual interval (and a newer release, when there is one), WAL limit used; its tables, problems first, with status, details, Last updated, 28 sync marks of 6 h and changes over 7 days. Filters: one source, only issues. Above them, a card per source being set up (a failed setup stays until it's done or deleted; a done one until its first sync), linked to its Setup page. | `tableStatus`, `sourceStatus`, `syncMarks`, `statusAsOf`, `sourcePackages`, `latestRelease`, `setupStatus` |
 | **Setup page** | One source's setup, from the Setup Flight's public progress (`cdc_ops.setup`): the four steps (1 the answers, 2 the server, 3 the database and the secret, 4 the approval and start), where it stands, who acts next and the next step; the connection test's and the database check's results (never a host, database or user); for the owner, the buttons for that step: "Test the connection" (one run), "Check the database" and "Plan and start" (each a preview, then a run; the plan's preview lists what the start will do); the setup guide. At done, it links to the Source page. | `setupStatus` |
 | **Sources** | The same cards, collapsed. With one source, its Source page. | the same |
-| **Source page** | The deployed package and any newer release (see [Package version](#package-version)); the pipeline (Postgres, Ingest, Change log, Apply, MotherDuck replica); WAL limit and slot, with every slot (current, pending, leftover: the last two keep retaining WAL) and 7 days of retained WAL; recovery progress while a recovery runs; the tables, then those not enabled; change log retention and its pins; the setup check (preflight, TLS); the danger zone's context. A read replica source (see [Read replica sources](#read-replica-sources)) also shows the Read replica card. | the above, `sourcePipeline`, `sourceSlots`, `walHistory`, `sourcePins`, `sourceSetup`, `tls`, `sourceStandby`, `sourcePackages`, `latestRelease` |
+| **Source page** | The deployed package and any newer release (see [Package version](#package-version)); the pipeline (Postgres, Ingest, Change log, Apply, MotherDuck replica); WAL limit and slot, with every slot (current, pending, leftover: the last two keep retaining WAL) and 7 days of retained WAL; recovery progress while a recovery runs; the tables, then those not enabled; the Queued rebuilds card while any rebuild is left to do or blocked; change log retention and its pins; the setup check (preflight, TLS); the danger zone's context. A read replica source (see [Read replica sources](#read-replica-sources)) also shows the Read replica card. | the above, `sourcePipeline`, `sourceSlots`, `walHistory`, `sourcePins`, `sourceSetup`, `tls`, `sourceStandby`, `sourcePackages`, `latestRelease` |
 | **Help** | How actions work; operating through the agent, with the Agent guide's eight rules for every viewer and each source's full guide (its Flights, actions and placeholders) for the owner; a runbook per table status (what it means, from the drawer's help text, the first step and the other options); source problems and their runbooks. Text in `dive/src/runbook.ts`. | the agent guide query per source |
 | **Logs** | One source's log lines (`run_logs`), grouped by run, with filters; see [Logs](#logs). Linked from the Source page, its Pipeline card, and the table drawer. | `runLogs`, `logsSetting`, `lastRuns` |
 | **Table drawer** | The table's status, details and fixed help text; its fix options (read-only); backfill progress; sync marks; gaps and quarantines over 30 days; its retention pin; its action history, each run linked to its log lines; technical details (epoch, generation, LSNs). | `tableStatus`, `syncMarks`, `tableGaps`, `tableHistory` |
@@ -231,9 +231,8 @@ values:
     would then read stale. The upper quartile holds while more than a quarter of the last
     20 intervals are the schedule's.
   - **Apply is never stale sooner than its source's ingest**, because ingest starts apply
-    (its runs aren't scheduled on their own). So a broken chain, where ingest keeps running
-    but no longer starts apply, shows as stale apply only after ingest's limit (2 h with
-    hourly ingest), not apply's 30 min floor.
+    (apply's own schedule, every 10 minutes, is only a fallback). With hourly ingest, apply's
+    limit is therefore ingest's 2 h, not apply's 30 min floor.
   - **Needs action when no run succeeds for long:** a stale ingest or apply whose last
     successful run is older than `max(1 h, 6 × the same interval)` (1 h with fewer than 5
     runs) turns the source to Needs action: "No successful ingest for {age}" (or apply). Apply
@@ -327,6 +326,8 @@ expirations over 30 days.
 - **An expiration** is open while the table still serves the expired generation or isn't
   `live`; a resync closes it.
 
+### Queued rebuilds
+
 While any batch of queued rebuilds has one left to do or blocked, the source reads "{R} of {N}
 rebuilt · {B} rebuilding · {Q} queued · {X} blocked", counted over those batches. Cancelled ones
 aren't counted, and a batch leaves the count once it is finished.
@@ -386,7 +387,8 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
    action on a table that serves data (live, paused, blocked) its name.
 3. **Run:** the real run, with `CDC_PREVIEW_ID` the dry run's run id and exactly the inputs the
    preview covered. The Flight spends the preview only if nothing it decided on changed.
-4. **Result:** done, started (a backfill or compaction Flight), busy, refused (the table
+4. **Result:** done (with the rebuild queue, a rebuild is queued, and the result says so), started
+   (a backfill or compaction Flight), busy, refused (the table
    changed: preview again), waiting (run again later), an open batch to drain first
    (membership), or failed. Then `REFRESH DATABASE` once, and every screen re-reads the share.
 
@@ -453,9 +455,11 @@ queries and their data.
     the Flights are tested against: each action's Flight, required and optional inputs, its
     confirmation (none, on both runs, on the real run only, or only when forced) with the
     literal's template, and the Flight it starts. The actions the Dive has no button for, the
-    "Start first copy" action (`start-snapshot`) and the "Confirm type change" action
-    (`accept-types`), say "(no Dive button; ask the agent)", and `add` notes
-    that its mode keys need a membership Flight built with insert-only support. Each placeholder those templates use
+    "Start first copy" action (`start-snapshot`), the "Confirm type change" action
+    (`accept-types`) and the "Change schema policy" action (`set-schema-policy`), say
+    "(no Dive button; ask the agent)". `add` notes that its mode keys need a membership Flight
+    built with insert-only support, `cancel-rebuilds` that a blank `CDC_TABLE` cancels every
+    unfinished rebuild of the source, and `remove` that an active rebuild is cancelled first. Each placeholder those templates use
     (`{next_epoch}`, `{unit_start_lsn}`, `{digest}`, …) gets a row saying where its value comes
     from.
   - **Each action row names the owner's label** ("the owner sees it as the "Retry" action"), and a
@@ -467,6 +471,12 @@ queries and their data.
     hold's detail), recommends the "Confirm type change" action, then the "Retry" action, when the
     change can't have changed a value, and the "Resync" action when it can or it can't tell. It says it can't
     see whether the ALTER used a USING expression, and asks the owner to confirm before any dry run.
+    A `retype_failed` hold has its own fix there, since "Confirm type change" is refused for it.
+  - **A Table rebuilds row**, with a table-action or membership Flight: with the rebuild queue,
+    `done` means stored, not finished; how to tell the source uses the queue, where to follow a rebuild
+    (`cdc_ops.main.backfill_requests`),
+    what each state means and what asking again does. Context rows name that table and the
+    `alerts` view.
   - **A Package version** row says where the deployed package and PyPI's latest release are, then
     "When a newer release is available, see docs/upgrading.md for upgrade instructions"
     ([upgrading.md](upgrading.md)).
@@ -495,7 +505,7 @@ queries and their data.
   maintenance operations. Instruct the AI agent to follow this Dive’s Agent guide."
 - **Cues:** under the table drawer's options, the Recovery panel's button and the Danger zone's
   recommended card, one line suggests the same request to the agent, for example *You can also
-  ask the agent beside this Dive: "Preview resyncing public.orders."* It always asks for a
+  ask the agent beside this Dive: "Preview the "Resync" action on public.orders."* It always asks for a
   preview, so the agent starts with the dry run, and it's hidden whenever its button is
   disabled (another run, a deleting source).
 - **Owner only.** The guide and the cues follow the buttons: only the owner sees them, and
