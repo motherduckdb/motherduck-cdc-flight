@@ -24,7 +24,16 @@ class ReadOnlyQueries(ReadOnlyConnection):
     """For code with many reads of its own: one SELECT at a time, whose every md_ function
     is one named here, and no query() or query_table() (they run text as SQL)."""
 
-    MD = frozenset(("md_user_info", "md_all_databases", "md_get_flight", "md_get_flight_version"))
+    MD = frozenset(
+        (
+            "md_user_info",
+            "md_all_databases",
+            "md_get_flight",
+            "md_get_flight_version",
+            "md_list_flights",
+            "md_list_flight_grantees",
+        )
+    )
 
     def __init__(self, con):
         super().__init__(con, ())

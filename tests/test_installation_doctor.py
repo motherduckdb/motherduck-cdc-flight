@@ -10,11 +10,13 @@ from pathlib import Path
 import duckdb
 import pytest
 from readonly_connection import ReadOnlyQueries
+from test_deploy_notifier import FILE, write
 from test_doctor import _clock, db, healthy  # noqa: F401 (fixtures)
+from test_inspection import ReadOnly, deployed_notifier, registered
 
 from cdc_flight.core.ops import doctor, doctor_cli
+from cdc_flight.deploy import deploy_notifier, installation_file
 from cdc_flight.deploy import installation_doctor as report
-from cdc_flight.deploy import installation_file
 
 DESCRIPTOR = """
 [installation]
@@ -265,3 +267,75 @@ def test_a_failed_identity_read_names_only_its_type(tmp_path, monkeypatch):
 
     stopped = run_command(tmp_path, monkeypatch, execute)
     assert "IOException" in str(stopped) and "private-share-ref" not in str(stopped)
+
+
+def with_components(tmp_path, mode="managed", org="private-org-name"):
+    write(tmp_path, FILE.replace('org = "my-org"', f'org = "{org}"'))
+    return installation_file.load_text(
+        DESCRIPTOR.split("[dive]")[0]
+        + f'[setup]\nmode = "{mode}"\n[notifier]\nmode = "{mode}"\nfile = "notifier.toml"\n',
+        str(tmp_path),
+    )
+
+
+def shared(out, name):
+    return next(p for p in out["shared"] if p["component"] == name)
+
+
+@pytest.mark.parametrize("mode", ["managed", "inspect-only"])
+def test_a_listed_flight_that_is_not_there_is_a_problem(seen, tmp_path, mode):
+    out = report.report(seen, with_components(tmp_path, mode), md=ReadOnly().freeze())
+    for name in ("setup", "notifier"):
+        part = shared(out, name)
+        assert part["state"] == "absent"
+        missing = next(c for c in part["checks"] if c["id"] == f"{name}:missing")
+        assert missing["state"] == "problem" and missing["kind"] == "decision"
+        assert not any(c["id"] == f"{name}:absent" for c in part["checks"])
+    assert report.exit_code(out) == 2
+    assert "The notifier Flight: " + mode + ", absent" in report.as_text(out)
+
+
+def test_a_deployed_notifier_is_inspected(seen, tmp_path):
+    md, installed = ReadOnly(), with_components(tmp_path)
+    fid = deployed_notifier(md, deploy_notifier.load(installed.notifier.file))
+    md.rows = [registered("*", "notify", fid)]
+    out = report.report(seen, installed, md=md.freeze())
+    part = shared(out, "notifier")
+    assert part["state"] == "present" and part["checks"]
+    assert all(c["id"].startswith("notifier:") for c in part["checks"])
+    for text in (report.as_text(out), json.dumps(out)):
+        assert fid not in text and "cdc_alerts" not in text
+
+
+def test_an_unreadable_listing_is_unknown(seen, tmp_path):
+    md = ReadOnly()
+    md.broken.add("flights")
+    out = report.report(seen, with_components(tmp_path), md=md.freeze())
+    for name in ("setup", "notifier"):
+        part = shared(out, name)
+        assert part["state"] == "unknown"
+        assert any(c["state"] == "unchecked" and c["next_step"] for c in part["checks"])
+    assert "secret_host" not in json.dumps(out)
+
+
+def test_a_bad_or_foreign_notifier_file_is_said_without_its_text(seen, tmp_path):
+    foreign = with_components(tmp_path, org="other-private-org")
+    out = report.report(seen, foreign, md=ReadOnly().freeze())
+    assert any(c["id"] == "notifier:org" for c in shared(out, "notifier")["checks"])
+    foreign.notifier.file.write_text("private-broken =")
+    out = report.report(seen, foreign, md=ReadOnly().freeze())
+    assert any(c["id"] == "notifier:file" for c in shared(out, "notifier")["checks"])
+    for text in (report.as_text(out), json.dumps(out)):
+        assert "other-private-org" not in text and "private-broken" not in text
+
+
+def test_the_real_md_reads_of_the_inspection_are_read_only(seen, db, tmp_path):  # noqa: F811
+    db.con.execute(
+        'CREATE MACRO MD_LIST_FLIGHTS("LIMIT" := 1, "OFFSET" := 0, owner_only := true) AS '
+        "TABLE SELECT NULL::UUID AS flight_id, NULL AS flight_name, NULL AS owner_name "
+        "WHERE false"
+    )
+    out = report.report(seen, with_components(tmp_path))
+    # cdc_ops records a notifier the empty listing doesn't show: unknown, never absent.
+    assert [shared(out, n)["state"] for n in ("setup", "notifier")] == ["absent", "unknown"]
+    assert any("MD_LIST_FLIGHTS" in sql for sql in seen.ran)
