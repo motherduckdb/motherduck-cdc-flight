@@ -4,6 +4,7 @@ releases have it: chains, the other entry modes, and what each outcome does to t
 import time
 from types import SimpleNamespace
 
+import duckdb
 import pytest
 from test_backfill import populated  # noqa: F401 (fixture)
 
@@ -378,6 +379,19 @@ class CommandConnection:
         pass
 
 
+class CommandDuckDB:
+    """`duckdb` as cli sees it, with `connect` giving the test's connection."""
+
+    def __init__(self, con):
+        self.con = con
+
+    def connect(self, *args, **kwargs):
+        return CommandConnection(self.con)
+
+    def __getattr__(self, name):
+        return getattr(duckdb, name)
+
+
 @pytest.mark.parametrize("config", [dict(queue_spec.WORKER_CONFIG), {}])
 def test_the_command_started_with_the_worker_config_claims_the_next_request(
     flight, monkeypatch, config
@@ -389,7 +403,8 @@ def test_the_command_started_with_the_worker_config_claims_the_next_request(
     for name, value in {**environ, **config}.items():
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(cli.BackfillConfig, "from_env", lambda: runs.backfill.config)
-    monkeypatch.setattr(cli.duckdb, "connect", lambda *a: CommandConnection(runs.backfill.con))
+    # The command's own reference: patching duckdb.connect would reach the fixtures' teardown.
+    monkeypatch.setattr(cli, "duckdb", CommandDuckDB(runs.backfill.con))
     monkeypatch.setattr(cli, "run_flight", lambda *a: ("run", 1))
     monkeypatch.setattr(cli, "flush_logs", lambda *a, **k: None)
     monkeypatch.setattr(ops_apply, "report_backfill", lambda *a, **k: None)
