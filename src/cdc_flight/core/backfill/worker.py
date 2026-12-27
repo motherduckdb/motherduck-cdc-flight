@@ -204,6 +204,16 @@ class Worker:
             self.finish_cancel(claim.request_id, claim.token)  # asked after the last check
         return outcome
 
+    def reach_source(self, claim):
+        """Connect before starting another worker: one that can't would otherwise hand the
+        next request to a new run first, and every queued table would get a failing run,
+        around apply's wake back-off."""
+        try:
+            self.backfill.pg
+        except BaseException as exc:
+            self.failed(claim, exc)
+            raise
+
     def failed(self, claim, exc):
         """The request after a run that raised. Never hides the exception."""
         try:
@@ -341,6 +351,7 @@ def work(
             state.silent = True
             return 0, None
         state.table = claim.table
+        worker.reach_source(claim)
         worker.start_another()
         code, line = worker.run(claim, config, query)
         if not state.chained:
