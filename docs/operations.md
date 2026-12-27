@@ -414,7 +414,7 @@ Each line is one check:
   use the queue. For a running one, when its Flight run was last heard from and from when another run can
   take it over, read from the source's mirror database (`CDC_MIRROR_DATABASE`, else `<source id>_mirror`).
 - **release levels**: Flights whose recorded level is behind the release they're deployed at, and
-  what waits for an upgrade ([upgrading.md](upgrading.md)). With `--source` or `--installation`.
+  what waits for an upgrade ([upgrading.md](upgrading.md)).
 
 A line reads `problem`, `note`, `unchecked` (it couldn't be read) or `ok`. The exit code is 0 when
 there is no `problem` and nothing `unchecked`, 2 with any `problem`, 3 when something is `unchecked`

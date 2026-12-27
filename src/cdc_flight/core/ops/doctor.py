@@ -677,9 +677,8 @@ def check_releases(src, levels_of=None):
     # The source runs a release other than this package's (only known with `levels_of`).
     other = any(level not in (None, releases.STAMP[c]) for c, (level, _) in expected.items())
     waiting = [name for name, level in FEATURES if not releases.log_readers_at(rows, level)]
-    not_yet = (
-        ". Not available until they run this release: " + ", ".join(waiting) if waiting else ""
-    )
+    until = "they are upgraded to this package's release" if other else "they run this release"
+    not_yet = f". Not available until {until}: " + ", ".join(waiting) if waiting else ""
     whose = "the release they're deployed at" if other else "this package"
     if old:
         summary = (

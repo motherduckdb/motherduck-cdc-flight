@@ -319,7 +319,9 @@ def test_an_older_release_says_what_waits_for_an_upgrade(db, monkeypatch):
     db.con.execute("UPDATE cdc_internal.s.releases SET keyless_guard = ?", [level])
     monkeypatch.setattr(doctor, "FEATURES", (("a newer thing", level + 1),))
     found = checked(db)
-    assert found.state == doctor.NOTE and found.summary.endswith("this release: a newer thing")
+    assert found.state == doctor.NOTE and found.summary.endswith(
+        "until they are upgraded to this package's release: a newer thing"
+    )
     assert found.next_step == "upgrade the source (upgrading.md)"
 
 
