@@ -11,7 +11,7 @@ DATABASE_TYPE = "motherduck"
 
 
 class IdentityError(Exception):
-    """The connection isn't, or can't be shown to be, the descriptor's installation."""
+    """The connection isn't, or can't be shown to be, the installation the file describes."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -26,14 +26,14 @@ def check(con, installation):
     """The connection's Identity, or IdentityError. No message repeats a value."""
     identity = _who(con)
     if identity.username != installation.owner:
-        raise IdentityError("the connected user isn't the descriptor's owner")
+        raise IdentityError("the connected user isn't the owner in the installation file")
     if identity.org_name != installation.org:
-        raise IdentityError("the connected organization isn't the descriptor's org")
+        raise IdentityError("the connected organization isn't the org in the installation file")
     if installation.region is not None and identity.region != installation.region:
         raise IdentityError(
             "the connected organization's region can't be read"
             if identity.region is None
-            else "the connected organization's region isn't the descriptor's region"
+            else "the connected organization's region isn't the region in the installation file"
         )
     for key in ("database", "ops_database"):
         _database(con, key, getattr(installation, key))
@@ -56,8 +56,8 @@ def _who(con):
 def _database(con, key, name):
     rows = read(con, "SELECT type FROM MD_ALL_DATABASES() WHERE lower(alias) = ?", [name])
     if not rows:
-        raise IdentityError(f"the descriptor's {key} isn't a database this user can see")
+        raise IdentityError(f"the installation file's {key} isn't a database this user can see")
     if len(rows) > 1:
-        raise IdentityError(f"more than one database is named as the descriptor's {key}")
+        raise IdentityError(f"more than one database is named as the installation file's {key}")
     if rows[0]["type"] != DATABASE_TYPE:
-        raise IdentityError(f"the descriptor's {key} is a share or another kind of database")
+        raise IdentityError(f"the installation file's {key} is a share or another kind of database")
