@@ -5,13 +5,13 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
-This release helps keep a source's replication slot from being lost to its WAL limit and follows some schema
-changes without a resync. To upgrade, plan and apply each
-source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the
-operations Dive ([docs/upgrading.md](docs/upgrading.md)).
+## 0.6.0
 
-- **`cdc-flight-doctor` says when a running rebuild's Flight run was last heard from,** and from when another run
-  can take it over, so a lost run doesn't just read "running".
+This release helps keep a source's replication slot from being lost to its WAL limit, follows some schema changes
+without a resync, and queues table rebuilds, so a failed start or a lost run doesn't drop one. It requires duckdb
+2.0.1. To upgrade, plan and apply each source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`),
+then redeploy the notifier and the operations Dive ([docs/upgrading.md](docs/upgrading.md)).
+
 - **Setup's status no longer suggests "Resync" where it is refused.** A backfill that never started, or a failed
   first copy, has no replica table: the status and the Dive now name the "Start first copy" action for those.
 - **The apply Flight's config gains two Flight ids** (`CDC_BACKFILL_FLIGHT_ID`, `CDC_MEMBERSHIP_FLIGHT_ID`),
@@ -52,12 +52,12 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 - **The operations Dive's table History** shows the schema changes the Flights followed, and a source's page counts
   the last 7 days'.
 - **A new digest alert, `schema_followed`:** one line per followed schema change.
-- **The notifier changes in this release.** The `cdc_ops` tables gain two columns (`ingest_runs.wal_lsn` and
-  `backfill_runs.reason`) and two tables (`schema_changes` and `backfill_requests`), and the notifier's bundled schema changes with them. So after
-  upgrading the Flights, **redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows
-  `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page`,
-  `replica_feedback_off`, `schema_followed`,
-  `backfill_blocked`, `backfill_not_progressing` and `backfill_queue_stuck` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
+- **Redeploy the notifier after upgrading the Flights** (`cdc-flight-deploy notifier <file>`; its plan shows
+  `update: source_code` once). It reads three new `cdc_ops` columns (`ingest_runs.wal_lsn`, `backfill_runs.reason`,
+  `apply_runs.rebuild_queue`) and two new tables (`schema_changes`, `backfill_requests`). The new alert rules `wal_time_to_loss`,
+  `wal_time_to_loss_page`, `replica_feedback_off`, `schema_followed`, `backfill_blocked`, `backfill_not_progressing`
+  and `backfill_queue_stuck` start with their defaults; set them in a source's `[alerts]` section for other
+  thresholds.
 - **duckdb 2.0.1.** The package now requires duckdb 2.0.1 (it pinned 1.5.6), and the notifier pins it too. Plan and
   apply each source with this release's `cdc-flight-deploy`, redeploy the notifier, and upgrade the org's "Setup"
   Flight (`cdc-flight-deploy setup bootstrap`). Sources can be upgraded one at a time, with nothing paused; see
@@ -66,6 +66,8 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   runs, tables that aren't live, rebuilds, why a backfill run failed, release levels, and deployed Flights that changed since their
   deploy) and says what it couldn't check. It changes
   nothing and needs no PostgreSQL connection ([docs/operations.md](docs/operations.md)).
+- **`cdc-flight-doctor` says when a running rebuild's Flight run was last heard from,** and from when another run
+  can take it over, so a lost run doesn't just read "running".
 - **A rebuild queue, on for every source you upgrade.** "Resync", "Start first copy" and adding a table store the
   rebuild before anything starts, so a failed start or a lost run doesn't drop it: a few tables rebuild at a
   time, the apply Flight restarts waiting work, and a rebuild that fails in a way that would repeat waits for
