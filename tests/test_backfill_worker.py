@@ -5,6 +5,7 @@ import time
 from types import SimpleNamespace
 
 import duckdb
+import psycopg2
 import pytest
 from test_backfill import populated  # noqa: F401 (fixture)
 
@@ -340,6 +341,41 @@ def test_a_failing_ramp_up_read_never_fails_the_run(flight, monkeypatch):
 
     monkeypatch.setattr(queue, "wanted", broken)
     assert runs.run({"CDC_BACKFILL_WORKER": "1"})[0] == 0
+
+
+def test_a_worker_that_cannot_reach_the_source_starts_no_other(flight, monkeypatch):
+    """Otherwise each worker starts the next before it fails, around apply's wake back-off."""
+    runs, source = flight
+    ask(runs.backfill, f"{source.schema}.big", f"{source.schema}.pairs")
+
+    def unreachable(*args, **kwargs):
+        raise psycopg2.OperationalError("could not connect")
+
+    monkeypatch.setattr(PostgresAdapter, "connect", unreachable)
+    # One wake, one failing run: each takes the next request due and starts nothing.
+    for states in (["queued", "retry_wait"], ["retry_wait", "retry_wait"]):
+        with pytest.raises(psycopg2.OperationalError):
+            runs.run(dict(queue_spec.WORKER_CONFIG))
+        assert runs.triggered == []
+        assert sorted(state for _, state in runs.requests()) == states
+    assert runs.run(dict(queue_spec.WORKER_CONFIG))[1].silent and not runs.triggered
+
+
+def test_a_source_wide_stop_while_connecting_leaves_the_request(flight, monkeypatch):
+    runs, source = flight
+    ask(runs.backfill, f"{source.schema}.big")
+
+    def refused(*args, **kwargs):
+        raise ConfigError("bad config")
+
+    monkeypatch.setattr(PostgresAdapter, "connect", refused)
+    with pytest.raises(ConfigError):
+        runs.run(dict(queue_spec.WORKER_CONFIG))
+    assert runs.requests() == [("big", "running")] and not runs.triggered
+    attempts = runs.backfill.execute(
+        "SELECT attempts,failures FROM {m}backfill_requests"
+    ).fetchone()
+    assert attempts == (0, 0)
 
 
 def test_a_hand_off_that_ends_without_a_claim_starts_a_worker(flight):
