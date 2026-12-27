@@ -176,8 +176,8 @@ jobs:
       - run: uv sync --dev --locked
       - name: Install each release from the package index
         run: |
-          releases=$(uv run python -c 'from cdc_flight.deploy import support
-          print(*(r for r, t in support.TIERS.items() if t == support.DEPLOY))')
+          releases=$(PYTHONPATH=tests:scripts uv run python -c \
+            'import test_release_interface as t; print(*t.RELEASES)')
           for release in $releases; do
             uv venv "$RUNNER_TEMP/releases/$release"
             uv pip install --python "$RUNNER_TEMP/releases/$release/bin/python" \

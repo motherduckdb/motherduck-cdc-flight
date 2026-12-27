@@ -54,6 +54,8 @@ index and runs `tests/test_release_interface.py`: the published package matches 
 manifest, and accepts each stub this code renders for it (the install check, the bake lines, the
 arguments and the owner settings). No command's work runs, so this proves the interface and not
 behaviour.
+This code's own version is left out while it has no tag, since the release PR lists it before it
+is published.
 
 Inspecting a source never needs a manifest: listing its commands falls back to this code's
 (what to look for), while rendering a Flight of a release without one refuses.

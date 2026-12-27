@@ -19,7 +19,21 @@ from cdc_flight.deploy import deploy_flights as df
 from cdc_flight.deploy import manifest, origin, support
 
 VENVS = os.environ.get("CDC_RELEASE_VENVS")
-RELEASES = sorted(r for r, tier in support.TIERS.items() if tier == support.DEPLOY)
+
+
+def checked(tiers=None, own=None, tagged=None):
+    """The releases to prove: every one in DEPLOY, except this code's own version while it has
+    no tag (the release PR lists it before it's published). Any other one must install."""
+    tiers = support.TIERS if tiers is None else tiers
+    own = origin.version() if own is None else own
+    if tagged is None:
+        listed = ["git", "-C", str(t.ROOT), "tag", "-l", f"v{own}"]
+        tagged = bool(subprocess.run(listed, capture_output=True, text=True, check=True).stdout)
+    deploy = sorted(r for r, tier in tiers.items() if tier == support.DEPLOY)
+    return [r for r in deploy if r != own or tagged]
+
+
+RELEASES = checked()
 
 # Every setting with a bake line, stated and not its default.
 SETTINGS = {
@@ -95,6 +109,13 @@ needs_releases = pytest.mark.skipif(
 )
 
 
+def test_only_an_unpublished_own_version_is_left_out():
+    tiers = {"1.1.0": support.DEPLOY, "1.0.0": support.DEPLOY, "0.9.0": support.RECOGNISED}
+    assert checked(tiers, "1.1.0", tagged=False) == ["1.0.0"]  # the release PR
+    assert checked(tiers, "1.1.0", tagged=True) == ["1.0.0", "1.1.0"]
+    assert checked(tiers, "1.2.0", tagged=False) == ["1.0.0", "1.1.0"]
+
+
 @needs_releases
 @pytest.mark.parametrize("release", RELEASES)
 def test_the_published_package_matches_its_manifest(tmp_path, release):
@@ -141,4 +162,5 @@ def test_the_release_runs_what_this_tool_renders(tmp_path, monkeypatch, release)
             assert run.returncode == 0 and "accepted " in run.stdout, (name, flight, run.stderr)
             baked |= {line.split(" = ")[0] for line in version["source_code"].splitlines()}
     lines = {"DELETES", "DROPPED_COLUMNS", "CONCURRENCY", "LOGS_DAYS", "PG_CA", "PG_CA_PEM", "SSH"}
+    lines |= {"TYPE_WIDENING", "TABLE_RENAMES"}
     assert lines <= baked, f"a setting never reached a stub: {sorted(lines - baked)}"
