@@ -348,7 +348,9 @@ class DiveInspection:
     state: str  # "present", "absent", "ambiguous" (several of the title) or "unknown"
     user: str
     dive_ids: tuple = ()
+    found_by: str = "title"  # a Dive of this title; nothing ties it to this installation
     owner: str | None = None
+    owner_matches: bool | None = None  # its owner is the expected one (--apply doesn't check)
     description: str | None = None
     share: str | None = field(default=None, repr=False)  # the live Dive's `ops` resource
     live_fingerprint: str | None = None
@@ -477,6 +479,8 @@ def inspect(con, *, title, database, share, expect_user, flights=None):
     if user != expect_user:
         return DiveInspection(UNKNOWN, user, rendered_fingerprint=rendered)
     live = _live_dive(con, title)
+    if live.get("owner") is not None:
+        live["owner_matches"] = live["owner"] == expect_user
     registry, rows = registry_rows(con, database)
     # an absent Dive injects nothing; an unread one may
     injected = {} if live["state"] == ABSENT else live.get("bundle_flights")

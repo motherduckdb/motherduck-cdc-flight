@@ -2,6 +2,7 @@
 source of the status database, read without changing anything."""
 
 import json
+import re
 import uuid
 
 import duckdb
@@ -10,6 +11,16 @@ import pytest
 from cdc_flight.deploy import deploy_dive
 
 OWNER = "duckdb"  # local DuckDB's current_user
+# MotherDuck's functions an inspection may call. A SELECT can start a Flight (MD_RUN_FLIGHT),
+# so a statement's first word proves nothing.
+READS = {
+    "MD_LIST_DIVES",
+    "MD_GET_DIVE",
+    "MD_GET_DIVE_VERSION",
+    "MD_GET_FLIGHT",
+    "MD_GET_FLIGHT_VERSION",
+    "MD_LIST_FLIGHT_GRANTEES",
+}
 DIVE = str(uuid.uuid4())
 SHARE = "md:_share/cdc_ops/" + str(uuid.uuid4())
 SHOP, BILLING, SETUP, OLD = (str(uuid.uuid4()) for _ in range(4))
@@ -32,7 +43,7 @@ class Result:
 
 class ReadOnly:
     """A real DuckDB holding cdc_ops.flights, with MotherDuck's functions answered from
-    fixtures. Anything but a SELECT fails: an inspection writes nothing."""
+    fixtures. Anything but a SELECT calling only READS fails: an inspection changes nothing."""
 
     def __init__(self, con, dives, flights, content="", share=SHARE, fail=()):
         self.con, self.dives, self.flights = con, dives, flights
@@ -42,6 +53,7 @@ class ReadOnly:
     def execute(self, sql, params=None):
         self.statements.append(sql)
         assert sql.lstrip().upper().startswith("SELECT "), f"not a read: {sql}"
+        assert set(re.findall(r"\bMD_[A-Z_]+(?=\()", sql.upper())) <= READS, f"not a read: {sql}"
         for name in self.fail:
             if name in sql:
                 raise duckdb.PermissionException("no access")
@@ -119,6 +131,7 @@ def test_a_mixed_dive_reports_each_sources_own_action_inputs(ops):
         OWNER,
         "d",
     )
+    assert (found.found_by, found.owner_matches) == ("title", True)
     assert found.share == SHARE and SHARE not in repr(found)
     assert found.live_fingerprint == deploy_dive.fingerprint(content)
     assert found.rendered_fingerprint == deploy_dive.fingerprint(
@@ -150,6 +163,11 @@ def test_ids_injected_into_the_live_dive_are_mapped_until_a_source_registers(ops
     # a render without legacy's id would take its buttons away
     assert found.dropped == ("legacy",)
     assert inspect(con, flights=injected).dropped == ()
+
+
+def test_a_dive_of_the_title_owned_by_another_is_reported_as_such(ops):
+    found = inspect(ReadOnly(ops, listed(owner="eve"), {}, content=BUNDLE))
+    assert (found.state, found.owner, found.owner_matches) == ("present", "eve", False)
 
 
 def test_an_unreadable_flight_is_unknown_and_an_unlisted_one_absent(ops):

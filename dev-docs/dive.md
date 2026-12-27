@@ -83,7 +83,7 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   the agent guides are hidden (the injected ids may be stale); if the query fails (an ops db without the
   table), the injected ids stand.
 - **A deployed Dive can be inspected without changing it.** `deploy_dive.inspect` returns, as
-  fields, the Dive of a title (its id, owner, description and share), fingerprints of its
+  fields, the Dive of a title (its id, owner, whether that is the expected one, description and share), fingerprints of its
   source and of what this release would deploy, and every action Flight it can run for every
   source of the status database, the org-wide Setup Flight included: the registry's ids, else
   the ids injected into the live source, each with the inputs that Flight declares and how
