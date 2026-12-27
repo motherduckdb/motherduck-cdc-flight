@@ -176,7 +176,8 @@ QUEUE_REASONS = {
     ),
     "copy_too_long": (
         "the copy can't finish within one run",
-        'give the backfill Flight a longer max runtime, or use "Start from log"',
+        'use the table\'s "Start from log" action instead, or give the backfill Flight a longer max '
+        "runtime in your deploy file",
     ),
     "kept_table_in_way": (
         "a kept table in the mirror has the same name",
@@ -184,7 +185,7 @@ QUEUE_REASONS = {
     ),
     "retention_expired": ("the changes it needed expired before it finished", ""),
     "no_progress": ("repeated runs made no progress", "open the backfill Flight's run log"),
-    "refused": ("the table can't be rebuilt as it is", "see the reason on the table in the Dive"),
+    "refused": ("the table can't be rebuilt as it is", "open the backfill Flight's run log"),
     "other": ("the copy failed", "open the backfill Flight's run log"),
 }
 # A code this release doesn't know.

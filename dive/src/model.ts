@@ -409,6 +409,7 @@ export function help(t: TableRow): string {
     case 'rebuild_failed':
       return 'This table’s rebuild stopped. Until it is rebuilt, the replica table keeps the data it had before.';
     case 'rebuilding':
+      if (t.req_kind === 'first_copy') return 'This table’s first copy is running. It has no replica table until the copy finishes.';
       return 'This table is being rebuilt from a fresh snapshot. The replica table keeps its old data until the rebuild finishes, then catches up from the change log.';
     case 'queued':
       if (t.req_state !== 'queued') return 'This table waits for its rebuild as part of a recovery. The replica table keeps its old data until then.';
@@ -416,13 +417,16 @@ export function help(t: TableRow): string {
         ? 'This table waits its turn for its first copy.'
         : 'This table waits its turn for a rebuild. The replica table keeps its old data until then.';
     case 'retry_wait':
+      if (t.req_kind === 'first_copy') return 'The last attempt at this table’s first copy stopped, and the backfill Flight tries again later.';
       return 'The last attempt to rebuild this table stopped, and the backfill Flight tries again later. The replica table keeps its old data until the rebuild finishes.';
     case 'cancelling':
+      if (t.req_kind === 'first_copy') return 'This table’s first copy is being cancelled.';
       return 'This table’s rebuild is being cancelled. The replica table keeps its old data.';
     case 'rebuild_blocked': {
       const [, fix] = queueReason(t);
       const again = t.req_kind === 'first_copy' ? 'ask the agent to run “Start first copy”' : 'use the "Resync" action';
       const next = fix ? `${fix.charAt(0).toUpperCase()}${fix.slice(1)}; then ${again}.` : `${again.charAt(0).toUpperCase()}${again.slice(1)}.`;
+      if (t.req_kind === 'first_copy') return `This table’s first copy stopped and waits for you. ${next} Until then it has no replica table.`;
       return `This table’s rebuild stopped and waits for you. ${next} Until then the replica table keeps the data it had before.`;
     }
     case 'needs_resync':

@@ -1982,7 +1982,7 @@
       ],
       "copy_too_long": [
         "the copy can't finish within one run",
-        "give the backfill Flight a longer max runtime, or use \"Start from log\""
+        "use the table's \"Start from log\" action instead, or give the backfill Flight a longer max runtime in your deploy file"
       ],
       "kept_table_in_way": [
         "a kept table in the mirror has the same name",
@@ -1998,7 +1998,7 @@
       ],
       "refused": [
         "the table can't be rebuilt as it is",
-        "see the reason on the table in the Dive"
+        "open the backfill Flight's run log"
       ],
       "other": [
         "the copy failed",

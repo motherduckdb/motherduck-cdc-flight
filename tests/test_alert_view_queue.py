@@ -136,8 +136,12 @@ def test_the_queue_is_stuck_only_for_work_that_was_eligible_for_the_threshold(db
     db.con.execute("UPDATE backfill_requests SET not_before = ?", [ago(minutes=70)])
     a = db.one("backfill_queue_stuck")
     assert a["message"] == "1 queued rebuild(s) have waited for 1 h 10 min and none has moved"
+    # a long run holds the others up: not stuck, whenever it last renewed its claim
+    request(db, "running", "public.u", progressed_at=ago(minutes=70))
+    assert "backfill_queue_stuck" not in db.rules()
+    db.con.execute("DELETE FROM backfill_requests WHERE request_id = 'public.u'")
     # another table of the source moved
-    request(db, "running", "public.u", progressed_at=ago(minutes=5))
+    request(db, "retry_wait", "public.u", not_before=ago(minutes=-20), progressed_at=ago(minutes=5))
     assert "backfill_queue_stuck" not in db.rules()
     db.con.execute("DELETE FROM backfill_requests WHERE request_id = 'public.u'")
     request(db, "complete", "public.u", updated_at=ago(minutes=5))
@@ -148,3 +152,27 @@ def test_closed_requests_raise_nothing(db):
     request(db, "complete", progressed_at=ago(days=2))
     request(db, "cancelled", "public.u")
     assert db.rules() == []
+
+
+@pytest.mark.parametrize("state, reason_code", [("queued", None), ("blocked", "out_of_memory")])
+def test_a_hold_by_the_source_keeps_its_alert_and_next_step(db, state, reason_code):
+    db.con.execute(
+        "UPDATE ingest_status SET holds = ?",
+        [
+            '[{"table": "public.t", "reason": "no_select", "detail": "", "held_since": "2000-01-01T00:00:00Z"}]'
+        ],
+    )
+    request(db, state, reason_code=reason_code)
+    assert "table_held" in db.rules()
+
+
+@pytest.mark.parametrize("state", ["running", "cancelling"])
+def test_a_failed_backfill_is_queued_to_run_again_only_while_it_waits(db, state):
+    failed_generation(db)
+    request(db, state, progressed_at=ago(minutes=1))
+    assert not db.one("backfill_failed")["action"].startswith("it is queued")
+
+
+def test_a_cancelling_rebuild_is_already_stopping(db):
+    request(db, "cancelling", progressed_at=ago(hours=4))
+    assert db.one("backfill_not_progressing")["action"] == "open the backfill Flight's run log"

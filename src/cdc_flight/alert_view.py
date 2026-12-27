@@ -527,10 +527,11 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     LEFT JOIN hold_next n ON n.code = h.code
     WHERE (h.held_since IS NULL OR {now} - epoch(h.held_since) >= c.threshold * 60)
       -- its rebuild is waiting its turn or running: that can take hours
-      AND NOT EXISTS (SELECT 1 FROM requests q WHERE q.source_id = h.source_id
-                      AND q.table_name = h.table_name AND q.state <> 'blocked')
+      -- (a hold by the source stays: a rebuild can't run under it, and it has its own next step)
+      AND NOT (h.kind <> 'registry' AND EXISTS (SELECT 1 FROM requests q
+               WHERE q.source_id = h.source_id AND q.table_name = h.table_name AND q.state <> 'blocked'))
       -- backfill_blocked says why the rebuild stopped (apply's own stop stays)
-      AND NOT (h.kind <> 'needs_action' AND EXISTS (SELECT 1 FROM blocked_shown b
+      AND NOT (h.kind = 'needs_resync' AND EXISTS (SELECT 1 FROM blocked_shown b
                WHERE b.source_id = h.source_id AND b.table_name = h.table_name))
     UNION ALL
     SELECT 'backfill_failed', g.source_id, g.table_name, 'bf_fail|' || g.source_id || '|' || g.generation_id,
@@ -538,7 +539,8 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
              || coalesce(' at ' || r.step, ''),
            -- "Resync" is refused while the generation is active: that one is resumed
            CASE WHEN g.state = 'failed' AND EXISTS (SELECT 1 FROM requests q
-                     WHERE q.source_id = g.source_id AND q.table_name = g.table_name AND q.state <> 'blocked')
+                     WHERE q.source_id = g.source_id AND q.table_name = g.table_name
+                     AND q.state IN ('queued', 'retry_wait'))
                 THEN 'it is queued to run again; open the backfill Flight''s run log'
                 WHEN g.state = 'failed' AND EXISTS (SELECT 1 FROM no_replica x
                      WHERE x.source_id = g.source_id AND x.table_name = g.table_name)
@@ -586,7 +588,8 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
            'bq_slow|' || q.source_id || '|' || q.request_id,
            'The rebuild of ' || q.table_name || ' made no progress for '
              || {dur(f"{now} - epoch(q.progressed_at)")},
-           'open the backfill Flight''s run log; "Cancel queued rebuilds" stops it',
+           'open the backfill Flight''s run log' || CASE WHEN q.state = 'cancelling' THEN ''
+             ELSE '; the "Cancel queued rebuilds" action stops it' END,
            epoch(q.progressed_at) + c.threshold * 60, {now} - epoch(q.progressed_at), c.threshold * 60,
            NULL, NULL, json_object('request_id', q.request_id, 'state', q.state)
     FROM requests q JOIN cfg c ON c.source_id = q.source_id AND c.rule = 'backfill_not_progressing'
@@ -605,6 +608,9 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
           FROM requests WHERE state IN ('queued', 'retry_wait')) q
     JOIN cfg c ON c.source_id = q.source_id AND c.rule = 'backfill_queue_stuck'
     WHERE {now} - q.eligible_s > c.threshold * 60
+      -- a running rebuild holds the others up, however long it takes (progressed_at moves only
+      -- when a run takes, renews or retries it); a dead one is backfill_not_progressing's
+      AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.source_id = q.source_id AND r.state = 'running')
       AND NOT EXISTS (SELECT 1 FROM backfill_requests m WHERE m.source_id = q.source_id
                       AND ({now} - epoch(m.progressed_at) <= c.threshold * 60
                            OR (m.state = 'complete' AND {now} - epoch(m.updated_at) <= c.threshold * 60)))

@@ -27,3 +27,11 @@ test('the newest batch counts while it has work left or blocked', () => {
   assert.deepEqual(batchLine(rows), { line: '1 of 5 rebuilt · 1 rebuilding · 2 queued · 1 blocked', blocked: 1 });
   assert.equal(batchLine([t('complete'), t('cancelled')]), null);
 });
+
+test('a first copy is never promised old data', () => {
+  for (const kind of ['rebuilding', 'retry_wait', 'cancelling', 'rebuild_blocked']) {
+    const text = help(row(kind, { req_kind: 'first_copy', req_reason_code: 'other' }));
+    assert.match(text, /first copy/);
+    assert.doesNotMatch(text, /keeps|rebuil/);
+  }
+});
