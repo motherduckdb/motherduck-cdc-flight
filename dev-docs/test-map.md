@@ -399,6 +399,7 @@ The queue's contract is in [backfill.md](backfill.md#the-backfill-queue).
 | The table actions, and the run each starts | `test_actions_queue.py`, `test_actions_queue_worker.py` |
 | Setup's `start` | `test_setup_queue.py` |
 | The `cdc_ops` copy, its alerts and reason codes | `test_ops_queue.py`, `test_alert_view_queue.py`, `test_queue_reasons.py` |
+| Read-only inspection of the Setup and notifier Flights | `test_inspection.py` |
 | Upgrading a busy source to the queue | `test_queue_upgrade.py`, `test_queue_upgrade_append.py` |
 | End to end on a real source | `test_queue_e2e.py` |
 
@@ -407,6 +408,7 @@ The queue's contract is in [backfill.md](backfill.md#the-backfill-queue).
 | Behaviour | Test |
 | -- | -- |
 | The descriptor, its modes and refusals, and the identity check ([installation.md](installation.md)) | `test_installation_file.py` |
+| `cdc-flight-doctor --installation`: the envelope, source states, exit codes, reads only | `test_installation_doctor.py` |
 
 ## Source DDL matrix
 

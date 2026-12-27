@@ -211,6 +211,21 @@ gaps and quarantines, and action history; read replica and PostgreSQL TLS cards.
 Flights from it. It is not an alerting channel: it warns when ingest hasn't succeeded for a while; the optional
 notifier Flight pushes alerts (docs/alerting.md).
 
+### Read-only inspection of the shared Flights
+
+`deploy/setup_cli.py` and `deploy/deploy_notifier.py` each have an `inspect()` that reads the org's Setup Flight
+and the notifier without changing anything, returning `deploy/inspection.py`'s `Component`. It is the groundwork
+for planning an upgrade of a whole installation; no command calls it yet. Its rules:
+
+- **Read only.** No bootstrap (which creates or updates the Setup Flight before its run), no create or update,
+  no registry write, no Flight start.
+- **A failed read is `unknown`,** never absent or healthy. One limit: a `cdc_ops` this user can't see reads as
+  one that isn't there, so `absent` assumes the caller can see it.
+- **Dependents:** the sources whose Flights, as `cdc_ops.flights` records them, bake the notifier's id; the sources the Setup Flight has a row
+  for in `cdc_ops.setup`. `None` means they couldn't all be read.
+- **Not read:** the Setup Flight's visibility, which only the share's access records.
+- **Nothing private:** ids, releases, schedules, routes and secret names only.
+
 ## Data model
 
 Three kinds of MotherDuck database, chosen so that every correctness-critical transaction writes exactly one of them: cdc_internal (change log, batch manifests, ingestion checkpoints, schema history, retention pins; shared across sources), one `<source>_mirror` database per source (mirror tables, apply checkpoints, generation state, fencing state), and cdc_ops (derived status for the Dive; eventually consistent).
