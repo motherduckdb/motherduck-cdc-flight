@@ -30,7 +30,7 @@ from test_table_hold import add_to_publication, ingest_once, recreate
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.actions import action_flight as af
 from cdc_flight.core.actions import membership
-from cdc_flight.core.backfill import queue
+from cdc_flight.core.backfill import intents, queue
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.ingest_log import IngestLog, LeaseBusy
 from cdc_flight.core.ops.releases import QUEUE
@@ -1022,3 +1022,40 @@ def test_removing_a_table_with_a_queued_rebuild_says_to_cancel_it(
     out = go(schema_source, action="remove", table=table, preview_id=str(uuid.uuid4()))
     assert out["status"] == "refused", out
     assert ('"Cancel queued rebuilds"' in out["detail"]) is requested, out
+
+
+@LOCAL
+@PG
+def test_a_remove_and_an_add_end_the_intent_approved_before_them(stores, schema_source):  # noqa: F811
+    source, ingest, log, _, _ = schema_source
+    table = new_published_table(schema_source)
+    add = dry(schema_source, action="add", table=table)
+    assert go(schema_source, action="add", table=table, preview_id=add)["result"] == "added"
+    oid = registry(schema_source, table)[0][0]
+    intents.ensure(log.execute)
+
+    def approve(operation):
+        intents.record(log.execute, operation, oid, "owner")
+
+    def state(operation):
+        return log.execute(
+            "SELECT state,state_reason FROM {s}first_copy_intents WHERE operation_id=?",
+            [operation],
+        ).fetchone()
+
+    approve("op-1")
+    removed = dry(schema_source, action="remove", table=table, force="1", confirm=f"REMOVE {table}")
+    out = go(
+        schema_source,
+        action="remove",
+        table=table,
+        force="1",
+        confirm=f"REMOVE {table}",
+        preview_id=removed,
+    )
+    assert out["result"] == "removed", out
+    assert state("op-1") == ("obsolete", "removed")
+    approve("op-2")
+    again = dry(schema_source, action="add", table=table)
+    assert go(schema_source, action="add", table=table, preview_id=again)["result"] == "reactivated"
+    assert state("op-2") == ("obsolete", "added again")

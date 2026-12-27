@@ -396,6 +396,7 @@ The queue's contract is in [backfill.md](backfill.md#the-backfill-queue).
 | Claims against a second writer, and the guard row (with `[motherduck]` nodes) | `test_backfill_queue_md.py`, `test_claim_guard.py` |
 | One backfill run on the queue, and how each way it ends is reported | `test_backfill_worker.py`, `test_backfill_main_outcomes.py` |
 | Apply's wakeup | `test_backfill_wake.py` |
+| First-copy intents: the gate, what ends one, a refused ask | `test_first_copy_intents.py`, `test_membership_flight.py` |
 | The table actions, and the run each starts | `test_actions_queue.py`, `test_actions_queue_worker.py` |
 | Setup's `start` | `test_setup_queue.py` |
 | The `cdc_ops` copy, its alerts and reason codes | `test_ops_queue.py`, `test_alert_view_queue.py`, `test_queue_reasons.py` |

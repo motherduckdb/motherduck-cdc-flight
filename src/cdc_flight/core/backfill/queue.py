@@ -265,6 +265,7 @@ def enqueue(
     priority: int = BATCH,
     before: Callable[[], None] | None = None,
     deadline: float | None = None,
+    keep_refused: bool = True,
 ) -> list[Enqueued]:
     """enqueue_in in its own transaction, retried on a write-write conflict. `before` runs first
     in it; raising rolls everything back."""
@@ -274,7 +275,13 @@ def enqueue(
             if before:
                 before()
             return enqueue_in(
-                store, asks, batch_id=batch_id, action=action, actor=actor, priority=priority
+                store,
+                asks,
+                batch_id=batch_id,
+                action=action,
+                actor=actor,
+                priority=priority,
+                keep_refused=keep_refused,
             )
 
     return initializing(step, deadline=deadline)
@@ -288,11 +295,14 @@ def enqueue_in(
     action: str,
     actor: str,
     priority: int = BATCH,
+    keep_refused: bool = True,
 ) -> list[Enqueued]:
     """Inside the caller's open mirror transaction: take the guard and store every ask, so all of
     it is recorded before anything is dispatched. A `batch_id` seen before returns what it
     returned then and writes nothing else. A conflict raises duckdb.TransactionException: the
-    caller retries its whole transaction. `initialize` comes first."""
+    caller retries its whole transaction. `initialize` comes first. With `keep_refused` False, a call
+    in which no ask was accepted stores no batch, so the same id can ask again (first-copy
+    intents)."""
     for ask in asks:
         if ask.types not in (None, "text"):
             raise ValueError("types must be None or 'text'")
@@ -320,6 +330,8 @@ def enqueue_in(
             continue
         seen.add(ask.table)
         out.append(_ask(store, ask, epoch, registry, mirrors, live_rows, batch_id, actor, priority))
+    if not keep_refused and all(e.outcome in ("refused", "cancelling") for e in out):
+        return out
     store.execute(
         "INSERT INTO {m}backfill_batches (batch_id,action,tables,created_at,created_by) "
         "VALUES (?,?,?,current_timestamp,?)",

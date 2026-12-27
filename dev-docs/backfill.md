@@ -177,6 +177,20 @@ in use. `backfill_wake` records each start and doubles the wait from 3 minutes t
 resets only when a backfill moves (chunks land or a request completes), not on a claim: a
 claim reads only the mirror, so a run that can't reach the source claims all the same.
 
+### First-copy intents
+
+`core/backfill/intents.py`, in progress: **no release records or replays an intent yet.** The registry and the
+queue are in different databases, so a membership change can commit and its request can be lost. The intent is a
+row in the registry's database (`cdc_internal.<source>.first_copy_intents`), written in the registry
+transaction; its `operation_id` is the queue's batch id.
+
+- **Gate:** `releases.FIRST_COPY_INTENT`, for apply, table-action (or declared not deployed) and
+  table-membership. It is above `releases.STAMP`.
+- **Ended by a change:** every `remove_table` and `add_table`, the CLI's included, sets the relation's pending
+  intents `obsolete` in its own registry transaction. A source without the table has nothing to end.
+- **`keep_refused=False`** (`queue.enqueue`): a call in which no ask was accepted stores no batch, so the same
+  id can ask again. Every other caller keeps the default: a repeated batch id gets the first answer.
+
 ### Setup's start
 
 With the queue, `start` stores one request per planned table that has neither a request nor a
