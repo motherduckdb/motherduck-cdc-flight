@@ -21,8 +21,9 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
   decides between a checkout (any merged commit or tag) and an installed release (that release only).
   `manifest.py`, `manifests/` and `support.py` record what each release needs from a deploy tool
   ([dev-docs/releases.md](dev-docs/releases.md)).
-  `installation_file.py` (the installation descriptor) and `installation_identity.py` (is this the
-  connection it describes?) are not used by a command yet ([installation.md](dev-docs/installation.md)).
+  `installation_file.py` (the installation descriptor), `installation_identity.py` (is this the
+  connection it describes?) and `installation_doctor.py` (`cdc-flight-doctor --installation`, and
+  that command's entry point): [installation.md](dev-docs/installation.md).
 - `scripts/`: the deploy tools' checkout form (`build_flight.py`, `deploy_flights.py`,
   `deploy_dive.py`, `deploy_notifier.py`: shims over `cdc_flight.deploy`), `dive_preview.py`, package
   checks and performance tools (`scripts/perf/`).

@@ -1,0 +1,257 @@
+"""`cdc-flight-doctor --installation`'s report: the identity check, then each source the
+descriptor lists through doctor.diagnose, as one envelope with its own version
+(dev-docs/installation.md). Reads only. From the file it prints source ids and, once the
+connection matches them, the org and user; doctor's summaries can name the two databases. No
+other value of the file, and no path, share or title, is printed."""
+
+import json
+
+from cdc_flight.core.ops import doctor, doctor_cli
+from cdc_flight.deploy import installation_file, installation_identity
+
+VERSION = 1
+RETRY, APPROVAL, VERIFICATION, INCOMPATIBLE, DECISION = (
+    "retry",
+    "approval",
+    "verification",
+    "incompatible",
+    "decision",
+)
+# What a problem or an unchecked line asks of the owner, by doctor check id (the part before
+# ":"). A test holds that every id doctor.py writes is here.
+KINDS = {
+    "source": VERIFICATION,
+    "alerts": VERIFICATION,
+    "alerts_view": INCOMPATIBLE,
+    "muted_rules": VERIFICATION,
+    "notifier": VERIFICATION,
+    "flights": VERIFICATION,
+    "flight": VERIFICATION,
+    "flight_change-log_database": VERIFICATION,
+    "flight_status_database": VERIFICATION,
+    "last_ingest_run": RETRY,
+    "last_apply_run": RETRY,
+    "last_backfill_run": RETRY,
+    "last_compaction_run": RETRY,
+    "last_preflight_run": RETRY,
+    "tables": VERIFICATION,
+    "rebuilds": VERIFICATION,
+    "queue": VERIFICATION,
+    "release_levels": INCOMPATIBLE,
+}
+# An `alert:<rule>` line is its rule's kind; a rule not named is VERIFICATION.
+ALERT_KINDS = {
+    **dict.fromkeys(
+        (
+            "slot_lost",
+            "new_epoch",
+            "table_needs_action",
+            "table_held",
+            "backfill_blocked",
+            "backfill_failed",
+            "paused_expiring",
+            "consumer_expiry",
+            "storage_budget",
+        ),
+        DECISION,
+    ),
+    **dict.fromkeys(
+        (
+            "ingest_failing",
+            "apply_failing",
+            "backfill_stalled",
+            "backfill_not_progressing",
+            "backfill_queue_stuck",
+            "mirror_behind",
+            "mirror_behind_page",
+            "notifier_failing",
+            "replica_lag",
+        ),
+        RETRY,
+    ),
+}
+READ_AGAIN = "run this command again; if it fails again, check what this token can read"
+# How each optional component is looked at until the report can inspect it.
+BY_HAND = {
+    "setup": 'open the "Setup" Flight in MotherDuck',
+    "notifier": "run `cdc-flight-deploy notifier <file>` without --apply",
+    "dive": "run `cdc-flight-deploy dive --share md:_share/cdc_ops/<id>` without --apply",
+}
+# How each optional component is named to the owner.
+COMPONENTS = {
+    "setup": 'the "Setup" Flight',
+    "notifier": "the notifier Flight",
+    "dive": "the operations Dive",
+}
+UNCHECKED_ALWAYS = (
+    *doctor.NOT_CHECKED,
+    "unfinished upgrades: nothing records an upgrade yet",
+    "whether a database was dropped and created again: databases are matched by name and the "
+    "connected owner (Flights and Dives by id)",
+)
+
+
+def kind_of(check_id):
+    family, _, rest = check_id.partition(":")
+    if family == "alert":
+        return ALERT_KINDS.get(rest, VERIFICATION)
+    return KINDS.get(family, VERIFICATION)
+
+
+def problem(check):
+    """doctor.Check as the envelope holds it: no `details` (rows), and a kind."""
+    kind, step = None, check.next_step
+    if check.state in (doctor.PROBLEM, doctor.UNCHECKED):
+        kind = kind_of(check.id)
+        if step is None:  # a read that failed
+            kind, step = RETRY, READ_AGAIN
+    return dict(id=check.id, state=check.state, summary=check.summary, next_step=step, kind=kind)
+
+
+def source_report(con, source, installation):
+    """One source: `present`, `absent`, `deleted`, or `unknown` when a read failed."""
+    database, ops_database = installation.database, installation.ops_database
+    try:
+        known, deleted, unreadable = doctor.known_source(
+            doctor.Source(con, source, database, ops_database)
+        )
+        if not (known or deleted or unreadable):
+            state = "absent"
+            checks = [
+                doctor.Check(
+                    "source",
+                    doctor.PROBLEM,
+                    f"nothing records the source {source} in the status database",
+                    "deploy it, or take it out of the installation file's sources",
+                )
+            ]
+        else:
+            # Unread deletion records: a source seen elsewhere may have been deleted.
+            no_record = any(
+                u.startswith(("deleted_sources ", "ingest_status ")) for u in unreadable
+            )
+            state = "deleted" if deleted else "present" if known and not no_record else "unknown"
+            checks = doctor.diagnose(con, source, database, ops_database)
+    except doctor.ReadOnlyError:
+        raise
+    except Exception as exc:  # the type only: a message can name a connection
+        state = "unknown"
+        checks = [
+            doctor.Check("source", doctor.UNCHECKED, f"could not be checked ({type(exc).__name__})")
+        ]
+    return dict(source=source, state=state, checks=[problem(c) for c in checks])
+
+
+def shared_report(name, component):
+    checks = []
+    if component.mode in (installation_file.INSPECT_ONLY, installation_file.MANAGED):
+        checks.append(
+            dict(
+                id=name,
+                state=doctor.UNCHECKED,
+                summary=f"{COMPONENTS[name]} was not inspected: this release can't yet",
+                next_step=BY_HAND[name],
+                kind=VERIFICATION,
+            )
+        )
+    return dict(component=name, mode=component.mode, state="unknown", checks=checks)
+
+
+def report(con, installation):
+    """The envelope, on an open connection that has the status, change-log and mirror
+    databases. installation_identity.IdentityError before anything else is read."""
+    identity = installation_identity.check(con, installation)
+    return dict(
+        installation=VERSION,
+        observed=dict(
+            org=identity.org_name,
+            org_id=identity.org_id,
+            region=identity.region,
+            user=identity.username,
+        ),
+        checks=[],
+        sources=[source_report(con, source, installation) for source in installation.sources],
+        shared=[
+            shared_report(name, getattr(installation, name)) for name in installation_file.OPTIONAL
+        ],
+        upgrades=[],
+        unchecked=list(UNCHECKED_ALWAYS),
+    )
+
+
+def _every_check(out):
+    yield from out["checks"]
+    for part in (*out["sources"], *out["shared"]):
+        yield from part["checks"]
+
+
+def exit_code(out):
+    states = {c["state"] for c in _every_check(out)}
+    return 2 if doctor.PROBLEM in states else 3 if doctor.UNCHECKED in states else 0
+
+
+def _lines(checks):
+    for check in sorted(checks, key=lambda c: doctor.ORDER.index(c["state"])):
+        yield f"  {check['state']:<9}  {check['summary']}"
+        if check["next_step"]:
+            kind = f" ({check['kind']})" if check["kind"] else ""
+            yield f"  {'':<9}  next: {check['next_step']}{kind}"
+
+
+def as_text(out):
+    seen = out["observed"]
+    lines = [
+        f"Installation of {seen['user']} in {seen['org']} "
+        f"(org id {seen['org_id']}, region {seen['region'] or 'unknown'})"
+    ]
+    lines += _lines(out["checks"])
+    for part in out["sources"]:
+        lines.append(f"Source {part['source']}: {part['state']}")
+        lines += _lines(part["checks"])
+    for part in out["shared"]:
+        name = COMPONENTS[part["component"]]
+        mode = part["mode"]
+        said = {
+            installation_file.UNSPECIFIED: "not in the installation file",
+            installation_file.ABSENT: "marked absent in the installation file",
+        }.get(mode, mode)
+        lines.append(f"{name[0].upper()}{name[1:]}: {said}")
+        lines += _lines(part["checks"])
+    lines.append("Not checked by this command:")
+    lines += [f"  - {line}" for line in out["unchecked"]]
+    return "\n".join(lines)
+
+
+def command(path, as_json):
+    """--installation: always exits (0, 2, 3, or 1 by SystemExit's message)."""
+    try:
+        described = installation_file.load(path)
+    except installation_file.DescriptorError as exc:
+        raise SystemExit(f"cdc-flight-doctor: {exc}") from None
+    doctor_cli.require_token()
+    first, *others = described.sources
+    try:
+        con = doctor_cli.connect(described.database, described.ops_database, f"{first}_mirror")
+    except Exception as exc:
+        raise SystemExit(
+            f"cdc-flight-doctor: could not open the status database ({type(exc).__name__})"
+        ) from None
+    try:
+        for source in others:
+            doctor_cli.attach_mirror(con, f"{source}_mirror")
+        out = report(con, described)
+    except installation_identity.IdentityError as exc:
+        raise SystemExit(f"cdc-flight-doctor: {exc}") from None
+    except Exception as exc:  # the type only: a message can name a connection
+        raise SystemExit(
+            f"cdc-flight-doctor: could not check the installation ({type(exc).__name__})"
+        ) from None
+    finally:
+        con.close()
+    print(json.dumps(out, default=str) if as_json else as_text(out))
+    raise SystemExit(exit_code(out))
+
+
+def main(argv=None):
+    """The `cdc-flight-doctor` command: doctor_cli's, with --installation."""
+    doctor_cli.main(argv, installation=command)
