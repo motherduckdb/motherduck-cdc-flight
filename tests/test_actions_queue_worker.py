@@ -31,14 +31,15 @@ def flight(stores, populated):  # noqa: F811
 def start_backfill(runs, config, monkeypatch):
     """The `backfill` command as the Flight runs it, with `config` as its overrides."""
     environ = {"MOTHERDUCK_FLIGHT_ID": SELF_ID, "CDC_BACKFILL_RETRIGGER_DELAY_SECONDS": "0"}
-    for name, value in {**environ, **config}.items():
-        monkeypatch.setenv(name, value)
-    monkeypatch.setattr(cli.BackfillConfig, "from_env", lambda: runs.backfill.config)
-    monkeypatch.setattr(cli.duckdb, "connect", lambda *a: CommandConnection(runs.backfill.con))
-    monkeypatch.setattr(cli, "run_flight", lambda *a: ("run", 1))
-    monkeypatch.setattr(cli, "flush_logs", lambda *a, **k: None)
-    monkeypatch.setattr(ops_apply, "report_backfill", lambda *a, **k: None)
-    cli.backfill_main(SimpleNamespace(command="backfill", table="", abandon=False))
+    with monkeypatch.context() as m:  # `duckdb.connect` is the fixtures' teardown's too
+        for name, value in {**environ, **config}.items():
+            m.setenv(name, value)
+        m.setattr(cli.BackfillConfig, "from_env", lambda: runs.backfill.config)
+        m.setattr(cli.duckdb, "connect", lambda *a: CommandConnection(runs.backfill.con))
+        m.setattr(cli, "run_flight", lambda *a: ("run", 1))
+        m.setattr(cli, "flush_logs", lambda *a, **k: None)
+        m.setattr(ops_apply, "report_backfill", lambda *a, **k: None)
+        cli.backfill_main(SimpleNamespace(command="backfill", table="", abandon=False))
 
 
 @pytest.mark.parametrize("action", ["start-snapshot", "resync", "resync-all"])
