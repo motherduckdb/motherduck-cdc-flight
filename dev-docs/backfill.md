@@ -91,5 +91,98 @@ published table.
 | Generation outcome | Effect |
 | :---- | :---- |
 | `published` | Mirror replaced; the old generation is `replaced`. Fenced writers of the old generation fail their compare-and-set. |
-| `failed` | Staging dropped, mirror untouched, reason in `detail`. Causes: TRUNCATE in `[L, H)`, a schema transition apply would hold, source columns or key changed during the backfill, a value the mirror type rejects, an unmanaged table already holding the mirror's name, or a source epoch change. Run backfill again to start a new generation. |
-| `abandoned` | Operator abandonment (`--abandon`). Staging dropped, and the lease is required, so a running worker isn't cut off mid-chunk. |
+| `failed` | Staging dropped, mirror untouched, reason in `detail` and `failure_code`. Causes: TRUNCATE in `[L, H)`, a schema transition apply would hold, source columns or key changed during the backfill, a value the mirror type rejects, an unmanaged table already holding the mirror's name, or a source epoch change. Run backfill again to start a new generation. |
+| `abandoned` | Operator abandonment (`--abandon`), a cancelled request, or a generation the queue replaces. Staging dropped, and the lease is required, so a running worker isn't cut off mid-chunk. |
+
+## The backfill queue
+
+A queue in the mirror database records which tables are to be rebuilt, so work outlives the
+run that asked for it. A source uses it once its backfill and apply Flights both run a release
+at `releases.QUEUE`; below that, a backfill run handles the one table it's given, and nothing
+here applies. The code is `core/backfill/queue.py` (the store), `queue_spec.py` (the request
+states as data) and `worker.py` (one run).
+
+### Tables
+
+All in `<source>_mirror._cdc`, created by `queue.initialize`:
+
+- `backfill_requests`: one row per rebuild; asking again reuses a relation's live row, and it
+  has at most one.
+- `backfill_queue`: one guard row. Every transaction that writes a request updates it first, so
+  two writers conflict and one retries. No writer of a guard, request or generation row uses
+  `RETURNING`: a `RETURNING` update can lose a concurrent plain update of the same row
+  (`tests/test_backfill_queue.py` scans the source).
+- `backfill_batches`: what each enqueue call stored, so a repeat returns the same answer.
+- `backfill_wake`: when apply last started a worker (Wakeup, below).
+- `generations.request_id`, `failure_code` and `cancel_requested`.
+
+### Request states
+
+| State | Meaning |
+| :---- | :---- |
+| `queued` | Waiting for a worker. |
+| `running` | A worker holds its claim. |
+| `retry_wait` | A run stopped for a reason that may clear; eligible again after a back-off. |
+| `cancelling` | Cancel asked while a worker holds it. |
+| `blocked` | A failure or refusal that repeats. Asking again queues it afresh. |
+| `complete`, `cancelled` | Closed; deleted after 30 days. |
+
+### Claims and slots
+
+A worker claims one request: it takes over an active generation if a new one would be the same
+(key version, excluded columns, delete mode and types), and otherwise abandons it and starts
+its own. The claim has a token and expires after 15 minutes unless renewed. A slot is a
+`running` or `cancelling` request whose claim or generation lease is live;
+`[backfill] concurrency` (1 to 4, default 2) limits them, and one append snapshot runs at a
+time. A claim also closes what no longer needs a rebuild, and adopts an active generation that
+has had no request and no writes for 30 minutes. The generation records its request in the
+transaction that creates it, so a cancel that wins first leaves nothing behind.
+
+### Workers
+
+A backfill run takes one request. A run that chains on hands its claim to the next run
+(`CDC_BACKFILL_REQUEST`, `CDC_BACKFILL_CLAIM`); a spent token does nothing. A table named by
+hand is enqueued first. A run with no table is a chain's
+successor (`CDC_BACKFILL_REQUEST`) or a new worker (`queue_spec.WORKER_CONFIG`, which a caller
+that has enqueued passes); any other is refused. A worker starts
+another when a slot is free and a request is waiting, once it has connected to the source: one
+that can't starts nothing. `CDC_BACKFILL_QUEUE` from an older
+release's run is imported as requests.
+
+### Outcomes
+
+A published generation completes its request. A failed one blocks it, with these exceptions:
+a generation from an earlier epoch or of a table no longer replicated cancels it, and an
+append or read-replica copy that lost its connection or was interrupted is retried once. A
+run that stops without ending its generation (lease busy, stopped chain, a transient error)
+leaves the request in `retry_wait`: 1 minute, then 5, 15 and 60 while nothing advances. After
+5 lost or unexplained runs with no progress the request is blocked.
+
+### Wakeup
+
+After an apply run (`core/backfill/wake.py`), one worker is started when a claim would find
+something to do (a due request, a dead worker's cancel, an orphan generation) and no slot is
+in use. `backfill_wake` records each start and doubles the wait from 3 minutes to 1 hour. It
+resets only when a backfill moves (chunks land or a request completes), not on a claim: a
+claim reads only the mirror, so a run that can't reach the source claims all the same.
+
+### Setup's start
+
+With the queue, `start` stores one request per planned table that has neither a request nor a
+published copy, then starts one worker; a table asked for or copied before is left alone, and one
+whose only generations failed or were abandoned is queued. It uses no lanes.
+
+### What cdc_ops shows
+
+`core/ops/ops_queue.py` copies the requests to `cdc_ops.backfill_requests`, where the alerts
+view, the Dive and `cdc-flight-doctor` read them. The worker, the actions and
+table membership copy their changes at once, best effort (Setup's are copied by the worker or
+apply); a row never goes back to an older `updated_at`, and apply copies again
+whenever the live rows differ, so a lost write is repaired. Alerts use `reason_code`, never
+the free-text `reason`.
+
+### Cancel
+
+A request no run holds is cancelled at once, its generation abandoned first. Otherwise it
+becomes `cancelling`, the generation is flagged, and the worker abandons it at its next check:
+between chunks and catch-up pages, and before publication. The existing mirror is untouched.
