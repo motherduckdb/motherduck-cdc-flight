@@ -35,9 +35,10 @@ VIEW = "alerts"
 #    next step is "Start first copy".
 # 8: the recovery rules' next step names "Resync next queued table", which rebuilds one.
 # 10: the recovery rules name the action by its new label, "Resync tables that need it".
-# 11: the backfill queue's rows of a source that doesn't use the queue are ignored;
+# 11: a rebuild blocked for no free replication slot or walsender says so.
+# 12: the backfill queue's rows of a source that doesn't use the queue are ignored;
 #     copy_too_long's fix says which tables "Start from log" takes.
-VERSION = 11
+VERSION = 12
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}

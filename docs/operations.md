@@ -562,14 +562,24 @@ count as the smallest and go in the order asked.
 busy table) leaves its rebuild waiting: 1 minute, then 5, 15 and 60 while nothing advances. A
 failure that would repeat blocks the rebuild, as do 5 lost or unexplained runs without
 progress. [`backfill_requests`](#tables) says why (`reason_code`, `reason`). Fix the cause,
-then ask again.
+then ask again. A blocked rebuild that no longer applies closes by itself after the next apply
+Flight run: its table was removed, the source moved to a new epoch, or the table was copied
+another way since (such as "Start from log").
+
+**If a backfill run is lost** (killed, or out of memory), its rebuild still reads `running`.
+The run's hold on the rebuild lasts 15 minutes past its last renewal; after that, the next
+apply Flight run (or another backfill run that is already working) starts a replacement, which
+takes it over. So expect about 15 minutes plus the time to the next apply run, or longer while
+another rebuild is running and hasn't reached the end of a run.
 
 **If the backfill Flight doesn't start,** the action still says `done`, adds that the Flight
 didn't start, and the rebuild waits in the queue until an apply Flight run starts one.
 
 **After each apply run**, the apply Flight starts one backfill run if a rebuild is waiting and
-none is running, so a lost or failed start is made up. While no rebuild moves, it waits 3
-minutes before doing so again, then doubles the wait up to 1 hour.
+none is running, so a lost or failed start is made up. While no rebuild moves (for example,
+the source can't be reached), it waits longer before each new start: 3, 6, 12, 24 and 48
+minutes, then every hour. The wait starts over once a rebuild copies rows or completes. To try
+sooner, ask for the table again.
 
 **If adding a table can't queue its rebuild,** the table change has happened and the result
 is `failed`. Run "Resync" on a table that already has a replica table, or "Start first copy"

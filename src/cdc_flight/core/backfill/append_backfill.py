@@ -82,7 +82,8 @@ def failing():
     try:
         yield
     except ReadFailed as exc:
-        raise GenerationFailed(str(exc)) from exc
+        code = queue_spec.failure_code(str(exc), "other")
+        raise GenerationFailed(str(exc), code=code) from exc
 
 
 def refusal(backfill, table, relation_id):

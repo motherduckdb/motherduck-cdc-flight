@@ -441,10 +441,9 @@ def _prune(store):
 # What a claim reads ---------------------------------------------------------------------------
 
 
-def _requests(store, extra=""):
+def _requests(store, extra="", now=None):
     """Live requests, each with whether its claim is unexpired and it is due."""
-    return _rows(
-        store,
+    query = (
         "SELECT request_id,epoch,relation_id,schema_name,table_name,capture_mode,kind,types,"
         "mirror_generation,priority,size_estimate,state,attempts,stalls,failures,progress,"
         "generation_id,claim_token,"
@@ -454,7 +453,25 @@ def _requests(store, extra=""):
         "coalesce(not_before<=current_timestamp,true) AS due,"
         "not_before,updated_at,"
         "epoch_us(asked_at) AS asked,progressed_at IS NULL AS never_claimed "
-        f"FROM {{m}}backfill_requests WHERE state IN {_LIVE_SQL} {extra}",
+        f"FROM {{m}}backfill_requests WHERE state IN {_LIVE_SQL} {extra}"
+    )
+    return _rows(store, query if now is None else _with_tables(query, now))
+
+
+def _with_tables(query, catalog):
+    """`query`'s rows, each with what its table is now (`_over`), in the same statement: apply
+    reads this after every run."""
+    mirror, join = "NULL,NULL,NULL", ""
+    if columns := catalog.get("apply_state"):
+        types = "a.type_mapping" if "type_mapping" in columns else "NULL"
+        mirror = f"a.generation_id,a.state,{types}"
+        join = " LEFT JOIN {m}apply_state a ON a.relation_id=q.relation_id"
+    names = ("live_epoch", "found", "held_reason", "mirror_now", "mirror_state", "mirror_types")
+    values = ("s.epoch", "t.relation_id IS NOT NULL", "t.held_reason", *mirror.split(","))
+    columns = ",".join(f"{value} AS {name}" for name, value in zip(names, values))
+    return (
+        f"SELECT q.*,{columns} FROM ({query}) q LEFT JOIN {{s}}source s ON s.id=1 "
+        "LEFT JOIN {s}tables t ON t.relation_id=q.relation_id" + join
     )
 
 
@@ -494,7 +511,7 @@ class _View:
     active: dict  # relation_id -> its active generation's row
 
 
-def _view(store):
+def _view(store, with_tables=False):
     """A mirror that has never run a backfill has no `backfills` claims yet, and one Setup has
     just made no `generations` either."""
     catalog = _catalog(store)
@@ -512,7 +529,7 @@ def _view(store):
     active = {
         gens[i]["relation_id"]: gens[i] for i in ids if i in gens and gens[i]["state"] in ACTIVE
     }
-    return _View(_requests(store), gens, active)
+    return _View(_requests(store, now=catalog if with_tables else None), gens, active)
 
 
 def _progress(gen):
@@ -620,6 +637,9 @@ def _settle_row(store, request, gen):
         failures = request["failures"]
     else:
         event, failures = queue_spec.after_failure(code, request["failures"])
+    if event == "wait":
+        _wait_once(store, request, failures, code)
+        return
     if event == "requeue":
         _move(
             store,
@@ -631,6 +651,20 @@ def _settle_row(store, request, gen):
         request.update(failures=failures, generation_id=None, never_claimed=True)
         return
     _move(store, request, event, "failures=?,reason_code=?", [failures, code])
+
+
+def _wait_once(store, request, failures, code, reason=None):
+    """`retry_wait` for one more try, its generation (if any) let go."""
+    wait = queue_spec.NO_SLOT_WAIT_SECONDS
+    _move(
+        store,
+        request,
+        "wait",
+        "failures=?,reason_code=?,reason=?,progress=NULL,progressed_at=NULL,"
+        f"not_before=current_timestamp+INTERVAL {wait} SECOND,{_CLEAR_GENERATION}",
+        [failures, code, reason],
+    )
+    request.update(failures=failures, generation_id=None)
 
 
 # Claim ----------------------------------------------------------------------------------------
@@ -687,6 +721,7 @@ def claim(
     generations, and end the generations that stand in the way (`end`). `compatible(row)`:
     whether an unheld active generation's keys, exclusions and delete mode still hold."""
     skip: set = set()
+    failed = None
     while True:
         epoch, registry = _source(store)
         catalog = _catalog(store)
@@ -698,9 +733,73 @@ def claim(
             deadline,
         )
         if not isinstance(step, _End):
+            if step is None and failed:
+                raise failed  # nothing else to do: the run fails and says why
             return step
-        if not end(step.generation_id, step.state, step.code, _END_DETAIL[step.code]):
+        try:
+            ended = end(step.generation_id, step.state, step.code, _END_DETAIL[step.code])
+        except Exception as exc:  # one table's generation must not stop every claim
+            ended, failed = False, failed or exc
+            _record_end_failure(store, step.relation_id, exc, deadline)
+        if not ended:
             skip.add(step.relation_id)
+
+
+def _record_end_failure(store, relation_id, exc, deadline):
+    reason = f"its old copy couldn't be removed: {exc}"[:500]
+    # An orphan has no request to carry it.
+    logger.error("relation %s: a generation couldn't be ended: %s", relation_id, type(exc).__name__)
+    _guarded(
+        store,
+        lambda: store.execute(
+            f"UPDATE {{m}}backfill_requests SET reason=?,updated_at=current_timestamp "
+            f"WHERE relation_id=? AND state IN {_LIVE_SQL}",
+            [reason, relation_id],
+        ),
+        deadline,
+    )
+
+
+def _obsolete(request, epoch, found):
+    """The code that ends a request whose table or epoch is gone, or None."""
+    if found is None or found["held_reason"] == "removed":
+        return queue_spec.TABLE_REMOVED
+    return queue_spec.EPOCH_CHANGED if request["epoch"] < epoch else None
+
+
+def _copied_since(request, mirror):
+    """Whether the table has a mirror generation newer than the one it was asked over."""
+    return bool(
+        mirror
+        and mirror["generation_id"] != request["mirror_generation"]
+        and mirror["state"] in ("live", "paused")
+    )
+
+
+def _over(request, epoch, found, mirror):
+    """(event, reason_code) that closes a blocked request, or None. Its table is gone, its
+    epoch is, or another action has copied the table since: `complete` when that copy gives
+    what was asked, else `cancelled` as superseded."""
+    if code := _obsolete(request, epoch, found):
+        return "cancelled", code
+    if found["held_reason"] or not _copied_since(request, mirror):
+        return None
+    if _types_met(request["types"], mirror["type_mapping"]):
+        return "complete", None
+    return "cancelled", queue_spec.SUPERSEDED
+
+
+# What the owner reads (backfill_requests.reason) when a newer copy didn't give what they asked.
+REPLACED_REASON = (
+    "a newer copy replaced the one you asked to rebuild, and it doesn't keep values as text: "
+    "for a text copy, ask again with CDC_TYPES=text"
+)
+
+
+def _close(store, request, over):
+    event, code = over
+    reason = REPLACED_REASON if code == queue_spec.SUPERSEDED else None
+    _move(store, request, event, "reason_code=?,reason=?", [code, reason])
 
 
 def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, request_id, ttl, skip):
@@ -731,25 +830,24 @@ def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, requ
             _move(store, request, "cancelled")
             continue
         found = registry.get(relation_id)
-        removed = found is None or found["held_reason"] == "removed"
-        if removed or request["epoch"] < epoch:
-            code = queue_spec.TABLE_REMOVED if removed else queue_spec.EPOCH_CHANGED
+        if code := _obsolete(request, epoch, found):
+            removed = code == queue_spec.TABLE_REMOVED
             # A stale request never ends a current generation: that one is left for adoption.
             if active and (removed or active["epoch"] < epoch):
                 return _end_own(store, request, active, "failed", code)
             _move(store, request, "cancelled", "reason_code=?", [code])
             continue
-        if request["state"] == "blocked":
-            continue
         mirror = mirrors.get(relation_id)
+        if request["state"] == "blocked":
+            if not active and (over := _over(request, epoch, found, mirror)):
+                _close(store, request, over)
+            continue
         if found["held_reason"]:
             if active:
                 return _end_own(store, request, active, "failed", queue_spec.SOURCE_HELD)
             _move(store, request, "block", "reason_code=?", [queue_spec.SOURCE_HELD])
         elif (
-            mirror
-            and mirror["generation_id"] != request["mirror_generation"]
-            and mirror["state"] in ("live", "paused")
+            _copied_since(request, mirror)
             and _types_met(request["types"], mirror["type_mapping"])
             and not active
         ):
@@ -1101,7 +1199,10 @@ def block(
         if view.active.get(request["relation_id"]):
             raise InvariantViolation(f"request {claim.request_id}: blocked over a generation")
         event = "cancelled" if request["state"] == "cancelling" else "block"
-        _move(store, request, event, "reason_code=?,reason=?", [reason_code, reason])
+        if event == "block" and reason_code == queue_spec.NO_FREE_SLOT and not request["failures"]:
+            _wait_once(store, request, 1, reason_code, reason)
+        else:
+            _move(store, request, event, "reason_code=?,reason=?", [reason_code, reason])
         return request["state"]
 
     return _guarded(store, work, deadline)
@@ -1350,6 +1451,32 @@ class QueueRead:
     requests: tuple  # the live requests' rows (_requests), empty when none
     due: bool  # a worker is wanted: something to claim or finish, and no slot in use
     tables: frozenset  # the queue tables the mirror has
+    over: bool = False  # a blocked request is over and no worker is needed to close it
+
+
+def close_over(store, deadline=None) -> None:
+    """Close the blocked requests that are over (`_over`): apply's, after a run, so it needs no
+    worker. One with a generation still to end is a claim's."""
+
+    def step():
+        view = _view(store, with_tables=True)
+        for request in view.requests:
+            if request["state"] == "blocked" and request["relation_id"] not in view.active:
+                if over := _over_read(request):
+                    _close(store, request, over)
+
+    _guarded(store, step, deadline)
+
+
+def _over_read(request):
+    """`_over` on a request read with its table (`_with_tables`)."""
+    found = {"held_reason": request["held_reason"]} if request["found"] else None
+    mirror = request["mirror_state"] and {
+        "generation_id": request["mirror_now"],
+        "state": request["mirror_state"],
+        "type_mapping": request["mirror_types"],
+    }
+    return _over(request, request["live_epoch"], found, mirror)
 
 
 def read_for_wake(store) -> QueueRead:
@@ -1358,13 +1485,23 @@ def read_for_wake(store) -> QueueRead:
     tables = frozenset(TABLES) & catalog.keys()
     if "backfill_requests" not in tables:
         return QueueRead((), False, tables)
-    view = _view(store)
+    view = _view(store, with_tables=True)
     owned = _live_relations(view)
+    closable, ending = False, False
+    for request in view.requests:
+        if request["state"] != "blocked" or not (over := _over_read(request)):
+            continue
+        active = view.active.get(request["relation_id"])
+        if not active:
+            closable = True
+        elif not active["lease_live"]:  # a claim ends a removed table's or an old epoch's
+            ending |= over[1] == queue_spec.TABLE_REMOVED or active["epoch"] < request["live_epoch"]
     due = not _slots(view)[0] and (
-        any(_claimable(view, r) or _unfinished_cancel(view, r) for r in view.requests)
+        ending
+        or any(_claimable(view, r) or _unfinished_cancel(view, r) for r in view.requests)
         or any(_orphan(owned, relation_id, gen) for relation_id, gen in view.active.items())
     )
-    return QueueRead(tuple(view.requests), due, tables)
+    return QueueRead(tuple(view.requests), due, tables, closable)
 
 
 def record_wake(store, read: QueueRead) -> bool:

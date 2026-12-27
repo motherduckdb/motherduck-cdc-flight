@@ -63,6 +63,9 @@ def operate(store, op):
         if op["name"] == "wake":  # apply's, after its run
             read = queue.read_for_wake(store)
             return {"ok": read.due and queue.record_wake(store, read)}
+        if op["name"] == "close":  # apply's, after its run
+            queue.close_over(store, deadline=now)
+            return {"ok": True}
         if op["name"] == "advance":
             with store.transaction():
                 advance(store)
@@ -230,3 +233,24 @@ def test_applys_wake_against_a_workers_reset_in_flight(pair):
     assert mine == {"ok": True} and theirs == CONFLICT
     assert first.one("SELECT unclaimed_wakes FROM {m}backfill_wake") == (0,)
     assert peer(wake) == {"ok": False}  # the worker holds its slot
+
+
+@pytest.mark.parametrize("opened", ["apply", "worker"])
+def test_applys_close_and_a_claim_of_one_blocked_request(pair, opened):
+    """The row is closed once: the loser conflicts, then finds nothing to do."""
+    first, peer = pair
+    operate(first, {"name": "enqueue"})
+    taken = operate(first, {"name": "claim", "limit": 1})["ok"]
+    queue.block(first, queue.Claim(**taken), reason_code="copy_too_long", reason="too long")
+    first.mirrored(taken["relation_id"], "other")
+    ops = {"apply": {"name": "close"}, "worker": {"name": "claim", "limit": 1}}
+    mine = ops.pop(opened)
+    (theirs,) = ops.values()
+    result, lost = during(first, peer, theirs, lambda: operate(first, mine))
+    assert "ok" in result and lost == CONFLICT
+    assert "ok" in peer(theirs)
+    states = first.execute(
+        "SELECT state,count(*) FROM {m}backfill_requests WHERE relation_id=? GROUP BY ALL",
+        [taken["relation_id"]],
+    ).fetchall()
+    assert states == [("complete", 1)]
