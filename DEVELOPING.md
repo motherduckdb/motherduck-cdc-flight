@@ -18,7 +18,7 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
 - `src/cdc_flight/`: the package every Flight installs (module map below).
 - `src/cdc_flight/deploy/`: the deploy tools (building and deploying Flights, the Dive and the
   notifier, and the Flight Explainer charts), shipped as the `cdc-flight-deploy` command. `origin.py`
-  decides between a checkout (any merged commit or tag) and an installed release (that release only).
+  decides between a checkout (any merged commit or tag) and an installed release (that release, and the older ones `support.py` lists).
   `manifest.py`, `manifests/` and `support.py` record what each release needs from a deploy tool
   ([dev-docs/releases.md](dev-docs/releases.md)).
   `installation_file.py` (the installation descriptor), `installation_identity.py` (is this the

@@ -1,5 +1,5 @@
 """cdc-flight-deploy from an installed release (cdc_flight/deploy/origin.py): the built wheel,
-unpacked as an index install would leave it (no direct_url.json), deploys only its own release,
+unpacked as an index install would leave it (no direct_url.json), deploys only the releases support.py allows,
 and builds exactly what the checkout builds (charts, notifier, Dive, plan digest)."""
 
 import json
