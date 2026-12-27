@@ -162,7 +162,7 @@ def test_ids_injected_into_the_live_dive_are_mapped_until_a_source_registers(ops
     assert found.sources["shop"] == ()
     assert [(f.flight_id, f.mapped_by) for f in found.sources["legacy"]] == [(OLD, "bundle")]
     # a render without legacy's id would take its buttons away
-    assert found.dropped == ("legacy",)
+    assert found.dropped == (("legacy", "table-action"),)
     assert inspect(con, flights=injected).dropped == ()
 
 
@@ -368,12 +368,12 @@ def test_a_planned_dive_is_blocked_by_an_older_source_unless_the_plan_upgrades_i
     con = a_dive(ops, billing=older)
     step = plan(con)
     assert step.action == "blocked" and "source billing's table-action Flight" in step.reason
-    upgraded = plan(con, upgrading={"billing"})
+    upgraded = plan(con, upgrading={"billing": ["table-action"]})
     assert (upgraded.action, upgraded.dependents) == ("unchanged", ("billing", "shop"))
     # billing's Flights are bound by billing's own step, so its upgrade moves nothing here
     assert upgraded.before["inputs"] != step.before["inputs"]
     con.flights[BILLING] = (OWNER, keys("table-action"), [])
-    assert plan(con, upgrading={"billing"}).before == upgraded.before
+    assert plan(con, upgrading={"billing": ["table-action"]}).before == upgraded.before
 
 
 @pytest.mark.parametrize(
@@ -432,3 +432,37 @@ def test_an_unread_flight_makes_the_plan_unknown_even_beside_a_blocked_one(ops):
     step = plan(con)
     assert (step.action, step.before) == ("unknown", None)
     assert "source shop's" in step.reason
+
+
+def test_a_planned_dive_names_a_button_it_would_lose_and_blocks_until_accepted(ops):
+    """A source without rows whose --flights entry omits a kind the live Dive has."""
+    injected = {"legacy": {"table_action": OLD, "epoch": SHOP}}
+    content = deploy_dive.inject_flights(BUNDLE, injected)
+    con = ReadOnly(ops, listed(), {OLD: (OWNER, keys("table-action"), [])}, content=content)
+    given = {"legacy": {"table_action": OLD}}
+    step = plan(con, flights=given)
+    assert step.action == "blocked"
+    assert 'remove_buttons = ["legacy:epoch"]' in step.reason
+    assert step.changes == ()
+    accepted = plan(con, flights=given, remove_buttons=("legacy:epoch",))
+    assert accepted.action == "update" and "removes the legacy:epoch button" in accepted.changes
+    assert accepted.content == step.content
+    assert any(
+        p.code == "dive:dropped" and p.summary.endswith("legacy:epoch")
+        for p in deploy_dive.problems(inspect(con, flights=given))
+    )
+
+
+def test_a_planned_dive_names_a_button_a_sources_upgrade_would_remove(ops):
+    """e.g. [destructive] enabled = false: the upgraded source registers fewer actions."""
+    con = a_dive(ops)
+    kept = plan(con, upgrading={"billing": ["table-action"]})
+    assert kept.action == "unchanged"
+    lost = plan(con, upgrading={"billing": []})
+    assert lost.action == "blocked" and "billing:table-action" in lost.reason
+    accepted = plan(con, upgrading={"billing": []}, remove_buttons=["billing:table-action"])
+    assert (accepted.action, accepted.changes) == (
+        "update",
+        ("removes the billing:table-action button",),
+    )
+    assert accepted.content != kept.content

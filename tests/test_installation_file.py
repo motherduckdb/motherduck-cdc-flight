@@ -7,6 +7,7 @@ import duckdb
 import pytest
 from readonly_connection import ReadOnlyConnection
 
+from cdc_flight.deploy import deploy_dive
 from cdc_flight.deploy import installation_file as file
 from cdc_flight.deploy import installation_identity as identity
 
@@ -210,3 +211,14 @@ def test_the_guard_refuses_before_executing(connection):
         connection.execute("DELETE FROM who")
     assert connection.con.execute("SELECT count(*) FROM who").fetchone() == (1,)
     assert connection.refused.pop() == "DELETE FROM who"
+
+
+def test_dive_remove_buttons_names_actions_of_sources():
+    dive = '[dive]\nmode = "managed"\ntitle = "t"\nshare = "s"\nremove_buttons = '
+    assert load(MINIMAL + dive + '["shop:delete-source"]\n').dive.remove_buttons == (
+        "shop:delete-source",
+    )
+    for bad in ('"shop:epoch"', '["shop"]', '["shop:drop"]', '["Shop!:epoch"]', "[1]"):
+        with pytest.raises(file.DescriptorError, match="remove_buttons"):
+            load(MINIMAL + dive + bad + "\n")
+    assert set(file.ACTIONS) == set(deploy_dive.FLIGHT_KINDS.values())

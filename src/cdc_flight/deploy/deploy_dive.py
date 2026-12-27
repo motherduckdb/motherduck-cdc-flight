@@ -375,7 +375,10 @@ class DiveInspection:
     registry: str = UNKNOWN  # cdc_ops.flights: "present", "absent" (no table) or "unknown"
     bundle_flights: dict | None = None  # the ids injected into the live Dive
     sources: dict | None = None  # {source: (ActionFlight, ...)}; "*" holds Setup's
-    dropped: tuple | None = None  # sources whose buttons this render would remove
+    # The action buttons the live Dive shows, and those a deploy of it alone would remove:
+    # (source, command) pairs.
+    buttons: tuple | None = None
+    dropped: tuple | None = None
 
 
 def fingerprint(content):
@@ -504,7 +507,7 @@ def inspect(con, *, title, database, share, expect_user, flights=None):
     # an absent Dive injects nothing; an unread one may
     injected = {} if live["state"] == ABSENT else live.get("bundle_flights")
     live["bundle_flights"] = injected
-    sources = dropped = None
+    sources = buttons = dropped = None
     if rows is not None and injected is not None:
         registered, setup = {}, {}
         for source, command, flight in rows:
@@ -533,12 +536,21 @@ def inspect(con, *, title, database, share, expect_user, flights=None):
                 inspect_flight(con, FLIGHT_KINDS[kind], flight, by, expect_user)
                 for (kind, flight), by in sorted(mapped.items())
             )
-        dropped = tuple(sorted(set(injected) - set(registered) - set(flights or {})))
+        # shown now: a source's rows, else the live Dive's ids; after: its rows, else the given
+        bundled = {s: [FLIGHT_KINDS[k] for k in kinds] for s, kinds in injected.items()}
+        shown = {**bundled, **registered}
+        buttons = tuple(sorted((s, c) for s, commands in shown.items() for c in commands))
+        dropped = tuple(
+            (s, c)
+            for s, c in buttons
+            if s not in registered and KIND_OF[c] not in (flights or {}).get(s, {})
+        )
     return DiveInspection(
         user=user,
         rendered_fingerprint=rendered,
         registry=registry,
         sources=sources,
+        buttons=buttons,
         dropped=dropped,
         **live,
     )
@@ -598,6 +610,10 @@ def _flight_problems(add, unchecked, source, flight, owner):
             again if not flight.extra else "use the release that deployed it, or a newer one",
             inspection.INCOMPATIBLE,
         )
+
+
+def _named(buttons):
+    return ", ".join(f"{source}:{command}" for source, command in buttons)
 
 
 def problems(found):
@@ -673,7 +689,7 @@ def problems(found):
             add(
                 "dropped",
                 inspection.PROBLEM,
-                "deploying the Dive would remove the action buttons of " + ", ".join(found.dropped),
+                "deploying the Dive would remove these action buttons: " + _named(found.dropped),
                 "plan and apply those sources first, or pass their ids with --flights",
                 inspection.DECISION,
             )
@@ -687,7 +703,7 @@ def _digest(value):
     return fingerprint(json.dumps(value, sort_keys=True, separators=(",", ":"), default=list))
 
 
-def _blocker(found, upgrading):
+def _blocker(found, upgrading, refused):
     """(action, reason) where the Dive can't be planned over `found`, else None. Only the
     Flights a deploy would run count: the live Dive's own ids are replaced by it. A source in
     `upgrading` takes this release's inputs before the Dive is deployed."""
@@ -720,21 +736,51 @@ def _blocker(found, upgrading):
                 f"{what} takes other action inputs than this release's Dive sends, and "
                 "this plan doesn't upgrade it",
             )
-    lost = sorted(set(found.dropped or ()) - set(upgrading))
-    if lost:
+    if refused:
+        names = ", ".join(f'"{source}:{command}"' for source, command in refused)
         return (
             inspection.BLOCKED,
-            "deploying the Dive would remove the action buttons of " + ", ".join(lost),
+            f"the upgrade would remove these action buttons from the Dive: {_named(refused)}. "
+            "To keep them, their source's deploy file must deploy those actions and the source "
+            f"must be applied; to remove them, add remove_buttons = [{names}] under [dive] in "
+            "the installation file",
         )
     return None
 
 
-def planned(con, *, title, database, share, expect_user, flights=None, upgrading=frozenset()):
+def _lost(found, upgrading):
+    """The buttons the Dive shows now and wouldn't after the upgrade."""
+    return tuple(
+        (source, command)
+        for source, command in found.buttons or ()
+        if (
+            command not in upgrading[source]
+            if source in upgrading
+            else (source, command) in found.dropped
+        )
+    )
+
+
+def planned(
+    con,
+    *,
+    title,
+    database,
+    share,
+    expect_user,
+    flights=None,
+    upgrading=None,
+    remove_buttons=(),
+):
     """What an upgrade to this release would do to the Dive (inspection.PlannedStep), read
-    only. `upgrading`: the sources ("*" for the Setup Flight) the same plan moves to this
-    release before the Dive; their input differences don't block, and `before` leaves their
-    Flights to their own steps. `content` covers the source, description and share this
-    release would deploy."""
+    only. `upgrading`: {source: the commands that source's step registers} for the sources
+    ("*" for the Setup Flight) the same plan moves to this release before the Dive; their
+    input differences don't block, and `before` leaves their Flights to their own steps.
+    A button the upgrade would remove blocks, unless `remove_buttons` names it as
+    "source:command" (the installation file's [dive] remove_buttons); `changes` names each.
+    `content` covers the source, description and share this release would deploy, and those
+    removals."""
+    upgrading = upgrading or {}
     found = inspect(
         con,
         title=title,
@@ -787,8 +833,11 @@ def planned(con, *, title, database, share, expect_user, flights=None, upgrading
         for flight in entries
         if source not in upgrading
     ]
+    lost = _lost(found, upgrading)
+    refused = tuple(b for b in lost if f"{b[0]}:{b[1]}" not in remove_buttons)
+    desired = [found.rendered_fingerprint, target, _digest(share)]
     more = dict(
-        content=_digest([found.rendered_fingerprint, target, _digest(share)]),
+        content=_digest(desired + ([lost] if lost else [])),
         before=dict(
             current_version=str(found.version),
             source=found.live_fingerprint,
@@ -801,7 +850,7 @@ def planned(con, *, title, database, share, expect_user, flights=None, upgrading
             ),
         ),
     )
-    blocked = _blocker(found, upgrading)
+    blocked = _blocker(found, upgrading, refused)
     if blocked:
         # nothing to approve over a Flight that couldn't be read
         return result(*blocked, **({} if blocked[0] == inspection.UNKNOWN else more))
@@ -813,7 +862,7 @@ def planned(con, *, title, database, share, expect_user, flights=None, upgrading
             ("share", found.share != share),
         )
         if differs
-    )
+    ) + tuple(f"removes the {source}:{command} button" for source, command in lost)
     return result(inspection.UPDATE if changes else inspection.UNCHANGED, changes=changes, **more)
 
 
