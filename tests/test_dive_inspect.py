@@ -53,6 +53,7 @@ class ReadOnly:
     def execute(self, sql, params=None):
         self.statements.append(sql)
         assert sql.lstrip().upper().startswith("SELECT "), f"not a read: {sql}"
+        assert ";" not in sql, f"more than one statement: {sql}"  # DuckDB would run both
         assert set(re.findall(r"\bMD_[A-Z_]+(?=\()", sql.upper())) <= READS, f"not a read: {sql}"
         for name in self.fail:
             if name in sql:
@@ -179,6 +180,23 @@ def test_an_unreadable_flight_is_unknown_and_an_unlisted_one_absent(ops):
         con = ReadOnly(ops, listed(), flights, content=BUNDLE, fail=(name,))
         (shop,) = inspect(con).sources["shop"]
         assert (shop.state, shop.owner, shop.missing) == ("unknown", None, None), name
+
+
+HOSTILE = f"{SHOP}'::UUID); DROP TABLE cdc_ops.main.flights; SELECT ('x"
+
+
+def test_an_id_that_isnt_a_uuid_reaches_no_statement(ops):
+    """Ids come from the registry's text column and the live Dive's source, and DuckDB runs
+    every statement in a string."""
+    register(ops, ("shop", "table-action", HOSTILE))
+    content = deploy_dive.inject_flights(BUNDLE, {"legacy": {"table_action": HOSTILE}})
+    con = ReadOnly(ops, listed(), {}, content=content)
+    found = inspect(con)
+    assert [f.state for s in ("shop", "legacy") for f in found.sources[s]] == ["unknown"] * 2
+    assert not any("DROP" in sql for sql in con.statements)
+    with pytest.raises(SystemExit, match="shop.table_action: its registered id is not"):
+        deploy_dive.check_flights(con, {"shop": {"table_action": HOSTILE}}, OWNER)
+    assert not any("DROP" in sql for sql in con.statements)
 
 
 @pytest.mark.parametrize(

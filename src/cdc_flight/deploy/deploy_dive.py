@@ -160,10 +160,18 @@ def effective_flights(injected, registered):
     return {source: kinds for source, kinds in out.items() if kinds}
 
 
+def flight_literal(flight):
+    """A Flight id as a SQL literal. Ids come from cdc_ops.flights and from the live Dive's
+    source, and a statement can't take them as parameters: anything but a UUID raises
+    ValueError before a statement is built."""
+    return f"'{uuid.UUID(str(flight))}'::UUID"
+
+
 def flight_record(con, flight):
     """(owner, current version) of a Flight, or None where MotherDuck lists none."""
     return con.execute(
-        f"SELECT owner_name,current_version FROM MD_GET_FLIGHT(flight_id := '{flight}'::UUID)"
+        "SELECT owner_name,current_version "
+        f"FROM MD_GET_FLIGHT(flight_id := {flight_literal(flight)})"
     ).fetchone()
 
 
@@ -171,14 +179,15 @@ def declared_inputs(con, flight, version):
     """The config keys a Flight's version declares: the inputs a run of it accepts."""
     return con.execute(
         "SELECT map_keys(config) FROM MD_GET_FLIGHT_VERSION("
-        f"flight_id := '{flight}'::UUID, version_number := {int(version)})"
+        f"flight_id := {flight_literal(flight)}, version_number := {int(version)})"
     ).fetchone()[0]
 
 
 def other_run_grantees(con, flight, owner):
     """Who besides `owner` is granted RUN on a Flight."""
     grants = con.execute(
-        f"SELECT grantee_type,grantee_name,privilege FROM MD_LIST_FLIGHT_GRANTEES('{flight}'::UUID)"
+        "SELECT grantee_type,grantee_name,privilege "
+        f"FROM MD_LIST_FLIGHT_GRANTEES({flight_literal(flight)})"
     ).fetchall()
     return sorted(
         f"{(kind or '').lower()} {who}"
@@ -202,6 +211,10 @@ def check_flights(con, flights, owner):
     for source, kinds in flights.items():
         for kind, flight in kinds.items():
             name = f"{source}.{kind}"
+            try:
+                flight_literal(flight)
+            except ValueError:
+                raise SystemExit(f"{name}: its registered id is not a Flight id") from None
             row = flight_record(con, flight)
             if row is None:
                 raise SystemExit(f"{name}: no Flight {flight}")
@@ -320,6 +333,7 @@ def dive_statements(con, title, content, share):
 
 # The org-wide Setup Flight's registry row: the Dive runs it too (dive/src/flights.ts).
 ORG_WIDE, SETUP = "*", "setup"
+# deploy/inspection.py's states, and one more. Not imported: the Setup Flight reaches this module.
 UNKNOWN, ABSENT, PRESENT, AMBIGUOUS = "unknown", "absent", "present", "ambiguous"
 
 
