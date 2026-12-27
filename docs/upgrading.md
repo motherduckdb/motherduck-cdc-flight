@@ -34,6 +34,11 @@ source file). To move a source to a new release:
 7. **Check the next scheduled run:** its log shows `+ motherduck-cdc-flight==X.Y.Z` and
    `version_check ok version=X.Y.Z`, and the Dive shows the source healthy.
 
+**Previewing several sources at once.** With the new release, `cdc-flight-deploy upgrade
+installation.toml` shows what it would change for the whole installation
+([operations.md](operations.md#preview-an-upgrade-of-the-installation)). It only plans: apply and
+resume are not in this release, so apply with the steps above.
+
 **Rolling back** is the same steps with the earlier release, within the limits below: stores only gain
 tables and columns, so earlier code keeps working except where a section says otherwise. A release
 before 0.3.0 has no `cdc-flight-deploy`: deploy it from a checkout of its tag

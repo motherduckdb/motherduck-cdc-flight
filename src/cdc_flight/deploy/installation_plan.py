@@ -1,12 +1,26 @@
-"""What an installation upgrade would do, and the digest an owner approves
-(dev-docs/installation.md). Read only. Each component's step comes from that component's own
+"""`cdc-flight-deploy upgrade <installation file>`: what an installation upgrade to this release
+would do, and the digest an owner approves (dev-docs/installation.md). Read only: there is no
+apply yet. Each component's step comes from that component's own
 planner; this puts them in one envelope. Only source ids, the org, the user and the steps'
 safe strings are printed."""
 
 import hashlib
 import json
+from pathlib import Path
 
-from cdc_flight.deploy import deploy_notifier, inspection, installation_file, setup_cli
+from cdc_flight.core.ops import doctor_cli
+from cdc_flight.deploy import (
+    deploy_dive,
+    deploy_flights,
+    deploy_notifier,
+    deploy_store,
+    inspection,
+    installation_file,
+    installation_identity,
+    origin,
+    setup_cli,
+    source_inventory,
+)
 
 VERSION = 1  # of the envelope and of the digest's input
 PREFIX = "u1:"
@@ -42,10 +56,74 @@ def _notifier(md, component, installation):
     return deploy_notifier.planned(md, nf), binds
 
 
-def shared_steps(md, installation, package, version):
+def _moves(step):
+    return step.action in (inspection.UNCHANGED, inspection.UPDATE, inspection.CREATE)
+
+
+def _override(installation, source):
+    """What the digest binds of a source's override file: an apply saves its text, also the
+    parts that render nothing."""
+    path = installation.overrides.get(source)
+    if path is None:
+        return {}
+    return dict(override=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def source_steps(md, store, installation, version):
+    """([(source id, PlannedStep, binds)] in the file's order, each from the source inventory,
+    {source: the commands its step registers} for the sources that step moves)."""
+    try:
+        found = source_inventory.inventory(
+            md,
+            store,
+            installation.sources,
+            org=installation.org,
+            target=version,
+            ops_database=installation.ops_database,
+            database=installation.database,
+            overrides=installation.overrides,
+        )
+        steps, registers = [], {}
+        for one in found.sources:
+            step = source_inventory.planned(md, one, version)
+            binds = {}
+            if _moves(step):
+                try:
+                    binds = _override(installation, one.source)
+                except OSError as exc:
+                    reason = f"couldn't read its override file ({type(exc).__name__})"
+                    step = _unplanned(inspection.UNKNOWN, reason)
+            steps.append((one.source, step, binds))
+            if _moves(step):
+                registers[one.source] = set(one.desired.commands())
+        return steps, registers
+    except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
+        step = _unplanned(inspection.UNKNOWN, f"couldn't plan it ({type(exc).__name__})")
+        return [(source, step, {}) for source in installation.sources], {}
+
+
+def _dive(md, component, installation, upgrading):
+    if component.title is None or component.share is None:
+        return _unplanned(
+            inspection.UNKNOWN, "add the Dive's title and share under [dive] to plan it"
+        )
+    return deploy_dive.planned(
+        md.con,
+        title=component.title,
+        database=installation.ops_database,
+        share=component.share,
+        expect_user=installation.owner,
+        upgrading=upgrading,
+        remove_buttons=installation.dive.remove_buttons,
+    )
+
+
+def shared_steps(md, installation, package, version, registers=None):
     """[(component, mode, PlannedStep or None, binds)] of Setup, the notifier and the Dive,
-    in that order. Only a `managed` component has a step."""
+    in that order. Only a `managed` component has a step. `registers`: source_steps()'s second
+    value: the Dive doesn't wait for what the same plan moves first."""
     out = []
+    upgrading = dict(registers or {})
     for name in installation_file.OPTIONAL:
         component = getattr(installation, name)
         step, binds = None, {}
@@ -56,12 +134,12 @@ def shared_steps(md, installation, package, version):
                     binds = dict(visibility=component.visibility)
                 elif name == "notifier":
                     step, binds = _notifier(md, component, installation)
-                else:  # a managed component without a plan is never covered by a digest
-                    step = _unplanned(
-                        inspection.UNKNOWN, "this release can't plan the operations Dive yet"
-                    )
-            except Exception as exc:  # the type only: a message can name a connection
+                else:
+                    step = _dive(md, component, installation, upgrading)
+            except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
                 step = _unplanned(inspection.UNKNOWN, f"couldn't plan it ({type(exc).__name__})")
+        if name == "setup" and step is not None and _moves(step):
+            upgrading["*"] = {"setup"}
         out.append((name, component.mode, step, binds))
     return out
 
@@ -89,6 +167,10 @@ def digest(document):
     return PREFIX + hashlib.sha256(encoded(document)).hexdigest()[:32]
 
 
+def _fingerprint(part):
+    return hashlib.sha256(encoded(part)).hexdigest()[:16]
+
+
 def _said(step):
     return dict(action=step.action, reason=step.reason, changes=list(step.changes))
 
@@ -110,22 +192,17 @@ def assemble(identity, installation, version, sources, shared):
     steps += [(name, step, binds) for name, _, step, binds in shared if step is not None]
     blocked = [(n, s.reason) for n, s, _ in steps if s.action == inspection.BLOCKED]
     unknown = [(n, s.reason) for n, s, _ in steps if s.action == inspection.UNKNOWN]
+    # What the digest covers beside the steps.
+    around = dict(
+        schema=VERSION,
+        identity=dict(org_id=identity.org_id, region=identity.region, user=identity.username),
+        databases=dict(database=installation.database, ops_database=installation.ops_database),
+        target=version,
+        modes={name: mode for name, mode, _, _ in shared},
+    )
     approvable = None
     if not blocked and not unknown:
-        approvable = digest(
-            dict(
-                schema=VERSION,
-                identity=dict(
-                    org_id=identity.org_id, region=identity.region, user=identity.username
-                ),
-                databases=dict(
-                    database=installation.database, ops_database=installation.ops_database
-                ),
-                target=version,
-                modes={name: mode for name, mode, _, _ in shared},
-                steps=[_bound(*entry) for entry in steps],
-            )
-        )
+        approvable = digest(dict(around, steps=[_bound(*entry) for entry in steps]))
     return dict(
         upgrade_plan=VERSION,
         target=version,
@@ -149,6 +226,11 @@ def assemble(identity, installation, version, sources, shared):
         ],
         blocked=[dict(component=n, reason=r) for n, r in blocked],
         unknown=[dict(component=n, reason=r) for n, r in unknown],
+        # Each part of the digest's input, so two plans show which one moved.
+        fingerprints={
+            "installation": _fingerprint(around),
+            **{name: _fingerprint(_bound(name, step, binds)) for name, step, binds in steps},
+        },
         digest=approvable,
     )
 
@@ -183,8 +265,53 @@ def as_text(plan):
         lines += _lines(name, part)
         if part["dependents"]:
             lines.append(f"  used by: {', '.join(part['dependents'])}")
+    lines.append("fingerprints (compare two plans to see which part moved):")
+    lines += [f"  {name}: {value}" for name, value in plan["fingerprints"].items()]
     if plan["digest"]:
         lines.append(f"installation digest: {plan['digest']}")
     else:
         lines.append(f"No digest, so nothing to approve: {NARROW}.")
     return "\n".join(lines)
+
+
+def plan(con, installation, version):
+    """The envelope, on an open connection with the status and change-log databases.
+    installation_identity.IdentityError before anything else is read."""
+    identity = installation_identity.check(con, installation)
+    md = deploy_flights.MD(con)
+    sources, registers = source_steps(md, deploy_store.Store(con), installation, version)
+    shared = shared_steps(md, installation, version, version, registers)
+    return assemble(identity, installation, version, sources, shared)
+
+
+def main(argv=None):
+    """`cdc-flight-deploy upgrade`: the plan, exit 0 complete, 2 blocked, 3 unknown, 1 error."""
+    parser = doctor_cli.Parser(  # a usage error is exit 1: 2 means blocked
+        description="Preview an upgrade of an installation to this release. Changes nothing."
+    )
+    parser.add_argument("file", type=Path, help="the installation file (TOML)")
+    parser.add_argument("--json", action="store_true", help="print the plan as JSON")
+    args = parser.parse_args(argv)
+    if origin.checkout_root() is not None:
+        raise SystemExit("upgrade: run it from an installed release, not a checkout")
+    try:
+        described = installation_file.load(args.file)
+    except installation_file.DescriptorError as exc:
+        raise SystemExit(f"upgrade: {exc}") from None
+    doctor_cli.require_token()
+    try:
+        con = doctor_cli.connect(described.database, described.ops_database)
+    except Exception as exc:
+        raise SystemExit(
+            f"upgrade: could not open the status database ({type(exc).__name__})"
+        ) from None
+    try:
+        out = plan(con, described, origin.version())
+    except installation_identity.IdentityError as exc:
+        raise SystemExit(f"upgrade: {exc}") from None
+    except Exception as exc:  # the type only: a message can name a connection
+        raise SystemExit(f"upgrade: could not plan ({type(exc).__name__})") from None
+    finally:
+        con.close()
+    print(json.dumps(out) if args.json else as_text(out))
+    return exit_code(out)
