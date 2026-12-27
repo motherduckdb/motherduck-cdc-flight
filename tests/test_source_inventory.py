@@ -903,6 +903,7 @@ def test_a_hand_edited_setting_of_a_recognised_release_shows_as_overwritten(worl
     world.sync()
     step = step_of(world)
     assert step.action == "update" and step.reason is None
+    assert step.changes[0] == "settings not compared: this tool can't render release 0.5.3"
     assert "preflight: config CDC_TABLES changed" in step.changes
     assert "preflight: config BY_HAND removed" in step.changes
     assert "s3cr3t" not in str(step) and "public.other" not in str(step)

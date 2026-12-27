@@ -742,7 +742,9 @@ def _planned(md, found, version):
     release = manifest.facts(plan.src.package)
     ids = {s.command: s.flight_id for s in plan.steps if s.flight_id}
     levels = md.release_levels(plan.src.source)
-    before, changes, actions, refused = {}, [], set(), []
+    before, actions, refused = {}, set(), []
+    # What the inventory couldn't compare is said here too, though it stops nothing.
+    changes = [p.detail for p in found.problems if p.code == NOT_COMPARED]
     before["revision"] = "none" if found.revision is None else str(found.revision)
     for step in plan.steps:
         command = step.command
