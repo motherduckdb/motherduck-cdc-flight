@@ -132,18 +132,28 @@ def owner_flight_fields(command):
     return {f.name for f in dataclasses.fields(owner) if f.name.endswith("_flight")}
 
 
-def check_triggers(commands, flight_config, owner_fields, self_readers, creators=None):
+# A Flight whose id a command reads from cdc_ops.flights, by the command it looks up there
+# (cli.follow_renames; test_the_looked_up_flights_are_the_ones_the_code_names).
+LOOKUPS = {"apply": {"table-membership"}}
+
+
+def check_triggers(
+    commands, flight_config, owner_fields, self_readers, creators=None, lookups=None
+):
     """Trigger targets are exactly what the code can name: declared *_FLIGHT_ID config,
-    an Owner *_flight setting, the runtime's own id (backfill's re-trigger), or a Flight this
-    run created itself (`creators`: {command: the commands of the Flights it creates}, from its
+    an Owner *_flight setting, the runtime's own id (backfill's re-trigger), a command's row in
+    cdc_ops.flights (`lookups`: {command: the commands it looks up}; source `ops_flights`, whose
+    key and target are that command), or a Flight this run created itself (`creators`: {command: the commands of the Flights it creates}, from its
     executed MD_CREATE_FLIGHT sites; the Setup Flight's check runs the Preflight Flight it made)."""
     errors = []
     creators = creators or {}
+    lookups = lookups or {}
     for name, entry in commands.items():
         want = {
             *(("config", k) for k in flight_config.get(name, ()) if k.endswith("_FLIGHT_ID")),
             *(("owner", f) for f in owner_fields(name)),
             *(("runtime", "MOTHERDUCK_FLIGHT_ID") for _ in [0] if name in self_readers),
+            *(("ops_flights", c) for c in lookups.get(name, ())),
         }
         got = {(t["source"], t["key"]) for t in entry["triggers"]}
         created = {(t["source"], t["key"]) for t in entry["triggers"] if t["source"] == "created"}
@@ -153,6 +163,11 @@ def check_triggers(commands, flight_config, owner_fields, self_readers, creators
                 f"{name}: triggers a Flight it doesn't create: {sorted(created - allowed)}"
             )
         got -= created & allowed
+        errors += [
+            f"{name}: looks up {t['key']} in cdc_ops.flights but names {t['target']}"
+            for t in entry["triggers"]
+            if t["source"] == "ops_flights" and t["target"] != t["key"]
+        ]
         if got != want:
             errors.append(f"{name}: triggers {sorted(got)}, code names {sorted(want)}")
     return errors
@@ -408,7 +423,7 @@ def test_trigger_targets_match_config_owner_settings_and_the_runtime_id():
         for c in s["commands"]
     }
     errors = check_triggers(
-        AUTHORITY["commands"], FLIGHT_CONFIG, owner_flight_fields, self_readers, creators
+        AUTHORITY["commands"], FLIGHT_CONFIG, owner_flight_fields, self_readers, creators, LOOKUPS
     )
     assert errors == []
     starts = AUTHORITY["principals"]["dive"]["starts"]
@@ -862,6 +877,29 @@ def test_canary_an_unlisted_trigger_target_fails():
     assert len(errors) == 1 and "CDC_OTHER_FLIGHT_ID" in errors[0]
     found = scan("canary_mod", 'def f(con):\n    con.execute("SELECT * FROM MD_RUN_FLIGHT(x)")\n')
     assert check_sites(found, [], FAKE_COMMAND)
+
+
+def test_the_looked_up_flights_are_the_ones_the_code_names():
+    import inspect
+
+    from cdc_flight import cli
+
+    named = re.findall(r"command='([\w-]+)'", inspect.getsource(cli.follow_renames))
+    assert set(named) == LOOKUPS["apply"] and named
+
+
+@pytest.mark.parametrize(
+    "triggers",
+    [
+        [],
+        [{"target": "other", "source": "ops_flights", "key": "other"}],
+        [{"target": "other", "source": "ops_flights", "key": "table-membership"}],
+    ],
+    ids=["missing", "wrong_key", "wrong_target"],
+)
+def test_canary_a_looked_up_flight_listed_wrongly_fails(triggers):
+    commands = {"apply": {"triggers": triggers}}
+    assert check_triggers(commands, {}, lambda c: set(), set(), lookups=LOOKUPS)
 
 
 def test_canary_unlisted_pg_ddl_fails():

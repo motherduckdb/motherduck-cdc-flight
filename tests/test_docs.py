@@ -561,3 +561,15 @@ def test_setup_md_publishes_this_releases_setup_flight_stub():
     spec.loader.exec_module(setup_stub)
     assert setup_stub.render(text, version) == text
     assert "for this release (9.9.9)" in setup_stub.render(text, "9.9.9")
+
+
+def test_the_operations_doc_lists_every_backfill_failure_reason():
+    from cdc_flight.core.backfill import reasons
+
+    row = next(
+        line
+        for line in (ROOT / "docs/operations.md").read_text().splitlines()
+        if line.startswith("| `backfill_runs` |")
+    )
+    named = reasons.RETRYABLE | reasons.BLOCKED
+    assert {r for r in named if f"`{r}`" not in row} == set()

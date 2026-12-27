@@ -171,7 +171,8 @@ BACKFILL_V2 = extended(
         # only, so an older build leaves NULL.
         "backfill_runs": "format_version INTEGER,units_applied BIGINT,"
         "sql_batches BIGINT,fallback_batches BIGINT,redo_batches BIGINT,"
-        "detail VARCHAR",
+        # reason: why a failed run failed (core/backfill/reasons.py), NULL otherwise.
+        "detail VARCHAR,reason VARCHAR",
         "backfill_status": "pin_lsn UBIGINT,snapshot_lsn UBIGINT",
     },
 )

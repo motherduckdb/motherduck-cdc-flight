@@ -1064,6 +1064,29 @@ def test_start_snapshot_is_already_for_a_started_table_and_refused_when_held(sto
 
 
 @LOCAL
+@pytest.mark.parametrize("first", ["never_started", "failed_first_copy"])
+def test_the_action_setups_status_names_is_the_one_accepted(stores, tmp_path, first):
+    """Setup's status names "Start first copy" for a table with no replica and "Resync" for
+    one with a replica: each action's own check agrees, also after "Start from log" follows a
+    failed first copy."""
+    h = Harness(stores, tmp_path)
+    if first == "never_started":
+        not_started(h)
+    else:
+        h.store.con.execute(
+            f"DELETE FROM {h.apply.mirror}._cdc.apply_state WHERE relation_id=4; "
+            f"UPDATE {h.apply.mirror}._cdc.generations SET state='failed' WHERE relation_id=4"
+        )
+    table = dict(table="public.fourth", dry_run="1")
+    refused = go(h, action="resync", expected_state="live", **table)
+    assert refused["status"] == "refused" and "no mirror yet" in refused["detail"], refused
+    assert go(h, action="start-snapshot", **table)["status"] == "would"
+    h.apply.start_from_log("public.fourth", accept_incomplete=True)
+    assert go(h, action="resync", expected_state="live", **table)["status"] == "would"
+    assert go(h, action="start-snapshot", **table)["status"] == "already"
+
+
+@LOCAL
 def test_a_start_snapshot_preview_goes_stale_when_a_generation_appears(stores, tmp_path):
     h = Harness(stores, tmp_path)
     not_started(h)

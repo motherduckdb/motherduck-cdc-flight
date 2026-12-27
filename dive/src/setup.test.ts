@@ -237,7 +237,7 @@ test('a done setup whose backfills haven\'t started: the approved line once per 
   const r = setupRow(row({ stop: 'done', state: 'ok', code: 'backfill_unconfirmed', ingest_seen: true, unconfirmed: ['public.orders', 'public.items'] }));
   assert.deepEqual(r.unconfirmed, ['public.orders', 'public.items']);
   assert.equal(nextStep(r), `${backfillUnconfirmed('public.orders')} ${backfillUnconfirmed('public.items')}`);
-  assert.equal(backfillUnconfirmed('public.orders'), 'The backfill of the table public.orders hasn’t started yet. If it doesn’t start within the hour, use the "Resync" action on it.');
+  assert.equal(backfillUnconfirmed('public.orders'), 'The backfill of the table public.orders hasn’t started yet. If it doesn’t start within the hour, ask the agent to run the "Start first copy" action on it.');
   // derived by the query with no status run: the code is still start_ok, the line is the same
   assert.equal(nextStep(setupRow(row({ stop: 'done', state: 'ok', code: 'start_ok', ingest_seen: true, unconfirmed: ['public.orders'] }))), backfillUnconfirmed('public.orders'));
   // once they've started, status sets start_ok again: the done text

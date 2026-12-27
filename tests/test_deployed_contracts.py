@@ -46,8 +46,9 @@ SSH = dict(
 # Changed again in 0.6.0 when ops_schema lost the unreleased cdc_ops.backfill_lanes table: only the
 # embedded ops_schema differs; still that release's one notifier redeploy.
 # Changed by alerts view version 8 (the recovery next step names the one-table resync action).
+# Changed by cdc_ops.backfill_runs.reason: only the embedded ops_schema differs.
 # Changed by alerts view version 9 (the backfill queue's rules and cdc_ops.backfill_requests).
-NOTIFIER_SOURCE_SHA256 = "5275e1d226108bf9a588306b0048132aea203aee2031841cc2d3e3ab03823a09"
+NOTIFIER_SOURCE_SHA256 = "c30d8e9574614365c18328c7afe323f8f690962c8a305abe7957ab82aefe3e65"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"

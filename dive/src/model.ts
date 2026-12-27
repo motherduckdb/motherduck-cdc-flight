@@ -407,9 +407,12 @@ export function help(t: TableRow): string {
     case 'paused':
       return 'Changes for this table are kept in the change log but not applied. If the oldest kept change reaches the retention limit before you use the "Resume" action, the table needs the "Resync" action.';
     case 'rebuild_failed':
+      // no replica: a failed first copy
+      if (t.state === null || t.state === 'not_started') return 'This table’s first copy stopped, so it isn’t in the replica yet.';
       return 'This table’s rebuild stopped. Until it is rebuilt, the replica table keeps the data it had before.';
     case 'rebuilding':
-      if (t.req_kind === 'first_copy') return 'This table’s first copy is running. It has no replica table until the copy finishes.';
+      // only its own request: the newest one may be a closed first copy, long before this rebuild
+      if (t.req_state === 'running' && t.req_kind === 'first_copy') return 'This table’s first copy is running. It has no replica table until the copy finishes.';
       return 'This table is being rebuilt from a fresh snapshot. The replica table keeps its old data until the rebuild finishes, then catches up from the change log.';
     case 'queued':
       if (t.req_state !== 'queued') return 'This table waits for its rebuild as part of a recovery. The replica table keeps its old data until then.';

@@ -30,8 +30,12 @@ test('the newest batch counts while it has work left or blocked', () => {
 
 test('a first copy is never promised old data', () => {
   for (const kind of ['rebuilding', 'retry_wait', 'cancelling', 'rebuild_blocked']) {
-    const text = help(row(kind, { req_kind: 'first_copy', req_reason_code: 'other' }));
+    const text = help(row(kind, { req_kind: 'first_copy', req_state: 'running', req_reason_code: 'other' }));
     assert.match(text, /first copy/);
     assert.doesNotMatch(text, /keeps|rebuil/);
   }
+});
+
+test('a closed first copy says nothing about a later rebuild', () => {
+  assert.match(help(row('rebuilding', { req_kind: 'first_copy', req_state: 'complete' })), /keeps its old data/);
 });
