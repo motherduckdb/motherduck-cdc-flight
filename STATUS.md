@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.5.3, released 2026-12-21 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.6.0, released 2026-12-27 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -127,14 +127,28 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
   or over `boolean`, in the change log's text form, so a change keyed on such a value finds the copied row;
   docs/upgrading.md has a query that finds the tables to resync.
 
+**0.6.0, released 2026-12-27:** the rebuild queue, schema changes without a resync, and protection against losing
+the replication slot to its WAL limit ([CHANGELOG.md](CHANGELOG.md), [docs/upgrading.md](docs/upgrading.md)):
+
+- table rebuilds are stored in a queue per source and run two at a time by default; a lost run is replaced, a
+  rebuild that can't succeed is blocked with its reason, and "Resync tables that need it" queues every table that
+  needs a resync (item 18);
+- some column type changes, and a table renamed within its schema, are followed without a resync once every
+  Flight of a source runs 0.6.0;
+- ingest records the source's WAL position on each run, the Dive's WAL limit card shows how long an ingest outage
+  the slot survives, and new alerts warn before the slot is lost;
+- a new command, `cdc-flight-doctor`, prints one source's state from MotherDuck;
+- the package requires duckdb 2.0.1;
+- breaking, for source adapter authors: a type-mapping lookup requires `kind`.
+
 **Planned for a later release** (roadmap only: each needs a design first):
 
 - MySQL as a source, on the 0.4.0 adapters (item 19);
-- schema changes without holds: renames settled automatically, compatible type changes applied in place,
-  and an opt-in policy for incompatible ones (item 6);
+- schema changes without holds: column renames settled automatically, and an opt-in policy for incompatible
+  type changes (item 6);
 - column hashing: a keyed hash of a column's values instead of excluding it (item 15);
 - row filters on the publication (item 16);
-- slot loss and failover: preventing slot loss, PostgreSQL 17 failover slots, and repairing keyed mirrors
+- slot loss and failover: the rest of preventing slot loss, PostgreSQL 17 failover slots, and repairing keyed mirrors
   by comparison instead of a full rebuild (item 17).
 
 A pre-production soak on realistic traffic follows 0.3.0. The items below keep their detail.
@@ -171,12 +185,11 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
 6. **Schema changes without holds, and automatic recovery** (a later release for the schema part; the rest needs a
    design). Done: an unambiguous drop is retired or removed without a
    rebuild, and an ambiguous one is answered with the "Resolve missing columns" action ([docs/tables.md](docs/tables.md)).
+   0.6.0 follows a table rename within a schema and changes a column's type in place where the replica table can
+   ([docs/tables.md](docs/tables.md#source-ddl)).
    Next:
    - settle renames automatically from the source catalog's column numbers (`pg_attribute.attnum`), which
      would also catch a same-name drop and re-add;
-   - widen a mirror column in place when a source widening changes its mirror type (a larger `DECIMAL`
-     precision or scale, a wider integer under native types), instead of holding the table for a resync;
-     varchar widenings are already kept;
    - an opt-in, per-source policy for an incompatible type change: add a new mirror column for the new type
      instead of holding.
 
@@ -245,10 +258,11 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    source epoch, every captured table queued for a resync, and each mirror rebuilt from a full snapshot. Each
    mirror stays queryable at its old data until its rebuild publishes
    ([docs/operations.md](docs/operations.md)). In order:
-   - **Prevent the loss.** Review what is already in place (WAL retention headroom, the alerts, how long an
-     ingest outage the slot survives, the read-replica protections against recovery conflicts) and close the
-     gaps the review finds.
-   - Built for 0.6.0: after a slot recovery, the "Resync tables that need it" action queues every table that
+   - **Prevent the loss.** Released in 0.6.0: alerts before the slot reaches its WAL limit
+     (`wal_time_to_loss`), the Dive's WAL limit card showing how long an ingest outage the slot survives, and
+     a check of PostgreSQL 18's `idle_replication_slot_timeout`. Left: review the rest (WAL retention headroom,
+     the read-replica protections against recovery conflicts) and close the gaps the review finds.
+   - Released in 0.6.0: after a slot recovery, the "Resync tables that need it" action queues every table that
      needs a resync at once (not insert-only or source-held tables), where "Resync next queued table" took one
      table per run.
    - Medium: PostgreSQL 17 failover slots. Create the slot with `failover = true`; preflight checks
@@ -296,7 +310,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      setup's start creates the replication slot on the read replica (PostgreSQL 16 or later,
      `hot_standby_feedback = on`). A self-managed read replica is still set up by hand
      ([docs/read-replica.md](docs/read-replica.md)).
-   - **Built for 0.6.0: a stored backfill queue** ([docs/operations.md](docs/operations.md#the-rebuild-queue),
+   - **Released in 0.6.0: a stored backfill queue** ([docs/operations.md](docs/operations.md#the-rebuild-queue),
      [dev-docs/backfill.md](dev-docs/backfill.md)). One request row per rebuild, at most one live per table, in the source's mirror
      database (its `_cdc` schema, next to the generations, so a request is linked to its generation in the transaction
      that starts it), and one limit on running backfills per source (`[backfill] concurrency`, default 2) for
