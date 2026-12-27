@@ -210,6 +210,8 @@ class Worker:
         around apply's wake back-off."""
         try:
             self.backfill.pg
+        except _LEAVE:
+            raise
         except BaseException as exc:
             self.failed(claim, exc)
             raise

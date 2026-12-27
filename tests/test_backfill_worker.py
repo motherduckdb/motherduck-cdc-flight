@@ -361,6 +361,23 @@ def test_a_worker_that_cannot_reach_the_source_starts_no_other(flight, monkeypat
     assert runs.run(dict(queue_spec.WORKER_CONFIG))[1].silent and not runs.triggered
 
 
+def test_a_source_wide_stop_while_connecting_leaves_the_request(flight, monkeypatch):
+    runs, source = flight
+    ask(runs.backfill, f"{source.schema}.big")
+
+    def refused(*args, **kwargs):
+        raise ConfigError("bad config")
+
+    monkeypatch.setattr(PostgresAdapter, "connect", refused)
+    with pytest.raises(ConfigError):
+        runs.run(dict(queue_spec.WORKER_CONFIG))
+    assert runs.requests() == [("big", "running")] and not runs.triggered
+    attempts = runs.backfill.execute(
+        "SELECT attempts,failures FROM {m}backfill_requests"
+    ).fetchone()
+    assert attempts == (0, 0)
+
+
 def test_a_hand_off_that_ends_without_a_claim_starts_a_worker(flight):
     runs, source = flight
     ask(runs.backfill, f"{source.schema}.big")
