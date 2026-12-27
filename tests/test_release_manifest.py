@@ -168,7 +168,7 @@ def test_the_owners_table_names_the_releases_in_the_tiers():
     as support.TIERS, less the tool's own (its first row)."""
     text = (Path(__file__).parents[1] / "docs" / "upgrading.md").read_text()
     section = text.split("## What a deploy command can deploy")[1].split("\n## ")[0]
-    rows = [line.split("|")[1] for line in section.splitlines() if line.startswith("| `")]
+    rows = [line.split("|")[1] for line in section.splitlines() if re.match(r"\| `\d", line)]
     named = {tier: set() for tier in (support.DEPLOY, support.RECOGNISED)}
     for tier, cell in zip(named, rows):
         named[tier] = set(re.findall(r"\d+\.\d+\.\d+", cell))
