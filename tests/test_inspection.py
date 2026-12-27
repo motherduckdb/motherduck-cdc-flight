@@ -88,7 +88,15 @@ def source_flight(md, source, notify_id):
 
 def setup_deployed(md, owner=None, version="0.6.0"):
     d = setup_flight.definition(version, version)
-    fid = md.add(d.name, owner=owner, source_code=d.source_code, config=dict(d.config))
+    fid = md.add(
+        d.name,
+        owner=owner,
+        source_code=d.source_code,
+        requirements_txt=d.requirements_txt,
+        config=dict(d.config),
+        max_runtime_sec=d.max_runtime_sec,
+        metadata={"chart": d.chart},
+    )
     md.rows.append(registered("*", "setup", fid))
     return fid
 
@@ -332,3 +340,119 @@ def test_a_commit_built_setup_flight_is_said():
     md.rows.append(registered("*", "setup", fid))
     found = setup_cli.inspect(md.freeze())
     assert codes(setup_cli.problems(found))["setup:commit_build"] == inspection.NOTE
+
+
+def plan_setup(md, version="0.6.1", package=None):
+    return setup_cli.planned(md, package or version, version)
+
+
+def test_planned_setup_by_content_never_bootstrap():
+    md = ReadOnly()
+    fid = setup_deployed(md, version="0.6.1")
+    md.freeze()
+    same = plan_setup(md)
+    assert (same.action, same.id) == ("unchanged", fid), same
+    assert same.content and same.before["current_version"] == "1" and same.changes == ()
+    newer = plan_setup(md, version="0.7.0")
+    assert newer.action == "update" and "source_code" in newer.changes, newer
+    assert newer.before == same.before and newer.content != same.content
+    older = plan_setup(md, version="0.6.0")
+    assert (older.action, older.changes) == ("blocked", ()), older
+    assert "newer release" in older.reason
+
+
+def test_planned_setup_blocked_and_unknown():
+    md = ReadOnly().freeze()
+    assert plan_setup(md).action == "blocked"  # there is none: bootstrap isn't an upgrade
+    md.broken.add("flights")
+    assert plan_setup(md).action == "unknown"
+    md.broken.clear()
+    md = ReadOnly()
+    setup_deployed(md, owner="someone_else")
+    assert plan_setup(md.freeze()).action == "blocked"
+    md = ReadOnly()
+    fid = setup_deployed(md)
+    md.broken.add(fid)
+    assert plan_setup(md.freeze()).action == "unknown"
+
+
+def test_planned_notifier(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    assert dn.planned(md.freeze(), nf).action == "create"
+    md = ReadOnly()
+    fid = deployed_notifier(md, nf)
+    source_flight(md, "billing", fid)
+    md.freeze()
+    same = dn.planned(md, nf)
+    assert (same.action, same.dependents, same.id) == ("unchanged", ("billing",), fid)
+    md.flights_[fid]["summary"]["schedule_cron"] = "*/10 * * * *"
+    moved = dn.planned(md, nf)
+    assert (moved.action, moved.changes) == ("update", ("schedule",))
+    assert moved.before["fingerprint"] != same.before["fingerprint"]
+    assert moved.content == same.content
+    renamed = dn.planned(md, dataclasses.replace(nf, name="ops-notifier"))
+    assert renamed.action == "blocked" and "another Flight" in renamed.reason
+    assert "ops-notifier" not in renamed.reason
+
+
+def test_planned_notifier_never_guesses(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    fid = deployed_notifier(md, nf)
+    broken = source_flight(md, "billing", fid)
+    md.grants[fid] = 1
+    md.freeze()
+    blocked = dn.planned(md, nf)
+    assert blocked.action == "blocked" and "shared with others" in blocked.reason
+    md.broken.add(broken)
+    assert dn.planned(md, nf).action == "unknown"  # who it serves can't be read
+
+
+def test_planned_setup_with_unreadable_dependents_is_unknown():
+    md = ReadOnly()
+    setup_deployed(md, version="0.6.0")
+    md.freeze()
+    md.broken.add("setup_sources")
+    step = plan_setup(md)
+    assert (step.action, step.dependents) == ("unknown", None) and step.reason
+
+
+COMMIT, OTHER = "a" * 40, "b" * 40
+
+
+@pytest.mark.parametrize(
+    "live, target, action",
+    [
+        # A commit ranks just above the release of its checkout's version.
+        ((COMMIT, "0.6.1"), ("0.6.1", "0.6.1"), "blocked"),
+        (("0.6.1", "0.6.1"), (COMMIT, "0.6.1"), "update"),
+        ((COMMIT, "0.6.1"), (OTHER, "0.6.1"), "update"),  # two commits can't be ordered
+        ((COMMIT, "0.7.0"), (OTHER, "0.6.1"), "blocked"),
+        ((COMMIT, "0.6.0"), ("0.6.1", "0.6.1"), "update"),
+    ],
+)
+def test_planned_setup_orders_commits_around_releases(live, target, action):
+    md = ReadOnly()
+    d = setup_flight.definition(*live)
+    fid = md.add(
+        d.name,
+        source_code=d.source_code,
+        requirements_txt=d.requirements_txt,
+        config=dict(d.config),
+        max_runtime_sec=d.max_runtime_sec,
+        metadata={"chart": d.chart},
+    )
+    md.rows.append(registered("*", "setup", fid))
+    step = setup_cli.planned(md.freeze(), *target)
+    assert step.action == action, step
+
+
+def test_every_refusal_of_the_notifier_plan_has_its_own_words():
+    import inspect
+    import re
+
+    said = re.findall(r'reason=\s*"([^"]+)"', inspect.getsource(dn.plan))
+    assert set(said) == set(dn.PLAN_REFUSALS)
+    for reason in dn.PLAN_REFUSALS.values():
+        assert "--adopt" not in reason and not reason.startswith("it ")

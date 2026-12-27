@@ -7,15 +7,22 @@ other value of the file, and no path, share or title, is printed."""
 import json
 
 from cdc_flight.core.ops import doctor, doctor_cli
-from cdc_flight.deploy import installation_file, installation_identity
+from cdc_flight.deploy import (
+    deploy_flights,
+    deploy_notifier,
+    inspection,
+    installation_file,
+    installation_identity,
+    setup_cli,
+)
 
 VERSION = 1
 RETRY, APPROVAL, VERIFICATION, INCOMPATIBLE, DECISION = (
-    "retry",
-    "approval",
-    "verification",
-    "incompatible",
-    "decision",
+    inspection.RETRY,
+    inspection.APPROVAL,
+    inspection.VERIFICATION,
+    inspection.INCOMPATIBLE,
+    inspection.DECISION,
 )
 # What a problem or an unchecked line asks of the owner, by doctor check id (the part before
 # ":"). A test holds that every id doctor.py writes is here.
@@ -70,13 +77,9 @@ ALERT_KINDS = {
         RETRY,
     ),
 }
-READ_AGAIN = "run this command again; if it fails again, check what this token can read"
-# How each optional component is looked at until the report can inspect it.
-BY_HAND = {
-    "setup": 'open the "Setup" Flight in MotherDuck',
-    "notifier": "run `cdc-flight-deploy notifier <file>` without --apply",
-    "dive": "run `cdc-flight-deploy dive --share md:_share/cdc_ops/<id>` without --apply",
-}
+READ_AGAIN = inspection.READ_AGAIN
+# How the Dive is looked at until the report can inspect it.
+DIVE_BY_HAND = "run `cdc-flight-deploy dive --share md:_share/cdc_ops/<id>` without --apply"
 # How each optional component is named to the owner.
 COMPONENTS = {
     "setup": 'the "Setup" Flight',
@@ -142,25 +145,93 @@ def source_report(con, source, installation):
     return dict(source=source, state=state, checks=[problem(c) for c in checks])
 
 
-def shared_report(name, component):
-    checks = []
-    if component.mode in (installation_file.INSPECT_ONLY, installation_file.MANAGED):
-        checks.append(
-            dict(
-                id=name,
-                state=doctor.UNCHECKED,
-                summary=f"{COMPONENTS[name]} was not inspected: this release can't yet",
-                next_step=BY_HAND[name],
-                kind=VERIFICATION,
+def _line(id, state, summary, next_step=None, kind=None):
+    return dict(id=id, state=state, summary=summary, next_step=next_step, kind=kind)
+
+
+def _inspected(name, component, md, installation):
+    """The Flight's state and lines, from its own read-only inspection."""
+    out = []
+    if name == "setup":
+        found = setup_cli.inspect(md, installation.ops_database)
+        lines = setup_cli.problems(found)
+    else:
+        nf = None
+        if component.file is not None:
+            try:
+                nf = deploy_notifier.load(component.file)
+            except (deploy_notifier.SourceError, OSError) as exc:  # its message quotes the file
+                out.append(
+                    _line(
+                        "notifier:file",
+                        doctor.UNCHECKED,
+                        f"couldn't read the notifier file ({type(exc).__name__})",
+                        "check it with `cdc-flight-deploy notifier <file>`",
+                        VERIFICATION,
+                    )
+                )
+        if nf is not None and nf.org != installation.org:
+            out.append(
+                _line(
+                    "notifier:org",
+                    doctor.PROBLEM,
+                    "the notifier file names another org than the installation file",
+                    "name the notifier file of this installation",
+                    DECISION,
+                )
+            )
+        found = deploy_notifier.inspect(md, nf, installation.ops_database)
+        lines = deploy_notifier.problems(found)
+    out += [_line(p.code, p.state, p.summary, p.next_step, p.kind) for p in lines]
+    if found.state == inspection.ABSENT:  # the file says there is one
+        out = [c for c in out if c["id"] != f"{name}:absent"]
+        out.append(
+            _line(
+                f"{name}:missing",
+                doctor.PROBLEM,
+                f"{COMPONENTS[name]} is {component.mode} in the installation file, "
+                "but wasn't found",
+                'deploy it, or set its mode to "absent"',
+                DECISION,
             )
         )
-    return dict(component=name, mode=component.mode, state="unknown", checks=checks)
+    return found.state, out
 
 
-def report(con, installation):
+def shared_report(name, component, md, installation):
+    state, checks = "unknown", []
+    if component.mode in (installation_file.INSPECT_ONLY, installation_file.MANAGED):
+        if name == "dive":
+            checks.append(
+                _line(
+                    name,
+                    doctor.UNCHECKED,
+                    f"{COMPONENTS[name]} was not inspected: this release can't yet",
+                    DIVE_BY_HAND,
+                    VERIFICATION,
+                )
+            )
+        else:
+            try:
+                state, checks = _inspected(name, component, md, installation)
+            except Exception as exc:  # the type only: a message can name a connection
+                checks = [
+                    _line(
+                        name,
+                        doctor.UNCHECKED,
+                        f"{COMPONENTS[name]} could not be checked ({type(exc).__name__})",
+                        READ_AGAIN,
+                        VERIFICATION,
+                    )
+                ]
+    return dict(component=name, mode=component.mode, state=state, checks=checks)
+
+
+def report(con, installation, md=None):
     """The envelope, on an open connection that has the status, change-log and mirror
     databases. installation_identity.IdentityError before anything else is read."""
     identity = installation_identity.check(con, installation)
+    md = md or deploy_flights.MD(con)
     return dict(
         installation=VERSION,
         observed=dict(
@@ -172,7 +243,8 @@ def report(con, installation):
         checks=[],
         sources=[source_report(con, source, installation) for source in installation.sources],
         shared=[
-            shared_report(name, getattr(installation, name)) for name in installation_file.OPTIONAL
+            shared_report(name, getattr(installation, name), md, installation)
+            for name in installation_file.OPTIONAL
         ],
         upgrades=[],
         unchecked=list(UNCHECKED_ALWAYS),
@@ -215,6 +287,8 @@ def as_text(out):
             installation_file.UNSPECIFIED: "not in the installation file",
             installation_file.ABSENT: "marked absent in the installation file",
         }.get(mode, mode)
+        if part["state"] != "unknown":
+            said = f"{said}, {part['state']}"
         lines.append(f"{name[0].upper()}{name[1:]}: {said}")
         lines += _lines(part["checks"])
     lines.append("Not checked by this command:")
