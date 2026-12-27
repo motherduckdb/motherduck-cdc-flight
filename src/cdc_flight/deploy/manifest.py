@@ -1,0 +1,143 @@
+"""A release's manifest: what a deploy of that release needs to know about it
+(dev-docs/releases.md). Generated from code (`build`, `files`), committed once per release
+under manifests/, read with `load`.
+
+Every `cdc_flight` import is inside a function, on purpose: scripts/release_manifest.py loads
+this file by path to describe whatever `cdc_flight` is importable, including releases that
+predate this module.
+"""
+
+import dataclasses
+import importlib
+import json
+from pathlib import Path
+
+MANIFESTS = Path(__file__).resolve().parent / "manifests"
+# The stub template and its bake lines that this manifest describes.
+STUB_CONTRACT = 1
+
+
+def _optional(name):
+    try:
+        return importlib.import_module(name)
+    except ImportError:  # a release without that setting
+        return None
+
+
+def _owner_fields(command):
+    from cdc_flight.deploy import build_flight
+
+    if command not in build_flight.ACTION_COMMANDS:
+        return None
+    module = importlib.import_module(f"cdc_flight.{build_flight.ACTION_COMMANDS[command]}")
+    return sorted(f.name for f in dataclasses.fields(module.Owner))
+
+
+def _bake(command):
+    """The settings a stub of `command` may bake: each with the release's default and, where
+    they are a closed set, the values it accepts. A setting that is off unless set has a null
+    default."""
+    from cdc_flight.core.apply import deletes_mode, drop_mode
+    from cdc_flight.core.runtime import run_logs
+    from cdc_flight.deploy import build_flight
+
+    found = {}
+    if command in drop_mode.COMMANDS:
+        found["dropped_columns"] = dict(default=drop_mode.DEFAULT, values=list(drop_mode.MODES))
+    if command in deletes_mode.COMMANDS:
+        found["deletes"] = dict(default=deletes_mode.DEFAULT, values=list(deletes_mode.MODES))
+    slots = _optional("cdc_flight.core.backfill.concurrency")
+    if slots and command in slots.COMMANDS:
+        found["concurrency"] = dict(default=slots.DEFAULT, values=[slots.MINIMUM, slots.MAXIMUM])
+    policy = _optional("cdc_flight.core.apply.schema_policy")
+    if policy and command in getattr(policy, "COMMANDS", ()):
+        for setting in sorted(policy.DEFAULTS):
+            found[setting] = dict(
+                default=policy.DEFAULTS[setting], values=list(policy.MODES[setting])
+            )
+    found["logs_days"] = dict(default=getattr(run_logs, "DEFAULT_DAYS", None))
+    if command in build_flight.PG_COMMANDS:
+        found["pg_ca"] = dict(default=None)
+        found["pg_ca_file"] = dict(default=None)
+        found["ssh"] = dict(default=None)
+    return found
+
+
+def _command(command):
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+    from cdc_flight.deploy import build_flight, deploy_flights
+
+    defaults = deploy_flights.DEFAULTS[command]
+    return dict(
+        entry=build_flight.ENTRY[command],
+        config_keys=sorted(FLIGHT_CONFIG[command]),
+        depends=list(deploy_flights.depends(command)),
+        owner_fields=_owner_fields(command),
+        defaults=dict(
+            schedule=defaults.schedule,
+            max_runtime_sec=defaults.max_runtime_sec,
+            instance=defaults.instance,
+        ),
+        bake=_bake(command),
+    )
+
+
+def build(version, *, recognised=False):
+    """The manifest of the imported release. A recognition record (`recognised`) keeps only
+    what inspecting and upgrading from a release needs: its levels and action inputs."""
+    from cdc_flight.core import kinds
+    from cdc_flight.core.ops import releases
+    from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+    from cdc_flight.deploy import build_flight, deploy_flights
+
+    order = list(deploy_flights.ORDER)
+    body = dict(
+        version=version,
+        levels=dict(sorted(releases.STAMP.items())),
+        log_readers=list(releases.LOG_READERS),
+        actions={c: sorted(FLIGHT_CONFIG[c]) for c in order if c in build_flight.ACTION_COMMANDS},
+    )
+    if recognised:
+        return body
+    specs = {name: kinds.get(name) for name in (kinds.POSTGRES,)}
+    body.update(
+        stub_contract=STUB_CONTRACT,
+        order=order,
+        destructive=sorted(deploy_flights.DESTRUCTIVE),
+        source_commands={k: sorted(s.deploy().source_commands) for k, s in specs.items()},
+        kinds={k: sorted(s.commands) for k, s in specs.items()},
+        extras={k: s.deploy().extra for k, s in specs.items()},
+        commands={c: _command(c) for c in order},
+    )
+    return body
+
+
+def files(version, *, recognised=False):
+    """{relative path: text} of the release's manifest folder."""
+    from cdc_flight.deploy import build_flight
+
+    body = build(version, recognised=recognised)
+    found = {"manifest.json": json.dumps(body, indent=2, sort_keys=True) + "\n"}
+    if not recognised:
+        for command in body["order"]:
+            found[f"charts/{command}.mmd"] = build_flight.chart(command)
+    return found
+
+
+def differences(folder, expected):
+    """The paths where `folder` differs from `expected` (files())."""
+    have = {
+        p.relative_to(folder).as_posix(): p.read_text() for p in folder.rglob("*") if p.is_file()
+    }
+    return sorted(k for k in have.keys() | expected.keys() if have.get(k) != expected.get(k))
+
+
+def load(version, root=MANIFESTS):
+    """The committed manifest of a release (a recognition record has no `commands`), or None."""
+    path = root / version / "manifest.json"
+    return json.loads(path.read_text()) if path.is_file() else None
+
+
+def chart(version, command, root=MANIFESTS):
+    """The committed Flight Explainer chart of `command` at release `version`."""
+    return (root / version / "charts" / f"{command}.mmd").read_text()

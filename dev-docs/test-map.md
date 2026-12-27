@@ -432,3 +432,10 @@ row.
 | RENAME TABLE | once every Flight runs a release that follows schema changes, and with table renames `follow` (the default; the deploy file's `[apply] table_renames`, or the table's own setting, which the agent can change): a table renamed within its schema onto a free name has its mirror renamed to match, with no resync. Across schemas, onto a name another table holds, for an insert-only table, with `hold`, or before that release: held (`renamed`); the "Enable" action under the new name relabels it in place. After a rename is followed, the deploy file's `[preflight] tables` still lists the old name: change it to the new one there. Until you do, the "Preflight" Flight reports the old name as `stale` and the new one as `undeclared`, as after the "Enable" action. | `test_follow_rename.py` (followed with no resync, and each refusal), `test_table_hold.py::test_a_rename_holds_then_relabels_in_place_without_a_resync` |
 | DROP + CREATE under the same name | the old table holds (`replaced`); once published, the new one is logged as `unmanaged`; `add-table` adopts it, and its backfill replaces the old mirror under the same name | `test_table_hold.py::test_a_recreated_table_is_adopted_and_replaces_the_old_mirror` |
 | New table | logged as `unmanaged` once published; `add-table`, then backfill | `test_table_hold.py::test_a_new_table_is_added_and_an_unregistered_one_is_refused` |
+
+## Release manifests and the stub contract
+
+`test_release_manifest.py`: the stub template and every bake line are contract 1
+([releases.md](releases.md)), this version has a manifest, committed manifests are frozen, the
+tier table matches them, and `scripts/release_manifest.py` writes once and names what differs.
+The release workflow checks the tag's manifest against the built wheel.
