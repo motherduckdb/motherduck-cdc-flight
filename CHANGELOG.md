@@ -5,6 +5,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **Breaking, for source adapter authors: `kind` is required.** `core.adapter.mapping` and the frozen 0.4.0 fold
+  functions ([dev-docs/sources.md](dev-docs/sources.md)) raise `TypeError` when it is omitted or None, where they
+  took it as PostgreSQL. To keep that behaviour, pass `kind="postgres"`. Stores are unaffected: one that records no
+  source kind is still PostgreSQL.
+
 This release helps keep a source's replication slot from being lost to its WAL limit and follows some schema
 changes without a resync. To upgrade, plan and apply each
 source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the

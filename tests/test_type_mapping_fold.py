@@ -9,6 +9,8 @@
 """
 
 import ast
+import importlib
+import inspect
 import re
 from pathlib import Path
 from types import SimpleNamespace
@@ -114,11 +116,11 @@ def test_canary_dates_numbers_and_docstrings_are_not_negative_zero():
 
 
 LOOKUPS = {"mapping", "_types"}
-# The one place LEGACY (and 0.4.0's None) resolves to PostgreSQL's mapping (core/adapter.py).
+# The one place a kind is looked up (core/adapter.py).
 RESOLVER = ("core/adapter.py", "mapping")
-# The frozen 0.4.0 functions whose `kind` defaults to LEGACY for outside callers (D2 step 4h):
-# computed below by AST and pinned both ways, so one can't be added or dropped silently.
-LEGACY_DEFAULTED = {
+# The frozen 0.4.0 functions that require `kind` of outside callers: computed below by AST and
+# pinned both ways, so one can't be added or dropped silently.
+REQUIRING = {
     "core/apply/mirror.py:canonical_key",
     "core/apply/mirror.py:descriptor_columns",
     "core/apply/mirror.py:kept_dtype",
@@ -162,12 +164,18 @@ def _kind_default(fn):
     return next((d for a, d in pairs if a.arg == "kind"), None)
 
 
-def legacy_defaulted(modules):
+def _requires(fn):
+    """`fn`'s first statement is require_kind(kind)."""
+    body = fn.body[1:] if ast.get_docstring(fn) is not None else fn.body
+    return bool(body) and ast.unparse(body[0]) == "require_kind(kind)"
+
+
+def requiring(modules):
     return {
         f"{where}:{name}"
         for where, text in modules
         for name, fn in _defs(ast.parse(text))
-        if isinstance(_kind_default(fn), ast.Name) and _kind_default(fn).id == "LEGACY"
+        if _requires(fn) and (where, name) != RESOLVER
     }
 
 
@@ -179,15 +187,13 @@ KIND_DEFAULT_EXCEPTIONS = {
 
 
 def defaulted_kinds(modules):
-    """R2: a def outside LEGACY_DEFAULTED whose `kind` defaults at all (to None, a string, or
-    LEGACY) lets a forwarding intermediate drop the store's kind."""
+    """R2: a def outside REQUIRING whose `kind` defaults at all (to None or a string) lets a
+    forwarding intermediate drop the store's kind."""
     found = []
     for where, text in modules:
         for name, fn in _defs(ast.parse(text)):
             entry = f"{where}:{name}"
-            if (where, name) == RESOLVER or entry in LEGACY_DEFAULTED | set(
-                KIND_DEFAULT_EXCEPTIONS
-            ):
+            if (where, name) == RESOLVER or entry in REQUIRING | set(KIND_DEFAULT_EXCEPTIONS):
                 continue
             if _kind_default(fn) is not None:
                 found.append(f"{where}:{name}")
@@ -216,11 +222,9 @@ def _stores_kind(node, owner_class):
 
 
 def _kindless_arg(node):
-    """A `kind` value that isn't the store's: missing, None, LEGACY or a string literal."""
-    return (
-        node is None
-        or (isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, str)))
-        or (isinstance(node, ast.Name) and node.id == "LEGACY")
+    """A `kind` value that isn't the store's: missing, None or a string literal."""
+    return node is None or (
+        isinstance(node, ast.Constant) and (node.value is None or isinstance(node.value, str))
     )
 
 
@@ -261,8 +265,8 @@ def _bindings(tree, where, homes):
 def kindless_lookups(text, where="x.py", frozen=None):
     """Each place core may look a TypeMapping up without the store's kind:
     - a call to a lookup (`mapping`, `_types`, or an alias of either; any `.mapping(...)`) whose
-      kind is missing, None, LEGACY or a string literal;
-    - a call to a LEGACY-defaulted function (`frozen`: {name: {defining module}}) whose `kind=`
+      kind is missing, None or a string literal;
+    - a call to a kind-requiring function (`frozen`: {name: {defining module}}) whose `kind=`
       is the same;
     - a reference to either that isn't a call (an alias stored or passed as a value,
       functools.partial included), which a later call would make without a kind.
@@ -336,9 +340,9 @@ def kindless_lookups(text, where="x.py", frozen=None):
 
 
 def _frozen_homes():
-    """{name: {defining module}} for LEGACY_DEFAULTED (a method by its class)."""
+    """{name: {defining module}} for REQUIRING (a method by its class)."""
     homes = {}
-    for entry in LEGACY_DEFAULTED:
+    for entry in REQUIRING:
         where, qual = entry.rsplit(":", 1)
         homes.setdefault(qual.split(".")[0], set()).add(_dotted(where))
     return homes
@@ -354,8 +358,8 @@ def core_kindless_lookups():
     return found
 
 
-def test_the_legacy_defaulted_functions_are_exactly_the_pinned_set():
-    assert legacy_defaulted(_modules()) == LEGACY_DEFAULTED
+def test_the_kind_requiring_functions_are_exactly_the_pinned_set():
+    assert requiring(_modules()) == REQUIRING
 
 
 def test_no_other_core_function_defaults_its_kind():
@@ -369,14 +373,29 @@ def test_core_looks_every_type_mapping_up_with_the_stores_kind():
     assert core_kindless_lookups() == []
 
 
-def test_kinds_mapping_needs_a_kind_and_the_frozen_shim_keeps_none_as_postgresql():
+def test_a_lookup_needs_a_kind():
     from cdc_flight.core import adapter
 
     with pytest.raises(ValueError, match="needs the store's kind"):
         kinds.mapping(None)
-    with pytest.warns(DeprecationWarning, match="without a source kind"):
-        legacy = (adapter.mapping(None), adapter.mapping(adapter.LEGACY), adapter.mapping())
-    assert legacy[0] is legacy[1] is legacy[2] is kinds.mapping("postgres")
+    for omitted in ((), (None,)):
+        with pytest.raises(TypeError, match=r'kind is required.*kind="postgres"'):
+            adapter.mapping(*omitted)
+
+
+@pytest.mark.parametrize("entry", sorted(REQUIRING))
+def test_each_frozen_function_says_it_needs_a_kind(entry):
+    """Before anything else, so a caller written for 0.5 is told what to pass."""
+    where, qualified = entry.split(":")
+    found = importlib.import_module(_dotted(where))
+    for part in qualified.split("."):
+        found = getattr(found, part)
+    parameters = inspect.signature(found).parameters.values()
+    required = [p for p in parameters if p.default is p.empty and p.kind is not p.VAR_KEYWORD]
+    positional = [None for p in required if p.kind is not p.KEYWORD_ONLY]
+    named = {p.name: None for p in required if p.kind is p.KEYWORD_ONLY}
+    with pytest.raises(TypeError, match=r'kind is required.*kind="postgres"'):
+        found(*positional, **named)
 
 
 @pytest.mark.parametrize(
@@ -439,18 +458,3 @@ def test_canary_a_kind_that_isnt_the_stores_is_found(text):
 def test_canary_a_defaulted_intermediate_is_found():
     text = "def forward(x, *, kind=None):\n    return fold(x, kind=kind)\n"
     assert defaulted_kinds([("core/x.py", text)]) == ["core/x.py:forward"]
-
-
-def test_only_an_omitted_kind_warns():
-    """Since 0.5.0, core.adapter.mapping warns when the kind is omitted (None or LEGACY), the 0.4.0
-    default that 0.6.0 retires. An explicit kind never warns, and core always passes one."""
-    import warnings
-
-    from cdc_flight.core import adapter
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", DeprecationWarning)
-        assert adapter.mapping("postgres") is kinds.mapping("postgres")
-    for kind in (None, adapter.LEGACY):
-        with pytest.warns(DeprecationWarning, match=r"pass kind=\"postgres\""):
-            adapter.mapping(kind)

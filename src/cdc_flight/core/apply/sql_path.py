@@ -11,7 +11,7 @@ import json
 
 import duckdb
 
-from cdc_flight.core.adapter import LEGACY
+from cdc_flight.core.adapter import require_kind
 from cdc_flight.core.apply import sql_fold
 from cdc_flight.core.apply.apply import _DryRun
 from cdc_flight.core.apply.mirror import Blocked, ExclusionState, reconcile
@@ -56,8 +56,9 @@ class PageFacts:
 class SqlImages:
     """`images` for a SQL batch: the MERGE source; falsy when the table has no events."""
 
-    def __init__(self, batch, relation_id, kind=LEGACY):
-        # `kind`: the store's (core passes the reader's); LEGACY is PostgreSQL, for outside callers.
+    def __init__(self, batch, relation_id, kind=None):
+        require_kind(kind)
+        # `kind`: the store's (core passes the reader's).
         self.batch, self.relation_id, self.kind = batch, relation_id, kind
 
     def __bool__(self):
@@ -106,7 +107,7 @@ def decide(
     types=1,
     exclusion=None,
     *,
-    kind=LEGACY,
+    kind=None,
 ):
     """Whether one table's page folds in SQL, from the page's facts and the table's own
     mirror `columns` and `keys` (read under its lease).
@@ -124,6 +125,7 @@ def decide(
     exclusion set is the generation's, every name of it already seen excluded; any other
     page ("exclusion": a set that changes, or values still present for a name) folds in
     Python, which drops, records or holds (mirror.exclusion_step)."""
+    require_kind(kind)
     if facts.block_at is not None:
         return facts.block_reason, None, None
     if facts.key_changes:
