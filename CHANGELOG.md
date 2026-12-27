@@ -7,10 +7,10 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## 0.6.0
 
-This release helps keep a source's replication slot from being lost to its WAL limit, follows some schema
-changes without a resync, and queues table rebuilds so none is lost. It requires duckdb 2.0.1. To upgrade, plan and
-apply each source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`), then redeploy the notifier
-and the operations Dive ([docs/upgrading.md](docs/upgrading.md)).
+This release helps keep a source's replication slot from being lost to its WAL limit, follows some schema changes
+without a resync, and queues table rebuilds, so a failed start or a lost run doesn't drop one. It requires duckdb
+2.0.1. To upgrade, plan and apply each source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`),
+then redeploy the notifier and the operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 
 - **Setup's status no longer suggests "Resync" where it is refused.** A backfill that never started, or a failed
   first copy, has no replica table: the status and the Dive now name the "Start first copy" action for those.

@@ -55,16 +55,17 @@ From 0.5.3, in this order. Sources can be upgraded one at a time, with nothing p
    uses the rebuild queue from then on.
 2. **Upgrade the org's "Setup" Flight** with `cdc-flight-deploy setup bootstrap`.
 3. **Redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows `update: source_code` once.
-4. **Redeploy the operations Dive** once every source's Flights run 0.6.0: its deploy refuses an older
-   table-action Flight.
+4. **Redeploy the operations Dive** (`cdc-flight-deploy dive --share md:_share/cdc_ops/<id> --expect-user <owner>
+   --apply`) once every source's Flights run 0.6.0: its deploy refuses an older table-action Flight.
 
 The sections below say what changes.
 
 ### Upgrading to 0.6.0: the notifier and the new cdc_ops tables
 
-- **The new `cdc_ops` columns and tables** (`ingest_runs.wal_lsn`, `schema_changes`) appear in
-  a source's tables at its next ingest run. Until then, the Dive and the notifier read an ops database without
-  them: no outage tolerance yet ("measured after a day of runs").
+- **The new `cdc_ops` columns and tables** (`ingest_runs.wal_lsn`, `backfill_runs.reason`,
+  `apply_runs.rebuild_queue`, `schema_changes`, `backfill_requests`) come with the next runs that write them. Until
+  then, the Dive and the notifier read an ops database without them; without `wal_lsn` there is no outage tolerance
+  yet ("measured after a day of runs").
 - **The "Setup" Flight's check** now reports PostgreSQL 18's `idle_replication_slot_timeout`.
 - **Schema changes are followed once every Flight of a source runs 0.6.0.** Until then, and again if a Flight is
   rolled back, a type widening or a table rename holds the table as before. Changes already followed stay: the
