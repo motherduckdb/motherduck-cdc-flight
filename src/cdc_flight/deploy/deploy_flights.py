@@ -1292,6 +1292,27 @@ class MD:
             raise LookupError("the store's protocol_v2 has no row")
         return rows[0]["kind"]
 
+    def release_levels(self, source, database=DEFAULT_DATABASE):
+        """{command: recorded release level or None} from the source's change log, or None when
+        it has no releases table yet. Read only; any read error raises."""
+        from cdc_flight.core.runtime.config import quoted
+
+        if not self._rows("SELECT 1 AS x FROM md_all_databases() WHERE alias=?", [database]):
+            return None
+        self.con.execute(f"ATTACH IF NOT EXISTS 'md:{database}' AS {quoted(database)}")
+        have = self._rows(
+            "SELECT 1 AS x FROM duckdb_tables() WHERE database_name=? AND schema_name=? "
+            "AND table_name='releases'",
+            [database, source],
+        )
+        if not have:
+            return None
+        rows = self._rows(
+            "SELECT command, keyless_guard AS level FROM "
+            f"{quoted(database)}.{quoted(source)}.releases"
+        )
+        return {r["command"]: r["level"] for r in rows}
+
     def install_alerts_view(self, database="cdc_ops"):
         """Create or upgrade `database`.main.alerts (alert_view.install), then snapshot it
         for share readers. Never downgrades a newer view."""
