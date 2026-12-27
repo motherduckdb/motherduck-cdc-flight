@@ -16,8 +16,16 @@ from test_inspection import ReadOnly, deployed_notifier, registered
 from test_source_inventory import Guard, World
 
 from cdc_flight.core.ops import doctor, doctor_cli
+from cdc_flight.deploy import (
+    deploy_dive,
+    deploy_notifier,
+    inspection,
+    installation_file,
+    origin,
+    source_inventory,
+    support,
+)
 from cdc_flight.deploy import deploy_flights as df
-from cdc_flight.deploy import deploy_notifier, installation_file, origin, source_inventory, support
 from cdc_flight.deploy import installation_doctor as report
 
 DESCRIPTOR = """
@@ -416,3 +424,39 @@ def test_a_dive_without_a_title_and_share_is_unchecked(seen):
     )
     (check,) = shared(out, "dive")["checks"]
     assert check["state"] == "unchecked" and "title and share" in check["summary"]
+
+
+def test_the_report_places_the_inventory_lines(seen, monkeypatch):
+    """A source nothing records says so once; the lines about no one source are the report's."""
+
+    def inventory(md, store, sources, **kwargs):
+        found = [source_inventory.SourceInventory(s, "absent", False) for s in sources]
+        return source_inventory.Inventory(tuple(found), unselected=("elsewhere",))
+
+    monkeypatch.setattr(source_inventory, "inventory", inventory)
+    monkeypatch.setattr(
+        source_inventory,
+        "problems",
+        lambda found: (inspection.Problem("inventory:absent", "problem", "x", "y", "decision"),),
+    )
+    out = report.report(
+        seen,
+        installation(
+            DESCRIPTOR.replace('["s"]', '["nowhere"]').replace("[source.s]", "[source.nowhere]")
+        ),
+    )
+    assert [c["id"] for c in out["sources"][0]["checks"]] == ["source"]
+    assert [c["id"] for c in out["checks"]] == ["inventory:unselected"]
+
+
+@pytest.mark.parametrize("state, code", [("present", "dive:ok"), ("absent", "dive:missing")])
+def test_the_dive_found_or_not(seen, monkeypatch, state, code):
+    def inspect(con, **kwargs):
+        assert kwargs["title"] == "private-title" and kwargs["expect_user"] == "owner"
+        return deploy_dive.DiveInspection(state, "owner")
+
+    line = inspection.Problem("dive:ok" if state == "present" else "dive:absent", "ok", "x")
+    monkeypatch.setattr(deploy_dive, "inspect", inspect)
+    monkeypatch.setattr(deploy_dive, "problems", lambda found: (line,))
+    part = shared(report.report(seen, installation()), "dive")
+    assert part["state"] == state and [c["id"] for c in part["checks"]] == [code]

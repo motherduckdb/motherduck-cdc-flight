@@ -272,7 +272,8 @@ and the owned Flights, under the rules above, and returns one result per source 
   `inspection.PlannedStep`, through the same `plan_source()` that `cdc-flight-deploy flights` approves. A
   blocking finding, a deploy refusal or a refused Flight blocks it; a failed read makes it unknown. `changes`
   names every config key and baked setting the step changes on each live Flight, and each release record it
-  would write (a level raised or lowered, a log reader declared not deployed); `before` holds the saved
+  would write (a level raised or lowered, a log reader declared not deployed), and says when the source's
+  settings weren't compared; `before` holds the saved
   revision and each live Flight's version, fingerprint and release record. It doesn't create Flights: a
   missing one is a blocking finding, so a release that adds a command has to let it through the inventory. No value of a file,
   setting or secret is shown.

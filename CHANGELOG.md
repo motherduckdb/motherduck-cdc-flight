@@ -5,6 +5,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **`cdc-flight-deploy upgrade <file>` previews an upgrade of a whole installation.** It shows what this
+  release would change for each source, and for the "Setup" Flight, the notifier and the Dive that the file marks
+  `managed`, with one digest over a complete plan.
+  It changes nothing; there is no apply or resume yet
+  ([docs/operations.md](docs/operations.md#preview-an-upgrade-of-the-installation)).
 - **The operations Dive shows mixed packages.** It compares the package recorded for each of a source's Flights
   and says **Mixed packages**, with the Flights on each, instead of showing only the highest version. Redeploy the
   Dive to get it ([docs/dive.md](docs/dive.md#package-version)).
