@@ -1181,6 +1181,10 @@ export const logsSetting = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
 
 // ── Setup (the Setup Flight's public progress, cdc_ops.setup) ──────────────────────────
 
+/** A setup whose start ran its backfills in lanes. One that queued them says so in its row, and a
+ * queued table waits its turn, so the lane rule can't tell it hasn't started: its card reads each
+ * table's rebuild request instead (setupStatus `blocked`). */
+export const STARTED_IN_LANES = `coalesce(body -> 'progress' ->> 'queue', 'false') <> 'true'`;
 /** How many backfill lanes start runs: read_actions.BACKFILLS_IN_FLIGHT (a test holds them
  * equal). setupStatus groups start's tables into lanes the same way. */
 export const BACKFILLS_IN_FLIGHT = 2;
@@ -1192,9 +1196,16 @@ export const BACKFILLS_IN_FLIGHT = 2;
  * of a release before the Setup Flight has no such table: the query fails and the screens
  * show no setup (src/setup/view.tsx).
  */
-export const setupStatus = (f: Filters) => `
+export const setupStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) => `
   WITH s AS (
     SELECT *, body::JSON AS body FROM ${T('setup')} WHERE source_id <> ${q(ORG_WIDE)}${bySource(f)}
+  ), req AS (${queueRows(f, has)}
+  ), asked AS (
+    -- a queued start's tables, each with its newest request
+    SELECT w.source_id, w.t, r.req_state, r.req_reason_code
+    FROM (SELECT source_id, unnest(from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]')) AS t
+          FROM s WHERE (body ->> 'stop') = 'done' AND NOT ${STARTED_IN_LANES}) w
+    JOIN req r ON r.source_id = w.source_id AND r.table_name = w.t
   ), started AS (
     -- a table whose backfill has started: apply has seen it (any state but not_started), or it
     -- has a generation. The Setup Flight's status uses the same test (BACKFILL_SEEN_SQL)
@@ -1211,6 +1222,7 @@ export const setupStatus = (f: Filters) => `
     SELECT source_id, from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]') AS tables
     FROM s
     WHERE (body ->> 'stop') = 'done' AND (body ->> 'code') IN ('start_ok', 'backfill_unconfirmed')
+      AND ${STARTED_IN_LANES}
       AND ((body ->> 'code') = 'backfill_unconfirmed'
            OR current_timestamp - TRY_CAST((body ->> 'at') AS TIMESTAMPTZ) >= INTERVAL 30 MINUTE)
   ), placed AS (
@@ -1240,6 +1252,12 @@ export const setupStatus = (f: Filters) => `
     -- each table's newest generation and its state
     SELECT source_id, table_name AS t, state FROM ${T('backfill_status')} WHERE table_name IS NOT NULL
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY created_at DESC) = 1
+  ), stuck AS (
+    -- a queued start's blocked first copies: they wait for the owner
+    SELECT source_id, list(t ORDER BY t) AS tables, list(req_reason_code ORDER BY t) AS codes
+    FROM asked a WHERE req_state = 'blocked'
+      AND NOT EXISTS (SELECT 1 FROM copied c WHERE c.source_id = a.source_id AND c.t = a.t)
+    GROUP BY source_id
   ), rows AS (
     SELECT s.source_id, body ->> 'stop' AS stop, body ->> 'state' AS state, body ->> 'code' AS code,
            ${epochS('s.updated_at')} AS at_s, s.updated_by,
@@ -1256,6 +1274,8 @@ export const setupStatus = (f: Filters) => `
            -- card comes and goes without anyone running status, by status's own rule
            -- (read_actions._backfills_check): flagged above
            coalesce(fl.tables, []::VARCHAR[]) AS unconfirmed,
+           coalesce(st.tables, []::VARCHAR[]) AS blocked,
+           coalesce(st.codes, []::VARCHAR[]) AS blocked_codes,
            i.source_id IS NOT NULL AS ingest_seen,
            -- a done setup's backfills: how many of start's own tables (progress.backfills)
            -- are copied, of how many
@@ -1270,13 +1290,17 @@ export const setupStatus = (f: Filters) => `
            CASE WHEN (body ->> 'stop') = 'done'
                 THEN EXISTS (SELECT 1 FROM (SELECT unnest(from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]')) AS x)
                              WHERE NOT EXISTS (SELECT 1 FROM copied c WHERE c.source_id = s.source_id AND c.t = x)
+                               -- a blocked or cancelled request leaves it no work ahead
+                               AND NOT EXISTS (SELECT 1 FROM asked a WHERE a.source_id = s.source_id AND a.t = x
+                                               AND a.req_state IN ('blocked', 'cancelled'))
                                AND coalesce((SELECT l.state IN (${ACTIVE_GENERATION.map(q).join(', ')}) FROM latest l
                                              WHERE l.source_id = s.source_id AND l.t = x), true)) END AS backfilling
     FROM s LEFT JOIN (SELECT DISTINCT source_id FROM ${T('ingest_status')}) i ON i.source_id = s.source_id
     LEFT JOIN flagged fl ON fl.source_id = s.source_id
+    LEFT JOIN stuck st ON st.source_id = s.source_id
   )
   -- a done setup stays while a backfill it started hasn't (the owner acts on it)
-  SELECT *, NOT (stop = 'done' AND ingest_seen AND len(unconfirmed) = 0) AS shown
+  SELECT *, NOT (stop = 'done' AND ingest_seen AND len(unconfirmed) = 0 AND len(blocked) = 0) AS shown
   FROM rows ORDER BY source_id`;
 
 /** Each source's newest ingest and apply run, for "Last run's log lines": run ids as
@@ -1364,7 +1388,7 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   sourceSlots: { sql: sourceSlots, columns: ['source_id', 'slot_name', 'epoch', 'is_current', 'role', 'active', 'wal_status', 'retained_bytes', 'lag_bytes'] },
   setupStatus: {
     sql: setupStatus,
-    columns: ['source_id', 'stop', 'state', 'code', 'at_s', 'updated_by', 'next_actor', 'next_cli', 'secret_name', 'secret_present', 'reach_tcp', 'reach_tls', 'reach_name_match', 'checks', 'failing_items', 'release', 'progress', 'registered', 'ca_label', 'mode', 'unconfirmed', 'ingest_seen', 'backfilled', 'backfills', 'backfilling', 'shown'],
+    columns: ['source_id', 'stop', 'state', 'code', 'at_s', 'updated_by', 'next_actor', 'next_cli', 'secret_name', 'secret_present', 'reach_tcp', 'reach_tls', 'reach_name_match', 'checks', 'failing_items', 'release', 'progress', 'registered', 'ca_label', 'mode', 'unconfirmed', 'blocked', 'blocked_codes', 'ingest_seen', 'backfilled', 'backfills', 'backfilling', 'shown'],
   },
   auditRun: {
     sql: () => auditRun(EXAMPLE_REQUEST),

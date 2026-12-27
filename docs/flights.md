@@ -897,6 +897,10 @@ store, a lost fence, refused config) ends its lane. A run killed at its max runt
 Setup Flight's `status` then names the lane's next table. A queue passed to a manual run starts one more lane,
 the same as starting that backfill by hand.
 
+Once a source uses the rebuild queue, `start` uses no lanes: it stores one rebuild request per table and starts
+one backfill run, and a few tables copy at a time. A table it was asked to copy before, or that has a copy
+already, is left alone. `status` then shows each table: waiting, copying, copied, failed with why, or cancelled.
+
 ## Updating and rolling back a Flight
 
 Each run creates any tables or columns its code needs. Columns are only ever added, so a

@@ -113,6 +113,15 @@ export function useTableStatus(): Answer {
   return ready ? t : NOT_YET;
 }
 
+/** Each source's setup (queries.ts setupStatus), after the same column probe. */
+export function useSetupStatus(): Answer {
+  const probe = useSQLQuery(Q.opsColumns());
+  const ready = probe.isSuccess || probe.isError;
+  const has = new Set(rowsOf<{ col: unknown }>(probe.data).map((r) => String(r.col)));
+  const s = useRows(Q.setupStatus(Q.ALL, has), { enabled: ready });
+  return ready ? s : NOT_YET;
+}
+
 /** Each source's WAL peak and history (queries.ts walPeak), after the column probe. Missing, a
  * failure or an ops db without wal_lsn: no row, which reads as not measured yet. */
 export function useWalPeak(): Map<string, { peak_bytes_per_s: number | null; history_s: number | null }> {

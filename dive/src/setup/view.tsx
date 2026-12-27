@@ -9,7 +9,7 @@ import { ACTIONS, MESSAGES, newRequestId, outcomeOf, type Outcome } from '../act
 import { setupSql, SETUP_SUMMARY } from '../agent';
 import { flightIn } from '../flights';
 import { formatTs, rowsOf, S } from '../format';
-import { Card, SectionTitle, useRows, useView, type Answer } from '../kit';
+import { Card, SectionTitle, useRows, useSetupStatus, useView, type Answer } from '../kit';
 import { who } from '../model';
 import * as Q from '../queries';
 import { GuidePanel, OpsDatabase } from '../screens/agent';
@@ -23,7 +23,7 @@ import { ACTOR, checkWould, NEXT_ACTOR, NO_SETUP, OPEN_SETUP, OPEN_SOURCE, reach
  * query fails, and that reads as no setup (`missing`), never an error on the Overview.
  */
 export function useSetups(): { rows: SetupRow[]; answer: Answer; missing: boolean } {
-  const answer = useRows(Q.setupStatus(Q.ALL));
+  const answer = useSetupStatus();
   return { rows: answer.error !== null ? [] : answer.rows.map(setupRow), answer, missing: answer.error !== null };
 }
 

@@ -55,6 +55,8 @@ runs, so the scan holds it to these rules instead of the non-source commands':
   function and the argument's exact shape (`f"cdc_flight.{ACTION_COMMANDS[<name>]}"`). Every
   `ACTION_COMMANDS` module joins the reach of a command that reaches one of them, so a new entry
   is scanned automatically. Any other computed import fails as before.
+- **The rebuild queue.** For a source that uses it, `start` creates the source's mirror database, writes
+  its rebuild requests there, and reads the log database for the release levels and the table registry.
 - **What it changes.** It creates databases, a share, a Dive and the Preflight Flight, updates the
   Preflight Flight, runs it (a trigger to a Flight it created itself, source `created`), and
   `discard` deletes it. Each Flight it changes is checked by name and owner first.

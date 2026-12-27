@@ -570,10 +570,10 @@ export const lastSuccessLine = (at_s: number | null | undefined, every: string, 
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-/** A source's pill, headline and detail line (problems first: its own, then its tables'). */
 /** A status's words in a source's count line. */
 export const countWords = (k: string) => (k === 'queued' ? 'rebuild pending' : k.replace('_', ' '));
 
+/** A source's pill, headline and detail line (problems first: its own, then its tables'). */
 export function sourceHeadline(s: SourceRow, tables: TableRow[]): { status: SourceStatus; label: string; headline: string; detail: string | null; rank: number } {
   const shown = tables.filter(visible);
   const n = shown.filter((t) => t.kind !== 'not_enabled').length;

@@ -1128,9 +1128,10 @@ def wanted(store, limit: int) -> bool:
     return used < limit and any(_claimable(view, r, append_busy) for r in view.requests)
 
 
-def unasked(store, tables) -> list[str]:
+def unasked(store, tables, *, published_only: bool = False) -> list[str]:
     """Of `tables` (schema.table), those the queue has never held a request for and that have
-    no generation: an older release's queue names what it hasn't started."""
+    no generation: an older release's queue names what it hasn't started. `published_only`
+    counts only a published or replaced generation, so one that failed is asked for again."""
     seen = {
         (r[0], r[1])
         for r in store.execute("SELECT schema_name,table_name FROM {m}backfill_requests").fetchall()
@@ -1140,7 +1141,10 @@ def unasked(store, tables) -> list[str]:
     if "generations" in _catalog(store):
         started = {
             r[0]
-            for r in store.execute("SELECT DISTINCT relation_id FROM {m}generations").fetchall()
+            for r in store.execute(
+                "SELECT DISTINCT relation_id FROM {m}generations"
+                + (" WHERE state IN ('published','replaced')" if published_only else "")
+            ).fetchall()
         }
     names = {
         f"{row['schema_name']}.{row['table_name']}": relation_id
