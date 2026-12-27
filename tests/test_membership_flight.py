@@ -12,6 +12,7 @@ import subprocess
 import sys
 import uuid
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 from flight_stub import BACKFILL_FLIGHT, assert_stub_ok, stub_env, stub_for
@@ -510,8 +511,9 @@ def test_a_failed_resync_start_after_an_exclusion_change_says_so(
 ):
     """The "Change excluded columns" action changed the list (its registry write is the
     library's, tested in test_exclusion_owner), but its resync didn't start."""
-    source, ingest, *_ = schema_source
+    source, ingest, log, backfill, _ = schema_source
     table = f"{source.schema}.{CASES[0]}"
+    assert drive(backfill, table, ingest, log).status == "published"  # it has a replica table
     done = membership.MembershipResult("excluded_resync", table, "changed", [], {})
     monkeypatch.setattr(membership, "exclude_columns", lambda *a, **k: done)
     out = go(
@@ -528,13 +530,34 @@ def test_a_failed_resync_start_after_an_exclusion_change_says_so(
     assert out["detail"] == (
         f"{table}: the excluded columns changed, but starting its resync failed (RuntimeError)"
     )
-    assert out["next_steps"] == ['use the "Resync" action']
+    assert out["next_steps"] == ['use the "Resync" action on the table']
+    # The table has a replica table, so "Resync" takes it and "Start first copy" doesn't.
+    assert _rebuilds(schema_source, table) == ("allowed", "already")
+
+
+def _rebuilds(schema_source, table):  # noqa: F811
+    """What table-action says to "Resync" and "Start first copy" on this table now."""
+    apply = schema_source[4]
+    state = apply.execute(
+        "SELECT state FROM {m}apply_state WHERE schema_name||'.'||table_name=?", [table]
+    ).fetchone()
+    values = dict(expected_state=state[0] if state else "needs_resync")
+    out = []
+    for check, asked in ((af.resync_check, values), (af.snapshot_check, {})):
+        refused = check(apply, SimpleNamespace(table=table, values=asked))[2]
+        out.append(refused.status if refused else "allowed")
+    return tuple(out)
 
 
 @LOCAL
 @PG
-def test_a_failed_backfill_start_after_an_add_points_to_resync(stores, schema_source, capsys):  # noqa: F811
-    """The table is added; the way on is its backfill."""
+def test_a_failed_backfill_start_after_an_add_points_to_the_first_copy(
+    stores,
+    schema_source,  # noqa: F811
+    capsys,
+):
+    """The table is added and has no replica table: "Resync" refuses it, so the way on is
+    "Start first copy"."""
     source, ingest, *_ = schema_source
     table = f"{source.schema}.t_new"
     recreate(source, "t_new")
@@ -550,7 +573,8 @@ def test_a_failed_backfill_start_after_an_add_points_to_resync(stores, schema_so
         preview_id=preview,
     )
     assert out["status"] == "failed" and "was added" in out["detail"], out
-    assert out["next_steps"] == [f"resync {table} (table-action)"]
+    assert out["next_steps"] == ['use the "Start first copy" action on the table']
+    assert _rebuilds(schema_source, table) == ("refused", "allowed")
     assert registry(schema_source, table) and previews(schema_source)[0][2]
     assert not drift("table-membership", capsys.readouterr().out, required=["trigger"])
 

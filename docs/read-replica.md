@@ -163,7 +163,8 @@ primary**: an open transaction keeps the wait going until it ends.
   backfill finishes at the first change-log unit past the highest one. A chunk cancelled by a
   recovery conflict is retried up to 3 times in a run, with half the rows each time.
 - An append table's snapshot is copied in one exported snapshot. A recovery conflict during the
-  copy fails the backfill (the snapshot can't be resumed): use the "Resync" action.
+  copy fails the backfill (the snapshot can't be resumed): use the "Resync" action. With the
+  [rebuild queue](operations.md#the-rebuild-queue) it is tried once more by itself first.
 - Recovery conflicts come from the primary's activity: locks (DDL, `VACUUM` truncation) and, with
   `hot_standby_feedback` off, vacuumed rows. Raise `max_standby_streaming_delay` on the read
   replica if long backfills are cancelled often.

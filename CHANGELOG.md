@@ -5,6 +5,9 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **Fixed: the next step after "add" adds a table but its backfill doesn't start** (a source not yet on the rebuild
+  queue). `table-membership` advised a resync, which refuses a table with no replica table. It now says to use the
+  "Start first copy" action on the table, and "Resync" for a table that has a replica table.
 - **The Flight charts show the rebuild queue**: claiming and settling requests in the "backfill" chart, apply's wake,
   storing and cancelling requests in the action charts, and the "Setup" Flight's "draft" step and "Plan and start"
   action, which its chart didn't have. Charts only: no Flight behaves differently. A deploy plan shows `update: chart`

@@ -514,9 +514,7 @@ def perform(log, apply, pg, inputs, *, adapter, run_id, actor, owner, trigger, r
         out.update(
             status="failed",
             detail=detail,
-            next_steps=['use the "Resync" action']
-            if result.status == "excluded_resync"
-            else [f"resync {table} (table-action)"],
+            next_steps=[_next_step(apply, table, result.status)],
         )
         return out
     run.step("trigger", "ok", flight="backfill", run=number if number is not None else 0)
@@ -581,12 +579,12 @@ def _not_queued(apply, result, inputs, run_id, run, why):
     out.update(
         status="failed",
         detail=f"{changed}, but queuing its backfill failed ({why})",
-        next_steps=[_queue_next_step(apply, table, result.status)],
+        next_steps=[_next_step(apply, table, result.status)],
     )
     return out
 
 
-def _queue_next_step(apply, table, status):
+def _next_step(apply, table, status):
     """ "Resync" for a table with a replica table, "Start first copy" for one without; both
     named when that can't be read (the mirror may be what failed)."""
     resync = 'use the "Resync" action on the table'
