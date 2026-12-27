@@ -49,6 +49,14 @@ it against a checkout of the tag, or an installed wheel plus the tag's `flights/
 A committed manifest is never edited by hand; a new key is regenerated from the release's tag.
 The release workflow refuses to publish a wheel that its manifest doesn't describe.
 
+CI's `release-interface` job installs every other release the tool may deploy from the package
+index and runs `tests/test_release_interface.py`: the published package matches its committed
+manifest, and accepts each stub this code renders for it (the install check, the bake lines, the
+arguments and the owner settings). No command's work runs, so this proves the interface and not
+behaviour.
+This code's own version is left out while it has no tag, since the release PR lists it before it
+is published.
+
 Inspecting a source never needs a manifest: listing its commands falls back to this code's
 (what to look for), while rendering a Flight of a release without one refuses.
 
