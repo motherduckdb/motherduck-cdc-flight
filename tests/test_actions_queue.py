@@ -294,33 +294,48 @@ def test_cancel_on_a_mirror_no_backfill_has_initialized(stores, tmp_path):
     assert out["status"] == "done", out
 
 
-@LOCAL
-def test_resync_next_passes_over_a_table_with_a_queued_rebuild(harness):
-    held_rebuild(harness)
-    out = go(harness, action="resync-all", dry_run="1")
-    assert out["status"] == "already" and out["detail"] == action_flight.ALL_QUEUED, out
+def test_resync_all_stores_every_eligible_table_as_one_batch(harness):
+    needs_resync(harness, ITEMS_T, 1)
     needs_resync(harness, "public.other", 2)
-    out = go(harness, action="resync-all", dry_run="1")
-    assert out["status"] == "would" and out["table"] == "public.other", out
-    assert out["remaining"] == 0
-
-
-@LOCAL
-def test_resync_next_asks_again_for_a_blocked_table(harness):
-    held_rebuild(harness)
-    mirror_sql(harness, "UPDATE {m}backfill_requests SET state='blocked'")
     env = dict(action="resync-all")
+    would = go(harness, dry_run="1", **env)
+    assert would["status"] == "would" and would["table"] is None, would
+    assert "queue a resync of 2 tables" in would["detail"], would
+    assert "public.other, public.items" in would["detail"], would  # longest held first
+    assert requests(harness) == []
     trigger = Trigger()
-    out = go(harness, trigger=trigger, preview_id=dry(harness, **env), **env)
-    assert out["status"] == "done" and out["detail"].startswith("queued again: "), out
-    assert out["remaining"] == 0 and [r[1] for r in requests(harness)] == ["queued"]
-    assert out["next_steps"] == [], out
+    out = go(harness, trigger=trigger, preview_id=would["preview_id"], **env)
+    assert out["status"] == "done" and out["detail"] == "rebuild queue: queued 2", out
     assert trigger.calls == [(BACKFILL_FLIGHT, {"CDC_BACKFILL_WORKER": "1"})]
+    rows = requests(harness)
+    assert sorted(r[0] for r in rows) == [ITEMS_T, "public.other"]
+    assert {r[4:] for r in rows} == {(queue.BATCH, would["preview_id"])}
+    audit = mirror_sql(harness, "SELECT count(*) FROM {m}runs WHERE status='resync-all'")
+    assert audit.fetchone()[0] == 2
 
 
 @LOCAL
-def test_resync_next_names_neither_a_queued_nor_a_held_table(harness):
+def test_resync_all_counts_the_queued_and_asks_again_for_the_blocked(harness):
     held_rebuild(harness)
+    held_rebuild(harness, "public.other")
+    mirror_sql(
+        harness,
+        "UPDATE {m}backfill_requests SET state='blocked' WHERE table_name='other'",
+    )
+    env = dict(action="resync-all")
+    out = go(harness, preview_id=dry(harness, **env), **env)
+    assert out["status"] == "done", out
+    assert out["detail"] == "rebuild queue: queued 1 again, 1 already queued", out
+    assert [r[1] for r in requests(harness)] == ["queued", "queued"]
+
+
+@LOCAL
+def test_resync_all_passes_over_running_cancelling_and_held_tables(harness):
+    held_rebuild(harness)
+    for state in ("running", "cancelling"):
+        mirror_sql(harness, f"UPDATE {{m}}backfill_requests SET state='{state}'")
+        out = go(harness, action="resync-all", dry_run="1")
+        assert out["status"] == "already" and out["detail"] == action_flight.ALL_QUEUED, out
     needs_resync(harness, "public.other", 2)
     harness.log.execute(
         "UPDATE {s}tables SET held_reason='dropped' WHERE relation_id=?",
@@ -331,19 +346,7 @@ def test_resync_next_names_neither_a_queued_nor_a_held_table(harness):
 
 
 @LOCAL
-def test_resync_next_says_to_run_again_while_tables_remain(harness):
-    queue_on(harness)
-    needs_resync(harness, "public.items", 1)
-    needs_resync(harness, "public.other", 2)
-    env = dict(action="resync-all")
-    out = go(harness, preview_id=dry(harness, **env), **env)
-    assert out["status"] == "done" and out["next_steps"] == ["resync-all again"], out
-    assert out["table"] == "public.other", out  # the one held longest
-
-
-@LOCAL
-def test_resync_next_excepts_insert_only_tables_from_what_it_says(harness):
-    held_rebuild(harness)
+def test_resync_all_leaves_insert_only_tables_out(harness):
     needs_resync(harness, "public.other", 2)
     mirror_sql(
         harness,
@@ -351,5 +354,13 @@ def test_resync_next_excepts_insert_only_tables_from_what_it_says(harness):
         [rel(harness, "public.other")],
     )
     out = go(harness, action="resync-all", dry_run="1")
-    assert out["status"] == "already" and out["detail"] == action_flight.ALL_QUEUED, out
-    assert "except insert-only" in out["detail"]
+    assert out["status"] == "already" and out["detail"] == "no table needs a resync", out
+
+
+@LOCAL
+def test_resync_all_with_a_failed_trigger_keeps_the_batch(harness):
+    needs_resync(harness, ITEMS_T, 1)
+    env = dict(action="resync-all")
+    out = go(harness, trigger=Trigger(RuntimeError("no")), preview_id=dry(harness, **env), **env)
+    assert out["status"] == "done" and "until an apply Flight run starts" in out["detail"], out
+    assert [r[1] for r in requests(harness)] == ["queued"]

@@ -71,3 +71,27 @@ def test_the_run_an_action_starts_claims_its_request(flight, monkeypatch, action
     [(_, config)] = trigger.calls
     start_backfill(runs, config, monkeypatch)
     assert runs.requests() == before + [("big", "running")]
+
+
+def test_resync_all_then_the_workers_publish_every_table(flight, monkeypatch):
+    runs, h, source = flight
+    tables = [f"{source.schema}.big", f"{source.schema}.pairs"]
+    ask(runs.backfill, *tables, batch="first")
+    runs.run(dict(queue_spec.WORKER_CONFIG))
+    runs.drain()
+    for table in tables:
+        mirror_sql(
+            h,
+            "UPDATE {m}apply_state SET state='needs_resync',held_since=current_timestamp "
+            "WHERE relation_id=?",
+            [rel(h, table)],
+        )
+    trigger = Trigger()
+    env = dict(action="resync-all")
+    out = go(h, trigger=trigger, run_id=str(uuid.uuid4()), preview_id=dry(h, **env), **env)
+    assert out["status"] == "done", out
+    [(_, config)] = trigger.calls
+    runs.run(config)
+    runs.drain()
+    assert runs.requests().count(("big", "complete")) == 2
+    assert runs.requests().count(("pairs", "complete")) == 2
