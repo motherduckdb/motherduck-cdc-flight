@@ -35,7 +35,7 @@ export type TableRow = {
   /** the names the current generation excludes, as JSON (apply_status.excluded_columns); NULL: none */
   excluded_columns?: string | null;
   /** the table's newest queued rebuild (cdc_ops.backfill_requests): its state, what it is, why it
-   * stopped, how many queued ones are ahead, and whether it is of the source's newest batch */
+   * stopped, how many queued ones are ahead, and whether its batch still has a live one */
   req_state?: string | null; req_kind?: string | null; req_reason_code?: string | null;
   queue_ahead?: number | null; in_batch?: boolean | null;
 };
@@ -389,7 +389,7 @@ export function appendFacts(t: TableRow): string[] {
 /** A blocked rebuild's [what happened, what to fix] (never its free-text reason). */
 export const queueReason = (t: TableRow): [string, string] => QUEUE_REASONS[S(t.req_reason_code)] ?? QUEUE_REASON_UNKNOWN;
 
-/** The source's newest batch of queued rebuilds, while one of them is still to do or blocked
+/** The source's batches of queued rebuilds that are still live, while one is still to do or blocked
  * (cancelled ones aren't counted). */
 export function batchLine(tables: TableRow[]): { line: string; blocked: number } | null {
   const batch = tables.filter((t) => t.in_batch && t.req_state !== 'cancelled');

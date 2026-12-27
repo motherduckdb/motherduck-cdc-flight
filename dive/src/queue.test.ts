@@ -23,7 +23,7 @@ test('a blocked rebuild says why from its code, and what to do', () => {
   assert.match(help(first), /then ask the agent to run “Start first copy”\./);
 });
 
-test('the newest batch counts while it has work left or blocked', () => {
+test('the batches shown count while they have work left or blocked', () => {
   const t = (req_state: string, in_batch = true) => row('ok', { req_state, in_batch });
   const rows = [t('complete'), t('running'), t('queued'), t('retry_wait'), t('blocked'), t('cancelled'), t('complete', false)];
   assert.deepEqual(batchLine(rows), { line: '1 of 5 rebuilt · 1 rebuilding · 2 queued · 1 blocked', blocked: 1 });
