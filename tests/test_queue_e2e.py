@@ -26,7 +26,8 @@ from cdc_flight.core.log.bootstrap import bootstrap_log
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.ops import ops_apply, releases
 from cdc_flight.core.runtime.config import BackfillConfig, IngestConfig
-from cdc_flight.deploy import deploy_flights
+from cdc_flight.core.setup import read_actions
+from cdc_flight.deploy import deploy_flights, setup_flight
 from cdc_flight.source import Source
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 from cdc_flight.sources.postgres.preflight import query
@@ -43,6 +44,22 @@ def baked(command):
     ids = {"backfill": BACKFILL_FLIGHT, "table-membership": MEMBERSHIP_FLIGHT}
     values = deploy_flights.config_values(src, command, ids)
     return {key: value for key, value in values.items() if value}
+
+
+class SetupConnection(CommandConnection):
+    """Setup's connection: the databases are the platform's, and a Flight run it starts waits
+    with the others."""
+
+    def __init__(self, platform):
+        super().__init__(platform.backfill.con)
+        self.platform = platform
+
+    def execute(self, statement, *args):
+        if statement == setup_flight.RUN_FLIGHT_SQL:
+            flight, keys, values = args[0]
+            _, number = self.platform.trigger(flight, dict(zip(keys, values, strict=True)))
+            return self.con.execute("SELECT ?", [number])
+        return super().execute(statement, *args)
 
 
 class Killed(BaseException):
@@ -312,6 +329,33 @@ def test_first_copies_and_a_resync_all_run_two_at_a_time_under_writes(platform, 
     assert platform.requests() == dict.fromkeys(NAMES, "complete")
     assert platform.most_slots == 2 and platform.during_copy > 0
     platform.assert_copied()
+
+
+def test_setups_start_queues_every_table_and_one_worker_copies_them_all(platform, monkeypatch):
+    config = platform.backfill.config
+    con = SetupConnection(platform)
+
+    def queue_store(*_):
+        return queue.QueueStore(con, config.database, config.source_id, config.mirror_database)
+
+    monkeypatch.setattr(setup_flight, "_queue_store", queue_store)
+    monkeypatch.setattr(setup_flight, "_attach", lambda *a: True)
+    monkeypatch.setattr(setup_flight, "_flight_of", lambda *a: BACKFILL_FLIGHT)
+    tables = list(platform.tables)
+    ask = setup_flight.make_queue_backfills(con, "owner")
+    assert ask("shop", tables, "start-1") == (tables, [], {})
+    status = read_actions.backfill_states(
+        tables, {}, [], setup_flight.make_queue_requests(con)("shop")
+    )
+    assert [s["state"] for s in status] == ["waiting"] * 3
+    assert setup_flight.make_trigger_worker(con, "owner")("shop") == (BACKFILL_FLIGHT, 1)
+    platform.writes = 6
+    platform.pump()
+    assert platform.requests() == dict.fromkeys(NAMES, "complete")
+    assert platform.most_slots == 2 and platform.during_copy > 0
+    platform.assert_copied()
+    assert ask("shop", tables, "start-2") == ([], tables, {})  # a resumed start asks for none
+    assert platform.run_apply() == []
 
 
 def test_a_single_tables_resync_is_claimed_ahead_of_a_batch(platform):
