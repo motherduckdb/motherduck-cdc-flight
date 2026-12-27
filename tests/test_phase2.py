@@ -278,20 +278,22 @@ def descriptor(columns, identity="f"):
 
 def test_reconcile_additive_and_blocked_transitions():
     base = descriptor(ITEMS)
-    columns = reconcile(None, base, ("id",))
+    columns = reconcile(None, base, ("id",), kind="postgres")
     assert [c.name for c in columns] == ["id", "value", "flag", "amount"]
-    assert reconcile(columns, base, ("id",)) == columns
-    added = reconcile(columns, descriptor(ITEMS + [(1, "extra", TEXT, -1)]), ("id",))
+    assert reconcile(columns, base, ("id",), kind="postgres") == columns
+    added = reconcile(
+        columns, descriptor(ITEMS + [(1, "extra", TEXT, -1)]), ("id",), kind="postgres"
+    )
     assert [c.name for c in added][-1] == "extra"
     # text -> varchar(n) keeps the VARCHAR mirror type but may have changed values (a
     # USING rewrite looks the same): it holds.
     narrowed = [(1, "id", INT4, -1), (1, "value", 1043, 104), *ITEMS[2:]]
     with pytest.raises(Blocked, match="changed type"):
-        reconcile(columns, descriptor(narrowed), ("id",))
+        reconcile(columns, descriptor(narrowed), ("id",), kind="postgres")
     # A varchar widening keeps every value: kept, as the column's current source type.
     as_varchar = [Column(c.name, c.dtype, 1043, 104) if c.name == "value" else c for c in columns]
     widened = [(1, "id", INT4, -1), (1, "value", 1043, 204), *ITEMS[2:]]
-    kept = reconcile(as_varchar, descriptor(widened), ("id",))
+    kept = reconcile(as_varchar, descriptor(widened), ("id",), kind="postgres")
     assert [(c.name, c.dtype) for c in kept] == [(c.name, c.dtype) for c in columns]
     assert next(c for c in kept if c.name == "value").typmod == 204
     for change, reason in [
@@ -300,12 +302,17 @@ def test_reconcile_additive_and_blocked_transitions():
         ([*ITEMS, (1, "_cdc_x", TEXT, -1)], "reserved prefix"),
     ]:
         with pytest.raises(Blocked, match=reason):
-            reconcile(columns, descriptor(change), ("id",))
+            reconcile(columns, descriptor(change), ("id",), kind="postgres")
     with pytest.raises(Blocked, match="registered key"):
-        reconcile(None, descriptor([(0, "id", INT4, -1), (1, "value", TEXT, -1)], "d"), ("id",))
+        reconcile(
+            None,
+            descriptor([(0, "id", INT4, -1), (1, "value", TEXT, -1)], "d"),
+            ("id",),
+            kind="postgres",
+        )
     with pytest.raises(Blocked, match="NOTHING"):
-        reconcile(None, descriptor(ITEMS, "n"), ("id",))
-    assert [c.dtype for c in descriptor_columns(base)] == [
+        reconcile(None, descriptor(ITEMS, "n"), ("id",), kind="postgres")
+    assert [c.dtype for c in descriptor_columns(base, kind="postgres")] == [
         "BIGINT",
         "VARCHAR",
         "BOOLEAN",
@@ -399,7 +406,7 @@ def test_fold_matches_reference_and_model_on_random_full_identity_workload():
                 else:
                     key = rng.choice(sorted(model))
                     emit("delete", commit, None, model.pop(key))
-        images = fold({}, events, ("id",), list(names), float_keys=frozenset())
+        images = fold({}, events, ("id",), list(names), float_keys=frozenset(), kind="postgres")
         folded = {key: image.values for key, image in images.items() if image.op == "upsert"}
         assert all(image.complete for image in images.values() if image.op == "upsert")
         reference = normalize({}, references, ("id",))
@@ -416,12 +423,18 @@ def test_fold_blocks_on_unknowable_changes():
         ("id",),
         names,
         float_keys=frozenset(),
+        kind="postgres",
     )
     assert images[("1",)].values == {"id": "1", "value": "v", "note": None}
     # Without an old image the key cannot be located.
     with pytest.raises(Blocked, match="unchanged"):
         fold(
-            {}, [event("update", 2, (UNCHANGED, "v", None))], ("id",), names, float_keys=frozenset()
+            {},
+            [event("update", 2, (UNCHANGED, "v", None))],
+            ("id",),
+            names,
+            float_keys=frozenset(),
+            kind="postgres",
         )
     # An absent identity column (dropped from the relation) is never guessed.
     with pytest.raises(Blocked, match="absent"):
@@ -431,6 +444,7 @@ def test_fold_blocks_on_unknowable_changes():
             ("id",),
             names,
             float_keys=frozenset(),
+            kind="postgres",
         )
     # A key-only old tuple's NULL placeholders are not row values.
     images = fold(
@@ -439,6 +453,7 @@ def test_fold_blocks_on_unknowable_changes():
         ("id",),
         names,
         float_keys=frozenset(),
+        kind="postgres",
     )
     assert images[("1",)].values == {"id": "1", "note": "n"} and not images[("1",)].complete
     # Key change whose unchanged column has no baseline cannot move the row.
@@ -449,6 +464,7 @@ def test_fold_blocks_on_unknowable_changes():
             ("id",),
             names,
             float_keys=frozenset(),
+            kind="postgres",
         )
     assert info.value.commit_lsn == 4
     with pytest.raises(Blocked) as info:
@@ -458,6 +474,7 @@ def test_fold_blocks_on_unknowable_changes():
             ("id",),
             names,
             float_keys=frozenset(),
+            kind="postgres",
         )
     assert info.value.state == "needs_resync"
     # Partial image of an unseen row is kept incomplete for the MERGE to resolve.
@@ -467,6 +484,7 @@ def test_fold_blocks_on_unknowable_changes():
         ("id",),
         names,
         float_keys=frozenset(),
+        kind="postgres",
     )
     assert not images[("9",)].complete and "value" not in images[("9",)].values
 

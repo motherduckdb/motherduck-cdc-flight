@@ -83,6 +83,10 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 - **The "Resync next queued table" action is now called "Resync tables that need it".** It does the same, and
   `resync-all` is unchanged.
 - **The Dive's table status "Queued" is now "Rebuild pending".** Only the label changed.
+- **Breaking, for source adapter authors: `kind` is required.** `core.adapter.mapping` and the frozen 0.4.0 fold
+  functions ([dev-docs/sources.md](dev-docs/sources.md)) raise `TypeError` when it is omitted or None, where they
+  took it as PostgreSQL. To keep that behaviour, pass `kind="postgres"`. Stores are unaffected: one that records no
+  source kind is still PostgreSQL.
 
 ## 0.5.3
 

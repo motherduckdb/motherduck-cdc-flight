@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import warnings
 from dataclasses import dataclass, field
 from typing import Any, Protocol, runtime_checkable
 
@@ -634,33 +633,21 @@ class SourceAdapter(Protocol):
         ...
 
 
-class _Legacy:
-    """LEGACY: the `kind` an outside caller of a frozen 0.4.0 function gets by omitting it."""
-
-    def __repr__(self):
-        return "LEGACY"
+# The frozen 0.4.0 functions that look a TypeMapping up take the source kind, and 0.6.0 requires
+# it (0.5 took an omitted kind as PostgreSQL). Their `kind=None` default only gives the error.
+KIND_REQUIRED = 'kind is required: pass the source kind, for PostgreSQL kind="postgres"'
 
 
-# The default `kind` of the frozen 0.4.0 functions that look a TypeMapping up (D2 step 4h):
-# an outside caller that omits it gets PostgreSQL's mapping, as in 0.4.0. Core always passes
-# the store's kind (tests/test_type_mapping_fold.py). It resolves only in `mapping` below,
-# and warns there (DeprecationWarning) from 0.5.0; both retire at 0.6.0.
-LEGACY = _Legacy()
-MAPPING_WITHOUT_KIND = (
-    'a TypeMapping looked up without a source kind gets PostgreSQL\'s mapping; pass kind="postgres" '
-    "(0.6.0 makes kind required)"
-)
+def require_kind(kind):
+    if kind is None:
+        raise TypeError(KIND_REQUIRED)
 
 
 def mapping(kind=None):
     """A source kind's TypeMapping, one instance per kind, from the kind registry
-    (core.kinds.mapping). The frozen 0.4.0 contract: `None` (and LEGACY, its D2 step 4h stand-in
-    for an omitted kind) is PostgreSQL, as a store's NULL protocol_v2.source_kind is. Core never
-    calls this with neither: it passes the store's kind. Since 0.5.0 that default warns
-    (DeprecationWarning, MAPPING_WITHOUT_KIND); 0.6.0 makes `kind` required."""
+    (core.kinds.mapping). `kind` is required: the store's (a store's NULL
+    protocol_v2.source_kind is read as PostgreSQL by its opener, kinds.check)."""
     from cdc_flight.core import kinds
 
-    if kind is None or kind is LEGACY:
-        warnings.warn(MAPPING_WITHOUT_KIND, DeprecationWarning, stacklevel=2)
-        kind = kinds.POSTGRES
+    require_kind(kind)
     return kinds.mapping(kind)

@@ -199,7 +199,7 @@ def both(con, n, wire, oid, baseline):
     mine = [r for r in rows1 if r["relation_id"] == oid]
     versions = [r["schema_version"] for r in mine if r["op"] != "truncate"]
     names = (
-        [c.name for c in descriptor_columns(descriptors1[(oid, versions[-1])])]
+        [c.name for c in descriptor_columns(descriptors1[(oid, versions[-1])], kind="postgres")]
         if versions
         else list(wire.names(oid))
     )
@@ -223,7 +223,7 @@ def both(con, n, wire, oid, baseline):
             mirrors,
             "v2",
             lambda: mirror2.fold(
-                {}, events2, wire.keys, names, descriptors2, float_keys=frozenset()
+                {}, events2, wire.keys, names, descriptors2, float_keys=frozenset(), kind="postgres"
             ),
         )
     finally:

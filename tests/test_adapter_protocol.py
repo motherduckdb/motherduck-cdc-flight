@@ -73,7 +73,9 @@ def test_the_casts_and_keys_are_mirrors_exactly():
     assert types.float_keys(columns, ("k",)) == pg_types.float_keys(columns, ("k",))
     floats = pg_types.float_keys(columns, ("k",))
     for value in ("-0", "0", "1.5", "NaN"):
-        assert types.canonical_key("k", value, floats) == mirror.canonical_key("k", value, floats)
+        assert types.canonical_key("k", value, floats) == mirror.canonical_key(
+            "k", value, floats, kind="postgres"
+        )
 
 
 def test_a_position_orders_by_lsn_and_prints_as_x_y():
