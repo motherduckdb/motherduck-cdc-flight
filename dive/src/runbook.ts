@@ -30,7 +30,6 @@ export const RUNBOOK: RunbookRow[] = [
   { status: 'Needs resync', means: meaning('needs_resync'), first: 'Resync', other: 'Remove', kind: 'needs_resync' },
   { status: 'Rebuilding / rebuild failed', means: `${meaning('rebuilding')} ${meaning('rebuild_failed')}`, first: 'Wait; if the rebuild failed, Resync (a table with no replica yet: ask the agent for Start first copy)', other: 'While a rebuild runs, the "Resync" action is refused; after a failure it starts again and discards the chunks done so far' },
   { status: 'Rebuild pending', means: meaning('queued'), first: 'If it is already queued, wait; during a recovery with nothing queued, Resync tables that need it (Source page)', other: 'Cancel queued rebuilds' },
-  // reviewed 2026-12-27, not by the user
   { status: 'Rebuild blocked', means: 'A rebuild stopped on a failure that would repeat, and waits for you.', first: 'Resync, once you have fixed the cause the table’s drawer names (a table with no replica yet: ask the agent for Start first copy)', other: 'Cancel queued rebuilds, Remove', kind: 'rebuild_blocked' },
   { status: 'Stale / Waiting', means: `${meaning('stale')} ${meaning('waiting')}`, first: 'No table action: the cause shows on the source', other: '' },
   { status: 'Not enabled', means: meaning('not_enabled'), first: 'Enable', other: '', kind: 'not_enabled' },

@@ -473,7 +473,8 @@ queries and their data.
     see whether the ALTER used a USING expression, and asks the owner to confirm before any dry run.
     A `retype_failed` hold has its own fix there, since "Confirm type change" is refused for it.
   - **A Table rebuilds row**, with a table-action or membership Flight: with the rebuild queue,
-    `done` means stored, not finished; where to follow it (`cdc_ops.main.backfill_requests`),
+    `done` means stored, not finished; how to tell the source uses the queue, where to follow a rebuild
+    (`cdc_ops.main.backfill_requests`),
     what each state means and what asking again does. Context rows name that table and the
     `alerts` view.
   - **A Package version** row says where the deployed package and PyPI's latest release are, then

@@ -6,8 +6,12 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 ## Unreleased
 
 - **The operations Dive's Agent guide and Help tab cover the rebuild queue.** The agent is told that `done` on a
-  rebuild means it is queued, where to follow it, that a blank table cancels every unfinished rebuild, and what to do
-  about a `retype_failed` hold. The Help tab has a row for a blocked rebuild. Redeploy the Dive to get it.
+  rebuild means it is queued and where to follow it, that the "Cancel queued rebuilds" action with no table cancels
+  every unfinished rebuild of the source, and what to do about a `retype_failed` hold. The Help tab has a row for a
+  blocked rebuild. Redeploy the Dive to get it.
+- **Fixed: the next step after "add" adds a table but its backfill doesn't start** (a source not yet on the rebuild
+  queue). `table-membership` advised a resync, which refuses a table with no replica table. It now says to use the
+  "Start first copy" action on the table, and "Resync" for a table that has a replica table.
 
 ## 0.6.0
 

@@ -47,9 +47,8 @@ export const RULES: readonly string[] = [
 export type GuideRow = { n: number; kind: 'rule' | 'flight' | 'action' | 'advice' | 'placeholder' | 'context'; name: string; value: string };
 
 /** What to do about a column type change (approved): no default fix; the owner confirms.
- * "Confirm type change" is the owner-facing name of the accept-types action. Changed for
- * 0.6.0 (the safe examples, and the retype_failed hold): reviewed 2026-12-27, not by the user,
- * who left this wording to review. */
+ * "Confirm type change" is the owner-facing name of the accept-types action. The safe
+ * examples and the retype_failed hold were added after that approval (2026-12-27). */
 export const TYPE_CHANGED_ADVICE = (db: string): string =>
   'A table held because a source column changed type has no default fix. First, read each changed column with its old '
   + `and new source types from the "changed" list in ${db}.main.apply_status.schema_diff (when that is NULL, the hold's `
@@ -68,12 +67,13 @@ export const TYPE_CHANGED_ADVICE = (db: string): string =>
   + 'removing what depends on the column (such as an index), or by setting the table\'s type widening to hold with the '
   + '"Change schema policy" action, then use the "Retry" action; or use the "Resync" action.';
 
-/** The rebuild queue, for the agent (reviewed 2026-12-27, not by the user). */
+/** The rebuild queue, for the agent. */
 export const REBUILDS_ADVICE = (db: string): string =>
-  'A source uses the rebuild queue once its backfill and apply Flights both run a release that has it (0.6.0 or later; '
-  + `package_version in ${db}.main.flights). Without it, the backfill Flight a rebuild action starts is that table's `
-  + 'own run. With it, done on a "Resync", "Start first copy", "Resync tables that need it" or "Enable" action means '
-  + 'the rebuild is stored, not finished: a backfill run takes it when one is free, so say it is queued. If the result '
+  'A source uses the rebuild queue once its backfill and apply Flights both run a release that has it: rebuild_queue '
+  + `on the newest ${db}.main.apply_runs row whose table_name is NULL says whether it did at that apply run. Without `
+  + 'it, the backfill Flight a rebuild action starts is that table\'s own run. With it, done on a "Resync", "Start first '
+  + 'copy", "Resync tables that need it" or "Enable" action, or a "Change excluded columns" action that rebuilds the '
+  + 'table, means the rebuild is stored, not finished: a backfill run takes it when one is free, so say it is queued. If the result '
   + 'says the backfill Flight didn\'t start, the rebuild still waits and an apply run starts one. Check '
   + `${db}.main.backfill_requests before saying a table is rebuilt: state, reason_code, reason and not_before. States: `
   + 'queued (waiting for a run); running; retry_wait (stopped for a reason that may pass, tried again after '

@@ -137,7 +137,8 @@ test('the log lines row (approved): where run_logs is and how to read it', () =>
 test('table rebuilds: done means queued on a queue source, and where to follow it', () => {
   const row = guideRows('shop', { table_membership: 'tm' }, 'ops_db').find((r) => r.name === 'Table rebuilds')!;
   assert.equal(row.value, REBUILDS_ADVICE('ops_db'));
-  assert.match(row.value, /means the rebuild is stored, not finished/);
+  assert.match(row.value, /"Change excluded columns" action that rebuilds the table, means the rebuild is stored, not finished/);
+  assert.match(row.value, /rebuild_queue on the newest ops_db\.main\.apply_runs row whose table_name is NULL/);
   assert.match(row.value, /ops_db\.main\.backfill_requests .*state, reason_code, reason and not_before/);
   assert.match(row.value, /blocked \(waits for the owner: .* then ask for the rebuild again\)/);
   assert.equal(guideRows('shop', { epoch: 'e' }).some((r) => r.name === 'Table rebuilds'), false);
