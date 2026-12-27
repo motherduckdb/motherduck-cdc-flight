@@ -10,6 +10,8 @@ changes without a resync. To upgrade, plan and apply each
 source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the
 operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 
+- **Setup's status no longer suggests "Resync" where it is refused.** A backfill that never started, or a failed
+  first copy, has no replica table: the status and the Dive now name the "Start first copy" action for those.
 - **Why a backfill run failed.** `cdc_ops.backfill_runs` has a new `reason` column, NULL unless the run failed,
   that separates failures a later run may get past (such as `stalled` or `infra`) from ones it would meet again
   (such as `generation_failed` or `refused`). The values are in [docs/operations.md](docs/operations.md).

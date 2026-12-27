@@ -1159,7 +1159,9 @@ def test_backfill_states_says_each_tables_state_in_plan_order():
         # chunks past the estimate: the total never reads below the chunks done (the clamp)
         "public.b": dict(copied=False, state="snapshotting", chunks=1200, chunks_total=1000),
         "public.c": dict(copied=False, state="catching_up", chunks=4, chunks_total=4),
-        "public.d": dict(copied=False, state="failed", error="the snapshot is too large."),
+        "public.d": dict(
+            copied=False, state="failed", error="the snapshot is too large.", mirrored=True
+        ),
     }
     states = ra.backfill_states(T6, seen, ["public.f"])
     assert [(s["table"], s["lane"], s["state"]) for s in states] == [
@@ -1185,12 +1187,12 @@ def test_backfill_states_without_a_total_a_reason_or_with_a_replica_wait():
     seen = {
         "public.a": dict(state="snapshotting", chunks=None, chunks_total=None),
         "public.b": dict(state="snapshotting", chunks=3, chunks_total=None),
-        "public.c": dict(state="abandoned", error=None),
+        "public.c": dict(mirrored=True, state="abandoned", error=None),
         "public.d": dict(state="snapshotting", chunks=0, chunks_total=5,
                          run_status="waiting_for_replay"),
         "public.e": dict(state="catching_up", run_status="waiting_past_replay"),
         # a wait on a run of a generation that has ended isn't shown
-        "public.f": dict(state="failed", run_status="waiting_for_primary",
+        "public.f": dict(state="failed", mirrored=True, run_status="waiting_for_primary",
                          error="x.\nTraceback (most recent call last):\n  ..."),
     }  # fmt: skip
     states = ra.backfill_states(T6, seen, [])
@@ -1268,7 +1270,7 @@ def test_status_shows_each_start_tables_backfill_in_the_full_result_only():
     assert out.full["backfill_lines"] == [
         "The backfill is copying the table public.orders: 2 of ~8 chunks.",
         "The backfill of the table public.shared hasn't started yet. If it doesn't start within "
-        'the hour, use the "Resync" action on it.',
+        'the hour, ask the agent to run the "Start first copy" action on it.',
     ]
     # already flagged and still not started: no change to the public body, same lines
     out = _status_with_progress(
@@ -1370,24 +1372,53 @@ def test_backfills_progress_reads_cdc_ops(monkeypatch):
     seen = setup_flight.make_backfills_progress(con)("shop", tables)
     assert seen == {
         "public.a": dict(copied=True, state="snapshotting", chunks=1, chunks_total=5,
-                         run_status=None, error=None),
+                         run_status=None, error=None, mirrored=False),
         "public.b": dict(copied=False, state="snapshotting", chunks=7, chunks_total=6,
-                         run_status=None, error=None),
+                         run_status=None, error=None, mirrored=False),
         "public.c": dict(copied=False, state="failed", chunks=0, chunks_total=9,
-                         run_status="failed", error="the snapshot is too large"),
+                         run_status="failed", error="the snapshot is too large",
+                         mirrored=False),
         "public.d": dict(copied=False, state="snapshotting", chunks=0, chunks_total=None,
-                         run_status="waiting_for_replay", error=None),
+                         run_status="waiting_for_replay", error=None, mirrored=False),
         "public.e": dict(copied=False, state=None, chunks=None, chunks_total=None,
-                         run_status=None, error=None),
+                         run_status=None, error=None, mirrored=False),
     }  # fmt: skip
     assert [s["text"] for s in ra.backfill_states(tables, seen, [])] == [
         "The table public.a is copied.",
         "The backfill is copying the table public.b: 7 of ~7 chunks.",
-        'The backfill of the table public.c failed: the snapshot is too large. Use the "Resync" '
-        "action on it to try again.",
+        "The backfill of the table public.c failed: the snapshot is too large. Ask the agent to "
+        'run the "Start first copy" action on it to try again.',
         "public.d: Waiting for the read replica to replay up to the backfill’s start",
         "The backfill of the table public.e is waiting to start.",
     ]
+
+
+@pytest.mark.parametrize(
+    ("apply_state", "mirrored"),
+    [(None, False), ("not_started", False), ("live", True), ("needs_resync", True)],
+)
+def test_a_failed_backfill_names_the_action_that_applies(monkeypatch, apply_state, mirrored):
+    """Never started or a failed first copy: "Start first copy" (resync_check refuses a table
+    with no replica). With a replica, a failed rebuild or "Start from log" after a failed first
+    copy (the status still says failed): "Resync"."""
+    from cdc_flight.core.setup import read_actions as ra
+    from cdc_flight.deploy import setup_flight
+
+    con, ops = _ops_store_v2()
+    _seed_progress(con, ops)
+    if apply_state:
+        con.execute(
+            f"INSERT INTO {ops}.main.apply_status (source_id, relation_id, schema_name, "
+            "table_name, state) VALUES ('shop', 1, 'public', 'c', ?)",
+            [apply_state],
+        )
+    monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
+    seen = setup_flight.make_backfills_progress(con)("shop", ["public.c"])
+    assert seen["public.c"]["mirrored"] is mirrored
+    (state,) = ra.backfill_states(["public.c"], seen, [])
+    assert state["state"] == "failed"
+    assert ('"Resync"' in state["text"]) is mirrored
+    assert ('"Start first copy"' in state["text"]) is not mirrored
 
 
 def test_backfills_progress_on_an_ops_db_without_detail(monkeypatch):
@@ -1399,7 +1430,7 @@ def test_backfills_progress_on_an_ops_db_without_detail(monkeypatch):
 
     con = duckdb.connect()
     con.execute(f"ATTACH ':memory:' AS {setup_flight.OPS}")
-    for name, cols in ops_schema.BACKFILL.items():
+    for name, cols in {**ops_schema.APPLY, **ops_schema.BACKFILL}.items():
         con.execute(f"CREATE TABLE {setup_flight.OPS}.main.{name} ({cols})")
     _seed_progress(con, setup_flight.OPS, detail=False)
     monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
@@ -1491,7 +1522,7 @@ def test_the_owner_texts_are_the_approved_wording():
     )
     assert read_actions.BACKFILL_UNCONFIRMED.format(table="public.orders") == (
         "The backfill of the table public.orders hasn't started yet. If it doesn't start within "
-        'the hour, use the "Resync" action on it.'
+        'the hour, ask the agent to run the "Start first copy" action on it.'
     )
 
 
