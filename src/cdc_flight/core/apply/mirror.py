@@ -8,18 +8,18 @@ inside the database transaction instead of corrupting a row.
 import json
 from dataclasses import dataclass, field
 
-from cdc_flight.core.adapter import LEGACY, NATIVE, TEXT_TYPES, TYPE_MAPPINGS  # noqa: F401 (core's revision numbers, here for mirror's importers)
+from cdc_flight.core.adapter import NATIVE, TEXT_TYPES, TYPE_MAPPINGS, require_kind  # noqa: F401 (core's revision numbers, here for mirror's importers)
 
 
-def canonical_key(name, value, float_names, *, kind=LEGACY):
+def canonical_key(name, value, float_names, *, kind=None):
     """A key cell's text as the fold groups it (the source kind's TypeMapping.canonical_key;
-    PostgreSQL: a float key's -0 is 0). `kind`: the store's (core passes it; LEGACY, for an
-    outside caller, is PostgreSQL's, as in 0.4.0)."""
+    PostgreSQL: a float key's -0 is 0). `kind`: the store's, required."""
+    require_kind(kind)
     return _types(kind).canonical_key(name, value, float_names)
 
 
 def _types(kind):
-    """The store's kind's type mapping (core.adapter.mapping, the one place LEGACY resolves).
+    """The store's kind's type mapping (core.adapter.mapping).
     `kind` is required (D2 step 4h)."""
     from cdc_flight.core.adapter import mapping
 
@@ -37,9 +37,10 @@ class Column:
     typmod: int
 
 
-def descriptor_columns(descriptor, types=TEXT_TYPES, keys=(), *, kind=LEGACY):
+def descriptor_columns(descriptor, types=TEXT_TYPES, keys=(), *, kind=None):
     """Columns of a stored Relation descriptor (Phase 1 schema_versions JSON), under the
     mirror's type mapping revision; `keys`: the registered key columns; `kind`: the store's."""
+    require_kind(kind)
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
     mapping = _types(kind)
     return [
@@ -48,11 +49,12 @@ def descriptor_columns(descriptor, types=TEXT_TYPES, keys=(), *, kind=LEGACY):
     ]
 
 
-def kept_dtype(stored, incoming, *, kind=LEGACY):
+def kept_dtype(stored, incoming, *, kind=None):
     """A mirror column keeps its stored mirror type when that is its source type's
     revision-1 (text) type: a column added by an older build to a revision-2 mirror stays
     VARCHAR, rather than holding as retyped at the next schema step (so does a source
     retype to a natively mapped type, which goes through type_kept as in revision 1)."""
+    require_kind(kind)
     if stored.dtype != incoming.dtype and stored.dtype == _types(kind).duck_type(
         incoming.type_oid, incoming.typmod, TEXT_TYPES
     ):
@@ -291,7 +293,7 @@ def reconcile(
     closed=False,
     types=TEXT_TYPES,
     hidden=frozenset(),
-    kind=LEGACY,
+    kind=None,
     widen=False,
 ):
     """Return the mirror columns after accepting descriptor, or raise Blocked.
@@ -322,6 +324,7 @@ def reconcile(
     mirror type changes to one the kind's TypeMapping.widen allows is accepted with its new
     type (apply's write then changes the mirror column in place); any other change holds.
     """
+    require_kind(kind)
     value = json.loads(descriptor) if isinstance(descriptor, str) else descriptor
     incoming = [
         c for c in descriptor_columns(value, types, keys, kind=kind) if c.name not in hidden
@@ -521,7 +524,7 @@ class Image:
     commit_ts_us: int = 0
 
 
-def fold(state, events, keys, mirror_names, *, float_keys, soft=False, kind=LEGACY):
+def fold(state, events, keys, mirror_names, *, float_keys, soft=False, kind=None):
     """Fold events (already in commit/ordinal order) into per-key images.
 
     Each event is a dict with commit_lsn, commit_ts_us, op, full_old (the event's
@@ -540,6 +543,7 @@ def fold(state, events, keys, mirror_names, *, float_keys, soft=False, kind=LEGA
     it (its key always);
     a key change's old key is such a delete image carrying the pre-change values.
     """
+    require_kind(kind)
     # Once per call (the fold is the hot path): the store's kind's own function.
     canonical = _types(kind).canonical_key
     for event in events:

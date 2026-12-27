@@ -195,7 +195,9 @@ def test_the_adapter_folds_exactly_as_format_1():
         names = s.mirror_names()
         expected = outcome(lambda: mirror_ref.fold({}, s.v1(), s.keys, names))
         actual = outcome(
-            lambda: mirror2.fold({}, s.v2(), s.keys, names, s.descriptors(), float_keys=frozenset())
+            lambda: mirror2.fold(
+                {}, s.v2(), s.keys, names, s.descriptors(), float_keys=frozenset(), kind="postgres"
+            )
         )
         assert actual == expected, seed
         seen[expected[0]] += 1
@@ -241,7 +243,13 @@ DESCRIPTORS = {(RELATION, "v1"): ("c0", "c1")}
 def test_malformed_events_are_rejected(fields):
     with pytest.raises(Malformed):
         mirror2.fold(
-            {}, [event(**fields)], ("c0",), ["c0", "c1"], DESCRIPTORS, float_keys=frozenset()
+            {},
+            [event(**fields)],
+            ("c0",),
+            ["c0", "c1"],
+            DESCRIPTORS,
+            float_keys=frozenset(),
+            kind="postgres",
         )
 
 
@@ -264,6 +272,7 @@ def test_a_missing_descriptor_is_never_guessed():
             ["c0", "c1"],
             DESCRIPTORS,
             float_keys=frozenset(),
+            kind="postgres",
         )
 
 
@@ -276,6 +285,7 @@ def test_truncate_blocks_without_a_descriptor():
             ["c0"],
             {},
             float_keys=frozenset(),
+            kind="postgres",
         )
     assert exc.value.state == "needs_resync" and exc.value.commit_lsn == 5
 

@@ -188,4 +188,4 @@ def test_every_production_fold_call_passes_float_keys():
     for name, line, call in calls:
         assert "float_keys=" in call.split(")\n")[0] or "float_keys=" in call[:300], (name, line)
     with pytest.raises(TypeError):
-        mirror.fold({}, [], ("id",), ["id"])  # no default
+        mirror.fold({}, [], ("id",), ["id"], kind="postgres")  # no default
