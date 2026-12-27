@@ -66,6 +66,9 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 - **A new action, "Cancel queued rebuilds"**, cancels the table rebuilds in a source's rebuild queue, including
   one that is running, which stops within a chunk. A source uses the queue only once its backfill and apply
   Flights run a release that has it; until then the action says so and changes nothing.
+- **With the rebuild queue, "Resync next queued table" queues every table that needs a resync** (except
+  insert-only ones) at once, and a few rebuild at a time. Without the queue it resyncs one table per use, as
+  before.
 - **With the rebuild queue, the Setup Flight's start queues the first copies** instead of splitting the tables
   into two lanes. A backfill run that doesn't start loses nothing, and a source can have more tables than the
   lanes could hold.
