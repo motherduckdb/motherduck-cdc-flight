@@ -176,8 +176,8 @@ QUEUE_REASONS = {
     ),
     "copy_too_long": (
         "the copy can't finish within one run",
-        'use the table\'s "Start from log" action instead, or give the backfill Flight a longer max '
-        "runtime in your deploy file",
+        'for an insert-only table, use its "Start from log" action instead; for any other, '
+        "give the backfill Flight a longer max runtime in your deploy file",
     ),
     "kept_table_in_way": (
         "a kept table in the mirror has the same name",
