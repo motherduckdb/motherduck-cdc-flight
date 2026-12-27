@@ -47,24 +47,23 @@ class Component:
     problems: tuple = ()
 
 
-# A Planned's action.
+# A PlannedStep's action.
 UNCHANGED, UPDATE, CREATE, BLOCKED = "unchanged", "update", "create", "blocked"
 
 
 @dataclasses.dataclass(frozen=True)
-class Planned:
+class PlannedStep:
     """What an upgrade would do to a component. `reason` and `changes` hold no id, route or
     value of a file or secret."""
 
     action: str  # UNCHANGED, UPDATE, CREATE, BLOCKED or UNKNOWN
     reason: str | None = None  # why it is blocked or unknown
     content: str | None = None  # sha256 of what this tool would deploy
-    # The live Flight the plan was made against: its current_version and a fingerprint.
+    # The live state the plan was made against, name -> value: a name says what moved.
     before: dict | None = None
-    flight_id: str | None = None
+    id: str | None = None  # the live Flight or Dive
     dependents: tuple | None = None
     changes: tuple = ()
-    visibility: str | None = None  # Setup: what the installation file intends
 
 
 def before(summary, observed):
@@ -72,7 +71,7 @@ def before(summary, observed):
     deploy_flights.observed(), so a change inside a field that already differs still shows."""
     canonical = json.dumps(observed, sort_keys=True, separators=(",", ":"), default=str)
     return dict(
-        current_version=summary.get("current_version"),
+        current_version=str(summary.get("current_version")),
         fingerprint=hashlib.sha256(canonical.encode()).hexdigest(),
     )
 

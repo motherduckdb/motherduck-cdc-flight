@@ -335,7 +335,7 @@ def test_a_commit_built_setup_flight_is_said():
 
 
 def plan_setup(md, version="0.6.1", package=None):
-    return setup_cli.planned(md, package or version, version, visibility="owner")
+    return setup_cli.planned(md, package or version, version)
 
 
 def test_planned_setup_by_content_never_bootstrap():
@@ -343,8 +343,8 @@ def test_planned_setup_by_content_never_bootstrap():
     fid = setup_deployed(md, version="0.6.1")
     md.freeze()
     same = plan_setup(md)
-    assert (same.action, same.flight_id, same.visibility) == ("unchanged", fid, "owner"), same
-    assert same.content and same.before["current_version"] == 1 and same.changes == ()
+    assert (same.action, same.id) == ("unchanged", fid), same
+    assert same.content and same.before["current_version"] == "1" and same.changes == ()
     newer = plan_setup(md, version="0.7.0")
     assert newer.action == "update" and "source_code" in newer.changes, newer
     assert newer.before == same.before and newer.content != same.content
@@ -377,7 +377,7 @@ def test_planned_notifier(tmp_path):
     source_flight(md, "billing", fid)
     md.freeze()
     same = dn.planned(md, nf)
-    assert (same.action, same.dependents, same.flight_id) == ("unchanged", ("billing",), fid)
+    assert (same.action, same.dependents, same.id) == ("unchanged", ("billing",), fid)
     md.flights_[fid]["summary"]["schedule_cron"] = "*/10 * * * *"
     moved = dn.planned(md, nf)
     assert (moved.action, moved.changes) == ("update", ("schedule",))

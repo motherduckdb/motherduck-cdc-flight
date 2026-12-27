@@ -380,13 +380,13 @@ def problems(found):
 
 
 def planned(md, nf):
-    """What applying the notifier file would do (inspection.Planned): plan()'s step, blocked or
+    """What applying the notifier file would do (inspection.PlannedStep): plan()'s step, blocked or
     unknown where plan(), which looks by name, can't be trusted. Read only."""
     found = inspect(md, nf)
 
     def result(action, reason=None, **more):
-        return inspection.Planned(
-            action, reason, flight_id=found.flight_id, dependents=found.dependents, **more
+        return inspection.PlannedStep(
+            action, reason, id=found.flight_id, dependents=found.dependents, **more
         )
 
     flight = "the notifier Flight"

@@ -193,22 +193,17 @@ def against_release(flight, sha, version):
     return (theirs > ours) - (theirs < ours)
 
 
-def planned(md, package, version, visibility=None, database="cdc_ops"):
+def planned(md, package, version, database="cdc_ops"):
     """What an upgrade to `package` (a release X.Y.Z of `version`, or a merged commit) would do
-    to the Setup Flight (inspection.Planned). Read only: never bootstrap. `visibility`: the
-    installation file's, carried for the approval."""
+    to the Setup Flight (inspection.PlannedStep). Read only: never bootstrap, so the share and
+    its visibility are never touched."""
     from cdc_flight.deploy import baked_changes, deploy_flights, inspection, setup_flight
 
     found = inspect(md, database)
 
     def result(action, reason=None, **more):
-        return inspection.Planned(
-            action,
-            reason,
-            flight_id=found.flight_id,
-            dependents=found.dependents,
-            visibility=visibility,
-            **more,
+        return inspection.PlannedStep(
+            action, reason, id=found.flight_id, dependents=found.dependents, **more
         )
 
     flight = 'the "Setup" Flight'
