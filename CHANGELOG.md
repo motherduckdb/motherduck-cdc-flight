@@ -54,6 +54,9 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 - **New command: `cdc-flight-doctor`.** It prints one source's state from MotherDuck (open alerts, latest
   runs, tables that aren't live, rebuilds and release levels) and says what it couldn't check. It changes
   nothing and needs no PostgreSQL connection ([docs/operations.md](docs/operations.md)).
+- **A new action, "Cancel queued rebuilds"**, cancels table rebuilds waiting in the rebuild queue. A source
+  uses the queue only once its backfill and apply Flights run a release that has it; until then the action says
+  so and changes nothing.
 
 ## 0.5.3
 

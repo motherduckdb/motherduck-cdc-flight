@@ -7,10 +7,11 @@ from types import SimpleNamespace
 import pytest
 from test_action_flight import Trigger, dry, go, mirror_sql, rel
 from test_backfill import populated  # noqa: F401 (fixture)
-from test_backfill_worker import SELF_ID, CommandConnection, Flight
+from test_backfill_worker import SELF_ID, CommandConnection, Flight, ask
 
 from cdc_flight import cli
 from cdc_flight.core.apply.apply import Apply
+from cdc_flight.core.backfill import queue_spec
 from cdc_flight.core.ops import ops_apply
 
 pytestmark = pytest.mark.postgres
@@ -47,20 +48,25 @@ def test_the_run_an_action_starts_claims_its_request(flight, monkeypatch, action
     env = dict(action=action)
     if action != "resync-all":
         env["table"] = table
-    if action != "start-snapshot":
+    before = []
+    if action != "start-snapshot":  # a table with a first copy, which then needs a resync
+        ask(runs.backfill, table, batch="first")
+        runs.run(dict(queue_spec.WORKER_CONFIG))
+        runs.drain()
+        assert runs.requests() == [("big", "complete")]
+        before = runs.requests()
         mirror_sql(
             h,
-            "INSERT OR REPLACE INTO {m}apply_state "
-            "(relation_id,schema_name,table_name,state,held_since) "
-            "VALUES (?,?,'big','needs_resync',current_timestamp)",
-            [rel(h, table), source.schema],
+            "UPDATE {m}apply_state SET state='needs_resync',held_since=current_timestamp "
+            "WHERE relation_id=?",
+            [rel(h, table)],
         )
     if action == "resync":
         env["expected_state"] = "needs_resync"
     trigger = Trigger()
     out = go(h, trigger=trigger, run_id=str(uuid.uuid4()), preview_id=dry(h, **env), **env)
     assert out["status"] == "done", out
-    assert runs.requests() == [("big", "queued")]
+    assert runs.requests() == before + [("big", "queued")]
     [(_, config)] = trigger.calls
     start_backfill(runs, config, monkeypatch)
-    assert runs.requests() == [("big", "running")]
+    assert runs.requests() == before + [("big", "running")]
