@@ -124,7 +124,7 @@ All in `<source>_mirror._cdc`, created by `queue.initialize`:
 | `running` | A worker holds its claim. |
 | `retry_wait` | A run stopped for a reason that may clear; eligible again after a back-off. |
 | `cancelling` | Cancel asked while a worker holds it. |
-| `blocked` | A failure or refusal that repeats. Asking again queues it afresh. |
+| `blocked` | A failure or refusal that repeats. Asking again queues it afresh; a blocked request that is over is closed (below). |
 | `complete`, `cancelled` | Closed; deleted after 30 days. |
 
 ### Claims and slots
@@ -136,7 +136,17 @@ its own. The claim has a token and expires after 15 minutes unless renewed. A sl
 `[backfill] concurrency` (1 to 4, default 2) limits them, and one append snapshot runs at a
 time. A claim also closes what no longer needs a rebuild, and adopts an active generation that
 has had no request and no writes for 30 minutes. The generation records its request in the
-transaction that creates it, so a cancel that wins first leaves nothing behind.
+transaction that creates it, so a cancel that wins first leaves nothing behind. A generation
+that can't be ended (its staging table won't drop) records why on its request and is skipped, so
+the other tables are still claimed; a run with nothing else to claim fails with that error.
+
+### Blocked requests that are over
+
+A blocked request is closed by the queue, whatever the owner did (`queue._over`): its table is
+no longer replicated or it is from an earlier epoch (`cancelled`), or another action has copied
+the table since it was asked ("Start from log", a run by hand): `complete` when that copy has the
+asked types, else `cancelled` as superseded. A held table's request stays. A claim applies this,
+and so does apply after each run, which needs no worker unless a generation is still to be ended.
 
 ### Workers
 
@@ -146,7 +156,7 @@ hand is enqueued first. A run with no table is a chain's
 successor (`CDC_BACKFILL_REQUEST`) or a new worker (`queue_spec.WORKER_CONFIG`, which a caller
 that has enqueued passes); any other is refused. A worker starts
 another when a slot is free and a request is waiting, once it has connected to the source: one
-that can't starts nothing. `CDC_BACKFILL_QUEUE` from an older
+that can't starts nothing. A copy that then fails or is refused still starts one. `CDC_BACKFILL_QUEUE` from an older
 release's run is imported as requests.
 
 ### Outcomes

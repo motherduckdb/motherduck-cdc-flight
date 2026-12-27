@@ -38,7 +38,9 @@ TRANSITIONS: Mapping[str, Transition] = {
     "renew": Transition(("running",), "running"),
     "wait": Transition(("running", "queued"), "retry_wait"),
     "block": Transition(("queued", "retry_wait", "running"), "blocked"),
-    "complete": Transition(("queued", "retry_wait", "running", "cancelling"), "complete"),
+    "complete": Transition(
+        ("queued", "retry_wait", "running", "blocked", "cancelling"), "complete"
+    ),
     # A cancel that may still have to stop a worker, then its end.
     "cancel": Transition(("queued", "retry_wait", "running", "blocked"), "cancelling"),
     "cancelled": Transition(LIVE, "cancelled"),
@@ -59,6 +61,18 @@ def check(event: str, state: str) -> State:
 
 # generations.failure_code -> what it does to the request. Anything else blocks it.
 RETRY_ONCE = frozenset({"copy_interrupted", "connection_lost"})
+# The source had no free replication slot or walsender for an append copy's temporary slot.
+# One may free up (another copy ending), so it waits once, then blocks.
+NO_FREE_SLOT = "no_free_slot"
+# How every one of the source adapter's texts for it begins.
+NO_FREE_SLOT_TEXT = "no free replication slot"
+
+
+def failure_code(refusal: str, default: str) -> str:
+    """The code of a source refusal's text."""
+    return NO_FREE_SLOT if NO_FREE_SLOT_TEXT in refusal else default
+
+
 EPOCH_CHANGED = "epoch_changed"
 TABLE_REMOVED = "table_removed"
 OBSOLETE = frozenset({EPOCH_CHANGED, TABLE_REMOVED})
@@ -76,6 +90,8 @@ def after_failure(code: str | None, failures: int) -> tuple[str, int]:
     failures += 1
     if code in OBSOLETE:
         return "cancelled", failures
+    if code == NO_FREE_SLOT and failures < 2:
+        return "wait", failures
     if code in RETRY_ONCE and failures < 2:
         return "requeue", failures
     return "block", failures
@@ -100,6 +116,7 @@ FAILURE_CODES = frozenset(
         "row_security",
         "copy_too_long",
         "kept_table_in_way",
+        NO_FREE_SLOT,
         "retention_expired",
         NO_PROGRESS,
         "other",
@@ -108,6 +125,8 @@ FAILURE_CODES = frozenset(
 
 # A request that runs this many lost or unexplained runs with no progress is given up.
 MAX_ATTEMPTS = 5
+# The one wait for a free replication slot.
+NO_SLOT_WAIT_SECONDS = 300
 # Every retry_wait backs off through these (the last repeats); progress resets the step.
 BACKOFF_S: tuple[int, ...] = (60, 300, 900, 3600)
 

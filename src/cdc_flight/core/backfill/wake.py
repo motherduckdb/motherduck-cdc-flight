@@ -77,6 +77,9 @@ def after_apply(con, config, database, flight_id, run_flight) -> None:
         if not queue.enabled(store):
             return
         read = queue.read_for_wake(store)
+        if read.over:
+            queue.close_over(store)
+            read = queue.read_for_wake(store)
     except Exception as exc:
         emit(event="queue_wake_failed", step="read", error=type(exc).__name__)
         return
