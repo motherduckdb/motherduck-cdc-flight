@@ -126,6 +126,27 @@ def test_workers_that_claim_and_fail_before_any_rows_keep_the_wait(store, woken)
     assert wake_row(store) == (2,) and woken() == []
 
 
+def test_a_half_copied_table_that_keeps_failing_keeps_the_wait(store, woken):
+    """Rows from an earlier run aren't movement: only what changed since the claim is."""
+    ask(store, "public.a")
+    woken()
+    taken = claim(store)
+    store.generation(taken.relation_id, "g1", lease=True, chunks=3)
+    assert queue.link(store, taken, "g1")
+    queue.retry(store, taken, reason_code="stalled")  # these rows did land
+    assert wake_row(store) == (0,)
+    for count in (1, 2):
+        age_wake(store, 3600)
+        assert len(woken()) == 1
+        store.execute("UPDATE {m}generations SET expires_at=NULL")
+        store.due(1)
+        again = claim(store)
+        assert again.generation_id == "g1"
+        assert queue.renew(store, again, limit=2)
+        queue.retry(store, again, reason_code="OperationalError")
+        assert wake_row(store) == (count,), count
+
+
 @pytest.mark.parametrize("step", ["renew", "retry", "complete"])
 def test_a_backfill_that_moves_resets_the_wait(store, woken, step):
     ask(store, "public.a")
