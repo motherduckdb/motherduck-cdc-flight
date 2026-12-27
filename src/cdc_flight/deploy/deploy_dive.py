@@ -344,7 +344,9 @@ class ActionFlight:
 
     command: str
     flight_id: str
-    mapped_by: str  # "registry" (cdc_ops.flights) or "bundle" (ids injected into the Dive)
+    # "registry" (cdc_ops.flights), "bundle" (ids injected into the live Dive) or "given"
+    # (ids a deploy would inject: its --flights)
+    mapped_by: str
     state: str
     owner: str | None = None
     inputs: tuple | None = None  # the action inputs the Flight declares, sorted
@@ -363,6 +365,7 @@ class DiveInspection:
     user: str
     dive_ids: tuple = ()
     found_by: str = "title"  # a Dive of this title; nothing ties it to this installation
+    version: int | None = None  # the live Dive's current version
     owner: str | None = None
     owner_matches: bool | None = None  # its owner is the expected one (--apply doesn't check)
     description: str | None = None
@@ -463,7 +466,9 @@ def _live_dive(con, title):
     if len(rows) != 1:
         return {"state": AMBIGUOUS if rows else ABSENT, "dive_ids": ids}
     dive, version = literal(ids[0]), int(rows[0][3])
-    out = dict(state=PRESENT, dive_ids=ids, owner=rows[0][1], description=rows[0][2])
+    out = dict(
+        state=PRESENT, dive_ids=ids, owner=rows[0][1], description=rows[0][2], version=version
+    )
     try:
         content = con.execute(f"SELECT content FROM MD_GET_DIVE(id := {dive}::UUID)").fetchone()[0]
         out.update(live_fingerprint=fingerprint(content), bundle_flights=bundle_flights(content))
@@ -516,12 +521,18 @@ def inspect(con, *, title, database, share, expect_user, flights=None):
                 inspect_flight(con, command, flight, "registry", expect_user)
                 for command, flight in sorted(kinds.items())
             )
-        for source, kinds in injected.items():
-            if source not in registered:
-                sources[source] = tuple(
-                    inspect_flight(con, FLIGHT_KINDS[kind], flight, "bundle", expect_user)
-                    for kind, flight in sorted(kinds.items())
-                )
+        # a source without rows runs the live Dive's ids now, and the given ones once deployed
+        for source in sorted(set(injected) | set(flights or {})):
+            if source in registered:
+                continue
+            mapped = {(kind, i): "bundle" for kind, i in injected.get(source, {}).items()}
+            mapped.update(
+                {(kind, i): "given" for kind, i in (flights or {}).get(source, {}).items()}
+            )
+            sources[source] = tuple(
+                inspect_flight(con, FLIGHT_KINDS[kind], flight, by, expect_user)
+                for (kind, flight), by in sorted(mapped.items())
+            )
         dropped = tuple(sorted(set(injected) - set(registered) - set(flights or {})))
     return DiveInspection(
         user=user,
@@ -550,7 +561,11 @@ def _flight_problems(add, unchecked, source, flight, owner):
         unchecked(f"{code}:unreadable", f"couldn't read {what}")
         return
     if flight.state == ABSENT:
-        named = "cdc_ops records" if flight.mapped_by == "registry" else "the Dive's source names"
+        named = {
+            "registry": "cdc_ops records",
+            "bundle": "the Dive's source names",
+            "given": "the --flights file names",
+        }[flight.mapped_by]
         add(
             f"{code}:absent",
             inspection.PROBLEM,
@@ -666,6 +681,140 @@ def problems(found):
         if found.state == PRESENT:
             add("ok", inspection.OK, "the Dive and its action Flights were read and agree")
     return tuple(out)
+
+
+def _digest(value):
+    return fingerprint(json.dumps(value, sort_keys=True, separators=(",", ":"), default=list))
+
+
+def _blocker(found, upgrading):
+    """(action, reason) where the Dive can't be planned over `found`, else None. Only the
+    Flights a deploy would run count: the live Dive's own ids are replaced by it. A source in
+    `upgrading` takes this release's inputs before the Dive is deployed."""
+    runs = [
+        (
+            source,
+            flight,
+            'the "Setup" Flight'
+            if source == ORG_WIDE
+            else f"source {source}'s {flight.command} Flight",
+        )
+        for source, entries in sorted((found.sources or {}).items())
+        for flight in entries
+        if flight.mapped_by != "bundle"
+    ]
+    # an unread Flight first: a blocked one mustn't hide that the plan is incomplete
+    for _, flight, what in runs:
+        if flight.state == UNKNOWN:
+            return inspection.UNKNOWN, f"couldn't read {what}"
+    for source, flight, what in runs:
+        if flight.state == ABSENT:
+            return inspection.BLOCKED, f"MotherDuck doesn't list {what}"
+        if flight.owner != found.user:
+            return inspection.BLOCKED, f"{what} isn't the Dive owner's"
+        if flight.other_run_grantees:
+            return inspection.BLOCKED, f"others are granted RUN on {what}"
+        if (flight.missing or flight.extra) and source not in upgrading:
+            return (
+                inspection.BLOCKED,
+                f"{what} takes other action inputs than this release's Dive sends, and "
+                "this plan doesn't upgrade it",
+            )
+    lost = sorted(set(found.dropped or ()) - set(upgrading))
+    if lost:
+        return (
+            inspection.BLOCKED,
+            "deploying the Dive would remove the action buttons of " + ", ".join(lost),
+        )
+    return None
+
+
+def planned(con, *, title, database, share, expect_user, flights=None, upgrading=frozenset()):
+    """What an upgrade to this release would do to the Dive (inspection.PlannedStep), read
+    only. `upgrading`: the sources ("*" for the Setup Flight) the same plan moves to this
+    release before the Dive; their input differences don't block, and `before` leaves their
+    Flights to their own steps. `content` covers the source, description and share this
+    release would deploy."""
+    found = inspect(
+        con,
+        title=title,
+        database=database,
+        share=share,
+        expect_user=expect_user,
+        flights=flights,
+    )
+    dependents = None
+    if found.sources is not None:
+        dependents = tuple(sorted(set(found.sources) - {ORG_WIDE}))
+    dive = found.dive_ids[0] if len(found.dive_ids) == 1 else None
+
+    def result(action, reason=None, **more):
+        return inspection.PlannedStep(action, reason, id=dive, dependents=dependents, **more)
+
+    if found.state == UNKNOWN:
+        return result(inspection.UNKNOWN, "couldn't read the Dive as its owner")
+    if found.state == AMBIGUOUS:
+        return result(inspection.BLOCKED, "more than one Dive has the Dive's title")
+    if found.state == ABSENT:
+        return result(
+            inspection.BLOCKED,
+            "there is no Dive of that title: create it with `cdc-flight-deploy dive`",
+        )
+    if not SHARE.fullmatch(share) or share.split("/")[1] != database:
+        return result(inspection.BLOCKED, "the share isn't one named after the status database")
+    if found.rendered_fingerprint is None:
+        return result(inspection.UNKNOWN, "this install can't build the Dive")
+    if found.owner_matches is False:
+        return result(inspection.BLOCKED, "the Dive of that title is another user's")
+    unread = [
+        name
+        for name, value in (
+            ("its owner", found.owner_matches),
+            ("its source", found.live_fingerprint),
+            ("its share", found.share),
+            ("its action Flights", found.sources),
+        )
+        if value is None
+    ]
+    if found.registry == UNKNOWN:
+        unread.append("cdc_ops.flights")
+    if unread:
+        return result(inspection.UNKNOWN, "couldn't read " + ", ".join(unread))
+    target = description()
+    own = [
+        (source, flight)
+        for source, entries in sorted(found.sources.items())
+        for flight in entries
+        if source not in upgrading
+    ]
+    more = dict(
+        content=_digest([found.rendered_fingerprint, target, _digest(share)]),
+        before=dict(
+            current_version=str(found.version),
+            source=found.live_fingerprint,
+            owner=_digest(found.owner),
+            share=_digest(found.share),
+            description=_digest(found.description),
+            mappings=_digest([(s, f.command, f.flight_id, f.mapped_by) for s, f in own]),
+            inputs=_digest(
+                [(s, f.command, f.inputs, f.owner, f.other_run_grantees) for s, f in own]
+            ),
+        ),
+    )
+    blocked = _blocker(found, upgrading)
+    if blocked:
+        # nothing to approve over a Flight that couldn't be read
+        return result(*blocked, **({} if blocked[0] == inspection.UNKNOWN else more))
+    changes = tuple(
+        name
+        for name, differs in (
+            ("source", found.live_fingerprint != found.rendered_fingerprint),
+            ("description", found.description != target),
+            ("share", found.share != share),
+        )
+        if differs
+    )
+    return result(inspection.UPDATE if changes else inspection.UNCHANGED, changes=changes, **more)
 
 
 def token():
