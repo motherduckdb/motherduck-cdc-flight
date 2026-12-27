@@ -41,6 +41,8 @@ share = "<existing share reference>"
   `inspect-only` (report it, never change it) and `managed`. An omitted table says nothing
   about the component: it is never created, deleted or disabled.
 - A managed notifier needs `file`; a managed Dive needs `title` and `share`.
+- `[dive] remove_buttons = ["orders:delete-source"]` accepts that an upgrade removes those
+  action buttons from the Dive; without it, planning the Dive blocks and names them.
 - Relative paths are relative to the descriptor's directory.
 - It holds secret names only. A line that looks like a credential is refused, comments
   included.

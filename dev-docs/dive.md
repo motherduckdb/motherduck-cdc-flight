@@ -94,7 +94,10 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   owner doesn't list that owner's Dive. `deploy_dive.problems` turns the result into report lines (`inspection.Problem`, codes starting `dive:`),
   which name sources and commands, never a share, Flight id or user. `deploy_dive.planned` is the Dive's
   step of an installation upgrade (`inspection.PlannedStep`): unchanged, update (naming source,
-  description or share), blocked where the deploy would refuse or remove buttons, or unknown.
+  description or share), blocked where the deploy would refuse, or unknown. It compares the
+  action buttons shown now with those shown after the upgrade (a source upgraded first shows
+  only what its step registers), blocks on any lost one unless the installation file's
+  `[dive] remove_buttons` names it, and names each in `changes`.
   The sources the same plan upgrades first don't block on their inputs. No command prints either
   yet; `--apply` keeps its own
   checks, which cover the source Flights' rows and `--flights`.
