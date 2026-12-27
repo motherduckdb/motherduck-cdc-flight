@@ -448,3 +448,6 @@ row.
 ([releases.md](releases.md)), this version has a manifest, committed manifests are frozen, the
 tier table matches them, and `scripts/release_manifest.py` writes once and names what differs.
 The release workflow checks the tag's manifest against the built wheel.
+`test_deploy_release_facts.py`: a deploy of an older release takes its commands, settings,
+defaults, Owner fields and levels from that release's facts; `test_record_releases_writes_the_levels_in_the_sources_change_log`
+fails if the deploy records this code's level instead, per command.

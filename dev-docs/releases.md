@@ -3,8 +3,19 @@
 A Flight installs one release of the package (its pin). A deploy tool may be newer than that
 release, so what it needs to know about the release is data, not the tool's own code.
 
-The tools don't read the manifests yet: an installed tool still deploys only its own release
-(`deploy/origin.py`).
+A source deploy takes its facts from `manifest.facts(pin)`: the release's committed manifest
+when the tool is installed, else the running code (a checkout deploy is of the commit it has
+checked out). An installed tool still deploys only its own release (`deploy/origin.py`).
+
+## What a deploy takes from the release
+
+The Flights and their order, dependencies, config keys, Owner fields, bake settings and their
+defaults, Flight Explainer charts, package extras, and the release levels it records
+(`record_releases`). A setting the source file doesn't state stays unstated, so the release's
+own default applies; a stated value is baked when it differs from that default; a setting or
+value the release doesn't have is refused. The deploy tool's own code still computes the
+values (the source type's spec), filtered to what the release has. The tool's version is not
+in the plan digest; the rendered Flights are.
 
 ## The stub contract
 

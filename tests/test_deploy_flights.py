@@ -878,7 +878,7 @@ def test_record_releases_writes_the_levels_in_the_sources_change_log(monkeypatch
         log_readers=list(releases.LOG_READERS),
         levels={c: releases.STAMP[c] - 1 for c in releases.LOG_READERS},
     )
-    rows = [dict(command=c, id=f"id-{c}") for c in ("apply", "backfill", "preflight")]
+    rows = [dict(command=c, id=f"id-{c}") for c in (*releases.LOG_READERS, "preflight")]
     assert md.record_releases("shop", rows, release) == "skipped:no_store"  # no schema, no table
     con.execute('CREATE SCHEMA cdc_internal."shop"')
     con.execute(TABLES["releases"].replace("{s}", 'cdc_internal."shop".'))
@@ -886,10 +886,9 @@ def test_record_releases_writes_the_levels_in_the_sources_change_log(monkeypatch
     got = con.execute(
         'SELECT command,keyless_guard,flight_id FROM cdc_internal."shop".releases ORDER BY 1'
     ).fetchall()
-    assert got == [
-        ("apply", releases.STAMP["apply"] - 1, "id-apply"),
-        ("backfill", releases.STAMP["backfill"] - 1, "id-backfill"),
-    ]  # preflight is unstamped: skipped
+    assert got == sorted(
+        (c, releases.STAMP[c] - 1, f"id-{c}") for c in releases.LOG_READERS
+    )  # preflight is unstamped: skipped
     con.execute('DELETE FROM cdc_internal."shop".releases')
 
     original = releases.record_deployed
