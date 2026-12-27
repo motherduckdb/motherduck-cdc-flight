@@ -47,6 +47,19 @@ form; `cdc-flight-deploy` refuses it.
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to 0.6.1
+
+From 0.6.0, in this order. Sources can be upgraded one at a time, with nothing paused. It changes the Flight charts,
+one `next_steps` text of "add", and the operations Dive's Agent guide and Help tab; nothing on the source database.
+From 0.5.3, follow the 0.6.0 steps below with this release's `cdc-flight-deploy`.
+
+1. **Plan and apply each source** with this release's `cdc-flight-deploy`.
+2. **Upgrade the org's "Setup" Flight,** if it has one, with `cdc-flight-deploy setup bootstrap`.
+3. **Redeploy the operations Dive** (`cdc-flight-deploy dive --share md:_share/cdc_ops/<id> --expect-user <owner>
+   --apply`).
+
+The notifier doesn't change.
+
 ### Upgrading to 0.6.0
 
 From 0.5.3, in this order. Sources can be upgraded one at a time, with nothing paused.

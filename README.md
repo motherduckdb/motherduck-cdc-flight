@@ -37,13 +37,13 @@ ingest, apply and backfill Flights (secret, config, schedules, chaining and size
 recommended for ingest and apply), see [docs/flights.md](docs/flights.md):
 
 For a published release, check out its tag and build with the same version. For example,
-`git fetch origin --tags && git switch --detach v0.6.0`, then `uv sync --dev` and use
-`--package 0.6.0`.
+`git fetch origin --tags && git switch --detach v0.6.1`, then `uv sync --dev` and use
+`--package 0.6.1`.
 
 ```sh
-git fetch origin --tags && git switch --detach v0.6.0
+git fetch origin --tags && git switch --detach v0.6.1
 uv sync --dev
-for c in preflight ingest apply backfill; do uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.6.0; done
+for c in preflight ingest apply backfill; do uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.6.1; done
 ```
 
 For a remote source, add `--pg-ca rds-global` to the PostgreSQL Flights (preflight, ingest, backfill) to force `verify-full`
