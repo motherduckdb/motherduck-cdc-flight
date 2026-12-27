@@ -51,18 +51,24 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   the last 7 days'.
 - **A new digest alert, `schema_followed`:** one line per followed schema change.
 - **The notifier changes in this release.** The `cdc_ops` tables gain two columns (`ingest_runs.wal_lsn` and
-  `backfill_runs.reason`) and a table (`schema_changes`), and the notifier's bundled schema changes with them. So after
+  `backfill_runs.reason`) and two tables (`schema_changes` and `backfill_requests`), and the notifier's bundled schema changes with them. So after
   upgrading the Flights, **redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows
   `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page`,
-  `replica_feedback_off` and `schema_followed` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
+  `replica_feedback_off`, `schema_followed`,
+  `backfill_blocked`, `backfill_not_progressing` and `backfill_queue_stuck` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
 - **duckdb 2.0.1.** The package now requires duckdb 2.0.1 (it pinned 1.5.6), and the notifier pins it too. Plan and
   apply each source with this release's `cdc-flight-deploy`, redeploy the notifier, and upgrade the org's "Setup"
   Flight (`cdc-flight-deploy setup bootstrap`). Sources can be upgraded one at a time, with nothing paused; see
   [docs/upgrading.md](docs/upgrading.md#upgrading-to-060-duckdb-201).
 - **New command: `cdc-flight-doctor`.** It prints one source's state from MotherDuck (open alerts, latest
-  runs, tables that aren't live, rebuilds, release levels, and deployed Flights that changed since their
+  runs, tables that aren't live, rebuilds, why a backfill run failed, release levels, and deployed Flights that changed since their
   deploy) and says what it couldn't check. It changes
   nothing and needs no PostgreSQL connection ([docs/operations.md](docs/operations.md)).
+- **A rebuild queue.** Once a source uses it, "Resync", "Start first copy" and adding a table store the
+  rebuild before anything starts, so a failed start or a lost run doesn't drop it: a few tables rebuild at a
+  time, the apply Flight restarts waiting work, and a rebuild that fails in a way that would repeat waits for
+  you with the reason. `cdc_ops.backfill_requests` holds each one, `cdc-flight-doctor` and the Dive show them,
+  and three new alerts cover them: `backfill_blocked`, `backfill_not_progressing` and `backfill_queue_stuck`.
 - **A new action, "Cancel queued rebuilds"**, cancels the table rebuilds in a source's rebuild queue, including
   one that is running, which stops within a chunk. A source uses the queue only once its backfill and apply
   Flights run a release that has it; until then the action says so and changes nothing.
