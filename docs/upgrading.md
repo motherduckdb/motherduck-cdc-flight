@@ -66,6 +66,11 @@ Steps that a store or a source created by an earlier version needs before or aft
   declare, so every table action from the Dive would fail. The Dive serves one release of the table-action
   Flight at a time.
 
+### Upgrading to 0.6.0: renamed labels
+
+The "Resync next queued table" action is now called "Resync tables that need it". It does the same, and
+`resync-all` is unchanged. The Dive's table status "Queued" is now "Rebuild pending". Only the labels changed.
+
 ### Upgrading to 0.6.0: duckdb 2.0.1
 
 This release requires duckdb 2.0.1. Plan and apply each source with this release's `cdc-flight-deploy`, redeploy the

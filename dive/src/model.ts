@@ -188,7 +188,7 @@ export const historyLine = (action: string, actor: string, verb: string, status:
   if (started) return status === 'done' ? started.done : started.other;
   return `${who(actor)} ${verb}`;
 };
-const ACTION_LABEL: Record<string, string> = { resync: 'Resync', add: 'Enable', 'resync-all': 'Resync next queued table', 'recover-slot': 'Recover slot', pause: 'Pause' };
+const ACTION_LABEL: Record<string, string> = { resync: 'Resync', add: 'Enable', 'resync-all': 'Resync tables that need it', 'recover-slot': 'Recover slot', pause: 'Pause' };
 
 /** The time left before a date, coarse ("9 h", "6 d"). */
 const left = (s: number | null) => (s == null ? null : formatAge(Math.max(0, s)).replace(/ \d+ (min|h)$/, ''));
@@ -229,7 +229,7 @@ export function details(t: TableRow, tz?: string): { why: string; since: string 
       // drill3 batch (the user's approved wording, 2026-12-16)
       return { why: 'Waiting for its first copy', since: '' };
     case 'queued':
-      if (t.req_state !== 'queued') return { why: 'Queued for rebuild', since: '' };
+      if (t.req_state !== 'queued') return { why: 'Waiting for a rebuild', since: '' };
       return { why: `Queued (${formatInt(t.queue_ahead ?? 0)} ahead)`, since: '' };
     case 'retry_wait':
       return { why: 'Waiting to retry', since: '' };
@@ -570,6 +570,9 @@ export const lastSuccessLine = (at_s: number | null | undefined, every: string, 
 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
+/** A status's words in a source's count line. */
+export const countWords = (k: string) => (k === 'queued' ? 'rebuild pending' : k.replace('_', ' '));
+
 /** A source's pill, headline and detail line (problems first: its own, then its tables'). */
 export function sourceHeadline(s: SourceRow, tables: TableRow[]): { status: SourceStatus; label: string; headline: string; detail: string | null; rank: number } {
   const shown = tables.filter(visible);
@@ -588,7 +591,7 @@ export function sourceHeadline(s: SourceRow, tables: TableRow[]): { status: Sour
   if (batch)
     return { status: 'recovering', label: rec ? 'Recovering' : 'Rebuilding', headline: batch.line, detail: null, rank: batch.blocked ? 0 : 2 };
   if (rec) {
-    const parts = [`${rec.rebuilt.length} rebuilt`, `${rec.rebuilding.length} rebuilding`, `${rec.failed.length} failed`, `${rec.queued.length} queued`];
+    const parts = [`${rec.rebuilt.length} rebuilt`, `${rec.rebuilding.length} rebuilding`, `${rec.failed.length} failed`, `${rec.queued.length} pending`];
     return { status: 'recovering', label: 'Recovering', headline: parts.join(' · '), detail: null, rank: rec.failed.length ? 0 : 2 };
   }
   const quiet = noSuccess(s);
@@ -606,7 +609,7 @@ export function sourceHeadline(s: SourceRow, tables: TableRow[]): { status: Sour
     for (const t of shown) counts.set(shownStatus(t), (counts.get(shownStatus(t)) ?? 0) + 1);
     const summary = [...counts.entries()]
       .sort(([a], [b]) => rank(a as Shown) - rank(b as Shown))
-      .map(([k, v]) => `${v} ${k === 'ok' ? 'ok' : k.replace('_', ' ')}`)
+      .map(([k, v]) => `${v} ${countWords(k)}`)
       .join(' · ');
     const status: SourceStatus = worst <= rank('unknown') ? 'needs_action' : worst <= rank('paused') ? 'warning' : worst === rank('rebuilding') ? 'in_progress' : 'not_enabled';
     if (walHead && status !== 'needs_action') return walHead;

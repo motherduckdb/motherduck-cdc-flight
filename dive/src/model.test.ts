@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFacts, byProblem, chunkTotal, help, lastUpdated, typeChangeText, typeChanges, conflictReason, details, lastSuccessLine, noSuccess, REPLICA_WAITS, standbyView, type StandbyRow, slotRole, tlsText, isIssue, recovery, sourceHeadline, type SourceRow, type TableRow, usually, wal } from './model.ts';
+import { appendFacts, byProblem, chunkTotal, help, lastUpdated, typeChangeText, typeChanges, conflictReason, details, lastSuccessLine, noSuccess, REPLICA_WAITS, standbyView, type StandbyRow, slotRole, tlsText, isIssue, recovery, sourceHeadline, countWords, type SourceRow, type TableRow, usually, wal } from './model.ts';
 
 const T0 = Date.UTC(2026, 10, 9, 21, 6, 41) / 1000;
 const table = (o: Partial<TableRow>): TableRow => ({
@@ -81,8 +81,10 @@ test('a source shows its own problem first, then recovery, then its worst table'
   ];
   const h = sourceHeadline(source({ epoch: 2 }), rec);
   assert.equal(h.status, 'recovering');
-  assert.equal(h.headline, '1 rebuilt · 1 rebuilding · 1 failed · 1 queued');
+  assert.equal(h.headline, '1 rebuilt · 1 rebuilding · 1 failed · 1 pending');
   assert.equal(recovery(source({ epoch: 2 }), [table({ epoch: 2 })]), null);
+  assert.equal(countWords('queued'), 'rebuild pending');
+  assert.equal(countWords('needs_action'), 'needs action');
   assert.equal(sourceHeadline(source({}), [table({}), table({ status: 'needs_action', kind: 'blocked' })]).status, 'needs_action');
   assert.equal(sourceHeadline(source({}), [table({})]).headline, 'All 1 table replicating');
   const hot = source({ wal_pct: 62 });

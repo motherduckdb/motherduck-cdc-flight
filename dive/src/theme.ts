@@ -22,7 +22,7 @@ export const STATUS = {
   paused: { label: 'Paused', bg: '#F9EE3E' },
   rebuilding: { label: 'Rebuilding', bg: '#97D4FF' },
   not_enabled: { label: 'Not enabled', bg: '#E1D6CB' },
-  queued: { label: 'Queued', bg: '#ECE6DF' },
+  queued: { label: 'Rebuild pending', bg: '#ECE6DF' },
   waiting: { label: 'Waiting', bg: '#ECE6DF' },
   ok: { label: 'OK', bg: '#50C7B7' },
 } as const;

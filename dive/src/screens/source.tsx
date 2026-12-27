@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
 import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useOpenLogs, Available, OutLink, useTableStatus, useView, waitFor, useWalPeak, useSchemaChanges } from '../kit';
-import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, batchLine, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow, SCHEMA_CHANGES_LABEL, schemaChangesValue } from '../model';
+import { countWords, byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, batchLine, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow, SCHEMA_CHANGES_LABEL, schemaChangesValue } from '../model';
 import { OWNER } from '../owner';
 import { outageText } from '../outage';
 import { packageHead, UPGRADE_URL, type SourcePackage } from '../release';
@@ -51,7 +51,7 @@ export function SourcePage() {
   const conflict = conflictReason(s);
   const danger = dangerOpen ?? w.lost;
   const summary = [...new Set(enabled.map((t) => shownStatus(t)))]
-    .map((k) => `${enabled.filter((t) => shownStatus(t) === k).length} ${k === 'ok' ? 'ok' : k.replace('_', ' ')}`)
+    .map((k) => `${enabled.filter((t) => shownStatus(t) === k).length} ${countWords(k)}`)
     .join(' · ');
   return (
     <>
@@ -369,7 +369,7 @@ function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: n
     { name: 'Rebuilt', color: STATUS.ok.bg, list: rec.rebuilt, text: (t) => t.table_name },
     { name: 'Rebuilding', color: STATUS.rebuilding.bg, list: rec.rebuilding, text: (t) => `${t.table_name} (${formatInt(t.chunks ?? 0)}${t.chunks_total ? ` of ~${formatInt(chunkTotal(t))}` : ''} chunks)` },
     { name: 'Failed', color: STATUS.needs_action.bg, list: rec.failed, text: (t) => `${t.table_name} · ${t.detail ?? 'unknown error'}` },
-    { name: 'Queued', color: STATUS.queued.bg, list: rec.queued, text: (t) => t.table_name },
+    { name: 'Rebuild pending', color: STATUS.queued.bg, list: rec.queued, text: (t) => t.table_name },
     { name: 'Insert-only', color: STATUS.needs_action.bg, list: rec.insertOnly, text: (t) => t.table_name },
   ];
   return (
@@ -398,7 +398,7 @@ function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: n
       {rec.queued.length + rec.failed.length ? (
         <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
           <ActionButton
-            label="Resync next queued table"
+            label="Resync tables that need it"
             spec={resyncNextSpec(s.source_id)}
           />
           <span style={{ fontSize: 12, color: MUTED }}>The preview says whether one use rebuilds one table or queues them all; {rec.queued.length + rec.failed.length} left.</span>
@@ -579,7 +579,7 @@ function QueueCard({ source, line }: { source: string; line: string }) {
   );
 }
 
-/** The Recovery panel's "Resync next queued table" and the retention card's "Compact now". */
+/** The Recovery panel's "Resync tables that need it" and the retention card's "Compact now". */
 export const resyncNextSpec = (source: string): ActionSpec => ({ source, action: 'resync-all', verb: 'resync', target: source, would: 'Rebuild tables that need a resync from fresh snapshots. Without the rebuild queue, one use rebuilds the table held longest; with it, one use queues them all, except insert-only ones.', inputs: {} });
 export const cancelAllSpec = (source: string): ActionSpec => ({ source, action: 'cancel-rebuilds', verb: 'cancel', target: source, would: 'Cancel every queued rebuild of this source: the ones queued, waiting to retry, blocked or running. Rows they have copied are thrown away. Replica tables that already exist keep their data, a table in its first copy is left with no replica table, and a table that needs a resync still needs one.', inputs: {} });
 export const compactSpec = (source: string): ActionSpec => ({ source, action: 'compact-now', verb: 'compaction', target: 'change log', would: 'Compact the change log in MotherDuck now, with the owner’s settings.', inputs: {} });

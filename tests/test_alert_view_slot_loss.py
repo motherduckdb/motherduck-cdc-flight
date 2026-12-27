@@ -275,7 +275,7 @@ def test_a_slot_report_without_its_name_reads_without_a_gap(db):
 
 def test_a_recoverys_next_step_names_resync_next_queued_table():
     assert alert_view.RECOVERY_ACTION == (
-        'follow the recovery in the operations Dive; its "Resync next queued table" action '
+        'follow the recovery in the operations Dive; its "Resync tables that need it" action '
         "rebuilds the next one, or with the rebuild queue queues them all, "
         "except insert-only ones"
     )

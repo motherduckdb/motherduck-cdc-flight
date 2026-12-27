@@ -147,7 +147,7 @@ export const dropKept = (kept: string): string => {
 
 /** An audit row's action by the owner's label, never its API name (some have no button). */
 const actionLabel = (action: string): string => OWNER_LABEL[action] ?? action;
-const AUDIT_VERB: Record<string, string> = { pause: 'paused the table', resume: 'resumed the table', retry: 'used the "Retry" action', resync: 'used the "Resync" action', 'start-from-log': 'used the "Start from log" action', quarantine: 'used the "Quarantine" action', add: 'enabled the table', remove: 'removed the table', 'compact-now': 'used the "Compact now" action', 'resync-all': 'used the "Resync next queued table" action', 'cancel-rebuilds': 'used the "Cancel queued rebuilds" action' };
+const AUDIT_VERB: Record<string, string> = { pause: 'paused the table', resume: 'resumed the table', retry: 'used the "Retry" action', resync: 'used the "Resync" action', 'start-from-log': 'used the "Start from log" action', quarantine: 'used the "Quarantine" action', add: 'enabled the table', remove: 'removed the table', 'compact-now': 'used the "Compact now" action', 'resync-all': 'used the "Resync tables that need it" action', 'cancel-rebuilds': 'used the "Cancel queued rebuilds" action' };
 const RESULT_LABEL: Record<string, string> = { done: 'Done', already: 'Nothing to do', would: 'Preview ok', refused: 'Refused', busy: 'Busy', waiting: 'Waiting', failed: 'Failed' };
 
 /** One option card in the drawer (also rendered by the dev copy gallery, dive/gallery). */
