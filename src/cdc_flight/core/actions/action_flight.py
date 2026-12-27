@@ -61,7 +61,7 @@ from cdc_flight.core.actions.action_base import (  # noqa: F401 (re-exported)
 )
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.apply.apply import Apply, ApplyError
-from cdc_flight.core.backfill import queue, queue_spec, table_actions
+from cdc_flight.core.backfill import queue, queue_spec, table_actions, wake
 from cdc_flight.core.backfill.table_actions import ActionResult, Refused, lsn_text, parse_lsn
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted, check_lifecycle
@@ -1347,6 +1347,9 @@ def main(owner, environ=None, spec=None, *, fault=None, command="table-action"):
             raise
         # Every result line has the envelope, whichever path built it.
         out = base.envelope(out)
+        if not inputs.dry_run and apply is not None:
+            # before finish(), so its snapshot of cdc_ops has the queue's change
+            wake.project_now(con, apply, config, owner.ops_database)
         finish(con, owner, inputs, out, run, started_by=started_by)
     finally:
         base.flush_logs(con, owner, command, out, inputs, mirror=config.mirror_database)

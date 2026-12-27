@@ -141,6 +141,9 @@ what moves a table between them, are in [tables.md](tables.md#table-states).
 | Rebuilding | `needs_resync`, or an add or resync, with a generation snapshotting or catching up | Backfill · {done} of ~{total} chunks · Started {ts} by {who} ({action}) |
 | Needs action | `needs_resync` and its newest generation failed | Rebuild failed: {error} · Newest backfill run {ts} |
 | Queued | During a recovery: `needs_resync`, or still `live` before apply marks it, on an epoch behind the source's (the larger of ingest's and the one the last done "Recover slot" or "Skip to LSN" began, from its audit row); never an insert-only table, which needs its own Resync | Queued for rebuild |
+| Queued | its queued rebuild (`cdc_ops.backfill_requests`) is `queued`; a queued rebuild's state decides the line, over apply's state and the generation | Queued ({n} ahead) |
+| Rebuilding | its rebuild is `running`, waiting to retry (`retry_wait`) or `cancelling` | Backfill · {done} of ~{total} chunks, Waiting to retry, or Stopping the rebuild |
+| Needs action | its rebuild is `blocked` | Rebuild blocked: {fixed text for its reason code} |
 | Needs action | `needs_resync`, a keyed table's catalog-check detail | Source table changed: {reason} · or "Resync waits for the next ingest run" |
 | Needs action | `needs_resync` otherwise | Needs resync: {detail} |
 | Paused | paused (Needs action within 24 h of its pin's estimated expiry) | Paused · retention expires in {left} · Paused by {who} {ts} · est. expiry {ts} |
@@ -323,6 +326,10 @@ expirations over 30 days.
 - **An expiration** is open while the table still serves the expired generation or isn't
   `live`; a resync closes it.
 
+While the source's newest batch of queued rebuilds has one left to do or blocked, the source
+reads "{R} of {N} rebuilt · {B} rebuilding · {Q} queued · {X} blocked". Cancelled ones aren't
+counted.
+
 ## Actions
 
 The owner acts from the screens, through the **action panel** (`dive/src/action.tsx`, the
@@ -333,15 +340,16 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
 
 | Where | Actions |
 | --- | --- |
-| Table drawer → options | "Retry", "Quarantine", "Resync", "Resume", "Pause", "Remove"; for a table not enabled, "Enable", whose form has an optional "Columns to exclude (optional)" field (`CDC_EXCLUDE`). A table held `unverified_schema_change` offers the "Change excluded columns" action instead of "Resync". An option that doesn't apply says why. |
+| Table drawer → options | "Retry", "Quarantine", "Resync", "Resume", "Pause", "Remove", and, while the table's rebuild is queued, waiting to retry, running or blocked, "Cancel queued rebuilds" (for a table the source holds, only the source page offers it); for a table not enabled, "Enable", whose form has an optional "Columns to exclude (optional)" field (`CDC_EXCLUDE`). A table held `unverified_schema_change` offers the "Change excluded columns" action instead of "Resync". An option that doesn't apply says why. |
 | Table drawer → an insert-only or catalog hold | The "Resync" action first (for an insert-only table an exact re-snapshot; the current replica is kept aside), then the "Quarantine" action (a changed row's batch), the "Start from log" action (no snapshot, rows before it are missing), the "Remove" action. Never the "Retry" action on an insert-only hold. A changed column type suggests no option, because the fix depends on the change: its line names each column's old and new source type when `apply_status.schema_diff` has them. It offers the "Resync" action, the "Confirm type change" action (the table-action Flight takes it, but the panel doesn't send it yet, so the card shows the owner's `cdc-flight-tables` commands), then the "Retry" action. Its agent cue names no action: it suggests asking the agent which fix fits this type change. A not-started table's first copy (the "Start first copy" action) isn't sent from the panel either; meanwhile an insert-only table's card offers the "Start from log" action, and a keyed one waits for the backfill Flight. |
 | Table drawer → a column dropped or renamed at the source | The hold line names the missing and new columns (`apply_status.schema_diff`). The "Resolve missing columns" action opens a form before the preview: for each missing column, renamed to a new column of the same type, dropped keeping its old values in MotherDuck (new rows get NULL), or dropped and removed with its values. A new column dropped earlier is marked: a rename onto it discards its kept values. A column whose name has a comma or a colon, or starts or ends with a space, can't be sent to the Flight: the form says so and points to the "Resync" action. The dry run checks the mapping exactly as the next "Retry" action applies it and returns the confirmation the real run sends. Then the "Retry", "Resync" and "Remove" actions; nothing suggested. |
 | Table drawer → Excluded columns | The columns excluded at ingest (`apply_status.excluded_columns`), as `'email', 'phone'`, with "Never stored in MotherDuck; the mirror has no such columns." Shown only when the table has any. The owner gets the "Change excluded columns" action here on every registered table, enabled or not: a "Columns to exclude" field prefilled with the current list (blank excludes none), then Preview and Run. Its preview, refusals and results are the Flight's own text, unchanged ([tables.md](tables.md#excluded-columns)). |
 | Table drawer → Dropped columns | The columns dropped at the source whose old values the replica keeps (`apply_status.retired_columns`), and the table's setting for the next drop: keep old values or remove them from MotherDuck, set for the table or the source's default. The "Change dropped-columns setting" action offers: keep old values, remove from MotherDuck, or use the source default. |
 | Table drawer → Deletes | What a source delete does to the table's replica rows (`apply_status.deletes`): "kept and marked" or "removed", set for the table or the source's default (`deletes_source`). For kept rows: "Deleted rows stay in the replica with `_cdc_deleted` set; filter with `WHERE NOT _cdc_deleted`." Not shown for an insert-only table. The owner's "Change delete handling" action offers "Keep deleted rows", "Remove deleted rows" or "Use the source default". Its preview, refusals and results are the Flight's own text, unchanged ([tables.md](tables.md#soft-deletes)). |
 | Overview and Source page rows | Fix / Resume / Enable / Progress open the table's drawer; Source page → Not enabled → Enable opens the panel for the "Enable" action. |
+| Source page → Queued rebuilds | "Cancel queued rebuilds", for every queued rebuild of the source; shown while the newest batch has one left to do or blocked. |
 | Source page → Change log retention | "Compact now" |
-| Source page → Recovery | "Resync next queued table" (one rebuild per run; it says how many remain) |
+| Source page → Recovery | "Resync next queued table" (with the rebuild queue, one use queues every table that needs a resync, except insert-only ones; without it, one rebuild per use, and it says how many remain) |
 | Source page → WAL limit and slot → a leftover slot | Finish recovery: the newest completed transition again, exactly (`lastTransition`), which drops the old slot and never begins another epoch. With no recorded transition (the audit copy is best effort), the "Recover slot" action that began the current epoch E (expected E − 1, `RECOVER <source> EPOCH E`); if E began with a skip instead, the run is refused (nothing changes), and the skip is repeated with the epoch Flight and its original LSN |
 | Source page → Danger zone | "Recover slot" (while the slot is lost or missing), "Skip to LSN", "Delete source" |
 

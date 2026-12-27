@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
 import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useOpenLogs, Available, OutLink, useTableStatus, useView, waitFor, useWalPeak, useSchemaChanges } from '../kit';
-import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow, SCHEMA_CHANGES_LABEL, schemaChangesValue } from '../model';
+import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, batchLine, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow, SCHEMA_CHANGES_LABEL, schemaChangesValue } from '../model';
 import { OWNER } from '../owner';
 import { outageText } from '../outage';
 import { packageHead, UPGRADE_URL, type SourcePackage } from '../release';
@@ -41,6 +41,7 @@ export function SourcePage() {
   const notEnabled = shown.filter((t) => t.kind === 'not_enabled');
   const head = sourceHeadline(s, tables);
   const rec = recovery(s, shown);
+  const batch = batchLine(shown);
   const p = pipe.rows.find((r) => r.source_id === s.source_id) ?? {};
   const w = wal(s);
   const replica = standby.bySource.get(s.source_id) ?? null;
@@ -101,6 +102,7 @@ export function SourcePage() {
         <WalCard s={s} />
         {replica ? <ReplicaCard r={replica} lastRun={s.last_sync_status} /> : null}
         {rec ? <RecoveryCard s={s} rec={rec} total={enabled.length} /> : null}
+        {batch && reason === null ? <QueueCard source={s.source_id} line={batch.line} /> : null}
       </div>
 
       <section aria-labelledby="tbl-h" style={{ ...card, overflow: 'hidden' }}>
@@ -399,7 +401,7 @@ function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: n
             label="Resync next queued table"
             spec={resyncNextSpec(s.source_id)}
           />
-          <span style={{ fontSize: 12, color: MUTED }}>Starts one rebuild per run; {rec.queued.length + rec.failed.length} left.</span>
+          <span style={{ fontSize: 12, color: MUTED }}>The preview says whether one use rebuilds one table or queues them all; {rec.queued.length + rec.failed.length} left.</span>
           <AgentCue spec={resyncNextSpec(s.source_id)} />
         </div>
       ) : null}
@@ -563,6 +565,21 @@ export function DangerCard({ d, readOnly, owner }: { d: DangerCardSpec; readOnly
   );
 }
 
+/** The source's newest batch of queued rebuilds, with the way to cancel them. */
+function QueueCard({ source, line }: { source: string; line: string }) {
+  return (
+    <Card label="Queued rebuilds" style={{ flex: '1 1 320px', minWidth: 0, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      <SectionTitle>Queued rebuilds</SectionTitle>
+      <p style={{ margin: 0 }}>{line}</p>
+      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+        <ActionButton label="Cancel queued rebuilds" spec={cancelAllSpec(source)} />
+        <AgentCue spec={cancelAllSpec(source)} />
+      </div>
+    </Card>
+  );
+}
+
 /** The Recovery panel's "Resync next queued table" and the retention card's "Compact now". */
-export const resyncNextSpec = (source: string): ActionSpec => ({ source, action: 'resync-all', verb: 'resync the next table', target: source, would: 'Rebuild the queued table that has waited longest from a fresh snapshot. Run it again for the next one.', inputs: {} });
+export const resyncNextSpec = (source: string): ActionSpec => ({ source, action: 'resync-all', verb: 'resync', target: source, would: 'Rebuild tables that need a resync from fresh snapshots. Without the rebuild queue, one use rebuilds the table held longest; with it, one use queues them all, except insert-only ones.', inputs: {} });
+export const cancelAllSpec = (source: string): ActionSpec => ({ source, action: 'cancel-rebuilds', verb: 'cancel', target: source, would: 'Cancel every queued rebuild of this source: the ones queued, waiting to retry, blocked or running. Rows they have copied are thrown away. Replica tables that already exist keep their data, a table in its first copy is left with no replica table, and a table that needs a resync still needs one.', inputs: {} });
 export const compactSpec = (source: string): ActionSpec => ({ source, action: 'compact-now', verb: 'compaction', target: 'change log', would: 'Compact the change log in MotherDuck now, with the owner’s settings.', inputs: {} });

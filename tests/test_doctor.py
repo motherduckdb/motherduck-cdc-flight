@@ -592,3 +592,88 @@ def test_doctor_reads_a_source_on_motherduck(stores, capsys):
     assert "could not attach" in capsys.readouterr().err
     names = store.con.execute("SELECT alias FROM MD_ALL_DATABASES()").fetchall()
     assert (missing,) not in names
+
+
+def queued(db, state, table="public.t", request_id=None, reason_code=None):
+    db.add("backfill_requests", source_id="s", request_id=request_id or table, table_name=table,
+           state=state, reason_code=reason_code, reason="free text from an error")  # fmt: skip
+
+
+def queue_on(db):
+    db.con.execute("UPDATE cdc_internal.s.releases SET keyless_guard = ?", [releases.QUEUE])
+
+
+def test_below_the_queues_level_the_queue_is_not_in_use(db):
+    healthy(db)
+    queued(db, "blocked", reason_code="other")
+    found = db.check("queue")
+    assert (found.state, found.summary) == (
+        doctor.OK,
+        "the rebuild queue is not in use for this source",
+    )
+
+
+@pytest.mark.parametrize(
+    "missing", ["DROP TABLE cdc_ops.main.backfill_requests", "DROP TABLE cdc_internal.s.releases"]
+)
+def test_without_the_queues_tables_nothing_is_unchecked(db, missing):
+    healthy(db)
+    queue_on(db)
+    db.con.execute(missing)
+    assert db.check("queue").state == doctor.OK
+
+
+def test_the_queue_lists_live_requests_blocked_first(db):
+    healthy(db)
+    queue_on(db)
+    assert db.check("queue").summary == "no table rebuild is queued"
+    queued(db, "queued", "public.a")
+    queued(db, "blocked", "public.b", reason_code="out_of_memory")
+    queued(db, "retry_wait", "public.c")
+    queued(db, "complete", "public.d")
+    found = db.check("queue")
+    assert found.state == doctor.NOTE
+    assert found.summary == (
+        "rebuild queue: public.b blocked (the copy ran out of memory), public.c waiting to retry, "
+        "public.a queued"
+    )
+    assert found.next_step == "the operations Dive shows what to do for a blocked table"
+    assert "free text" not in str(found)
+
+
+@pytest.mark.parametrize(
+    "reason, said, step",
+    [
+        (
+            "infra",
+            ": MotherDuck or the source database, or the connection to it, failed",
+            "a later run may succeed; if it fails again, ",
+        ),
+        ("config", ": a setting is wrong", ""),
+        ("from a later release", "", ""),
+        (None, "", ""),
+    ],
+)
+def test_a_failed_backfill_says_why(db, reason, said, step):
+    healthy(db)
+    db.add("backfill_runs", source_id="s", run_id="b1", written_at=ago(minutes=2), status="failed",
+           reason=reason)  # fmt: skip
+    found = db.check("last_backfill_run")
+    assert found.state == doctor.PROBLEM
+    assert found.summary.startswith("the newest backfill run: failed, ")
+    assert found.summary.endswith(said or "min ago")
+    assert found.next_step == step + "open the backfill Flight's run log"
+
+
+def test_an_ops_database_from_before_the_reason_still_reads(db):
+    healthy(db)
+    db.con.execute("ALTER TABLE cdc_ops.main.backfill_runs DROP COLUMN reason")
+    db.add("backfill_runs", source_id="s", run_id="b1", written_at=ago(minutes=2), status="failed")
+    assert db.check("last_backfill_run").state == doctor.PROBLEM
+
+
+def test_every_backfill_reason_has_words():
+    from cdc_flight.core.backfill import reasons
+
+    assert set(doctor.RUN_REASONS) == reasons.RETRYABLE | reasons.BLOCKED
+    assert {k for k, v in doctor.RUN_REASONS.items() if v[1]} == reasons.RETRYABLE

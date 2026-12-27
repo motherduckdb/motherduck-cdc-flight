@@ -290,6 +290,18 @@ SCHEMA_CHANGES = {
 }
 
 
+# The backfill queue's requests (core.backfill.queue's mirror table), copied for the alerts view and
+# the Dive (core.ops.ops_queue). The key holds two writers from doubling a row. `reason` is free
+# text: no alert reads it.
+QUEUE_REQUESTS = {
+    "backfill_requests": "source_id VARCHAR,request_id VARCHAR,batch_id VARCHAR,table_name VARCHAR,"
+    "kind VARCHAR,state VARCHAR,reason_code VARCHAR,reason VARCHAR,priority INTEGER,"
+    "attempts INTEGER,size_estimate BIGINT,"
+    "queued_at TIMESTAMPTZ,asked_at TIMESTAMPTZ,not_before TIMESTAMPTZ,progressed_at TIMESTAMPTZ,"
+    "updated_at TIMESTAMPTZ,generation_id VARCHAR,PRIMARY KEY(source_id,request_id)"
+}
+
+
 TABLES_V2 = {
     **INGEST_V2,
     **SOURCES,
@@ -305,6 +317,7 @@ TABLES_V2 = {
     **DELETED_SOURCES,
     **SETUP,
     **SCHEMA_CHANGES,
+    **QUEUE_REQUESTS,
 }
 
 
@@ -323,6 +336,7 @@ PER_SOURCE = {
     "schema_changes": "source_id = ?",
     "backfill_status": "source_id = ?",
     "backfill_runs": "source_id = ?",
+    "backfill_requests": "source_id = ?",
     "compaction_status": "source_id = ?",
     "sources": "source_id = ?",
     "alert_settings": "source_id = ?",

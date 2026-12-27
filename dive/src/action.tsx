@@ -586,7 +586,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
                 })()}
               </Box>
               <PlanLines row={row} />
-              <Observed row={row} />
+              <Observed row={row} action={spec.action} />
               <Lists row={row} />
               {spec.cost ? <p style={{ margin: 0, fontSize: 13 }}>{spec.cost}</p> : null}
               {expired ? <p role="status" style={{ margin: 0, fontSize: 13, fontWeight: 600 }}>{EXPIRED_NOTE}</p> : null}
@@ -640,7 +640,7 @@ export function PanelView({ s, on, inline = false }: { s: PanelState; on: PanelH
                 {phase.kind === 'finished' ? <Steps steps={withoutListed(phase.result?.nextSteps, row)} /> : null}
               </Box>
               {phase.kind === 'finished' && phase.step === 'run' ? <Lists row={row} real /> : null}
-              {phase.kind === 'finished' && phase.step === 'preview' ? <Observed row={row} /> : null}
+              {phase.kind === 'finished' && phase.step === 'preview' ? <Observed row={row} action={spec.action} /> : null}
             </>
           ) : null}
 
@@ -801,8 +801,8 @@ export function PlanLines({ row }: { row: Row | null }) {
 }
 
 /** What the preview saw (`audit.result.observed`), as the Flight wrote it. */
-function Observed({ row }: { row: Row | null }) {
-  const facts = observedFacts(row?.observed ?? null);
+function Observed({ row, action }: { row: Row | null; action: ActionName }) {
+  const facts = observedFacts(row?.observed ?? null, action);
   if (!facts.length) return null;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>

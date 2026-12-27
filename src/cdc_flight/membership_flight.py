@@ -54,7 +54,7 @@ from cdc_flight.core.actions.action_base import (
 )
 from cdc_flight.core.actions.action_base import refusal as refusal_line
 from cdc_flight.core.apply.apply import Apply
-from cdc_flight.core.backfill import queue, queue_spec
+from cdc_flight.core.backfill import queue, queue_spec, wake
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.ops import ops
@@ -717,6 +717,9 @@ def main(owner, environ=None, *, adapter):
         # Every result line has the envelope, whichever path built it.
         out = envelope(out)
         hook = followed(con, owner, inputs, out, run_id)  # a followed rename's History row
+        if not inputs.dry_run and apply is not None:
+            # before finish(), so its snapshot of cdc_ops has the queue's change
+            wake.project_now(con, apply, owner, owner.ops_database)
         args = (con, owner, inputs, out, run)
         finish(*args, refresh=hook, started_by=started_by, tls=pg_ca.fields())
     finally:

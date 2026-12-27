@@ -331,7 +331,19 @@ class Worker:
 
 
 def work(
-    state, con, config, *, adapter, asked, chain, run_id, started, query, trigger, transient=()
+    state,
+    con,
+    config,
+    *,
+    adapter,
+    asked,
+    chain,
+    run_id,
+    started,
+    query,
+    trigger,
+    transient=(),
+    claimed=lambda: None,
 ):
     """One run on the queue: (exit code, a line to print). The source sessions are closed when
     this returns or raises."""
@@ -353,6 +365,7 @@ def work(
             state.silent = True
             return 0, None
         state.table = claim.table
+        claimed()
         worker.reach_source(claim)
         worker.start_another()
         code, line = worker.run(claim, config, query)

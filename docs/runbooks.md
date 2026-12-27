@@ -88,8 +88,10 @@ Dive's screens and their action panel.
      (Without a recorded transition it repeats the "Recover slot" action that began the current
      epoch. If that epoch began with the "Skip to LSN" action instead, the run is refused and nothing changes:
      run the epoch Flight with `CDC_ACTION=skip-to-lsn` and the skip's original LSN.)
-2. **Source page → Recovery → the "Resync next queued table" action.** Each run starts one
-   rebuild and says how many remain; run it again until none remain.
+2. **Source page → Recovery → the "Resync next queued table" action.** The preview says what
+   one use does. With the rebuild queue it queues every table that needs a resync, except
+   insert-only ones, and a few rebuild at a time. Without the queue each use starts one rebuild and says how many remain; use it again
+   until none remain.
    - **Insert-only tables** (the Recovery panel's Insert-only bucket) aren't in that queue:
      open each one's drawer and use the "Resync" action (an exact re-snapshot) or the "Start
      from log" action.

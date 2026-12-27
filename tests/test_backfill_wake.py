@@ -2,11 +2,13 @@
 wanted, the back-off while none claims, and what a deploy gives apply to start it with."""
 # ruff: noqa: F811 (the store fixture)
 
+import duckdb
 import pytest
 from test_backfill_queue import ask, claim, store  # noqa: F401  (a fixture)
 
 from cdc_flight import cli
 from cdc_flight.core.backfill import queue, queue_spec, wake
+from cdc_flight.core.ops import ops, ops_queue
 from cdc_flight.core.ops.releases import QUEUE
 from cdc_flight.core.runtime.chain import NOT_DEPLOYED, if_deployed
 from cdc_flight.core.setup import read_actions
@@ -190,8 +192,8 @@ def test_the_projection_gets_the_one_read_even_when_idle_and_cannot_stop_the_wak
 ):
     seen = []
 
-    def refresh(con, database, source_id, mirror_database, read):
-        seen.append((database, source_id, mirror_database, len(read.requests)))
+    def refresh(con, config, database, read):
+        seen.append((database, config.source_id, config.mirror_database, len(read.requests)))
         raise RuntimeError("projection")
 
     monkeypatch.setattr(wake, "refresh_projection", refresh)
@@ -225,6 +227,67 @@ def test_the_wake_costs_this_many_statements_a_run(store, woken, monkeypatch, wa
     monkeypatch.setattr(store, "execute", counting)
     woken()
     assert len(seen) == statements, seen
+
+
+# The copy in cdc_ops ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def shown(store, tmp_path, monkeypatch):
+    """shown() -> [(table, state)] in cdc_ops, the store's operations database."""
+    monkeypatch.setattr(ops, "attach_motherduck", lambda *a: True)
+    store.con.execute("SET TimeZone='UTC'")
+    store.con.execute(f"ATTACH '{tmp_path / 'ops.duckdb'}' AS ops")
+
+    def rows():
+        return store.con.execute(
+            "SELECT table_name,state FROM ops.main.backfill_requests ORDER BY table_name"
+        ).fetchall()
+
+    return rows
+
+
+CONFIG = type("C", (), dict(database="log", source_id="src", mirror_database="mirror"))
+
+
+def test_applys_run_repairs_the_copy_and_writes_it_only_when_it_differs(
+    store, woken, shown, monkeypatch
+):
+    writes, project = [], ops_queue.project
+    monkeypatch.setattr(ops_queue, "project", lambda *a: writes.append(a) or project(*a))
+    with pytest.raises(duckdb.CatalogException):
+        shown()
+    woken()
+    assert writes == []  # an idle queue and no copy: nothing to say
+    ask(store, "public.a")
+    woken()
+    assert shown() == [("public.a", "queued")] and len(writes) == 1
+    woken()
+    assert len(writes) == 1
+    queue.cancel(store, end=queue.ender(store, "owner"))  # its writer's projection was lost
+    woken()
+    assert shown() == [("public.a", "cancelled")] and len(writes) == 2
+    woken()
+    assert len(writes) == 2
+
+
+def test_a_writer_shows_its_change_only_on_the_queue(store, woken, shown):
+    ask(store, "public.a")
+    assert wake.project_now(store.con, store, CONFIG, "ops") is True  # woken() wrote the levels
+    assert shown() == [("public.a", "queued")]
+    store.execute("UPDATE {s}releases SET keyless_guard=?", [QUEUE - 1])
+    ask(store, "public.b")
+    assert wake.project_now(store.con, store, CONFIG, "ops") is False
+    assert shown() == [("public.a", "queued")]
+
+
+def test_a_request_blocked_in_the_run_is_told_apart_from_an_old_one(store):
+    ask(store, "public.a", "public.b")
+    store.execute("UPDATE {m}backfill_requests SET state='blocked' WHERE table_name='a'")
+    before = wake.blocked(store)
+    assert len(before) == 1 and wake.blocked(store) - before == set()
+    store.execute("UPDATE {m}backfill_requests SET state='blocked' WHERE table_name='b'")
+    assert len(wake.blocked(store) - before) == 1
 
 
 # The deploy ------------------------------------------------------------------------------------

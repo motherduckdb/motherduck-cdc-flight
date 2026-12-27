@@ -3,7 +3,7 @@
 // pill and headline, the recovery buckets, and the sort order (problems first).
 import { formatAge, formatBytes, formatInt, formatTs, N, S } from './format';
 import { STATUS_ORDER, type SourceStatus, type Status, type Tick } from './theme';
-import { HEARTBEAT_JOB_RUNS } from './queries';
+import { HEARTBEAT_JOB_RUNS, QUEUE_REASON_UNKNOWN, QUEUE_REASONS } from './queries';
 
 export type TableRow = {
   source_id: string; table_name: string; status: string; kind: string; state: string | null;
@@ -34,6 +34,10 @@ export type TableRow = {
   deletes_source?: string | null;
   /** the names the current generation excludes, as JSON (apply_status.excluded_columns); NULL: none */
   excluded_columns?: string | null;
+  /** the table's newest queued rebuild (cdc_ops.backfill_requests): its state, what it is, why it
+   * stopped, how many queued ones are ahead, and whether it is of the source's newest batch */
+  req_state?: string | null; req_kind?: string | null; req_reason_code?: string | null;
+  queue_ahead?: number | null; in_batch?: boolean | null;
 };
 
 export type SourceRow = {
@@ -225,7 +229,14 @@ export function details(t: TableRow, tz?: string): { why: string; since: string 
       // drill3 batch (the user's approved wording, 2026-12-16)
       return { why: 'Waiting for its first copy', since: '' };
     case 'queued':
-      return { why: 'Queued for rebuild', since: '' };
+      if (t.req_state !== 'queued') return { why: 'Queued for rebuild', since: '' };
+      return { why: `Queued (${formatInt(t.queue_ahead ?? 0)} ahead)`, since: '' };
+    case 'retry_wait':
+      return { why: 'Waiting to retry', since: '' };
+    case 'cancelling':
+      return { why: 'Stopping the rebuild', since: '' };
+    case 'rebuild_blocked':
+      return { why: `Rebuild blocked: ${queueReason(t)[0]}`, since: '' };
     case 'stale':
       return { why: `Stale over ${formatAge(t.behind_s)}`, since: '' };
     case 'not_enabled':
@@ -375,6 +386,19 @@ export function appendFacts(t: TableRow): string[] {
   return out;
 }
 
+/** A blocked rebuild's [what happened, what to fix] (never its free-text reason). */
+export const queueReason = (t: TableRow): [string, string] => QUEUE_REASONS[S(t.req_reason_code)] ?? QUEUE_REASON_UNKNOWN;
+
+/** The source's newest batch of queued rebuilds, while one of them is still to do or blocked
+ * (cancelled ones aren't counted). */
+export function batchLine(tables: TableRow[]): { line: string; blocked: number } | null {
+  const batch = tables.filter((t) => t.in_batch && t.req_state !== 'cancelled');
+  const count = (...states: string[]) => batch.filter((t) => states.includes(S(t.req_state))).length;
+  const [rebuilt, rebuilding, queued, blocked] = [count('complete'), count('running', 'cancelling'), count('queued', 'retry_wait'), count('blocked')];
+  if (!rebuilding && !queued && !blocked) return null;
+  return { line: `${rebuilt} of ${batch.length} rebuilt · ${rebuilding} rebuilding · ${queued} queued · ${blocked} blocked`, blocked };
+}
+
 /** The fixed help text per state (the drawer's Status section). */
 export function help(t: TableRow): string {
   switch (t.kind) {
@@ -387,9 +411,27 @@ export function help(t: TableRow): string {
       if (t.state === null || t.state === 'not_started') return 'This table’s first copy stopped, so it isn’t in the replica yet.';
       return 'This table’s rebuild stopped. Until it is rebuilt, the replica table keeps the data it had before.';
     case 'rebuilding':
+      // only its own request: the newest one may be a closed first copy, long before this rebuild
+      if (t.req_state === 'running' && t.req_kind === 'first_copy') return 'This table’s first copy is running. It has no replica table until the copy finishes.';
       return 'This table is being rebuilt from a fresh snapshot. The replica table keeps its old data until the rebuild finishes, then catches up from the change log.';
     case 'queued':
-      return 'This table waits for its rebuild as part of a recovery. The replica table keeps its old data until then.';
+      if (t.req_state !== 'queued') return 'This table waits for its rebuild as part of a recovery. The replica table keeps its old data until then.';
+      return t.req_kind === 'first_copy'
+        ? 'This table waits its turn for its first copy.'
+        : 'This table waits its turn for a rebuild. The replica table keeps its old data until then.';
+    case 'retry_wait':
+      if (t.req_kind === 'first_copy') return 'The last attempt at this table’s first copy stopped, and the backfill Flight tries again later.';
+      return 'The last attempt to rebuild this table stopped, and the backfill Flight tries again later. The replica table keeps its old data until the rebuild finishes.';
+    case 'cancelling':
+      if (t.req_kind === 'first_copy') return 'This table’s first copy is being cancelled.';
+      return 'This table’s rebuild is being cancelled. The replica table keeps its old data.';
+    case 'rebuild_blocked': {
+      const [, fix] = queueReason(t);
+      const again = t.req_kind === 'first_copy' ? 'ask the agent to run “Start first copy”' : 'use the "Resync" action';
+      const next = fix ? `${fix.charAt(0).toUpperCase()}${fix.slice(1)}; then ${again}.` : `${again.charAt(0).toUpperCase()}${again.slice(1)}.`;
+      if (t.req_kind === 'first_copy') return `This table’s first copy stopped and waits for you. ${next} Until then it has no replica table.`;
+      return `This table’s rebuild stopped and waits for you. ${next} Until then the replica table keeps the data it had before.`;
+    }
     case 'needs_resync':
       return 'The change log can no longer bring this table up to date, so it must be rebuilt from a fresh snapshot. The replica table keeps its data as of Last updated.';
     case 'registry':
@@ -485,8 +527,8 @@ export function recovery(s: SourceRow, tables: TableRow[]): Recovery | null {
   const behind = (t: TableRow) => t.epoch == null || t.epoch < N(s.epoch);
   return {
     rebuilt: counted.filter((t) => t.state === 'live' && !behind(t)),
-    rebuilding: counted.filter((t) => t.kind === 'rebuilding'),
-    failed: counted.filter((t) => t.kind === 'rebuild_failed' && t.capture_mode !== 'append'),
+    rebuilding: counted.filter((t) => t.kind === 'rebuilding' || t.kind === 'retry_wait' || t.kind === 'cancelling'),
+    failed: counted.filter((t) => (t.kind === 'rebuild_failed' || t.kind === 'rebuild_blocked') && t.capture_mode !== 'append'),
     // resync-all skips these: each is resynced (or started from the log) from its drawer
     insertOnly: counted.filter((t) => t.capture_mode === 'append' && behind(t) && t.kind !== 'rebuilding'),
     // resync-all's queue: never an insert-only table (its re-snapshot is per table)
@@ -542,6 +584,9 @@ export function sourceHeadline(s: SourceRow, tables: TableRow[]): { status: Sour
     return { status: 'needs_action', label: 'Needs action', headline: `Sync failing · ${count}`, detail: err ? `Sync failing: ${err}` : null, rank: 0 };
   }
   const rec = recovery(s, shown);
+  const batch = batchLine(shown);
+  if (batch)
+    return { status: 'recovering', label: rec ? 'Recovering' : 'Rebuilding', headline: batch.line, detail: null, rank: batch.blocked ? 0 : 2 };
   if (rec) {
     const parts = [`${rec.rebuilt.length} rebuilt`, `${rec.rebuilding.length} rebuilding`, `${rec.failed.length} failed`, `${rec.queued.length} queued`];
     return { status: 'recovering', label: 'Recovering', headline: parts.join(' · '), detail: null, rank: rec.failed.length ? 0 : 2 };

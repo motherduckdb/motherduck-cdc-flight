@@ -13,7 +13,7 @@ import { OWNER } from '../owner';
 import * as Q from '../queries';
 import { caps, CARD, DISABLED, INK, MONO, MUTED, PAGE, RULE, STATUS } from '../theme';
 
-const FIXES = ['blocked', 'paused', 'rebuild_failed', 'needs_resync', 'registry', 'append_changed', 'catalog_changed', 'type_changed', 'append_invalid', 'not_started'];
+const FIXES = ['blocked', 'paused', 'rebuild_failed', 'rebuild_blocked', 'needs_resync', 'registry', 'append_changed', 'catalog_changed', 'type_changed', 'append_invalid', 'not_started'];
 const fixTitle = (t: TableRow) => (FIXES.includes(t.kind) ? 'Fix options' : 'Options');
 
 /** The design's preview notice: the newest dry run that would act on this table, still
@@ -147,7 +147,7 @@ export const dropKept = (kept: string): string => {
 
 /** An audit row's action by the owner's label, never its API name (some have no button). */
 const actionLabel = (action: string): string => OWNER_LABEL[action] ?? action;
-const AUDIT_VERB: Record<string, string> = { pause: 'paused the table', resume: 'resumed the table', retry: 'used the "Retry" action', resync: 'used the "Resync" action', 'start-from-log': 'used the "Start from log" action', quarantine: 'used the "Quarantine" action', add: 'enabled the table', remove: 'removed the table', 'compact-now': 'used the "Compact now" action', 'resync-all': 'used the "Resync next queued table" action' };
+const AUDIT_VERB: Record<string, string> = { pause: 'paused the table', resume: 'resumed the table', retry: 'used the "Retry" action', resync: 'used the "Resync" action', 'start-from-log': 'used the "Start from log" action', quarantine: 'used the "Quarantine" action', add: 'enabled the table', remove: 'removed the table', 'compact-now': 'used the "Compact now" action', 'resync-all': 'used the "Resync next queued table" action', 'cancel-rebuilds': 'used the "Cancel queued rebuilds" action' };
 const RESULT_LABEL: Record<string, string> = { done: 'Done', already: 'Nothing to do', would: 'Preview ok', refused: 'Refused', busy: 'Busy', waiting: 'Waiting', failed: 'Failed' };
 
 /** One option card in the drawer (also rendered by the dev copy gallery, dive/gallery). */

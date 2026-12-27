@@ -850,7 +850,8 @@ def test_a_failed_backfills_next_step_follows_its_generation(db, state):
     """ "Resync" is refused while the generation is active, so that one is resumed."""
     generation(db, state=state)
     backfill_run(db, "b1", at=ago(minutes=2), generation_id="g1")
-    action = db.one("backfill_failed")["action"]
+    table(db, "public.a")  # it has a replica: a first copy's next step is another
+    [action] = [a["action"] for a in db.alerts() if a["rule"] == "backfill_failed"]
     if state == "failed":
         assert action == 'open the backfill Flight\'s run log; the "Resync" action starts it again'
     else:

@@ -30,8 +30,11 @@ VIEW = "alerts"
 # 6: schema_followed (cdc_ops.schema_changes).
 # 7: a recovery alerts from the epoch Flight's audit row, before ingest reports the new epoch;
 #    backfill_failed for a run that raised (no generation_id on its row).
+# 9: the backfill queue (cdc_ops.backfill_requests): backfill_blocked, backfill_not_progressing,
+#    backfill_queue_stuck; a queued table no longer raises table_held; a failed first copy's
+#    next step is "Start first copy".
 # 8: the recovery rules' next step names "Resync next queued table", which rebuilds one.
-VERSION = 8
+VERSION = 9
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
@@ -81,7 +84,8 @@ FEEDBACK_OFF = (
 # new_epoch's and recovery_stuck's next step.
 RECOVERY_ACTION = (
     'follow the recovery in the operations Dive; its "Resync next queued table" action rebuilds '
-    "the next one"
+    "the next one, or with the rebuild queue queues them all, "
+    "except insert-only ones"
 )
 FEEDBACK_ACTION = (
     "turn hot_standby_feedback back on in the read replica's parameter group (it applies without "
@@ -125,6 +129,13 @@ def sql():
         for status, h in sorted(statuses.items())
     )
     active = ", ".join(_q(s) for s in ACTIVE_GENERATION)
+    queue_reason = _values(
+        (code, what, fix) for code, (what, fix) in sorted(alert_rules.QUEUE_REASONS.items())
+    )
+    unknown_what, unknown_fix = map(_q, alert_rules.QUEUE_REASON_UNKNOWN)
+    # What re-queues a blocked table: "Resync" is refused for one that has no replica yet.
+    ask_resync = _q('use the table\'s "Resync" action')
+    ask_first = _q('ask the agent to run "Start first copy"')
     epoch_actions = ", ".join(_q(a) for a in EPOCH_ACTIONS)
     epoch_begun = ", ".join(_q(s) for s in EPOCH_BEGUN)
     now = "epoch(current_timestamp)"
@@ -297,6 +308,25 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     JOIN cfg c ON c.source_id = r.source_id AND c.rule = r.flight || '_failing'
     WHERE r.k <= c.threshold
     GROUP BY r.flight, r.source_id, c.threshold HAVING count(*) = c.threshold
+), queue_reason(code, what, fix) AS (VALUES
+    {queue_reason}
+), requests AS (
+    -- the source's queued rebuilds, live ones first per table (core.ops.ops_queue's copy)
+    SELECT * FROM backfill_requests
+    WHERE state IN ('queued', 'running', 'retry_wait', 'cancelling', 'blocked')
+), blocked_shown AS (
+    -- blocked rebuilds that backfill_blocked reports (not muted or disabled): only those stand
+    -- in for another alert about the table
+    SELECT q.source_id, q.table_name FROM requests q
+    JOIN cfg c ON c.source_id = q.source_id AND c.rule = 'backfill_blocked' AND c.active
+    WHERE q.state = 'blocked'
+), no_replica AS (
+    -- tables that never had a copy: no published generation and no applied state
+    SELECT DISTINCT source_id, table_name FROM backfill_status g
+    WHERE NOT EXISTS (SELECT 1 FROM backfill_status p WHERE p.source_id = g.source_id
+                      AND p.table_name = g.table_name AND p.state IN ('published', 'replaced'))
+      AND NOT EXISTS (SELECT 1 FROM apply_cur a WHERE a.source_id = g.source_id
+                      AND a.table_name = g.table_name AND a.state <> 'not_started')
 ), gen AS (
     SELECT * FROM backfill_status
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY created_at DESC) = 1
@@ -496,13 +526,27 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     JOIN cfg c ON c.source_id = h.source_id
       AND c.rule = CASE WHEN h.kind = 'needs_action' THEN 'table_needs_action' ELSE 'table_held' END
     LEFT JOIN hold_next n ON n.code = h.code
-    WHERE h.held_since IS NULL OR {now} - epoch(h.held_since) >= c.threshold * 60
+    WHERE (h.held_since IS NULL OR {now} - epoch(h.held_since) >= c.threshold * 60)
+      -- its rebuild is waiting its turn or running: that can take hours
+      -- (a hold by the source stays: a rebuild can't run under it, and it has its own next step)
+      AND NOT (h.kind <> 'registry' AND EXISTS (SELECT 1 FROM requests q
+               WHERE q.source_id = h.source_id AND q.table_name = h.table_name AND q.state <> 'blocked'))
+      -- backfill_blocked says why the rebuild stopped (apply's own stop stays)
+      AND NOT (h.kind = 'needs_resync' AND EXISTS (SELECT 1 FROM blocked_shown b
+               WHERE b.source_id = h.source_id AND b.table_name = h.table_name))
     UNION ALL
     SELECT 'backfill_failed', g.source_id, g.table_name, 'bf_fail|' || g.source_id || '|' || g.generation_id,
            'The backfill of ' || g.table_name || ' failed' || coalesce(': ' || r.error, '')
              || coalesce(' at ' || r.step, ''),
            -- "Resync" is refused while the generation is active: that one is resumed
-           CASE WHEN g.state = 'failed'
+           CASE WHEN g.state = 'failed' AND EXISTS (SELECT 1 FROM requests q
+                     WHERE q.source_id = g.source_id AND q.table_name = g.table_name
+                     AND q.state IN ('queued', 'retry_wait'))
+                THEN 'it is queued to run again; open the backfill Flight''s run log'
+                WHEN g.state = 'failed' AND EXISTS (SELECT 1 FROM no_replica x
+                     WHERE x.source_id = g.source_id AND x.table_name = g.table_name)
+                THEN 'open the backfill Flight''s run log; then ' || {ask_first}
+                WHEN g.state = 'failed'
                 THEN 'open the backfill Flight''s run log; the "Resync" action starts it again'
                 ELSE 'open the backfill Flight''s run log and fix the cause; then run the backfill Flight with '
                      || 'CDC_BACKFILL_TABLE=' || g.table_name
@@ -518,6 +562,8 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
                       FROM (SELECT source_id, {items("holds")} AS i FROM ingest_status)) h
                       WHERE h.source_id = g.source_id AND h.t = g.table_name
                       AND h.reason IN ('removed', 'unmanaged'))
+      AND NOT EXISTS (SELECT 1 FROM blocked_shown b WHERE b.source_id = g.source_id
+                      AND b.table_name = g.table_name)
     UNION ALL
     SELECT 'backfill_stalled', g.source_id, g.table_name, 'bf_stall|' || g.source_id || '|' || g.generation_id,
            'The backfill of ' || g.table_name || ' made no progress for ' || {dur(f"{now} - epoch(g.updated_at)")},
@@ -527,6 +573,49 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
                        'chunks_total', g.chunks_total)
     FROM gen g JOIN cfg c ON c.source_id = g.source_id AND c.rule = 'backfill_stalled'
     WHERE g.state IN ({active}) AND {now} - epoch(g.updated_at) > c.threshold * 60
+      AND NOT EXISTS (SELECT 1 FROM requests q WHERE q.source_id = g.source_id
+                      AND q.table_name = g.table_name AND q.state = 'retry_wait')
+    UNION ALL
+    SELECT 'backfill_blocked', q.source_id, q.table_name, 'bq_blocked|' || q.source_id || '|' || q.request_id,
+           'The rebuild of ' || q.table_name || ' is blocked: ' || coalesce(w.what, {unknown_what}),
+           coalesce(CASE WHEN w.code IS NULL THEN {unknown_fix} ELSE nullif(w.fix, '') END || '; then ', '')
+             || CASE WHEN q.kind = 'first_copy' THEN {ask_first} ELSE {ask_resync} END,
+           epoch(q.updated_at), NULL, NULL, NULL, NULL,
+           json_object('request_id', q.request_id, 'reason_code', q.reason_code)
+    FROM requests q LEFT JOIN queue_reason w ON w.code = q.reason_code
+    WHERE q.state = 'blocked'
+    UNION ALL
+    SELECT 'backfill_not_progressing', q.source_id, q.table_name,
+           'bq_slow|' || q.source_id || '|' || q.request_id,
+           'The rebuild of ' || q.table_name || ' made no progress for '
+             || {dur(f"{now} - epoch(q.progressed_at)")},
+           'open the backfill Flight''s run log' || CASE WHEN q.state = 'cancelling' THEN ''
+             ELSE '; the "Cancel queued rebuilds" action stops it' END,
+           epoch(q.progressed_at) + c.threshold * 60, {now} - epoch(q.progressed_at), c.threshold * 60,
+           NULL, NULL, json_object('request_id', q.request_id, 'state', q.state)
+    FROM requests q JOIN cfg c ON c.source_id = q.source_id AND c.rule = 'backfill_not_progressing'
+    WHERE q.state IN ('running', 'retry_wait', 'cancelling')
+      AND {now} - epoch(q.progressed_at) > c.threshold * 60
+    UNION ALL
+    -- eligible for the threshold (a back-off that isn't due yet doesn't count) while nothing of
+    -- the source's queue moved
+    SELECT 'backfill_queue_stuck', q.source_id, NULL, 'bq_stuck|' || q.source_id,
+           count(*) || ' queued rebuild(s) have waited for ' || {dur(f"{now} - min(q.eligible_s)")}
+             || ' and none has moved',
+           'check that the apply Flight is running, then open the backfill Flight''s runs',
+           min(q.eligible_s) + c.threshold * 60, {now} - min(q.eligible_s), c.threshold * 60, NULL, NULL,
+           json_object('waiting', count(*))
+    FROM (SELECT source_id, epoch(greatest(asked_at, coalesce(not_before, asked_at))) AS eligible_s
+          FROM requests WHERE state IN ('queued', 'retry_wait')) q
+    JOIN cfg c ON c.source_id = q.source_id AND c.rule = 'backfill_queue_stuck'
+    WHERE {now} - q.eligible_s > c.threshold * 60
+      -- a running rebuild holds the others up, however long it takes (progressed_at moves only
+      -- when a run takes, renews or retries it); a dead one is backfill_not_progressing's
+      AND NOT EXISTS (SELECT 1 FROM requests r WHERE r.source_id = q.source_id AND r.state = 'running')
+      AND NOT EXISTS (SELECT 1 FROM backfill_requests m WHERE m.source_id = q.source_id
+                      AND ({now} - epoch(m.progressed_at) <= c.threshold * 60
+                           OR (m.state = 'complete' AND {now} - epoch(m.updated_at) <= c.threshold * 60)))
+    GROUP BY q.source_id, c.threshold
     UNION ALL
     SELECT 'replica_heartbeat', s.source_id, NULL, 'hb|' || s.source_id,
            CASE WHEN j.stuck AND j.sure THEN 'The read replica''s heartbeat job isn''t running (the last 3 runs saw the same marker)'

@@ -754,9 +754,15 @@ def test_membership_main_records_who_started_the_run(stores, tmp_path, monkeypat
         name = re.fullmatch(r"md:(\w+)\?attach_mode=single", address).group(1)
         return Con(real_connect(files[name]))
 
-    finished = []
+    finished, projected = [], []
+
+    def project_now(con, store, config, ops_database):
+        names = (config.database, config.source_id, config.mirror_database, ops_database)
+        projected.append((len(finished), names))  # before this run's finish and its snapshot
+
     monkeypatch.setattr(mf.duckdb, "connect", connect)
     monkeypatch.setattr(mf, "finish", lambda *a, **k: finished.append(k.get("started_by")))
+    monkeypatch.setattr(mf.wake, "project_now", project_now)
     owner = mf.Owner(
         "phase2",
         BACKFILL_FLIGHT,
@@ -783,6 +789,8 @@ def test_membership_main_records_who_started_the_run(stores, tmp_path, monkeypat
     )
     assert "@flight-run whois ok" in capsys.readouterr().out
     assert finished == ["alice", "alice"]
+    # Only the real run writes the queue's copy.
+    assert projected == [(1, (database, "phase2", mirror, owner.ops_database))]
     con = real_connect(files[database])
     used, actor = con.execute("SELECT used_at IS NOT NULL, actor FROM phase2.previews").fetchone()
     assert used and actor.endswith(" (started by alice)"), actor

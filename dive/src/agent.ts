@@ -109,7 +109,6 @@ export const OWNER_LABEL: Record<string, string> = {
   'accept-types': 'Confirm type change',
   'start-snapshot': 'Start first copy',
   'set-schema-policy': 'Change schema policy',
-  'cancel-rebuilds': 'Cancel queued rebuilds',
 };
 
 /** Naming actions to the user (DEVELOPING.md "Docs rules"). */
@@ -226,6 +225,8 @@ const ASK: Record<ActionName, (target: string, source: string) => string> = {
   'set-dropped-columns': (t) => `the "Change dropped-columns setting" action on ${t}`,
   'set-deletes': (t) => `the "Change delete handling" action on ${t}`,
   'resync-all': (_, s) => `the "Resync next queued table" action on ${s}`,
+  // the target is a table, or the source for every queued rebuild of it
+  'cancel-rebuilds': (t) => `the "Cancel queued rebuilds" action on ${t}`,
   'compact-now': (_, s) => `the "Compact now" action on ${s}`,
   add: (t) => `the "Enable" action on ${t}`,
   remove: (t) => `the "Remove" action on ${t}`,

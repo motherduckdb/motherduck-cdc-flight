@@ -32,6 +32,7 @@ export type ActionName =
   | 'set-dropped-columns'
   | 'set-deletes'
   | 'resync-all'
+  | 'cancel-rebuilds'
   | 'compact-now'
   | 'add'
   | 'remove'
@@ -53,6 +54,7 @@ export const ACTIONS: Record<ActionName, { flight: FlightKind; label: string; tr
   'set-dropped-columns': { flight: 'table_action', label: 'Change dropped-columns setting', triggers: false },
   'set-deletes': { flight: 'table_action', label: 'Change delete handling', triggers: false },
   'resync-all': { flight: 'table_action', label: 'Resync next queued table', triggers: true },
+  'cancel-rebuilds': { flight: 'table_action', label: 'Cancel queued rebuilds', triggers: false },
   'compact-now': { flight: 'table_action', label: 'Compact now', triggers: true },
   add: { flight: 'table_membership', label: 'Enable', triggers: true },
   remove: { flight: 'table_membership', label: 'Remove', triggers: false },
@@ -142,6 +144,8 @@ const USES: Record<ActionName, SentInput[]> = {
   'set-dropped-columns': ['table', 'droppedColumns', 'confirm'],
   'set-deletes': ['table', 'deletes', 'confirm'],
   'resync-all': [],
+  // no table: every queued rebuild of the source
+  'cancel-rebuilds': ['table'],
   'compact-now': [],
   add: ['table', 'exclude'],
   remove: ['table', 'force', 'confirm'],
@@ -434,6 +438,7 @@ export const EXAMPLES: Record<ActionName, ActionInputs[]> = {
     { table: 'public.items', deletes: 'soft', confirm: 'SET DELETES public.items soft' },
   ],
   'resync-all': [{}],
+  'cancel-rebuilds': [{}, { table: 'public.items' }],
   'compact-now': [{}],
   add: [{ table: 'public.items' }, { table: 'public.items', exclude: 'email, phone' }],
   remove: [

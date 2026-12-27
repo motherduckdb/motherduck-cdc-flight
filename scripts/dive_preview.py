@@ -225,6 +225,9 @@ WOULD = {
     "start-from-log": "start the mirror from the log at the current position: only rows "
     "inserted from then on are captured (rows already in the table are not copied)",
     "resync-all": "resync the table (longest held): a full reload of the table from the source",
+    "cancel-rebuilds": "cancels 1 table rebuild (1 queued). Rows a cancelled rebuild has copied "
+    "are thrown away. Replica tables that already exist keep their data, a table in its first copy "
+    "is left with no replica table, and a table that needs a resync still needs one",
     "compact-now": "compact now with the owner's settings",
     "add": "register the table, then rebuild it from a snapshot",
     "remove": "remove the table: stop capturing it and release its pins; the mirror table is kept",

@@ -879,7 +879,7 @@ def backfill_main(args):
     the run re-triggers itself (resume only) until the generation is published,
     failed or idle; see chain.after_backfill."""
     from cdc_flight.core.apply.apply import FenceLost as ApplyFenceLost
-    from cdc_flight.core.backfill import queue, worker
+    from cdc_flight.core.backfill import queue, wake, worker
     from cdc_flight.core.backfill.reasons import reason_of
     from cdc_flight.core.backfill.step import BackfillState, backfill_step, classify_stop
     from cdc_flight.core.log.ingest_common import FenceLost
@@ -913,12 +913,14 @@ def backfill_main(args):
     # The lane's handoff (setup's start): the run's chain outcome and any exception, read
     # once in `finally` (lane_next).
     outcome, raised = None, None
+    queued_run, blocked_before = None, set()  # the queue's store, on a source that uses it
     try:
         con.execute(f"ATTACH IF NOT EXISTS 'md:{config.database}' AS {quoted(config.database)}")
         con.execute("SET TimeZone='UTC'")
         types = os.getenv("CDC_BACKFILL_TYPES", "") or None
         store = queue.QueueStore(con, config.database, config.source_id, config.mirror_database)
         if queue.enabled(store):
+            queued_run, blocked_before = store, wake.blocked(store)
             code, line = worker.work(
                 state,
                 con,
@@ -931,6 +933,7 @@ def backfill_main(args):
                 query=query,
                 trigger=lambda o: run_flight(con, chain.self_flight_id, o),
                 transient=(psycopg2.OperationalError,),
+                claimed=lambda: wake.project_now(con, store, config, OPS_DATABASE()),
             )
             if line:
                 print(json.dumps(line))
@@ -1007,6 +1010,18 @@ def backfill_main(args):
         if handoff_line:
             print(json.dumps(handoff_line))
         table = state.table or table
+        # The queue's rows in cdc_ops, whatever this run did with them; a table it blocked
+        # starts the notifier once it shows there.
+        newly_blocked = False
+        if queued_run is not None:
+            shown = wake.project_now(
+                con,
+                queued_run,
+                config,
+                OPS_DATABASE(),
+                config.runtime_seconds - (time.monotonic() - started),
+            )
+            newly_blocked = shown and bool(wake.blocked(queued_run) - blocked_before)
         try:
             if not state.silent:  # the queue had nothing for this run
                 ops_apply.report_backfill(
@@ -1032,6 +1047,13 @@ def backfill_main(args):
                         "backfill_failed",
                         config.runtime_seconds - (time.monotonic() - started),
                     )
+            if newly_blocked and failure.get("status") != "failed":
+                kick(
+                    con,
+                    notify,
+                    "backfill_blocked",
+                    config.runtime_seconds - (time.monotonic() - started),
+                )
         except Exception as exc:  # the status write never fails the run
             ops.status_write_failed(exc)
         finally:

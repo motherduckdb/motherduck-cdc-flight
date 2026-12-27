@@ -17,6 +17,7 @@ EXPECTED = {
     "apply_status",
     "apply_runs",
     "backfill_status",
+    "backfill_requests",
     "backfill_runs",
     "compaction_status",
     "audit",

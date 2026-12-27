@@ -63,6 +63,7 @@ export function render(): string {
         setup: { flight_keys: FLIGHT_KEYS.setup, actions: forms(SETUP_ACTIONS), reach: reachConfig(SNAPSHOT_SOURCE, SNAPSHOT_REQUEST) },
         resync_cost: RESYNC_COST,
         hold_code_kind: Q.HOLD_CODE_KIND,
+        queue_reasons: { codes: Q.QUEUE_REASONS, unknown: Q.QUEUE_REASON_UNKNOWN },
         preview_minutes: PREVIEW_MINUTES,
         // the Enable preview's exclusion sentence, as the panel finds it (panel.ts)
         enable_exclusion: ENABLE_EXCLUSION.source,

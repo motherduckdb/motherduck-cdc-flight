@@ -83,6 +83,9 @@ The rules and their defaults are listed in `cdc_flight/alert_rules.py`, `RULES`.
 | `apply_failing` | notify | 3 failed apply runs in a row |
 | `backfill_failed` | notify | a backfill gave up, or a run of it stopped on an error |
 | `backfill_stalled` | notify | a backfill without progress for 60 min |
+| `backfill_blocked` | notify | a queued rebuild that stopped and waits for you; the next step names the fix |
+| `backfill_not_progressing` | notify | a rebuild that is running, waiting to retry or stopping, without progress for 3 h |
+| `backfill_queue_stuck` | notify | queued rebuilds ready for over 60 min while none moves |
 | `replica_heartbeat` | notify | a read replica's heartbeat older than 3 × its interval |
 | `replica_lag` | notify | a read replica over 5 min behind its primary |
 | `replica_feedback_off` | notify | `hot_standby_feedback` is off on the read replica (from ingest's last report) |
@@ -266,7 +269,7 @@ immediate alert start it at once, after their status report:
 |---|---|
 | ingest | found the slot lost, missing or invalidated, and the stored status didn't say so yet; or made `ingest_failing` true: the failed run that completes its threshold of failures in a row (3 by default), once per streak |
 | apply | moved a table into Needs action or needs-resync (below), or made `apply_failing` true: the failed run that completes its threshold of failures in a row (3 by default), once per streak |
-| backfill | failed (a failed backfill run never re-triggers itself) |
+| backfill | failed (a failed backfill run never re-triggers itself); or, with the rebuild queue, left a table's rebuild newly blocked |
 | epoch ("Recover slot", "Skip to LSN") | registered a new epoch |
 
 - **A needs-resync table's alert waits for its threshold** (`table_held`, 15 minutes by default). The
