@@ -6,6 +6,8 @@ The results hold ids, releases, schedules and secret names, never a value from a
 a secret or an owner's address."""
 
 import dataclasses
+import hashlib
+import json
 
 PRESENT, ABSENT, UNKNOWN = "present", "absent", "unknown"
 
@@ -43,6 +45,35 @@ class Component:
     # The sources that depend on it, sorted; None when that can't be read.
     dependents: tuple | None = None
     problems: tuple = ()
+
+
+# A PlannedStep's action.
+UNCHANGED, UPDATE, CREATE, BLOCKED = "unchanged", "update", "create", "blocked"
+
+
+@dataclasses.dataclass(frozen=True)
+class PlannedStep:
+    """What an upgrade would do to a component. `reason` and `changes` hold no id, route or
+    value of a file or secret."""
+
+    action: str  # UNCHANGED, UPDATE, CREATE, BLOCKED or UNKNOWN
+    reason: str | None = None  # why it is blocked or unknown
+    content: str | None = None  # sha256 of what this tool would deploy
+    # The live state the plan was made against, name -> value: a name says what moved.
+    before: dict | None = None
+    id: str | None = None  # the live Flight or Dive
+    dependents: tuple | None = None
+    changes: tuple = ()
+
+
+def before(summary, observed):
+    """A live Flight's state as an approval binds it: its version number and a fingerprint of
+    deploy_flights.observed(), so a change inside a field that already differs still shows."""
+    canonical = json.dumps(observed, sort_keys=True, separators=(",", ":"), default=str)
+    return dict(
+        current_version=str(summary.get("current_version")),
+        fingerprint=hashlib.sha256(canonical.encode()).hexdigest(),
+    )
 
 
 class Problems(list):

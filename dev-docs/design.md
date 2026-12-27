@@ -229,6 +229,12 @@ for planning an upgrade of a whole installation; no command calls it yet. Its ru
   or name, a route or a value of a file.
 - **Nothing private:** ids, releases, schedules, routes and secret names only.
 
+Each module also has a `planned()` returning `inspection.PlannedStep`: `unchanged`, `update`, `create`, `blocked` or
+`unknown`, the digest of what this tool would deploy, the live version and fingerprint it was compared with,
+and the dependents. Setup is compared by content with `setup_flight.definition` and never bootstrapped; a newer
+release, or a Flight that isn't yours or isn't recorded, is `blocked`. The notifier's is `deploy_notifier.plan`,
+blocked where the file names another Flight than the deployed one, and `unknown` when its dependents are.
+
 ### Source inventory
 
 `deploy/source_inventory.py`'s `inventory()` does the same for an explicit list of sources; no command calls
