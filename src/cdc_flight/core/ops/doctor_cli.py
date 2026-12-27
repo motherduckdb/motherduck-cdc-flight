@@ -55,9 +55,10 @@ def attach_mirror(con, mirror_database):
         pass
 
 
-def main(argv=None, installation=None):
+def main(argv=None, installation=None, levels_of=None):
     """`installation(path, as_json)` runs --installation and exits: it needs the deploy code, which
-    core doesn't import, so the command's entry point passes it (deploy/installation_doctor.py)."""
+    core doesn't import, so the command's entry point passes it (deploy/installation_doctor.py);
+    so is `levels_of` (doctor.expected_levels)."""
     parser = Parser(prog="cdc-flight-doctor")
     parser.add_argument("--source", help="the source id (default: CDC_SOURCE_ID)")
     parser.add_argument(
@@ -94,7 +95,7 @@ def main(argv=None, installation=None):
             f"({type(exc).__name__})"
         ) from None
     try:
-        code, out = run(con, source, database, ops_database, args.json)
+        code, out = run(con, source, database, ops_database, args.json, levels_of)
     finally:
         con.close()
     print(out)
@@ -106,10 +107,10 @@ def require_token():
         raise SystemExit("MOTHERDUCK_TOKEN is required; browser login is disabled")
 
 
-def run(con, source, database, ops_database, as_json=False):
+def run(con, source, database, ops_database, as_json=False, levels_of=None):
     """(exit code, the report) on an open connection (tests use a local database)."""
     try:
-        checks = doctor.diagnose(con, source, database, ops_database)
+        checks = doctor.diagnose(con, source, database, ops_database, levels_of)
     except doctor.UnknownSource as exc:
         known = ", ".join(exc.known) or "none"
         raise SystemExit(

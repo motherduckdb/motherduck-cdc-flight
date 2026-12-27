@@ -8,6 +8,7 @@ import json
 
 from cdc_flight.core.ops import doctor, doctor_cli
 from cdc_flight.deploy import (
+    build_flight,
     deploy_dive,
     deploy_flights,
     deploy_notifier,
@@ -15,6 +16,7 @@ from cdc_flight.deploy import (
     inspection,
     installation_file,
     installation_identity,
+    manifest,
     origin,
     setup_cli,
     source_inventory,
@@ -96,6 +98,13 @@ UNCHECKED_ALWAYS = (
 )
 
 
+def release_levels(package):
+    """{command: level} a deploy of release `package` records, from its committed manifest;
+    None for a commit pin or a release this package has no manifest of."""
+    found = manifest.load(package) if build_flight.released(package) else None
+    return found["levels"] if found else None
+
+
 def kind_of(check_id):
     family, _, rest = check_id.partition(":")
     if family == "alert":
@@ -136,7 +145,7 @@ def source_report(con, source, installation):
                 u.startswith(("deleted_sources ", "ingest_status ")) for u in unreadable
             )
             state = "deleted" if deleted else "present" if known and not no_record else "unknown"
-            checks = doctor.diagnose(con, source, database, ops_database)
+            checks = doctor.diagnose(con, source, database, ops_database, release_levels)
     except doctor.ReadOnlyError:
         raise
     except Exception as exc:  # the type only: a message can name a connection
@@ -373,4 +382,4 @@ def command(path, as_json):
 
 def main(argv=None):
     """The `cdc-flight-doctor` command: doctor_cli's, with --installation."""
-    doctor_cli.main(argv, installation=command)
+    doctor_cli.main(argv, installation=command, levels_of=release_levels)

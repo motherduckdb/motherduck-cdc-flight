@@ -413,8 +413,8 @@ Each line is one check:
 - **rebuild queue**: the queued, running, waiting and blocked table rebuilds, or that the source doesn't
   use the queue. For a running one, when its Flight run was last heard from and from when another run can
   take it over, read from the source's mirror database (`CDC_MIRROR_DATABASE`, else `<source id>_mirror`).
-- **release levels**: Flights on an older release, and what waits for them
-  ([upgrading.md](upgrading.md)).
+- **release levels**: Flights whose recorded level is behind the release they're deployed at, and
+  what waits for an upgrade ([upgrading.md](upgrading.md)). With `--source` or `--installation`.
 
 A line reads `problem`, `note`, `unchecked` (it couldn't be read) or `ok`. The exit code is 0 when
 there is no `problem` and nothing `unchecked`, 2 with any `problem`, 3 when something is `unchecked`

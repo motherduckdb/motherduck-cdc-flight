@@ -277,8 +277,8 @@ def pinned(sha, repo=None, main_ref=MAIN_REF):
 
 
 def release_version(package, file="src.toml"):
-    """The version a deploy of `package` builds: pinned() in a checkout; installed, this
-    release only (origin.release)."""
+    """The version a deploy of `package` builds: pinned() in a checkout; installed, a
+    release this tool may deploy (origin.release)."""
     if origin.checkout_root() is None:
         return origin.release(package, file)
     return pinned(package)

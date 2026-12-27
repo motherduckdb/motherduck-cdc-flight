@@ -8,8 +8,8 @@
 
 Each subcommand takes exactly its script's flags (scripts/deploy_flights.py, deploy_dive.py,
 deploy_notifier.py) and prints the same plan; `file` prints or writes out a source's deploy
-file saved in cdc_deploy.deploy_files (deploy_file.py). Installed, it deploys only its own release
-(origin.py).
+file saved in cdc_deploy.deploy_files (deploy_file.py). Installed, `flights` deploys this release
+and the older ones it supports (support.py); `dive` and `notifier` deploy this release's own.
 """
 
 import importlib

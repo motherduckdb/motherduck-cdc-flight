@@ -174,7 +174,8 @@ It uses PyPI's trusted publishing (OIDC), so no token is stored anywhere.
    In the same PR, write the release's manifest with
    `.venv/bin/python scripts/release_manifest.py write X.Y.Z`, add its hash to `FROZEN` in
    `tests/test_release_manifest.py`, and add it to the tier table in
-   `src/cdc_flight/deploy/support.py` ([dev-docs/releases.md](dev-docs/releases.md)).
+   `src/cdc_flight/deploy/support.py` ([dev-docs/releases.md](dev-docs/releases.md)), keeping the
+   owners' table in `docs/upgrading.md` in step with it.
 2. **Tag the merge commit** on `main` and push the tag:
    `git tag -a vX.Y.Z -m "vX.Y.Z" <merge commit>` then `git push origin vX.Y.Z`.
 3. **The workflow builds** the wheel and sdist with uv, runs `twine check --strict`, and refuses a
