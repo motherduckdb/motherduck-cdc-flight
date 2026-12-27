@@ -283,6 +283,7 @@ def inspect(md, nf=None, database=None):
         dependents = _dependents(md, rows, found.flight_id, problems)
     elif found.state == inspection.UNKNOWN:
         dependents = None
+    facts["failed_reads"] = problems.failed_reads
     return inspection.Component(
         "notifier", found.state, found.flight_id, found.owned, facts, dependents, tuple(problems)
     )
@@ -344,6 +345,16 @@ def problems(found):
                 "rename it, or take it over with `cdc-flight-deploy notifier <file> --adopt`",
             )
         differs = facts.get("differs") or ()
+        # With a file, only when the file wants a schedule.
+        unscheduled = "schedule" in facts and facts["schedule"] is None
+        if unscheduled and ("matches_file" not in facts or "schedule" in differs):
+            add(
+                "unscheduled",
+                inspection.PROBLEM,
+                f"{flight}'s schedule is off, so it sends no retries, digest or heartbeat",
+                "turn its schedule on, or apply the notifier file",
+                inspection.DECISION,
+            )
         if "name" in differs:
             decide(
                 "renamed",
@@ -359,6 +370,9 @@ def problems(found):
             )
         if found.dependents is None:
             unchecked("sources_unreadable", f"couldn't read which sources start {flight}")
+    if facts.get("failed_reads") and not any(p.state == inspection.UNCHECKED for p in out):
+        unchecked("incomplete", f"couldn't read everything about {flight}")
+    if found.state == inspection.PRESENT:
         if not any(p.state in (inspection.PROBLEM, inspection.UNCHECKED) for p in out):
             add("ok", inspection.OK, f"{flight} is in order")
     return tuple(out)

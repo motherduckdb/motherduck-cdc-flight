@@ -48,11 +48,14 @@ class Component:
 class Problems(list):
     """The inspection's sanitized findings: a failed read names what and its error type."""
 
+    failed_reads = 0
+
     def read(self, what, call):
         """call()'s value, or None with the failure recorded."""
         try:
             return call()
         except (Exception, SystemExit) as exc:  # MD refuses a partial listing with SystemExit
+            self.failed_reads += 1
             self.append(f"can't read {what} ({type(exc).__name__})")
             return None
 

@@ -216,6 +216,7 @@ def inspect(md, database="cdc_ops"):
                 commit=baked.get("EXPECTED_SHA"),
             )
     sources = problems.read("cdc_ops.setup", lambda: md.setup_sources(database))
+    facts["failed_reads"] = problems.failed_reads
     return inspection.Component(
         "setup",
         found.state,
@@ -255,7 +256,7 @@ def problems(found, tool_version=None):
         else:
             unchecked("unreadable", f"couldn't tell whether {flight} exists")
     elif found.state == inspection.ABSENT:
-        add("absent", inspection.NOTE, f"there is no Flight called like {flight}")
+        add("absent", inspection.NOTE, f"{flight} wasn't found")
     else:
         if not found.owned:
             decide("not_owner", f"{flight} isn't yours", "connect as its owner to change it")
@@ -275,6 +276,8 @@ def problems(found, tool_version=None):
                 f"the Flight with {flight}'s name isn't one this tool built",
                 "check it in MotherDuck; rename it if it isn't the Setup Flight",
             )
+        elif facts.get("commit"):
+            add("commit_build", inspection.NOTE, f"{flight} was built from a commit, not a release")
         else:
             _release(facts.get("release"), tool_version or origin.version(), add)
         add(
@@ -282,12 +285,21 @@ def problems(found, tool_version=None):
             inspection.NOTE,
             "who can see the operations Dive isn't recorded where this can read it",
         )
-    if found.state == inspection.PRESENT and found.dependents is None:
+    if found.dependents is None and found.state != inspection.UNKNOWN:
         unchecked("sources_unreadable", f"couldn't read which sources {flight} set up")
+    _incomplete(facts, out, unchecked, flight)
     if not any(p.state in (inspection.PROBLEM, inspection.UNCHECKED) for p in out):
         if found.state == inspection.PRESENT:
             add("ok", inspection.OK, f"{flight} is in order")
     return tuple(out)
+
+
+def _incomplete(facts, out, unchecked, flight):
+    """A read that failed and that no other line says."""
+    from cdc_flight.deploy import inspection
+
+    if facts.get("failed_reads") and not any(p.state == inspection.UNCHECKED for p in out):
+        unchecked("incomplete", f"couldn't read everything about {flight}")
 
 
 def _release(release, tool, add):

@@ -296,3 +296,39 @@ def test_problems_an_owner_has_to_act_on(tmp_path):
     got = every_problem(found, setup_cli.problems(found, tool_version="0.6.1"))
     assert got["setup:newer_release"] == inspection.PROBLEM, got
     assert codes(setup_cli.problems(found, tool_version="9.0.1"))["setup:older_release"] == "note"
+
+
+@pytest.mark.parametrize("failing", ["registry", "setup_sources", "flights", "version"])
+@pytest.mark.parametrize("deployed", [True, False])
+def test_a_failed_read_is_never_in_order(tmp_path, failing, deployed):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    ids = [deployed_notifier(md, nf), setup_deployed(md)] if deployed else []
+    md.freeze()
+    md.broken |= set(ids) if failing == "version" else {failing}
+    for module, found in ((dn, dn.inspect(md, nf)), (setup_cli, setup_cli.inspect(md))):
+        if not found.facts["failed_reads"]:
+            continue  # this component doesn't make that read here
+        got = codes(module.problems(found))
+        assert inspection.UNCHECKED in got.values(), got
+        assert not any(code.endswith(":ok") for code in got), got
+
+
+def test_a_disabled_notifier_schedule_is_a_problem(tmp_path):
+    md = ReadOnly()
+    nf = notifier_file(tmp_path)
+    fid = deployed_notifier(md, nf)
+    md.flights_[fid]["summary"]["schedule_status"] = "DISABLED"
+    md.freeze()
+    for found in (dn.inspect(md, nf), dn.inspect(md)):
+        got = codes(dn.problems(found))
+        assert got["notifier:unscheduled"] == inspection.PROBLEM and "notifier:ok" not in got
+
+
+def test_a_commit_built_setup_flight_is_said():
+    md = ReadOnly()
+    d = setup_flight.definition("a" * 40, "0.6.0")
+    fid = md.add(d.name, source_code=d.source_code, config=dict(d.config))
+    md.rows.append(registered("*", "setup", fid))
+    found = setup_cli.inspect(md.freeze())
+    assert codes(setup_cli.problems(found))["setup:commit_build"] == inspection.NOTE
