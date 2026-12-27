@@ -62,7 +62,8 @@ def _moves(step):
 
 
 def source_steps(md, store, installation, version):
-    """[(source id, PlannedStep, {})] in the file's order, each from the source inventory."""
+    """([(source id, PlannedStep, {})] in the file's order, each from the source inventory,
+    {source: the commands its step registers} for the sources that step moves)."""
     try:
         found = source_inventory.inventory(
             md,
@@ -74,10 +75,16 @@ def source_steps(md, store, installation, version):
             database=installation.database,
             overrides=installation.overrides,
         )
-        return [(s.source, source_inventory.planned(md, s, version), {}) for s in found.sources]
+        steps, registers = [], {}
+        for one in found.sources:
+            step = source_inventory.planned(md, one, version)
+            steps.append((one.source, step, {}))
+            if _moves(step):
+                registers[one.source] = set(one.desired.commands())
+        return steps, registers
     except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
         step = _unplanned(inspection.UNKNOWN, f"couldn't plan it ({type(exc).__name__})")
-        return [(source, step, {}) for source in installation.sources]
+        return [(source, step, {}) for source in installation.sources], {}
 
 
 def _dive(md, component, installation, upgrading):
@@ -92,15 +99,16 @@ def _dive(md, component, installation, upgrading):
         share=component.share,
         expect_user=installation.owner,
         upgrading=upgrading,
+        remove_buttons=installation.dive.remove_buttons,
     )
 
 
-def shared_steps(md, installation, package, version, sources=()):
+def shared_steps(md, installation, package, version, registers=None):
     """[(component, mode, PlannedStep or None, binds)] of Setup, the notifier and the Dive,
-    in that order. Only a `managed` component has a step. `sources`: source_steps(): the Dive
-    doesn't wait for what the same plan moves first."""
+    in that order. Only a `managed` component has a step. `registers`: source_steps()'s second
+    value: the Dive doesn't wait for what the same plan moves first."""
     out = []
-    upgrading = {source for source, step, _ in sources if _moves(step)}
+    upgrading = dict(registers or {})
     for name in installation_file.OPTIONAL:
         component = getattr(installation, name)
         step, binds = None, {}
@@ -112,11 +120,11 @@ def shared_steps(md, installation, package, version, sources=()):
                 elif name == "notifier":
                     step, binds = _notifier(md, component, installation)
                 else:
-                    step = _dive(md, component, installation, frozenset(upgrading))
+                    step = _dive(md, component, installation, upgrading)
             except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
                 step = _unplanned(inspection.UNKNOWN, f"couldn't plan it ({type(exc).__name__})")
         if name == "setup" and step is not None and _moves(step):
-            upgrading.add("*")
+            upgrading["*"] = {"setup"}
         out.append((name, component.mode, step, binds))
     return out
 
@@ -255,8 +263,8 @@ def plan(con, installation, version):
     installation_identity.IdentityError before anything else is read."""
     identity = installation_identity.check(con, installation)
     md = deploy_flights.MD(con)
-    sources = source_steps(md, deploy_store.Store(con), installation, version)
-    shared = shared_steps(md, installation, version, version, sources)
+    sources, registers = source_steps(md, deploy_store.Store(con), installation, version)
+    shared = shared_steps(md, installation, version, version, registers)
     return assemble(identity, installation, version, sources, shared)
 
 

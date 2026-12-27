@@ -88,3 +88,5 @@ input: a tool that renders the same bytes keeps the digest. There is a digest on
 blocked or unknown; a `managed` component without a planner is unknown. The input is UTF-8 JSON with
 sorted keys, no spaces and ASCII escapes, pinned by a golden; a change to it is a new `u1:` prefix.
 Exit codes: 0 complete, 2 blocked, 3 unknown.
+The envelope's `fingerprints` holds one short hash per step's part of that input, so two plans show which
+component moved.

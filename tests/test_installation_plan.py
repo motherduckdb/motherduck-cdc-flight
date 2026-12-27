@@ -11,6 +11,7 @@ from test_source_inventory import PIN, TARGET, World
 
 from cdc_flight.deploy import (
     build_notifier,
+    deploy_dive,
     deploy_notifier,
     inspection,
     installation_file,
@@ -256,3 +257,18 @@ def test_a_checkout_and_a_bad_file_are_refused(tmp_path, monkeypatch):
     with pytest.raises(SystemExit) as stopped:
         plans.main([str(path)])
     assert "private-broken" not in str(stopped.value)
+
+
+def test_the_dive_is_planned_with_what_the_plan_moves_first(world, tmp_path, monkeypatch):
+    seen = {}
+
+    def planned_dive(con, **kwargs):
+        seen.update(kwargs)
+        return inspection.PlannedStep("unchanged", content="c", before={}, dependents=())
+
+    monkeypatch.setattr(deploy_dive, "planned", planned_dive)
+    dive = '[dive]\nmode = "managed"\ntitle = "t"\nshare = "md:_share/x/y"\n'
+    out = planned(world, tmp_path, dive + 'remove_buttons = ["shop:delete-source"]\n')
+    assert plans.exit_code(out) == 0
+    assert seen["remove_buttons"] == ("shop:delete-source",)
+    assert set(seen["upgrading"]) == {"shop"} and "apply" in seen["upgrading"]["shop"]
