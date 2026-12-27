@@ -1624,3 +1624,14 @@ def test_a_release_candidate_is_a_release(tmp_path, capsys, monkeypatch):
     v = md.current("cdc-shop-ingest")
     assert v["requirements_txt"] == "motherduck-cdc-flight==0.3.0rc1\n"
     assert "EXPECTED_SHA = None\n" in v["source_code"]
+
+
+@pytest.mark.parametrize("notify", ["", "11111111-1111-1111-1111-111111111111"])
+def test_plan_source_is_the_plan_a_deploy_prints(tmp_path, capsys, monkeypatch, notify):
+    """Another preview of a source (plan_source) can't approve anything a deploy wouldn't."""
+    md, path = FakeMD(), source_file(tmp_path)
+    monkeypatch.setattr(md, "notify_flight_id", lambda: notify, raising=False)
+    code, out = run(md, path, capsys=capsys)
+    planned = df.plan_source(md, df.load_source(path), VERSION)
+    assert f"plan digest: {planned.digest}\n" in out
+    assert planned.src.notify_flight == notify

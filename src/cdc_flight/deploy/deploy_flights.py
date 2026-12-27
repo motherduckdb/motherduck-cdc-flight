@@ -2127,6 +2127,28 @@ def deploy_file_drift(md, src, steps, *, diff):
     return lines, f"same:revision {last.revision}"
 
 
+@dataclasses.dataclass(frozen=True)
+class Planned:
+    """A source's plan and what an apply approves (plan_source)."""
+
+    src: object  # the source file as planned: with the notifier's id
+    user: str
+    reuse: str | None  # the deleted-source record to clear
+    steps: list
+    digest: str
+
+
+def plan_source(md, src, version, *, adopt=False, disable_ingest=False, reuse_ids=()):
+    """Everything a source's plan digest comes from, read only. Every preview of a source
+    goes through here, so two of them can't approve different things. SystemExit refuses."""
+    user = preconditions(md, src)
+    reuse = deleted_check(md, src, list(reuse_ids))
+    # The notifier's id, for the kicks; part of the desired config, so in the plan digest.
+    src = dataclasses.replace(src, notify_flight=md.notify_flight_id())
+    steps = plan(md, src, version, adopt=adopt, disable_ingest=disable_ingest)
+    return Planned(src, user, reuse, steps, digest(src.org, steps, src.alerts, reuse, src.kind))
+
+
 def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_ingest=False,
         reuse_ids=(), diff=None, emit=None):  # fmt: skip
     """Plan, or with `apply` apply the plan whose digest is `expect`, for the loaded source
@@ -2139,11 +2161,10 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
     owner see the lines. `emit(line)`: called with each line as it's added, so a caller that
     prints them (main()) shows the plan before the apply starts, and before any refusal."""
     lines = _Lines(emit)
-    user = preconditions(md, src)
-    reuse = deleted_check(md, src, list(reuse_ids))
-    # The notifier's id, for the kicks; part of the desired config, so in the plan digest.
-    src = dataclasses.replace(src, notify_flight=md.notify_flight_id())
-    steps = plan(md, src, version, adopt=adopt, disable_ingest=disable_ingest)
+    planned = plan_source(
+        md, src, version, adopt=adopt, disable_ingest=disable_ingest, reuse_ids=reuse_ids
+    )
+    src, user, reuse, steps = planned.src, planned.user, planned.reuse, planned.steps
     if origin.checkout_root() is None:
         head = f"source {src.source} in {src.org}, release {version} (installed package)"
     else:
@@ -2171,7 +2192,7 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
         lines.append(f"  clear deleted-source record for {reuse}")
     drift, drift_state = deploy_file_drift(md, src, steps, diff=not apply if diff is None else diff)
     lines += ["  " + line for line in drift]
-    the_digest = digest(src.org, steps, src.alerts, reuse, src.kind)
+    the_digest = planned.digest
     lines.append(f"plan digest: {the_digest}")
     summary = dict(source=src.source, org=src.org, package=src.package, digest=the_digest,
                    plan=[dict(command=s.command, name=s.name, action=s.action, fields=s.fields,

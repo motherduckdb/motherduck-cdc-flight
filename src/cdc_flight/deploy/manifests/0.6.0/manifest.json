@@ -1,0 +1,863 @@
+{
+  "actions": {
+    "flights": {
+      "delete-source": {
+        "delete-source": {
+          "optional": [],
+          "required": [
+            "CDC_EXPECTED_EPOCH",
+            "CDC_CONFIRM"
+          ]
+        }
+      },
+      "epoch": {
+        "recover-slot": {
+          "optional": [],
+          "required": [
+            "CDC_EXPECTED_EPOCH",
+            "CDC_CONFIRM"
+          ]
+        },
+        "skip-to-lsn": {
+          "optional": [],
+          "required": [
+            "CDC_EXPECTED_EPOCH",
+            "CDC_TO_LSN",
+            "CDC_CONFIRM"
+          ]
+        }
+      },
+      "quarantine": {
+        "quarantine": {
+          "optional": [],
+          "required": [
+            "CDC_TABLE",
+            "CDC_EXPECTED_EPOCH",
+            "CDC_CONFIRM"
+          ]
+        }
+      },
+      "setup": {
+        "bootstrap": {
+          "optional": [],
+          "required": [
+            "CDC_CONFIRM",
+            "CDC_VISIBILITY"
+          ]
+        },
+        "check": {
+          "optional": [],
+          "required": [
+            "CDC_SOURCE_ID"
+          ]
+        },
+        "discard": {
+          "optional": [],
+          "required": [
+            "CDC_SOURCE_ID",
+            "CDC_CONFIRM"
+          ]
+        },
+        "draft": {
+          "optional": [],
+          "required": [
+            "CDC_SOURCE_ID",
+            "CDC_ANSWERS"
+          ]
+        },
+        "reach": {
+          "optional": [],
+          "required": [
+            "CDC_SOURCE_ID"
+          ]
+        },
+        "start": {
+          "optional": [
+            "CDC_DRAFT_SHA256",
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_SOURCE_ID"
+          ]
+        },
+        "status": {
+          "optional": [
+            "CDC_SOURCE_ID",
+            "CDC_BACK_TO",
+            "CDC_ITEMS"
+          ],
+          "required": []
+        }
+      },
+      "table-action": {
+        "accept-types": {
+          "optional": [
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        },
+        "cancel-rebuilds": {
+          "optional": [
+            "CDC_TABLE"
+          ],
+          "required": []
+        },
+        "compact-now": {
+          "optional": [],
+          "required": []
+        },
+        "map-columns": {
+          "optional": [
+            "CDC_RENAMES",
+            "CDC_DROPS",
+            "CDC_DROP_MODE",
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        },
+        "pause": {
+          "optional": [],
+          "required": [
+            "CDC_TABLE",
+            "CDC_EXPECTED_STATE"
+          ]
+        },
+        "resume": {
+          "optional": [],
+          "required": [
+            "CDC_TABLE",
+            "CDC_EXPECTED_STATE"
+          ]
+        },
+        "resync": {
+          "optional": [
+            "CDC_TYPES"
+          ],
+          "required": [
+            "CDC_TABLE",
+            "CDC_EXPECTED_STATE"
+          ]
+        },
+        "resync-all": {
+          "optional": [],
+          "required": []
+        },
+        "retry": {
+          "optional": [],
+          "required": [
+            "CDC_TABLE",
+            "CDC_EXPECTED_BLOCKED_LSN"
+          ]
+        },
+        "set-deletes": {
+          "optional": [
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE",
+            "CDC_DELETES"
+          ]
+        },
+        "set-dropped-columns": {
+          "optional": [
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE",
+            "CDC_DROPPED_COLUMNS"
+          ]
+        },
+        "set-schema-policy": {
+          "optional": [
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE",
+            "CDC_SCHEMA_POLICY"
+          ]
+        },
+        "start-from-log": {
+          "optional": [],
+          "required": [
+            "CDC_TABLE"
+          ]
+        },
+        "start-snapshot": {
+          "optional": [
+            "CDC_TYPES"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        }
+      },
+      "table-membership": {
+        "add": {
+          "optional": [
+            "CDC_MODE",
+            "CDC_IGNORE_DELETES",
+            "CDC_EXCLUDE"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        },
+        "exclude-columns": {
+          "optional": [
+            "CDC_EXCLUDED_COLUMNS",
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        },
+        "follow-rename": {
+          "optional": [],
+          "required": [
+            "CDC_RELATION_ID"
+          ]
+        },
+        "remove": {
+          "optional": [
+            "CDC_FORCE",
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        }
+      }
+    },
+    "sha256": "dab9965906aae1f4298e55866ce1ffc2382b0b19abe306ba71b3d79a02ed689f"
+  },
+  "commands": {
+    "apply": {
+      "bake": {
+        "deletes": {
+          "default": "hard",
+          "values": [
+            "hard",
+            "soft"
+          ]
+        },
+        "dropped_columns": {
+          "default": "retire",
+          "values": [
+            "retire",
+            "remove"
+          ]
+        },
+        "logs_days": {
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
+        },
+        "table_renames": {
+          "default": "follow",
+          "values": [
+            "follow",
+            "hold"
+          ]
+        },
+        "type_widening": {
+          "default": "in_place",
+          "values": [
+            "in_place",
+            "hold"
+          ]
+        }
+      },
+      "config_keys": [
+        "CDC_BACKFILL_FLIGHT_ID",
+        "CDC_DATABASE",
+        "CDC_EPOCH",
+        "CDC_MEMBERSHIP_FLIGHT_ID",
+        "CDC_MIRROR_DATABASE",
+        "CDC_NOTIFY_FLIGHT_ID",
+        "CDC_OPS_DATABASE",
+        "CDC_RUNTIME_SECONDS",
+        "CDC_SOURCE_ID",
+        "CDC_TABLES"
+      ],
+      "defaults": {
+        "instance": "F16",
+        "max_runtime_sec": 900,
+        "schedule": "*/10 * * * *"
+      },
+      "depends": [
+        "backfill",
+        "table-membership"
+      ],
+      "entry": "apply_main",
+      "owner_fields": null
+    },
+    "backfill": {
+      "bake": {
+        "concurrency": {
+          "default": 2,
+          "range": [
+            1,
+            4
+          ]
+        },
+        "deletes": {
+          "default": "hard",
+          "values": [
+            "hard",
+            "soft"
+          ]
+        },
+        "logs_days": {
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
+        },
+        "pg_ca": {
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
+        },
+        "pg_ca_file": {
+          "default": null
+        },
+        "ssh": {
+          "default": null
+        }
+      },
+      "config_keys": [
+        "CDC_APPEND_SNAPSHOT_MAX_BYTES",
+        "CDC_BACKFILL_ABANDON",
+        "CDC_BACKFILL_CHUNK_ROWS",
+        "CDC_BACKFILL_CLAIM",
+        "CDC_BACKFILL_LAST_PROGRESS",
+        "CDC_BACKFILL_MAX_STALLED_RUNS",
+        "CDC_BACKFILL_MAX_WAITING_RUNS",
+        "CDC_BACKFILL_QUEUE",
+        "CDC_BACKFILL_REQUEST",
+        "CDC_BACKFILL_RETRIGGER",
+        "CDC_BACKFILL_RETRIGGER_DELAY_SECONDS",
+        "CDC_BACKFILL_STALLED_RUNS",
+        "CDC_BACKFILL_START",
+        "CDC_BACKFILL_TABLE",
+        "CDC_BACKFILL_TYPES",
+        "CDC_BACKFILL_WAITING_RUNS",
+        "CDC_BACKFILL_WORKER",
+        "CDC_DATABASE",
+        "CDC_DSN_ENV",
+        "CDC_EPOCH",
+        "CDC_HEARTBEAT",
+        "CDC_HEARTBEAT_INTERVAL_SECONDS",
+        "CDC_HEARTBEAT_WRITER",
+        "CDC_MIRROR_DATABASE",
+        "CDC_NOTIFY_FLIGHT_ID",
+        "CDC_OPS_DATABASE",
+        "CDC_PUBLICATION",
+        "CDC_RUNTIME_SECONDS",
+        "CDC_SLOT_WAIT_SECONDS",
+        "CDC_SOURCE_ID",
+        "CDC_TABLES"
+      ],
+      "defaults": {
+        "instance": null,
+        "max_runtime_sec": 1800,
+        "schedule": null
+      },
+      "depends": [],
+      "entry": "backfill_main",
+      "owner_fields": null
+    },
+    "compact": {
+      "bake": {
+        "logs_days": {
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
+        }
+      },
+      "config_keys": [
+        "CDC_COMPACT_EXPIRE",
+        "CDC_DATABASE",
+        "CDC_LOG_STORAGE_BUDGET_GB",
+        "CDC_MAX_RETAINED_LAG_HOURS",
+        "CDC_MIRROR_DATABASE",
+        "CDC_OPS_DATABASE",
+        "CDC_RUNTIME_SECONDS",
+        "CDC_SOURCE_ID"
+      ],
+      "defaults": {
+        "instance": null,
+        "max_runtime_sec": 900,
+        "schedule": "0 3 * * *"
+      },
+      "depends": [],
+      "entry": "compact_main",
+      "owner_fields": null
+    },
+    "delete-source": {
+      "bake": {
+        "logs_days": {
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
+        },
+        "pg_ca": {
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
+        },
+        "pg_ca_file": {
+          "default": null
+        },
+        "ssh": {
+          "default": null
+        }
+      },
+      "config_keys": [
+        "CDC_ACTION",
+        "CDC_CONFIRM",
+        "CDC_DRY_RUN",
+        "CDC_EXPECTED_EPOCH",
+        "CDC_PREVIEW_ID",
+        "CDC_REQUEST_ID"
+      ],
+      "defaults": {
+        "instance": null,
+        "max_runtime_sec": 600,
+        "schedule": null
+      },
+      "depends": [],
+      "entry": "delete_source_main",
+      "owner_fields": [
+        "database",
+        "dsn_env",
+        "heartbeat",
+        "heartbeat_writer",
+        "ops_database",
+        "publication",
+        "slot",
+        "source_id"
+      ]
+    },
+    "epoch": {
+      "bake": {
+        "logs_days": {
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
+        },
+        "pg_ca": {
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
+        },
+        "pg_ca_file": {
+          "default": null
+        },
+        "ssh": {
+          "default": null
+        }
+      },
+      "config_keys": [
+        "CDC_ACTION",
+        "CDC_CONFIRM",
+        "CDC_DRY_RUN",
+        "CDC_EXPECTED_EPOCH",
+        "CDC_PREVIEW_ID",
+        "CDC_REQUEST_ID",
+        "CDC_TO_LSN"
+      ],
+      "defaults": {
+        "instance": null,
+        "max_runtime_sec": 600,
+        "schedule": null
+      },
+      "depends": [],
+      "entry": "epoch_main",
+      "owner_fields": [
+        "database",
+        "dsn_env",
+        "heartbeat",
+        "heartbeat_writer",
+        "notify_flight",
+        "ops_database",
+        "publication",
+        "slot",
+        "source_id"
+      ]
+    },
+    "ingest": {
+      "bake": {
+        "logs_days": {
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
+        },
+        "pg_ca": {
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
+        },
+        "pg_ca_file": {
+          "default": null
+        },
+        "ssh": {
+          "default": null
+        }
+      },
+      "config_keys": [
+        "CDC_APPLY_FLIGHT_ID",
+        "CDC_CHAIN_APPLY",
+        "CDC_DATABASE",
+        "CDC_DSN_ENV",
+        "CDC_EPOCH",
+        "CDC_HEARTBEAT",
+        "CDC_HEARTBEAT_INTERVAL_SECONDS",
+        "CDC_HEARTBEAT_WRITER",
+        "CDC_NOTIFY_FLIGHT_ID",
+        "CDC_OPS_DATABASE",
+        "CDC_PUBLICATION",
+        "CDC_RUNTIME_SECONDS",
+        "CDC_SLOT",
+        "CDC_SLOT_WAIT_SECONDS",
+        "CDC_SOURCE_ID",
+        "CDC_TABLES"
+      ],
+      "defaults": {
+        "instance": "F16",
+        "max_runtime_sec": 900,
+        "schedule": null
+      },
+      "depends": [
+        "apply"
+      ],
+      "entry": "main",
+      "owner_fields": null
+    },
+    "preflight": {
+      "bake": {
+        "logs_days": {
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
+        },
+        "pg_ca": {
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
+        },
+        "pg_ca_file": {
+          "default": null
+        },
+        "ssh": {
+          "default": null
+        }
+      },
+      "config_keys": [
+        "CDC_CREATE_OBJECTS",
+        "CDC_DATABASE",
+        "CDC_DSN_ENV",
+        "CDC_EPOCH",
+        "CDC_HEARTBEAT",
+        "CDC_HEARTBEAT_INTERVAL_SECONDS",
+        "CDC_HEARTBEAT_WRITER",
+        "CDC_OPS_DATABASE",
+        "CDC_PUBLICATION",
+        "CDC_RUNTIME_SECONDS",
+        "CDC_SLOT",
+        "CDC_SLOT_WAIT_SECONDS",
+        "CDC_SOURCE_ID",
+        "CDC_TABLES"
+      ],
+      "defaults": {
+        "instance": null,
+        "max_runtime_sec": 600,
+        "schedule": null
+      },
+      "depends": [],
+      "entry": "main",
+      "owner_fields": null
+    },
+    "quarantine": {
+      "bake": {
+        "logs_days": {
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
+        }
+      },
+      "config_keys": [
+        "CDC_ACTION",
+        "CDC_CONFIRM",
+        "CDC_DRY_RUN",
+        "CDC_EXPECTED_EPOCH",
+        "CDC_PREVIEW_ID",
+        "CDC_REQUEST_ID",
+        "CDC_TABLE"
+      ],
+      "defaults": {
+        "instance": null,
+        "max_runtime_sec": 300,
+        "schedule": null
+      },
+      "depends": [],
+      "entry": "quarantine_main",
+      "owner_fields": [
+        "database",
+        "mirror_database",
+        "ops_database",
+        "source_id"
+      ]
+    },
+    "table-action": {
+      "bake": {
+        "deletes": {
+          "default": "hard",
+          "values": [
+            "hard",
+            "soft"
+          ]
+        },
+        "dropped_columns": {
+          "default": "retire",
+          "values": [
+            "retire",
+            "remove"
+          ]
+        },
+        "logs_days": {
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
+        },
+        "table_renames": {
+          "default": "follow",
+          "values": [
+            "follow",
+            "hold"
+          ]
+        },
+        "type_widening": {
+          "default": "in_place",
+          "values": [
+            "in_place",
+            "hold"
+          ]
+        }
+      },
+      "config_keys": [
+        "CDC_ACTION",
+        "CDC_CONFIRM",
+        "CDC_DELETES",
+        "CDC_DROPPED_COLUMNS",
+        "CDC_DROPS",
+        "CDC_DROP_MODE",
+        "CDC_DRY_RUN",
+        "CDC_EXPECTED_BLOCKED_LSN",
+        "CDC_EXPECTED_STATE",
+        "CDC_PREVIEW_ID",
+        "CDC_RENAMES",
+        "CDC_REQUEST_ID",
+        "CDC_SCHEMA_POLICY",
+        "CDC_TABLE",
+        "CDC_TYPES"
+      ],
+      "defaults": {
+        "instance": null,
+        "max_runtime_sec": 300,
+        "schedule": null
+      },
+      "depends": [
+        "backfill",
+        "compact"
+      ],
+      "entry": "table_action_main",
+      "owner_fields": [
+        "backfill_flight",
+        "compact_flight",
+        "database",
+        "heartbeat_writer",
+        "mirror_database",
+        "ops_database",
+        "source_id"
+      ]
+    },
+    "table-membership": {
+      "bake": {
+        "logs_days": {
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
+        },
+        "pg_ca": {
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
+        },
+        "pg_ca_file": {
+          "default": null
+        },
+        "ssh": {
+          "default": null
+        },
+        "table_renames": {
+          "default": "follow",
+          "values": [
+            "follow",
+            "hold"
+          ]
+        },
+        "type_widening": {
+          "default": "in_place",
+          "values": [
+            "in_place",
+            "hold"
+          ]
+        }
+      },
+      "config_keys": [
+        "CDC_ACTION",
+        "CDC_CONFIRM",
+        "CDC_DRY_RUN",
+        "CDC_EXCLUDE",
+        "CDC_EXCLUDED_COLUMNS",
+        "CDC_FORCE",
+        "CDC_IGNORE_DELETES",
+        "CDC_MODE",
+        "CDC_PREVIEW_ID",
+        "CDC_RELATION_ID",
+        "CDC_REQUEST_ID",
+        "CDC_TABLE"
+      ],
+      "defaults": {
+        "instance": null,
+        "max_runtime_sec": 300,
+        "schedule": null
+      },
+      "depends": [
+        "backfill"
+      ],
+      "entry": "table_membership_main",
+      "owner_fields": [
+        "backfill_flight",
+        "database",
+        "dsn_env",
+        "heartbeat",
+        "heartbeat_writer",
+        "mirror_database",
+        "ops_database",
+        "publication",
+        "slot",
+        "source_id"
+      ]
+    }
+  },
+  "destructive": [
+    "delete-source",
+    "epoch"
+  ],
+  "extras": {
+    "postgres": null
+  },
+  "kinds": {
+    "postgres": [
+      "apply",
+      "backfill",
+      "compact",
+      "delete-source",
+      "epoch",
+      "ingest",
+      "preflight",
+      "quarantine",
+      "table-action",
+      "table-membership"
+    ]
+  },
+  "levels": {
+    "apply": 10,
+    "backfill": 10,
+    "compact": 10,
+    "delete-source": 10,
+    "epoch": 10,
+    "ingest": 10,
+    "quarantine": 10,
+    "table-action": 10,
+    "table-membership": 10
+  },
+  "log_readers": [
+    "apply",
+    "backfill",
+    "table-action",
+    "table-membership",
+    "quarantine",
+    "ingest",
+    "compact",
+    "epoch",
+    "delete-source"
+  ],
+  "order": [
+    "preflight",
+    "backfill",
+    "compact",
+    "table-action",
+    "table-membership",
+    "apply",
+    "ingest",
+    "quarantine",
+    "epoch",
+    "delete-source"
+  ],
+  "source_commands": {
+    "postgres": [
+      "backfill",
+      "delete-source",
+      "epoch",
+      "ingest",
+      "preflight",
+      "table-membership"
+    ]
+  },
+  "stub_contract": 1,
+  "version": "0.6.0"
+}
