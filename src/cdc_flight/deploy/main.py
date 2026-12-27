@@ -11,8 +11,8 @@ Each subcommand takes exactly its script's flags (scripts/deploy_flights.py, dep
 deploy_notifier.py) and prints the same plan; `file` prints or writes out a source's deploy
 file saved in cdc_deploy.deploy_files (deploy_file.py); `upgrade` previews an upgrade of
 several sources and the shared components to this release, and changes nothing
-(installation_plan.py). Installed, it deploys only its own release
-(origin.py).
+(installation_plan.py). Installed, `flights` deploys this release and the older ones it supports
+(support.py); `dive` and `notifier` deploy this release's own.
 """
 
 import importlib

@@ -5,12 +5,15 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **`cdc-flight-deploy` can deploy a source that stays on 0.6.0 or 0.6.1.** You no longer need that release's own
+  command to change such a source's deploy file. The Flights get that release's settings, defaults and charts
+  ([docs/upgrading.md](docs/upgrading.md#what-a-deploy-command-can-deploy)). `cdc-flight-doctor` now compares a
+  source's release levels with the release it is deployed at.
 - **`cdc-flight-deploy upgrade <file>` previews an upgrade of a whole installation.** It shows what this
   release would change for each source, and for the "Setup" Flight, the notifier and the Dive that the file marks
   `managed`, with one digest over a complete plan.
   It changes nothing; there is no apply or resume yet
   ([docs/operations.md](docs/operations.md#preview-an-upgrade-of-the-installation)).
-
 - **`cdc-flight-doctor --installation <file>` checks several sources at once.** An owner-local file names the
   sources you run together; the command checks you're connected as their owner, in their organization, then reports
   each source and the next step of each problem. It reads only. It compares each source's Flights with what was last

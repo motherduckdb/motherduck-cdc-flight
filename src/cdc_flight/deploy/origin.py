@@ -4,9 +4,10 @@ Checkout mode: this package is `<root>/src/cdc_flight/deploy`, `<root>/.git` exi
 `<root>/pyproject.toml` names the distribution (the scripts/ shims, or an editable install).
 A deploy pins any merged commit or release tag, and reads the checkout (build_flight.pinned).
 
-Installed mode: everything else. A deploy is of this release only: the source file's
-`package` must be this distribution's version, installed from a package index (no PEP 610
-direct_url.json, the same rule as the Flight stub's own install check).
+Installed mode: everything else. The tool itself must be installed from a package index (no
+PEP 610 direct_url.json, the same rule as the Flight stub's own install check), and the source
+file's `package` must be a release it may deploy: its own, or an older one that support.py
+lists as DEPLOY, described by that release's committed manifest.
 """
 
 import importlib.metadata
@@ -68,8 +69,9 @@ def installed_version():
 
 
 def release(package, file="src.toml"):
-    """Installed mode: `package` (from source `file`) must be this release."""
-    from cdc_flight.deploy import build_flight
+    """Installed mode: `package` (from source `file`) must be a release this tool may deploy.
+    Returns it."""
+    from cdc_flight.deploy import build_flight, support
 
     version = installed_version()
     if not build_flight.released(package):
@@ -77,13 +79,19 @@ def release(package, file="src.toml"):
             f"refused: {file} pins a commit ({str(package)[:12]}); a commit pin needs "
             "a checkout of it: run scripts/deploy_flights.py there"
         )
-    if package != version:
+    tier = support.tier(package, version)
+    if tier != support.DEPLOY:
+        why = (
+            f"can inspect release {package} and upgrade from it, but not deploy it"
+            if tier == support.RECOGNISED
+            else f"doesn't know release {package}"
+        )
         raise OriginError(
-            f"refused: this is cdc-flight-deploy {version}, but {file} pins package = "
-            f'"{package}". Set package = "{version}", or run release {package}\'s command: '
+            f'refused: {file} pins package = "{package}", and cdc-flight-deploy {version} {why}. '
+            f'Set package = "{version}", or run release {package}\'s command: '
             f"uvx --from {distribution.name_of(package)}=={package} cdc-flight-deploy flights {file}"
         )
-    return version
+    return package
 
 
 def version():
