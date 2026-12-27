@@ -2985,6 +2985,8 @@ UNCONFIRMED_CASES = {
     "null_table": dict(gens=[None], ran={None: 1}, tables=["public.t1"], flags=["public.t1"]),
     # start finished 5 minutes ago: nothing yet.
     "recent_start": dict(at="recent", flags=[]),
+    # A lane start whose source moved to the rebuild queue: a table with a request waits its turn.
+    "requests": dict(requests={"public.t1": "queued", "public.t2": "blocked"}, flags=[]),
     # status already marked it: no 30-minute wait, though `at` is in the future.
     "marked": dict(
         code="backfill_unconfirmed",
@@ -3032,6 +3034,14 @@ def test_the_setup_view_flags_unstarted_backfills_by_status_rule(tmp_path, monke
                     source=source, relation=100 * n + m, schema=schema, table=name, state=state
                 )
                 con.execute(dive_preview.APPLY_ROW.format(db="cdc_ops.main.", **row))
+            for m, (table, state) in enumerate(case.get("requests", {}).items()):
+                con.execute(
+                    "INSERT INTO cdc_ops.main.backfill_requests (source_id, request_id, "
+                    "batch_id, table_name, state, priority, attempts, size_estimate, "
+                    "queued_at, asked_at, updated_at) "
+                    "VALUES (?, ?, 'b', ?, ?, 1, 0, 0, now(), now(), now())",
+                    [source, f"{source}-{m}", table, state],
+                )
             for m, table in enumerate(case.get("gens", [])):
                 con.execute(
                     "INSERT INTO cdc_ops.main.backfill_status (source_id, generation_id, "
@@ -3047,7 +3057,15 @@ def test_the_setup_view_flags_unstarted_backfills_by_status_rule(tmp_path, monke
 
     def status(con, source):
         check = setup_flight.make_backfills_unconfirmed(con)
-        ctx = SimpleNamespace(deploy=SimpleNamespace(backfills_unconfirmed=check))
+        requests = {
+            t: (state, None, None)
+            for t, state in UNCONFIRMED_CASES[source].get("requests", {}).items()
+        }
+        ctx = SimpleNamespace(
+            deploy=SimpleNamespace(
+                backfills_unconfirmed=check, queue_requests=lambda _: requests or None
+            )
+        )
         out = read_actions._backfills_check(ctx, source, bodies[source], {})
         return [] if out is None else out.full.get("unconfirmed", [])
 
@@ -3055,7 +3073,11 @@ def test_the_setup_view_flags_unstarted_backfills_by_status_rule(tmp_path, monke
         con.execute(f"ATTACH '{path}' AS {setup_flight.OPS} (READ_ONLY)")
         monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
         by_status = {source: status(con, source) for source in UNCONFIRMED_CASES}
-    by_dive = {r["source_id"]: r["unconfirmed"] for r in read(path, "setupStatus")[1]}
+    rows = read(path, "setupStatus")[1]
+    by_dive = {r["source_id"]: r["unconfirmed"] for r in rows}
+    assert {r["source_id"]: r["blocked"] for r in rows if r["blocked"]} == {
+        "requests": ["public.t2"]
+    }
     expected = {source: case["flags"] for source, case in UNCONFIRMED_CASES.items()}
     assert by_status == expected
     assert by_dive == expected

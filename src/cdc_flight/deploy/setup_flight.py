@@ -878,12 +878,18 @@ HELD_TABLES_SQL = (
 def make_queue_requests(con):
     def queue_requests(source_id):
         """{table: (state, reason_code, reason)} of each table's newest rebuild request, and
-        ("held", None, held_reason) for a held table that has none."""
+        ("held", None, held_reason) for a held table that has none. None when the source
+        doesn't use the queue."""
+        from cdc_flight.core.backfill import queue
+
         store = _queue_store(con, source_id)
-        if store is None or not _attach(con, f"{source_id}_mirror"):
-            return {}
+        if store is None or not _attach(con, f"{source_id}_mirror") or not queue.enabled(store):
+            return None
         held = {t: ("held", None, why) for t, why in store.execute(HELD_TABLES_SQL).fetchall()}
-        rows = store.execute(QUEUE_REQUESTS_SQL).fetchall()
+        try:
+            rows = store.execute(QUEUE_REQUESTS_SQL).fetchall()
+        except duckdb.CatalogException:  # no request was ever stored
+            rows = []
         return held | {table: tuple(rest) for table, *rest in rows}
 
     return queue_requests
