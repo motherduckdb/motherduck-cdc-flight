@@ -44,8 +44,9 @@ class Approval:
     package: str  # the release the source was on
     # {command: {key, action, content, version, fingerprint}}; the last two None for no Flight.
     steps: dict
-    # {revision (None: an override file), sha256, ca}, or None with no cdc_deploy database.
-    file: dict | None
+    # The target file: {sha256, ca, database (cdc_deploy exists), revision (the saved one it
+    # was rebuilt from; None: an override file)}.
+    file: dict
     registry: str | None  # fingerprint of the rows and alert settings; None with no database
     releases: dict | None  # {command: [level, declared]}; None with no releases table
     levels: dict  # {command: level} of the release the source was on
@@ -107,14 +108,12 @@ def approve(md, store, found, version, *, ops_database="cdc_ops"):
             version=before.get(f"{s.command}:version"),
             fingerprint=before.get(f"{s.command}:live"),
         )
-    saved = store.latest(found.source) if store.attach() else None
-    file = None
-    if store.attach():
-        file = dict(
-            revision=None if saved is None else saved.revision,
-            sha256=deploy_store.sha256(src.text),
-            ca=_ca(src),
-        )
+    file = dict(
+        sha256=deploy_store.sha256(src.text),
+        ca=_ca(src),
+        database=bool(store.attach()),
+        revision=found.revision,
+    )
     registry = None
     if md.database_exists(ops_database):
         registry = _hash(_registry(md, found.source, ops_database))
@@ -156,9 +155,10 @@ def _flight(md, approved, step):
     return CONFLICT, "it is neither as approved nor as it was before"
 
 
-def _file(store, approval, src):
-    if approval.file is None or not store.attach():
-        if approval.file is None and not store.attach():
+def _file(store, approval):
+    exists = bool(store.attach())
+    if not approval.file["database"] or not exists:
+        if approval.file["database"] == exists:
             return NOT_APPLICABLE, None
         return CONFLICT, "the deploy file database appeared or disappeared"
     saved = store.latest(approval.source)
@@ -290,11 +290,14 @@ def _compare(md, store, approval, org, override, ops_database, database):
             for p in stops
         )
     src = found.desired
-    if src is None or (approval.file and deploy_store.sha256(src.text) != approval.file["sha256"]):
+    target = (approval.file["sha256"], approval.file["ca"])
+    if src is None or (deploy_store.sha256(src.text), _ca(src)) != target:
         return (Phase("inventory", None, CONFLICT, "the deploy file isn't the approved one"),)
     try:
         plan = df.plan_source(md, src, approval.version)
-    except SystemExit:  # the deploy's own refusals; their text can hold values
+    except SystemExit as exc:  # the deploy's own refusals; their text can hold values
+        if source_inventory.failed_read(exc):
+            return (Phase("inventory", None, UNKNOWN, "a read the source's plan needs failed"),)
         return (Phase("inventory", None, CONFLICT, "the deploy's checks now refuse the source"),)
     replanned = {s.command: s for s in plan.steps if s.action != "opted out"}
     phases, flights = [], {}
@@ -304,7 +307,7 @@ def _compare(md, store, approval, org, override, ops_database, database):
         phases.append(Phase("flight", command, state, reason))
     for command in sorted(set(replanned) - set(approval.steps)):
         phases.append(Phase("flight", command, CONFLICT, "it wasn't in the approved plan"))
-    phases.append(Phase("file", None, *_file(store, approval, plan.src)))
+    phases.append(Phase("file", None, *_file(store, approval)))
     registry = _registry_state(md, approval, plan.src, plan, flights, ops_database)
     phases.append(Phase("registry", None, *registry))
     phases.append(Phase("releases", None, *_releases(md, approval, flights, plan)))

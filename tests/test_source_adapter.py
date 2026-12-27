@@ -233,3 +233,49 @@ def test_alert_settings_compare_the_same_from_the_file_and_the_table(world):
     assert others(compare(world, approval))["registry"] == "done"
     world.con.execute("UPDATE cdc_ops.main.alert_settings SET enabled = false")
     assert others(compare(world, approval))["registry"] == "conflict"
+
+
+def test_an_edited_override_stops_even_with_no_deploy_database(world, monkeypatch):
+    world.deploy("shop", save=False)
+    monkeypatch.setattr(deploy_store.Store, "attach", lambda self: False)
+    path = world.path("shop")
+    guard = ts.Guard(world.con)
+    found = world.inventory(overrides={"shop": path})[0]["shop"]
+    approval = sa.approve(df.MD(guard), deploy_store.Store(guard), found, TARGET)
+    assert others(compare(world, approval, override=path))["file"] == "not_applicable"
+    world.path("shop", **{"[logs]": "[alerts]\nmuted_until = 2030-01-01T00:00:00Z\n[logs]"})
+    assert states(compare(world, approval, override=path)) == {("inventory", None): "conflict"}
+
+
+@pytest.mark.parametrize(
+    "message, state",
+    [
+        ("refused: couldn't read the source's store (OSError); retry", "unknown"),
+        ("refused: missing Flights secret(s) ['cdc_pg']", "conflict"),
+    ],
+)
+def test_a_refusal_on_resume_is_unknown_only_for_a_failed_read(world, monkeypatch, message, state):
+    deployed(world)
+    approval = approve(world)
+
+    def refuse(*a, **k):
+        raise SystemExit(message)
+
+    monkeypatch.setattr(df, "plan_source", refuse)
+    [phase] = compare(world, approval)
+    assert phase.state == state and "cdc_pg" not in phase.reason
+
+
+@pytest.mark.parametrize("finding", ["deleted", "foreign"])
+def test_a_finding_no_partial_apply_produces_stops_compare(world, finding):
+    deployed(world)
+    approval = approve(world)
+    if finding == "deleted":
+        world.con.execute("INSERT INTO cdc_ops.main.deleted_sources (source_id) VALUES ('shop')")
+    else:
+        flight = world.fake.flights_[world.id("shop", "apply")]
+        flight["versions"][-1]["source_code"] = "print('mine')"
+        world.sync()
+    phases = compare(world, approval)
+    assert {p.name for p in phases} == {"inventory"}
+    assert {p.state for p in phases} == {"conflict"}

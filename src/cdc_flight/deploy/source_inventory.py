@@ -714,6 +714,11 @@ def _recorded(level, declared):
     return "not deployed" if declared else "none"
 
 
+def failed_read(refusal):
+    """Whether a deploy's refusal (SystemExit) is a read that failed rather than a finding."""
+    return bool(re.search(r"(?:couldn't|can't) (?:read|list)", str(refusal)))
+
+
 def planned(md, found, version):
     """What deploying a SourceInventory's desired file would do (inspection.PlannedStep), by the
     same plan_source() `cdc-flight-deploy flights` approves. Read only."""
@@ -736,7 +741,7 @@ def planning(md, found, version):
     try:
         step, plan = _planned(md, found, version)
     except SystemExit as exc:  # the deploy's own refusals; their text can hold values
-        if re.search(r"(?:couldn't|can't) (?:read|list)", str(exc)):
+        if failed_read(exc):
             return stopped(inspection.UNKNOWN, "a read the source's plan needs failed")
         reason = "the source's deploy checks refuse it: plan its deploy file to see why"
         return stopped(inspection.BLOCKED, reason)

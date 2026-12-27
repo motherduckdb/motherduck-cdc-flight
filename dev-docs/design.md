@@ -291,7 +291,8 @@ Both functions are read only.
   release records), as done, to do, conflict, unknown, or not applicable (its database or table didn't exist).
   It stops on every inventory finding a partly applied upgrade can't produce, and requires the replanned
   steps to be exactly the approved remainder, with the approved content: another tool build is a conflict. It
-  never compares a new plan digest. The alerts view has no read, so it has no state.
+  never compares a new plan digest. The alerts view has no read, so it has no state. An override source that
+  resumes after its file was saved still has a `[source.<id>]` entry to remove: the command that applies says so.
 
 ## Data model
 
