@@ -7,8 +7,9 @@ source file). To move a source to a new release:
 
 1. **Read what changed:** the release's section in [CHANGELOG.md](../CHANGELOG.md), and the sections
    below for any step a release needs before or after it.
-2. **Use the release's deploy command.** Each release ships its own `cdc-flight-deploy`, which deploys
-   that release only. No checkout is needed: run it with
+2. **Use the release's deploy command.** Each release ships its own `cdc-flight-deploy`; which other
+   releases' Flights it can also deploy is in [What a deploy command can deploy](#what-a-deploy-command-can-deploy).
+   The Dive, the notifier and the "Setup" Flight it deploys are always its own. No checkout is needed: run it with
    `uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy …`
    (the token, `motherduck_token`, comes from `.env`), or install it (`pip install -U
    motherduck-cdc-flight==X.Y.Z`) and run `cdc-flight-deploy …`. Below, `cdc-flight-deploy` is either
@@ -47,6 +48,19 @@ up to 0.3.0 are named `motherduck-pg-cdc-flight`: roll back to one with
 
 **A commit pin** (`package = "<SHA>"`) always needs a checkout of that commit and the `scripts/`
 form; `cdc-flight-deploy` refuses it.
+
+## What a deploy command can deploy
+
+`cdc-flight-deploy flights` looks at the `package` your source file pins:
+
+| `package` | What the command does |
+| --- | --- |
+| its own release | deploys it |
+| `0.6.1` or `0.6.0` | deploys that release's Flights, with that release's settings, defaults and Flight charts, and records that release's level. A setting the release doesn't have is refused by name |
+| `0.5.3` | refuses to deploy it: set `package` to the command's own release to upgrade, or run 0.5.3's command to change its Flights as they are |
+| any other release, older or newer | refuses: run that release's command |
+
+Each refusal prints the command to run.
 
 ## Notes for specific releases
 

@@ -132,7 +132,7 @@ def test_an_absent_managed_setup_flight_blocks(tmp_path):
 
 def test_the_digest_of_a_known_plan_is_pinned(tmp_path):
     """The whole input document, so a renamed or added key is noticed: a new PREFIX."""
-    assert plan(tmp_path)["digest"] == "u1:0662b2fd9d8951237b5a4203ca167dec"
+    assert plan(tmp_path)["digest"] == "u1:db491426b2b9725abb31df0d5baf8883"
 
 
 def test_the_text_says_what_the_file_says_of_a_component(tmp_path):
@@ -298,3 +298,25 @@ def test_a_usage_error_is_not_the_blocked_exit_code():
     with pytest.raises(SystemExit) as stopped:
         plans.main(["--bogus"])
     assert isinstance(stopped.value.code, str)  # a SystemExit message exits 1
+
+
+def test_a_source_registered_after_the_review_is_named_and_moves_the_digest(world, tmp_path):
+    first = planned(world, tmp_path)
+    assert first["unselected"] == [] and "doesn't list" not in plans.as_text(first)
+    world.deploy("billing")
+    second = planned(world, tmp_path)
+    assert second["unselected"] == ["billing"] and second["digest"] != first["digest"]
+    assert second["fingerprints"]["installation"] != first["fingerprints"]["installation"]
+    assert "doesn't list (not planned): billing" in plans.as_text(second)
+
+
+def test_a_shared_change_names_the_unlisted_sources_it_reaches(tmp_path):
+    step = dataclasses.replace(STEP, dependents=("s", "other"))
+    shared = [("notifier", "managed", step, {}), ("setup", "unspecified", None, {})]
+    out = plans.assemble(IDENTITY, installation(tmp_path), "1.2.3", [("s", STEP, {})], shared)
+    notifier, setup = out["shared"]
+    assert notifier["unlisted_dependents"] == ["other"] and setup["unlisted_dependents"] == []
+    assert "reaches sources the installation file doesn't list: other" in plans.as_text(out)
+    same = [("notifier", "managed", dataclasses.replace(step, action="unchanged"), {})]
+    out = plans.assemble(IDENTITY, installation(tmp_path), "1.2.3", [("s", STEP, {})], same)
+    assert "reaches sources" not in plans.as_text(out)

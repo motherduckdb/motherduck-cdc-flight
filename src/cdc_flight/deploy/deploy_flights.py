@@ -2298,7 +2298,9 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
     )
     src, user, reuse, steps = planned.src, planned.user, planned.reuse, planned.steps
     if origin.checkout_root() is None:
-        head = f"source {src.source} in {src.org}, release {version} (installed package)"
+        tool = origin.version()
+        by = "installed package" if version == tool else f"deployed by release {tool}"
+        head = f"source {src.source} in {src.org}, release {version} ({by})"
     else:
         head = f"source {src.source} in {src.org} at {src.package[:12]} (version {version})"
     lines.append(head + HEADER_TYPE.format(kind=src.kind) + ":")
