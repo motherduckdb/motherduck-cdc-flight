@@ -448,6 +448,7 @@ You can also say what there is besides the sources, in `[setup]`, `[notifier]` a
 mode = "inspect-only"            # or "absent" (there is none), or "managed"
 title = "CDC operations"         # the Dive's title and share, as you deploy it with
 share = "md:_share/cdc_ops/<id>"
+# remove_buttons = ["orders:delete-source"]   # managed only: see below
 
 [notifier]
 mode = "managed"
@@ -466,6 +467,28 @@ It looks at the "Setup" Flight, the notifier and the Dive when the file marks th
 `inspect-only` (for the notifier, give `file` to compare the Flight with it; for the Dive, its `title`
 and `share`): one that isn't there is a problem. It changes nothing. Its
 `--json` output has its own version (`"installation": 1`); the `--source` output is unchanged.
+
+### Preview an upgrade of the installation
+
+```sh
+cdc-flight-deploy upgrade installation.toml      # --json for scripts
+```
+
+This takes the same file and shows what the release you run it from would change: for each source,
+and for the "Setup" Flight, the notifier and the Dive that the file marks `managed`. It only reads.
+**This release has no apply and no resume for it:** apply each part with its own command
+([upgrading](upgrading.md#upgrading-to-a-new-release)). Run it from the installed release, not a
+checkout.
+
+A complete plan ends with an `installation digest`, which stays the same while nothing it covers
+changes; a short fingerprint per part, and one for the installation itself (identity, databases, release,
+what is managed), shows which moved between two plans. Exit
+codes: 0 complete, 2 something is blocked, 3 something couldn't be determined, 1 an error. A blocked or
+unknown plan has no digest and names each cause. Fix them, or take sources out of the file and set the
+shared components you leave for later to `mode = "inspect-only"`.
+
+A plan that would take an action button away from the Dive is blocked and names it, such as
+`orders:delete-source`; to accept the loss, set `remove_buttons = ["orders:delete-source"]` in `[dive]`.
 
 ## Deploying
 
