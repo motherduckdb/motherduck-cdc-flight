@@ -571,6 +571,9 @@ export const lastSuccessLine = (at_s: number | null | undefined, every: string, 
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 /** A source's pill, headline and detail line (problems first: its own, then its tables'). */
+/** A status's words in a source's count line. */
+export const countWords = (k: string) => (k === 'queued' ? 'rebuild pending' : k.replace('_', ' '));
+
 export function sourceHeadline(s: SourceRow, tables: TableRow[]): { status: SourceStatus; label: string; headline: string; detail: string | null; rank: number } {
   const shown = tables.filter(visible);
   const n = shown.filter((t) => t.kind !== 'not_enabled').length;
@@ -606,7 +609,7 @@ export function sourceHeadline(s: SourceRow, tables: TableRow[]): { status: Sour
     for (const t of shown) counts.set(shownStatus(t), (counts.get(shownStatus(t)) ?? 0) + 1);
     const summary = [...counts.entries()]
       .sort(([a], [b]) => rank(a as Shown) - rank(b as Shown))
-      .map(([k, v]) => `${v} ${k === 'ok' ? 'ok' : k.replace('_', ' ')}`)
+      .map(([k, v]) => `${v} ${countWords(k)}`)
       .join(' · ');
     const status: SourceStatus = worst <= rank('unknown') ? 'needs_action' : worst <= rank('paused') ? 'warning' : worst === rank('rebuilding') ? 'in_progress' : 'not_enabled';
     if (walHead && status !== 'needs_action') return walHead;

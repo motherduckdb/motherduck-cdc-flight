@@ -3,7 +3,7 @@
 import { useState, type ReactNode } from 'react';
 import { formatAge, formatBytes, formatInt, formatTs, listOf, N, S } from '../format';
 import { Card, CopyLink, Fact, LAG_NOTE, NameLink, ReadOnlyNotice, SectionTitle, SOURCE_CLOCK, SourcePill, StatusPill, useReadOnly, useRows, usePackages, useSourceStandby, useOpenLogs, Available, OutLink, useTableStatus, useView, waitFor, useWalPeak, useSchemaChanges } from '../kit';
-import { byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, batchLine, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow, SCHEMA_CHANGES_LABEL, schemaChangesValue } from '../model';
+import { countWords, byProblem, conflictReason, lastSuccessLine, noSuccess, details, READ_REPLICA_FIRST, REPLICA_WAITS, STANDBY_FOOTER, standbyView, type StandbyRow, chunkTotal, extraSlots, lastUpdated, slotRole, tlsText, type SlotRow, recovery, batchLine, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, usually, visible, wal, who, type Recovery, type SourceRow, type TableRow, SCHEMA_CHANGES_LABEL, schemaChangesValue } from '../model';
 import { OWNER } from '../owner';
 import { outageText } from '../outage';
 import { packageHead, UPGRADE_URL, type SourcePackage } from '../release';
@@ -51,7 +51,7 @@ export function SourcePage() {
   const conflict = conflictReason(s);
   const danger = dangerOpen ?? w.lost;
   const summary = [...new Set(enabled.map((t) => shownStatus(t)))]
-    .map((k) => `${enabled.filter((t) => shownStatus(t) === k).length} ${k === 'ok' ? 'ok' : k.replace('_', ' ')}`)
+    .map((k) => `${enabled.filter((t) => shownStatus(t) === k).length} ${countWords(k)}`)
     .join(' · ');
   return (
     <>

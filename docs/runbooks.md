@@ -95,7 +95,7 @@ Dive's screens and their action panel.
    - **Insert-only tables** (the Recovery panel's Insert-only bucket) aren't in that queue:
      open each one's drawer and use the "Resync" action (an exact re-snapshot) or the "Start
      from log" action.
-3. **Source page → Recovery:** watch rebuilt, rebuilding, failed, queued and insert-only.
+3. **Source page → Recovery:** watch rebuilt, rebuilding, failed, rebuild pending and insert-only.
 
 **Done when:**
 - no Recovery panel shows, and every table reads OK (Source page → Tables);
