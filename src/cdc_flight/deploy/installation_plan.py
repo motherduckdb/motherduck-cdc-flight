@@ -4,7 +4,6 @@ apply yet. Each component's step comes from that component's own
 planner; this puts them in one envelope. Only source ids, the org, the user and the steps'
 safe strings are printed."""
 
-import argparse
 import hashlib
 import json
 from pathlib import Path
@@ -61,8 +60,17 @@ def _moves(step):
     return step.action in (inspection.UNCHANGED, inspection.UPDATE, inspection.CREATE)
 
 
+def _override(installation, source):
+    """What the digest binds of a source's override file: an apply saves its text, also the
+    parts that render nothing."""
+    path = installation.overrides.get(source)
+    if path is None:
+        return {}
+    return dict(override=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
 def source_steps(md, store, installation, version):
-    """([(source id, PlannedStep, {})] in the file's order, each from the source inventory,
+    """([(source id, PlannedStep, binds)] in the file's order, each from the source inventory,
     {source: the commands its step registers} for the sources that step moves)."""
     try:
         found = source_inventory.inventory(
@@ -78,7 +86,14 @@ def source_steps(md, store, installation, version):
         steps, registers = [], {}
         for one in found.sources:
             step = source_inventory.planned(md, one, version)
-            steps.append((one.source, step, {}))
+            binds = {}
+            if _moves(step):
+                try:
+                    binds = _override(installation, one.source)
+                except OSError as exc:
+                    reason = f"couldn't read its override file ({type(exc).__name__})"
+                    step = _unplanned(inspection.UNKNOWN, reason)
+            steps.append((one.source, step, binds))
             if _moves(step):
                 registers[one.source] = set(one.desired.commands())
         return steps, registers
@@ -152,6 +167,10 @@ def digest(document):
     return PREFIX + hashlib.sha256(encoded(document)).hexdigest()[:32]
 
 
+def _fingerprint(part):
+    return hashlib.sha256(encoded(part)).hexdigest()[:16]
+
+
 def _said(step):
     return dict(action=step.action, reason=step.reason, changes=list(step.changes))
 
@@ -173,22 +192,17 @@ def assemble(identity, installation, version, sources, shared):
     steps += [(name, step, binds) for name, _, step, binds in shared if step is not None]
     blocked = [(n, s.reason) for n, s, _ in steps if s.action == inspection.BLOCKED]
     unknown = [(n, s.reason) for n, s, _ in steps if s.action == inspection.UNKNOWN]
+    # What the digest covers beside the steps.
+    around = dict(
+        schema=VERSION,
+        identity=dict(org_id=identity.org_id, region=identity.region, user=identity.username),
+        databases=dict(database=installation.database, ops_database=installation.ops_database),
+        target=version,
+        modes={name: mode for name, mode, _, _ in shared},
+    )
     approvable = None
     if not blocked and not unknown:
-        approvable = digest(
-            dict(
-                schema=VERSION,
-                identity=dict(
-                    org_id=identity.org_id, region=identity.region, user=identity.username
-                ),
-                databases=dict(
-                    database=installation.database, ops_database=installation.ops_database
-                ),
-                target=version,
-                modes={name: mode for name, mode, _, _ in shared},
-                steps=[_bound(*entry) for entry in steps],
-            )
-        )
+        approvable = digest(dict(around, steps=[_bound(*entry) for entry in steps]))
     return dict(
         upgrade_plan=VERSION,
         target=version,
@@ -212,10 +226,10 @@ def assemble(identity, installation, version, sources, shared):
         ],
         blocked=[dict(component=n, reason=r) for n, r in blocked],
         unknown=[dict(component=n, reason=r) for n, r in unknown],
-        # Each component's part of the digest, so two plans show which one moved.
+        # Each part of the digest's input, so two plans show which one moved.
         fingerprints={
-            name: hashlib.sha256(encoded(_bound(name, step, binds))).hexdigest()[:16]
-            for name, step, binds in steps
+            "installation": _fingerprint(around),
+            **{name: _fingerprint(_bound(name, step, binds)) for name, step, binds in steps},
         },
         digest=approvable,
     )
@@ -251,6 +265,8 @@ def as_text(plan):
         lines += _lines(name, part)
         if part["dependents"]:
             lines.append(f"  used by: {', '.join(part['dependents'])}")
+    lines.append("fingerprints (compare two plans to see which part moved):")
+    lines += [f"  {name}: {value}" for name, value in plan["fingerprints"].items()]
     if plan["digest"]:
         lines.append(f"installation digest: {plan['digest']}")
     else:
@@ -270,7 +286,7 @@ def plan(con, installation, version):
 
 def main(argv=None):
     """`cdc-flight-deploy upgrade`: the plan, exit 0 complete, 2 blocked, 3 unknown, 1 error."""
-    parser = argparse.ArgumentParser(
+    parser = doctor_cli.Parser(  # a usage error is exit 1: 2 means blocked
         description="Preview an upgrade of an installation to this release. Changes nothing."
     )
     parser.add_argument("file", type=Path, help="the installation file (TOML)")

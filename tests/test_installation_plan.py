@@ -202,7 +202,9 @@ def test_a_live_change_moves_the_digest_and_names_the_source(world, tmp_path):
     second = planned(world, tmp_path)
     assert second["digest"] != first["digest"]
     assert second["fingerprints"] != first["fingerprints"]
-    assert list(second["fingerprints"]) == ["source shop"]
+    assert list(second["fingerprints"]) == ["installation", "source shop"]
+    assert second["fingerprints"]["installation"] == first["fingerprints"]["installation"]
+    assert f"source shop: {second['fingerprints']['source shop']}" in plans.as_text(second)
 
 
 @pytest.mark.parametrize("field", ["source_code", "chart"])
@@ -272,3 +274,27 @@ def test_the_dive_is_planned_with_what_the_plan_moves_first(world, tmp_path, mon
     assert plans.exit_code(out) == 0
     assert seen["remove_buttons"] == ("shop:delete-source",)
     assert set(seen["upgrading"]) == {"shop"} and "apply" in seen["upgrading"]["shop"]
+
+
+def test_the_installation_part_names_identity_and_modes(tmp_path):
+    usual = plan(tmp_path)
+    moved = plan(tmp_path, identity=dataclasses.replace(IDENTITY, region="eu-central-1"))
+    assert moved["fingerprints"]["installation"] != usual["fingerprints"]["installation"]
+    assert moved["fingerprints"]["source s"] == usual["fingerprints"]["source s"]
+
+
+def test_an_override_file_is_bound_whole(world, tmp_path):
+    """An apply saves the file's text, so a comment moves the digest too."""
+    path = world.path("shop")
+    world.con.execute("DELETE FROM cdc_deploy.main.deploy_files")
+    extra = f'[source.shop]\nfile = "{path}"\n'
+    first = planned(world, tmp_path, extra)
+    path.write_text(path.read_text() + "# a note\n")
+    second = planned(world, tmp_path, extra)
+    assert first["digest"] and second["digest"] != first["digest"]
+
+
+def test_a_usage_error_is_not_the_blocked_exit_code():
+    with pytest.raises(SystemExit) as stopped:
+        plans.main(["--bogus"])
+    assert stopped.value.code == 1

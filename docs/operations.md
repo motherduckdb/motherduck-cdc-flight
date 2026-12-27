@@ -481,7 +481,8 @@ and for the "Setup" Flight, the notifier and the Dive that the file marks `manag
 checkout.
 
 A complete plan ends with an `installation digest`, which stays the same while nothing it covers
-changes; the JSON also has one short fingerprint per part, so two plans show which part moved. Exit
+changes; a short fingerprint per part, and one for the installation itself (identity, databases, release,
+what is managed), shows which moved between two plans. Exit
 codes: 0 complete, 2 something is blocked, 3 something couldn't be determined, 1 an error. A blocked or
 unknown plan has no digest and names each cause. Fix them, or take sources out of the file and set the
 shared components you leave for later to `mode = "inspect-only"`.
