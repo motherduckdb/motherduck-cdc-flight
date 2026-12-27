@@ -110,9 +110,9 @@ The "Resync next queued table" action is now called "Resync tables that need it"
 
 This release requires duckdb 2.0.1; the steps above bring it to each Flight, and to the notifier, whose only
 dependency is the pinned duckdb. A MotherDuck database written through a duckdb 2.0.1 client is read and written
-through a 1.5.6 one, and the reverse (tested on MotherDuck). If you install `cdc-flight-deploy` with pip into an environment of your own, it brings duckdb 2.0.1
-there; `uvx` keeps it apart. Rolling back to a release on duckdb 1.5.6 is the same plan and apply, while MotherDuck
-still supports duckdb 1.5.6 clients.
+through a 1.5.6 one, and the reverse (tested on MotherDuck). If you install `cdc-flight-deploy` with pip into an
+environment of your own, it brings duckdb 2.0.1 there; `uvx` keeps it apart. Rolling back to a release on duckdb 1.5.6
+is the same plan and apply, while MotherDuck still supports duckdb 1.5.6 clients.
 
 ### Upgrading to 0.5.3: text from the initial copy
 
