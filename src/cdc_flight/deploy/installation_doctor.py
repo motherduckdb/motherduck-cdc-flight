@@ -160,7 +160,7 @@ def _inspected(name, component, md, installation):
         if component.file is not None:
             try:
                 nf = deploy_notifier.load(component.file)
-            except (deploy_notifier.SourceError, OSError) as exc:  # its message quotes the file
+            except Exception as exc:  # the type only: a parse error quotes the file
                 out.append(
                     _line(
                         "notifier:file",
@@ -176,7 +176,7 @@ def _inspected(name, component, md, installation):
                     "notifier:org",
                     doctor.PROBLEM,
                     "the notifier file names another org than the installation file",
-                    "name the notifier file of this installation",
+                    "set [notifier] file to this installation's notifier file",
                     DECISION,
                 )
             )

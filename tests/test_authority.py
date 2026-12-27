@@ -821,6 +821,7 @@ NOT_REACHED = {
     "deploy.installation_doctor": "cdc-flight-doctor --installation's report, run outside a Flight",
     "deploy.installation_file": "the installation descriptor, read outside a Flight",
     "deploy.installation_identity": "the installation's identity check, run outside a Flight",
+    "deploy.installation_plan": "an installation upgrade's plan and digest, made outside a Flight",
     "deploy.build_notifier": "builds the notifier Flight's self-contained source, run by the deploy CLI",
     "deploy.deploy_notifier": "the notifier's deploy, run by the deploy CLI",
     "deploy.deploy_file": "the deploy file's export and diff, run by the deploy CLI",
