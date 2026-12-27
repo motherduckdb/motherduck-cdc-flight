@@ -439,7 +439,12 @@ def test_the_report_places_the_inventory_lines(seen, monkeypatch):
         "problems",
         lambda found: (inspection.Problem("inventory:absent", "problem", "x", "y", "decision"),),
     )
-    out = report.report(seen, installation(DESCRIPTOR.replace('["s"]', '["nowhere"]')))
+    out = report.report(
+        seen,
+        installation(
+            DESCRIPTOR.replace('["s"]', '["nowhere"]').replace("[source.s]", "[source.nowhere]")
+        ),
+    )
     assert [c["id"] for c in out["sources"][0]["checks"]] == ["source"]
     assert [c["id"] for c in out["checks"]] == ["inventory:unselected"]
 
