@@ -1,6 +1,7 @@
-"""A source running as released 0.5.3 does (release level 9: Setup's two lanes, actions that
-start backfills directly), upgraded to the durable queue while it is busy. The level is forced
-in the test; `Platform` is the queue's end-to-end stand-in for MotherDuck's Flight runs."""
+"""A source running as released 0.5.3 does (below the queue's release level: Setup's two
+lanes, actions that start backfills directly), upgraded to the durable queue while it is busy.
+The levels are forced in the test (0.5.3 itself records 8, main 9; both are below the queue);
+`Platform` is the queue's end-to-end stand-in for MotherDuck's Flight runs."""
 
 import uuid
 from types import SimpleNamespace
