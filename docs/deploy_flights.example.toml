@@ -46,6 +46,10 @@ enabled = false                # true turns on the ingest Flight's schedule (set
 [destructive]
 enabled = true                 # the epoch and delete-source Flights (the Dive's Danger zone)
 
+# How many tables the backfill queue rebuilds at once: 1 to 4, default 2.
+# [backfill]
+# concurrency = 2
+
 # What the replica does with a column dropped at the source: "retire" (the default) keeps it
 # with each row's value at the drop; "remove" drops it from the replica table.
 # [apply]
