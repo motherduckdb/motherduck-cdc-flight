@@ -296,6 +296,16 @@ def test_problems_name_each_sources_blockers(ops):
     }
 
 
+def test_an_absent_flights_line_says_what_names_it_and_the_setup_command_runs(ops):
+    register(ops, ("*", "setup", SETUP))
+    content = deploy_dive.inject_flights(BUNDLE, {"legacy": {"table_action": OLD}})
+    lines = {p.code: p for p in deploy_dive.problems(inspect(ReadOnly(ops, listed(), {}, content)))}
+    setup, legacy = lines["dive:org:setup:absent"], lines["dive:legacy:table-action:absent"]
+    assert setup.summary.startswith('cdc_ops records the "Setup" Flight')
+    assert legacy.summary.startswith("the Dive's source names source legacy's")
+    assert '--visibility <owner|org> --confirm "BOOTSTRAP <org>"' in setup.next_step
+
+
 def test_problems_never_read_an_unknown_as_fine(ops):
     register(ops, ("shop", "table-action", SHOP))
     flights = {SHOP: (OWNER, keys("table-action"), [])}

@@ -541,7 +541,8 @@ def _flight_problems(add, unchecked, source, flight, owner):
     )
     code = f"{where}:{flight.command}"
     again = (
-        "run `cdc-flight-deploy setup bootstrap` with this release"
+        'run `cdc-flight-deploy setup bootstrap --visibility <owner|org> --confirm "BOOTSTRAP <org>"` '
+        "with this release and the visibility used before"
         if source == ORG_WIDE
         else "plan and apply the source with this release"
     )
@@ -549,10 +550,11 @@ def _flight_problems(add, unchecked, source, flight, owner):
         unchecked(f"{code}:unreadable", f"couldn't read {what}")
         return
     if flight.state == ABSENT:
+        named = "cdc_ops records" if flight.mapped_by == "registry" else "the Dive's source names"
         add(
             f"{code}:absent",
             inspection.PROBLEM,
-            f"the Dive runs {what}, which MotherDuck doesn't list",
+            f"{named} {what}, which MotherDuck doesn't list",
             again,
             inspection.VERIFICATION,
         )
