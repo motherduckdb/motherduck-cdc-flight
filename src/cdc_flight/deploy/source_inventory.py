@@ -83,6 +83,7 @@ class Problem:
     blocks: bool = True
     shared: bool = False  # from a read every source depends on
     step: str | None = None  # a next step that fits this finding better than its code's
+    partial: bool = False  # a partly applied upgrade can produce it (source_adapter)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -327,8 +328,8 @@ def _compare(src, command, ids, row, listing, flight_id, problems):
     """The registered Flight `flight_id` against the registry row and the saved file `src`
     (None: the registry only). Appends to `problems`."""
 
-    def add(code, detail, fields=(), step=None):
-        problems.append(Problem(code, detail, command, tuple(fields), step=step))
+    def add(code, detail, fields=(), step=None, partial=False):
+        problems.append(Problem(code, detail, command, tuple(fields), step=step, partial=partial))
 
     summary, version = listing.state(flight_id)
     now = df.observed(summary, version)
@@ -354,7 +355,8 @@ def _compare(src, command, ids, row, listing, flight_id, problems):
     if row.get("package") and live_pin(now["requirements_txt"]) != row["package"]:
         versioned.append("package")
         if not changed:
-            add(CONFLICTING, "the live requirements pin differs from the registry", ("package",))
+            detail = "the live requirements pin differs from the registry"
+            add(CONFLICTING, detail, ("package",), partial=True)
     if src is not None:
         # What needs no render: the schedule, size, runtime and secret names the file gives.
         flight = src.flights[command]
@@ -427,7 +429,8 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
                 desired, found = _load(new, ca_files)
                 problems += found
             if any(r.get("package") and r["package"] != package for r in mine):
-                problems.append(Problem(CONFLICTING, "the saved file's pin differs from the registry"))  # fmt: skip
+                detail = "the saved file's pin differs from the registry"
+                problems.append(Problem(CONFLICTING, detail, partial=True))
     elif deleted:
         problems.append(Problem(DELETED, "the source was deleted: nothing is rebuilt for it"))
 
@@ -714,26 +717,32 @@ def _recorded(level, declared):
 def planned(md, found, version):
     """What deploying a SourceInventory's desired file would do (inspection.PlannedStep), by the
     same plan_source() `cdc-flight-deploy flights` approves. Read only."""
+    return planning(md, found, version)[0]
+
+
+def planning(md, found, version):
+    """(planned()'s step, its plan_source() plan or None, its `before`), from one pass."""
+
+    def stopped(action, reason):
+        return inspection.PlannedStep(action, reason), None, {}
+
     own = [p for p in found.problems if p.blocks]
     if own:
         refused = [p for p in own if p.code != UNREADABLE]
         action = inspection.BLOCKED if refused else inspection.UNKNOWN
-        reason = "; ".join(line.summary for line in _lines(refused or own))
-        return inspection.PlannedStep(action, reason)
+        return stopped(action, "; ".join(line.summary for line in _lines(refused or own)))
     if found.desired is None:
-        return inspection.PlannedStep(inspection.UNKNOWN, "there is no deploy file to plan from")
+        return stopped(inspection.UNKNOWN, "there is no deploy file to plan from")
     try:
-        return _planned(md, found, version)
+        step, plan = _planned(md, found, version)
     except SystemExit as exc:  # the deploy's own refusals; their text can hold values
         if re.search(r"(?:couldn't|can't) (?:read|list)", str(exc)):
-            return inspection.PlannedStep(
-                inspection.UNKNOWN, "a read the source's plan needs failed"
-            )
+            return stopped(inspection.UNKNOWN, "a read the source's plan needs failed")
         reason = "the source's deploy checks refuse it: plan its deploy file to see why"
-        return inspection.PlannedStep(inspection.BLOCKED, reason)
+        return stopped(inspection.BLOCKED, reason)
     except Exception as exc:
-        reason = f"couldn't plan the source ({type(exc).__name__})"
-        return inspection.PlannedStep(inspection.UNKNOWN, reason)
+        return stopped(inspection.UNKNOWN, f"couldn't plan the source ({type(exc).__name__})")
+    return step, plan, step.before
 
 
 def _planned(md, found, version):
@@ -795,6 +804,7 @@ def _planned(md, found, version):
         action = inspection.UPDATE
     else:
         action = inspection.UNCHANGED
-    return inspection.PlannedStep(
+    step = inspection.PlannedStep(
         action, reason, content=content, before=before, changes=tuple(changes)
     )
+    return step, plan
