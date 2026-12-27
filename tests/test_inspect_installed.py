@@ -23,6 +23,9 @@ def test_the_inventory_reports_a_source_it_has_no_manifest_for(world, monkeypatc
     monkeypatch.setattr(inv, "PIN", pin)
     world.deploy("shop")
     monkeypatch.setattr(origin, "checkout_root", lambda: None)
+    # The tier is relative to the tool's own version, which installed mode reads from whatever
+    # the environment last installed: pinned, so this tests the tiers.
+    monkeypatch.setattr(origin, "version", lambda: "1.0.0")
     found, _ = world.inventory(sources=("shop",))
     shop = found["shop"]
     assert shop.state == inv.inspection.PRESENT and shop.package == pin
