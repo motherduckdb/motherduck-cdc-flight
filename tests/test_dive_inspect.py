@@ -321,3 +321,114 @@ def test_problems_never_read_an_unknown_as_fine(ops):
     assert seen(inspect(ReadOnly(ops, [], flights)))["absent"] == ("note", None)
     two = [(DIVE, OWNER, "d", 1), (str(uuid.uuid4()), OWNER, "d", 1)]
     assert seen(inspect(ReadOnly(ops, two, flights))) == {"ambiguous": ("problem", "decision")}
+
+
+def plan(con, **given):
+    args = dict(title="CDC operations", database="cdc_ops", share=SHARE, expect_user=OWNER)
+    step = deploy_dive.planned(con, **{**args, **given})
+    for private in (SHARE, SHOP, BILLING, "eve"):
+        assert private not in f"{step.reason} {step.changes}", step
+    return step
+
+
+def a_dive(ops, billing=None, content=None, **given):
+    register(ops, ("shop", "table-action", SHOP), ("billing", "table-action", BILLING))
+    flights = {
+        SHOP: (OWNER, keys("table-action"), []),
+        BILLING: billing or (OWNER, keys("table-action"), []),
+    }
+    content = content or deploy_dive.render(SHARE, owner=OWNER)
+    description = given.pop("description", deploy_dive.description())
+    return ReadOnly(ops, listed(description=description), flights, content=content, **given)
+
+
+def test_a_planned_dive_is_unchanged_or_names_what_differs(ops):
+    step = plan(a_dive(ops))
+    assert (step.action, step.changes, step.id) == ("unchanged", (), DIVE)
+    assert step.dependents == ("billing", "shop")
+    assert set(step.before) == {
+        "current_version",
+        "source",
+        "owner",
+        "share",
+        "description",
+        "mappings",
+        "inputs",
+    }
+    assert SHARE not in str(step.before)
+    flights = {SHOP: (OWNER, keys("table-action"), []), BILLING: (OWNER, keys("table-action"), [])}
+    old = ReadOnly(ops, listed(), flights, content=BUNDLE, share=SHARE + "x")
+    step_ = plan(old)
+    assert (step_.action, step_.changes) == ("update", ("source", "description", "share"))
+    assert step_.content == step.content and step_.before != step.before
+
+
+def test_a_planned_dive_is_blocked_by_an_older_source_unless_the_plan_upgrades_it(ops):
+    older = (OWNER, keys("table-action", without={"CDC_TYPES"}), [])
+    con = a_dive(ops, billing=older)
+    step = plan(con)
+    assert step.action == "blocked" and "source billing's table-action Flight" in step.reason
+    upgraded = plan(con, upgrading={"billing"})
+    assert (upgraded.action, upgraded.dependents) == ("unchanged", ("billing", "shop"))
+    # billing's Flights are bound by billing's own step, so its upgrade moves nothing here
+    assert upgraded.before["inputs"] != step.before["inputs"]
+    con.flights[BILLING] = (OWNER, keys("table-action"), [])
+    assert plan(con, upgrading={"billing"}).before == upgraded.before
+
+
+@pytest.mark.parametrize(
+    "fail",
+    ["MD_LIST_DIVES", "MD_GET_DIVE(", "MD_GET_DIVE_VERSION", "main.flights", "MD_GET_FLIGHT("],
+)
+def test_a_planned_dive_is_unknown_when_a_read_fails(ops, fail):
+    step = plan(a_dive(ops, fail=(fail,)))
+    assert (step.action, step.content, step.before) == ("unknown", None, None)
+    assert step.reason
+
+
+def test_a_planned_dive_is_blocked_where_the_deploy_would_refuse(ops):
+    con = a_dive(ops, billing=("eve", keys("table-action"), []))
+    assert plan(con).action == "blocked"
+    assert plan(con, share="md:_share/other/" + str(uuid.uuid4())).action == "blocked"
+    con.dives = []
+    absent = plan(con)
+    assert (absent.action, absent.id) == ("blocked", None)
+    con.dives = listed(owner="eve")
+    assert "another user's" in plan(con).reason
+
+
+def test_a_planned_dive_checks_the_ids_a_deploy_would_inject(ops):
+    """--apply checks cdc_ops.flights' ids and, for a source without rows, the given ones."""
+    other = str(uuid.uuid4())
+    given = {"other": {"table_action": other}, "shop": {"table_action": OLD}}
+    con = a_dive(ops)
+    con.flights[other] = ("eve", keys("table-action"), [])
+    step = plan(con, flights=given)
+    assert step.action == "blocked" and "source other's table-action Flight" in step.reason
+    # shop has rows, so its given id never runs
+    assert [f.flight_id for f in inspect(con, flights=given).sources["shop"]] == [SHOP]
+    con.flights[other] = (OWNER, keys("table-action"), [])
+    ok = plan(con, flights=given)
+    assert (ok.action, ok.changes) == ("update", ("source",))
+    assert ok.dependents == ("billing", "other", "shop")
+    con.flights[other] = (OWNER, keys("table-action"), [("user", "eve", "RUN")])
+    changed = plan(con, flights=given)
+    assert changed.action == "blocked" and changed.before["inputs"] != ok.before["inputs"]
+    del con.flights[other]
+    absent = deploy_dive.problems(inspect(con, flights=given))
+    assert any(p.summary.startswith("the --flights file names") for p in absent)
+
+
+def test_an_unread_flight_makes_the_plan_unknown_even_beside_a_blocked_one(ops):
+    con = a_dive(ops, billing=("eve", keys("table-action"), []))
+    execute = con.execute
+
+    def fail_shop(sql, params=None):
+        if SHOP in sql:
+            raise duckdb.PermissionException("no access")
+        return execute(sql, params)
+
+    con.execute = fail_shop
+    step = plan(con)
+    assert (step.action, step.before) == ("unknown", None)
+    assert "source shop's" in step.reason
