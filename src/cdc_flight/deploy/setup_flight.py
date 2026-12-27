@@ -567,7 +567,7 @@ def _this_release(package):
     running = origin.version()
     if package != running:
         raise Refused(
-            f"the draft was made for release {package}, and the \"Setup\" Flight runs {running}: "
+            f'the draft was made for release {package}, and the "Setup" Flight runs {running}: '
             "run draft and check again, then start's dry run"
         )
 
