@@ -167,6 +167,10 @@ def load(version, root=MANIFESTS):
     return json.loads(path.read_text()) if path.is_file() else None
 
 
+class UnknownRelease(ValueError):
+    """An installed tool has no manifest for the pinned release, so it knows nothing about it."""
+
+
 def facts(package):
     """What a deploy of `package` needs to know about it: a release's committed manifest when
     this tool is installed, else the running code's (a checkout deploy is of the commit it

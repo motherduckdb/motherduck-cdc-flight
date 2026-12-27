@@ -8,7 +8,7 @@ from test_deploy_flights import SHA, VERSION, FakeMD, run, source_file
 
 from cdc_flight.core.ops import releases
 from cdc_flight.deploy import deploy_flights as df
-from cdc_flight.deploy import manifest
+from cdc_flight.deploy import manifest, origin
 
 HERE = manifest.facts(SHA)
 
@@ -163,3 +163,13 @@ def test_an_older_release_replans_as_unchanged(tmp_path, capsys, monkeypatch):
     md, path = applied(tmp_path, capsys)
     steps = df.plan(md, df.load_source(path), VERSION)
     assert {s.action for s in steps} == {"unchanged"}
+
+
+def test_an_installed_tool_reads_the_committed_manifest_and_never_guesses(monkeypatch):
+    monkeypatch.setattr(origin, "checkout_root", lambda: None)
+    facts = manifest.facts("0.6.0")
+    assert facts == manifest.load("0.6.0") and "running" not in facts
+    assert df.manifest.flight_chart(facts, "apply") == manifest.chart("0.6.0", "apply")
+    for unknown in ("9.9.9", "0.5.3"):  # no manifest, and a recognition record only
+        with pytest.raises(manifest.UnknownRelease, match=f"no manifest for release {unknown}"):
+            manifest.facts(unknown)
