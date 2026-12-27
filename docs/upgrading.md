@@ -66,6 +66,33 @@ Steps that a store or a source created by an earlier version needs before or aft
   declare, so every table action from the Dive would fail. The Dive serves one release of the table-action
   Flight at a time.
 
+### Upgrading to 0.6.0: the rebuild queue
+
+A source uses the [rebuild queue](operations.md#the-rebuild-queue) as soon as you've applied 0.6.0 to it. There
+is nothing to turn on.
+
+- **What changes:** "Resync", "Start first copy" and adding a table store the rebuild and answer `done`; the
+  backfill Flight does it when a slot is free, two at a time unless `[backfill] concurrency` in the deploy file says
+  otherwise. "Resync tables that need it" queues every table that needs a resync at once, except insert-only and
+  source-held ones. A rebuild that can't succeed by retrying is blocked, and the Dive, `cdc-flight-doctor` and an
+  alert say why. A dry run of "Resync tables that need it" (or "Resync next queued table", its old name) made before
+  the upgrade is refused when confirmed: run it again.
+- **The "Setup" Flight** queues its first copies once you've upgraded it too. Until then its `start` runs two
+  lanes of backfills, as before.
+- **Backfills running while you upgrade** carry on, and join the queue when their current run ends. Until then they
+  take none of the queue's slots, so all of them (the "Setup" Flight's two lanes and any you started) and up to the
+  queue's limit more can copy at once, for at most the backfill Flight's max runtime. Each insert-only copy briefly
+  needs its own temporary replication slot and walsender on the source: if too few are free for the copies running
+  at once, one fails. If it's an earlier run's, that table's copy fails; if it's a queued one, it is tried again
+  after a few minutes and blocked if that fails too; asking again then runs it. If your source can't take the extra
+  load, set `[backfill] concurrency = 1` in the deploy file you apply, or upgrade while no first copy or resync is
+  running.
+- **Rolling back:** first let the running and waiting rebuilds finish, or use the "Cancel queued rebuilds"
+  action and wait until none shows. An earlier release has no queue: nothing waiting runs on it, and it refuses
+  "Resync" and "Start first copy" for a table left with an unfinished backfill. To finish such a table's
+  backfill, run the "backfill" Flight with `CDC_BACKFILL_TABLE=<schema.table>` and `CDC_BACKFILL_START=0`. Then
+  ask again for each other table that still needs a rebuild.
+
 ### Upgrading to 0.6.0: renamed labels
 
 The "Resync next queued table" action is now called "Resync tables that need it". It does the same, and

@@ -605,6 +605,7 @@ def queue_on(db):
 
 def test_below_the_queues_level_the_queue_is_not_in_use(db):
     healthy(db)
+    db.con.execute("UPDATE cdc_internal.s.releases SET keyless_guard = ?", [releases.QUEUE - 1])
     queued(db, "blocked", reason_code="other")
     found = db.check("queue")
     assert (found.state, found.summary) == (

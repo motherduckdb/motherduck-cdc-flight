@@ -1,7 +1,7 @@
 """The durable backfill queue switched on, end to end on a real source: an action enqueues,
 backfill runs claim and copy and start each other, apply runs wake the queue, each command
-started with exactly the config the one before it gave. The queue's release level is forced
-in this test only; `Platform` stands in for MotherDuck's Flight runs."""
+started with exactly the config the one before it gave. `Platform` stands in for MotherDuck's
+Flight runs."""
 
 import dataclasses
 import os
@@ -225,9 +225,6 @@ def platform(stores, monkeypatch):
     dsn = os.getenv("CDC_TEST_PG_DSN")
     if not dsn:
         pytest.skip("set CDC_TEST_PG_DSN for real PostgreSQL probes")
-    # The queue's release, for this test's store: every run records its own level.
-    for command in ("backfill", "apply", "table-action", "table-membership"):
-        monkeypatch.setitem(releases.STAMP, command, releases.QUEUE)
     s, _ = stores
     rows = conftest.md_size(stores, local=200, motherduck=120)
     with Source(dsn) as source:

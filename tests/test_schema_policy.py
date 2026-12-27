@@ -119,13 +119,13 @@ def test_an_apply_config_takes_only_the_modes():
 # The gate --------------------------------------------------------------------------------
 
 
-def test_the_stamp_is_schema_follow_and_the_gate_needs_every_log_reader():
+def test_the_stamp_includes_schema_follow_and_the_gate_needs_every_log_reader():
     """This build follows both widenings (apply) and renames (membership's follow-rename), so
-    every log reader records SCHEMA_FOLLOW, and a source every one of them runs opens the
-    gate."""
+    every log reader records a level past SCHEMA_FOLLOW, and a source every one of them runs
+    opens the gate."""
     assert schema_policy.SCHEMA_FOLLOW == releases.SCHEMA_FOLLOW == 9
     assert releases.SCHEMA_FOLLOW > releases.SOFT_DELETES
-    assert set(releases.STAMP.values()) == {releases.SCHEMA_FOLLOW}
+    assert set(releases.STAMP.values()) == {releases.QUEUE} and releases.QUEUE == 10
     today = [{"c": c, "g": g, "n": None} for c, g in releases.STAMP.items()]
     assert releases.schema_follow_ready(today)
     at = [{"c": c, "g": releases.SCHEMA_FOLLOW, "n": None} for c in releases.LOG_READERS]
