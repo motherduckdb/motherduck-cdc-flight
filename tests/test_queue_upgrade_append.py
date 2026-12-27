@@ -138,9 +138,9 @@ def test_an_old_append_copy_and_a_queued_one_run_at_once(schema_source):  # noqa
 
 
 def no_free_slot(schema_source, monkeypatch):  # noqa: F811
-    """The second copy, refused its snapshot slot until the queue blocks it. The server's own
-    error, raised where the slot is made: filling the cluster's slots for real would break
-    every other test on the server."""
+    """The second copy, refused its snapshot slot until the queue blocks it, with what the
+    request said after each worker run. The server's own error, raised where the slot is
+    made: filling the cluster's slots for real would break every other test on the server."""
     source, ingest, log, snap, apply, _, second = two_tables(schema_source)
     ask(snap, second)
 
@@ -156,25 +156,28 @@ def no_free_slot(schema_source, monkeypatch):  # noqa: F811
         def close(self):
             pass
 
-    pending = []
+    pending, seen = [], []
     with monkeypatch.context() as m:
         m.setattr(snapshot, "replication", lambda config: Full())
         for _ in range(12):
             worker_run(snap, pending)
+            state, code, _ = state_of(snap, second)[0]
+            seen.append((state, code))
+            if state == "blocked":
+                break
             snap.execute(
                 "UPDATE {m}backfill_requests SET not_before=current_timestamp-INTERVAL 1 SECOND"
             )
-            if state_of(snap, second)[0][0] == "blocked":
-                break
-    return source, ingest, log, snap, second
+    return source, ingest, log, snap, second, seen
 
 
-def test_with_no_free_slot_the_queued_copy_blocks_and_asking_again_runs_it(
+def test_with_no_free_slot_the_queued_copy_waits_once_blocks_and_asking_again_runs_it(
     schema_source,  # noqa: F811
     monkeypatch,
 ):
-    source, ingest, log, snap, second = no_free_slot(schema_source, monkeypatch)
-    assert state_of(snap, second)[0][0] == "blocked", state_of(snap, second)
+    source, ingest, log, snap, second, seen = no_free_slot(schema_source, monkeypatch)
+    assert seen[-1] == ("blocked", "no_free_slot"), seen
+    assert set(seen[:-1]) == {("retry_wait", "no_free_slot")}, seen
     (again,) = queue.enqueue(
         snap, [queue.Ask(second)], batch_id=uuid.uuid4().hex, action="resync", actor="t"
     )
@@ -182,17 +185,3 @@ def test_with_no_free_slot_the_queued_copy_blocks_and_asking_again_runs_it(
     drain(snap, ingest, log, second)
     assert_rows(snap, source, second)
     assert not slots_left(snap, source)
-
-
-@pytest.mark.xfail(
-    strict=True,
-    reason="a server out of replication slots blocks the copy as 'other', so the owner is "
-    "told to open the run log, not to free a slot (append_backfill)",
-)
-def test_with_no_free_slot_the_reason_is_one_the_owner_can_act_on(
-    schema_source,  # noqa: F811
-    monkeypatch,
-):
-    *_, snap, second = no_free_slot(schema_source, monkeypatch)
-    ((_, code, reason),) = state_of(snap, second)
-    assert code == "no_free_slot", (code, reason)

@@ -461,3 +461,26 @@ def test_resync_all_while_an_old_run_still_holds_a_table(platform, monkeypatch):
     platform.pump()
     assert platform.requests() == {"pairs": "complete", "third": "complete"}
     assert generations(platform)["big"] == ["published", "snapshotting"]  # one active
+
+
+def test_a_blocked_request_is_closed_by_apply_once_the_old_way_copied_the_table(
+    platform,  # noqa: F811
+    monkeypatch,
+):
+    released(platform, monkeypatch)
+    upgrade(platform, monkeypatch)
+    queue.initialize(platform.backfill)
+    big = platform.tables[0]
+    platform.action(action="start-snapshot", table=big)
+    platform.pending.clear()
+    platform.backfill.execute(
+        "UPDATE {m}backfill_requests SET state='blocked',reason_code='other'"
+    )
+    for command in STAMPED:  # rolled back, and the table copied by a direct run
+        monkeypatch.setitem(releases.STAMP, command, releases.SCHEMA_FOLLOW)
+        levels(platform, **{command.replace("-", "_"): releases.SCHEMA_FOLLOW})
+    platform.trigger(BACKFILL_FLIGHT, {"CDC_BACKFILL_TABLE": big})
+    platform.pump()
+    upgrade(platform, monkeypatch)
+    assert platform.run_apply() == []  # closed by apply itself: no worker to start
+    assert platform.requests() == {"big": "complete"}
