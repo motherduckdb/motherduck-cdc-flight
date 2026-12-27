@@ -76,7 +76,7 @@ def test_which_source_type_changes_keep_every_value(old, new, kept):
 def test_reconcile_holds_a_value_changing_retype_and_keeps_a_widening():
     columns = [Column("id", "BIGINT", INT4, -1), col(TEXT)]
     with pytest.raises(Blocked) as held:
-        reconcile(columns, descriptor(VARCHAR, 24), ("id",))
+        reconcile(columns, descriptor(VARCHAR, 24), ("id",), kind="postgres")
     # The owner-facing text names both source types; the diff lists every retyped column.
     assert held.value.reason == (
         "column 'v' changed type in PostgreSQL (from text to character varying(20)); the "
@@ -92,12 +92,15 @@ def test_reconcile_holds_a_value_changing_retype_and_keeps_a_widening():
         Blocked,
         match=r"use the \"Resync\" action \(an exact re-snapshot\) or the \"Start from log\"",
     ):
-        reconcile(columns, descriptor(VARCHAR, 24), ("id",), append=True)
+        reconcile(columns, descriptor(VARCHAR, 24), ("id",), append=True, kind="postgres")
     widened = reconcile(
-        [Column("id", "BIGINT", INT4, -1), col(VARCHAR, 14)], descriptor(TEXT, -1), ("id",)
+        [Column("id", "BIGINT", INT4, -1), col(VARCHAR, 14)],
+        descriptor(TEXT, -1),
+        ("id",),
+        kind="postgres",
     )
     assert widened[1] == col(TEXT)  # persisted: later checks compare with text
-    assert reconcile(widened, descriptor(TEXT, -1), ("id",)) == widened
+    assert reconcile(widened, descriptor(TEXT, -1), ("id",), kind="postgres") == widened
 
 
 @pytest.mark.parametrize("types", [TEXT_TYPES, NATIVE])
@@ -112,13 +115,17 @@ def test_reconcile_keeps_a_precision_increase_under_both_revisions(types, old, n
     adapter = PostgresAdapter()
     stored = Column("v", adapter.types.duck_type(*old, types), *old)
     columns = [Column("id", "BIGINT", INT4, -1), stored]
-    kept = reconcile(columns, descriptor(*new), ("id",), types=types)
+    kept = reconcile(columns, descriptor(*new), ("id",), types=types, kind="postgres")
     assert kept[1] == Column("v", stored.dtype, *new)
-    assert reconcile(kept, descriptor(*new), ("id",), types=types) == kept
+    assert reconcile(kept, descriptor(*new), ("id",), types=types, kind="postgres") == kept
     # The reverse (a narrowing) still holds.
     with pytest.raises(Blocked) as held:
         reconcile(
-            [columns[0], Column("v", stored.dtype, *new)], descriptor(*old), ("id",), types=types
+            [columns[0], Column("v", stored.dtype, *new)],
+            descriptor(*old),
+            ("id",),
+            types=types,
+            kind="postgres",
         )
     assert held.value.code == "type_changed"
 
@@ -398,7 +405,7 @@ def test_a_type_hold_lists_every_retyped_column():
         "columns": [[1, "id", INT4, -1], [0, "v", VARCHAR, 24], [0, "w", VARCHAR, 9]],
     }
     with pytest.raises(Blocked) as held:
-        reconcile(columns, incoming, ("id",))
+        reconcile(columns, incoming, ("id",), kind="postgres")
     assert held.value.reason.startswith("column 'v' changed type in PostgreSQL")
     assert [c["column"] for c in held.value.diff["changed"]] == ["v", "w"]
     assert held.value.diff["changed"][1]["new"] == "character varying(5)"

@@ -240,7 +240,7 @@ def test_the_decision_fields_are_the_reviewed_table():
             "capture_mode",
             "ignore_deletes",
         ),
-        "resync-all": ("needs_resync",),
+        "resync-all": ("needs_resync", "queued"),
         "start-from-log": ("capture_mode", "generation", "format_version"),
         "start-snapshot": ("generation", "active_generation", "capture_mode", "source_held"),
         "accept-types": ("state", "generation", "epoch", "blocked", *af.UNIT_FIELDS, "type_digest"),

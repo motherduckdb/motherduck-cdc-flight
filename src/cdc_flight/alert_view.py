@@ -36,7 +36,11 @@ VIEW = "alerts"
 # 8: the recovery rules' next step names "Resync next queued table", which rebuilds one.
 # 10: the recovery rules name the action by its new label, "Resync tables that need it".
 # 11: a rebuild blocked for no free replication slot or walsender says so.
-VERSION = 11
+# 12: the backfill queue's rows of a source that doesn't use the queue are ignored;
+#     copy_too_long's fix says which tables "Start from log" takes.
+# 13: a blocked keyless table names the missing key; backfill_queue_stuck points at an
+#     unreachable source, and says it counts the rebuilds due for a try.
+VERSION = 13
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
@@ -310,12 +314,25 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     JOIN cfg c ON c.source_id = r.source_id AND c.rule = r.flight || '_failing'
     WHERE r.k <= c.threshold
     GROUP BY r.flight, r.source_id, c.threshold HAVING count(*) = c.threshold
+), unreachable AS (
+    -- sources whose newest ingest run failed with a source connection error
+    SELECT i.source_id FROM ingest_status i
+    JOIN (SELECT source_id, arg_max(status, written_at) AS status FROM ingest_runs
+          WHERE status <> 'busy' GROUP BY source_id) r ON r.source_id = i.source_id
+    WHERE r.status = 'failed' AND i.last_failure_error = 'OperationalError'
 ), queue_reason(code, what, fix) AS (VALUES
     {queue_reason}
 ), requests AS (
     -- the source's queued rebuilds, live ones first per table (core.ops.ops_queue's copy)
+    -- Not of a source whose newest apply run says it doesn't use the queue (a rollback: an
+    -- earlier release records nothing and leaves the rows as they were).
     SELECT * FROM backfill_requests
     WHERE state IN ('queued', 'running', 'retry_wait', 'cancelling', 'blocked')
+      AND source_id NOT IN (
+          SELECT source_id FROM apply_runs WHERE table_name IS NULL AND source_id IS NOT NULL
+            AND (rebuild_queue IS NOT NULL OR status <> 'failed')
+          GROUP BY source_id HAVING NOT arg_max(coalesce(rebuild_queue, false), written_at)
+      )
 ), blocked_shown AS (
     -- blocked rebuilds that backfill_blocked reports (not muted or disabled): only those stand
     -- in for another alert about the table
@@ -602,14 +619,18 @@ WITH meta AS (SELECT {VERSION} AS alerts_version  -- install() reads the version
     -- eligible for the threshold (a back-off that isn't due yet doesn't count) while nothing of
     -- the source's queue moved
     SELECT 'backfill_queue_stuck', q.source_id, NULL, 'bq_stuck|' || q.source_id,
-           count(*) || ' queued rebuild(s) have waited for ' || {dur(f"{now} - min(q.eligible_s)")}
+           count(*) || ' rebuild(s) due for a try have waited for ' || {dur(f"{now} - min(q.eligible_s)")}
              || ' and none has moved',
-           'check that the apply Flight is running, then open the backfill Flight''s runs',
+           CASE WHEN bool_or(u.source_id IS NOT NULL)
+                THEN 'the ingest Flight''s last run couldn''t connect to the source, or lost its '
+                     || 'connection: check that the source database is reachable'
+                ELSE 'check that the apply Flight is running, then open the backfill Flight''s runs' END,
            min(q.eligible_s) + c.threshold * 60, {now} - min(q.eligible_s), c.threshold * 60, NULL, NULL,
            json_object('waiting', count(*))
     FROM (SELECT source_id, epoch(greatest(asked_at, coalesce(not_before, asked_at))) AS eligible_s
           FROM requests WHERE state IN ('queued', 'retry_wait')) q
     JOIN cfg c ON c.source_id = q.source_id AND c.rule = 'backfill_queue_stuck'
+    LEFT JOIN unreachable u ON u.source_id = q.source_id
     WHERE {now} - q.eligible_s > c.threshold * 60
       -- a running rebuild holds the others up, however long it takes (progressed_at moves only
       -- when a run takes, renews or retries it); a dead one is backfill_not_progressing's

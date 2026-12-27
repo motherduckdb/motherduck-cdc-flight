@@ -3,6 +3,7 @@ read inside the write, newest read wins per row."""
 
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.log.ingest_common import managed
+from cdc_flight.core.ops import releases
 from cdc_flight.core.ops.ops import Ops, commit_time_sql, prune_window
 from cdc_flight.core.runtime.config import quoted
 from cdc_flight.ops_schema import APPLY as APPLY
@@ -322,13 +323,15 @@ def report_apply(
     format_version=2,
     times=None,
     schema_changes=(),
+    store_ready=True,
 ):
     """Every table's state and its quarantined commits (one statement), then the run's own row and its per-table
     results (one INSERT, also for a run that failed before any table): 3 MotherDuck
     statements with the ATTACH, 4 on a pruning run (5 on format 2: stale not_started rows). `format_version=2` (apply2) adds
     the format-2 columns; v1's statements are unchanged. `schema_changes`: the schema
     changes the run followed (Apply.schema_changes), one more INSERT into
-    cdc_ops.schema_changes only when there are any."""
+    cdc_ops.schema_changes only when there are any. `store_ready=False`: the run never
+    opened the log store, so the run's row doesn't say whether the source uses the queue."""
     ops = Ops(con, config.database, config.source_id, database)
     v2 = format_version == 2
     changes = list(schema_changes or ())
@@ -350,13 +353,22 @@ def report_apply(
         columns = "source_id,run_id,table_name,written_at,status,events,applied_lsn,error,step" + (
             ",format_version,units_applied" if v2 else ""
         )
+        # Whether the source uses the rebuild queue now, read in the same statement.
+        releases_table = f"{quoted(config.database)}.{quoted(config.source_id)}.releases"
+        on_queue = f"({releases.QUEUE_IN_USE_SQL.format(releases=releases_table)})"
+        if not store_ready:
+            on_queue = "NULL"
         unnested = "unnest(?),current_timestamp,unnest(?),unnest(?),unnest(?),unnest(?),unnest(?)"
         if v2:
             # Each table's time at its row's applied_lsn: the triple just written, when
             # it belongs to that LSN (NULL otherwise, and on the run's own row).
             ops.execute(
-                "INSERT INTO {o}apply_runs (" + columns + ",applied_through_commit_ts) "
-                "SELECT ?,?,x.*,(SELECT a.applied_through_commit_ts FROM {o}apply_status a "
+                "INSERT INTO {o}apply_runs ("
+                + columns
+                + ",rebuild_queue,applied_through_commit_ts) "
+                "SELECT ?,?,x.*,"
+                + on_queue
+                + ",(SELECT a.applied_through_commit_ts FROM {o}apply_status a "
                 "WHERE a.source_id=? AND a.schema_name||'.'||a.table_name=x.t "
                 "AND a.applied_through_epoch=a.epoch AND a.applied_through_lsn=x.l "
                 "AND a.applied_lsn=x.l) FROM (SELECT "
@@ -367,7 +379,10 @@ def report_apply(
             )
         else:
             ops.execute(
-                "INSERT INTO {o}apply_runs (" + columns + ") SELECT ?,?," + unnested,
+                "INSERT INTO {o}apply_runs ("
+                + columns
+                + ",rebuild_queue) SELECT ?,?,"
+                + f"{unnested},{on_queue}",
                 [config.source_id, run_id] + [list(column) for column in zip(*rows)],
             )
         if changes:

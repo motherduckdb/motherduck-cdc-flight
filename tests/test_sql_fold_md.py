@@ -65,7 +65,7 @@ def placement(env):
         if oid == OID
     }
     plan = expand(env.apply, sql_fold.plan_sql(batch.frames, OID, versions))
-    images = SqlImages(batch, OID)
+    images = SqlImages(batch, OID, kind="postgres")
     merge = expand(
         env.apply,
         sql_fold.merge_sql(current["target"], current["keys"], batch.columns, images.source()),

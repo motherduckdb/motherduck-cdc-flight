@@ -68,9 +68,19 @@ NO_FREE_SLOT = "no_free_slot"
 NO_FREE_SLOT_TEXT = "no free replication slot"
 
 
+# The table has no key to rebuild it by (Backfill's text, and preflight's).
+NO_KEY = "no_key"
+NO_KEY_TEXTS = (
+    "has no primary key or replica identity index",
+    "a primary key or replica identity index is required",
+)
+
+
 def failure_code(refusal: str, default: str) -> str:
     """The code of a source refusal's text."""
-    return NO_FREE_SLOT if NO_FREE_SLOT_TEXT in refusal else default
+    if NO_FREE_SLOT_TEXT in refusal:
+        return NO_FREE_SLOT
+    return NO_KEY if any(text in refusal for text in NO_KEY_TEXTS) else default
 
 
 EPOCH_CHANGED = "epoch_changed"

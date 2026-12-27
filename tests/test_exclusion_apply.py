@@ -185,7 +185,7 @@ def test_the_exclusion_step_rules():
     state = ExclusionState(frozenset({"t"}))
     out, after, dropped = exclusion_step(cols, state, frozenset(), desc, 100)
     assert out == cols and dropped == () and after == state
-    merged = reconcile(out, desc, ("id",), hidden=after.names)
+    merged = reconcile(out, desc, ("id",), hidden=after.names, kind="postgres")
     assert [c.name for c in merged] == ["id", "a"]
     # Seen excluded, then back with values: the hold, with the resync-in-progress text.
     seen = ExclusionState(frozenset({"t"}), frozenset({"t"}), resyncing=True)

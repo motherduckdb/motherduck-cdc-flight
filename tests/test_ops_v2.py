@@ -15,6 +15,7 @@ from cdc_flight.core.apply.apply import TableResult
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.ops import ops_apply, ops_compact, ops_ingest
 from cdc_flight.core.ops.ops import Ops
+from cdc_flight.core.ops.releases import QUEUE
 from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
@@ -86,6 +87,25 @@ def test_format2_apply_backfill_and_compaction_fields(stores, tmp_path, ops_db):
     )
     results = [TableResult("public.items", "caught_up", 5, events=3, units=2)]
     assert ops_apply.report_apply(ops_db, h.config, "a2", results, format_version=2) == "written"
+
+    # The run's own row says whether the source uses the queue: doctor's rule over releases.
+    def on_queue(run_id):
+        [run] = [
+            r for r in row(ops_db, "apply_runs")
+            if (r["run_id"], r["table_name"]) == (run_id, None)
+        ]  # fmt: skip
+        return run["rebuild_queue"]
+
+    assert on_queue("a2") is False
+    h.store.con.execute(
+        f"INSERT OR REPLACE INTO {h.log.prefix}releases (command, keyless_guard) "
+        "VALUES ('backfill', ?), ('apply', ?)",
+        [QUEUE, QUEUE],
+    )
+    ops_apply.report_apply(ops_db, h.config, "a2q", [], format_version=2)
+    assert on_queue("a2q") is True
+    ops_apply.report_apply(ops_db, h.config, "a2n", [], format_version=2, store_ready=False)
+    assert on_queue("a2n") is None
     third = [r for r in row(ops_db, "apply_status") if r["table_name"] == "third"][0]
     assert (third["format_version"], third["blocked_unit_start_lsn"]) == (2, 40)
     assert third["blocked_unit_end_lsn"] is None  # no complete unit 40 yet

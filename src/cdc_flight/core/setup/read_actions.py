@@ -194,7 +194,9 @@ class Deploy:
         None  # (source_id, tables, batch_id) -> (queued, left, refused), or None
     )
     trigger_worker: object = None  # (source_id) -> the run, or None
-    queue_requests: object = None  # (source_id) -> {table: (state, reason_code, reason)}
+    queue_requests: object = (
+        None  # (source_id) -> {table: (state, reason_code, reason)}, or None without the queue
+    )
     drop_empty_mirror: object = (
         None  # (source_id, *, dry_run) -> "absent" | "kept: not empty" | ...
     )
@@ -479,6 +481,9 @@ def _backfills_check(ctx, source_id, body, full):
     unconfirmed = ctx.deploy.backfills_unconfirmed(source_id, lanes_of(tables), since=since)
     if unconfirmed is None:  # start finished less than 30 minutes ago
         return None
+    if unconfirmed:  # a source upgraded into the queue: a table with a request waits its turn
+        asked = _queue_requests(ctx, source_id) or {}
+        unconfirmed = [t for t in unconfirmed if asked.get(t, ("held",))[0] == "held"]
     if unconfirmed:
         detail = " ".join(BACKFILL_UNCONFIRMED.format(table=t) for t in unconfirmed)
         update = dict(code="backfill_unconfirmed", unconfirmed=unconfirmed, next_actor="owner")
@@ -550,7 +555,7 @@ def _blocked_why(code, reason):
     return f"{what} (first: {fix})" if fix else what
 
 
-def backfill_states(tables, seen, unconfirmed, requests=None):
+def backfill_states(tables, seen, unconfirmed, requests=None, *, all_asked=True):
     """Each of start's tables (plan order) with its state and owner line. `seen`: table ->
     {copied, state, chunks, chunks_total, run_status, error, mirrored}, from its newest
     generation (the Dive's setupStatus and tableStatus rules) and whether apply_status shows a
@@ -561,10 +566,12 @@ def backfill_states(tables, seen, unconfirmed, requests=None):
     or catching_up; ended is failed. No generation yet: not_started if the lane rule flags
     it, else waiting.
 
-    `requests` (a queued start): table -> (state, reason_code, reason) of its newest request. A queued or
+    `requests` (a source that uses the queue): table -> (state, reason_code, reason) of its
+    newest request. A queued or
     retrying one is waiting and a blocked one failed, whatever its last generation did; a
-    cancelled one is cancelled. With no request and no generation nothing will copy it: held
-    or not queued, never waiting."""
+    cancelled one is cancelled. With no request and no generation a held table says so.
+    `all_asked` (start queued its tables): any other such table isn't queued, never waiting.
+    A start from before the queue may still have a lane that hands its tables over."""
     out = []
     lanes = {t: n for n, lane in enumerate(lanes_of(tables)) for t in lane}
     for table in tables:
@@ -582,7 +589,11 @@ def backfill_states(tables, seen, unconfirmed, requests=None):
             state, text = "waiting", BACKFILL_WAITING.format(table=table)
         elif asked == "blocked":
             state, text = "failed", failed.format(table=table, error=_blocked_why(code, reason))
-        elif requests is not None and gen is None and asked in (None, "held"):
+        elif (
+            requests is not None
+            and gen is None
+            and (asked == "held" or (asked is None and all_asked))
+        ):
             line = BACKFILL_HELD if asked == "held" else BACKFILL_NOT_QUEUED
             state, text = "failed", line.format(table=table)
         elif asked in QUEUE_CANCELLED and gen not in ACTIVE_GENERATION:
@@ -622,6 +633,18 @@ def backfill_summary(states, unconfirmed):
     return BACKFILL_PROGRESS.format(n=copied, m=len(states))
 
 
+def _queue_requests(ctx, source_id):
+    """The source's rebuild requests, however its setup started; None when it doesn't use the
+    queue or they can't be read."""
+    if ctx.deploy.queue_requests is None:
+        return None
+    try:
+        return ctx.deploy.queue_requests(source_id)
+    except Exception as e:  # status's own result still stands
+        log.warning("status: the rebuild queue couldn't be read (%s)", type(e).__name__)
+        return None
+
+
 def _backfills_progress(ctx, source_id, body, out):
     """A done setup's status: each of start's tables' backfill, in the full result only (the
     public body is unchanged: the Dive reads cdc_ops itself)."""
@@ -633,12 +656,12 @@ def _backfills_progress(ctx, source_id, body, out):
     unconfirmed = list(unconfirmed) if code == "backfill_unconfirmed" else []
     try:
         seen = ctx.deploy.backfills_progress(source_id, tables)
-        queued = (body.get("progress") or {}).get("queue")
-        requests = ctx.deploy.queue_requests(source_id) if queued else None
     except Exception as e:  # display only: status's own result and update still stand
         log.warning("status: the backfills' progress couldn't be read (%s)", type(e).__name__)
         return out
-    states = backfill_states(tables, seen, unconfirmed, requests)
+    all_asked = bool((body.get("progress") or {}).get("queue"))
+    requests = _queue_requests(ctx, source_id)
+    states = backfill_states(tables, seen, unconfirmed, requests, all_asked=all_asked)
     lines = [s["text"] for s in states]
     summary = backfill_summary(states, unconfirmed)
     full = dict(out.full, backfills=states, backfill_lines=[summary, *lines] if summary else lines)

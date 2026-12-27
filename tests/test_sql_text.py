@@ -126,8 +126,8 @@ def test_the_sql_folds_text_is_pinned():
             sql_fold.page_plan_sql(frames_sql, [(t.REL, version, len(names), positions)])
         )
         for soft in (False, True):
-            source = sql_fold.source_sql(layout, t.REL, frames_sql, soft)
-            statements.append(sql_fold.fold_sql(layout, t.REL, soft))
+            source = sql_fold.source_sql(layout, t.REL, frames_sql, soft, kind="postgres")
+            statements.append(sql_fold.fold_sql(layout, t.REL, soft, kind="postgres"))
             statements.append(source)
             statements.append(sql_fold.merge_sql('"m"."t"', keys, columns, source, soft))
     recorded("sql_fold", statements)

@@ -194,7 +194,7 @@ def desc(columns, keys=("id",)):
 def test_a_revision_1_mirror_keeps_text_and_adds_text():
     stored = [Column("id", "BIGINT", 20, -1), Column("u", "VARCHAR", 2950, -1)]
     incoming = desc([("id", 20, -1), ("u", 2950, -1), ("i", 1186, -1)])
-    out = reconcile(stored, incoming, ("id",))
+    out = reconcile(stored, incoming, ("id",), kind="postgres")
     assert [c.dtype for c in out] == ["BIGINT", "VARCHAR", "VARCHAR"]
 
 
@@ -204,18 +204,22 @@ def test_a_revision_2_mirror_keeps_a_stored_text_type():
     ("Confirm type change"), as in revision 1."""
     stored = [Column("id", "BIGINT", 20, -1), Column("u", "VARCHAR", 2950, -1)]
     incoming = desc([("id", 20, -1), ("u", 2950, -1), ("v", 2950, -1)])
-    out = reconcile(stored, incoming, ("id",), types=NATIVE)
+    out = reconcile(stored, incoming, ("id",), types=NATIVE, kind="postgres")
     assert [c.dtype for c in out] == ["BIGINT", "VARCHAR", "UUID"]
     retyped = [Column("id", "BIGINT", 20, -1), Column("t", "VARCHAR", 25, -1)]
     with pytest.raises(Blocked) as held:
-        reconcile(retyped, desc([("id", 20, -1), ("t", 2950, -1)]), ("id",), types=NATIVE)
+        reconcile(
+            retyped, desc([("id", 20, -1), ("t", 2950, -1)]), ("id",), types=NATIVE, kind="postgres"
+        )
     assert held.value.code == "type_changed"
 
 
 def test_a_native_column_an_older_build_retypes_still_holds():
     stored = [Column("id", "BIGINT", 20, -1), Column("u", "UUID", 2950, -1)]
     with pytest.raises(Blocked, match="'u' changed type"):
-        reconcile(stored, desc([("id", 20, -1), ("u", 2950, -1)]), ("id",))  # revision 1
+        reconcile(
+            stored, desc([("id", 20, -1), ("u", 2950, -1)]), ("id",), kind="postgres"
+        )  # revision 1
 
 
 # The gate -----------------------------------------------------------------------------

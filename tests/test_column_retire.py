@@ -41,7 +41,7 @@ def names(columns):
 
 def test_without_retire_a_lost_column_holds_as_before():
     with pytest.raises(Blocked, match="'b' dropped or renamed"):
-        reconcile(cols("id", "a", "b"), desc("id", "a"), ("id",))
+        reconcile(cols("id", "a", "b"), desc("id", "a"), ("id",), kind="postgres")
 
 
 @pytest.mark.parametrize(
@@ -53,7 +53,7 @@ def test_without_retire_a_lost_column_holds_as_before():
     ],
 )
 def test_an_unambiguous_drop_retires(before, after, lost):
-    out = reconcile(cols(*before), desc(*after), ("id",), retire=500)
+    out = reconcile(cols(*before), desc(*after), ("id",), retire=500, kind="postgres")
     assert isinstance(out, MirrorColumns)
     assert names(out) == list(after)
     assert [r.column.name for r in out.retired] == lost and {r.at for r in out.retired} == {500}
@@ -72,7 +72,11 @@ def test_an_unambiguous_drop_retires(before, after, lost):
 def test_an_ambiguous_drop_holds(before, after, detail):
     with pytest.raises(Blocked, match=detail):
         reconcile(
-            cols(*before), desc(*after, keys=("id",) if "id" in after else ()), ("id",), retire=1
+            cols(*before),
+            desc(*after, keys=("id",) if "id" in after else ()),
+            ("id",),
+            retire=1,
+            kind="postgres",
         )
 
 
@@ -80,21 +84,21 @@ def test_a_survivor_type_change_still_holds():
     columns = cols("id", "a", "b")
     changed = {"identity": "d", "columns": [[1, "id", 25, -1], [0, "a", 20, -1]]}
     with pytest.raises(Blocked, match="'a' changed type"):
-        reconcile(columns, changed, ("id",), retire=1)
+        reconcile(columns, changed, ("id",), retire=1, kind="postgres")
 
 
 def test_a_retired_column_back_alone_is_readded_and_with_a_loss_holds():
     retired = (RetiredColumn(Column("b", "VARCHAR", 25, -1), 9),)
     start = MirrorColumns(cols("id", "a"), retired)
-    out = reconcile(start, desc("id", "a", "b"), ("id",), retire=20, step=3)
+    out = reconcile(start, desc("id", "a", "b"), ("id",), retire=20, step=3, kind="postgres")
     assert names(out) == ["id", "a", "b"] and out.retired == () and out.readded == {"b": 3}
     with pytest.raises(Blocked, match="'a' dropped or renamed"):  # RENAME a TO b
-        reconcile(start, desc("id", "b"), ("id",), retire=20)
+        reconcile(start, desc("id", "b"), ("id",), retire=20, kind="postgres")
 
 
 def test_a_drop_then_an_add_in_two_steps_of_one_batch():
-    first = reconcile(cols("id", "a", "b"), desc("id", "a"), ("id",), retire=10)
-    second = reconcile(first, desc("id", "a", "c"), ("id",), retire=20, step=1)
+    first = reconcile(cols("id", "a", "b"), desc("id", "a"), ("id",), retire=10, kind="postgres")
+    second = reconcile(first, desc("id", "a", "c"), ("id",), retire=20, step=1, kind="postgres")
     assert names(second) == ["id", "a", "c"]
     assert [r.column.name for r in second.retired] == ["b"] and second.in_batch == ("b",)
 

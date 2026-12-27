@@ -176,8 +176,8 @@ QUEUE_REASONS = {
     ),
     "copy_too_long": (
         "the copy can't finish within one run",
-        'use the table\'s "Start from log" action instead, or give the backfill Flight a longer max '
-        "runtime in your deploy file",
+        'for an insert-only table, use its "Start from log" action instead; for any other, '
+        "give the backfill Flight a longer max runtime in your deploy file",
     ),
     "kept_table_in_way": (
         "a kept table in the mirror has the same name",
@@ -186,6 +186,10 @@ QUEUE_REASONS = {
     "no_free_slot": (
         "the source had no free replication slot or walsender",
         "free one, or raise max_replication_slots, max_wal_senders or max_connections on the source",
+    ),
+    "no_key": (
+        "the table has no primary key or replica identity index",
+        "add one on the source table, and wait for the next ingest run to see it",
     ),
     "retention_expired": ("the changes it needed expired before it finished", ""),
     "no_progress": ("repeated runs made no progress", "open the backfill Flight's run log"),

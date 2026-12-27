@@ -397,6 +397,8 @@ export const OPTIONAL_COLUMNS: Record<string, string> = {
   'schema_changes.code': 'VARCHAR',
   // the backfill queue's requests (cdc_ops.backfill_requests): its column marks the table present
   'backfill_requests.state': 'VARCHAR',
+  // whether the source used the queue at an apply run: without it no queue row is filtered
+  'apply_runs.rebuild_queue': 'BOOLEAN',
   'ingest_status.standby': 'VARCHAR',
   'ingest_runs.standby': 'VARCHAR',
   // the source's WAL position at each run's end (slot-loss A-1): the WAL generation rate
@@ -445,9 +447,10 @@ export const QUEUE_REASONS: Record<string, [string, string]> = {
   needs_full_image: ['an update needs the full old row', 'set REPLICA IDENTITY FULL on the source table'],
   out_of_memory: ['the copy ran out of memory', 'give the backfill Flight a larger instance in your deploy file'],
   row_security: ['row-level security stops the role from reading the whole table', 'grant the role BYPASSRLS or change the policy'],
-  copy_too_long: ['the copy can\'t finish within one run', 'use the table\'s "Start from log" action instead, or give the backfill Flight a longer max runtime in your deploy file'],
+  copy_too_long: ['the copy can\'t finish within one run', 'for an insert-only table, use its "Start from log" action instead; for any other, give the backfill Flight a longer max runtime in your deploy file'],
   kept_table_in_way: ['a kept table in the mirror has the same name', 'rename or drop that table'],
   no_free_slot: ['the source had no free replication slot or walsender', 'free one, or raise max_replication_slots, max_wal_senders or max_connections on the source'],
+  no_key: ['the table has no primary key or replica identity index', 'add one on the source table, and wait for the next ingest run to see it'],
   retention_expired: ['the changes it needed expired before it finished', ''],
   no_progress: ['repeated runs made no progress', 'open the backfill Flight\'s run log'],
   refused: ['the table can\'t be rebuilt as it is', 'open the backfill Flight\'s run log'],
@@ -458,7 +461,7 @@ export const QUEUE_REASON_UNKNOWN: [string, string] = ['it failed', 'open the ba
 /** The queued rebuild states that are still live (core.backfill.queue_spec.LIVE). */
 export const LIVE_REQUEST = ['queued', 'running', 'retry_wait', 'cancelling', 'blocked'];
 /** Each table's newest queued rebuild: its state, how many are ahead of it (queued ones of its
- * source, in the order the backfill Flight takes them) and whether it is of the source's newest batch. No rows
+ * source, in the order the backfill Flight takes them) and whether its batch still has a live one. No rows
  * from an ops db without the table. */
 const queueRows = (f: Filters, has: ReadonlySet<string>) =>
   has.has('backfill_requests.state')
@@ -467,8 +470,14 @@ const queueRows = (f: Filters, has: ReadonlySet<string>) =>
            CASE WHEN state = 'queued' THEN count(*) FILTER (WHERE state = 'queued') OVER (
              PARTITION BY source_id ORDER BY priority, attempts, size_estimate, asked_at, request_id
              ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) END AS queue_ahead,
-           batch_id = arg_max(batch_id, queued_at) OVER (PARTITION BY source_id) AS in_batch
-    FROM ${T('backfill_requests')} WHERE true${bySource(f)}
+           -- every batch that still has a live request: a single rebuild asked for after a
+           -- larger batch doesn't take its place
+           bool_or(state IN (${LIVE_REQUEST.map(q).join(', ')})) OVER (PARTITION BY source_id, batch_id) AS in_batch
+    FROM ${T('backfill_requests')} WHERE true${bySource(f)}${has.has('apply_runs.rebuild_queue') ? `
+      -- not of a source whose newest apply run says it doesn't use the queue (a rollback)
+      AND source_id NOT IN (SELECT source_id FROM ${T('apply_runs')} WHERE table_name IS NULL AND source_id IS NOT NULL
+                              AND (rebuild_queue IS NOT NULL OR status <> 'failed')
+                            GROUP BY source_id HAVING NOT arg_max(coalesce(rebuild_queue, false), written_at))` : ''}
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY asked_at DESC) = 1`
     : `
     SELECT NULL::VARCHAR AS source_id, NULL::VARCHAR AS table_name, NULL::VARCHAR AS req_state,
@@ -529,7 +538,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
   ), apply AS (
     SELECT source_id, relation_id, schema_name || '.' || table_name AS table_name, state, detail,
            epoch, applied_lsn, generation_id, held_since, blocked_commit_lsn, blocked_unit_start_lsn, blocked_unit_end_lsn,
-           pin_lsn, pin_updated_at, coalesce(quarantine_count, 0) AS quarantines,
+           pin_lsn, pin_updated_at, coalesce(quarantine_count, 0) AS quarantines, written_at AS applied_written_at,
            ${opt(has, 'apply_status', 'capture_mode')}, ${opt(has, 'apply_status', 'ignore_deletes')},
            ${opt(has, 'apply_status', 'deletes_ignored')}, ${opt(has, 'apply_status', 'last_truncate_lsn')},
            ${opt(has, 'apply_status', 'schema_diff')}, ${opt(has, 'apply_status', 'retired_columns')},
@@ -558,7 +567,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     GROUP BY ALL
   ), gen AS (
     SELECT source_id, table_name, generation_id, state AS gen_state, mode AS gen_mode, ${opt(has, 'backfill_status', 'pin_lsn', 'gen_pin_lsn')},
-           chunks, chunks_total, created_at
+           chunks, chunks_total, created_at, updated_at AS gen_updated_at
     FROM ${T('backfill_status')} WHERE true${bySource(f)}
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY created_at DESC) = 1
   ), req AS (${queueRows(f, has)}
@@ -615,6 +624,8 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            coalesce(h.detail, CASE WHEN a.reason IN (${REGISTRY_CODES}) THEN a.detail END) AS hold_detail,
            coalesce(h.held_since, CASE WHEN a.reason IN (${REGISTRY_CODES}) THEN a.held_since END) AS hold_since,
            g.generation_id AS gen_id, g.gen_state, g.chunks, g.chunks_total, g.created_at AS gen_created_at,
+           -- published after apply last wrote the table's row: the row predates the new copy
+           coalesce(g.gen_state = 'published' AND g.gen_updated_at > a.applied_written_at, false) AS rebuilt_unseen,
            gr.gen_error, gr.gen_run_at, gr.gen_run_status, p.expires_at_us,
            a.capture_mode, a.ignore_deletes, a.deletes_ignored, a.last_truncate_lsn, a.schema_diff, a.retired_columns, a.dropped_columns, a.dropped_columns_source, a.deletes, a.deletes_source, a.excluded_columns, a.reason,
            CASE WHEN g.gen_mode = 'log_incomplete' AND g.gen_state = 'published' AND g.generation_id = a.generation_id
@@ -661,6 +672,8 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            WHEN req_state = 'retry_wait' THEN 'retry_wait'
            WHEN req_state = 'cancelling' THEN 'cancelling'
            WHEN req_state = 'blocked' THEN 'rebuild_blocked'
+           -- the rebuild is done and apply hasn't run since: what its row asks for is met
+           WHEN rebuilt_unseen AND state IN ('needs_resync', 'needs_action') THEN 'ok'
            -- a held table's resync runs beside its held mirror (keyed, or an insert-only
            -- re-snapshot): it reads Rebuilding until it publishes, or Needs action again if it fails
            WHEN state = 'needs_action' AND rebuilding THEN 'rebuilding'
@@ -1183,8 +1196,8 @@ export const logsSetting = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
 // ── Setup (the Setup Flight's public progress, cdc_ops.setup) ──────────────────────────
 
 /** A setup whose start ran its backfills in lanes. One that queued them says so in its row, and a
- * queued table waits its turn, so the lane rule can't tell it hasn't started: its card reads each
- * table's rebuild request instead (setupStatus `blocked`). */
+ * queued table waits its turn, so the lane rule can't tell it hasn't started. A table with a
+ * rebuild request waits its turn too, however start ran (setupStatus `asked`, `flagged`). */
 export const STARTED_IN_LANES = `coalesce(body -> 'progress' ->> 'queue', 'false') <> 'true'`;
 /** How many backfill lanes start runs: read_actions.BACKFILLS_IN_FLIGHT (a test holds them
  * equal). setupStatus groups start's tables into lanes the same way. */
@@ -1202,10 +1215,11 @@ export const setupStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     SELECT *, body::JSON AS body FROM ${T('setup')} WHERE source_id <> ${q(ORG_WIDE)}${bySource(f)}
   ), req AS (${queueRows(f, has)}
   ), asked AS (
-    -- a queued start's tables, each with its newest request
+    -- a done setup's tables that have a rebuild request, however start ran them (a source
+    -- upgraded into the queue has them too), each with its newest
     SELECT w.source_id, w.t, r.req_state, r.req_reason_code
     FROM (SELECT source_id, unnest(from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]')) AS t
-          FROM s WHERE (body ->> 'stop') = 'done' AND NOT ${STARTED_IN_LANES}) w
+          FROM s WHERE (body ->> 'stop') = 'done') w
     JOIN req r ON r.source_id = w.source_id AND r.table_name = w.t
   ), started AS (
     -- a table whose backfill has started: apply has seen it (any state but not_started), or it
@@ -1243,7 +1257,10 @@ export const setupStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
   ), flagged AS (
     -- status's lane rule (setup_flight.lane_rule): an idle lane's current table, in lane order
     SELECT source_id, list(current ORDER BY lane) AS tables
-    FROM lanes WHERE current IS NOT NULL AND NOT busy GROUP BY source_id
+    FROM lanes WHERE current IS NOT NULL AND NOT busy
+      -- a table with a request waits its turn, or is blocked: its own line says so
+      AND NOT EXISTS (SELECT 1 FROM asked a WHERE a.source_id = lanes.source_id AND a.t = lanes.current)
+    GROUP BY source_id
   ), copied AS (
     -- a table a backfill has copied: a generation that was published (replaced comes only
     -- from published). Generation rows are kept, so once copied a table stays copied
@@ -1254,7 +1271,7 @@ export const setupStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     SELECT source_id, table_name AS t, state FROM ${T('backfill_status')} WHERE table_name IS NOT NULL
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY created_at DESC) = 1
   ), stuck AS (
-    -- a queued start's blocked first copies: they wait for the owner
+    -- start's tables whose first copy is blocked: they wait for the owner
     SELECT source_id, list(t ORDER BY t) AS tables, list(req_reason_code ORDER BY t) AS codes
     FROM asked a WHERE req_state = 'blocked'
       AND NOT EXISTS (SELECT 1 FROM copied c WHERE c.source_id = a.source_id AND c.t = a.t)

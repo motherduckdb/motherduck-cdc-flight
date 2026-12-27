@@ -729,6 +729,7 @@ def apply_main(args):
                     # The unit times this run's reads checked ("current as of").
                     times=apply.reader.commit_times if apply is not None else None,
                     schema_changes=apply.schema_changes if apply is not None else (),
+                    store_ready=apply is not None,
                 )
                 left = config.runtime_seconds - (time.monotonic() - started)
                 if apply is not None:

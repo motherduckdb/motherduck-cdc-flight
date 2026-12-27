@@ -475,13 +475,8 @@ def queue_in_use(src):
         [src.database, src.source],
     ):
         return False  # no release has stamped this source
-    rows = read(
-        src.con,
-        "SELECT command AS c, keyless_guard AS g "
-        f"FROM {quoted(src.database)}.{quoted(src.source)}.releases",
-    )
-    levels = {r["c"]: r["g"] for r in rows}
-    return all((levels.get(command) or 0) >= releases.QUEUE for command in ("backfill", "apply"))
+    table = f"{quoted(src.database)}.{quoted(src.source)}.releases"
+    return read(src.con, releases.QUEUE_IN_USE_SQL.format(releases=table))[0]["on_queue"]
 
 
 def check_queue(src):
@@ -490,7 +485,8 @@ def check_queue(src):
     states = ", ".join("?" for _ in REQUEST_STATES)
     rows = src.rows(
         "backfill_requests",
-        "table_name, state, reason_code",
+        "table_name, state, reason_code, "
+        "strftime(not_before AT TIME ZONE 'UTC', '%Y-%m-%d %H:%M UTC') AS not_before",
         where=f"source_id = ? AND state IN ({states})",
         params=[src.source, *REQUEST_STATES],
         tail="ORDER BY table_name",
@@ -505,6 +501,8 @@ def check_queue(src):
         if r["state"] == "blocked":
             why = alert_rules.QUEUE_REASONS.get(r["reason_code"], alert_rules.QUEUE_REASON_UNKNOWN)
             text += f" ({why[0]})"
+        elif r["state"] == "retry_wait" and r["not_before"]:
+            text += f" (not before {r['not_before']})"
         listed.append(text)
     blocked = any(r["state"] == "blocked" for r in rows)
     return [

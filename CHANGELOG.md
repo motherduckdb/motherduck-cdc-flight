@@ -66,10 +66,11 @@ and the operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   runs, tables that aren't live, rebuilds, why a backfill run failed, release levels, and deployed Flights that changed since their
   deploy) and says what it couldn't check. It changes
   nothing and needs no PostgreSQL connection ([docs/operations.md](docs/operations.md)).
-- **A rebuild queue.** Once a source uses it, "Resync", "Start first copy" and adding a table store the
+- **A rebuild queue, on for every source you upgrade.** "Resync", "Start first copy" and adding a table store the
   rebuild before anything starts, so a failed start or a lost run doesn't drop it: a few tables rebuild at a
   time, the apply Flight restarts waiting work, and a rebuild that fails in a way that would repeat waits for
-  you with the reason ([docs/operations.md](docs/operations.md#the-rebuild-queue)).
+  you with the reason ([docs/operations.md](docs/operations.md#the-rebuild-queue)). Backfills running while you
+  upgrade are covered in [docs/upgrading.md](docs/upgrading.md#upgrading-to-060-the-rebuild-queue).
 - **The rebuild queue in the status database and alerts.** `cdc_ops.backfill_requests` holds each rebuild of a
   source that uses the queue, `cdc-flight-doctor` and the Dive show them, and three new alerts cover them:
   `backfill_blocked`, `backfill_not_progressing` and `backfill_queue_stuck` ([docs/alerting.md](docs/alerting.md)).
@@ -85,6 +86,10 @@ and the operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 - **The "Resync next queued table" action is now called "Resync tables that need it".** It does the same, and
   `resync-all` is unchanged.
 - **The Dive's table status "Queued" is now "Rebuild pending".** Only the label changed.
+- **Breaking, for source adapter authors: `kind` is required.** `core.adapter.mapping` and the frozen 0.4.0 fold
+  functions ([dev-docs/sources.md](dev-docs/sources.md)) raise `TypeError` when it is omitted or None, where they
+  took it as PostgreSQL. To keep that behaviour, pass `kind="postgres"`. Stores are unaffected: one that records no
+  source kind is still PostgreSQL.
 
 ## 0.5.3
 

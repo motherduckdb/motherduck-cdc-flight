@@ -683,7 +683,7 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
         assert again == []  # idempotent: nothing on a current schema
     screens = every(path)
     assert screens.pop("statusAsOf") == [{"as_of_at_s": None}]  # an aggregate: no status yet
-    assert len(screens.pop("opsColumns")) == 21  # the probe: every optional column exists
+    assert len(screens.pop("opsColumns")) == 22  # the probe: every optional column exists
     assert all(rows == [] for rows in screens.values())
 
 
@@ -2581,7 +2581,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
             deploy_dive.create_schema(con)
     _, rows = read(full, "opsColumns")
     names = {r["col"] for r in rows}
-    assert len(names) == 21  # every optional column is one the deploy creates
+    assert len(names) == 22  # every optional column is one the deploy creates
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{old}' AS cdc_ops")
         con.execute("USE cdc_ops")
@@ -2985,6 +2985,8 @@ UNCONFIRMED_CASES = {
     "null_table": dict(gens=[None], ran={None: 1}, tables=["public.t1"], flags=["public.t1"]),
     # start finished 5 minutes ago: nothing yet.
     "recent_start": dict(at="recent", flags=[]),
+    # A lane start whose source moved to the rebuild queue: a table with a request waits its turn.
+    "requests": dict(requests={"public.t1": "queued", "public.t2": "blocked"}, flags=[]),
     # status already marked it: no 30-minute wait, though `at` is in the future.
     "marked": dict(
         code="backfill_unconfirmed",
@@ -3032,6 +3034,14 @@ def test_the_setup_view_flags_unstarted_backfills_by_status_rule(tmp_path, monke
                     source=source, relation=100 * n + m, schema=schema, table=name, state=state
                 )
                 con.execute(dive_preview.APPLY_ROW.format(db="cdc_ops.main.", **row))
+            for m, (table, state) in enumerate(case.get("requests", {}).items()):
+                con.execute(
+                    "INSERT INTO cdc_ops.main.backfill_requests (source_id, request_id, "
+                    "batch_id, table_name, state, priority, attempts, size_estimate, "
+                    "queued_at, asked_at, updated_at) "
+                    "VALUES (?, ?, 'b', ?, ?, 1, 0, 0, now(), now(), now())",
+                    [source, f"{source}-{m}", table, state],
+                )
             for m, table in enumerate(case.get("gens", [])):
                 con.execute(
                     "INSERT INTO cdc_ops.main.backfill_status (source_id, generation_id, "
@@ -3047,7 +3057,15 @@ def test_the_setup_view_flags_unstarted_backfills_by_status_rule(tmp_path, monke
 
     def status(con, source):
         check = setup_flight.make_backfills_unconfirmed(con)
-        ctx = SimpleNamespace(deploy=SimpleNamespace(backfills_unconfirmed=check))
+        requests = {
+            t: (state, None, None)
+            for t, state in UNCONFIRMED_CASES[source].get("requests", {}).items()
+        }
+        ctx = SimpleNamespace(
+            deploy=SimpleNamespace(
+                backfills_unconfirmed=check, queue_requests=lambda _: requests or None
+            )
+        )
         out = read_actions._backfills_check(ctx, source, bodies[source], {})
         return [] if out is None else out.full.get("unconfirmed", [])
 
@@ -3055,7 +3073,11 @@ def test_the_setup_view_flags_unstarted_backfills_by_status_rule(tmp_path, monke
         con.execute(f"ATTACH '{path}' AS {setup_flight.OPS} (READ_ONLY)")
         monkeypatch.setattr(setup_flight, "_attach", lambda con, db: True)
         by_status = {source: status(con, source) for source in UNCONFIRMED_CASES}
-    by_dive = {r["source_id"]: r["unconfirmed"] for r in read(path, "setupStatus")[1]}
+    rows = read(path, "setupStatus")[1]
+    by_dive = {r["source_id"]: r["unconfirmed"] for r in rows}
+    assert {r["source_id"]: r["blocked"] for r in rows if r["blocked"]} == {
+        "requests": ["public.t2"]
+    }
     expected = {source: case["flags"] for source, case in UNCONFIRMED_CASES.items()}
     assert by_status == expected
     assert by_dive == expected
@@ -3339,3 +3361,136 @@ def test_the_setup_card_stays_while_a_queued_first_copy_is_blocked(tmp_path):
         con.execute(f"ATTACH '{path}' AS cdc_ops")
         con.execute("DELETE FROM cdc_ops.main.backfill_requests")
     assert row()["blocked"] == [] and not row()["shown"]
+
+
+def test_the_dive_ignores_queue_rows_of_a_source_that_doesnt_use_the_queue(tmp_path):
+    """The alerts view's rule: the newest apply run row that says, or the earlier release's."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute(
+            "INSERT INTO cdc_ops.main.backfill_requests (source_id, request_id, batch_id, "
+            "table_name, state, priority, attempts, size_estimate, queued_at, asked_at, updated_at) "
+            "VALUES ('q','r1','b','public.t','queued',1,0,0,now(),now(),now())"
+        )
+
+    def shown(on_queue, status, minute):
+        with duckdb.connect() as con:
+            con.execute(f"ATTACH '{path}' AS cdc_ops")
+            con.execute(
+                "INSERT INTO cdc_ops.main.apply_runs (source_id, run_id, written_at, status, "
+                "rebuild_queue) VALUES ('q', uuid()::VARCHAR, "
+                "now() - INTERVAL (?) MINUTE, ?, ?)",
+                [10 - minute, status, on_queue],
+            )
+        return [r["table_name"] for r in read(path, "tableStatus")[1] if r["req_state"]]
+
+    assert shown(True, "done", 1) == ["public.t"]
+    assert shown(None, "failed", 2) == ["public.t"]  # a run that never opened the store
+    assert shown(None, "done", 3) == []  # rolled back
+    assert shown(True, "done", 4) == ["public.t"]
+    assert shown(False, "done", 5) == []
+
+
+def test_the_batch_line_stays_after_a_later_single_rebuild_finishes(tmp_path):
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute(
+            "INSERT INTO cdc_ops.main.backfill_requests (source_id, request_id, batch_id, "
+            "table_name, state, priority, attempts, size_estimate, queued_at, asked_at, updated_at) "
+            "SELECT 'q', t, b, 'public.' || t, s, 1, 0, 0, now() - INTERVAL (m) MINUTE, "
+            "now() - INTERVAL (m) MINUTE, now() FROM (VALUES ('a', 'all', 'running', 9), "
+            "('b', 'all', 'queued', 9), ('c', 'one', 'complete', 1)) v(t, b, s, m)"
+        )
+    by = {r["table_name"]: r["in_batch"] for r in read(path, "tableStatus")[1]}
+    assert by == {"public.a": True, "public.b": True}  # c is rebuilt: no longer of the batch shown
+
+
+@pytest.mark.parametrize("state", ["queued", "blocked"])
+def test_after_a_rollback_the_setup_card_flags_a_table_its_old_request_covered(tmp_path, state):
+    """The earlier release leaves the request as it was; the card mustn't keep reading it."""
+    path = tmp_path / "cdc_ops.duckdb"
+    body = json.dumps(
+        dict(
+            stop="done",
+            state="ok",
+            code="backfill_unconfirmed",
+            progress=dict(backfills=["public.orders"]),
+        )  # fmt: skip
+    )
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute("INSERT INTO cdc_ops.main.setup VALUES ('q', ?, now(), 'x')", [body])
+        con.execute(
+            "INSERT INTO cdc_ops.main.backfill_requests (source_id, request_id, batch_id, "
+            "table_name, state, reason_code, priority, attempts, size_estimate, queued_at, "
+            "asked_at, updated_at) VALUES ('q','r1','b','public.orders',?,'out_of_memory',"
+            "1,0,0,now(),now(),now())",
+            [state],
+        )
+
+    def row():
+        return read(path, "setupStatus")[1][0]
+
+    assert row()["unconfirmed"] == []
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        con.execute(
+            "INSERT INTO cdc_ops.main.apply_runs (source_id, run_id, written_at, status) "
+            "VALUES ('q', 'earlier', now(), 'done')"
+        )
+    assert (row()["unconfirmed"], row()["blocked"]) == (["public.orders"], [])
+
+
+def test_a_single_rebuild_asked_after_a_batch_joins_it_in_the_progress_line(tmp_path):
+    """Seen on a real deploy: "Resync tables that need it" of four tables, then "Start first copy"
+    of one more, all still live. The card counted the one."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute(
+            "INSERT INTO cdc_ops.main.backfill_requests (source_id, request_id, batch_id, "
+            "table_name, state, priority, attempts, size_estimate, queued_at, asked_at, updated_at) "
+            "SELECT 'q', t, b, 'public.' || t, s, p, 0, 0, now() - INTERVAL (m) MINUTE, "
+            "now() - INTERVAL (m) MINUTE, now() FROM (VALUES "
+            "('mid1', 'all', 'running', 1, 2), ('mid2', 'all', 'running', 1, 2), "
+            "('big1', 'all', 'queued', 1, 2), ('big2', 'all', 'queued', 1, 2), "
+            "('small2', 'one', 'queued', 0, 1)) v(t, b, s, p, m)"
+        )
+    by = {r["table_name"]: r["in_batch"] for r in read(path, "tableStatus")[1]}
+    assert by == {f"public.{t}": True for t in ("mid1", "mid2", "big1", "big2", "small2")}
+
+
+@pytest.mark.parametrize("state", ["needs_resync", "needs_action"])
+def test_a_finished_rebuild_isnt_flagged_from_applys_older_row(tmp_path, state):
+    """Publication reaches cdc_ops at once; apply's row for the table only at apply's next run."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute(
+            "INSERT INTO cdc_ops.main.apply_status (source_id, relation_id, schema_name, "
+            "table_name, state, epoch, applied_lsn, written_at) "
+            "VALUES ('q', 1, 'public', 't', ?, 1, 5, now() - INTERVAL 5 MINUTE)",
+            [state],
+        )
+        con.execute(
+            "INSERT INTO cdc_ops.main.backfill_status (source_id, generation_id, table_name, state, "
+            "created_at, updated_at) VALUES ('q', 'g', 'public.t', 'published', "
+            "now() - INTERVAL 3 MINUTE, now() - INTERVAL 1 MINUTE)"
+        )
+
+    def status():
+        [row] = [r for r in read(path, "tableStatus")[1] if r["table_name"] == "public.t"]
+        return row["status"]
+
+    assert status() != "needs_action"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        con.execute("UPDATE cdc_ops.main.apply_status SET written_at = now()")  # apply ran since
+    assert status() == "needs_action"

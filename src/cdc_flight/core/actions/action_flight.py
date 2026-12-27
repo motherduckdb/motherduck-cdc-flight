@@ -144,7 +144,9 @@ DECISION_FIELDS = {
         "capture_mode",
         "ignore_deletes",
     ),
-    "resync-all": ("needs_resync",),
+    # `queued`: one table now or a batch of all of them, so a preview made before the source
+    # switched to the rebuild queue doesn't confirm a batch.
+    "resync-all": ("needs_resync", "queued"),
     "start-from-log": ("capture_mode", "generation", "format_version"),
     "start-snapshot": ("generation", "active_generation", "capture_mode", "source_held"),
     "accept-types": ("state", "generation", "epoch", "blocked", *UNIT_FIELDS, "type_digest"),
@@ -663,6 +665,17 @@ def queued_resync(
     return _out(inputs, ActionResult("done", table, detail, [], shown), run_id, **extra)
 
 
+def _held_refusal(held):
+    """Why a rebuild of a held table is refused. A key added at the source is seen by ingest,
+    so the refusal says to wait for it."""
+    if held == "no_key":
+        return (
+            "the source table is held (no_key). Once it has a primary key or replica identity "
+            "index, wait for the next ingest run to see it, then run this again"
+        )
+    return f"the source table is held ({held}); see cdc-flight-tables"
+
+
 def resync_check(apply, inputs):
     """(relation_id, observed, None) for a table resync may start, else a refusal."""
     table = inputs.table
@@ -685,7 +698,7 @@ def resync_check(apply, inputs):
     observed["soft_deletes"] = table_actions.flags_present(apply, table)
     shown = _shown(observed)
     if observed["source_held"]:
-        detail = f"the source table is held ({observed['source_held']}); see cdc-flight-tables"
+        detail = _held_refusal(observed["source_held"])
         return None, None, ActionResult("refused", table, detail, [], shown)
     expected = inputs.values["expected_state"]
     if expected != observed["state"]:
@@ -766,7 +779,7 @@ def snapshot_check(apply, inputs):
     )
     shown = _shown(observed)
     if held:
-        detail = f"the source table is held ({held}); see cdc-flight-tables"
+        detail = _held_refusal(held)
         return None, None, ActionResult("refused", table, detail, [], shown)
     detail = _rebuild_refusal(apply, relation_id, observed)
     if detail:
@@ -930,7 +943,9 @@ def resync_pick(apply):
     """(observed, pick) for resync-all without the queue: every resyncable table with no
     active generation, longest held first; pick is (relation_id, table)."""
     eligible = _resyncable(apply, _active(apply))
-    observed = dict(needs_resync=sorted(r for r, _ in eligible), remaining=len(eligible))
+    observed = dict(
+        needs_resync=sorted(r for r, _ in eligible), remaining=len(eligible), queued=False
+    )
     return observed, eligible[0] if eligible else None
 
 
@@ -972,7 +987,7 @@ def resync_batch(apply, inputs, owner, *, run_id, actor, trigger, run, decided, 
     """resync-all with the queue: spend the preview and store every eligible table's request
     in one mirror transaction, then start one backfill run to claim the first."""
     eligible = _resyncable(apply, _rebuilding(apply))
-    observed = dict(needs_resync=sorted(r for r, _ in eligible))
+    observed = dict(needs_resync=sorted(r for r, _ in eligible), queued=True)
     if not eligible:
         why = ALL_QUEUED if _resyncable(apply, set()) else "no table needs a resync"
         return decided("already", ActionResult("already", None, why, [], observed))
