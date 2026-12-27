@@ -86,8 +86,8 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   fields, the Dive of a title (its id, owner, whether that is the expected one, description and share), fingerprints of its
   source and of what this release would deploy, and every action Flight it can run for every
   source of the status database, the org-wide Setup Flight included: the registry's ids, else
-  the ids injected into the live source, each with the inputs that Flight declares and how
-  they differ from this release's. It only runs SELECTs, on an already attached database.
+  the ids injected into the live source and the ones a deploy was given (`--flights`), each
+  with the inputs that Flight declares and how they differ from this release's. It only runs SELECTs, on an already attached database.
   A Flight id that isn't a UUID reaches no
   statement. What couldn't be read is unknown, not absent (a live source that can't be read
   leaves every source's mappings unknown, since it may inject some): an inspection made as anyone but the expected

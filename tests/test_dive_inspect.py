@@ -395,3 +395,40 @@ def test_a_planned_dive_is_blocked_where_the_deploy_would_refuse(ops):
     assert (absent.action, absent.id) == ("blocked", None)
     con.dives = listed(owner="eve")
     assert "another user's" in plan(con).reason
+
+
+def test_a_planned_dive_checks_the_ids_a_deploy_would_inject(ops):
+    """--apply checks cdc_ops.flights' ids and, for a source without rows, the given ones."""
+    other = str(uuid.uuid4())
+    given = {"other": {"table_action": other}, "shop": {"table_action": OLD}}
+    con = a_dive(ops)
+    con.flights[other] = ("eve", keys("table-action"), [])
+    step = plan(con, flights=given)
+    assert step.action == "blocked" and "source other's table-action Flight" in step.reason
+    # shop has rows, so its given id never runs
+    assert [f.flight_id for f in inspect(con, flights=given).sources["shop"]] == [SHOP]
+    con.flights[other] = (OWNER, keys("table-action"), [])
+    ok = plan(con, flights=given)
+    assert (ok.action, ok.changes) == ("update", ("source",))
+    assert ok.dependents == ("billing", "other", "shop")
+    con.flights[other] = (OWNER, keys("table-action"), [("user", "eve", "RUN")])
+    changed = plan(con, flights=given)
+    assert changed.action == "blocked" and changed.before["inputs"] != ok.before["inputs"]
+    del con.flights[other]
+    absent = deploy_dive.problems(inspect(con, flights=given))
+    assert any(p.summary.startswith("the --flights file names") for p in absent)
+
+
+def test_an_unread_flight_makes_the_plan_unknown_even_beside_a_blocked_one(ops):
+    con = a_dive(ops, billing=("eve", keys("table-action"), []))
+    execute = con.execute
+
+    def fail_shop(sql, params=None):
+        if SHOP in sql:
+            raise duckdb.PermissionException("no access")
+        return execute(sql, params)
+
+    con.execute = fail_shop
+    step = plan(con)
+    assert (step.action, step.before) == ("unknown", None)
+    assert "source shop's" in step.reason

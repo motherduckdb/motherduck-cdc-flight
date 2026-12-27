@@ -344,7 +344,9 @@ class ActionFlight:
 
     command: str
     flight_id: str
-    mapped_by: str  # "registry" (cdc_ops.flights) or "bundle" (ids injected into the Dive)
+    # "registry" (cdc_ops.flights), "bundle" (ids injected into the live Dive) or "given"
+    # (ids a deploy would inject: its --flights)
+    mapped_by: str
     state: str
     owner: str | None = None
     inputs: tuple | None = None  # the action inputs the Flight declares, sorted
@@ -519,12 +521,18 @@ def inspect(con, *, title, database, share, expect_user, flights=None):
                 inspect_flight(con, command, flight, "registry", expect_user)
                 for command, flight in sorted(kinds.items())
             )
-        for source, kinds in injected.items():
-            if source not in registered:
-                sources[source] = tuple(
-                    inspect_flight(con, FLIGHT_KINDS[kind], flight, "bundle", expect_user)
-                    for kind, flight in sorted(kinds.items())
-                )
+        # a source without rows runs the live Dive's ids now, and the given ones once deployed
+        for source in sorted(set(injected) | set(flights or {})):
+            if source in registered:
+                continue
+            mapped = {(kind, i): "bundle" for kind, i in injected.get(source, {}).items()}
+            mapped.update(
+                {(kind, i): "given" for kind, i in (flights or {}).get(source, {}).items()}
+            )
+            sources[source] = tuple(
+                inspect_flight(con, FLIGHT_KINDS[kind], flight, by, expect_user)
+                for (kind, flight), by in sorted(mapped.items())
+            )
         dropped = tuple(sorted(set(injected) - set(registered) - set(flights or {})))
     return DiveInspection(
         user=user,
@@ -553,7 +561,11 @@ def _flight_problems(add, unchecked, source, flight, owner):
         unchecked(f"{code}:unreadable", f"couldn't read {what}")
         return
     if flight.state == ABSENT:
-        named = "cdc_ops records" if flight.mapped_by == "registry" else "the Dive's source names"
+        named = {
+            "registry": "cdc_ops records",
+            "bundle": "the Dive's source names",
+            "given": "the --flights file names",
+        }[flight.mapped_by]
         add(
             f"{code}:absent",
             inspection.PROBLEM,
@@ -676,29 +688,38 @@ def _digest(value):
 
 
 def _blocker(found, upgrading):
-    """(action, reason) where the Dive can't be planned over `found`, else None. A source in
+    """(action, reason) where the Dive can't be planned over `found`, else None. Only the
+    Flights a deploy would run count: the live Dive's own ids are replaced by it. A source in
     `upgrading` takes this release's inputs before the Dive is deployed."""
-    for source, flights in sorted((found.sources or {}).items()):
-        for flight in flights:
-            what = (
-                'the "Setup" Flight'
-                if source == ORG_WIDE
-                else f"source {source}'s {flight.command} Flight"
+    runs = [
+        (
+            source,
+            flight,
+            'the "Setup" Flight'
+            if source == ORG_WIDE
+            else f"source {source}'s {flight.command} Flight",
+        )
+        for source, entries in sorted((found.sources or {}).items())
+        for flight in entries
+        if flight.mapped_by != "bundle"
+    ]
+    # an unread Flight first: a blocked one mustn't hide that the plan is incomplete
+    for _, flight, what in runs:
+        if flight.state == UNKNOWN:
+            return inspection.UNKNOWN, f"couldn't read {what}"
+    for source, flight, what in runs:
+        if flight.state == ABSENT:
+            return inspection.BLOCKED, f"MotherDuck doesn't list {what}"
+        if flight.owner != found.user:
+            return inspection.BLOCKED, f"{what} isn't the Dive owner's"
+        if flight.other_run_grantees:
+            return inspection.BLOCKED, f"others are granted RUN on {what}"
+        if (flight.missing or flight.extra) and source not in upgrading:
+            return (
+                inspection.BLOCKED,
+                f"{what} takes other action inputs than this release's Dive sends, and "
+                "this plan doesn't upgrade it",
             )
-            if flight.state == UNKNOWN:
-                return inspection.UNKNOWN, f"couldn't read {what}"
-            if flight.state == ABSENT:
-                return inspection.BLOCKED, f"MotherDuck doesn't list {what}"
-            if flight.owner != found.user:
-                return inspection.BLOCKED, f"{what} isn't the Dive owner's"
-            if flight.other_run_grantees:
-                return inspection.BLOCKED, f"others are granted RUN on {what}"
-            if (flight.missing or flight.extra) and source not in upgrading:
-                return (
-                    inspection.BLOCKED,
-                    f"{what} takes other action inputs than this release's Dive sends, and "
-                    "this plan doesn't upgrade it",
-                )
     lost = sorted(set(found.dropped or ()) - set(upgrading))
     if lost:
         return (
