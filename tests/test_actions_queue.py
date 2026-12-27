@@ -338,6 +338,7 @@ def test_resync_next_says_to_run_again_while_tables_remain(harness):
     env = dict(action="resync-all")
     out = go(harness, preview_id=dry(harness, **env), **env)
     assert out["status"] == "done" and out["next_steps"] == ["resync-all again"], out
+    assert out["table"] == "public.other", out  # the one held longest
 
 
 @LOCAL

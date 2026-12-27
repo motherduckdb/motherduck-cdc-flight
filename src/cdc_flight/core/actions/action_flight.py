@@ -597,6 +597,7 @@ def queued_resync(
     owner,
     ask,
     *,
+    table,
     relation_id,
     observed,
     what,
@@ -609,7 +610,7 @@ def queued_resync(
 ):
     """The real run of resync, resync-all's one table or start-snapshot with the queue: spend the preview and store
     the request in one mirror transaction, then start one backfill run to claim it."""
-    table, shown = inputs.table, _shown(observed)
+    shown = _shown(observed)
     previews = f"table:{apply.config.mirror_database}._cdc.previews"
     queue.initialize(apply)  # before the transaction
     stored = {}
@@ -1120,7 +1121,7 @@ def perform(apply, inputs, *, run_id, actor, owner, trigger, run=None, fault=Non
         text = action != "resync-all" and types
         ask = queue.Ask(table, "text" if text else None, size)
         return queued_resync(
-            apply, inputs, owner, ask, relation_id=relation_id, observed=observed, what=what,
+            apply, inputs, owner, ask, table=table, relation_id=relation_id, observed=observed, what=what,
             run_id=run_id, actor=actor, trigger=trigger, run=run,
             steps=steps if action == "resync-all" else [], **extra,
         )  # fmt: skip
