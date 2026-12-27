@@ -5,6 +5,8 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+## 0.6.0
+
 This release helps keep a source's replication slot from being lost to its WAL limit and follows some schema
 changes without a resync. To upgrade, plan and apply each
 source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the

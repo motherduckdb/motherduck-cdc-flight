@@ -47,6 +47,12 @@ form; `cdc-flight-deploy` refuses it.
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to 0.6.0
+
+From 0.5.3: plan and apply each source with this release's `cdc-flight-deploy`, upgrade the org's "Setup" Flight
+(`cdc-flight-deploy setup bootstrap`) and redeploy the notifier; then, once every source's Flights run 0.6.0, the
+operations Dive. Sources can be upgraded one at a time, with nothing paused. The sections below say what changes.
+
 ### Upgrading to 0.6.0: the notifier and the new cdc_ops tables
 
 - **Plan and apply each source** with 0.6.0's `cdc-flight-deploy`. Its Flights are updated.
