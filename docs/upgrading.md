@@ -49,21 +49,23 @@ Steps that a store or a source created by an earlier version needs before or aft
 
 ### Upgrading to 0.6.0
 
-From 0.5.3: plan and apply each source with this release's `cdc-flight-deploy`, upgrade the org's "Setup" Flight
-(`cdc-flight-deploy setup bootstrap`) and redeploy the notifier; then, once every source's Flights run 0.6.0, the
-operations Dive. Sources can be upgraded one at a time, with nothing paused. The sections below say what changes.
+From 0.5.3, in this order. Sources can be upgraded one at a time, with nothing paused.
+
+1. **Plan and apply each source** with this release's `cdc-flight-deploy`. Its Flights are updated, and the source
+   uses the rebuild queue from then on.
+2. **Upgrade the org's "Setup" Flight** with `cdc-flight-deploy setup bootstrap`.
+3. **Redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows `update: source_code` once.
+4. **Redeploy the operations Dive** once every source's Flights run 0.6.0: its deploy refuses an older
+   table-action Flight.
+
+The sections below say what changes.
 
 ### Upgrading to 0.6.0: the notifier and the new cdc_ops tables
 
-- **Plan and apply each source** with 0.6.0's `cdc-flight-deploy`. Its Flights are updated.
 - **The new `cdc_ops` columns and tables** (`ingest_runs.wal_lsn`, `schema_changes`) appear in
   a source's tables at its next ingest run. Until then, the Dive and the notifier read an ops database without
   them: no outage tolerance yet ("measured after a day of runs").
-- **Upgrade the org's "Setup" Flight** (`cdc-flight-deploy setup bootstrap`): setup's check reports PostgreSQL
-  18's `idle_replication_slot_timeout`.
-- **Then redeploy the notifier** (`cdc-flight-deploy notifier <file>`): its plan shows `update: source_code`
-  once. **And the operations Dive**, once every source's Flights run 0.6.0 (its deploy refuses an older
-  table-action Flight).
+- **The "Setup" Flight's check** now reports PostgreSQL 18's `idle_replication_slot_timeout`.
 - **Schema changes are followed once every Flight of a source runs 0.6.0.** Until then, and again if a Flight is
   rolled back, a type widening or a table rename holds the table as before. Changes already followed stay: the
   replica column keeps its new type, and a renamed replica table its new name.
@@ -106,11 +108,9 @@ The "Resync next queued table" action is now called "Resync tables that need it"
 
 ### Upgrading to 0.6.0: duckdb 2.0.1
 
-This release requires duckdb 2.0.1. Plan and apply each source with this release's `cdc-flight-deploy`, redeploy the
-notifier (its only dependency is the pinned duckdb), and upgrade the org's "Setup" Flight with
-`cdc-flight-deploy setup bootstrap`. Sources can be upgraded one at a time, with nothing paused: a MotherDuck database
-written through a duckdb 2.0.1 client is read and written through a 1.5.6 one, and the reverse (tested on
-MotherDuck). If you install `cdc-flight-deploy` with pip into an environment of your own, it brings duckdb 2.0.1
+This release requires duckdb 2.0.1; the steps above bring it to each Flight, and to the notifier, whose only
+dependency is the pinned duckdb. A MotherDuck database written through a duckdb 2.0.1 client is read and written
+through a 1.5.6 one, and the reverse (tested on MotherDuck). If you install `cdc-flight-deploy` with pip into an environment of your own, it brings duckdb 2.0.1
 there; `uvx` keeps it apart. Rolling back to a release on duckdb 1.5.6 is the same plan and apply, while MotherDuck
 still supports duckdb 1.5.6 clients.
 

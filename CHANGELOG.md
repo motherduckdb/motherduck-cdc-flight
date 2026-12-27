@@ -53,8 +53,8 @@ and the operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   the last 7 days'.
 - **A new digest alert, `schema_followed`:** one line per followed schema change.
 - **Redeploy the notifier after upgrading the Flights** (`cdc-flight-deploy notifier <file>`; its plan shows
-  `update: source_code` once). It reads two new `cdc_ops` columns (`ingest_runs.wal_lsn`, `backfill_runs.reason`) and
-  two new tables (`schema_changes`, `backfill_requests`). The new alert rules `wal_time_to_loss`,
+  `update: source_code` once). It reads three new `cdc_ops` columns (`ingest_runs.wal_lsn`, `backfill_runs.reason`,
+  `apply_runs.rebuild_queue`) and two new tables (`schema_changes`, `backfill_requests`). The new alert rules `wal_time_to_loss`,
   `wal_time_to_loss_page`, `replica_feedback_off`, `schema_followed`, `backfill_blocked`, `backfill_not_progressing`
   and `backfill_queue_stuck` start with their defaults; set them in a source's `[alerts]` section for other
   thresholds.
