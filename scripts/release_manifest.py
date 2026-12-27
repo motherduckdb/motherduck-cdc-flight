@@ -1,10 +1,11 @@
 """Write, or check, a release's manifest (dev-docs/releases.md).
 
-    release_manifest.py write <version> [--recognised] [--out DIR]
-    release_manifest.py check <version> [--out DIR]
+    release_manifest.py write <version> [--recognised] [--out DIR] [--actions FILE]
+    release_manifest.py check <version> [--out DIR] [--actions FILE]
 
 It reads whatever `cdc_flight` is importable: a checkout of the release's tag (PYTHONPATH), or
-the release's installed wheel. The generation is cdc_flight/deploy/manifest.py of THIS
+the release's installed wheel (then pass the tag's flights/actions.json as --actions, which the
+wheel doesn't ship). The generation is cdc_flight/deploy/manifest.py of THIS
 checkout, loaded by path, so it can describe releases that predate that module.
 """
 
@@ -26,16 +27,28 @@ def main(argv=None):
     parser.add_argument("version")
     parser.add_argument("--recognised", action="store_true")
     parser.add_argument("--out", type=Path, default=manifest.MANIFESTS)
+    parser.add_argument("--actions", type=Path, metavar="FILE")
     args = parser.parse_args(argv)
     folder = args.out / args.version
     recognised = args.recognised
     if args.action == "check" and (folder / "manifest.json").exists():
         recognised = "commands" not in json.loads((folder / "manifest.json").read_text())
-    expected = manifest.files(args.version, recognised=recognised)
+    write = f".venv/bin/python scripts/release_manifest.py write {args.version}"
+    if args.action == "check" and not (folder / "manifest.json").exists():
+        print(
+            f"no release manifest for {args.version}: in a checkout of the release, run "
+            f"`{write}`, commit it (DEVELOPING.md, Releasing), and tag that commit"
+        )
+        return 1
+    expected = manifest.files(args.version, recognised=recognised, actions=args.actions)
     if args.action == "check":
         differ = manifest.differences(folder, expected)
         if differ:
-            print(f"release manifest {args.version} differs from the code: {', '.join(differ)}")
+            print(
+                f"release manifest {args.version} differs from the code: {', '.join(differ)}. "
+                f"Delete {folder}, run `{write}` in a checkout of the release, and commit it "
+                "(DEVELOPING.md, Releasing)"
+            )
             return 1
         print(f"release manifest {args.version} matches the code")
         return 0

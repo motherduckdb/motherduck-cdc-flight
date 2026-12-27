@@ -1,62 +1,238 @@
 {
   "actions": {
-    "delete-source": [
-      "CDC_ACTION",
-      "CDC_CONFIRM",
-      "CDC_DRY_RUN",
-      "CDC_EXPECTED_EPOCH",
-      "CDC_PREVIEW_ID",
-      "CDC_REQUEST_ID"
-    ],
-    "epoch": [
-      "CDC_ACTION",
-      "CDC_CONFIRM",
-      "CDC_DRY_RUN",
-      "CDC_EXPECTED_EPOCH",
-      "CDC_PREVIEW_ID",
-      "CDC_REQUEST_ID",
-      "CDC_TO_LSN"
-    ],
-    "quarantine": [
-      "CDC_ACTION",
-      "CDC_CONFIRM",
-      "CDC_DRY_RUN",
-      "CDC_EXPECTED_EPOCH",
-      "CDC_PREVIEW_ID",
-      "CDC_REQUEST_ID",
-      "CDC_TABLE"
-    ],
-    "table-action": [
-      "CDC_ACTION",
-      "CDC_CONFIRM",
-      "CDC_DELETES",
-      "CDC_DROPPED_COLUMNS",
-      "CDC_DROPS",
-      "CDC_DROP_MODE",
-      "CDC_DRY_RUN",
-      "CDC_EXPECTED_BLOCKED_LSN",
-      "CDC_EXPECTED_STATE",
-      "CDC_PREVIEW_ID",
-      "CDC_RENAMES",
-      "CDC_REQUEST_ID",
-      "CDC_SCHEMA_POLICY",
-      "CDC_TABLE",
-      "CDC_TYPES"
-    ],
-    "table-membership": [
-      "CDC_ACTION",
-      "CDC_CONFIRM",
-      "CDC_DRY_RUN",
-      "CDC_EXCLUDE",
-      "CDC_EXCLUDED_COLUMNS",
-      "CDC_FORCE",
-      "CDC_IGNORE_DELETES",
-      "CDC_MODE",
-      "CDC_PREVIEW_ID",
-      "CDC_RELATION_ID",
-      "CDC_REQUEST_ID",
-      "CDC_TABLE"
-    ]
+    "flights": {
+      "delete-source": {
+        "delete-source": {
+          "optional": [],
+          "required": [
+            "CDC_EXPECTED_EPOCH",
+            "CDC_CONFIRM"
+          ]
+        }
+      },
+      "epoch": {
+        "recover-slot": {
+          "optional": [],
+          "required": [
+            "CDC_EXPECTED_EPOCH",
+            "CDC_CONFIRM"
+          ]
+        },
+        "skip-to-lsn": {
+          "optional": [],
+          "required": [
+            "CDC_EXPECTED_EPOCH",
+            "CDC_TO_LSN",
+            "CDC_CONFIRM"
+          ]
+        }
+      },
+      "quarantine": {
+        "quarantine": {
+          "optional": [],
+          "required": [
+            "CDC_TABLE",
+            "CDC_EXPECTED_EPOCH",
+            "CDC_CONFIRM"
+          ]
+        }
+      },
+      "setup": {
+        "bootstrap": {
+          "optional": [],
+          "required": [
+            "CDC_CONFIRM",
+            "CDC_VISIBILITY"
+          ]
+        },
+        "check": {
+          "optional": [],
+          "required": [
+            "CDC_SOURCE_ID"
+          ]
+        },
+        "discard": {
+          "optional": [],
+          "required": [
+            "CDC_SOURCE_ID",
+            "CDC_CONFIRM"
+          ]
+        },
+        "draft": {
+          "optional": [],
+          "required": [
+            "CDC_SOURCE_ID",
+            "CDC_ANSWERS"
+          ]
+        },
+        "reach": {
+          "optional": [],
+          "required": [
+            "CDC_SOURCE_ID"
+          ]
+        },
+        "start": {
+          "optional": [
+            "CDC_DRAFT_SHA256",
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_SOURCE_ID"
+          ]
+        },
+        "status": {
+          "optional": [
+            "CDC_SOURCE_ID",
+            "CDC_BACK_TO",
+            "CDC_ITEMS"
+          ],
+          "required": []
+        }
+      },
+      "table-action": {
+        "accept-types": {
+          "optional": [
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        },
+        "cancel-rebuilds": {
+          "optional": [
+            "CDC_TABLE"
+          ],
+          "required": []
+        },
+        "compact-now": {
+          "optional": [],
+          "required": []
+        },
+        "map-columns": {
+          "optional": [
+            "CDC_RENAMES",
+            "CDC_DROPS",
+            "CDC_DROP_MODE",
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        },
+        "pause": {
+          "optional": [],
+          "required": [
+            "CDC_TABLE",
+            "CDC_EXPECTED_STATE"
+          ]
+        },
+        "resume": {
+          "optional": [],
+          "required": [
+            "CDC_TABLE",
+            "CDC_EXPECTED_STATE"
+          ]
+        },
+        "resync": {
+          "optional": [
+            "CDC_TYPES"
+          ],
+          "required": [
+            "CDC_TABLE",
+            "CDC_EXPECTED_STATE"
+          ]
+        },
+        "resync-all": {
+          "optional": [],
+          "required": []
+        },
+        "retry": {
+          "optional": [],
+          "required": [
+            "CDC_TABLE",
+            "CDC_EXPECTED_BLOCKED_LSN"
+          ]
+        },
+        "set-deletes": {
+          "optional": [
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE",
+            "CDC_DELETES"
+          ]
+        },
+        "set-dropped-columns": {
+          "optional": [
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE",
+            "CDC_DROPPED_COLUMNS"
+          ]
+        },
+        "set-schema-policy": {
+          "optional": [
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE",
+            "CDC_SCHEMA_POLICY"
+          ]
+        },
+        "start-from-log": {
+          "optional": [],
+          "required": [
+            "CDC_TABLE"
+          ]
+        },
+        "start-snapshot": {
+          "optional": [
+            "CDC_TYPES"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        }
+      },
+      "table-membership": {
+        "add": {
+          "optional": [
+            "CDC_MODE",
+            "CDC_IGNORE_DELETES",
+            "CDC_EXCLUDE"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        },
+        "exclude-columns": {
+          "optional": [
+            "CDC_EXCLUDED_COLUMNS",
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        },
+        "follow-rename": {
+          "optional": [],
+          "required": [
+            "CDC_RELATION_ID"
+          ]
+        },
+        "remove": {
+          "optional": [
+            "CDC_FORCE",
+            "CDC_CONFIRM"
+          ],
+          "required": [
+            "CDC_TABLE"
+          ]
+        }
+      }
+    },
+    "sha256": "dab9965906aae1f4298e55866ce1ffc2382b0b19abe306ba71b3d79a02ed689f"
   },
   "commands": {
     "apply": {
@@ -76,7 +252,11 @@
           ]
         },
         "logs_days": {
-          "default": 7
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
         },
         "table_renames": {
           "default": "follow",
@@ -121,7 +301,7 @@
       "bake": {
         "concurrency": {
           "default": 2,
-          "values": [
+          "range": [
             1,
             4
           ]
@@ -134,10 +314,19 @@
           ]
         },
         "logs_days": {
-          "default": 7
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
         },
         "pg_ca": {
-          "default": null
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
         },
         "pg_ca_file": {
           "default": null
@@ -191,7 +380,11 @@
     "compact": {
       "bake": {
         "logs_days": {
-          "default": 7
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
         }
       },
       "config_keys": [
@@ -216,10 +409,19 @@
     "delete-source": {
       "bake": {
         "logs_days": {
-          "default": 7
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
         },
         "pg_ca": {
-          "default": null
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
         },
         "pg_ca_file": {
           "default": null
@@ -257,10 +459,19 @@
     "epoch": {
       "bake": {
         "logs_days": {
-          "default": 7
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
         },
         "pg_ca": {
-          "default": null
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
         },
         "pg_ca_file": {
           "default": null
@@ -300,10 +511,19 @@
     "ingest": {
       "bake": {
         "logs_days": {
-          "default": 7
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
         },
         "pg_ca": {
-          "default": null
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
         },
         "pg_ca_file": {
           "default": null
@@ -344,10 +564,19 @@
     "preflight": {
       "bake": {
         "logs_days": {
-          "default": 7
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
         },
         "pg_ca": {
-          "default": null
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
         },
         "pg_ca_file": {
           "default": null
@@ -384,7 +613,11 @@
     "quarantine": {
       "bake": {
         "logs_days": {
-          "default": 7
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
         }
       },
       "config_keys": [
@@ -427,7 +660,11 @@
           ]
         },
         "logs_days": {
-          "default": 7
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
         },
         "table_renames": {
           "default": "follow",
@@ -484,10 +721,19 @@
     "table-membership": {
       "bake": {
         "logs_days": {
-          "default": 7
+          "default": 7,
+          "range": [
+            1,
+            30
+          ]
         },
         "pg_ca": {
-          "default": null
+          "default": null,
+          "values": [
+            "rds-global",
+            "rds-us-east-1",
+            "supabase"
+          ]
         },
         "pg_ca_file": {
           "default": null

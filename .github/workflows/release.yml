@@ -74,7 +74,8 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: |
           uv run --no-project --isolated --with dist/*.whl \
-            python scripts/release_manifest.py check "${TAG#v}"
+            python scripts/release_manifest.py check "${TAG#v}" \
+              --actions flights/actions.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist

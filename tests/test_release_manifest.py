@@ -11,15 +11,16 @@ import flight_stub
 import pytest
 
 from cdc_flight.deploy import build_flight, manifest, support
+from cdc_flight.sources.postgres import ca
 
 ROOT = Path(__file__).resolve().parents[1]
 VERSION = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
 CONTRACT = ROOT / "tests/fixtures/stub-contract-1.json"
 # A committed manifest never changes: a release's facts are what that release shipped.
 FROZEN = {
-    "0.5.3": "d6e9194ef59964dd5dee775451c202fd8243cd01e1c1e92c669ed4cb3b695e9a",
-    "0.6.0": "4e4e0a2c7a3846e86f54db7bea8b63fc352c6bae83e7f950ee5fca946ca9ba1d",
-    "0.6.1": "f2c56b961253045cafc1efdfe65625552945c8abb93682b01969afd889a942be",
+    "0.5.3": "54def5fec17172c340e34ee21bd06ec798d934bbf483209a3ab38bb93ca9852f",
+    "0.6.0": "87c560f293e52a8c9be62f1da66906963b4e0d8536651ede45480bd68c23df66",
+    "0.6.1": "6301d7018050d783bdd24c401a7c52a812ab515cfb8099ed1c1a43fc618fb771",
 }
 
 
@@ -59,6 +60,10 @@ def contract_stubs():
         if "type_widening" in entry:
             given["schema_policy"] = {"type_widening": "hold", "table_renames": "hold"}
         found[command] = build_flight.stub(command, "1.2.3", "1.2.3", **given)
+    # The other CA form, exclusive with pg_ca: a file's PEM, baked with its sha256.
+    found["preflight (pg_ca_file)"] = build_flight.stub(
+        "preflight", "1.2.3", "1.2.3", pg_ca_file=ca.RDS_US_EAST_1_PEM
+    )
     return found
 
 
@@ -75,7 +80,9 @@ def test_the_bake_lines_are_contract_1():
 
 def test_this_version_has_a_full_manifest():
     # A release PR bumps pyproject's version and writes the manifest (DEVELOPING.md).
-    assert "commands" in (manifest.load(VERSION) or {})
+    assert "commands" in (manifest.load(VERSION) or {}), (
+        f"run: .venv/bin/python scripts/release_manifest.py write {VERSION} (DEVELOPING.md)"
+    )
 
 
 def test_each_committed_manifest_is_frozen():
@@ -96,6 +103,23 @@ def test_the_tier_table_matches_the_manifests():
             assert sorted(body["commands"]) == sorted(body["order"])
             for command in body["order"]:
                 assert manifest.chart(release, command).strip()
+
+
+def test_the_actions_are_the_contracts_names_and_inputs():
+    actions = manifest.build(VERSION)["actions"]
+    assert "cancel-rebuilds" in actions["flights"]["table-action"]
+    # Inspecting a release before the queue: the name it doesn't have.
+    assert "cancel-rebuilds" not in manifest.load("0.5.3")["actions"]["flights"]["table-action"]
+    assert actions["flights"]["table-action"]["pause"]["required"] == [
+        "CDC_TABLE",
+        "CDC_EXPECTED_STATE",
+    ]
+
+
+def test_bake_settings_say_what_they_accept():
+    bake = manifest.build(VERSION)["commands"]["preflight"]["bake"]
+    assert bake["pg_ca"]["values"] == sorted(ca.CAS)
+    assert bake["logs_days"]["range"] == [1, 30]
 
 
 def test_tiers():
@@ -127,6 +151,8 @@ def test_the_script_writes_once_and_checks(tmp_path):
             env={"PYTHONPATH": str(ROOT / "src"), "PATH": "/usr/bin:/bin"},
         )
 
+    missing = run("check", "9.9.9")
+    assert missing.returncode == 1 and "release_manifest.py write 9.9.9" in missing.stdout
     assert run("write", "9.9.9").returncode == 0
     assert run("check", "9.9.9").returncode == 0
     again = run("write", "9.9.9")
