@@ -64,11 +64,9 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   runs, tables that aren't live, rebuilds, why a backfill run failed, release levels, and deployed Flights that changed since their
   deploy) and says what it couldn't check. It changes
   nothing and needs no PostgreSQL connection ([docs/operations.md](docs/operations.md)).
-- **A rebuild queue.** Once a source uses it, "Resync", "Start first copy" and adding a table store the
-  rebuild before anything starts, so a failed start or a lost run doesn't drop it: a few tables rebuild at a
-  time, the apply Flight restarts waiting work, and a rebuild that fails in a way that would repeat waits for
-  you with the reason. `cdc_ops.backfill_requests` holds each one, `cdc-flight-doctor` and the Dive show them,
-  and three new alerts cover them: `backfill_blocked`, `backfill_not_progressing` and `backfill_queue_stuck`.
+- **The rebuild queue in the status database and alerts.** `cdc_ops.backfill_requests` holds each rebuild of a
+  source that uses the queue, `cdc-flight-doctor` and the Dive show them, and three new alerts cover them:
+  `backfill_blocked`, `backfill_not_progressing` and `backfill_queue_stuck` ([docs/alerting.md](docs/alerting.md)).
 - **A new action, "Cancel queued rebuilds"**, cancels the table rebuilds in a source's rebuild queue, including
   one that is running, which stops within a chunk. A source uses the queue only once its backfill and apply
   Flights run a release that has it; until then the action says so and changes nothing.
