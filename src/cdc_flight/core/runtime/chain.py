@@ -50,7 +50,8 @@ FLIGHT_CONFIG = {
     "ingest": _SHARED
     + _SOURCE
     + ("CDC_SLOT", "CDC_PUBLICATION", "CDC_APPLY_FLIGHT_ID", "CDC_CHAIN_APPLY", NOTIFY_KEY),
-    "apply": _SHARED + _MIRROR + (NOTIFY_KEY,),
+    # The Flights apply starts, baked by the deploy: a follow-rename run, and the queue's wakeup.
+    "apply": _SHARED + _MIRROR + (NOTIFY_KEY, "CDC_BACKFILL_FLIGHT_ID", "CDC_MEMBERSHIP_FLIGHT_ID"),
     # Compaction reads no table list and no PostgreSQL.
     # Owner-only settings: never passed through from a runner (Phase 3 plan M3).
     "compact": (
@@ -240,6 +241,15 @@ def flight_id(environ, key, default=""):
         return str(uuid.UUID(value))
     except ValueError:
         raise ConfigError(f"{key} must be a Flight id (UUID)") from None
+
+
+# The id a deploy bakes for a Flight it hasn't created yet (deploy_flights.PLACEHOLDER).
+NOT_DEPLOYED = "00000000-0000-0000-0000-000000000000"
+
+
+def if_deployed(flight):
+    """A baked Flight id, "" when unset or not deployed yet."""
+    return "" if flight == NOT_DEPLOYED else flight
 
 
 # Chain state the loop sets itself; everything else the backfill Flight declares is

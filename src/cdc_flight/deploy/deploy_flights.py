@@ -63,16 +63,17 @@ from cdc_flight.deploy import baked_changes, build_flight, deploy_store, origin
 from cdc_flight.ops_schema import ALERT_SETTINGS, FLIGHTS
 from cdc_flight.sources.postgres import ssh_tunnel
 
-# Creation order: a Flight's dependencies come first (ingest bakes apply's id into its
-# config; the action Flights bake backfill's and compact's into their OWNER).
+# Creation order: a Flight's dependencies come first (the action Flights bake backfill's and
+# compact's ids into their OWNER; apply bakes backfill's and table-membership's into its config,
+# and ingest apply's).
 ORDER = (
     "preflight",
-    "apply",
-    "ingest",
     "backfill",
     "compact",
     "table-action",
     "table-membership",
+    "apply",
+    "ingest",
     "quarantine",
     "epoch",
     "delete-source",
@@ -902,6 +903,9 @@ def config_values(src, command, ids):
             sets["CDC_CREATE_OBJECTS"] = "1"
     if command == "ingest":
         sets["CDC_APPLY_FLIGHT_ID"] = ids.get("apply", PLACEHOLDER)
+    if command == "apply":
+        sets["CDC_BACKFILL_FLIGHT_ID"] = ids.get("backfill", PLACEHOLDER)
+        sets["CDC_MEMBERSHIP_FLIGHT_ID"] = ids.get("table-membership", PLACEHOLDER)
     if src.notify_flight:
         sets["CDC_NOTIFY_FLIGHT_ID"] = src.notify_flight
     for key, value in sets.items():
@@ -930,6 +934,8 @@ def depends(command):
     """The Flights whose ids this one bakes in."""
     if command == "ingest":
         return ("apply",)
+    if command == "apply":
+        return ("backfill", "table-membership")
     if command not in build_flight.ACTION_COMMANDS:
         return ()
     module = importlib.import_module(f"cdc_flight.{build_flight.ACTION_COMMANDS[command]}")

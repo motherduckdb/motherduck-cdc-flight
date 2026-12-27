@@ -26,7 +26,9 @@ from cdc_flight.core.runtime.chain import (
     after_ingest,
     blank_to_unset,
     flag,
+    flight_id,
     hand_off,
+    if_deployed,
     kick_notifier,
     notify_flight,
     run_flight,
@@ -385,29 +387,21 @@ def kick(con, target, reason, remaining):
     return kick_notifier(target, lambda t, o: run_flight(con, t, o), reason)
 
 
-def follow_renames(con, apply, database, source_id, run_id, remaining):
+def follow_renames(con, apply, flight, run_id, remaining):
     """Ask the table-membership Flight to follow each rename this run decided on
-    (Apply.follow_renames): its id from cdc_ops.flights, then one follow-rename run per table,
-    recorded so the same hold isn't asked again. Best effort: no Flight, a failed lookup or
-    start, or too little budget leaves the table held, and the next run asks again."""
+    (Apply.follow_renames): one follow-rename run of `flight` (its baked id) per table,
+    recorded so the same hold isn't asked again. Best effort: no Flight, a failed start, or
+    too little budget leaves the table held, and the next run asks again."""
     if not apply.follow_renames or remaining < KICK_MARGIN_S:
         return 0
-    try:
-        row = con.execute(
-            f"SELECT flight_id FROM {quoted(database)}.main.flights WHERE source_id=? "
-            "AND command='table-membership'",
-            [source_id],
-        ).fetchone()
-    except Exception:
-        return 0
-    if not row or not row[0]:
+    if not flight:
         return 0
     started = 0
     for relation_id, detail in apply.follow_renames:
         try:
             run_flight(
                 con,
-                row[0],
+                flight,
                 {"CDC_ACTION": "follow-rename", "CDC_RELATION_ID": str(relation_id)},
             )
         except Exception as exc:
@@ -659,13 +653,15 @@ def apply_main(args):
     cdc_internal in separate transactions, so the change log stays attached
     read-write."""
     from cdc_flight.core.apply.apply_run import ApplyRun
-    from cdc_flight.core.backfill import table_set
+    from cdc_flight.core.backfill import table_set, wake
     from cdc_flight.core.ops import ops_apply
     from cdc_flight.core.ops.releases import record_release
 
     config = ApplyConfig.from_env()
     try:
         notify = notify_flight() if args.command == "apply" else ""
+        membership = if_deployed(flight_id(os.environ, "CDC_MEMBERSHIP_FLIGHT_ID"))
+        backfill_flight = if_deployed(flight_id(os.environ, "CDC_BACKFILL_FLIGHT_ID"))
     except ConfigError as exc:
         raise SystemExit(str(exc)) from None
     if args.command == "start-from-log":
@@ -736,7 +732,9 @@ def apply_main(args):
                 )
                 left = config.runtime_seconds - (time.monotonic() - started)
                 if apply is not None:
-                    follow_renames(con, apply, OPS_DATABASE(), config.source_id, run_id, left)
+                    follow_renames(con, apply, membership, run_id, left)
+                    if args.command == "apply" and left >= KICK_MARGIN_S:
+                        wake.after_apply(con, config, OPS_DATABASE(), backfill_flight, run_flight)
                 if apply is not None and apply.new_holds:
                     kick(con, notify, "held", left)
                 elif (

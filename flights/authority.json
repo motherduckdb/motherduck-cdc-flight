@@ -110,9 +110,14 @@
           "key": "CDC_NOTIFY_FLIGHT_ID"
         },
         {
+          "target": "backfill",
+          "source": "config",
+          "key": "CDC_BACKFILL_FLIGHT_ID"
+        },
+        {
           "target": "table-membership",
-          "source": "ops_flights",
-          "key": "table-membership"
+          "source": "config",
+          "key": "CDC_MEMBERSHIP_FLIGHT_ID"
         }
       ],
       "network": [
@@ -664,19 +669,19 @@
       "slot": "config",
       "effect": "reads",
       "commands": [
+        "apply",
         "backfill",
         "ingest"
       ],
       "not_executed": {
-        "apply": "only the ingest and backfill chains read a Flight id",
-        "compact": "only the ingest and backfill chains read a Flight id",
-        "delete-source": "only the ingest and backfill chains read a Flight id",
-        "epoch": "only the ingest and backfill chains read a Flight id",
-        "preflight": "only the ingest and backfill chains read a Flight id",
-        "quarantine": "only the ingest and backfill chains read a Flight id",
+        "compact": "only apply and the ingest and backfill chains read a Flight id",
+        "delete-source": "only apply and the ingest and backfill chains read a Flight id",
+        "epoch": "only apply and the ingest and backfill chains read a Flight id",
+        "preflight": "only apply and the ingest and backfill chains read a Flight id",
+        "quarantine": "only apply and the ingest and backfill chains read a Flight id",
         "setup": "setup reads no Flight id from config",
-        "table-action": "only the ingest and backfill chains read a Flight id",
-        "table-membership": "only the ingest and backfill chains read a Flight id"
+        "table-action": "only apply and the ingest and backfill chains read a Flight id",
+        "table-membership": "only apply and the ingest and backfill chains read a Flight id"
       }
     },
     {
@@ -821,7 +826,10 @@
       "effect": "executes",
       "commands": [
         "backfill"
-      ]
+      ],
+      "not_executed": {
+        "apply": "apply's wakeup only reads the queue, and creates its own wake table in a schema a run made"
+      }
     },
     {
       "kind": "md_create",

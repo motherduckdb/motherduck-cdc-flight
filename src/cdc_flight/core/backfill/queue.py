@@ -51,6 +51,9 @@ TABLES = {
     "created_by VARCHAR, updated_at TIMESTAMPTZ)",
     "backfill_queue": "CREATE TABLE IF NOT EXISTS {m}backfill_queue ("
     "id INTEGER PRIMARY KEY, guard VARCHAR)",
+    # One row, apply's: when it last woke a worker, and how often since one claimed (record_wake).
+    "backfill_wake": "CREATE TABLE IF NOT EXISTS {m}backfill_wake ("
+    "id INTEGER PRIMARY KEY, woke_at TIMESTAMPTZ, unclaimed_wakes INTEGER)",
     "backfill_batches": "CREATE TABLE IF NOT EXISTS {m}backfill_batches ("
     "batch_id VARCHAR PRIMARY KEY, action VARCHAR, tables VARCHAR, created_at TIMESTAMPTZ, "
     "created_by VARCHAR)",
@@ -446,6 +449,7 @@ def _requests(store, extra=""):
         f"coalesce(state IN {states_sql(queue_spec.HOLDS_SLOT)} "
         "AND claim_expires_at>current_timestamp,false) AS claim_live,"
         "coalesce(not_before<=current_timestamp,true) AS due,"
+        "not_before,updated_at,"
         "epoch_us(asked_at) AS asked,progressed_at IS NULL AS never_claimed "
         f"FROM {{m}}backfill_requests WHERE state IN {_LIVE_SQL} {extra}",
     )
@@ -530,6 +534,37 @@ def _slots(view, exclude=""):
         and (r["claim_live"] or _lease_live(view, r["relation_id"]))
     ]
     return len(holding), any(r["capture_mode"] == "append" for r in holding)
+
+
+def _claimable(view, request, append_busy=False):
+    """A claim could take it: waiting and due, or its worker's claim and lease are dead."""
+    return (
+        (
+            request["state"] == "queued"
+            or (request["state"] == "retry_wait" and request["due"])
+            or (request["state"] == "running" and not request["claim_live"])
+        )
+        and not _lease_live(view, request["relation_id"])
+        and not (append_busy and request["capture_mode"] == "append")
+    )
+
+
+def _unfinished_cancel(view, request):
+    """A cancel whose worker is gone: only a claim finishes it."""
+    return (
+        request["state"] == "cancelling"
+        and not request["claim_live"]
+        and not _lease_live(view, request["relation_id"])
+    )
+
+
+def _orphan(owned, relation_id, gen):
+    """An active generation with no live request, untouched for a while and unheld."""
+    return relation_id not in owned and not gen["lease_live"] and gen["old"]
+
+
+def _live_relations(view):
+    return {r["relation_id"] for r in view.requests if r["state"] in queue_spec.LIVE}
 
 
 def _move(store, request, event, assignments="", parameters=()):
@@ -659,6 +694,19 @@ def claim(
 
 def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, request_id, ttl, skip):
     view = _view(store)
+    before = [(r, r["state"]) for r in view.requests]
+    result = _choose(
+        store, view, epoch, registry, catalog, run_id, limit, compatible, request_id, ttl, skip
+    )
+    if result is not None or any(r["state"] != state for r, state in before):
+        # This worker did something: apply's next wake needn't wait (record_wake).
+        store.execute("UPDATE {m}backfill_wake SET unclaimed_wakes=0 WHERE id=1")
+    return result
+
+
+def _choose(
+    store, view, epoch, registry, catalog, run_id, limit, compatible, request_id, ttl, skip
+):
     mirrors = _mirrors(store, catalog)
     # 1. Requests whose own generation has ended.
     for request in view.requests:
@@ -717,14 +765,8 @@ def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, requ
     candidates = [
         r
         for r in view.requests
-        if (
-            r["state"] == "queued"
-            or (r["state"] == "retry_wait" and r["due"])
-            or (r["state"] == "running" and not r["claim_live"])
-        )
+        if _claimable(view, r, append_busy)
         and r["relation_id"] not in skip
-        and not _lease_live(view, r["relation_id"])
-        and not (append_busy and r["capture_mode"] == "append")
         and request_id in (None, r["request_id"])
     ]
     candidates.sort(
@@ -789,11 +831,11 @@ def _adopt_orphans(store, view, epoch, registry, mirrors, skip):
     owns its table too: a generation a release without the queue started over it is resumed by
     asking again, or ended by cancelling. One from an earlier epoch, or of a table no longer
     replicated, needs no request: it is returned to be ended."""
-    owned = {r["relation_id"] for r in view.requests if r["state"] in queue_spec.LIVE}
+    owned = _live_relations(view)
     added = False
     for relation_id, gen in view.active.items():
         found = registry.get(relation_id)
-        if relation_id in owned or gen["lease_live"] or not gen["old"] or relation_id in skip:
+        if not _orphan(owned, relation_id, gen) or relation_id in skip:
             continue
         removed = found is None or found["held_reason"] == "removed"
         if removed or gen["epoch"] < epoch:
@@ -1081,16 +1123,7 @@ def wanted(store, limit: int) -> bool:
     (no guard): the worker that starts claims under it, or finds nothing."""
     view = _view(store)
     used, append_busy = _slots(view)
-    return used < limit and any(
-        (
-            r["state"] == "queued"
-            or (r["state"] == "retry_wait" and r["due"])
-            or (r["state"] == "running" and not r["claim_live"])
-        )
-        and not _lease_live(view, r["relation_id"])
-        and not (append_busy and r["capture_mode"] == "append")
-        for r in view.requests
-    )
+    return used < limit and any(_claimable(view, r, append_busy) for r in view.requests)
 
 
 def unasked(store, tables) -> list[str]:
@@ -1298,3 +1331,54 @@ def ender(apply, run_id: str) -> End:
         return True
 
     return end
+
+
+# Apply's wakeup -----------------------------------------------------------------------------
+
+# A wake no claim followed doubles the wait before the next one.
+WAKE_FIRST_SECONDS, WAKE_MOST_SECONDS = 180, 3600
+
+
+@dataclass(frozen=True)
+class QueueRead:
+    requests: tuple  # the live requests' rows (_requests), empty when none
+    due: bool  # a worker is wanted: something to claim or finish, and no slot in use
+    tables: frozenset  # the queue tables the mirror has
+
+
+def read_for_wake(store) -> QueueRead:
+    """What apply reads after a run. No guard: the worker it starts claims under it."""
+    catalog = _catalog(store)
+    tables = frozenset(TABLES) & catalog.keys()
+    if "backfill_requests" not in tables:
+        return QueueRead((), False, tables)
+    view = _view(store)
+    owned = _live_relations(view)
+    due = not _slots(view)[0] and (
+        any(_claimable(view, r) or _unfinished_cancel(view, r) for r in view.requests)
+        or any(_orphan(owned, relation_id, gen) for relation_id, gen in view.active.items())
+    )
+    return QueueRead(tuple(view.requests), due, tables)
+
+
+def record_wake(store, read: QueueRead) -> bool:
+    """Record a wake and return True, unless the last one is too recent: 3 minutes doubling to
+    an hour while no claim follows. Written before the Flight starts, so a failure after it
+    costs one wait and never loops. Its own row: a claim conflicts with it only when both
+    write at once, and then retries."""
+    if "backfill_wake" not in read.tables:
+        store.execute(TABLES["backfill_wake"])
+    row = store.execute(
+        "SELECT unclaimed_wakes,epoch_us(current_timestamp)-epoch_us(woke_at) "
+        "FROM {m}backfill_wake WHERE id=1"
+    ).fetchone()
+    if row and row[0]:
+        wait = min(WAKE_FIRST_SECONDS * 2 ** min(row[0] - 1, 10), WAKE_MOST_SECONDS)
+        if row[1] < wait * 1_000_000:
+            return False
+    store.execute(
+        "INSERT INTO {m}backfill_wake (id,woke_at,unclaimed_wakes) VALUES (1,current_timestamp,1) "
+        "ON CONFLICT (id) DO UPDATE SET woke_at=excluded.woke_at,"
+        "unclaimed_wakes=coalesce(backfill_wake.unclaimed_wakes,0)+1"
+    )
+    return True

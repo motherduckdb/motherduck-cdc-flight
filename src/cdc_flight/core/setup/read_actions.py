@@ -95,7 +95,7 @@ SLOT_DONE = (
 )
 # The deploy's Flight order (deploy_flights.ORDER; a test holds them equal): roles are listed in it.
 COMMAND_ORDER = (
-    "preflight", "apply", "ingest", "backfill", "compact", "table-action", "table-membership",
+    "preflight", "backfill", "compact", "table-action", "table-membership", "apply", "ingest",
     "quarantine", "epoch", "delete-source",
 )  # fmt: skip
 LEFT_DEFAULT_ROLE = (

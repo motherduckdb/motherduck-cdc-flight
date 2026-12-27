@@ -104,7 +104,7 @@ def test_apply_asks_and_membership_follows_with_no_resync(stores, schema_source,
         return "r", 1
 
     monkeypatch.setattr(cli, "run_flight", run_flight)
-    assert cli.follow_renames(_Con("membership-flight"), run, "cdc_ops", "src", "run1", 100) == 1
+    assert cli.follow_renames(None, run, "membership-flight", "run1", 100) == 1
     (result,) = results
     assert result.status == "relabelled", result
     assert result.detail == (
@@ -244,18 +244,6 @@ def test_apply_asks_once_per_hold_and_not_with_its_own_table_list(stores, schema
 # The cli's start, and the action's inputs ------------------------------------------------
 
 
-class _Con:
-    def __init__(self, flight):
-        self.flight, self.seen = flight, []
-
-    def execute(self, sql, params=None):
-        self.seen.append(sql)
-        return self
-
-    def fetchone(self):
-        return (self.flight,) if self.flight else None
-
-
 class _Apply:
     def __init__(self, asks):
         self.follow_renames, self.recorded = list(asks), []
@@ -277,7 +265,7 @@ def test_the_cli_starts_one_follow_rename_per_table_and_records_it(monkeypatch):
 
     monkeypatch.setattr(cli, "run_flight", run_flight)
     apply = _Apply([(1, "renamed to s.a"), (2, "renamed to s.b")])
-    assert cli.follow_renames(_Con("fid"), apply, "cdc_ops", "src", "run9", 100) == 1
+    assert cli.follow_renames(None, apply, "fid", "run9", 100) == 1
     assert started == [
         ("fid", {"CDC_ACTION": "follow-rename", "CDC_RELATION_ID": "1"}),
         ("fid", {"CDC_ACTION": "follow-rename", "CDC_RELATION_ID": "2"}),
@@ -285,9 +273,9 @@ def test_the_cli_starts_one_follow_rename_per_table_and_records_it(monkeypatch):
     assert apply.recorded == [(1, "renamed to s.a", "run9")]  # a failed start asks again
     # No membership Flight, nothing to ask, or too little budget: nothing starts.
     started.clear()
-    assert cli.follow_renames(_Con(None), _Apply([(1, "d")]), "cdc_ops", "src", "r", 100) == 0
-    assert cli.follow_renames(_Con("fid"), _Apply([]), "cdc_ops", "src", "r", 100) == 0
-    assert cli.follow_renames(_Con("fid"), _Apply([(1, "d")]), "cdc_ops", "src", "r", 1) == 0
+    assert cli.follow_renames(None, _Apply([(1, "d")]), "", "r", 100) == 0
+    assert cli.follow_renames(None, _Apply([]), "fid", "r", 100) == 0
+    assert cli.follow_renames(None, _Apply([(1, "d")]), "fid", "r", 1) == 0
     assert started == []
 
 
