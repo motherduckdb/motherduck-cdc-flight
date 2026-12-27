@@ -72,7 +72,8 @@ The remote budget covers MVCC and independent-writer conflicts, database clocks,
 unsigned LSNs, atomic MERGE and publication, index/view catalog behavior, durable
 capture and feedback, replay, native type fidelity, backfill/source equality,
 resync/publication faults, stale-catalog publish refusal, pins/drop rollback,
-retention serialization, slot recovery, one held-table recovery, compaction and
+retention serialization, slot recovery, one held-table recovery, the rebuild queue's claims against a second
+writer, an in-place type widening committing with its batch, compaction and
 fresh-vs-cloned fixture equivalence, and column exclusion end to end (the action, redaction, the dropped mirror column, the one-way door, the unverified hold and the resync).
 
 The full local phase runs the broad seeded live, backfill and slot-loss gates and

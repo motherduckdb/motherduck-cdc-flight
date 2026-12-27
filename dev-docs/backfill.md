@@ -163,7 +163,8 @@ release's run is imported as requests.
 
 A published generation completes its request. A failed one blocks it, with these exceptions:
 a generation from an earlier epoch or of a table no longer replicated cancels it, and an
-append or read-replica copy that lost its connection or was interrupted is retried once. A
+append or read-replica copy that lost its connection or was interrupted is retried once; a copy
+refused for want of a free replication slot (`no_free_slot`) waits 5 minutes once before it blocks. A
 run that stops without ending its generation (lease busy, stopped chain, a transient error)
 leaves the request in `retry_wait`: 1 minute, then 5, 15 and 60 while nothing advances. After
 5 lost or unexplained runs with no progress the request is blocked.
