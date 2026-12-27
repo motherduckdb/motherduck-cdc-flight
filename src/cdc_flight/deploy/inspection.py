@@ -39,6 +39,7 @@ class Found:
     state: str
     flight_id: str | None = None
     owned: bool | None = None
+    name: str | None = None
 
 
 def find_flight(md, name, registered, problems):
@@ -49,10 +50,10 @@ def find_flight(md, name, registered, problems):
     if mine is None or every is None:
         return Found(UNKNOWN, registered or None)
     owned = {f["flight_id"] for f in mine}
-    visible = owned | {f["flight_id"] for f in every}
+    visible = {f["flight_id"]: f["flight_name"] for f in [*mine, *every]}
     if registered:
         if registered in visible:
-            return Found(PRESENT, registered, registered in owned)
+            return Found(PRESENT, registered, registered in owned, visible[registered])
         problems.append("the registry names a Flight that doesn't exist or isn't visible")
     named = sorted(
         {f["flight_id"] for f in [*mine, *every] if f["flight_name"] == name},
@@ -62,8 +63,12 @@ def find_flight(md, name, registered, problems):
         problems.append(f"more than one Flight is named {name}")
         return Found(UNKNOWN)
     if named:
-        problems.append(f"the Flight {name} isn't the one cdc_ops.flights records")
-        return Found(PRESENT, named[0], named[0] in owned)
+        problems.append(
+            f"the Flight {name} was found by its name only"
+            if registered is None
+            else f"the Flight {name} isn't the one cdc_ops.flights records"
+        )
+        return Found(PRESENT, named[0], named[0] in owned, name)
     # A registry row we couldn't read, or one naming a Flight we can't see, might be
     # somebody's under another name: not absent.
     return Found(ABSENT if registered == "" else UNKNOWN, registered or None)
