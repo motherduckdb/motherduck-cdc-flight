@@ -297,4 +297,4 @@ def test_an_override_file_is_bound_whole(world, tmp_path):
 def test_a_usage_error_is_not_the_blocked_exit_code():
     with pytest.raises(SystemExit) as stopped:
         plans.main(["--bogus"])
-    assert stopped.value.code == 1
+    assert isinstance(stopped.value.code, str)  # a SystemExit message exits 1
