@@ -184,6 +184,47 @@ def create_flight(con, out=sys.stdout, registered=None):
     return found[0]
 
 
+def inspect(md, database="cdc_ops"):
+    """The org's Setup Flight as it is, read only (inspection.Component): never bootstrap,
+    which creates or updates the Flight before its run. `md`: deploy_flights.MD. The
+    dependents are the sources it set up. Its visibility (owner or org) isn't recorded
+    anywhere this reads."""
+    from cdc_flight.deploy import baked_changes, deploy_flights, inspection, setup_flight
+
+    problems = inspection.Problems()
+    rows = problems.read("cdc_ops.flights", lambda: md.flight_registry(database))
+    registered = None
+    if rows is not None:
+        key = (setup_flight.REGISTRY_SOURCE, setup_flight.REGISTRY_COMMAND)
+        registered = next(
+            (r["flight_id"] for r in rows if (r["source_id"], r["command"]) == key), ""
+        )
+    found = inspection.find_flight(md, setup_flight.NAME, registered, problems)
+    facts = dict(visibility=inspection.UNKNOWN)
+    if found.state == inspection.PRESENT:
+        now = problems.read(
+            "the Flight's version",
+            lambda: deploy_flights.observed(*md.state(found.flight_id)),
+        )
+        if now is not None:
+            baked = baked_changes.baked(now["source_code"]) or {}
+            facts.update(
+                setup_stub=SETUP_STUB.search(now["source_code"]) is not None,
+                release=baked.get("EXPECTED_VERSION"),
+                commit=baked.get("EXPECTED_SHA"),
+            )
+    sources = problems.read("cdc_ops.setup", lambda: md.setup_sources(database))
+    return inspection.Component(
+        "setup",
+        found.state,
+        found.flight_id,
+        found.owned,
+        facts,
+        None if sources is None else tuple(sources),
+        tuple(problems),
+    )
+
+
 def run(con, flight_id, values, *, wait_s=900, sleep=time.sleep, clock=time.monotonic):
     """Start one run, wait for it to end, and return (outcome, result): the outcome from its
     exit code (ok, refused, busy, failed, cancelled, timeout) and its full result, the JSON

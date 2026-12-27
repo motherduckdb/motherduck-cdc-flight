@@ -823,6 +823,7 @@ NOT_REACHED = {
     "deploy.build_notifier": "builds the notifier Flight's self-contained source, run by the deploy CLI",
     "deploy.deploy_notifier": "the notifier's deploy, run by the deploy CLI",
     "deploy.deploy_file": "the deploy file's export and diff, run by the deploy CLI",
+    "deploy.inspection": "what a read-only inspection says of a shared Flight, run by the deploy CLI",
     "deploy.main": "cdc-flight-deploy's command dispatch, run outside a Flight",
     "deploy.setup_cli": "cdc-flight-deploy setup, the Setup Flight's client, run outside a Flight",
 }
