@@ -63,6 +63,9 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
   runs, tables that aren't live, rebuilds, release levels, and deployed Flights that changed since their
   deploy) and says what it couldn't check. It changes
   nothing and needs no PostgreSQL connection ([docs/operations.md](docs/operations.md)).
+- **A new action, "Cancel queued rebuilds"**, cancels the table rebuilds in a source's rebuild queue, including
+  one that is running, which stops within a chunk. A source uses the queue only once its backfill and apply
+  Flights run a release that has it; until then the action says so and changes nothing.
 
 ## 0.5.3
 

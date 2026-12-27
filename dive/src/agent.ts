@@ -104,11 +104,12 @@ export const placeholdersOf = (template: string): string[] => [...template.match
 /** How the owner sees each action (DEVELOPING.md "Docs rules"): its label in this Dive, which
  * the agent names in double quotes plus "action". An action without a Dive button keeps the
  * label the owner reads in the Dive's text. */
-const OWNER_LABEL: Record<string, string> = {
+export const OWNER_LABEL: Record<string, string> = {
   ...Object.fromEntries(Object.entries(ACTIONS).map(([a, x]) => [a, x.label])),
   'accept-types': 'Confirm type change',
   'start-snapshot': 'Start first copy',
   'set-schema-policy': 'Change schema policy',
+  'cancel-rebuilds': 'Cancel queued rebuilds',
 };
 
 /** Naming actions to the user (DEVELOPING.md "Docs rules"). */
