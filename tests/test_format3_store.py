@@ -334,7 +334,12 @@ def test_every_log_reader_records_the_format3_level():
     )
     written = []
     for command in LOG_READERS + ("preflight",):
-        record_deployed(lambda sql, params: written.append(params[0]), command, "f")
+        record_deployed(
+            lambda sql, params: written.append(params[0]),
+            command,
+            "f",
+            STAMP[command] if command in STAMP else 0,
+        )
     assert written == list(LOG_READERS)  # preflight never opens the log
 
 

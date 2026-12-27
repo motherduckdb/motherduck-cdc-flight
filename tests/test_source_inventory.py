@@ -3,6 +3,7 @@ deploy_store.Store over a local DuckDB that stands in for MotherDuck, behind a c
 that refuses anything but one SELECT of allow-listed MD_* functions. The Flights, registry
 and saved files are what a real deploy_flights apply produced."""
 
+import copy
 import dataclasses
 import logging
 import re
@@ -20,7 +21,7 @@ from deploy_golden import _host_key  # noqa: E402
 from cdc_flight import ops_schema  # noqa: E402
 from cdc_flight.core.ops import releases  # noqa: E402
 from cdc_flight.deploy import deploy_flights as df  # noqa: E402
-from cdc_flight.deploy import deploy_store, inspection, support  # noqa: E402
+from cdc_flight.deploy import deploy_store, inspection, manifest, support  # noqa: E402
 from cdc_flight.deploy import source_inventory as si  # noqa: E402
 
 HOST_KEY = _host_key()
@@ -950,6 +951,18 @@ def test_a_release_record_write_is_a_change_even_when_the_flights_are_current(wo
     world.con.execute("DELETE FROM cdc_internal.shop.releases WHERE command = 'compact'")
     step = si.planned(df.MD(Guard(world.con)), found, TARGET)
     assert f"compact: release level none -> {releases.QUEUE}" in step.changes
+
+
+def test_the_planned_level_is_the_target_releases_not_this_tools(world, monkeypatch):
+    found = current_source(world)
+    target = copy.deepcopy(manifest.facts(TARGET))
+    target["levels"] = {c: level - 1 for c, level in target["levels"].items()}
+    monkeypatch.setattr(manifest, "facts", lambda package: target)
+    step = record(world, found)  # the store records this code's levels
+    assert step.action == "update"
+    assert f"apply: release level {releases.QUEUE} -> {releases.QUEUE - 1}" in step.changes
+    stamped = {c.replace("-", "_"): releases.QUEUE - 1 for c in releases.STAMP}
+    assert record(world, found, **stamped).action == "unchanged"
 
 
 def test_declaring_an_opted_out_reader_is_a_change(world):

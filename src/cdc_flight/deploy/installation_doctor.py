@@ -8,12 +8,16 @@ import json
 
 from cdc_flight.core.ops import doctor, doctor_cli
 from cdc_flight.deploy import (
+    deploy_dive,
     deploy_flights,
     deploy_notifier,
+    deploy_store,
     inspection,
     installation_file,
     installation_identity,
+    origin,
     setup_cli,
+    source_inventory,
 )
 
 VERSION = 1
@@ -78,8 +82,6 @@ ALERT_KINDS = {
     ),
 }
 READ_AGAIN = inspection.READ_AGAIN
-# How the Dive is looked at until the report can inspect it.
-DIVE_BY_HAND = "run `cdc-flight-deploy dive --share md:_share/cdc_ops/<id>` without --apply"
 # How each optional component is named to the owner.
 COMPONENTS = {
     "setup": 'the "Setup" Flight',
@@ -150,9 +152,22 @@ def _line(id, state, summary, next_step=None, kind=None):
 
 
 def _inspected(name, component, md, installation):
-    """The Flight's state and lines, from its own read-only inspection."""
+    """The component's state and lines, from its own read-only inspection."""
     out = []
-    if name == "setup":
+    if name == "dive":
+        if component.title is None or component.share is None:
+            step = "add the Dive's title and share under [dive] in the installation file"
+            summary = f"{COMPONENTS[name]} can't be looked at without its title and share"
+            return "unknown", [_line(name, doctor.UNCHECKED, summary, step, DECISION)]
+        found = deploy_dive.inspect(
+            md.con,
+            title=component.title,
+            database=installation.ops_database,
+            share=component.share,
+            expect_user=installation.owner,
+        )
+        lines = deploy_dive.problems(found)
+    elif name == "setup":
         found = setup_cli.inspect(md, installation.ops_database)
         lines = setup_cli.problems(found)
     else:
@@ -182,7 +197,7 @@ def _inspected(name, component, md, installation):
             )
         found = deploy_notifier.inspect(md, nf, installation.ops_database)
         lines = deploy_notifier.problems(found)
-    out += [_line(p.code, p.state, p.summary, p.next_step, p.kind) for p in lines]
+    out += _lines_of(lines)
     if found.state == inspection.ABSENT:  # the file says there is one
         out = [c for c in out if c["id"] != f"{name}:absent"]
         out.append(
@@ -201,30 +216,53 @@ def _inspected(name, component, md, installation):
 def shared_report(name, component, md, installation):
     state, checks = "unknown", []
     if component.mode in (installation_file.INSPECT_ONLY, installation_file.MANAGED):
-        if name == "dive":
-            checks.append(
+        try:
+            state, checks = _inspected(name, component, md, installation)
+        except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
+            checks = [
                 _line(
                     name,
                     doctor.UNCHECKED,
-                    f"{COMPONENTS[name]} was not inspected: this release can't yet",
-                    DIVE_BY_HAND,
+                    f"{COMPONENTS[name]} could not be checked ({type(exc).__name__})",
+                    READ_AGAIN,
                     VERIFICATION,
                 )
-            )
-        else:
-            try:
-                state, checks = _inspected(name, component, md, installation)
-            except Exception as exc:  # the type only: a message can name a connection
-                checks = [
-                    _line(
-                        name,
-                        doctor.UNCHECKED,
-                        f"{COMPONENTS[name]} could not be checked ({type(exc).__name__})",
-                        READ_AGAIN,
-                        VERIFICATION,
-                    )
-                ]
+            ]
     return dict(component=name, mode=component.mode, state=state, checks=checks)
+
+
+def _inventory(con, installation, md):
+    """({source: its inventory lines}, the lines about no one source)."""
+    try:
+        found = source_inventory.inventory(
+            md,
+            deploy_store.Store(con),  # saved files: cdc_deploy, not the change-log database
+            installation.sources,
+            org=installation.org,
+            target=origin.version(),
+            ops_database=installation.ops_database,
+            database=installation.database,
+            overrides=installation.overrides,
+        )
+        return (
+            {s.source: _lines_of(source_inventory.problems(s)) for s in found.sources},
+            _lines_of(source_inventory.shared_problems(found)),
+        )
+    except doctor.ReadOnlyError:
+        raise
+    except (Exception, SystemExit) as exc:  # the type only
+        line = _line(
+            "inventory",
+            doctor.UNCHECKED,
+            f"the Flights couldn't be compared with what was deployed ({type(exc).__name__})",
+            READ_AGAIN,
+            VERIFICATION,
+        )
+        return {source: [line] for source in installation.sources}, []
+
+
+def _lines_of(problems):
+    return [_line(p.code, p.state, p.summary, p.next_step, p.kind) for p in problems]
 
 
 def report(con, installation, md=None):
@@ -232,6 +270,13 @@ def report(con, installation, md=None):
     databases. installation_identity.IdentityError before anything else is read."""
     identity = installation_identity.check(con, installation)
     md = md or deploy_flights.MD(con)
+    sources = [source_report(con, source, installation) for source in installation.sources]
+    compared, shared_lines = _inventory(con, installation, md)
+    for part in sources:
+        lines = compared[part["source"]]
+        if part["state"] == "absent":  # already said by the line about the status database
+            lines = [c for c in lines if c["id"] != "inventory:absent"]
+        part["checks"] += lines
     return dict(
         installation=VERSION,
         observed=dict(
@@ -240,8 +285,8 @@ def report(con, installation, md=None):
             region=identity.region,
             user=identity.username,
         ),
-        checks=[],
-        sources=[source_report(con, source, installation) for source in installation.sources],
+        checks=shared_lines,
+        sources=sources,
         shared=[
             shared_report(name, getattr(installation, name), md, installation)
             for name in installation_file.OPTIONAL
