@@ -144,6 +144,7 @@ what moves a table between them, are in [tables.md](tables.md#table-states).
 | Rebuild pending | its queued rebuild (`cdc_ops.backfill_requests`) is `queued`; a queued rebuild's state decides the line, over apply's state and the generation | Queued ({n} ahead) |
 | Rebuilding | its rebuild is `running`, waiting to retry (`retry_wait`) or `cancelling` | Backfill · {done} of ~{total} chunks, Waiting to retry, or Stopping the rebuild |
 | Needs action | its rebuild is `blocked` | Rebuild blocked: {fixed text for its reason code} |
+| OK | `needs_resync` or `needs_action` on a row apply wrote before the table's newest generation was published: the rebuild is done and apply hasn't run since | — |
 | Needs action | `needs_resync`, a keyed table's catalog-check detail | Source table changed: {reason} · or "Resync waits for the next ingest run" |
 | Needs action | `needs_resync` otherwise | Needs resync: {detail} |
 | Paused | paused (Needs action within 24 h of its pin's estimated expiry) | Paused · retention expires in {left} · Paused by {who} {ts} · est. expiry {ts} |
