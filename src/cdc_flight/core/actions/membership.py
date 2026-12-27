@@ -37,6 +37,9 @@ from cdc_flight.core.log.ingest_log import leased as _leased
 from cdc_flight.core.ops.releases import release_status
 from cdc_flight.core.runtime.config import quoted, table_name
 
+# remove_table's refusal while the table's backfill generation is active.
+ACTIVE_GENERATION = "a backfill generation is active; abandon it first"
+
 
 @dataclass(frozen=True)
 class MembershipResult:
@@ -151,9 +154,7 @@ def remove_table(
                 "the table still exists and is captured; use --force to remove it anyway",
             )
         if apply.active_generation(relation_id):
-            return MembershipResult(
-                "refused", table, "a backfill generation is active; abandon it first"
-            )
+            return MembershipResult("refused", table, ACTIVE_GENERATION)
         observed = dict(row=_brief(row), active_generation=None)
         if position is not None:
             observed["unit_position"] = position
