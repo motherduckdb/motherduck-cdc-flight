@@ -1,12 +1,27 @@
-"""What an installation upgrade would do, and the digest an owner approves
-(dev-docs/installation.md). Read only. Each component's step comes from that component's own
+"""`cdc-flight-deploy upgrade <installation file>`: what an installation upgrade to this release
+would do, and the digest an owner approves (dev-docs/installation.md). Read only: there is no
+apply yet. Each component's step comes from that component's own
 planner; this puts them in one envelope. Only source ids, the org, the user and the steps'
 safe strings are printed."""
 
+import argparse
 import hashlib
 import json
+from pathlib import Path
 
-from cdc_flight.deploy import deploy_notifier, inspection, installation_file, setup_cli
+from cdc_flight.core.ops import doctor_cli
+from cdc_flight.deploy import (
+    deploy_dive,
+    deploy_flights,
+    deploy_notifier,
+    deploy_store,
+    inspection,
+    installation_file,
+    installation_identity,
+    origin,
+    setup_cli,
+    source_inventory,
+)
 
 VERSION = 1  # of the envelope and of the digest's input
 PREFIX = "u1:"
@@ -42,10 +57,50 @@ def _notifier(md, component, installation):
     return deploy_notifier.planned(md, nf), binds
 
 
-def shared_steps(md, installation, package, version):
+def _moves(step):
+    return step.action in (inspection.UNCHANGED, inspection.UPDATE, inspection.CREATE)
+
+
+def source_steps(md, store, installation, version):
+    """[(source id, PlannedStep, {})] in the file's order, each from the source inventory."""
+    try:
+        found = source_inventory.inventory(
+            md,
+            store,
+            installation.sources,
+            org=installation.org,
+            target=version,
+            ops_database=installation.ops_database,
+            database=installation.database,
+            overrides=installation.overrides,
+        )
+        return [(s.source, source_inventory.planned(md, s, version), {}) for s in found.sources]
+    except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
+        step = _unplanned(inspection.UNKNOWN, f"couldn't plan it ({type(exc).__name__})")
+        return [(source, step, {}) for source in installation.sources]
+
+
+def _dive(md, component, installation, upgrading):
+    if component.title is None or component.share is None:
+        return _unplanned(
+            inspection.UNKNOWN, "add the Dive's title and share under [dive] to plan it"
+        )
+    return deploy_dive.planned(
+        md.con,
+        title=component.title,
+        database=installation.ops_database,
+        share=component.share,
+        expect_user=installation.owner,
+        upgrading=upgrading,
+    )
+
+
+def shared_steps(md, installation, package, version, sources=()):
     """[(component, mode, PlannedStep or None, binds)] of Setup, the notifier and the Dive,
-    in that order. Only a `managed` component has a step."""
+    in that order. Only a `managed` component has a step. `sources`: source_steps(): the Dive
+    doesn't wait for what the same plan moves first."""
     out = []
+    upgrading = {source for source, step, _ in sources if _moves(step)}
     for name in installation_file.OPTIONAL:
         component = getattr(installation, name)
         step, binds = None, {}
@@ -56,12 +111,12 @@ def shared_steps(md, installation, package, version):
                     binds = dict(visibility=component.visibility)
                 elif name == "notifier":
                     step, binds = _notifier(md, component, installation)
-                else:  # a managed component without a plan is never covered by a digest
-                    step = _unplanned(
-                        inspection.UNKNOWN, "this release can't plan the operations Dive yet"
-                    )
-            except Exception as exc:  # the type only: a message can name a connection
+                else:
+                    step = _dive(md, component, installation, frozenset(upgrading))
+            except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
                 step = _unplanned(inspection.UNKNOWN, f"couldn't plan it ({type(exc).__name__})")
+        if name == "setup" and step is not None and _moves(step):
+            upgrading.add("*")
         out.append((name, component.mode, step, binds))
     return out
 
@@ -149,6 +204,11 @@ def assemble(identity, installation, version, sources, shared):
         ],
         blocked=[dict(component=n, reason=r) for n, r in blocked],
         unknown=[dict(component=n, reason=r) for n, r in unknown],
+        # Each component's part of the digest, so two plans show which one moved.
+        fingerprints={
+            name: hashlib.sha256(encoded(_bound(name, step, binds))).hexdigest()[:16]
+            for name, step, binds in steps
+        },
         digest=approvable,
     )
 
@@ -188,3 +248,46 @@ def as_text(plan):
     else:
         lines.append(f"No digest, so nothing to approve: {NARROW}.")
     return "\n".join(lines)
+
+
+def plan(con, installation, version):
+    """The envelope, on an open connection with the status and change-log databases.
+    installation_identity.IdentityError before anything else is read."""
+    identity = installation_identity.check(con, installation)
+    md = deploy_flights.MD(con)
+    sources = source_steps(md, deploy_store.Store(con), installation, version)
+    shared = shared_steps(md, installation, version, version, sources)
+    return assemble(identity, installation, version, sources, shared)
+
+
+def main(argv=None):
+    """`cdc-flight-deploy upgrade`: the plan, exit 0 complete, 2 blocked, 3 unknown, 1 error."""
+    parser = argparse.ArgumentParser(
+        description="Preview an upgrade of an installation to this release. Changes nothing."
+    )
+    parser.add_argument("file", type=Path, help="the installation file (TOML)")
+    parser.add_argument("--json", action="store_true", help="print the plan as JSON")
+    args = parser.parse_args(argv)
+    if origin.checkout_root() is not None:
+        raise SystemExit("upgrade: run it from an installed release, not a checkout")
+    try:
+        described = installation_file.load(args.file)
+    except installation_file.DescriptorError as exc:
+        raise SystemExit(f"upgrade: {exc}") from None
+    doctor_cli.require_token()
+    try:
+        con = doctor_cli.connect(described.database, described.ops_database)
+    except Exception as exc:
+        raise SystemExit(
+            f"upgrade: could not open the status database ({type(exc).__name__})"
+        ) from None
+    try:
+        out = plan(con, described, origin.version())
+    except installation_identity.IdentityError as exc:
+        raise SystemExit(f"upgrade: {exc}") from None
+    except Exception as exc:  # the type only: a message can name a connection
+        raise SystemExit(f"upgrade: could not plan ({type(exc).__name__})") from None
+    finally:
+        con.close()
+    print(json.dumps(out) if args.json else as_text(out))
+    return exit_code(out)

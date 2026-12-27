@@ -33,6 +33,15 @@ source file). To move a source to a new release:
 7. **Check the next scheduled run:** its log shows `+ motherduck-cdc-flight==X.Y.Z` and
    `version_check ok version=X.Y.Z`, and the Dive shows the source healthy.
 
+**Previewing several sources at once.** `cdc-flight-deploy upgrade installation.toml` (with the new
+release, `--json` for scripts) takes the [installation file](operations.md#several-sources-at-once---installation)
+and shows what that release would change for each source, the "Setup" Flight, the notifier and the Dive
+that the file marks `managed`. It changes nothing and there is no apply for it yet: apply with the steps
+above. A complete plan ends with an `installation digest` that stays the same while nothing it covers
+changes. A plan with a blocked (exit 2) or unknown (exit 3) part has none; it names each cause. Fix
+them, or take sources out of the file and set shared components you leave for later to
+`mode = "inspect-only"`.
+
 **Rolling back** is the same steps with the earlier release, within the limits below: stores only gain
 tables and columns, so earlier code keeps working except where a section says otherwise. A release
 before 0.3.0 has no `cdc-flight-deploy`: deploy it from a checkout of its tag

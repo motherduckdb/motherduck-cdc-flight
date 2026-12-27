@@ -76,9 +76,10 @@ separate and unchanged.
 Its tests run on a connection that executes only single SELECTs naming an allowed `md_` function
 (`tests/readonly_connection.py`), since a SELECT can start a Flight.
 
-## The upgrade plan (no command yet)
+## The upgrade plan
 
-`deploy/installation_plan.py` puts each component's planned step (`inspection.PlannedStep`, from that
+`cdc-flight-deploy upgrade FILE [--json]` previews; there is no apply. It runs from an installed release
+only, and its target is that release. `deploy/installation_plan.py` puts each component's planned step (`inspection.PlannedStep`, from that
 component's own read-only planner) in one envelope. The approval digest covers the identity (org id,
 region, user), the two database names, the target release, each shared component's mode and, per step,
 its action, the content the tool would deploy, the live state before, ids, dependents, changes and the

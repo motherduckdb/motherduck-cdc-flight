@@ -4,10 +4,21 @@ import dataclasses
 import json
 
 import pytest
+from readonly_connection import ReadOnlyQueries
 from test_deploy_notifier import FILE, write
-from test_inspection import ReadOnly, deployed_notifier, registered
+from test_inspection import ReadOnly, deployed_notifier, registered, setup_deployed
+from test_source_inventory import PIN, TARGET, World
 
-from cdc_flight.deploy import deploy_notifier, inspection, installation_file, installation_identity
+from cdc_flight.deploy import (
+    build_notifier,
+    deploy_notifier,
+    inspection,
+    installation_file,
+    installation_identity,
+    setup_flight,
+    support,
+)
+from cdc_flight.deploy import deploy_flights as df
 from cdc_flight.deploy import installation_plan as plans
 
 IDENTITY = installation_identity.Identity("owner", "org-1", "my-org", "us-east-1")
@@ -137,3 +148,109 @@ def test_a_source_of_the_file_without_a_step_leaves_nothing_to_approve(tmp_path)
     out = plans.assemble(IDENTITY, installed, "1.2.3", [], [])
     assert [(s["source"], s["action"]) for s in out["sources"]] == [("s", "unknown")]
     assert plans.exit_code(out) == 3 and out["digest"] is None
+
+
+class Guarded(ReadOnlyQueries):
+    def execute(self, sql, params=()):
+        # DuckDB has no Flights secret type to create one in (World's fake_secrets).
+        return super().execute(sql.replace("duckdb_secrets()", "fake_secrets"), params)
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    for version in (PIN, TARGET):
+        monkeypatch.setitem(support.TIERS, version, support.DEPLOY)
+    built = World(tmp_path)
+    built.deploy("shop")
+    built.con.execute(
+        "CREATE OR REPLACE MACRO md_user_info() AS TABLE SELECT 'owner' AS username, "
+        "'org-1' AS org_id, 'my-org' AS org_name, 'us-east-1' AS region"
+    )
+    built.con.execute(
+        "CREATE OR REPLACE MACRO md_all_databases() AS TABLE "
+        "SELECT database_name AS alias, 'motherduck' AS type FROM duckdb_databases()"
+    )
+    yield built
+    built.con.close()
+
+
+def planned(world, tmp_path, extra=""):
+    """The whole plan, on a connection that refuses anything but a read."""
+    text = FILE_TEXT.replace('["s"]', '["shop"]').split("[source.s]")[0]  # no override: a saved file
+    guarded = Guarded(world.con)
+    out = plans.plan(guarded, installation_file.load_text(text + extra, str(tmp_path)), TARGET)
+    assert guarded.refused == []
+    return out
+
+
+def test_a_deployed_source_is_planned_reading_only(world, tmp_path):
+    out = planned(world, tmp_path)
+    (source,) = out["sources"]
+    assert (source["source"], source["action"]) == ("shop", "update")
+    assert plans.exit_code(out) == 0 and out["digest"] == planned(world, tmp_path)["digest"]
+    assert str(world.id("shop", "apply")) not in json.dumps(out) + plans.as_text(out)
+
+
+def test_a_live_change_moves_the_digest_and_names_the_source(world, tmp_path):
+    first = planned(world, tmp_path)
+    fid = world.id("shop", "preflight")
+    world.fake.flights_[fid]["versions"][-1]["max_runtime_sec"] = 1234
+    world.sync()
+    second = planned(world, tmp_path)
+    assert second["digest"] != first["digest"]
+    assert second["fingerprints"] != first["fingerprints"]
+    assert list(second["fingerprints"]) == ["source shop"]
+
+
+@pytest.mark.parametrize("field", ["source_code", "chart"])
+def test_other_tool_content_moves_the_digest_and_names_the_source(
+    world, tmp_path, monkeypatch, field
+):
+    first = planned(world, tmp_path)
+    real = df.desired
+
+    def other(src, command, ids, version):
+        built = real(src, command, ids, version)
+        return dataclasses.replace(built, **{field: getattr(built, field) + "\n# other"})
+
+    monkeypatch.setattr(df, "desired", other)
+    assert planned(world, tmp_path)["fingerprints"] != first["fingerprints"]
+
+
+@pytest.mark.parametrize("component", ["notifier", "setup"])
+def test_other_tool_content_of_a_shared_component_names_it(tmp_path, monkeypatch, component):
+    md = ReadOnly()
+    installed, md, _ = managed_notifier(tmp_path, md)
+    setup_deployed(md, version="1.2.3")
+    extra = '[setup]\nmode = "managed"\n[notifier]\nmode = "managed"\nfile = "notifier.toml"\n'
+    installed = installation(tmp_path, extra)
+    md.freeze()
+
+    def prints():
+        shared = plans.shared_steps(md, installed, "1.2.3", "1.2.3")
+        return plans.assemble(IDENTITY, installed, "1.2.3", [("s", STEP, {})], shared)
+
+    first = prints()
+    if component == "notifier":
+        monkeypatch.setattr(build_notifier, "source", lambda: "other")
+    else:
+        real = setup_flight.definition
+        monkeypatch.setattr(
+            setup_flight,
+            "definition",
+            lambda *a: dataclasses.replace(real(*a), source_code="other"),
+        )
+    second = prints()
+    moved = {n for n, v in second["fingerprints"].items() if first["fingerprints"].get(n) != v}
+    assert moved == {component}
+
+
+def test_a_checkout_and_a_bad_file_are_refused(tmp_path, monkeypatch):
+    path = tmp_path / "installation.toml"
+    path.write_text("private-broken =")
+    with pytest.raises(SystemExit, match="installed release"):
+        plans.main([str(path)])
+    monkeypatch.setattr(plans.origin, "checkout_root", lambda: None)
+    with pytest.raises(SystemExit) as stopped:
+        plans.main([str(path)])
+    assert "private-broken" not in str(stopped.value)
