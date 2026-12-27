@@ -130,3 +130,10 @@ def test_the_text_says_what_the_file_says_of_a_component(tmp_path):
     assert text.startswith("Plan to upgrade owner's installation in my-org to 1.2.3 ")
     assert "The notifier Flight: left as it is (not in the installation file)" in text
     assert "The operations Dive: left as it is (marked absent in the installation file)" in text
+
+
+def test_a_source_of_the_file_without_a_step_leaves_nothing_to_approve(tmp_path):
+    installed = installation(tmp_path)
+    out = plans.assemble(IDENTITY, installed, "1.2.3", [], [])
+    assert [(s["source"], s["action"]) for s in out["sources"]] == [("s", "unknown")]
+    assert plans.exit_code(out) == 3 and out["digest"] is None

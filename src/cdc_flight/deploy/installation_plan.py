@@ -96,7 +96,16 @@ def _said(step):
 def assemble(identity, installation, version, sources, shared):
     """The plan's envelope. `sources`: [(source id, PlannedStep, binds)] in the file's order;
     `shared`: shared_steps(). `digest` is None unless every step is known and none is blocked:
-    nothing partial can be approved."""
+    nothing partial can be approved, so a source of the file without a step is unknown."""
+    planned = {source for source, _, _ in sources}
+    sources = [
+        *sources,
+        *(
+            (source, _unplanned(inspection.UNKNOWN, "it wasn't planned"), {})
+            for source in installation.sources
+            if source not in planned
+        ),
+    ]
     steps = [(f"source {source}", step, binds) for source, step, binds in sources]
     steps += [(name, step, binds) for name, _, step, binds in shared if step is not None]
     blocked = [(n, s.reason) for n, s, _ in steps if s.action == inspection.BLOCKED]
