@@ -12,6 +12,8 @@ without a resync, and queues table rebuilds, so a failed start or a lost run doe
 2.0.1. To upgrade, plan and apply each source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`),
 then redeploy the notifier and the operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 
+- **`cdc-flight-doctor` says when a running rebuild's Flight run was last heard from,** and from when another run
+  can take it over, so a lost run doesn't just read "running".
 - **Setup's status no longer suggests "Resync" where it is refused.** A backfill that never started, or a failed
   first copy, has no replica table: the status and the Dive now name the "Start first copy" action for those.
 - **The apply Flight's config gains two Flight ids** (`CDC_BACKFILL_FLIGHT_ID`, `CDC_MEMBERSHIP_FLIGHT_ID`),

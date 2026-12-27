@@ -408,7 +408,8 @@ Each line is one check:
   run failed.
 - **tables**: those not live, and those being rebuilt.
 - **rebuild queue**: the queued, running, waiting and blocked table rebuilds, or that the source doesn't
-  use the queue.
+  use the queue. For a running one, when its Flight run was last heard from and from when another run can
+  take it over, read from the source's mirror database (`CDC_MIRROR_DATABASE`, else `<source id>_mirror`).
 - **release levels**: Flights on an older release, and what waits for them
   ([upgrading.md](upgrading.md)).
 

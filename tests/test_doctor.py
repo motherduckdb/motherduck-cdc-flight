@@ -364,7 +364,7 @@ def test_the_status_database_default_follows_the_flights(monkeypatch):
     monkeypatch.setenv("MOTHERDUCK_TOKEN", "x")
     monkeypatch.setenv("CDC_OPS_DATABASE", "my_ops")
 
-    def connect(database, ops_database):
+    def connect(database, ops_database, mirror_database=None):
         seen.append(ops_database)
         raise RuntimeError
 
@@ -682,3 +682,33 @@ def test_every_backfill_reason_has_words():
 
     assert set(doctor.RUN_REASONS) == reasons.RETRYABLE | reasons.BLOCKED
     assert {k for k, v in doctor.RUN_REASONS.items() if v[1]} == reasons.RETRYABLE
+
+
+@pytest.mark.parametrize("lease", [None, "2026-12-27 14:40:00+00"])
+def test_a_running_rebuild_says_when_its_worker_was_last_heard_from(db, tmp_path, lease):
+    """The claim and the generation lease must both expire before another run takes over."""
+    healthy(db)
+    queue_on(db)
+    queued(db, "running", "public.t")
+    assert db.check("queue").summary == "rebuild queue: public.t running"  # no mirror to read
+    db.con.execute(f"ATTACH '{tmp_path / 'mirror.duckdb'}' AS s_mirror")
+    db.con.execute("CREATE SCHEMA s_mirror._cdc")
+    db.con.execute(
+        "CREATE TABLE s_mirror._cdc.backfill_requests (schema_name VARCHAR, table_name VARCHAR, "
+        "relation_id INTEGER, state VARCHAR, claim_expires_at TIMESTAMPTZ)"
+    )
+    db.con.execute(
+        "CREATE TABLE s_mirror._cdc.generations (relation_id INTEGER, state VARCHAR, "
+        "expires_at TIMESTAMPTZ)"
+    )
+    db.con.execute(
+        "INSERT INTO s_mirror._cdc.backfill_requests VALUES "
+        "('public', 't', 1, 'running', '2026-12-27 15:20:00+01')"
+    )
+    db.con.execute("INSERT INTO s_mirror._cdc.generations VALUES (1, 'snapshotting', ?)", [lease])
+    heard, after = ("14:25", "14:40") if lease else ("14:05", "14:20")
+    assert db.check("queue").summary == (
+        "rebuild queue: public.t running (its backfill run was last heard from "
+        f"2026-12-27 {heard} UTC; if it stays quiet, another backfill run can take it over after "
+        f"2026-12-27 {after} UTC)"
+    )
