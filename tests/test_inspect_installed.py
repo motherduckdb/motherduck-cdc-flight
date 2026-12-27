@@ -26,7 +26,13 @@ def test_the_inventory_reports_a_source_it_has_no_manifest_for(world, monkeypatc
     found, _ = world.inventory(sources=("shop",))
     shop = found["shop"]
     assert shop.state == inv.inspection.PRESENT and shop.package == pin
-    assert shop.problems, "a release it can't render is never reported as clean"
+    # Recognised: the saved file's settings are "not compared". Unknown or newer: it blocks, with
+    # nothing to deploy. Neither is ever reported as clean.
+    if pin == "0.5.3":
+        assert inv.codes(shop) == [inv.si.NOT_COMPARED] and not shop.blocked
+    else:
+        assert inv.si.UNKNOWN_RELEASE in inv.codes(shop) and shop.blocked
+        assert shop.desired is None
 
 
 @pytest.mark.parametrize("pin", PINS)

@@ -41,12 +41,16 @@ deployed, its Flight Explainer charts.
 | `commands` | per command: entry point, config keys, dependencies, owner fields, defaults (schedule, instance, run time), and each bake setting with the release's own default and what it accepts (`values`, the choices, or `range`, inclusive bounds) |
 
 A recognition record (a release that can only be inspected and upgraded from) keeps `version`,
-`levels`, `log_readers` and `actions`.
+`levels`, `log_readers` and `actions`. For such a release the tool can't check the saved deploy
+file's settings against the live Flights: the source inventory reports them as not compared.
 
 `deploy/manifest.py` generates it from code; `scripts/release_manifest.py` writes it, and checks
 it against a checkout of the tag, or an installed wheel plus the tag's `flights/actions.json`.
 A committed manifest is never edited by hand; a new key is regenerated from the release's tag.
 The release workflow refuses to publish a wheel that its manifest doesn't describe.
+
+Inspecting a source never needs a manifest: listing its commands falls back to this code's
+(what to look for), while rendering a Flight of a release without one refuses.
 
 ## Tiers
 
