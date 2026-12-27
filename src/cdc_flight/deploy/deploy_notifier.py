@@ -341,8 +341,9 @@ def problems(found):
         elif not facts["recognised"]:
             decide(
                 "not_notifier",
-                f"the Flight with {flight}'s name isn't a notifier build",
-                "rename it, or take it over with `cdc-flight-deploy notifier <file> --adopt`",
+                "the Flight under the notifier's name isn't a notifier build",
+                "rename it, or plan taking it over with `cdc-flight-deploy notifier <file> --adopt`, "
+                "then apply that plan",
             )
         differs = facts.get("differs") or ()
         # With a file, only when the file wants a schedule.

@@ -273,7 +273,7 @@ def problems(found, tool_version=None):
         elif not facts["setup_stub"]:
             decide(
                 "not_setup_flight",
-                f"the Flight with {flight}'s name isn't one this tool built",
+                "the Flight under the Setup Flight's name isn't one this tool built",
                 "check it in MotherDuck; rename it if it isn't the Setup Flight",
             )
         elif facts.get("commit"):
@@ -283,7 +283,7 @@ def problems(found, tool_version=None):
         add(
             "visibility",
             inspection.NOTE,
-            "who can see the operations Dive isn't recorded where this can read it",
+            "who can see the operations Dive can't be read here; check it in MotherDuck",
         )
     if found.dependents is None and found.state != inspection.UNKNOWN:
         unchecked("sources_unreadable", f"couldn't read which sources {flight} set up")
