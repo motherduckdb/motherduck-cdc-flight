@@ -134,9 +134,8 @@ the "Recover slot" action and a resync of every table ([docs/limits.md](docs/lim
   and an opt-in policy for incompatible ones (item 6);
 - column hashing: a keyed hash of a column's values instead of excluding it (item 15);
 - row filters on the publication (item 16);
-- slot loss and failover: preventing slot loss, resyncing every queued table at once after a slot
-  recovery, PostgreSQL 17 failover slots, and repairing keyed mirrors by comparison instead of a full
-  rebuild (item 17).
+- slot loss and failover: preventing slot loss, PostgreSQL 17 failover slots, and repairing keyed mirrors
+  by comparison instead of a full rebuild (item 17).
 
 A pre-production soak on realistic traffic follows 0.3.0. The items below keep their detail.
 
@@ -241,7 +240,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    is refused today (`publication_filter`, [docs/limits.md](docs/limits.md)). A row filter changes what
    pgoutput sends: an UPDATE that moves a row into or out of the filter arrives as an INSERT or a DELETE.
    Supporting row filters needs a design.
-17. **Slot loss and failover** (a later release for prevention, the resync-all action and failover slots; the rest needs
+17. **Slot loss and failover** (a later release for prevention and failover slots; the rest needs
    a design). Today a lost or invalidated slot is recovered with the "Recover slot" action: a new slot and
    source epoch, every captured table queued for a resync, and each mirror rebuilt from a full snapshot. Each
    mirror stays queryable at its old data until its rebuild publishes
@@ -249,8 +248,9 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    - **Prevent the loss.** Review what is already in place (WAL retention headroom, the alerts, how long an
      ingest outage the slot survives, the read-replica protections against recovery conflicts) and close the
      gaps the review finds.
-   - Small: after a slot recovery, one action that resyncs every queued table, instead of one table per
-     "Resync next queued table" action.
+   - Built for 0.6.0: after a slot recovery, the "Resync tables that need it" action queues every table that
+     needs a resync at once (not insert-only or source-held tables), where "Resync next queued table" took one
+     table per run.
    - Medium: PostgreSQL 17 failover slots. Create the slot with `failover = true`; preflight checks
      `sync_replication_slots` and `synchronized_standby_slots`; ingest accepts a promoted server whose slot
      is already there. A synchronized slot lets ingest resume after a promotion without a new snapshot only
@@ -297,15 +297,15 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      `hot_standby_feedback = on`). A self-managed read replica is still set up by hand
      ([docs/read-replica.md](docs/read-replica.md)).
    - **Built for 0.6.0: a stored backfill queue** ([docs/operations.md](docs/operations.md#the-rebuild-queue),
-     [dev-docs/backfill.md](dev-docs/backfill.md)). One request row per table in the source's mirror database
-     (its `_cdc` schema, next to the generations, so a request is linked to its generation in the transaction
+     [dev-docs/backfill.md](dev-docs/backfill.md)). One request row per rebuild, at most one live per table, in the source's mirror
+     database (its `_cdc` schema, next to the generations, so a request is linked to its generation in the transaction
      that starts it), and one limit on running backfills per source (`[backfill] concurrency`, default 2) for
      Setup and every action. The backfill Flight's worker claims the next request and starts the next worker;
      the apply Flight restarts the queue after a lost run, once the lost run's claim has gone 15 minutes
      without renewal. A rebuild that can't succeed by retrying is blocked with its reason, and the Dive,
      `cdc-flight-doctor` and the alerts show it. A source uses the queue once its backfill and apply Flights
-     record release level 10, which this build records; until a source is upgraded, Setup's start still runs
-     two lanes, each passing its waiting tables to the next run as a setting (`CDC_BACKFILL_QUEUE`).
+     record release level 10, which this build records; until the Setup Flight is upgraded too, its start still
+     runs two lanes, each passing its waiting tables to the next run as a setting (`CDC_BACKFILL_QUEUE`).
      Upgrading with backfills running is in
      [docs/upgrading.md](docs/upgrading.md#upgrading-to-060-the-rebuild-queue).
 
