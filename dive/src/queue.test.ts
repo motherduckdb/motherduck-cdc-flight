@@ -1,7 +1,7 @@
 // The queued rebuilds' lines, help, actions and the source's batch progress.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { observedFacts } from './panel.ts';
+import { observedFacts, resultView, VERBATIM } from './panel.ts';
 import { fixOptions } from './fixes.ts';
 import { batchLine, details, help, type TableRow } from './model.ts';
 
@@ -55,4 +55,17 @@ test('a queued, waiting, running or blocked rebuild offers cancel; a cancelling 
 test('a cancel preview shows the counts by state and the tables, nothing internal', () => {
   const observed = { scope: 'public.a', asked_through: 1798000000000000, states: { retry_wait: 1, queued: 2 }, tables: ['public.a', 'public.b'] };
   assert.deepEqual(observedFacts(observed, 'cancel-rebuilds'), [['Rebuilds', '2 queued, 1 waiting to retry'], ['Tables', 'public.a, public.b']]);
+});
+
+test('resync-all shows the Flight’s own text, which says what this source’s release does', () => {
+  assert.ok(VERBATIM.includes('resync-all'));
+  assert.deepEqual(observedFacts({ needs_resync: [7, 9] }, 'resync-all'), [['Tables that need a resync', '2']]);
+  const phase = (detail: string, remaining: number | null) =>
+    ({ kind: 'finished', step: 'run', outcome: 'done', result: { status: 'done', detail, remaining, triggered: 'backfill run 3' } }) as never;
+  const spec = { action: 'resync-all' as const, verb: 'resync' };
+  const one = resultView(phase('started: resync public.a (longest held)', 2), spec);
+  assert.equal(one.text, 'started: resync public.a (longest held)');
+  assert.equal(one.next, '2 more tables wait for a rebuild.');
+  const batch = resultView(phase('rebuild queue: queued 3 tables', null), spec);
+  assert.deepEqual([batch.text, batch.next], ['rebuild queue: queued 3 tables', '']);
 });

@@ -401,7 +401,7 @@ function RecoveryCard({ s, rec, total }: { s: SourceRow; rec: Recovery; total: n
             label="Resync next queued table"
             spec={resyncNextSpec(s.source_id)}
           />
-          <span style={{ fontSize: 12, color: MUTED }}>Starts one rebuild per run; {rec.queued.length + rec.failed.length} left.</span>
+          <span style={{ fontSize: 12, color: MUTED }}>The preview says whether one use rebuilds one table or queues them all; {rec.queued.length + rec.failed.length} left.</span>
           <AgentCue spec={resyncNextSpec(s.source_id)} />
         </div>
       ) : null}
@@ -580,6 +580,6 @@ function QueueCard({ source, line }: { source: string; line: string }) {
 }
 
 /** The Recovery panel's "Resync next queued table" and the retention card's "Compact now". */
-export const resyncNextSpec = (source: string): ActionSpec => ({ source, action: 'resync-all', verb: 'resync the next table', target: source, would: 'Rebuild the queued table that has waited longest from a fresh snapshot. Run it again for the next one.', inputs: {} });
+export const resyncNextSpec = (source: string): ActionSpec => ({ source, action: 'resync-all', verb: 'resync', target: source, would: 'Rebuild tables that need a resync from fresh snapshots. Without the rebuild queue, one use rebuilds the table held longest; with it, one use queues them all.', inputs: {} });
 export const cancelAllSpec = (source: string): ActionSpec => ({ source, action: 'cancel-rebuilds', verb: 'cancel', target: source, would: 'Cancel every queued rebuild of this source: the ones queued, waiting to retry, blocked or running. Rows they have copied are thrown away. Replica tables that already exist keep their data, a table in its first copy is left with no replica table, and a table that needs a resync still needs one.', inputs: {} });
 export const compactSpec = (source: string): ActionSpec => ({ source, action: 'compact-now', verb: 'compaction', target: 'change log', would: 'Compact the change log in MotherDuck now, with the owner’s settings.', inputs: {} });

@@ -23,6 +23,8 @@ function cancelFacts(observed: Record<string, unknown>): [string, string][] {
 export function observedFacts(observed: Record<string, unknown> | null, action?: ActionName): [string, string][] {
   if (!observed) return [];
   if (action === 'cancel-rebuilds') return cancelFacts(observed);
+  // resync-all observes relation ids: the count says it (the preview's text names the tables)
+  if (action === 'resync-all') return [['Tables that need a resync', String(((observed.needs_resync ?? []) as unknown[]).length)]];
   return Object.entries(observed)
     .filter(([, v]) => v !== null && v !== undefined && v !== '')
     .map(([k, v]) => {
@@ -85,7 +87,7 @@ export const resultNameOf = (spec: { action: ActionName; title?: string }) => {
 export const RUNNING: Record<ActionName, string> = {
   pause: 'Pausing table sync', resume: 'Resuming table sync', retry: 'Retrying table sync', resync: 'Resyncing table',
   'start-from-log': 'Starting table from the changelogs', 'map-columns': 'Resolving missing columns',
-  'set-dropped-columns': 'Changing the dropped-columns setting', 'set-deletes': 'Changing delete handling', 'resync-all': 'Resyncing next queued table', 'cancel-rebuilds': 'Cancelling queued rebuilds', 'compact-now': 'Compacting change log',
+  'set-dropped-columns': 'Changing the dropped-columns setting', 'set-deletes': 'Changing delete handling', 'resync-all': 'Resyncing queued tables', 'cancel-rebuilds': 'Cancelling queued rebuilds', 'compact-now': 'Compacting change log',
   'exclude-columns': 'Changing excluded columns',
   add: 'Enabling table', remove: 'Removing table', quarantine: 'Quarantining batch', 'recover-slot': 'Recovering slot',
   'skip-to-lsn': 'Skipping to LSN', 'delete-source': 'Deleting source',
@@ -169,7 +171,6 @@ export const doneText = (action: ActionName, title?: string): string =>
 
 const STARTED: Partial<Record<ActionName, string>> = {
   resync: 'The replica table is being rebuilt from a fresh snapshot',
-  'resync-all': 'The queued table that waited longest is being rebuilt from a fresh snapshot',
   add: 'The replica table is being built from a fresh snapshot',
   'compact-now': 'The change log is being compacted',
 };
@@ -273,7 +274,7 @@ export function resultView(
   // the Setup Flight's actions: the Dive's line for the result's code
   if (SETUP_ACTIONS.includes(spec.action) && r.code && SETUP_RESULT[r.code])
     return { title: `${name} completed`, text: SETUP_RESULT[r.code], next: '', bg: r.code.endsWith('_ok') ? STATUS.ok.bg : STATUS.stale.bg, again: false };
-  if (verbatim && r.detail) return { title: `${name} ${r.triggered ? 'started' : 'completed'}`, text: r.detail, next: '', bg: r.triggered ? STATUS.rebuilding.bg : STATUS.ok.bg, again: false };
+  if (verbatim && r.detail) return { title: `${name} ${r.triggered ? 'started' : 'completed'}`, text: r.detail, next: remaining, bg: r.triggered ? STATUS.rebuilding.bg : STATUS.ok.bg, again: false };
   if (r.triggered) return { title: `${name} started`, text: startedText(spec.action, r.triggered, /exact snapshot|kept aside/.test(r.detail ?? '')), next: remaining, bg: STATUS.rebuilding.bg, again: false };
   if (spec.action === 'delete-source')
     return { title: `${name} completed`, text: deleteDoneText(r.flights), next: scheduleLines(r.flights).join(' '), bg: STATUS.ok.bg, again: false };
@@ -412,7 +413,7 @@ export const ENABLE_EXCLUDE_FIELD = { label: 'Columns to exclude (optional)', he
 /** The preview button of a form with a text field. */
 export const FIELD_PREVIEW = 'Preview';
 /** Actions whose preview, refusal and result show the Flight's own text, unchanged. */
-export const VERBATIM: ActionName[] = ['exclude-columns', 'set-deletes'];
+export const VERBATIM: ActionName[] = ['exclude-columns', 'set-deletes', 'resync-all'];
 
 /** One missing column's answer in the Resolve missing columns form. */
 export type ColumnChoice = { kind: 'rename'; to: string } | { kind: 'drop'; mode: 'retire' | 'remove' };

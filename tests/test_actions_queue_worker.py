@@ -114,3 +114,27 @@ def test_a_table_blocked_by_a_run_that_succeeds_starts_the_notifier_once_it_show
     assert shown == [[("big", "blocked")]] and kicked == ["backfill_blocked"]
     start_backfill(runs, dict(queue_spec.WORKER_CONFIG), monkeypatch, kicked=kicked, shown=shown)
     assert kicked == ["backfill_blocked"]  # an old blocked request is not this run's
+
+
+def test_resync_all_then_the_workers_publish_every_table(flight, monkeypatch):
+    runs, h, source = flight
+    tables = [f"{source.schema}.big", f"{source.schema}.pairs"]
+    ask(runs.backfill, *tables, batch="first")
+    runs.run(dict(queue_spec.WORKER_CONFIG))
+    runs.drain()
+    for table in tables:
+        mirror_sql(
+            h,
+            "UPDATE {m}apply_state SET state='needs_resync',held_since=current_timestamp "
+            "WHERE relation_id=?",
+            [rel(h, table)],
+        )
+    trigger = Trigger()
+    env = dict(action="resync-all")
+    out = go(h, trigger=trigger, run_id=str(uuid.uuid4()), preview_id=dry(h, **env), **env)
+    assert out["status"] == "done", out
+    [(_, config)] = trigger.calls
+    runs.run(config)
+    runs.drain()
+    assert runs.requests().count(("big", "complete")) == 2
+    assert runs.requests().count(("pairs", "complete")) == 2

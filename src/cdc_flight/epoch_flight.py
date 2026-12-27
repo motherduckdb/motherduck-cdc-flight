@@ -19,7 +19,7 @@ mis-clicks and stale screens, not an owner who means it. It wraps epoch.begin_ep
 Statuses: done (begun), already, would, refused, waiting (the lease or a slot reader, or
 a bounded PostgreSQL wait ran out; nothing changed; exit 0, Dive shows it distinctly).
 Afterwards every mirror needs a resync: the next step is resync-all on table-action,
-once per table. Nothing here starts another Flight (V6 doesn't apply).
+until no table needs a resync. Nothing here starts another Flight (V6 doesn't apply).
 """
 
 import json
@@ -269,7 +269,7 @@ def _would_v1(action, observed):
     )
 
 
-RESYNC_ALL = "resync-all on the table-action Flight, once per table, until none remain"
+RESYNC_ALL = "resync-all on the table-action Flight, until no table needs a resync"
 
 
 def perform(
