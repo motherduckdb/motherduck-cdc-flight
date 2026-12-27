@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-26. What is built, the open work, and the constraints to preserve. This is an
+Updated 2026-12-27. What is built, the open work, and the constraints to preserve. This is an
 experimental release without official support. How to work in the repository is in
 [DEVELOPING.md](DEVELOPING.md).
 
@@ -269,7 +269,7 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      `updated_at` column alone misses hard deletes, so it must never silently replace a resync of current
      state. A transaction-id cutoff must also handle in-flight transactions and wraparound, and a filtered
      read may not use an index.
-18. **Easier first-time setup** (0.5.0: the Setup Flight; the stored backfill queue below is later). Upgrades are a single command since 0.3.0 (`cdc-flight-deploy`), but a
+18. **Easier first-time setup** (0.5.0: the Setup Flight; 0.6.0: the stored backfill queue below). Upgrades are a single command since 0.3.0 (`cdc-flight-deploy`), but a
    first setup ([docs/setup-manual.md](docs/setup-manual.md)) still stops nine times for a person: server settings and a
    reboot, the DBA script's role part (and the `.env` line), the MotherDuck secrets, choosing the tables, the
    DBA script's second part, approving the Flights' plan, preflight and ingest, the backfills, and the
@@ -296,16 +296,18 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
      setup's start creates the replication slot on the read replica (PostgreSQL 16 or later,
      `hot_standby_feedback = on`). A self-managed read replica is still set up by hand
      ([docs/read-replica.md](docs/read-replica.md)).
-   - **In progress for 0.6.0: a stored backfill queue.** Setup's start runs at most two backfills at once,
-     each passing the tables still waiting in its lane to the next run as a setting (`CDC_BACKFILL_QUEUE`, at
-     most 64 KB, so start refuses a source whose tables wouldn't fit), and a run that is killed hands
-     nothing on. The queue replaces that: one request row per table in the source's mirror database (its
-     `_cdc` schema, next to the generations, so a request is linked to its generation in the transaction
-     that starts it), one limit on running backfills per source for Setup and every action, and the apply
-     Flight restarting the queue after a lost run. On main: the queue module and the link from a request to
-     its generation, neither used yet, and the reason a failed or abandoned backfill ended, which every
-     backfill now records on its generation. The worker, the apply wakeup, the actions and Setup follow,
-     and release level 10 turns the queue on for a source.
+   - **Built for 0.6.0: a stored backfill queue** ([docs/operations.md](docs/operations.md#the-rebuild-queue),
+     [dev-docs/backfill.md](dev-docs/backfill.md)). One request row per table in the source's mirror database
+     (its `_cdc` schema, next to the generations, so a request is linked to its generation in the transaction
+     that starts it), and one limit on running backfills per source (`[backfill] concurrency`, default 2) for
+     Setup and every action. The backfill Flight's worker claims the next request and starts the next worker;
+     the apply Flight restarts the queue after a lost run, once the lost run's claim has gone 15 minutes
+     without renewal. A rebuild that can't succeed by retrying is blocked with its reason, and the Dive,
+     `cdc-flight-doctor` and the alerts show it. A source uses the queue once its backfill and apply Flights
+     record release level 10, which this build records; until a source is upgraded, Setup's start still runs
+     two lanes, each passing its waiting tables to the next run as a setting (`CDC_BACKFILL_QUEUE`).
+     Upgrading with backfills running is in
+     [docs/upgrading.md](docs/upgrading.md#upgrading-to-060-the-rebuild-queue).
 
 19. **Pluggable sources** (0.4.0, released 2026-12-05), then **MySQL as a source** (a later release).
    - **0.4.0:** the code splits into a core and source adapters, with no behaviour change for PostgreSQL.
