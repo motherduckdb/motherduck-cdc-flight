@@ -888,6 +888,7 @@ def backfill_main(args):
     from cdc_flight.core.log.retention_common import SourceDeleted
     from cdc_flight.core.ops import ops_apply
     from cdc_flight.sources.postgres import ca as pg_ca
+    from cdc_flight.sources.postgres import ssh_tunnel
     from cdc_flight.sources.postgres.connect import query
 
     config = BackfillConfig.from_env()
@@ -986,7 +987,11 @@ def backfill_main(args):
             error=type(exc).__name__,
             step=run and run.failed_node,
             reason=reason_of(
-                state.result, outcome, exc, source_errors=(psycopg2.OperationalError,)
+                state.result,
+                outcome,
+                exc,
+                source_errors=(psycopg2.OperationalError,),
+                source_config_errors=(ssh_tunnel.TunnelConfigError,),
             ),
         )
         raise
