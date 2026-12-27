@@ -259,7 +259,7 @@ def inspect(md, nf=None, database=None):
         )
     name = nf.name if nf else DEFAULT_NAME
     found = inspection.find_flight(md, name, registered, problems)
-    facts, dependents = {}, ()
+    facts, dependents = dict(registered=found.registered, duplicates=found.duplicates), ()
     if nf:
         facts["file_fingerprint"] = df.content(desired(nf))
     if found.state == inspection.PRESENT:
@@ -286,6 +286,82 @@ def inspect(md, nf=None, database=None):
     return inspection.Component(
         "notifier", found.state, found.flight_id, found.owned, facts, dependents, tuple(problems)
     )
+
+
+def problems(found):
+    """What a report says about inspect()'s result: inspection.Problem tuples."""
+    P = inspection.Problem
+    flight = "the notifier Flight"
+    out = []
+
+    def add(code, state, summary, next_step=None, kind=None):
+        out.append(P(f"notifier:{code}", state, summary, next_step, kind))
+
+    def unchecked(code, summary):
+        add(code, inspection.UNCHECKED, summary, inspection.READ_AGAIN, inspection.VERIFICATION)
+
+    def decide(code, summary, next_step):
+        add(code, inspection.PROBLEM, summary, next_step, inspection.DECISION)
+
+    facts = found.facts
+    if found.state == inspection.UNKNOWN:
+        if facts.get("duplicates"):
+            decide(
+                "duplicates",
+                f"more than one Flight has {flight}'s name",
+                "keep one in MotherDuck and delete or rename the others",
+            )
+        else:
+            unchecked("unreadable", f"couldn't tell whether {flight} exists")
+    elif found.state == inspection.ABSENT:
+        add("absent", inspection.NOTE, "no notifier Flight was found")
+    else:
+        if not found.owned:
+            decide("not_owner", f"{flight} isn't yours", "connect as its owner to change it")
+        if facts.get("registered") is False:
+            add(
+                "not_recorded",
+                inspection.PROBLEM,
+                f"cdc_ops doesn't record {flight}",
+                "apply the notifier file, which records it",
+                inspection.VERIFICATION,
+            )
+        grantees = facts.get("grantees")
+        if grantees is None:
+            unchecked("grantees_unreadable", f"couldn't read who {flight} is shared with")
+        elif grantees:
+            decide(
+                "grantees",
+                f"{flight} is shared with others; it must be its owner's alone",
+                "remove the grants on it in MotherDuck",
+            )
+        if "recognised" not in facts:
+            unchecked("version_unreadable", f"couldn't read what {flight} runs")
+        elif not facts["recognised"]:
+            decide(
+                "not_notifier",
+                f"the Flight with {flight}'s name isn't a notifier build",
+                "rename it, or take it over with `cdc-flight-deploy notifier <file> --adopt`",
+            )
+        differs = facts.get("differs") or ()
+        if "name" in differs:
+            decide(
+                "renamed",
+                "the notifier file names another Flight than the deployed notifier: applying "
+                "it would create a second one",
+                "give the file the deployed Flight's name",
+            )
+        elif differs:
+            add(
+                "differs",
+                inspection.NOTE,
+                f"{flight} differs from the notifier file in: {', '.join(differs)}",
+            )
+        if found.dependents is None:
+            unchecked("sources_unreadable", f"couldn't read which sources start {flight}")
+        if not any(p.state in (inspection.PROBLEM, inspection.UNCHECKED) for p in out):
+            add("ok", inspection.OK, f"{flight} is in order")
+    return tuple(out)
 
 
 def main(argv=None, md=None):
