@@ -402,6 +402,12 @@ The queue's contract is in [backfill.md](backfill.md#the-backfill-queue).
 | Upgrading a busy source to the queue | `test_queue_upgrade.py`, `test_queue_upgrade_append.py` |
 | End to end on a real source | `test_queue_e2e.py` |
 
+## Installation
+
+| Behaviour | Test |
+| -- | -- |
+| The descriptor, its modes and refusals, and the identity check ([installation.md](installation.md)) | `test_installation_file.py` |
+
 ## Source DDL matrix
 
 The customer table is in [docs/tables.md](../docs/tables.md#source-ddl); these are the tests behind each
