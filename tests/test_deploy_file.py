@@ -226,6 +226,14 @@ def test_a_store_without_the_table_reads_none_and_creates_it_on_write():
     assert store.attach() and store.latest("shop") is None and store.revision("shop", 1) is None
 
 
+def test_the_store_lists_every_source_with_a_saved_revision():
+    store = deploy_store.Store(con())
+    assert store.sources() == {}  # no table yet
+    for source, toml in (("shop", "a = 1\n"), ("billing", "a = 1\n"), ("shop", "a = 2\n")):
+        store.store(source, "o", toml, {}, "d", t.SHA, t.VERSION, "u")
+    assert store.sources() == {"billing": 1, "shop": 2}
+
+
 def test_a_concurrent_revision_fails_on_the_key_and_leaves_nothing():
     import duckdb
 

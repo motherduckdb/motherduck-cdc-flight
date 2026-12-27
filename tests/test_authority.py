@@ -827,6 +827,7 @@ NOT_REACHED = {
     "deploy.manifest": "release manifests: written by scripts/release_manifest.py, read by the deploy CLI",
     "deploy.support": "which releases the deploy CLI works with, run outside a Flight",
     "deploy.inspection": "what a read-only inspection says of a shared Flight, run by the deploy CLI",
+    "deploy.source_inventory": "the source inventory, run by the deploy CLI, never by a Flight",
     "deploy.main": "cdc-flight-deploy's command dispatch, run outside a Flight",
     "deploy.setup_cli": "cdc-flight-deploy setup, the Setup Flight's client, run outside a Flight",
 }
