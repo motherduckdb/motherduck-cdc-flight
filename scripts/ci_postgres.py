@@ -99,6 +99,7 @@ CORE_NEUTRAL_FILES = {
         "backfill/reasons.py",
         "backfill/standby_backfill.py",
         "backfill/table_set.py",
+        "backfill/wake.py",
         "deploy_spec.py",
         "errors.py",
         "kinds.py",
