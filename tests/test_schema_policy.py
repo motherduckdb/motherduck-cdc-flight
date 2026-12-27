@@ -125,7 +125,8 @@ def test_the_stamp_includes_schema_follow_and_the_gate_needs_every_log_reader():
     opens the gate."""
     assert schema_policy.SCHEMA_FOLLOW == releases.SCHEMA_FOLLOW == 9
     assert releases.SCHEMA_FOLLOW > releases.SOFT_DELETES
-    assert set(releases.STAMP.values()) == {releases.QUEUE} and releases.QUEUE == 10
+    assert set(releases.STAMP.values()) == {releases.FIRST_COPY_INTENT}
+    assert releases.FIRST_COPY_INTENT == 11 > releases.QUEUE == 10
     today = [{"c": c, "g": g, "n": None} for c, g in releases.STAMP.items()]
     assert releases.schema_follow_ready(today)
     at = [{"c": c, "g": releases.SCHEMA_FOLLOW, "n": None} for c in releases.LOG_READERS]

@@ -1,8 +1,8 @@
-"""First-copy intents (core.backfill.intents): the gate, the record, what ends one, and the
-queue's keep_refused. No release records intents yet: releases.STAMP is below the gate."""
+"""First-copy intents (core.backfill.intents): the gate, the record, what ends one, replay,
+and the queue's keep_refused and cancel by operation."""
 
 import pytest
-from test_backfill_queue import outcomes, store  # noqa: F401 (fixture)
+from test_backfill_queue import ask, outcomes, store  # noqa: F401 (fixture)
 
 from cdc_flight.core.backfill import intents, queue, wake
 from cdc_flight.core.ops.releases import FIRST_COPY_INTENT, STAMP
@@ -35,8 +35,8 @@ def states(registry):
     ).fetchall()
 
 
-def test_no_release_records_intents_yet():
-    assert max(STAMP.values()) < FIRST_COPY_INTENT
+def test_this_release_records_the_level():
+    assert set(STAMP.values()) == {FIRST_COPY_INTENT}
 
 
 def test_the_gate_needs_all_three_and_only_table_action_may_be_absent(registry):
@@ -171,3 +171,45 @@ def test_a_source_without_the_table_is_untouched(registry):
     levels(registry, **ON)
     wake.replay_intents(registry, "log", "src")
     assert not intents.exists(registry.execute, "log", "src")
+
+
+def cancel(registry, operations, **kwargs):
+    return queue.cancel(registry, end=lambda *a: True, operations=operations, **kwargs)
+
+
+def test_cancel_consumes_an_id_nothing_has_asked_for(approved):
+    assert cancel(approved, ["op"], by_time=False) == []
+    assert replay(approved) == ("cancelled", [])
+
+
+def test_cancel_takes_what_the_id_asked_for_whenever_it_was(approved):
+    """The dry run listed the intent; apply queued it and someone asked for another table."""
+    assert replay(approved) == ("queued", ["op"])
+    ask(approved, "public.b", batch="later")
+    done = cancel(approved, ["op"], by_time=False)
+    assert [(c.table, c.outcome) for c in done] == [("public.a", "cancelled")]
+    assert approved.state(2) == "queued"
+    assert [i["operation_id"] for i in intents.cancellable(approved.execute, "log", "src")] == [
+        "op"
+    ]
+
+
+def test_cancel_takes_a_request_the_id_joined(approved):
+    ask(approved, "public.a", batch="earlier")
+    assert outcomes(enqueue(approved, "public.a", keep_refused=False)) == ["already_queued"]
+    done = cancel(approved, ["op"], by_time=False)
+    assert [c.table for c in done] == ["public.a"]
+
+
+def test_one_failing_intent_does_not_hold_back_the_next(approved, monkeypatch):
+    intents.record(approved.execute, "op2", 2, "owner")
+    enqueue_as_is = queue.enqueue
+
+    def failing(queue_store, asks, *, batch_id, **kwargs):
+        if batch_id == "op":
+            raise RuntimeError("boom")
+        return enqueue_as_is(queue_store, asks, batch_id=batch_id, **kwargs)
+
+    monkeypatch.setattr(queue, "enqueue", failing)
+    wake.replay_intents(approved, "log", "src")
+    assert [row[1] for row in states(approved)] == ["pending", "queued"]

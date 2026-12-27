@@ -559,6 +559,7 @@ def _queue_backfill(apply, inputs, result, run_id, owner, trigger, run, *, actor
         run.step("trigger", "failed", flight="backfill", error="cancelled")
         out = _out(inputs, result, run_id)
         out["detail"] = f"{out['detail']}; {BACKFILL_CANCELLED}"
+        out["next_steps"] = [_next_step(apply, table, result.status)]
         return out
     (item,) = items
     if item.outcome in ("refused", "cancelling"):

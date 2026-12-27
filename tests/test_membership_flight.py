@@ -1151,3 +1151,24 @@ def test_an_append_add_ends_an_earlier_intent(stores, schema_source):  # noqa: F
     out = go(schema_source, action="add", table=table, mode="append", preview_id=preview)
     assert out["status"] == "done", out
     assert intent_state(log, "old") == "obsolete"
+
+
+@LOCAL
+@PG
+def test_an_add_whose_copy_was_cancelled_first_names_the_next_step(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+):
+    queue_on(schema_source)
+    knows_intents(schema_source)
+    table = new_published_table(schema_source)
+    preview = dry(schema_source, action="add", table=table)
+    with monkeypatch.context() as patch:
+        patch.setattr(queue, "enqueue", lambda *a, **k: [])  # a cancel consumed the id
+        out = go(schema_source, action="add", table=table, preview_id=preview)
+    assert (out["status"], out["result"]) == ("done", "added"), out
+    assert out["detail"].endswith(mf.BACKFILL_CANCELLED), out
+    assert out["next_steps"] == ['use the "Start first copy" action on the table']
+    log = schema_source[2]
+    assert intent_state(log, preview) == "cancelled"

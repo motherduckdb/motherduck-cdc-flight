@@ -109,3 +109,18 @@ def state(execute, database, source_id, operation_id) -> str | None:
         "SELECT state FROM {s}first_copy_intents WHERE operation_id=?", [operation_id]
     ).fetchone()
     return row and row[0]
+
+
+def cancellable(execute, database, source_id, table=None) -> list[dict]:
+    """The intents a cancel covers: pending or queued ones, of `table` (schema.table) or all."""
+    if not exists(execute, database, source_id):
+        return []
+    rows = execute(
+        "SELECT operation_id,relation_id,schema_name,table_name,state FROM "
+        "{s}first_copy_intents WHERE state IN ('pending','queued') ORDER BY operation_id"
+    ).fetchall()
+    return [
+        dict(operation_id=r[0], relation_id=r[1], table=f"{r[2]}.{r[3]}", state=r[4])
+        for r in rows
+        if table is None or f"{r[2]}.{r[3]}" == table
+    ]

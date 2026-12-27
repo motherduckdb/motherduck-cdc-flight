@@ -125,31 +125,42 @@ def replay_intents(store, database, source_id, selected=()) -> None:
     source = dict(zip([d[0] for d in cursor.description], cursor.fetchone()))
     deleting = source.get("lifecycle") is not None
     for intent in found:
-        operation = intent["operation_id"]
-        state, reason = _decide(store, intent, source["epoch"], deleting, selected)
-        table = f"{intent['schema_name']}.{intent['table_name']}"
-        if state is None:
-            queue.initialize(store)
-            items = queue.enqueue(
-                store,
-                [queue.Ask(table)],
-                batch_id=operation,
-                action="add",
-                actor=intent["actor"],
-                priority=queue.SINGLE,
-                keep_refused=False,
+        try:  # one intent that keeps failing mustn't hold back the newer ones
+            _replay(store, intent, source["epoch"], deleting, selected)
+        except Exception as exc:
+            emit(
+                event="first_copy_replay_failed",
+                operation=intent["operation_id"],
+                error=type(exc).__name__,
             )
-            if not items:
-                state, reason = intents.CANCELLED, "cancelled"
-            elif items[0].outcome in ("refused", "cancelling"):
-                continue
-            else:
-                state, reason = intents.QUEUED, ""
-        if state == intents.PENDING:
-            continue
-        intents.settle(store.execute, operation, state, reason, "apply")
-        if state == intents.EXPIRED:
-            emit(event="first_copy_expired", table=table, operation=operation)
+
+
+def _replay(store, intent, epoch, deleting, selected) -> None:
+    operation = intent["operation_id"]
+    state, reason = _decide(store, intent, epoch, deleting, selected)
+    table = f"{intent['schema_name']}.{intent['table_name']}"
+    if state is None:
+        queue.initialize(store)
+        items = queue.enqueue(
+            store,
+            [queue.Ask(table)],
+            batch_id=operation,
+            action="add",
+            actor=intent["actor"],
+            priority=queue.SINGLE,
+            keep_refused=False,
+        )
+        if not items:
+            state, reason = intents.CANCELLED, "cancelled"
+        elif items[0].outcome in ("refused", "cancelling"):
+            return
+        else:
+            state, reason = intents.QUEUED, ""
+    if state == intents.PENDING:
+        return
+    intents.settle(store.execute, operation, state, reason, "apply")
+    if state == intents.EXPIRED:
+        emit(event="first_copy_expired", table=table, operation=operation)
 
 
 def after_apply(con, config, database, flight_id, run_flight) -> None:

@@ -179,14 +179,14 @@ claim reads only the mirror, so a run that can't reach the source claims all the
 
 ### First-copy intents
 
-`core/backfill/intents.py` and `wake.replay_intents`, in progress: **no release records or replays an intent
-yet.** The registry and the
+`core/backfill/intents.py` and `wake.replay_intents`. The registry and the
 queue are in different databases, so a membership change can commit and its request can be lost. The intent is a
 row in the registry's database (`cdc_internal.<source>.first_copy_intents`), written in the registry
 transaction; its `operation_id` is the queue's batch id.
 
 - **Gate:** `releases.FIRST_COPY_INTENT`, for apply, table-action (or declared not deployed) and
-  table-membership. It is above `releases.STAMP`.
+  table-membership (`releases.STAMP`). A rolled-back Flight records its lower level on its next run, which
+  stops replay.
 - **Ended by a change:** every `remove_table`, and every `add_table` that registers, adopts or re-activates
   (the CLI's included), sets the relation's pending intents `obsolete` in its own registry transaction. A relabel
   of a renamed table does not; replay's name check ends that one. A source without the table has nothing to end.
@@ -196,6 +196,9 @@ transaction; its `operation_id` is the queue's batch id.
   order: gate; source deleting; older than 7 days (`expired`, event `first_copy_expired`); epoch changed; the
   registration changed (removed, renamed, append, another `key_version`); already asked for (a generation or a
   request since the approval: `satisfied`); held or left out of `CDC_TABLES` (wait); else enqueue.
+- **Cancel** (`cancel-rebuilds`): the preview lists the intents' operation ids (`intents`). The real run
+  consumes each as an empty batch (`queue.cancel(operations=)`), so no later ask stores a request, and cancels
+  what the id already asked for, whenever. A preview with intents and no request means "no request by time".
 - **`keep_refused=False`** (`queue.enqueue`): a call in which no ask was accepted stores no batch, so the same
   id can ask again. Every other caller keeps the default: a repeated batch id gets the first answer.
 

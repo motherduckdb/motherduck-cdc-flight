@@ -601,8 +601,15 @@ have been ready for an hour and none moves.
 
 **Cancelling.** "Cancel queued rebuilds" (`cancel-rebuilds` on the table-action Flight) takes
 one table, or every table in the queue, after a dry run
-([actions-api.md](actions-api.md#table-action)). While a table's rebuild is running or stopped
+([actions-api.md](actions-api.md#table-action)). It also cancels a newly added table's first copy
+that was approved but isn't queued yet. While a table's rebuild is running or stopped
 partway, "Remove" is refused until you cancel it.
+
+**A first copy that wasn't queued.** If "add" registers a table but its rebuild can't be stored,
+apply runs retry it for 7 days, unless you cancel it, remove the table or add it again. A table
+that a Flight's `CDC_TABLES` leaves out waits until it's listed. After 7 days, use the
+"Start first copy" action. The retry needs the apply, table-action and table-membership Flights
+on the same release.
 
 ### The quarantine Flight
 
@@ -1075,7 +1082,7 @@ The preview is a hash over:
 | retry | state, generation, epoch, blocked commit |
 | resync | state, generation, active backfill |
 | resync-all | the eligible `needs_resync` tables, and whether the source uses the rebuild queue |
-| cancel-rebuilds | the table (or all), and the newest ask it covers |
+| cancel-rebuilds | the table (or all), the newest ask it covers, and the first copies not yet queued |
 | compact-now | none |
 
 This table summarizes; `flights/actions.json` lists every action's decision fields, for all

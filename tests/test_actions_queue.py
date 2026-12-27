@@ -23,7 +23,7 @@ from test_phase2 import Harness
 from test_table_actions import LOCAL, caught_up_items
 
 from cdc_flight.core.actions import action_flight
-from cdc_flight.core.backfill import queue
+from cdc_flight.core.backfill import intents, queue
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.ops.releases import QUEUE
 from cdc_flight.core.runtime.config import BackfillConfig
@@ -415,3 +415,47 @@ def test_resync_all_names_the_tables_it_could_not_queue(harness, monkeypatch):
     ), out
     audit = mirror_sql(harness, "SELECT relation_id FROM {m}runs WHERE status='resync-all'")
     assert audit.fetchall() == [(90,)]
+
+
+def approve(h, operation, table=ITEMS_T):
+    """An approved first copy that was never queued."""
+    intents.ensure(h.log.execute)
+    intents.record(h.log.execute, operation, rel(h, table), "owner")
+
+
+@LOCAL
+def test_cancel_covers_an_approved_copy_that_was_not_queued(harness):
+    approve(harness, "op-1")
+    env = dict(action="cancel-rebuilds", table=ITEMS_T)
+    preview = dry(harness, **env)
+    out = go(harness, preview_id=preview, **env)
+    assert (out["status"], out["detail"]) == ("done", action_flight.CANCEL_DONE_ONE), out
+    database, source_id = harness.log.config.database, harness.log.config.source_id
+    assert intents.state(harness.log.execute, database, source_id, "op-1") == "cancelled"
+    assert requests(harness) == []
+
+
+@LOCAL
+def test_cancel_of_an_unqueued_copy_leaves_a_rebuild_asked_for_after_the_dry_run(harness):
+    """Apply queues the listed copy between the dry run and the real run, and another table
+    is asked for."""
+    approve(harness, "op-1")
+    env = dict(action="cancel-rebuilds")
+    preview = dry(harness, **env)
+    queue.enqueue(
+        harness.apply,
+        [queue.Ask(ITEMS_T)],
+        batch_id="op-1",
+        action="add",
+        actor="owner",
+        keep_refused=False,
+    )
+    other = sorted(
+        f"{r[0]}.{r[1]}"
+        for r in harness.log.execute("SELECT schema_name,table_name FROM {s}tables").fetchall()
+        if f"{r[0]}.{r[1]}" != ITEMS_T
+    )[0]
+    queue.enqueue(harness.apply, [queue.Ask(other)], batch_id="later", action="add", actor="o")
+    out = go(harness, preview_id=preview, **env)
+    assert out["status"] == "done", out
+    assert {r[0]: r[1] for r in requests(harness)} == {ITEMS_T: "cancelled", other: "queued"}

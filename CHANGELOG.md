@@ -5,6 +5,10 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **A newly added table's first copy isn't lost when storing it fails.** The "add" action records the approval with
+  the table, and apply runs retry it for 7 days. "Cancel queued rebuilds" cancels such a copy too. It needs the
+  apply, table-action and table-membership Flights on this release; plan and apply each source to get it.
+
 ## 0.6.1
 
 A patch release for 0.6.0's rebuild queue. To upgrade from 0.6.0, plan and apply each source, upgrade the org's

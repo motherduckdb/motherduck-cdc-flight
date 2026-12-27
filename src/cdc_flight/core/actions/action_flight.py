@@ -61,7 +61,7 @@ from cdc_flight.core.actions.action_base import (  # noqa: F401 (re-exported)
 )
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.apply.apply import Apply, ApplyError
-from cdc_flight.core.backfill import queue, queue_spec, table_actions, wake
+from cdc_flight.core.backfill import intents, queue, queue_spec, table_actions, wake
 from cdc_flight.core.backfill.table_actions import ActionResult, Refused, lsn_text, parse_lsn
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted, check_lifecycle
@@ -69,7 +69,7 @@ from cdc_flight.core.log.retention_common import initializing
 from cdc_flight.core.ops import ops, ops_apply
 from cdc_flight.core.ops.releases import record_release
 from cdc_flight.core.runtime import explain
-from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, run_flight
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, emit, run_flight
 from cdc_flight.core.runtime.config import (
     ApplyConfig,
     heartbeat_writer,
@@ -170,7 +170,7 @@ DECISION_FIELDS = {
     ),
     "compact-now": (),
     # The scope and the newest ask: a rebuild asked for after the preview isn't cancelled.
-    "cancel-rebuilds": ("scope", "asked_through"),
+    "cancel-rebuilds": ("scope", "asked_through", "intents"),
     # The quarantine Flight: observe() fields that decide it. The poison match on the
     # detail is re-checked by the library under the lease.
     "quarantine": ("state", "generation", "epoch", "blocked", *UNIT_FIELDS),
@@ -816,6 +816,7 @@ STATE_WORDS = {
     "retry_wait": "waiting to retry",
     "cancelling": "being cancelled",
     "blocked": "blocked",
+    "not_queued": "not yet queued",
 }
 
 
@@ -837,24 +838,46 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     table, mirror = inputs.table, apply.config.mirror_database
     if not queue.enabled(apply):
         return decided("refused", ActionResult("refused", table, CANCEL_OFF))
+    database, source_id = apply.config.database, apply.config.source_id
     found = {r: v for r, v in queue.live(apply).items() if table is None or v.table == table}
-    cutoff = None
+    cutoff, listed, by_time = None, None, True
     if not inputs.dry_run:
-        cutoff = _preview_row(apply, inputs.preview_id)[0].get("asked_through")
+        promised = _preview_row(apply, inputs.preview_id)[0]
+        cutoff, listed = promised.get("asked_through"), promised.get("intents")
+        # A preview with approved copies and no request: "no request by time", not "no cutoff".
+        by_time = not (cutoff is None and listed)
     if cutoff is not None:
         found = {r: v for r, v in found.items() if v.asked <= cutoff}
+    if not by_time:
+        found = {}
+    # Approved first copies (backfill.intents): those not queued yet, and those whose request
+    # is in scope. The real run takes exactly the ones the preview listed.
+    approved = intents.cancellable(apply.execute, database, source_id, table)
+    if listed is None:
+        approved = [
+            i for i in approved if i["state"] == intents.PENDING or i["relation_id"] in found
+        ]
+    else:
+        approved = [i for i in approved if i["operation_id"] in listed]
     live = list(found.values())
     states = {}
     for item in live:
         states[item.state] = states.get(item.state, 0) + 1
+    unqueued = [i for i in approved if i["relation_id"] not in found]
+    if unqueued:
+        states["not_queued"] = len(unqueued)
     observed = dict(
         scope=table,
-        asked_through=cutoff if cutoff is not None else max((v.asked for v in live), default=None),
+        asked_through=cutoff
+        if cutoff is not None or not by_time
+        else max((v.asked for v in live), default=None),
+        intents=listed if listed is not None else [i["operation_id"] for i in approved],
         states=states,
-        tables=sorted(v.table for v in live),
+        tables=sorted({*(v.table for v in live), *(i["table"] for i in unqueued)}),
     )
     shown = _shown(observed)
-    if not live:
+    count = len(live) + len(unqueued)
+    if not count:
         detail = (
             "no table rebuild is queued"
             if cutoff is None
@@ -862,7 +885,7 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
         )
         return decided("already", ActionResult("already", table, detail, [], shown))
     what = CANCEL_COST.format(
-        n="1 table rebuild" if len(live) == 1 else f"{len(live)} table rebuilds",
+        n="1 table rebuild" if count == 1 else f"{count} table rebuilds",
         states=", ".join(f"{n} {STATE_WORDS[state]}" for state, n in sorted(states.items())),
     )
     if inputs.dry_run:
@@ -873,7 +896,7 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
 
     def spend():
         spender(apply, inputs, run_id, actor)(observed)
-        for relation_id in found:
+        for relation_id in {*found, *(i["relation_id"] for i in unqueued)}:
             apply.execute(
                 "INSERT INTO {m}runs (run_id,relation_id,status,boundary,detail,updated_at) "
                 "VALUES (?,?,?,NULL,?,current_timestamp)",
@@ -888,6 +911,8 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
             end=queue.ender(apply, run_id),
             asked_through=observed["asked_through"],
             before=spend,
+            operations=observed["intents"],
+            by_time=by_time,
         )
     except Refused as exc:
         run.step("outcome", "ok", branch="refused")
@@ -911,8 +936,22 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     run.step("act", "ok", effect=f"table:{mirror}._cdc.backfill_requests")
     run.step("outcome", "ok", branch="done")
     run.step("done", "ok")
+    # After the queue's fence: a failure here leaves them for apply, which gets the empty batch.
+    for item in approved:
+        try:
+            intents.settle(
+                apply.execute,
+                item["operation_id"],
+                intents.CANCELLED,
+                "cancelled",
+                "table-action",
+                was=(intents.PENDING, intents.QUEUED),
+            )
+        except Exception as exc:
+            emit(event="first_copy_settle_failed", error=type(exc).__name__)
     now = sum(c.outcome == "cancelled" for c in cancelled)
     stopping = len(cancelled) - now
+    now += sum(i["table"] not in {c.table for c in cancelled} for i in unqueued)
     parts = []
     if now or not stopping:
         parts.append(CANCEL_DONE_ONE if now == 1 else CANCEL_DONE.format(cancelled=now))

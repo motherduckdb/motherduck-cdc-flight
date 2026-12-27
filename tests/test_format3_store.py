@@ -38,6 +38,7 @@ from cdc_flight.core.log import format3 as f3
 from cdc_flight.core.log.ingest_log2 import _validate_chunk_rows
 from cdc_flight.core.log.unit_store import encoded
 from cdc_flight.core.ops.releases import (
+    FIRST_COPY_INTENT,
     IDENTITY_DEFAULT,
     LOG_READERS,
     QUEUE,
@@ -329,7 +330,7 @@ def test_every_log_reader_records_the_format3_level():
     }
     assert (
         set(STAMP) == set(LOG_READERS)
-        and set(STAMP.values()) == {QUEUE}
+        and set(STAMP.values()) == {FIRST_COPY_INTENT}
         and QUEUE > SCHEMA_FOLLOW > SOFT_DELETES > IDENTITY_DEFAULT > EXCLUSION > FORMAT3
     )
     written = []

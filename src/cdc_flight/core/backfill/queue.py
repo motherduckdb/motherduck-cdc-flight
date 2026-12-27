@@ -1341,24 +1341,32 @@ def cancel(
     asked_through: int | None = None,
     before: Callable[[], None] | None = None,
     deadline: float | None = None,
+    operations: Sequence[str] = (),
+    by_time: bool = True,
 ) -> list[Cancelled]:
     """Cancel the live requests of `tables` (schema.table; None: all). A request no run is
     working on is cancelled now, its generation ended first. One with a live claim or lease
     reads `cancelling` until its worker stops. `asked_through` (Live.asked): leave requests asked
-    for after it, so a preview's scope holds. `before` runs in the first transaction."""
+    for after it, so a preview's scope holds. `before` runs in the first transaction.
+
+    `operations`: first-copy intent ids (core.backfill.intents). Each is consumed as a batch id,
+    so no later ask with it stores a request, and what it already asked for is cancelled
+    whenever it was asked. `by_time` False: nothing else is."""
     wanted = None if tables is None else set(tables)
 
     def mark():
         if before:
             before()
+        named = _consume(store, operations)
         view = _view(store)
         out, to_end = [], []
         for request in view.requests:
             table = f"{request['schema_name']}.{request['table_name']}"
-            if wanted is not None and table not in wanted:
-                continue
-            if asked_through is not None and request["asked"] > asked_through:
-                continue
+            if request["request_id"] not in named:
+                if not by_time or (wanted is not None and table not in wanted):
+                    continue
+                if asked_through is not None and request["asked"] > asked_through:
+                    continue
             relation_id = request["relation_id"]
             active = view.active.get(relation_id)
             held = request["claim_live"] or _lease_live(view, relation_id)
@@ -1389,6 +1397,31 @@ def cancel(
     return [
         Cancelled(c.table, c.request_id, "cancelled") if c.request_id in done else c for c in out
     ]
+
+
+def _consume(store, operations) -> set:
+    """Store each operation id as an empty batch unless it has one (inside the caller's guarded
+    transaction): the ids of the requests it asked for."""
+    named: set = set()
+    for operation in operations:
+        row = store.execute(
+            "SELECT tables FROM {m}backfill_batches WHERE batch_id=?", [operation]
+        ).fetchone()
+        if row is None:
+            store.execute(
+                "INSERT INTO {m}backfill_batches (batch_id,action,tables,created_at,created_by) "
+                "VALUES (?,'cancelled','[]',current_timestamp,'cancel')",
+                [operation],
+            )
+        else:
+            named |= {item["request_id"] for item in json.loads(row[0]) if item["request_id"]}
+        named |= {
+            r[0]
+            for r in store.execute(
+                "SELECT request_id FROM {m}backfill_requests WHERE batch_id=?", [operation]
+            ).fetchall()
+        }
+    return named
 
 
 def _finish_cancel(store, request_id):
