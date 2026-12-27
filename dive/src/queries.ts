@@ -447,7 +447,7 @@ export const QUEUE_REASONS: Record<string, [string, string]> = {
   needs_full_image: ['an update needs the full old row', 'set REPLICA IDENTITY FULL on the source table'],
   out_of_memory: ['the copy ran out of memory', 'give the backfill Flight a larger instance in your deploy file'],
   row_security: ['row-level security stops the role from reading the whole table', 'grant the role BYPASSRLS or change the policy'],
-  copy_too_long: ['the copy can\'t finish within one run', 'give the backfill Flight a longer max runtime in your deploy file, or, for an insert-only table, use its "Start from log" action instead'],
+  copy_too_long: ['the copy can\'t finish within one run', 'for an insert-only table, use its "Start from log" action instead; for any other, give the backfill Flight a longer max runtime in your deploy file'],
   kept_table_in_way: ['a kept table in the mirror has the same name', 'rename or drop that table'],
   retention_expired: ['the changes it needed expired before it finished', ''],
   no_progress: ['repeated runs made no progress', 'open the backfill Flight\'s run log'],
