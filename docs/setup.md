@@ -219,6 +219,9 @@ The real run deploys the Flights, runs the "Preflight" Flight, turns on the inge
 in order (with the [rebuild queue](operations.md#the-rebuild-queue), it queues each table's first
 copy, and a few copy at a time). A plan's approval lasts 15 minutes and is used once; after that, show the plan again.
 
+If the "Setup" Flight was upgraded since your last `check`, `start` refuses and says so: run `draft` and `check`
+again with the same answers, then `start`'s dry run.
+
 If `start` stops partway, it says what's already done:
 
 > Setup stopped at <step>: <reason>. <If anything was done: Already done: <the Flights | the slot, or before

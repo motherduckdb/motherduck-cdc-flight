@@ -5,6 +5,10 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **The "Setup" Flight's `start` no longer deploys a draft made for another release.** A draft checked before the
+  Flight was upgraded pinned the old release in Flights that expect the new one, so none of them would run. `start`
+  now refuses and says to run `draft` and `check` again.
+
 - **`cdc-flight-doctor --installation <file>` checks several sources at once.** An owner-local file names the
   sources you run together; the command checks you're connected as their owner, in their organization, then reports
   each source and the next step of each problem. It reads only. It compares each source's Flights with what was last
