@@ -179,15 +179,23 @@ claim reads only the mirror, so a run that can't reach the source claims all the
 
 ### First-copy intents
 
-`core/backfill/intents.py`, in progress: **no release records or replays an intent yet.** The registry and the
+`core/backfill/intents.py` and `wake.replay_intents`, in progress: **no release records or replays an intent
+yet.** The registry and the
 queue are in different databases, so a membership change can commit and its request can be lost. The intent is a
 row in the registry's database (`cdc_internal.<source>.first_copy_intents`), written in the registry
 transaction; its `operation_id` is the queue's batch id.
 
 - **Gate:** `releases.FIRST_COPY_INTENT`, for apply, table-action (or declared not deployed) and
   table-membership. It is above `releases.STAMP`.
-- **Ended by a change:** every `remove_table` and `add_table`, the CLI's included, sets the relation's pending
-  intents `obsolete` in its own registry transaction. A source without the table has nothing to end.
+- **Ended by a change:** every `remove_table`, and every `add_table` that registers, adopts or re-activates
+  (the CLI's included), sets the relation's pending intents `obsolete` in its own registry transaction. A relabel
+  of a renamed table does not; replay's name check ends that one. A source without the table has nothing to end.
+- **Recorded** by the membership Flight's keyed add when the source uses the queue; `batch_id` of its own
+  enqueue. A lost or refused enqueue leaves it pending.
+- **Replayed** by apply (`wake.after_apply`, before it reads the queue), for pending intents only, in this
+  order: gate; source deleting; older than 7 days (`expired`, event `first_copy_expired`); epoch changed; the
+  registration changed (removed, renamed, append, another `key_version`); already asked for (a generation or a
+  request since the approval: `satisfied`); held or left out of `CDC_TABLES` (wait); else enqueue.
 - **`keep_refused=False`** (`queue.enqueue`): a call in which no ask was accepted stores no batch, so the same
   id can ask again. Every other caller keeps the default: a repeated batch id gets the first answer.
 

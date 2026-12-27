@@ -239,6 +239,7 @@ def add_table(
     consume=None,
     wait=0,
     exclude=(),
+    intent=None,
     adapter,
 ):
     """As remove_table: `check` before any write (the relabel's mirror rename included),
@@ -249,7 +250,11 @@ def add_table(
 
     `mode="append"`: insert-only capture of a keyless table (`ignore_deletes` only
     there): registered with no key, never backfilled; its mirror starts from the log
-    (table-action start-from-log). Checked in the order the owner fixes things
+    (table-action start-from-log).
+
+    `intent`: (operation_id, actor) of an approval that promised a keyed table its first
+    copy; recorded with the registration once the source's Flights know intents
+    (backfill.intents). Checked in the order the owner fixes things
     (_append_refusal), the version stamps last."""
     schema, name = table_name(table)
     if mode not in MODES:
@@ -387,12 +392,18 @@ def add_table(
 
                 with log.transaction():
                     ensure_objects(log.execute)  # add-only DDL, before the guarded write
+            record = intent is not None and intents.ready(log.execute)
+            if record:
+                with log.transaction():
+                    intents.ensure(log.execute)
             with log.transaction():
                 log.guard()
                 _require_boundary(log)
                 if consume is not None:
                     consume(observed)
                 _add(log, relation_id, schema, name, keys, row, current, retire)
+                if record:
+                    intents.record(log.execute, intent[0], relation_id, intent[1])
                 if exclusion is not None:  # with the registration: before any capture
                     log.execute(
                         "UPDATE {s}tables SET excluded_columns=?,exclusion_baseline=?,"

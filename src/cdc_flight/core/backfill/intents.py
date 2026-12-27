@@ -99,3 +99,13 @@ def pending(execute) -> list[dict]:
     )
     names = [d[0] for d in cursor.description]
     return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+
+def state(execute, database, source_id, operation_id) -> str | None:
+    """The intent's state; None when none was recorded."""
+    if not exists(execute, database, source_id):
+        return None
+    row = execute(
+        "SELECT state FROM {s}first_copy_intents WHERE operation_id=?", [operation_id]
+    ).fetchone()
+    return row and row[0]

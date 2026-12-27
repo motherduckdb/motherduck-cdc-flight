@@ -54,13 +54,13 @@ from cdc_flight.core.actions.action_base import (
 )
 from cdc_flight.core.actions.action_base import refusal as refusal_line
 from cdc_flight.core.apply.apply import Apply
-from cdc_flight.core.backfill import queue, queue_spec, wake
+from cdc_flight.core.backfill import intents, queue, queue_spec, wake
 from cdc_flight.core.log.ingest_common import SourceMismatch
 from cdc_flight.core.log.retention import SourceDeleted
 from cdc_flight.core.ops import ops
 from cdc_flight.core.ops.releases import APPEND_SNAPSHOT, record_release, release_level
 from cdc_flight.core.runtime import explain
-from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, run_flight
+from cdc_flight.core.runtime.chain import FLIGHT_CONFIG, emit, run_flight
 from cdc_flight.core.runtime.config import (
     ApplyConfig,
     IngestConfig,
@@ -125,6 +125,10 @@ NOT_STARTED = (
 CANCEL_FIRST = (
     'a rebuild of table {table} is active: cancel it with the "Cancel queued rebuilds" action, '
     'then, when it has stopped, run the "Remove" action again'
+)
+BACKFILL_CANCELLED = "its backfill was cancelled"
+RETRIED = (
+    f"apply runs retry it for {intents.EXPIRE_DAYS} days; after that, do the next step yourself"
 )
 STILL_CANCELLING = "an earlier backfill of the table is still being cancelled: do the next step when it has stopped"
 # A membership result that registered a table whose mirror a backfill must build.
@@ -416,6 +420,8 @@ def perform(log, apply, pg, inputs, *, adapter, run_id, actor, owner, trigger, r
             },
             dry_run=inputs.dry_run,
             adapter=adapter,
+            # Only with the queue: without it nothing could replay one.
+            **({"intent": (inputs.preview_id or run_id, actor)} if queued else {}),
             **hooks,
         )
     elif inputs.action == "exclude-columns":
@@ -531,21 +537,35 @@ def _queue_backfill(apply, inputs, result, run_id, owner, trigger, run, *, actor
     did happen and what to run."""
     table = inputs.table
     run.step("trigger", "running", flight="backfill")
+    operation = inputs.preview_id or run_id
+    database, source_id = apply.config.database, apply.config.source_id
+    recorded = False
     try:
+        recorded = intents.state(apply.execute, database, source_id, operation) == intents.PENDING
         queue.initialize(apply)
-        (item,) = queue.enqueue(
+        items = queue.enqueue(
             apply,
             [queue.Ask(table)],
-            batch_id=inputs.preview_id or run_id,
+            batch_id=operation,
             action=inputs.action,
             actor=actor,
             priority=queue.SINGLE,
+            keep_refused=not recorded,
         )
     except Exception as exc:
-        return _not_queued(apply, result, inputs, run_id, run, type(exc).__name__)
+        return _not_queued(apply, result, inputs, run_id, run, type(exc).__name__, recorded)
+    if not items:  # a cancel consumed the operation id before this ask
+        _settle(apply, operation, intents.CANCELLED, "cancelled")
+        run.step("trigger", "failed", flight="backfill", error="cancelled")
+        out = _out(inputs, result, run_id)
+        out["detail"] = f"{out['detail']}; {BACKFILL_CANCELLED}"
+        return out
+    (item,) = items
     if item.outcome in ("refused", "cancelling"):
         why = STILL_CANCELLING if item.outcome == "cancelling" else item.detail
-        return _not_queued(apply, result, inputs, run_id, run, why)
+        return _not_queued(apply, result, inputs, run_id, run, why, recorded)
+    if recorded:
+        _settle(apply, operation, intents.QUEUED, "")
     note = QUEUED_NOTE["already_running" if item.outcome == "already_running" else "queued"]
     extra = {}
     try:
@@ -565,7 +585,16 @@ def _queue_backfill(apply, inputs, result, run_id, owner, trigger, run, *, actor
     return out
 
 
-def _not_queued(apply, result, inputs, run_id, run, why):
+def _settle(apply, operation, state, reason):
+    """Best effort: a pending intent left behind is settled by apply, which asks again with
+    the same id and gets the stored answer."""
+    try:
+        intents.settle(apply.execute, operation, state, reason, "membership")
+    except Exception as exc:
+        emit(event="first_copy_settle_failed", operation=operation, error=type(exc).__name__)
+
+
+def _not_queued(apply, result, inputs, run_id, run, why, recorded=False):
     """The table changed but no rebuild was stored: the next step depends on whether it has a
     replica table ("Start first copy" refuses one that does)."""
     table = inputs.table
@@ -576,9 +605,10 @@ def _not_queued(apply, result, inputs, run_id, run, why):
         if result.status == "excluded_resync"
         else f"table {table} was {result.status}"
     )
+    retried = f"; {RETRIED}" if recorded else ""
     out.update(
         status="failed",
-        detail=f"{changed}, but queuing its backfill failed ({why})",
+        detail=f"{changed}, but queuing its backfill failed ({why}){retried}",
         next_steps=[_next_step(apply, table, result.status)],
     )
     return out

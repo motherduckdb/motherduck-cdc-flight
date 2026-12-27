@@ -4,7 +4,7 @@ queue's keep_refused. No release records intents yet: releases.STAMP is below th
 import pytest
 from test_backfill_queue import outcomes, store  # noqa: F401 (fixture)
 
-from cdc_flight.core.backfill import intents, queue
+from cdc_flight.core.backfill import intents, queue, wake
 from cdc_flight.core.ops.releases import FIRST_COPY_INTENT, STAMP
 
 
@@ -98,3 +98,76 @@ def test_a_refused_ask_is_stored_by_default(registry):
     assert outcomes(enqueue(registry, "public.a")) == ["refused"]
     registry.execute("UPDATE {s}tables SET held_reason=NULL WHERE relation_id=1")
     assert outcomes(enqueue(registry, "public.a")) == ["refused"]
+
+
+ON = dict.fromkeys(("apply", "table_action", "table_membership"), FIRST_COPY_INTENT)
+
+
+@pytest.fixture
+def approved(registry):
+    """One pending intent for public.a, the gate met."""
+    levels(registry, **ON)
+    intents.ensure(registry.execute)
+    intents.record(registry.execute, "op", 1, "owner")
+    return registry
+
+
+def replay(registry, selected=()):
+    wake.replay_intents(registry, "log", "src", selected)
+    requests = registry.execute("SELECT batch_id FROM {m}backfill_requests").fetchall()
+    return states(registry)[0][1], [r[0] for r in requests]
+
+
+def test_replay_asks_once(approved):
+    assert replay(approved) == ("queued", ["op"])
+    assert replay(approved) == ("queued", ["op"])
+
+
+def test_replay_after_the_ask_was_stored_but_not_settled(approved):
+    assert outcomes(enqueue(approved, "public.a", keep_refused=False)) == ["queued"]
+    assert replay(approved) == ("satisfied", ["op"])
+
+
+@pytest.mark.parametrize(
+    "change, state",
+    [
+        ("UPDATE {s}source SET epoch=2", "obsolete"),
+        ("UPDATE {s}tables SET held_reason='removed' WHERE relation_id=1", "obsolete"),
+        ("UPDATE {s}tables SET capture_mode='append' WHERE relation_id=1", "obsolete"),
+        ("UPDATE {s}tables SET key_version=2 WHERE relation_id=1", "obsolete"),
+        ("UPDATE {s}tables SET table_name='renamed' WHERE relation_id=1", "obsolete"),
+        ("UPDATE {s}tables SET held_reason='truncated' WHERE relation_id=1", "pending"),
+        (
+            "UPDATE {s}first_copy_intents SET created_at=current_timestamp-INTERVAL 8 DAY",
+            "expired",
+        ),
+    ],
+)
+def test_replay_never_asks_when_the_approval_no_longer_holds(approved, change, state):
+    approved.execute(change)
+    assert replay(approved) == (state, [])
+
+
+def test_replay_waits_for_the_selection_and_the_gate(approved):
+    assert replay(approved, ("public.b",)) == ("pending", [])
+    levels(approved, **{**ON, "table_action": 10})
+    assert replay(approved) == ("pending", [])
+    levels(approved, **ON)
+    assert replay(approved, ("public.a",)) == ("queued", ["op"])
+
+
+def test_a_generation_or_a_consumed_id_ends_it(approved):
+    approved.generation(1, "g1", state="failed")
+    assert replay(approved) == ("satisfied", [])
+    intents.record(approved.execute, "op2", 2, "owner")
+    approved.execute(
+        "INSERT INTO {m}backfill_batches VALUES ('op2','cancelled','[]',current_timestamp,'o')"
+    )
+    replay(approved)
+    assert states(approved)[1][1] == "cancelled"
+
+
+def test_a_source_without_the_table_is_untouched(registry):
+    levels(registry, **ON)
+    wake.replay_intents(registry, "log", "src")
+    assert not intents.exists(registry.execute, "log", "src")
