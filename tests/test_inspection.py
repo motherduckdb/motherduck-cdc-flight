@@ -407,3 +407,42 @@ def test_planned_notifier_never_guesses(tmp_path):
     assert blocked.action == "blocked" and "grantees" in blocked.reason
     md.broken.add(broken)
     assert dn.planned(md, nf).action == "unknown"  # who it serves can't be read
+
+
+def test_planned_setup_with_unreadable_dependents_is_unknown():
+    md = ReadOnly()
+    setup_deployed(md, version="0.6.0")
+    md.freeze()
+    md.broken.add("setup_sources")
+    step = plan_setup(md)
+    assert (step.action, step.dependents) == ("unknown", None) and step.reason
+
+
+COMMIT, OTHER = "a" * 40, "b" * 40
+
+
+@pytest.mark.parametrize(
+    "live, target, action",
+    [
+        # A commit ranks just above the release of its checkout's version.
+        ((COMMIT, "0.6.1"), ("0.6.1", "0.6.1"), "blocked"),
+        (("0.6.1", "0.6.1"), (COMMIT, "0.6.1"), "update"),
+        ((COMMIT, "0.6.1"), (OTHER, "0.6.1"), "update"),  # two commits can't be ordered
+        ((COMMIT, "0.7.0"), (OTHER, "0.6.1"), "blocked"),
+        ((COMMIT, "0.6.0"), ("0.6.1", "0.6.1"), "update"),
+    ],
+)
+def test_planned_setup_orders_commits_around_releases(live, target, action):
+    md = ReadOnly()
+    d = setup_flight.definition(*live)
+    fid = md.add(
+        d.name,
+        source_code=d.source_code,
+        requirements_txt=d.requirements_txt,
+        config=dict(d.config),
+        max_runtime_sec=d.max_runtime_sec,
+        metadata={"chart": d.chart},
+    )
+    md.rows.append(registered("*", "setup", fid))
+    step = setup_cli.planned(md.freeze(), *target)
+    assert step.action == action, step

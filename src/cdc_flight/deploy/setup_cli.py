@@ -219,6 +219,8 @@ def planned(md, package, version, database="cdc_ops"):
         return result(inspection.UNKNOWN, f"couldn't read what cdc_ops records of {flight}")
     if not found.facts["registered"]:
         return result(inspection.BLOCKED, f"cdc_ops doesn't record {flight}")
+    if found.dependents is None:
+        return result(inspection.UNKNOWN, f"couldn't read which sources {flight} set up")
     try:
         desired = setup_flight.definition(package, version)
         summary, live = md.state(found.flight_id)
