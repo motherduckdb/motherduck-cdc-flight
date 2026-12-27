@@ -533,8 +533,8 @@ own can fetch it, edit it, plan and apply it.
   plans as it did; it writes nothing into a folder that already has those files. It only
   reads: plan and apply the exported deploy file as any other. Rolling back is exporting
   an older revision, then planning and applying it; an older revision keeps its own
-  `package`, and an installed deploy tool deploys only its own release, so run that
-  release's tool or set `package` first.
+  `package`: if the installed deploy tool can't deploy that release
+  ([upgrading.md](upgrading.md#what-a-deploy-command-can-deploy)), run that release's tool or set `package` first.
 
   ```sh
   uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy file shop --out ~/cdc

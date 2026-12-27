@@ -413,8 +413,8 @@ Each line is one check:
 - **rebuild queue**: the queued, running, waiting and blocked table rebuilds, or that the source doesn't
   use the queue. For a running one, when its Flight run was last heard from and from when another run can
   take it over, read from the source's mirror database (`CDC_MIRROR_DATABASE`, else `<source id>_mirror`).
-- **release levels**: Flights on an older release, and what waits for them
-  ([upgrading.md](upgrading.md)).
+- **release levels**: Flights whose recorded level is behind the release they're deployed at, and
+  what waits for an upgrade ([upgrading.md](upgrading.md)).
 
 A line reads `problem`, `note`, `unchecked` (it couldn't be read) or `ok`. The exit code is 0 when
 there is no `problem` and nothing `unchecked`, 2 with any `problem`, 3 when something is `unchecked`
@@ -486,6 +486,10 @@ what is managed), shows which moved between two plans. Exit
 codes: 0 complete, 2 something is blocked, 3 something couldn't be determined, 1 an error. A blocked or
 unknown plan has no digest and names each cause. Fix them, or take sources out of the file and set the
 shared components you leave for later to `mode = "inspect-only"`.
+
+The plan also names the sources with records that your file doesn't list, and, for each shared part it
+would change, which of them that part serves. They aren't planned, and one added after your review
+changes the digest.
 
 A plan that would take an action button away from the Dive is blocked and names it, such as
 `orders:delete-source`; to accept the loss, set `remove_buttons = ["orders:delete-source"]` in `[dive]`.

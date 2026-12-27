@@ -215,8 +215,11 @@ A pre-production soak on realistic traffic follows 0.3.0. The items below keep t
    - a new table in the publication, which waits for the "Enable" action.
 7. **Upgrade experience.** **Done:** the deploy tools ship as `cdc-flight-deploy flights|dive|notifier`,
    so an upgrade is one `uvx --from motherduck-cdc-flight==X.Y.Z` command per step, without a
-   repository checkout; an installed command deploys its own release only, and a commit pin still uses a
-   checkout's `scripts/` ([docs/upgrading.md](docs/upgrading.md)). **Done in 0.2.0:** the Dive shows each
+   repository checkout; an installed `cdc-flight-deploy flights` deploys its own release and the older
+   ones `deploy/support.py` lists (0.6.0 and 0.6.1) from their manifests, while `dive` and `notifier`
+   deploy its own release only, and a commit pin still uses a checkout's `scripts/`
+   ([docs/upgrading.md](docs/upgrading.md#what-a-deploy-command-can-deploy)).
+   **Done in 0.2.0:** the Dive shows each
    source's package version and flags a newer release on PyPI ([docs/dive.md](docs/dive.md#package-version)).
 8. **delete-source stops its own Flights** (**done** in 0.3.0). delete-source turns off the schedules of its
    source's Flights, so they stop running, and keeps the Flights. The agent removes them afterwards when asked

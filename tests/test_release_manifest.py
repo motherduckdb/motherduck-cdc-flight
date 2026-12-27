@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+import re
 import subprocess
 import sys
 import tomllib
@@ -10,7 +11,7 @@ from pathlib import Path
 import flight_stub
 import pytest
 
-from cdc_flight.deploy import build_flight, manifest, support
+from cdc_flight.deploy import build_flight, manifest, origin, support
 from cdc_flight.sources.postgres import ca
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -160,3 +161,18 @@ def test_the_script_writes_once_and_checks(tmp_path):
     (tmp_path / "9.9.9/charts/apply.mmd").write_text("changed")
     failed = run("check", "9.9.9")
     assert failed.returncode == 1 and "charts/apply.mmd" in failed.stdout
+
+
+def test_the_owners_table_names_the_releases_in_the_tiers():
+    """docs/upgrading.md says what a deploy command does with each release: the same releases
+    as support.TIERS, less the tool's own (its first row)."""
+    text = (Path(__file__).parents[1] / "docs" / "upgrading.md").read_text()
+    section = text.split("## What a deploy command can deploy")[1].split("\n## ")[0]
+    rows = [line.split("|")[1] for line in section.splitlines() if re.match(r"\| `\d", line)]
+    named = {tier: set() for tier in (support.DEPLOY, support.RECOGNISED)}
+    for tier, cell in zip(named, rows):
+        named[tier] = set(re.findall(r"\d+\.\d+\.\d+", cell))
+    own = origin.version()
+    for tier, releases in named.items():
+        wanted = {r for r, found in support.TIERS.items() if found == tier}
+        assert releases - {own} == wanted - {own}

@@ -5,6 +5,13 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **The "Setup" Flight's `start` no longer deploys a draft made for another release.** A draft checked before the
+  Flight was upgraded or rolled back pinned the old release in Flights that expect the new one, so none of them
+  would run. `start` now refuses and says to run `draft` and `check` again.
+- **`cdc-flight-deploy` can deploy a source that stays on 0.6.0 or 0.6.1.** You no longer need that release's own
+  command to change such a source's deploy file. The Flights get that release's settings, defaults and charts
+  ([docs/upgrading.md](docs/upgrading.md#what-a-deploy-command-can-deploy)). `cdc-flight-doctor` now compares a
+  source's release levels with the release it is deployed at.
 - **`cdc-flight-deploy upgrade <file>` previews an upgrade of a whole installation.** It shows what this
   release would change for each source, and for the "Setup" Flight, the notifier and the Dive that the file marks
   `managed`, with one digest over a complete plan.
