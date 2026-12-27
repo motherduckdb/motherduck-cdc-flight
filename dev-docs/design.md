@@ -268,6 +268,14 @@ and the owned Flights, under the rules above, and returns one result per source 
 - **Report lines:** `problems()` turns one source's result, and `shared_problems()` the reads and unselected
   sources beside them, into `inspection.Problem` lines, one per code and command, as the shared Flights'
   inspections do. They name commands and settings, never a Flight id or name or a value of a file.
+- **The planned step:** `planned()` says what deploying a source's desired file would do, as an
+  `inspection.PlannedStep`, through the same `plan_source()` that `cdc-flight-deploy flights` approves. A
+  blocking finding, a deploy refusal or a refused Flight blocks it; a failed read makes it unknown. `changes`
+  names every config key and baked setting the step changes on each live Flight, and each release record it
+  would write (a level raised or lowered, a log reader declared not deployed); `before` holds the saved
+  revision and each live Flight's version, fingerprint and release record. It doesn't create Flights: a
+  missing one is a blocking finding, so a release that adds a command has to let it through the inventory. No value of a file,
+  setting or secret is shown.
 
 ## Data model
 
