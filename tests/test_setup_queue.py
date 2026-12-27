@@ -51,7 +51,7 @@ def test_start_stores_each_table_once_and_its_worker_claims_one(setup, monkeypat
     assert ask("shop", tables, "batch-2") == ([], tables)  # a resumed start asks for none
     assert runs.requests() == [("big", "queued"), ("pairs", "queued")]
     seen = setup_flight.make_queue_requests(con)("shop")
-    assert seen == {table: ("queued", None) for table in tables}
+    assert seen == {table: ("queued", None, None) for table in tables}
     assert setup_flight.make_trigger_worker(con, "owner")("shop") == ("flight", 1)
     [config] = con.runs
     start_backfill(runs, config, monkeypatch)

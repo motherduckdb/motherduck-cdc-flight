@@ -899,8 +899,7 @@ the same as starting that backfill by hand.
 
 Once a source uses the rebuild queue, `start` uses no lanes: it stores one rebuild request per table and starts
 one backfill run, and a few tables copy at a time. A table it was asked to copy before, or that has a copy
-already, is left alone. `status` then shows each table's request: waiting, copying, blocked with its reason, or
-cancelled.
+already, is left alone. `status` then shows each table: waiting, copying, copied, failed with why, or cancelled.
 
 ## Updating and rolling back a Flight
 

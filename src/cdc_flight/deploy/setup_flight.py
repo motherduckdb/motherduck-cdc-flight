@@ -860,7 +860,7 @@ def make_trigger_worker(con, user):
 
 
 QUEUE_REQUESTS_SQL = (
-    "SELECT schema_name||'.'||table_name,state,coalesce(reason,reason_code) "
+    "SELECT schema_name||'.'||table_name,state,reason_code,reason "
     "FROM {m}backfill_requests QUALIFY row_number() OVER "
     "(PARTITION BY schema_name,table_name ORDER BY created_at DESC)=1"
 )
@@ -868,12 +868,12 @@ QUEUE_REQUESTS_SQL = (
 
 def make_queue_requests(con):
     def queue_requests(source_id):
-        """{table: (state, reason)} of each table's newest rebuild request."""
+        """{table: (state, reason_code, reason)} of each table's newest rebuild request."""
         store = _queue_store(con, source_id)
         if store is None or not _attach(con, f"{source_id}_mirror"):
             return {}
         rows = store.execute(QUEUE_REQUESTS_SQL).fetchall()
-        return {table: (state, reason) for table, state, reason in rows}
+        return {table: tuple(rest) for table, *rest in rows}
 
     return queue_requests
 

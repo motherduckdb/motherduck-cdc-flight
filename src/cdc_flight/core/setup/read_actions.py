@@ -14,6 +14,7 @@ import json
 import logging
 from dataclasses import dataclass, field
 
+from cdc_flight import alert_rules
 from cdc_flight.core.actions.action_types import Refused
 from cdc_flight.core.setup import answers as setup_answers
 from cdc_flight.core.setup import store
@@ -191,7 +192,7 @@ class Deploy:
     # With the durable queue (core.backfill.queue):
     queue_backfills: object = None  # (source_id, tables, batch_id) -> (queued, left), or None
     trigger_worker: object = None  # (source_id) -> the run, or None
-    queue_requests: object = None  # (source_id) -> {table: (state, reason)}
+    queue_requests: object = None  # (source_id) -> {table: (state, reason_code, reason)}
     drop_empty_mirror: object = (
         None  # (source_id, *, dry_run) -> "absent" | "kept: not empty" | ...
     )
@@ -527,6 +528,16 @@ BACKFILL_CANCELLED = (
 )
 
 
+def _blocked_why(code, reason):
+    """A blocked request's words (alert_rules.QUEUE_REASONS), never its stored free text, but
+    for a refusal's first line, which is written for the owner."""
+    first = (reason or "").strip().split("\n", 1)[0].strip().rstrip(".")
+    if code == "refused" and first:
+        return first
+    what, fix = alert_rules.QUEUE_REASONS.get(code, alert_rules.QUEUE_REASON_UNKNOWN)
+    return f"{what} (first: {fix})" if fix else what
+
+
 def backfill_states(tables, seen, unconfirmed, requests=None):
     """Each of start's tables (plan order) with its state and owner line. `seen`: table ->
     {copied, state, chunks, chunks_total, run_status, error, mirrored}, from its newest
@@ -538,7 +549,7 @@ def backfill_states(tables, seen, unconfirmed, requests=None):
     or catching_up; ended is failed. No generation yet: not_started if the lane rule flags
     it, else waiting.
 
-    `requests` (a queued start): table -> (state, reason) of its newest request. A queued or
+    `requests` (a queued start): table -> (state, reason_code, reason) of its newest request. A queued or
     retrying one is waiting and a blocked one failed, whatever its last generation did; a
     cancelled one is cancelled."""
     out = []
@@ -550,14 +561,14 @@ def backfill_states(tables, seen, unconfirmed, requests=None):
             total = max(total, chunks or 0)
         gen = row.get("state")
         wait = REPLICA_WAITS.get(row.get("run_status") or "")
-        asked, reason = (requests or {}).get(table) or (None, None)
+        asked, code, reason = (requests or {}).get(table) or (None, None, None)
         failed = BACKFILL_FAILED if row.get("mirrored") else BACKFILL_FIRST_FAILED
         if row.get("copied"):
             state, text = "copied", BACKFILL_COPIED.format(table=table)
         elif asked in QUEUE_WAITING:
             state, text = "waiting", BACKFILL_WAITING.format(table=table)
         elif asked == "blocked":
-            state, text = "failed", failed.format(table=table, error=reason or "unknown error")
+            state, text = "failed", failed.format(table=table, error=_blocked_why(code, reason))
         elif asked in QUEUE_CANCELLED and gen not in ACTIVE_GENERATION:
             state, text = "failed", BACKFILL_CANCELLED.format(table=table)
         elif gen in ACTIVE_GENERATION:

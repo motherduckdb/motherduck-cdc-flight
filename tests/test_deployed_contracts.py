@@ -47,7 +47,7 @@ SSH = dict(
 # embedded ops_schema differs; still that release's one notifier redeploy.
 # Changed by alerts view version 8 (the recovery next step names the one-table resync action).
 # Changed by cdc_ops.backfill_runs.reason: only the embedded ops_schema differs.
-NOTIFIER_SOURCE_SHA256 = "be23e19cc35238d990bd9d4887ca0f53a020e7466d988a1e955435a8317fdf07"
+NOTIFIER_SOURCE_SHA256 = "2fbe8e8d8b8d43dc25bb12fd43b3afaa4cc2a17284967ce80cfff94614cec9e8"
 # Changed when the org-wide Setup Flight's stub joined (2 variants): the 37 earlier stubs are
 # byte-identical.
 STUBS_SHA256 = "636bfc30d8e32230e2924e95321b761f65654269221b44bf1e75bb3441260891"

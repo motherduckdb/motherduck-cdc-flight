@@ -1958,21 +1958,43 @@ def test_status_of_a_queued_start_shows_the_requests_and_flags_nothing():
         return [(b["state"], b["text"]) for b in out.full["backfills"]]
 
     waiting = "The backfill of the table public.{} is waiting to start."
-    assert status({"public.orders": ("queued", None), "public.shared": ("retry_wait", "x")}) == [
+    queued = ("queued", None, None)
+    retrying = ("retry_wait", "connection_lost", "x")
+    assert status({"public.orders": queued, "public.shared": retrying}) == [
         ("waiting", waiting.format("orders")),
         ("waiting", waiting.format("shared")),
     ]
     ended = {"public.orders": dict(copied=False, state="failed", error="boom")}
-    states = status(
-        {"public.orders": ("queued", None), "public.shared": ("blocked", "the slot is gone")}, ended
+
+    def blocked(code, reason=None):
+        states = status(
+            {"public.orders": queued, "public.shared": ("blocked", code, reason)}, ended
+        )
+        assert states[0][0] == "waiting"  # asked again since the generation failed
+        assert states[1][0] == "failed"
+        return states[1][1]
+
+    line = (
+        "The backfill of the table public.shared failed: {}. Ask the agent to run the "
+        '"Start first copy" action on it to try again.'
     )
-    assert states[0][0] == "waiting"  # asked again since the generation failed
-    assert states[1] == (
-        "failed",
-        "The backfill of the table public.shared failed: the slot is gone. Ask the agent to run "
-        'the "Start first copy" action on it to try again.',
+    assert blocked("out_of_memory") == line.format(
+        "the copy ran out of memory (first: give the backfill Flight a larger instance in your "
+        "deploy file)"
     )
-    assert status({"public.orders": ("cancelled", None)})[0] == (
+    assert blocked("copy_interrupted") == line.format("the copy was interrupted")
+    # never the stored text, but for a refusal's first line
+    assert "secret" not in blocked("data_error", "secret\nmore")
+    assert blocked("refused", "the table has no key.\ndetail") == line.format(
+        "the table has no key"
+    )
+    assert blocked("refused") == line.format(
+        "the table can't be rebuilt as it is (first: open the backfill Flight's run log)"
+    )
+    assert blocked("new_code") == line.format(
+        "it failed (first: open the backfill Flight's run log)"
+    )
+    assert status({"public.orders": ("cancelled", None, None)})[0] == (
         "failed",
         read_actions.BACKFILL_CANCELLED.format(table="public.orders"),
     )
