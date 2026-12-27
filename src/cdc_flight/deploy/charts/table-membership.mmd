@@ -14,7 +14,7 @@ flowchart TD
   decide -->|drain| drain(An open unit must drain first: run ingest, then a new dry run):::transform
   outcome -->|drain| drain
   outcome -->|refused| moved(Refused: no matching preview, or the table changed):::transform
-  outcome -->|trigger| trigger[Start the backfill Flight for the added table]:::flight
+  outcome -->|trigger| trigger[Start the backfill Flight; on the rebuild queue, store the table's rebuild request first]:::flight
   trigger --> done
   whois[Look up who started this run]:::query
   audit[Copy the result to the operations database]:::load
