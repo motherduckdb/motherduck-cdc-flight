@@ -10,6 +10,9 @@ changes without a resync. To upgrade, plan and apply each
 source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`), then redeploy the notifier and the
 operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 
+- **Why a backfill run failed.** `cdc_ops.backfill_runs` has a new `reason` column, NULL unless the run failed,
+  that separates failures a later run may get past (such as `stalled` or `infra`) from ones it would meet again
+  (such as `generation_failed` or `refused`). The values are in [docs/operations.md](docs/operations.md).
 - **New alerts:**
   - `wal_time_to_loss` (notify, under 24 h) and `wal_time_to_loss_page` (page, under 4 h): retained WAL is
     growing while ingest runs, at a rate that reaches the slot's WAL limit in that time;
@@ -42,8 +45,8 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 - **The operations Dive's table History** shows the schema changes the Flights followed, and a source's page counts
   the last 7 days'.
 - **A new digest alert, `schema_followed`:** one line per followed schema change.
-- **The notifier changes in this release.** The `cdc_ops` tables gain a column (`ingest_runs.wal_lsn`) and a
-  table (`schema_changes`), and the notifier's bundled schema changes with them. So after
+- **The notifier changes in this release.** The `cdc_ops` tables gain two columns (`ingest_runs.wal_lsn` and
+  `backfill_runs.reason`) and a table (`schema_changes`), and the notifier's bundled schema changes with them. So after
   upgrading the Flights, **redeploy the notifier** (`cdc-flight-deploy notifier <file>`). Its plan shows
   `update: source_code` once. The new alert rules `wal_time_to_loss`, `wal_time_to_loss_page`,
   `replica_feedback_off` and `schema_followed` start with their defaults; set them in a source's `[alerts]` section if you want other thresholds.
