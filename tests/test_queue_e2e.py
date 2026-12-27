@@ -168,6 +168,15 @@ class Platform:
         for table in self.tables:
             self.action(action="start-snapshot", table=table)
 
+    def hold(self, *names):
+        """The tables as apply leaves them when only a resync will do."""
+        for name in names:
+            self.backfill.execute(
+                "UPDATE {m}apply_state SET state='needs_resync',held_since=current_timestamp "
+                "WHERE relation_id=?",
+                [self.apply.registered(f"{self.source.schema}.{name}")[0]],
+            )
+
     # What happened ------------------------------------------------------------------------
 
     def rows(self, statement):
@@ -295,17 +304,28 @@ def test_first_copies_and_a_resync_all_run_two_at_a_time_under_writes(platform, 
     platform.assert_copied()
     assert platform.run_apply() == []  # nothing left to wake for
 
-    platform.backfill.execute(
-        "UPDATE {m}apply_state SET state='needs_resync',held_since=current_timestamp"
-    )
-    # Until nothing is left over, whether an action run queues one table or all of them.
-    while platform.action(action="resync-all").get("remaining"):
-        pass
+    platform.hold(*NAMES)
+    platform.action(action="resync-all")  # one batch
     assert list(platform.requests().values()) == ["queued"] * 3
     platform.writes, platform.during_copy = 6, 0
     platform.pump()
     assert platform.requests() == dict.fromkeys(NAMES, "complete")
     assert platform.most_slots == 2 and platform.during_copy > 0
+    platform.assert_copied()
+
+
+def test_a_single_tables_resync_is_claimed_ahead_of_a_batch(platform):
+    platform.copy_all()
+    platform.pump()
+    platform.hold("big", "pairs")
+    platform.action(action="resync-all")
+    platform.hold("third")
+    platform.action(action="resync", table=platform.tables[2], expected_state="needs_resync")
+    assert list(platform.requests().values()) == ["queued"] * 3
+    platform.step()  # one worker: the table asked for alone, though it was asked last
+    assert platform.requests() == {"big": "queued", "pairs": "queued", "third": "running"}
+    platform.pump()
+    assert platform.requests() == dict.fromkeys(NAMES, "complete")
     platform.assert_copied()
 
 
