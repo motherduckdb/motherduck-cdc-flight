@@ -27,7 +27,7 @@ from pathlib import Path
 
 import duckdb
 
-from cdc_flight.deploy import baked_changes, build_flight, inspection, origin, support
+from cdc_flight.deploy import baked_changes, build_flight, inspection, manifest, origin, support
 from cdc_flight.deploy import deploy_flights as df
 from cdc_flight.deploy.inspection import (
     ABSENT,
@@ -737,9 +737,9 @@ def planned(md, found, version):
 
 
 def _planned(md, found, version):
-    from cdc_flight.core.ops import releases
-
     plan = df.plan_source(md, found.desired, version)
+    # What an apply records is the target release's, never this tool's.
+    release = manifest.facts(plan.src.package)
     ids = {s.command: s.flight_id for s in plan.steps if s.flight_id}
     levels = md.release_levels(plan.src.source)
     before, changes, actions, refused = {}, [], set(), []
@@ -748,7 +748,7 @@ def _planned(md, found, version):
         command = step.command
         if step.action == "opted out":
             # An apply declares a log reader with no Flight as not deployed (declare_absent).
-            if levels is not None and command in releases.LOG_READERS and not step.flight_id:
+            if levels is not None and command in release["log_readers"] and not step.flight_id:
                 level, declared = levels.get(command, (None, False))
                 before[f"{command}:level"] = _recorded(level, declared)
                 if level is None and not declared:
@@ -771,9 +771,9 @@ def _planned(md, found, version):
         if step.action == "update":
             changes += _overwritten(command, now, df.desired(plan.src, command, ids, version))
         changes += [f"{command}: {warning}" for warning in step.warnings]
-        # A deploy records this code's level over whatever is there: a write of its own
+        # A deploy records the release's level over whatever is there: a write of its own
         # (a raise opens a gate, a lower level closes one).
-        target = releases.STAMP.get(command)
+        target = release["levels"].get(command)
         if levels is not None and target is not None:
             recorded, declared = levels.get(command, (None, False))
             before[f"{command}:level"] = shown = _recorded(recorded, declared)
