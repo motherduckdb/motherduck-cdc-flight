@@ -1183,8 +1183,8 @@ export const logsSetting = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
 // ── Setup (the Setup Flight's public progress, cdc_ops.setup) ──────────────────────────
 
 /** A setup whose start ran its backfills in lanes. One that queued them says so in its row, and a
- * queued table waits its turn, so the lane rule can't tell it hasn't started: its card reads each
- * table's rebuild request instead (setupStatus `blocked`). */
+ * queued table waits its turn, so the lane rule can't tell it hasn't started. A table with a
+ * rebuild request waits its turn too, however start ran (setupStatus `asked`, `flagged`). */
 export const STARTED_IN_LANES = `coalesce(body -> 'progress' ->> 'queue', 'false') <> 'true'`;
 /** How many backfill lanes start runs: read_actions.BACKFILLS_IN_FLIGHT (a test holds them
  * equal). setupStatus groups start's tables into lanes the same way. */
@@ -1202,10 +1202,11 @@ export const setupStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     SELECT *, body::JSON AS body FROM ${T('setup')} WHERE source_id <> ${q(ORG_WIDE)}${bySource(f)}
   ), req AS (${queueRows(f, has)}
   ), asked AS (
-    -- a queued start's tables, each with its newest request
+    -- a done setup's tables that have a rebuild request, however start ran them (a source
+    -- upgraded into the queue has them too), each with its newest
     SELECT w.source_id, w.t, r.req_state, r.req_reason_code
     FROM (SELECT source_id, unnest(from_json(coalesce(body -> 'progress' -> 'backfills', '[]'), '["varchar"]')) AS t
-          FROM s WHERE (body ->> 'stop') = 'done' AND NOT ${STARTED_IN_LANES}) w
+          FROM s WHERE (body ->> 'stop') = 'done') w
     JOIN req r ON r.source_id = w.source_id AND r.table_name = w.t
   ), started AS (
     -- a table whose backfill has started: apply has seen it (any state but not_started), or it
@@ -1243,7 +1244,10 @@ export const setupStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
   ), flagged AS (
     -- status's lane rule (setup_flight.lane_rule): an idle lane's current table, in lane order
     SELECT source_id, list(current ORDER BY lane) AS tables
-    FROM lanes WHERE current IS NOT NULL AND NOT busy GROUP BY source_id
+    FROM lanes WHERE current IS NOT NULL AND NOT busy
+      -- a table with a request waits its turn, or is blocked: its own line says so
+      AND NOT EXISTS (SELECT 1 FROM asked a WHERE a.source_id = lanes.source_id AND a.t = lanes.current)
+    GROUP BY source_id
   ), copied AS (
     -- a table a backfill has copied: a generation that was published (replaced comes only
     -- from published). Generation rows are kept, so once copied a table stays copied
@@ -1254,7 +1258,7 @@ export const setupStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     SELECT source_id, table_name AS t, state FROM ${T('backfill_status')} WHERE table_name IS NOT NULL
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY created_at DESC) = 1
   ), stuck AS (
-    -- a queued start's blocked first copies: they wait for the owner
+    -- start's tables whose first copy is blocked: they wait for the owner
     SELECT source_id, list(t ORDER BY t) AS tables, list(req_reason_code ORDER BY t) AS codes
     FROM asked a WHERE req_state = 'blocked'
       AND NOT EXISTS (SELECT 1 FROM copied c WHERE c.source_id = a.source_id AND c.t = a.t)
