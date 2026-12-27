@@ -113,9 +113,7 @@ def test_setups_lanes_in_flight_are_imported_once_and_nothing_is_copied_twice(
     platform.step()
     handed = [config for _, config in platform.pending]
     assert len(handed) == len(lanes) == 2
-    assert [c.get("CDC_BACKFILL_QUEUE", "") for c in handed] == ["", ""] or any(
-        c.get("CDC_BACKFILL_QUEUE") for c in handed
-    )
+    assert any(c.get("CDC_BACKFILL_QUEUE") for c in handed)
     assert platform.rows("SELECT count(*) FROM {m}generations") == [(2,)]
     upgrade(platform, monkeypatch)
     # The platform can deliver a hand-off twice.
@@ -412,3 +410,54 @@ def test_old_runs_take_no_slot_and_the_queue_keeps_to_its_own_limit(platform, mo
     assert unfinished == 3 and "big" not in platform.requests()  # one old run, two queued
     platform.pump()
     assert platform.most_slots == 2
+
+
+def copied_the_old_way(platform, monkeypatch):  # noqa: F811
+    """Every table live below the level, then every one needing a resync."""
+    released(platform, monkeypatch)
+    start_lanes(platform, monkeypatch)
+    platform.pump()
+    platform.assert_copied()
+    platform.hold(*NAMES)
+
+
+def test_a_resync_preview_made_before_the_upgrade_is_queued_once_when_confirmed_after(
+    platform,  # noqa: F811
+    monkeypatch,
+):
+    copied_the_old_way(platform, monkeypatch)
+    big = platform.tables[0]
+    _, confirm = action(platform, action="resync", table=big, expected_state="needs_resync")
+    upgrade(platform, monkeypatch)
+    queue.initialize(platform.backfill)
+    out = confirm()
+    assert out["status"] == "done" and out["detail"].startswith("queued: "), out
+    assert platform.requests() == {"big": "queued"}
+
+
+def test_a_resync_all_preview_of_one_table_does_not_confirm_a_batch(platform, monkeypatch):  # noqa: F811
+    copied_the_old_way(platform, monkeypatch)
+    preview, confirm = action(platform, action="resync-all")
+    assert preview["remaining"] == 2, preview  # one table per use, before the upgrade
+    upgrade(platform, monkeypatch)
+    queue.initialize(platform.backfill)
+    out = confirm()
+    assert out["status"] == "refused", out
+    assert request_rows(platform) == [] and platform.pending == []
+    _, confirm = action(platform, action="resync-all")
+    assert confirm()["detail"] == "rebuild queue: queued 3 tables"
+
+
+def test_resync_all_while_an_old_run_still_holds_a_table(platform, monkeypatch):  # noqa: F811
+    copied_the_old_way(platform, monkeypatch)
+    big = platform.tables[0]
+    _, confirm = action(platform, action="resync", table=big, expected_state="needs_resync")
+    assert confirm()["status"] == "done"
+    kill_lane(platform, monkeypatch, platform.pending.pop()[1])
+    upgrade(platform, monkeypatch)
+    queue.initialize(platform.backfill)
+    _, confirm = action(platform, action="resync-all")
+    assert confirm()["detail"] == "rebuild queue: queued 2 tables"
+    platform.pump()
+    assert platform.requests() == {"pairs": "complete", "third": "complete"}
+    assert generations(platform)["big"] == ["published", "snapshotting"]  # one active

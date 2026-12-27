@@ -140,12 +140,21 @@ def no_free_slot(schema_source, monkeypatch):  # noqa: F811
     source, ingest, log, snap, apply, _, second = two_tables(schema_source)
     ask(snap, second)
 
-    def no_slot(*args, **kwargs):
-        raise psycopg2.errors.ConfigurationLimitExceeded("all replication slots are in use")
+    class Full:
+        """A replication connection on a server with no free slot."""
+
+        def cursor(self):
+            raise psycopg2.errors.ConfigurationLimitExceeded("all replication slots are in use")
+
+        def cancel(self):
+            pass
+
+        def close(self):
+            pass
 
     pending = []
     with monkeypatch.context() as m:
-        m.setattr(snapshot, "export_primary", no_slot)
+        m.setattr(snapshot, "replication", lambda config: Full())
         for _ in range(12):
             worker_run(snap, pending)
             snap.execute(
@@ -173,8 +182,8 @@ def test_with_no_free_slot_the_queued_copy_blocks_and_asking_again_runs_it(
 
 @pytest.mark.xfail(
     strict=True,
-    reason="a server out of replication slots is recorded as connection_lost, whose text "
-    "tells the owner about max_standby_streaming_delay (team1: append_backfill)",
+    reason="a server out of replication slots blocks the copy as 'other', so the owner is "
+    "told to open the run log, not to free a slot (append_backfill)",
 )
 def test_with_no_free_slot_the_reason_is_one_the_owner_can_act_on(
     schema_source,  # noqa: F811
@@ -182,4 +191,4 @@ def test_with_no_free_slot_the_reason_is_one_the_owner_can_act_on(
 ):
     *_, snap, second = no_free_slot(schema_source, monkeypatch)
     ((_, code, reason),) = state_of(snap, second)
-    assert code != "connection_lost" or "slot" in (reason or ""), (code, reason)
+    assert code == "no_free_slot", (code, reason)
