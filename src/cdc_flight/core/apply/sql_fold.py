@@ -28,7 +28,7 @@ fold for that batch, which raises or holds exactly as before.
 
 from dataclasses import dataclass
 
-from cdc_flight.core.adapter import LEGACY, mapping
+from cdc_flight.core.adapter import mapping, require_kind
 from cdc_flight.core.runtime.config import quoted
 
 ABSENT, NULL, UNCHANGED, TEXT = range(4)  # format2's persisted cell tags
@@ -42,8 +42,9 @@ BASELINE_ERROR = "cdc apply: update of a row absent from the mirror lacks a full
 ORD = "(f.unit_start_lsn::HUGEINT*18446744073709551616+f.frame_ordinal)"
 
 
-def float_keys(columns, keys, *, kind=LEGACY):
+def float_keys(columns, keys, *, kind=None):
     """The store's kind's float key columns (TypeMapping.float_keys), grouped by canonical value."""
+    require_kind(kind)
     return mapping(kind).float_keys(columns, keys)
 
 
@@ -120,7 +121,7 @@ class Layout:
         return self.names.index(name) + 1 if name in self.names else None
 
 
-def fold_sql(layout, relation_id, soft=False, *, kind=LEGACY):
+def fold_sql(layout, relation_id, soft=False, *, kind=None):
     """SELECT over the CTE `frames` yielding Apply.stage's rows: c0..cN as PostgreSQL text
     plus _s_op, _s_known, _s_complete, _s_lsn, _s_ts.
 
@@ -128,6 +129,7 @@ def fold_sql(layout, relation_id, soft=False, *, kind=LEGACY):
     only since the batch's previous delete of the key (`prev_del`), as mirror.fold's delete
     image takes the previous upsert's values; a FULL old image's cells are set by the
     delete itself."""
+    require_kind(kind)
     relation_id = _relation(relation_id)
     keys = layout.keys
     key_pos = [layout.position(k) for k in keys]
@@ -449,8 +451,9 @@ def page_plan_sql(frames, relations, only=None):
     )
 
 
-def source_sql(layout, relation_id, frames, soft=False, *, kind=LEGACY):
+def source_sql(layout, relation_id, frames, soft=False, *, kind=None):
     """The MERGE source: the fold, cast to the mirror types as Apply._merge casts."""
+    require_kind(kind)
     cast_sql = mapping(kind).cast_sql
     casts = ",".join(f"{cast_sql(f'c{i}', c.dtype)} AS c{i}" for i, c in enumerate(layout.columns))
     return (

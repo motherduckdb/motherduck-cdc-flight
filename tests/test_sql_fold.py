@@ -12,6 +12,7 @@ CI runs CDC_TEST_SQL_FOLD_SEEDS (default 400) seeds; set it higher for a long ru
 coverage buckets must all be hit at that count, and every mutant below must be caught.
 """
 
+import functools
 import json
 import os
 import random
@@ -206,7 +207,7 @@ def scenario(seed):
         frames.append(frame(record_kind=2, source_epoch=1, frame_ordinal=ordinal, **envelope))
         ordinal += 1
     desc = descriptor(g.names, g.keys, g.identity)
-    full = descriptor_columns(desc)
+    full = descriptor_columns(desc, kind="postgres")
     # The mirror's current columns: none yet, or a permuted subset of the descriptor's
     # (keys included); reconcile appends the rest, so mirror order != source order.
     current = None
@@ -216,7 +217,7 @@ def scenario(seed):
             if k not in [c.name for c in current]:
                 key_column = next(c for c in full if c.name == k)
                 current.insert(rng.randrange(len(current) + 1), key_column)
-    return g, version, desc, reconcile(current, desc, g.keys), frames, logical
+    return g, version, desc, reconcile(current, desc, g.keys, kind="postgres"), frames, logical
 
 
 def oracle(g, desc, columns, logical, soft=False):
@@ -234,6 +235,7 @@ def oracle(g, desc, columns, logical, soft=False):
         [c.name for c in columns],
         float_keys=pg_types.float_keys(columns, g.keys),
         soft=soft,
+        kind="postgres",
     )
 
 
@@ -316,7 +318,10 @@ def count_hits(hits, g, columns, logical, images):
         hits["mirror_order_differs"] += 1
 
 
-def differential(seeds, fold=sql_fold.fold_sql, plan=sql_fold.plan_sql, *, first=False, soft=False):
+PG_FOLD = functools.partial(sql_fold.fold_sql, kind="postgres")
+
+
+def differential(seeds, fold=PG_FOLD, plan=sql_fold.plan_sql, *, first=False, soft=False):
     """(coverage hits, failures) over `seeds`; a failure names its seed. With `first`, stop
     at the first failing seed: a mutant test asks only whether any seed catches it. `soft`:
     soft-delete mode on both folds (delete rows carry values)."""
@@ -460,7 +465,7 @@ PLAN_MUTANTS = {
 def test_a_fold_mutant_is_caught(name):
     mutate = FOLD_MUTANTS[name]
     _, failures = differential(
-        range(SEEDS), fold=lambda *a: mutate(sql_fold.fold_sql(*a)), first=True
+        range(SEEDS), fold=lambda *a: mutate(sql_fold.fold_sql(*a, kind="postgres")), first=True
     )
     assert failures, f"fold mutant {name} survived {SEEDS} seeds"
 
@@ -469,7 +474,10 @@ def test_a_fold_mutant_is_caught(name):
 def test_a_soft_fold_mutant_is_caught(name):
     mutate = SOFT_MUTANTS[name]
     _, failures = differential(
-        range(SEEDS), fold=lambda *a: mutate(sql_fold.fold_sql(*a)), first=True, soft=True
+        range(SEEDS),
+        fold=lambda *a: mutate(sql_fold.fold_sql(*a, kind="postgres")),
+        first=True,
+        soft=True,
     )
     assert failures, f"soft fold mutant {name} survived {SEEDS} seeds"
 

@@ -225,14 +225,14 @@ through kinds.py's factory.
 - `tests/test_type_mapping_fold.py` finds any core lookup without the store's kind, and
   `tests/test_store_kind_sites.py` drives each site with a test-only kind.
 
-**The outside contract.** For a caller outside the package, the frozen 0.4.0 functions keep their signatures:
+**The outside contract.** For a caller outside the package, these are the frozen 0.4.0 functions that take a kind:
 mirror's `canonical_key`, `descriptor_columns`, `kept_dtype`, `reconcile` and `fold`; mirror2's `fold`; sql_fold's
 `float_keys`, `fold_sql` and `source_sql`; and sql_path's `decide` and `SqlImages`.
-- Each takes an optional keyword `kind`. Omitting it (`LEGACY`) gets PostgreSQL's mapping, as in 0.4.0.
-- `core.adapter.mapping(None)` is also PostgreSQL's.
+- Each requires `kind` (since 0.6.0): omitting it, or passing None, raises TypeError. Before 0.6.0 that was
+  PostgreSQL's mapping (0.5 warned); pass `kind="postgres"` for it.
+- `core.adapter.mapping` requires it too.
+- A store's NULL `protocol_v2.source_kind` is still PostgreSQL: its opener reads it so.
 - Core itself always passes the store's kind.
-- Since 0.5.0, an omitted or None `kind` warns (DeprecationWarning, in `core.adapter.mapping`); 0.6.0 makes
-  `kind` required.
 
 ## Conventions every adapter maps into
 
