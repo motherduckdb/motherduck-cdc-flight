@@ -5,9 +5,24 @@ import { PAGE, STATUS } from './theme';
 import { RESULT as SETUP_RESULT } from './setup/text';
 import type { MapColumns } from './model';
 
+/** A rebuild's state in words (action_flight.STATE_WORDS). */
+const STATE_WORDS: Record<string, string> = { queued: 'queued', running: 'running', retry_wait: 'waiting to retry', cancelling: 'being cancelled', blocked: 'blocked' };
+
+/** cancel-rebuilds' facts: how many in each state, and which tables; its scope and the preview's
+ * newest ask are the real run's own business. */
+function cancelFacts(observed: Record<string, unknown>): [string, string][] {
+  const states = Object.entries((observed.states ?? {}) as Record<string, number>);
+  const tables = (observed.tables ?? []) as string[];
+  return [
+    ...(states.length ? [['Rebuilds', states.sort().map(([s, n]) => `${n} ${STATE_WORDS[s] ?? s}`).join(', ')] as [string, string]] : []),
+    ...(tables.length ? [['Tables', tables.join(', ')] as [string, string]] : []),
+  ];
+}
+
 /** `observed` as label/value pairs: keys in words, LSN numbers as X/Y, nested values compact. */
-export function observedFacts(observed: Record<string, unknown> | null): [string, string][] {
+export function observedFacts(observed: Record<string, unknown> | null, action?: ActionName): [string, string][] {
   if (!observed) return [];
+  if (action === 'cancel-rebuilds') return cancelFacts(observed);
   return Object.entries(observed)
     .filter(([, v]) => v !== null && v !== undefined && v !== '')
     .map(([k, v]) => {
@@ -83,7 +98,7 @@ const DONE: Partial<Record<ActionName, string>> = {
   resume: 'Updates to this table have resumed. Changelogs ingested while it was paused are being applied to the replica table in order.',
   retry: 'The failed batch has been retried on the replica table.',
   remove: 'This table has been removed. Changelogs are no longer ingested for it; the replica table is kept as it is.',
-  'cancel-rebuilds': 'The queued rebuilds have been cancelled. A running one stops within a chunk.',
+  'cancel-rebuilds': 'Cancelled. A running rebuild stops within a chunk.',
   quarantine: 'The failed batch has been set aside, and newer changelogs are being applied to the replica table. The batch is a recorded gap until you use the "Resync" action.',
   'start-from-log': 'This table has restarted from the current position in the changelogs. Rows inserted before then aren’t in the replica table.',
   // approved (D): the mapping waits for a separate Retry; a setting applies to later drops

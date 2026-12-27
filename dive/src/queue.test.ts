@@ -1,6 +1,7 @@
 // The queued rebuilds' lines, help, actions and the source's batch progress.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { observedFacts } from './panel.ts';
 import { fixOptions } from './fixes.ts';
 import { batchLine, details, help, type TableRow } from './model.ts';
 
@@ -49,4 +50,9 @@ test('a queued, waiting, running or blocked rebuild offers cancel; a cancelling 
   assert.equal(cancel('cancelling', 'cancelling')?.spec, undefined);
   assert.equal(cancel('cancelling', 'cancelling')?.na, 'This rebuild is already being cancelled.');
   assert.equal(cancel('rebuilding', 'complete'), undefined);
+});
+
+test('a cancel preview shows the counts by state and the tables, nothing internal', () => {
+  const observed = { scope: 'public.a', asked_through: 1798000000000000, states: { retry_wait: 1, queued: 2 }, tables: ['public.a', 'public.b'] };
+  assert.deepEqual(observedFacts(observed, 'cancel-rebuilds'), [['Rebuilds', '2 queued, 1 waiting to retry'], ['Tables', 'public.a, public.b']]);
 });
