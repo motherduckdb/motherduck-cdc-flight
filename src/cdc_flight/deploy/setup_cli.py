@@ -209,10 +209,14 @@ def planned(md, package, version, database="cdc_ops"):
     flight = 'the "Setup" Flight'
     if found.state == inspection.UNKNOWN:
         if found.facts.get("duplicates"):
-            return result(inspection.BLOCKED, f"more than one Flight has {flight}'s name")
+            return result(inspection.BLOCKED, 'more than one Flight is named for "Setup"')
         return result(inspection.UNKNOWN, f"couldn't tell whether {flight} exists")
     if found.state == inspection.ABSENT:
-        return result(inspection.BLOCKED, f"there is no {flight}: create it with `setup bootstrap`")
+        return result(
+            inspection.BLOCKED,
+            'there is no "Setup" Flight: create it with `cdc-flight-deploy setup bootstrap '
+            '--visibility owner|org --confirm "BOOTSTRAP <org>"`',
+        )
     if found.owned is not True:
         return result(inspection.BLOCKED, f"{flight} isn't yours")
     if found.facts.get("registered") is None:
@@ -229,7 +233,11 @@ def planned(md, package, version, database="cdc_ops"):
         return result(inspection.UNKNOWN, f"couldn't compare {flight} ({type(exc).__name__})")
     more = dict(content=deploy_flights.content(desired), before=inspection.before(summary, now))
     if SETUP_STUB.search(now["source_code"]) is None:
-        return result(inspection.BLOCKED, f"the Flight isn't a {flight} build", **more)
+        return result(
+            inspection.BLOCKED,
+            "the Flight under the Setup Flight's name isn't one this tool built",
+            **more,
+        )
     fields = deploy_flights.differences(desired, now)
     if not fields:
         return result(inspection.UNCHANGED, **more)

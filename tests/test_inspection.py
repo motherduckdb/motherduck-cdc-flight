@@ -404,7 +404,7 @@ def test_planned_notifier_never_guesses(tmp_path):
     md.grants[fid] = 1
     md.freeze()
     blocked = dn.planned(md, nf)
-    assert blocked.action == "blocked" and "grantees" in blocked.reason
+    assert blocked.action == "blocked" and "shared with others" in blocked.reason
     md.broken.add(broken)
     assert dn.planned(md, nf).action == "unknown"  # who it serves can't be read
 
@@ -446,3 +446,13 @@ def test_planned_setup_orders_commits_around_releases(live, target, action):
     md.rows.append(registered("*", "setup", fid))
     step = setup_cli.planned(md.freeze(), *target)
     assert step.action == action, step
+
+
+def test_every_refusal_of_the_notifier_plan_has_its_own_words():
+    import inspect
+    import re
+
+    said = re.findall(r'reason=\s*"([^"]+)"', inspect.getsource(dn.plan))
+    assert set(said) == set(dn.PLAN_REFUSALS)
+    for reason in dn.PLAN_REFUSALS.values():
+        assert "--adopt" not in reason and not reason.startswith("it ")

@@ -379,6 +379,18 @@ def problems(found):
     return tuple(out)
 
 
+# plan()'s refusals as the installation's plan says them: its own name the notifier command's
+# flags and a Flight already in the line's subject.
+PLAN_REFUSALS = {
+    "a Flight of that name is someone else's": "the Flight under the notifier's name isn't yours",
+    "you own two Flights of that name": "more than one Flight goes by the notifier's name",
+    "it has grantees (owner-only)": "the notifier Flight is shared with others",
+    "not the notifier build (pass --adopt to take it over)": (
+        "the Flight under the notifier's name isn't a notifier build"
+    ),
+}
+
+
 def planned(md, nf):
     """What applying the notifier file would do (inspection.PlannedStep): plan()'s step, blocked or
     unknown where plan(), which looks by name, can't be trusted. Read only."""
@@ -392,7 +404,7 @@ def planned(md, nf):
     flight = "the notifier Flight"
     if found.state == inspection.UNKNOWN:
         if found.facts.get("duplicates"):
-            return result(inspection.BLOCKED, f"more than one Flight has {flight}'s name")
+            return result(inspection.BLOCKED, "more than one Flight goes by the notifier's name")
         return result(inspection.UNKNOWN, f"couldn't tell whether {flight} exists")
     if found.dependents is None:
         return result(inspection.UNKNOWN, f"couldn't read which sources start {flight}")
@@ -411,7 +423,8 @@ def planned(md, nf):
     except (Exception, SystemExit) as exc:
         return result(inspection.UNKNOWN, f"couldn't plan {flight} ({type(exc).__name__})")
     if step.action == "REFUSE":
-        return result(inspection.BLOCKED, step.reason, content=content, before=state)
+        reason = PLAN_REFUSALS.get(step.reason, "the notifier's own plan refuses it")
+        return result(inspection.BLOCKED, reason, content=content, before=state)
     return result(step.action, content=content, before=state, changes=tuple(step.fields))
 
 
