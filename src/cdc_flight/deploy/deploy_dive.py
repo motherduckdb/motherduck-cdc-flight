@@ -16,17 +16,22 @@ Dive is built for: only that user can act from it, and everyone else sees it rea
 3. creates the Dive, or updates the one with the same title, with the bundled source
    and the share as its only resource.
 
+`inspect` reads what is deployed and returns it as fields, changing nothing
+(dev-docs/dive.md); no command prints it yet.
+
 Making the Dive and the share viewable by the whole org is a separate owner step (docs/dive.md).
 Mirrors motherduckdb/md-migration-assessment's `publish.py` (MD_CREATE_DIVE /
 MD_UPDATE_DIVE_CONTENT by title).
 """
 
 import argparse
+import hashlib
 import json
 import os
 import re
 import sys
 import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from cdc_flight.core.ops import ops, ops_init
@@ -155,6 +160,49 @@ def effective_flights(injected, registered):
     return {source: kinds for source, kinds in out.items() if kinds}
 
 
+def flight_literal(flight):
+    """A Flight id as a SQL literal. Ids come from cdc_ops.flights and from the live Dive's
+    source, and a statement can't take them as parameters: anything but a UUID raises
+    ValueError before a statement is built."""
+    return f"'{uuid.UUID(str(flight))}'::UUID"
+
+
+def flight_record(con, flight):
+    """(owner, current version) of a Flight, or None where MotherDuck lists none."""
+    return con.execute(
+        "SELECT owner_name,current_version "
+        f"FROM MD_GET_FLIGHT(flight_id := {flight_literal(flight)})"
+    ).fetchone()
+
+
+def declared_inputs(con, flight, version):
+    """The config keys a Flight's version declares: the inputs a run of it accepts."""
+    return con.execute(
+        "SELECT map_keys(config) FROM MD_GET_FLIGHT_VERSION("
+        f"flight_id := {flight_literal(flight)}, version_number := {int(version)})"
+    ).fetchone()[0]
+
+
+def other_run_grantees(con, flight, owner):
+    """Who besides `owner` is granted RUN on a Flight."""
+    grants = con.execute(
+        "SELECT grantee_type,grantee_name,privilege "
+        f"FROM MD_LIST_FLIGHT_GRANTEES({flight_literal(flight)})"
+    ).fetchall()
+    return sorted(
+        f"{(kind or '').lower()} {who}"
+        for kind, who, privilege in grants
+        if (privilege or "").lower() == "run"
+        and not ((kind or "").lower() == "user" and who == owner)
+    )
+
+
+def input_differences(command, keys):
+    """(missing, extra): how declared `keys` differ from this release's for `command`."""
+    expected = set(FLIGHT_CONFIG[command])
+    return sorted(expected - set(keys)), sorted(set(keys) - expected)
+
+
 def check_flights(con, flights, owner):
     """Each Flight exists, is `owner`'s, declares exactly its kind's inputs, and is
     runnable by its owner only: actions are owner-only, enforced by RUN, so a RUN grant
@@ -163,34 +211,23 @@ def check_flights(con, flights, owner):
     for source, kinds in flights.items():
         for kind, flight in kinds.items():
             name = f"{source}.{kind}"
-            row = con.execute(
-                f"SELECT owner_name,current_version FROM MD_GET_FLIGHT(flight_id := '{flight}'::UUID)"
-            ).fetchone()
+            try:
+                flight_literal(flight)
+            except ValueError:
+                raise SystemExit(f"{name}: its registered id is not a Flight id") from None
+            row = flight_record(con, flight)
             if row is None:
                 raise SystemExit(f"{name}: no Flight {flight}")
             if row[0] != owner:
                 raise SystemExit(f"{name}: owned by {row[0]!r}, not {owner!r}")
-            keys = con.execute(
-                "SELECT map_keys(config) FROM MD_GET_FLIGHT_VERSION("
-                f"flight_id := '{flight}'::UUID, version_number := {int(row[1])})"
-            ).fetchone()[0]
-            expected = set(FLIGHT_CONFIG[FLIGHT_KINDS[kind]])
-            missing, extra = sorted(expected - set(keys)), sorted(set(keys) - expected)
+            keys = declared_inputs(con, flight, row[1])
+            missing, extra = input_differences(FLIGHT_KINDS[kind], keys)
             if missing or extra:
                 raise SystemExit(
                     f"{name}: declared inputs differ (missing {missing}: an older bundle; "
                     f"extra {extra}: a newer one)"
                 )
-            grants = con.execute(
-                "SELECT grantee_type,grantee_name,privilege "
-                f"FROM MD_LIST_FLIGHT_GRANTEES('{flight}'::UUID)"
-            ).fetchall()
-            others = sorted(
-                f"{(kind_ or '').lower()} {who}"
-                for kind_, who, privilege in grants
-                if (privilege or "").lower() == "run"
-                and not ((kind_ or "").lower() == "user" and who == owner)
-            )
+            others = other_run_grantees(con, flight, owner)
             if others:
                 raise SystemExit(
                     f"{name}: granted RUN to {', '.join(others)}: actions are owner-only; "
@@ -229,6 +266,17 @@ def dive_source(share, path=None):
     if source.count(PLACEHOLDER) != 1:
         raise SystemExit(f"{path} must contain the share placeholder exactly once")
     return source.replace(PLACEHOLDER, share)
+
+
+def render(share, *, owner=None, flights=None):
+    """The Dive source a deploy writes: the bundle over `share`, with the action Flights
+    and the owner a deploy was given."""
+    content = dive_source(share)
+    if flights:
+        content = inject_flights(content, flights)
+    if owner:
+        content = inject_owner(content, owner)
+    return content
 
 
 def create_database(con, database):
@@ -281,6 +329,210 @@ def dive_statements(con, title, content, share):
     ]
 
 
+# ---- inspection: what the Dive is and what it can run now, without changing anything ------
+
+# The org-wide Setup Flight's registry row: the Dive runs it too (dive/src/flights.ts).
+ORG_WIDE, SETUP = "*", "setup"
+# deploy/inspection.py's states, and one more. Not imported: the Setup Flight reaches this module.
+UNKNOWN, ABSENT, PRESENT, AMBIGUOUS = "unknown", "absent", "present", "ambiguous"
+
+
+@dataclass(frozen=True)
+class ActionFlight:
+    """One action Flight the Dive can run. `state`: "present", "absent" (MotherDuck lists
+    none) or "unknown" (it couldn't be read; the fields after it are then None)."""
+
+    command: str
+    flight_id: str
+    mapped_by: str  # "registry" (cdc_ops.flights) or "bundle" (ids injected into the Dive)
+    state: str
+    owner: str | None = None
+    inputs: tuple | None = None  # the action inputs the Flight declares, sorted
+    missing: tuple | None = None  # this release's inputs it doesn't declare
+    extra: tuple | None = None  # inputs it declares that this release doesn't
+    other_run_grantees: tuple | None = None
+
+
+@dataclass(frozen=True)
+class DiveInspection:
+    """The deployed Dive and the action Flights behind it, across every source of the
+    status database. A field is None where it couldn't be read, never a guess. The live
+    share URL is left out of repr: don't print it."""
+
+    state: str  # "present", "absent", "ambiguous" (several of the title) or "unknown"
+    user: str
+    dive_ids: tuple = ()
+    found_by: str = "title"  # a Dive of this title; nothing ties it to this installation
+    owner: str | None = None
+    owner_matches: bool | None = None  # its owner is the expected one (--apply doesn't check)
+    description: str | None = None
+    share: str | None = field(default=None, repr=False)  # the live Dive's `ops` resource
+    live_fingerprint: str | None = None
+    rendered_fingerprint: str | None = None  # what a deploy of this release would write
+    registry: str = UNKNOWN  # cdc_ops.flights: "present", "absent" (no table) or "unknown"
+    bundle_flights: dict | None = None  # the ids injected into the live Dive
+    sources: dict | None = None  # {source: (ActionFlight, ...)}; "*" holds Setup's
+    dropped: tuple | None = None  # sources whose buttons this render would remove
+
+
+def fingerprint(content):
+    return "sha256:" + hashlib.sha256(content.encode("utf-8")).hexdigest()
+
+
+def _is_mapping(value):
+    return (
+        isinstance(value, dict)
+        and bool(value)
+        and all(
+            isinstance(kinds, dict) and set(kinds) <= set(FLIGHT_KINDS) for kinds in value.values()
+        )
+        and all(isinstance(i, str) for kinds in value.values() for i in kinds.values())
+    )
+
+
+def bundle_flights(content):
+    """The action Flights injected into a deployed Dive's source (inject_flights): {} where
+    the placeholder is still there, None where neither can be recognised."""
+    if FLIGHTS_PLACEHOLDER in content:
+        return {}
+    found = []
+    for literal_ in re.findall(r'"\{(?:[^"\\\n]|\\.)*\}"', content):
+        try:
+            value = json.loads(json.loads(literal_))
+        except (ValueError, TypeError):
+            continue
+        if _is_mapping(value):
+            found.append(value)
+    return found[0] if len(found) == 1 else None
+
+
+def registry_rows(con, database):
+    """(state, rows) of `database`.main.flights: (source, command, flight id)."""
+    try:
+        if not con.execute(
+            "SELECT 1 FROM duckdb_databases() WHERE database_name = ?", [database]
+        ).fetchall():
+            return UNKNOWN, None  # not attached: that says nothing about its rows
+        if not con.execute(
+            "SELECT 1 FROM duckdb_tables() WHERE database_name = ? AND schema_name = 'main' "
+            "AND table_name = 'flights'",
+            [database],
+        ).fetchall():
+            return ABSENT, []
+        return PRESENT, con.execute(
+            f"SELECT source_id, command, flight_id FROM {quoted(database)}.main.flights"
+        ).fetchall()
+    except Exception:
+        return UNKNOWN, None
+
+
+def inspect_flight(con, command, flight, mapped_by, owner):
+    try:
+        row = flight_record(con, flight)
+        if row is None:
+            return ActionFlight(command, flight, mapped_by, ABSENT)
+        keys = declared_inputs(con, flight, row[1])
+        missing, extra = input_differences(command, keys)
+        others = other_run_grantees(con, flight, owner)
+    except Exception:
+        return ActionFlight(command, flight, mapped_by, UNKNOWN)
+    return ActionFlight(
+        command,
+        flight,
+        mapped_by,
+        PRESENT,
+        owner=row[0],
+        inputs=tuple(sorted(keys)),
+        missing=tuple(missing),
+        extra=tuple(extra),
+        other_run_grantees=tuple(others),
+    )
+
+
+def _live_dive(con, title):
+    """The DiveInspection fields the deployed Dive titled `title` gives."""
+    try:
+        rows = con.execute(
+            "SELECT id, owner_name, description, current_version FROM MD_LIST_DIVES() "
+            "WHERE title = ?",
+            [title],
+        ).fetchall()
+    except Exception:
+        return {"state": UNKNOWN}
+    ids = tuple(str(row[0]) for row in rows)
+    if len(rows) != 1:
+        return {"state": AMBIGUOUS if rows else ABSENT, "dive_ids": ids}
+    dive, version = literal(ids[0]), int(rows[0][3])
+    out = dict(state=PRESENT, dive_ids=ids, owner=rows[0][1], description=rows[0][2])
+    try:
+        content = con.execute(f"SELECT content FROM MD_GET_DIVE(id := {dive}::UUID)").fetchone()[0]
+        out.update(live_fingerprint=fingerprint(content), bundle_flights=bundle_flights(content))
+    except Exception:
+        pass
+    try:
+        resources = con.execute(
+            "SELECT r.alias, r.url FROM (SELECT unnest(required_resources) AS r "
+            f"FROM MD_GET_DIVE_VERSION(id := {dive}::UUID, version := {version}))"
+        ).fetchall()
+        out["share"] = next((url for alias, url in resources if alias == ALIAS), None)
+    except Exception:
+        pass
+    return out
+
+
+def inspect(con, *, title, database, share, expect_user, flights=None):
+    """Read the deployed Dive and every action Flight it can run. Only SELECTs: nothing is
+    created, attached, updated or run, so `database` must already be attached. `share` and
+    `flights` are what a deploy would be given, for the rendered fingerprint."""
+    user = con.execute("SELECT current_user").fetchone()[0]
+    try:
+        rendered = fingerprint(render(share, owner=expect_user, flights=flights))
+    except SystemExit:  # no bundle in this install
+        rendered = None
+    # MD_LIST_DIVES lists the connected user's own Dives: another user's answer isn't ours
+    if user != expect_user:
+        return DiveInspection(UNKNOWN, user, rendered_fingerprint=rendered)
+    live = _live_dive(con, title)
+    if live.get("owner") is not None:
+        live["owner_matches"] = live["owner"] == expect_user
+    registry, rows = registry_rows(con, database)
+    # an absent Dive injects nothing; an unread one may
+    injected = {} if live["state"] == ABSENT else live.get("bundle_flights")
+    live["bundle_flights"] = injected
+    sources = dropped = None
+    if rows is not None and injected is not None:
+        registered, setup = {}, {}
+        for source, command, flight in rows:
+            if source == ORG_WIDE:
+                if command == SETUP and flight:
+                    setup[SETUP] = str(flight)
+                continue
+            kinds = registered.setdefault(source, {})
+            if command in KIND_OF and flight:
+                kinds[command] = str(flight)
+        sources = {}
+        for source, kinds in {**registered, **({ORG_WIDE: setup} if setup else {})}.items():
+            sources[source] = tuple(
+                inspect_flight(con, command, flight, "registry", expect_user)
+                for command, flight in sorted(kinds.items())
+            )
+        for source, kinds in injected.items():
+            if source not in registered:
+                sources[source] = tuple(
+                    inspect_flight(con, FLIGHT_KINDS[kind], flight, "bundle", expect_user)
+                    for kind, flight in sorted(kinds.items())
+                )
+        dropped = tuple(sorted(set(injected) - set(registered) - set(flights or {})))
+    return DiveInspection(
+        user=user,
+        rendered_fingerprint=rendered,
+        registry=registry,
+        sources=sources,
+        dropped=dropped,
+        **live,
+    )
+
+
 def token():
     value = os.environ.get("MOTHERDUCK_TOKEN") or os.environ.get("motherduck_token")
     if not value:
@@ -318,13 +570,10 @@ def main(argv=None):
     parser.add_argument("--flights", help="JSON: {source: {table_action, table_membership}}")
     parser.add_argument("--apply", action="store_true", help="deploy (only with approval)")
     args = parser.parse_args(argv)
-    content = dive_source(args.share)
+    dive_source(args.share)  # refuses a malformed share or a missing bundle first
     check_share_database(args.share, args.database)
     flights = load_flights(args.flights) if args.flights else None
-    if flights:
-        content = inject_flights(content, flights)
-    if args.expect_user:
-        content = inject_owner(content, args.expect_user)
+    content = render(args.share, owner=args.expect_user, flights=flights)
     if not args.apply:
         print(f"dry run: Dive {args.title!r} over {args.share} as {ALIAS!r}")
         print(f"  {len(content) / 1024:.1f} KB of Dive source, {origin.describe()}")
