@@ -410,6 +410,7 @@ The queue's contract is in [backfill.md](backfill.md#the-backfill-queue).
 | -- | -- |
 | The descriptor, its modes and refusals, and the identity check ([installation.md](installation.md)) | `test_installation_file.py` |
 | `cdc-flight-doctor --installation`: the envelope, source states, exit codes, reads only | `test_installation_doctor.py` |
+| An installation upgrade's plan and digest: what moves the digest, when there is none | `test_installation_plan.py` |
 | The Dive inspection: every source's action mappings and inputs, unknown reads, reads only | `test_dive_inspect.py` |
 
 ## Source DDL matrix
