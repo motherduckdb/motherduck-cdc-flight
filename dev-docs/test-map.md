@@ -400,6 +400,7 @@ The queue's contract is in [backfill.md](backfill.md#the-backfill-queue).
 | Setup's `start` | `test_setup_queue.py` |
 | The `cdc_ops` copy, its alerts and reason codes | `test_ops_queue.py`, `test_alert_view_queue.py`, `test_queue_reasons.py` |
 | Read-only inspection of the Setup and notifier Flights | `test_inspection.py` |
+| The read-only source inventory | `test_source_inventory.py` |
 | Upgrading a busy source to the queue | `test_queue_upgrade.py`, `test_queue_upgrade_append.py` |
 | End to end on a real source | `test_queue_e2e.py` |
 
