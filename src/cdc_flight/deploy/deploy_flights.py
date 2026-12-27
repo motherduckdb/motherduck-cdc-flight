@@ -326,13 +326,17 @@ class Source:
 
     def commands(self):
         """The Flights this source deploys: the pinned release's commands for its type, less
-        the destructive ones when [destructive] enabled = false."""
-        release = manifest.facts(self.package)
-        return [
-            c
-            for c in kind_commands(release, self.kind)
-            if self.destructive or c not in release["destructive"]
-        ]
+        the destructive ones when [destructive] enabled = false. Inspection lists them too, for
+        any pin, so this never refuses: without the release's manifest it names this code's
+        commands (what to look for). Rendering one (desired) still refuses."""
+        try:
+            release = manifest.facts(self.package)
+        except manifest.UnknownRelease:
+            allowed, destructive = kinds.get(self.kind).commands, self.spec.destructive
+            listed = [c for c in ORDER if c in allowed]
+        else:
+            listed, destructive = kind_commands(release, self.kind), release["destructive"]
+        return [c for c in listed if self.destructive or c not in destructive]
 
 
 def _of_kind(release, key, kind, running):
