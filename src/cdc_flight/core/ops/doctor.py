@@ -41,7 +41,7 @@ RUN_REASONS = {
     "trigger_failed": ("it couldn't start the next run", True),
     "busy": ("another run held a lease, or a write conflicted", True),
     "fence_lost": ("another run took over", True),
-    "infra": ("the database or the connection to it failed", True),
+    "infra": ("MotherDuck or the source database, or the connection to it, failed", True),
     "generation_failed": ("the copy failed", False),
     "refused": ("the table can't be copied as it is", False),
     "config": ("a setting is wrong", False),

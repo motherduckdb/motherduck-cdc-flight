@@ -646,7 +646,7 @@ def test_the_queue_lists_live_requests_blocked_first(db):
     [
         (
             "infra",
-            ": the database or the connection to it failed",
+            ": MotherDuck or the source database, or the connection to it, failed",
             "a later run may succeed; if it fails again, ",
         ),
         ("config", ": a setting is wrong", ""),
