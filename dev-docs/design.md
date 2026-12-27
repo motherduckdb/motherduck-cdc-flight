@@ -22,7 +22,7 @@ Goals:
 * Log-based capture via pgoutput; freshness measured in minutes.
 * Initial load and per-table resync that can span multiple Flight runs.
 * Exactly-once effect on each mirror table at its advertised boundary; at-least-once into the change log with deduplication by event identity.
-* Additive schema evolution (new columns) handled automatically; everything else surfaced as an error, never guessed.
+* Schema changes that keep every stored value are handled automatically (docs/tables.md, "Source DDL"); everything else is surfaced as an error, never guessed.
 * Bounded storage on both sides: WAL on the source, change log on MotherDuck.
 * A fallback mode (watermark or xmin polling, from the cookbook Flight) for sources where the DBA will not enable wal_level = logical; designed for, deferred past v1.
 * Runs entirely on a customer's MotherDuck account; no infrastructure outside MotherDuck and Postgres.
@@ -32,7 +32,7 @@ Non-goals for v1:
 * Sub-minute latency or a long-lived streaming process.
 * Per-chunk correctness during a backfill (per-chunk watermarks). A table is published only after its catch-up through an end marker completes.
 * UPDATE and DELETE on tables without a primary key or replica identity index. Such a table is captured insert-only (append mode): an UPDATE holds it, and a DELETE holds it unless `ignore_deletes` is set.
-* DDL beyond ADD COLUMN: renames, drops, type changes and primary-key changes require an operator action.
+* DDL beyond what docs/tables.md, "Source DDL", applies by itself (ADD COLUMN, a dropped column, an in-place type widening, a rename within a schema and type changes that keep the mirror's values): primary-key changes and other type changes require an operator action.
 * Cross-table transaction consistency: the guarantee is per table. Multiple consumers of one slot, or multiple slots per source database.
 * Sources other than PostgreSQL 13+ (10 to 12 are possible but lose partitioned-table publication and schema-level publications).
 
@@ -83,6 +83,7 @@ flowchart LR
     AP["Apply<br/>chained + safety cron<br/>normalize, MERGE"]
     CP["Compaction<br/>daily, consumer pins"]
     ACT["Action Flights, owner-only<br/>table action · membership · quarantine · epoch · delete source"]
+    SET["Setup<br/>one per organization"]
   end
   subgraph INT["cdc_internal"]
     LOG[("frames_v2_&lt;ingestion day&gt;<br/>append-only, sealed")]
@@ -91,6 +92,7 @@ flowchart LR
   subgraph MIR["&lt;source&gt;_mirror"]
     MT[("mirror tables + generations")]
     ACK[("apply_checkpoint · fencing")]
+    Q[("rebuild queue (_cdc)")]
   end
   subgraph OPS["cdc_ops"]
     ST[("runs · errors · derived status")]
@@ -111,11 +113,16 @@ flowchart LR
   ING -- "MD_RUN_FLIGHT" --> AP
   PRE -.-> META
   ACT -.-> META
-  ACT -- "resync" --> BF
+  ACT -- "resync, first copy: queue" --> Q
+  SET -- "start: queue" --> Q
+  ACT -- "start a worker" --> BF
+  SET -- "start a worker" --> BF
+  AP -- "wake a worker when one is due" --> BF
+  BF -- "claim" --> Q
   ACT -- "advance / drop slot" --> WAL
   DIVE -- "config" --> ACT
   ST --> DIVE
-  BF -- "self re-trigger" --> BF
+  BF -- "self re-trigger, another worker" --> BF
 ```
 
 The top row is the steady-state path: Postgres streams decoded changes to the Ingest Flight, which appends them to per-day change-log tables; the Apply Flight merges complete transactions into mirror tables. Backfill writes into the same log and publishes a generation only after catching up to an end marker. Each Flight writes one database per transaction, the internal CDC database or a source's mirror database; the Dive reads derived status through a share and starts action Flights with validated config. Compaction removes only sealed day tables below every retention pin.
@@ -130,7 +137,7 @@ Validates a source before anything is created and writes its result and warnings
 
 ### Backfill Flight (on demand, chunked, resumable)
 
-Each backfill is a generation. It refuses to start unless an ingestion checkpoint exists. It records the current committed ingestion boundary L as its pin, creates a fresh staging table `<table>__gen_<id>` in the mirror database with the source's current key as its PRIMARY KEY, and reads the table in key-range chunks (WHERE ROW(key) > ROW(last) ORDER BY key LIMIT n, bounded by rows and bytes). Each chunk is inserted directly into staging and committed together with its resume key, so a run killed by the timeout redoes at most one chunk. Snapshot rows never enter the change log. Before every chunk, and again once the end marker is durable, it checks that the source columns and key still match the generation, and fails the generation if they don't. After the last chunk it writes a unique marker to the heartbeat table and waits for ingest to commit that transaction, whose end LSN is H. It then folds the logged changes with commit LSN in [L, H) into staging, and publishes the generation atomically with the apply checkpoint at H. Generation states: snapshotting, catching_up, then published (later replaced), failed or abandoned. Multi-run backfills resume unattended: the Flight re-triggers itself with MD_RUN_FLIGHT until the generation is published.
+Each backfill is a generation. It refuses to start unless an ingestion checkpoint exists. It records the current committed ingestion boundary L as its pin, creates a fresh staging table `<table>__gen_<id>` in the mirror database with the source's current key as its PRIMARY KEY, and reads the table in key-range chunks (WHERE ROW(key) > ROW(last) ORDER BY key LIMIT n, bounded by rows and bytes). Each chunk is inserted directly into staging and committed together with its resume key, so a run killed by the timeout redoes at most one chunk. Snapshot rows never enter the change log. Before every chunk, and again once the end marker is durable, it checks that the source columns and key still match the generation, and fails the generation if they don't. After the last chunk it writes a unique marker to the heartbeat table and waits for ingest to commit that transaction, whose end LSN is H. It then folds the logged changes with commit LSN in [L, H) into staging, and publishes the generation atomically with the apply checkpoint at H. Generation states: snapshotting, catching_up, then published (later replaced), failed or abandoned. Multi-run backfills resume unattended: the Flight re-triggers itself with MD_RUN_FLIGHT until the generation is published. Rebuilds are asked for through a per-source queue in the mirror database ([backfill.md](backfill.md#the-backfill-queue)): a run claims one request, a bounded number run at once, and a run or the next apply run starts another.
 
 ```mermaid
 stateDiagram-v2
@@ -164,7 +171,7 @@ For each live table, apply takes the table's fencing token and selects contiguou
 units above its checkpoint through the captured high. It reads only the frame days those
 units touch. Checkpoints and poison holds stay on whole-unit boundaries.
 
-Apply handles additive schema changes and supported isolated column drops. The dropped-column
+Apply handles additive schema changes, supported isolated column drops, in-place type widenings and followed renames. The dropped-column
 setting controls whether to retire or remove an eligible column. Incompatible changes can
 hold the table at `needs_action`. The fold builds row images in commit order from partial
 updates, keeping unchanged TOAST, SQL NULL and absent cells distinct. A changed key becomes a
@@ -189,20 +196,20 @@ docs/operations.md, "Action Flights", has the inputs and refusals.
 
 | Action Flight | Actions | Guard |
 | :---- | :---- | :---- |
-| table-action | pause, resume, retry, resync, resync-all, start-snapshot, start-from-log (append tables), accept-types, compact-now | The table's expected state; resyncs start the backfill Flight, whose run takes the generation lease |
-| table-membership | add (keyed or append), remove | Holds the source's PostgreSQL secret (as epoch and delete-source do; table-action and quarantine never do); never alters the publication |
+| table-action | pause, resume, retry, resync, resync-all, cancel-rebuilds, start-snapshot, start-from-log (append tables), accept-types, map-columns, compact-now, and per-table settings | The table's expected state; rebuilds are queued and a backfill run is started, which takes the generation lease |
+| table-membership | add (keyed or append), remove, exclude-columns, follow-rename (started by apply) | Holds the source's PostgreSQL secret (as epoch and delete-source do; table-action and quarantine never do); never alters the publication |
 | quarantine | Skips one whole unit for one table's generation and records the gap | Apply lease for that table; the unit named in the confirmation |
 | epoch | recover-slot (a lost, missing or ahead slot), skip-to-lsn; both begin a new source epoch, and every table needs a resync | Exclusive ingest lease |
 | delete-source | Drops the slot, publication and heartbeat; marks the source deleted, for good. Mirrors and the log are kept | The one action that drops the slot |
 
 ### Operations Dive
 
-Reads cdc_ops, cdc_internal and the mirrors through shares; read-only for every viewer but the owner. Screens
+Reads a share of cdc_ops only (docs/dive.md, "Data access"), never cdc_internal or the mirrors; read-only for every viewer but the owner. Screens
 (docs/dive.md): an overview of sources and tables, problems first; a source page with the pipeline, slots and
 retained WAL, retention pins and the setup check; a table drawer with status, fix options, backfill progress,
 gaps and quarantines, and action history; read replica and PostgreSQL TLS cards. The owner runs the action
-Flights from it. It is not an alerting channel: it warns when ingest hasn't succeeded for a while, but no
-Flight pushes alerts (a notifier is deferred).
+Flights from it. It is not an alerting channel: it warns when ingest hasn't succeeded for a while; the optional
+notifier Flight pushes alerts (docs/alerting.md).
 
 ## Data model
 
@@ -245,6 +252,7 @@ Typed columns from the Relation message plus _cdc_commit_lsn and _cdc_updated_at
 | tables, key_changes | log source schema | Membership and deferred ordered key activation at verified complete cuts |
 | retention, retention_pins | log source schema | Strict floor and guarded consumer/generation pins |
 | apply_state, generations, backfills, quarantine, previews | mirror _cdc schema | Per-table fencing/checkpoint, resumable snapshot publication and whole-unit action confirmations |
+| backfill_requests, backfill_batches, backfill_queue, backfill_wake | mirror _cdc schema | The rebuild queue: one live request per table, the batches asked together, the row that guards a claim, and apply's wake back-off |
 | status/run/audit tables | ops | Derived status, v2 unit/partial fields and leased conflict outcomes; never correctness authority |
 
 The log append, ledgers and ingest checkpoint commit in ONE log transaction. MERGE
@@ -349,16 +357,17 @@ runbooks: [docs/read-replica.md](../docs/read-replica.md). The design:
 
 ## Schema evolution and type mapping
 
-Additive change is automatic; every other transition is unsupported, detected, and surfaced for action. Each event carries the schema_version it was decoded under, so a batch that spans a Relation change applies correctly.
+Changes that keep every stored value are applied; every other transition is unsupported, detected, and surfaced for action. Each event carries the schema_version it was decoded under, so a batch that spans a Relation change applies correctly.
 
 ### DDL support matrix
 
 The matrix, as tested, is in docs/tables.md, "Source DDL": what each kind of source DDL does to its table, and
 what the operator does. Its tests are listed in dev-docs/test-map.md, "Source DDL matrix". In short: ADD
-COLUMN is applied; ADD COLUMN … DEFAULT on existing rows writes no WAL, so ingest's catalog check holds the
-table for a resync, as it does for a primary key change and ATTACH/DETACH PARTITION; a type change,
-RENAME COLUMN or DROP COLUMN holds it `needs_action`; TRUNCATE holds it `needs_resync`; a dropped, renamed or
-replaced table holds alone while the rest of the source runs. The mirror column is never widened in place.
+COLUMN, a column dropped on its own, an in-place type widening, a type change that keeps the mirror's values
+and a table rename within a schema are applied; ADD COLUMN … DEFAULT on existing rows writes no WAL, so
+ingest's catalog check holds the table for a resync, as it does for a primary key change and ATTACH/DETACH
+PARTITION; other type changes and RENAME COLUMN hold it `needs_action`; TRUNCATE holds it `needs_resync`; a
+dropped or replaced table, or a rename that can't be followed, holds alone while the rest of the source runs.
 
 ### Type mapping
 
@@ -400,14 +409,14 @@ Most production failures of Postgres CDC are on the source, not the destination.
 | Slot invalidation | pg_replication_slots.wal_status = 'lost' | Connect error; wal_status check each run | source_epoch increments; every table moves to needs_resync; new generations are built |
 | Connection poolers | PgBouncer / Supavisor do not speak the replication protocol | Preflight rejects pooler hosts and ports (6432, 6543) | Direct host only; IPv4 required |
 | Egress allowlisting | Customer firewall blocks the Flight | Preflight can't connect | Two fixed IPs per MotherDuck region |
-| TOAST | Unchanged large values are omitted from updates, distinct from SQL NULL | Preflight rejects a table with TOAST-able columns unless REPLICA IDENTITY FULL is set | FULL is required on such tables; normalization still tags unchanged, null and absent separately and folds partial updates in order, proven against protocol fixtures |
+| TOAST | Unchanged large values are omitted from updates, distinct from SQL NULL | Apply holds a table whose primary-key update leaves a large value unchanged (`key_change_ambiguous`) | The default replica identity is enough: apply fills unchanged values from the replica's row. REPLICA IDENTITY FULL avoids that hold; normalization still tags unchanged, null and absent separately |
 | Keyless tables | Publishing UPDATE or DELETE for a table without replica identity makes those statements fail on the source itself | Preflight | Insert-only capture (append mode): the DBA sets REPLICA IDENTITY FULL so the source accepts UPDATE and DELETE; an UPDATE holds the table, a DELETE holds it unless `ignore_deletes` is set |
 | Overlapping runs | Two ingest runs on one slot; a stale worker resumes after its lease expired | Fencing token; Postgres slot is active | Monotonic token validated in every mutation in the same transaction; a stale worker cannot commit |
 | Poison transaction | A change apply cannot load (type change, NOT NULL, bad value) | Table in needs_action with the transaction identified | Repair and retry from the retained log, quarantine its whole unit with a recorded gap, or resync. Never fixed by advancing the Postgres slot |
 | Change log growth | Unbounded if compaction is off, or pinned forever by a paused table | frame_partitions_v2 charged bytes per day and retention pins in the Dive | Daily compaction with consumer pins and a storage budget; drop whole sealed days; expired consumers move to needs_resync |
 | Large transactions | One transaction exceeds batch, memory or runtime bounds | Unit incomplete at run end; repeated restart of the same transaction | Spool bounded in-memory Arrow chunks; apply only complete units; a transaction cap (1 GiB by default) that stops the source at that transaction with `needs_action:large_transaction` rather than looping (docs/limits.md) |
 | Operator authority | Every action runs with the Flight owner's credentials; a confirmation dialog is not authorization | Run grant audit | Every action Flight is owner-only (no RUN grants; the Dive deploy refuses one with a grant), and the destructive ones (skip to LSN, delete source) are separate Flights; identifiers are resolved from registered objects, never from free-form input |
-| Alerting | Nobody is watching the Dive when ingest stops | The Dive's time since the last successful ingest run | No pushed alerts: a notifier Flight is deferred |
+| Alerting | Nobody is watching the Dive when ingest stops | The Dive's time since the last successful ingest run; the `alerts` view | The optional notifier Flight pushes alerts (docs/alerting.md) |
 | Read replica capture | Decoding on a read replica needs PostgreSQL 16+ and hot_standby_feedback = on, else catalog vacuum invalidates the slot | Preflight, and the slot's conflict columns each run | Supported; see Replica capture above and docs/read-replica.md |
 
 The runbooks are in docs/runbooks.md: slot invalidated or missing (R1), poison transaction (R2), paused or stalled past retention (R3), and the others.
@@ -420,7 +429,7 @@ cdc_internal, changed by the table-membership Flight or `cdc-flight-tables` (doc
 token TTLs and retry policy are internal. wal_level, max_slot_wal_keep_size, REPLICA IDENTITY FULL and
 max_wal_senders are DBA decisions: preflight reports them rather than offering a toggle.
 
-Not built: history mode, soft delete, per-column exclusion, arbitrary backfill filters, the watermark and
+Not built: history mode, arbitrary backfill filters, the watermark and
 xmin fallback, per-chunk watermarks for backfill finality, source-wide transaction consistency, multi-slot
 sources, and UPDATE and DELETE on keyless tables. Each brings different correctness semantics.
 

@@ -21,7 +21,7 @@ follows each ingest run.
 | Database | What it holds |
 | --- | --- |
 | `cdc_internal` | The change log, one table per source per UTC day, with its checkpoints and retention pins. Shared by every source. |
-| `<source>_mirror` | One typed table per captured source table, kept current by apply, plus apply's own state in its `_cdc` schema. This is the database you query. |
+| `<source>_mirror` | One typed table per captured source table, kept current by apply, plus apply's state and the rebuild queue in its `_cdc` schema. This is the database you query. |
 | `cdc_ops` | Status for the operations Dive: runs, health, held tables. Derived, never authoritative ([operations.md](operations.md)). |
 
 **The Flights:**
@@ -30,7 +30,9 @@ follows each ingest run.
 - **Apply** (chained after ingest, plus a safety schedule) merges the logged changes into the mirror
   tables. It never connects to PostgreSQL.
 - **Backfill** (on demand) loads a table, or reloads it (a resync), from a snapshot, catches it up
-  from the log, and then publishes it in one step. It re-triggers itself until done.
+  from the log, and then publishes it in one step. It re-triggers itself until done. Rebuilds wait
+  in a queue and a few run at a time ([operations.md](operations.md#the-rebuild-queue)); apply
+  starts a run when one is waiting and none is running.
 - **Compaction** (daily) drops whole sealed log days that no table still needs.
 - **Preflight** checks the source before anything is created; the **action Flights** (the "Pause",
   "Resume", "Retry", "Resync", "Quarantine", "Enable", "Remove", "Recover slot" and "Delete source"
@@ -53,6 +55,10 @@ flowchart LR
     PG -->|snapshot| BF[Backfill]
     LOG -->|catch-up| BF
     BF -->|publishes| MIR
+    QUEUE[(rebuild queue<br/>source_mirror)] -->|next rebuild| BF
+    ACT -->|queues a rebuild| QUEUE
+    ACT -->|starts| BF
+    APPLY -->|starts when one is waiting| BF
     COMP[Compaction] -->|drops sealed days| LOG
     ING & APPLY & BF & COMP -.->|status| OPS[(cdc_ops)]
     OPS --> DIVE[Operations Dive]
