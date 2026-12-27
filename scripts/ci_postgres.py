@@ -67,6 +67,8 @@ CORE_NEUTRAL_FILES = {
     CORE / name
     for name in (
         "__init__.py",
+        "backfill/concurrency.py",
+        "backfill/worker.py",
         "actions/__init__.py",
         "actions/action_base.py",
         "actions/action_flight.py",

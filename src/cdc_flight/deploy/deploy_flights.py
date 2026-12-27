@@ -54,6 +54,7 @@ from cdc_flight import alert_rules, delete_source_flight
 from cdc_flight.core import kinds
 from cdc_flight.core.apply import deletes_mode, drop_mode
 from cdc_flight.core.apply import schema_policy as policy
+from cdc_flight.core.backfill import concurrency as slots
 from cdc_flight.core.ops import ops_cleanup
 from cdc_flight.core.runtime import flight_schedules, run_logs
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
@@ -264,6 +265,9 @@ class Source:
     # stubs.
     type_widening: str = "in_place"
     table_renames: str = "follow"
+    # [backfill] concurrency: how many tables the backfill queue rebuilds at once (1 to 4,
+    # default 2; core/backfill/concurrency.py), baked into the backfill stub.
+    concurrency: int = slots.DEFAULT
     # [alerts]: (rule, threshold, enabled, muted_until) rows for cdc_ops.alert_settings; rule
     # '*' carries a source-wide muted_until. Not a Flight setting: no plan or stub changes.
     alerts: tuple = ()
@@ -333,6 +337,7 @@ SCHEMA = {
         "ingest",
         "destructive",
         "apply",
+        "backfill",
         "flights",
         "alerts",
         "logs",
@@ -343,6 +348,7 @@ SCHEMA = {
     "ingest": {"enabled", "schedule"},
     "destructive": {"enabled"},
     "apply": {"dropped_columns", "deletes", "type_widening", "table_renames"},
+    "backfill": {"concurrency"},
     "logs": {"enabled", "days"},
     "ssh": {"host", "port", "user", "host_key", "secret"},
     "flight": {"name", "schedule", "max_runtime_sec", "instance"},
@@ -460,7 +466,8 @@ def load_source_text(file_text, read_ca, *, for_check=False):
     other_kind_keys(raw, kind)
     _keys(raw, SCHEMA[""] | spec.top_level_keys | {kind.section}, "")
     _keys(raw.get(kind.section, {}), spec.section_keys, f"[{kind.section}]")
-    for section in ("secrets", "preflight", "ingest", "destructive", "apply", "logs", "ssh"):
+    sections = ("secrets", "preflight", "ingest", "destructive", "apply", "backfill", "logs", "ssh")
+    for section in sections:
         _keys(raw.get(section, {}), SCHEMA[section], f"[{section}]")
     flights = raw.get("flights", {})
     if isinstance(flights, dict):
@@ -517,6 +524,14 @@ def load_source_text(file_text, read_ca, *, for_check=False):
         if value not in deletes_mode.MODES:
             raise SourceError(f"apply.deletes must be one of {', '.join(deletes_mode.MODES)}")
         return value
+
+    def concurrency(value):
+        if value is None:
+            return slots.DEFAULT
+        try:
+            return slots.check(value)
+        except ValueError as exc:
+            raise SourceError(f"backfill.{exc}") from None
 
     def schema_policy(setting, value):
         if value is None:
@@ -663,6 +678,7 @@ def load_source_text(file_text, read_ca, *, for_check=False):
         destructive=flag(raw.get("destructive", {}).get("enabled"), "destructive.enabled", True),
         dropped_columns=dropped_columns(raw.get("apply", {}).get("dropped_columns")),
         deletes=deletes(raw.get("apply", {}).get("deletes")),
+        concurrency=concurrency(raw.get("backfill", {}).get("concurrency")),
         type_widening=schema_policy(
             policy.TYPE_WIDENING, raw.get("apply", {}).get("type_widening")
         ),
@@ -942,6 +958,7 @@ def desired(src, command, ids, version):
         logs_days=src.baked_logs_days,
         ssh=ssh,
         pg_ca_file=pg_ca_file,
+        concurrency=src.concurrency if command in slots.COMMANDS else None,
         source_kind=src.kind if spec.bake_kind else None,
         kind_lines=spec.bake_lines(src, command) if spec.bake_lines else None,
         connect=spec.connect_for(src, command) if spec.connect_for else None,
