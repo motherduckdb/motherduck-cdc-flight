@@ -1,0 +1,139 @@
+"""The installation upgrade plan and its digest (deploy/installation_plan.py)."""
+
+import dataclasses
+import json
+
+import pytest
+from test_deploy_notifier import FILE, write
+from test_inspection import ReadOnly, deployed_notifier, registered
+
+from cdc_flight.deploy import deploy_notifier, inspection, installation_file, installation_identity
+from cdc_flight.deploy import installation_plan as plans
+
+IDENTITY = installation_identity.Identity("owner", "org-1", "my-org", "us-east-1")
+STEP = inspection.PlannedStep(
+    "update",
+    content="c" * 64,
+    before={"current_version": "3", "fingerprint": "f" * 64},
+    changes=("apply: update source_code",),
+    dependents=(),
+)
+FILE_TEXT = '[installation]\norg = "my-org"\nowner = "owner"\nsources = ["s"]\n'
+FILE_TEXT += '[source.s]\nfile = "s.toml"\n'
+
+
+def installation(tmp_path, extra=""):
+    return installation_file.load_text(FILE_TEXT + extra, str(tmp_path))
+
+
+def managed_notifier(tmp_path, md=None):
+    write(tmp_path, FILE)
+    found = installation(tmp_path, '[notifier]\nmode = "managed"\nfile = "notifier.toml"\n')
+    md = md or ReadOnly()
+    fid = deployed_notifier(md, deploy_notifier.load(found.notifier.file))
+    md.rows = [registered("*", "notify", fid)]
+    return found, md, fid
+
+
+def plan(tmp_path, step=STEP, installed=None, md=None, identity=IDENTITY, version="1.2.3"):
+    installed = installed or installation(tmp_path)
+    shared = plans.shared_steps(md or ReadOnly().freeze(), installed, version, version)
+    return plans.assemble(identity, installed, version, [("s", step, {})], shared)
+
+
+def test_the_encoding_is_pinned():
+    document = {"schema": 1, "b": [1, None], "a": {"é": "x"}}
+    assert plans.encoded(document) == b'{"a":{"\\u00e9":"x"},"b":[1,null],"schema":1}'
+    assert plans.digest(document) == "u1:d63b8a509cb25da95fc524e8232910ac"
+
+
+def test_a_complete_plan_has_a_digest_that_is_stable(tmp_path):
+    first = plan(tmp_path)
+    assert plans.exit_code(first) == 0 and first["digest"].startswith("u1:")
+    assert plan(tmp_path)["digest"] == first["digest"]
+    assert f"installation digest: {first['digest']}" in plans.as_text(first)
+
+
+@pytest.mark.parametrize(
+    "field, value",
+    [
+        ("content", "d" * 64),
+        ("before", {"current_version": "4", "fingerprint": "f" * 64}),
+        ("before", {"current_version": "3", "fingerprint": "e" * 64}),
+        ("action", "unchanged"),
+        ("id", "another"),
+        ("dependents", ("t",)),
+        ("changes", ("apply: update schedule",)),
+    ],
+)
+def test_every_part_of_a_step_moves_the_digest(tmp_path, field, value):
+    changed = dataclasses.replace(STEP, **{field: value})
+    assert plan(tmp_path, changed)["digest"] != plan(tmp_path)["digest"]
+
+
+def test_identity_target_and_modes_move_the_digest(tmp_path):
+    usual = plan(tmp_path)["digest"]
+    moved = dataclasses.replace(IDENTITY, region="eu-central-1")
+    assert plan(tmp_path, identity=moved)["digest"] != usual
+    assert plan(tmp_path, version="1.2.4")["digest"] != usual
+    deferred = installation(tmp_path, '[dive]\nmode = "inspect-only"\n')
+    assert plan(tmp_path, installed=deferred)["digest"] != usual
+
+
+@pytest.mark.parametrize("action, code", [("blocked", 2), ("unknown", 3)])
+def test_a_blocked_or_unknown_step_leaves_nothing_to_approve(tmp_path, action, code):
+    out = plan(tmp_path, inspection.PlannedStep(action, "why"))
+    assert plans.exit_code(out) == code and out["digest"] is None
+    assert "nothing to approve" in plans.as_text(out) and "inspect-only" in plans.as_text(out)
+
+
+def test_a_managed_dive_is_never_covered_yet(tmp_path):
+    dive = '[dive]\nmode = "managed"\ntitle = "t"\nshare = "md:_share/x/y"\n'
+    out = plan(tmp_path, installed=installation(tmp_path, dive))
+    assert plans.exit_code(out) == 3 and out["digest"] is None
+
+
+def test_a_managed_notifier_is_planned_and_its_file_is_bound(tmp_path):
+    installed, md, fid = managed_notifier(tmp_path)
+    md.freeze()
+    out = plan(tmp_path, installed=installed, md=md)
+    (part,) = [p for p in out["shared"] if p["component"] == "notifier"]
+    assert part["action"] == "unchanged" and out["digest"]
+    installed.notifier.file.write_text(installed.notifier.file.read_text() + "# edited\n")
+    assert plan(tmp_path, installed=installed, md=md)["digest"] != out["digest"]
+    for text in (plans.as_text(out), json.dumps(out)):
+        assert not [v for v in (fid, "cdc_alerts", "notifier.toml", "md:_share") if v in text]
+
+
+def test_a_bad_notifier_file_is_unknown_without_its_text(tmp_path):
+    installed, md, _ = managed_notifier(tmp_path)
+    installed.notifier.file.write_text("private-broken =")
+    out = plan(tmp_path, installed=installed, md=md.freeze())
+    assert plans.exit_code(out) == 3
+    assert "private-broken" not in json.dumps(out)
+
+
+def test_an_absent_managed_setup_flight_blocks(tmp_path):
+    out = plan(tmp_path, installed=installation(tmp_path, '[setup]\nmode = "managed"\n'))
+    assert plans.exit_code(out) == 2 and out["digest"] is None
+
+
+def test_the_digest_of_a_known_plan_is_pinned(tmp_path):
+    """The whole input document, so a renamed or added key is noticed: a new PREFIX."""
+    assert plan(tmp_path)["digest"] == "u1:0662b2fd9d8951237b5a4203ca167dec"
+
+
+def test_the_text_says_what_the_file_says_of_a_component(tmp_path):
+    text = plans.as_text(
+        plan(tmp_path, installed=installation(tmp_path, '[dive]\nmode = "absent"\n'))
+    )
+    assert text.startswith("Plan to upgrade owner's installation in my-org to 1.2.3 ")
+    assert "The notifier Flight: left as it is (not in the installation file)" in text
+    assert "The operations Dive: left as it is (marked absent in the installation file)" in text
+
+
+def test_a_source_of_the_file_without_a_step_leaves_nothing_to_approve(tmp_path):
+    installed = installation(tmp_path)
+    out = plans.assemble(IDENTITY, installed, "1.2.3", [], [])
+    assert [(s["source"], s["action"]) for s in out["sources"]] == [("s", "unknown")]
+    assert plans.exit_code(out) == 3 and out["digest"] is None

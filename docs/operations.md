@@ -446,6 +446,10 @@ You can also say what there is besides the sources, in `[setup]`, `[notifier]` a
 ```toml
 [dive]
 mode = "inspect-only"            # or "absent" (there is none), or "managed"
+
+[notifier]
+mode = "managed"
+file = "notifier.toml"           # your notifier file, beside this one
 ```
 
 The command first checks that the token's user, organization and databases are the ones the file

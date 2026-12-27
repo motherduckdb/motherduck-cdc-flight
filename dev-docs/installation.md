@@ -67,7 +67,19 @@ separate and unchanged.
 
 `shared`: Setup and the notifier, when `managed` or `inspect-only`, take their `state` and checks from
 `setup_cli.inspect`/`problems` and `deploy_notifier.inspect`/`problems` (the notifier file is compared when
-`file` is given); listed but `absent` is a `decision` problem. The Dive is `unchecked` until it has the same.
+`file` is given); listed but not found is a `decision` problem. The Dive is `unchecked` until it has the same.
 
 Its tests run on a connection that executes only single SELECTs naming an allowed `md_` function
 (`tests/readonly_connection.py`), since a SELECT can start a Flight.
+
+## The upgrade plan (no command yet)
+
+`deploy/installation_plan.py` puts each component's planned step (`inspection.PlannedStep`, from that
+component's own read-only planner) in one envelope. The approval digest covers the identity (org id,
+region, user), the two database names, the target release, each shared component's mode and, per step,
+its action, the content the tool would deploy, the live state before, ids, dependents, changes and the
+inputs the step doesn't hold (the notifier file, Setup's visibility). The tool's own version is not an
+input: a tool that renders the same bytes keeps the digest. There is a digest only when no step is
+blocked or unknown; a `managed` component without a planner is unknown. The input is UTF-8 JSON with
+sorted keys, no spaces and ASCII escapes, pinned by a golden; a change to it is a new `u1:` prefix.
+Exit codes: 0 complete, 2 blocked, 3 unknown.
