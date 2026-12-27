@@ -439,7 +439,7 @@ owner = "owner@example.com"      # the MotherDuck user who owns the Flights
 sources = ["orders", "billing"]
 ```
 
-Optional keys are `region`, `database` and `ops_database`. It holds names only, never a password or
+`SELECT org_name, username FROM md_user_info()` shows what to put for `org` and `owner`. Optional keys are `region`, `database` and `ops_database`. It holds names only, never a password or
 token; [the installation file's keys](../dev-docs/installation.md#the-descriptor) are all listed there.
 You can also say what there is besides the sources, in `[setup]`, `[notifier]` and `[dive]` tables:
 

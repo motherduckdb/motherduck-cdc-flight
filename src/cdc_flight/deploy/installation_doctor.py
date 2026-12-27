@@ -1,6 +1,8 @@
 """`cdc-flight-doctor --installation`'s report: the identity check, then each source the
 descriptor lists through doctor.diagnose, as one envelope with its own version
-(dev-docs/installation.md). Reads only; no value from the descriptor but source ids is printed."""
+(dev-docs/installation.md). Reads only. From the file it prints source ids and, once the
+connection matches them, the org and user; doctor's summaries can name the two databases. No
+other value of the file, and no path, share or title, is printed."""
 
 import json
 
@@ -124,7 +126,11 @@ def source_report(con, source, installation):
                 )
             ]
         else:
-            state = "deleted" if deleted else "present" if known else "unknown"
+            # Unread deletion records: a source seen elsewhere may have been deleted.
+            no_record = any(
+                u.startswith(("deleted_sources ", "ingest_status ")) for u in unreadable
+            )
+            state = "deleted" if deleted else "present" if known and not no_record else "unknown"
             checks = doctor.diagnose(con, source, database, ops_database)
     except doctor.ReadOnlyError:
         raise
@@ -236,6 +242,10 @@ def command(path, as_json):
         out = report(con, described)
     except installation_identity.IdentityError as exc:
         raise SystemExit(f"cdc-flight-doctor: {exc}") from None
+    except Exception as exc:  # the type only: a message can name a connection
+        raise SystemExit(
+            f"cdc-flight-doctor: could not check the installation ({type(exc).__name__})"
+        ) from None
     finally:
         con.close()
     print(json.dumps(out, default=str) if as_json else as_text(out))

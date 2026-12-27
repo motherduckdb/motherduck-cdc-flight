@@ -212,3 +212,56 @@ def test_the_doctor_alone_imports_no_deploy_code():
         check=True,
     )
     assert loaded.stdout.strip() == "[]"
+
+
+@pytest.mark.parametrize("table", ["deleted_sources", "ingest_status"])
+def test_an_unread_deletion_record_is_never_present(seen, monkeypatch, table):
+    real = doctor.Source.rows
+
+    def rows(self, name, *args, **kwargs):
+        if name == table:
+            raise duckdb.IOException("x")
+        return real(self, name, *args, **kwargs)
+
+    monkeypatch.setattr(doctor.Source, "rows", rows)
+    (source,) = report.report(seen, installation())["sources"]
+    assert source["state"] == "unknown"
+
+
+def run_command(tmp_path, monkeypatch, execute, text=DESCRIPTOR):
+    path = tmp_path / "production.toml"
+    path.write_text(text)
+    monkeypatch.setenv("MOTHERDUCK_TOKEN", "x" * 20)
+
+    class Kept:
+        def close(self):
+            pass
+
+    Kept.execute = staticmethod(execute)
+    monkeypatch.setattr(doctor_cli, "connect", lambda *names: Kept())
+    with pytest.raises(SystemExit) as done:
+        report.main(["--installation", str(path)])
+    return done.value
+
+
+def test_each_source_has_its_mirror_attached(tmp_path, monkeypatch, seen):
+    attached = []
+
+    def execute(sql, params=()):
+        if sql.startswith("ATTACH "):
+            attached.append(sql)
+            return None
+        return seen.execute(sql, params)
+
+    two = DESCRIPTOR.replace('["s"]', '["s", "other"]')
+    run_command(tmp_path, monkeypatch, execute, two)
+    # the first source's mirror is connect()'s; the rest are attached here
+    assert attached == ["ATTACH IF NOT EXISTS 'md:other_mirror' AS \"other_mirror\""]
+
+
+def test_a_failed_identity_read_names_only_its_type(tmp_path, monkeypatch):
+    def execute(sql, params=()):
+        raise duckdb.IOException("private-share-ref")
+
+    stopped = run_command(tmp_path, monkeypatch, execute)
+    assert "IOException" in str(stopped) and "private-share-ref" not in str(stopped)
