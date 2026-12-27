@@ -6,9 +6,9 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 ## Unreleased
 
 - **The Flight charts show the rebuild queue**: claiming and settling requests in the "backfill" chart, apply's wake,
-  storing and cancelling requests in the action charts, and the "Setup" Flight's "draft" and "start" actions, which its
-  chart didn't have. Charts only: no Flight behaves differently. A deploy plan shows `update: chart` for the Flights
-  whose chart changed.
+  storing and cancelling requests in the action charts, and the "Setup" Flight's "draft" step and "Plan and start"
+  action, which its chart didn't have. Charts only: no Flight behaves differently. A deploy plan shows `update: chart`
+  for the Flights whose chart changed.
 
 ## 0.6.0
 

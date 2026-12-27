@@ -16,6 +16,6 @@ flowchart TD
   outcome -->|failed| done
   outcome -->|stopped| done
   done --> settle[On the rebuild queue, settle the request: complete, blocked or retry later]:::load
-  claim --> another[Start another backfill Flight run if a slot is free and a request waits]:::flight
+  claim --> another[Start another backfill Flight run if a request waits and the source can run another backfill]:::flight
   settle --> another
   class scan fraction

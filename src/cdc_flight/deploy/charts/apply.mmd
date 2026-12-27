@@ -9,7 +9,7 @@ flowchart TD
   state -->|not_configured| omitted(Registered, left out by CDC_TABLES):::transform
   state -->|paused| paused(Paused by an operator):::transform
   table --> close[On the rebuild queue, after the status report: close blocked requests that are over]:::load
-  close --> wake[Start a backfill Flight run if one is due]:::flight
+  close --> wake[Start a backfill Flight run if a rebuild is waiting and none is running]:::flight
   wake --> project[Copy the rebuild queue to the operations database]:::load
   class table,state fanout
   class current,nogen,resync,action,missing,omitted,paused fanout
