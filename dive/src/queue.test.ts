@@ -59,7 +59,7 @@ test('a cancel preview shows the counts by state and the tables, nothing interna
 
 test('resync-all shows the Flight’s own text, which says what this source’s release does', () => {
   assert.ok(VERBATIM.includes('resync-all'));
-  assert.deepEqual(observedFacts({ needs_resync: [7, 9] }, 'resync-all'), [['Tables that need a resync', '2']]);
+  assert.deepEqual(observedFacts({ needs_resync: [7, 9] }, 'resync-all'), [['Tables it can resync', '2']]);
   const phase = (detail: string, remaining: number | null) =>
     ({ kind: 'finished', step: 'run', outcome: 'done', result: { status: 'done', detail, remaining, triggered: 'backfill run 3' } }) as never;
   const spec = { action: 'resync-all' as const, verb: 'resync' };

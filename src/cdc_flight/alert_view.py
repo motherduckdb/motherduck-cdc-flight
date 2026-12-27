@@ -84,7 +84,8 @@ FEEDBACK_OFF = (
 # new_epoch's and recovery_stuck's next step.
 RECOVERY_ACTION = (
     'follow the recovery in the operations Dive; its "Resync next queued table" action rebuilds '
-    "the next one, or with the rebuild queue queues them all"
+    "the next one, or with the rebuild queue queues them all, "
+    "except insert-only ones"
 )
 FEEDBACK_ACTION = (
     "turn hot_standby_feedback back on in the read replica's parameter group (it applies without "

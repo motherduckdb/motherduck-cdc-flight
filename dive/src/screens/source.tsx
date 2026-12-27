@@ -580,6 +580,6 @@ function QueueCard({ source, line }: { source: string; line: string }) {
 }
 
 /** The Recovery panel's "Resync next queued table" and the retention card's "Compact now". */
-export const resyncNextSpec = (source: string): ActionSpec => ({ source, action: 'resync-all', verb: 'resync', target: source, would: 'Rebuild tables that need a resync from fresh snapshots. Without the rebuild queue, one use rebuilds the table held longest; with it, one use queues them all.', inputs: {} });
+export const resyncNextSpec = (source: string): ActionSpec => ({ source, action: 'resync-all', verb: 'resync', target: source, would: 'Rebuild tables that need a resync from fresh snapshots. Without the rebuild queue, one use rebuilds the table held longest; with it, one use queues them all, except insert-only ones.', inputs: {} });
 export const cancelAllSpec = (source: string): ActionSpec => ({ source, action: 'cancel-rebuilds', verb: 'cancel', target: source, would: 'Cancel every queued rebuild of this source: the ones queued, waiting to retry, blocked or running. Rows they have copied are thrown away. Replica tables that already exist keep their data, a table in its first copy is left with no replica table, and a table that needs a resync still needs one.', inputs: {} });
 export const compactSpec = (source: string): ActionSpec => ({ source, action: 'compact-now', verb: 'compaction', target: 'change log', would: 'Compact the change log in MotherDuck now, with the owner’s settings.', inputs: {} });

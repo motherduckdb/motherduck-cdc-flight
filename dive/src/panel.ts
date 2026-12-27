@@ -24,7 +24,7 @@ export function observedFacts(observed: Record<string, unknown> | null, action?:
   if (!observed) return [];
   if (action === 'cancel-rebuilds') return cancelFacts(observed);
   // resync-all observes relation ids: the count says it (the preview's text names the tables)
-  if (action === 'resync-all') return [['Tables that need a resync', String(((observed.needs_resync ?? []) as unknown[]).length)]];
+  if (action === 'resync-all') return [['Tables it can resync', String(((observed.needs_resync ?? []) as unknown[]).length)]];
   return Object.entries(observed)
     .filter(([, v]) => v !== null && v !== undefined && v !== '')
     .map(([k, v]) => {
@@ -87,7 +87,7 @@ export const resultNameOf = (spec: { action: ActionName; title?: string }) => {
 export const RUNNING: Record<ActionName, string> = {
   pause: 'Pausing table sync', resume: 'Resuming table sync', retry: 'Retrying table sync', resync: 'Resyncing table',
   'start-from-log': 'Starting table from the changelogs', 'map-columns': 'Resolving missing columns',
-  'set-dropped-columns': 'Changing the dropped-columns setting', 'set-deletes': 'Changing delete handling', 'resync-all': 'Resyncing queued tables', 'cancel-rebuilds': 'Cancelling queued rebuilds', 'compact-now': 'Compacting change log',
+  'set-dropped-columns': 'Changing the dropped-columns setting', 'set-deletes': 'Changing delete handling', 'resync-all': 'Resyncing tables that need it', 'cancel-rebuilds': 'Cancelling queued rebuilds', 'compact-now': 'Compacting change log',
   'exclude-columns': 'Changing excluded columns',
   add: 'Enabling table', remove: 'Removing table', quarantine: 'Quarantining batch', 'recover-slot': 'Recovering slot',
   'skip-to-lsn': 'Skipping to LSN', 'delete-source': 'Deleting source',
