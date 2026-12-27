@@ -16,7 +16,7 @@ export const NO_FLIGHTS = 'No source has action Flights yet, so there is no guid
 
 /** What the package line on the Overview and Source pages says. */
 export const PACKAGES_HELP =
-  '“Available” is the newest package reported by PyPI. “Registered” shows the packages recorded for this source; it is the deployment’s record, not a check of the live Flights. “Mixed” means the Flights report different packages.';
+  '“Available” is the newest package reported by PyPI. “Registered” shows the packages recorded for this source; it is the deployment’s record, not a check of the live Flights. “Mixed” means the Flights are recorded with different packages.';
 
 const meaning = (kind: string, capture_mode: string | null = null) => help({ kind, capture_mode } as TableRow);
 

@@ -110,7 +110,7 @@ The Source page shows **Registered package** and its version when every Flight r
 same one, **Mixed packages** with each package's Flights when they differ, and **Registered
 package unknown** when none records a version. When a newer release is available, the version
 link opens that release’s PyPI page; ‘How to upgrade’ opens the [upgrade guide](upgrading.md)
-then, and whenever the packages are mixed. The Overview card says the same in short.
+then, and whenever the packages are mixed. The Overview card shows only "mixed packages" and the newer release.
 
 - This is the deployment's record, not a check of the live Flights: an upgrade interrupted
   before it was recorded still shows the old packages.
