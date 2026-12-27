@@ -80,7 +80,8 @@ just like a still-active lease.
 - **ALTER COLUMN TYPE is resolved by the "Resync" action,** or, when the source type changed but
   no value did, by the "Confirm type change" action (a dry run, then its typed confirmation; no
   Dive button yet: ask the agent, or run `cdc-flight-tables accept-types`).
-  Widening the mirror column in place isn't supported.
+  Some type widenings need neither: the mirror column changes type in place
+  ([tables.md](tables.md#source-ddl)).
 - **Some DDL writes no logical changes for existing rows.** The catalog checks hold most of
   it ([tables.md](tables.md#source-ddl)). What they don't see, the table keeps reading caught
   up, and its mirror differs until a resync:
@@ -111,7 +112,8 @@ just like a still-active lease.
   warning). The "Resync" action fixes it.
 - **Neither table command alters the publication.** The DBA adds or removes tables
   there; a table missing from it is refused (by the "Enable" action) or held (`unpublished`).
-- **Deletes are hard deletes** in the mirror; there is no soft-delete mode.
+- **Deletes are hard deletes** in the mirror unless the source or table uses soft deletes
+  ([tables.md](tables.md#soft-deletes)).
 - **Primary-key updates under the default replica identity:** an update that changes a row's primary key while
   leaving one of its large (TOASTed) values unchanged holds the table (`key_change_ambiguous`), and a resync
   running at that moment fails and has to be started again. Tables whose primary keys change should use
@@ -121,6 +123,10 @@ just like a still-active lease.
 
 ## Backfill
 
+- **Rebuilds run a few at a time.** On a source with the
+  [rebuild queue](operations.md#the-rebuild-queue), two run at once unless `[backfill]
+  concurrency` in the deploy file says otherwise (1 to 4), and only one of them can be the copy
+  of an insert-only table. The rest wait in the queue.
 - **DDL during a backfill.** Staging columns come from the catalog when the
   generation starts. A logged schema version during the backfill that lacks one of those
   columns fails the generation, because a column added before the start cannot

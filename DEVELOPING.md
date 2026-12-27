@@ -56,7 +56,9 @@ both folds, and the differential tests hold the two folds equal; the format-2 go
 
 - A fence must change the value it guards; DuckDB can report an affected row for an unchanged-value
   UPDATE without a conflicting write ([dev-docs/invariants.md](dev-docs/invariants.md)).
-- Each `cdc_ops` table has one writer, and a status write is best effort: it never fails a run
+- Each `cdc_ops` status table has one writer, except `backfill_requests` (a copy of the rebuild
+  queue, written by whatever changes the queue); `audit` and `run_logs` take rows from several
+  Flights. A status write is best effort: it never fails a run
   ([docs/operations.md](docs/operations.md)).
 - Every INSERT names its columns (`tests/test_insert_columns.py`).
 - Ingest can't be rolled back to a version from before the compaction tables once newer code has run on a store
@@ -153,7 +155,7 @@ the stored config).
 Bump `pyproject.toml`'s version on each release merge; the stub's `EXPECTED_VERSION` is read from the
 pinned commit. Rollback is deploying the previous merged commit. It works only while that commit still
 installs: the commit is reachable (and a private copy's token is valid), so `main` stays protected against
-force-pushes and history rewrites. Until the package is on PyPI, an install failure has no fallback.
+force-pushes and history rewrites.
 
 ## Releasing
 
@@ -230,7 +232,9 @@ Paths are relative to `src/cdc_flight/`. Each module's docstring describes its r
   See [the fold contract](dev-docs/apply.md).
 - **Backfill.** In `core/backfill/`: `backfill.py`, `generations.py`, `append_backfill.py`,
   `standby_backfill.py`, `table_set.py`, `generation_spec.py`, `generation_commands.py`,
-  `generation_spec_text.py`, and `publication_commands.py`.
+  `generation_spec_text.py`, and `publication_commands.py`. The rebuild queue is `queue.py` and
+  `queue_spec.py`, with `worker.py` (one run), `wake.py` (apply's wakeup), `concurrency.py`,
+  `reasons.py` and `step.py`.
   See [backfill generations](dev-docs/backfill.md).
 - **Retention and lifecycle.** `retention.py`, `retention2.py`, `retention_common.py`,
   `compact.py`, and `expiry.py` live in `core/log/`. The lifecycle specs and commands
@@ -243,7 +247,7 @@ Paths are relative to `src/cdc_flight/`. Each module's docstring describes its r
   flat Flight modules are `membership_flight.py`, `epoch_flight.py`, and
   `delete_source_flight.py`.
 - **Operations status.** In `core/ops/`: `ops.py`, `ops_init.py`, `ops_apply.py`,
-  `ops_compact.py`, `hold_codes.py`, and `audits.py`. The flat modules are
+  `ops_compact.py`, `ops_queue.py`, `doctor.py`, `hold_codes.py`, and `audits.py`. The flat modules are
   `ops_schema.py` and `ops_ingest.py`. See also `sources/postgres/source_label.py`
   and `core/apply/attach.py`.
 - **Flights.** `core/runtime/chain.py`, `explain.py`, and `flightlog.py`.
