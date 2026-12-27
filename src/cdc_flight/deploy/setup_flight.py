@@ -545,6 +545,7 @@ def _loaded(draft, *, held=False):
 
     ca_files = draft.get("ca_files") or {}
     real = deploy_flights.load_source_text(draft["toml"], ca_files)
+    _this_release(real.package)
     if not held:
         return draft["toml"], real
     try:
@@ -556,6 +557,19 @@ def _loaded(draft, *, held=False):
     if src.ingest_enabled is not False or same != real:
         raise Refused("the held deploy file differs from the draft's beyond the ingest Flight")
     return text, src
+
+
+def _this_release(package):
+    """Refuse a draft another release made: run() would pin that release in the requirement while
+    the stubs expect this one, so every Flight would refuse to start."""
+    from cdc_flight.deploy import origin
+
+    running = origin.version()
+    if package != running:
+        raise Refused(
+            f'the draft was made for release {package}, and the "Setup" Flight runs {running}: '
+            "run draft and check again, then start's dry run"
+        )
 
 
 def _source_matches(src, source_id):

@@ -2005,3 +2005,29 @@ def test_status_of_a_queued_start_shows_the_requests_and_flags_nothing():
         "failed",
         read_actions.BACKFILL_CANCELLED.format(table="public.orders"),
     )
+
+
+@pytest.mark.parametrize("made_by", ["0.0.1", "99.0.0"])
+def test_a_draft_another_release_made_is_refused(made_by):
+    """An upgraded (or rolled back) Setup Flight: the stored file pins the release that made it,
+    and the stubs would expect this one."""
+    from cdc_flight.core.setup.answers import parse
+    from cdc_flight.deploy import setup_flight
+    from cdc_flight.deploy.setup_file import deploy_file_text
+
+    answers = parse(
+        dict(provider="rds", host="db.example.com", database="shop", tables=[["public", "orders"]],
+             source_id="shop", region="us-east-1")
+    )  # fmt: skip
+    toml = deploy_file_text(answers, org="my-org", package=made_by, tables=[("public", "orders")])
+    md, _ = _shop_setup()
+    draft = dict(toml=toml, ca_files={})
+    plan = setup_flight.make_plan(None, md=md)
+    apply = setup_flight.make_apply(_deploy_db(), "r", "shop", "owner", md=md)
+    for call in (
+        lambda: plan("shop", draft, disable_ingest=True),
+        lambda: apply("shop", draft, expect="x", disable_ingest=True),
+    ):
+        with pytest.raises(Refused, match=f"made for release {made_by}, .*run draft and check"):
+            call()
+    assert not md.flights_  # nothing was created
