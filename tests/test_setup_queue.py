@@ -89,3 +89,12 @@ def test_start_queues_into_a_mirror_no_run_has_touched(setup, monkeypatch):
     setup_flight.make_trigger_worker(con, "owner")("shop")
     start_backfill(runs, con.runs[0], monkeypatch)
     assert sorted(state for _, state in runs.requests()) == ["queued", "running"]
+
+
+def test_status_reads_no_queue_below_the_level_and_nothing_before_a_request(setup):
+    runs, con, _ = setup
+    read = setup_flight.make_queue_requests(con)
+    con.execute(f'DROP TABLE "{runs.backfill.config.mirror_database}"._cdc.backfill_requests')
+    assert read("shop") == {}  # the level is recorded, no request was ever stored
+    runs.backfill.execute("DELETE FROM {s}releases")
+    assert read("shop") is None

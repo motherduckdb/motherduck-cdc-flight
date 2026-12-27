@@ -565,7 +565,7 @@ export function DangerCard({ d, readOnly, owner }: { d: DangerCardSpec; readOnly
   );
 }
 
-/** The source's newest batch of queued rebuilds, with the way to cancel them. */
+/** The source's queued rebuilds, with the way to cancel them. */
 function QueueCard({ source, line }: { source: string; line: string }) {
   return (
     <Card label="Queued rebuilds" style={{ flex: '1 1 320px', minWidth: 0, padding: '20px 22px', display: 'flex', flexDirection: 'column', gap: 12 }}>
