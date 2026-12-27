@@ -17,7 +17,13 @@ from cdc_flight.deploy.deploy_flights import PRIVATE_KEY_MARKS, SECRET_LIKE, TOK
 # nothing; ABSENT says there is none. Neither mode, nor INSPECT_ONLY, is ever changed.
 UNSPECIFIED, ABSENT, INSPECT_ONLY, MANAGED = "unspecified", "absent", "inspect-only", "managed"
 MODES = (ABSENT, INSPECT_ONLY, MANAGED)
-OPTIONAL = {"setup": ("visibility",), "notifier": ("file",), "dive": ("title", "share")}
+OPTIONAL = {
+    "setup": ("visibility",),
+    "notifier": ("file",),
+    "dive": ("title", "share", "remove_buttons"),
+}
+# The action Flights the Dive has a button for (deploy_dive.FLIGHT_KINDS).
+ACTIONS = ("table-action", "table-membership", "quarantine", "epoch", "delete-source")
 # What a managed component can't be planned without.
 REQUIRED_WHEN_MANAGED = {"setup": (), "notifier": ("file",), "dive": ("title", "share")}
 KEYS = ("org", "region", "owner", "database", "ops_database", "sources")
@@ -36,6 +42,8 @@ class Component:
     file: Path | None = dataclasses.field(default=None, repr=False)
     title: str | None = dataclasses.field(default=None, repr=False)
     share: str | None = dataclasses.field(default=None, repr=False)
+    # The Dive's action buttons an upgrade may remove, as "source:command".
+    remove_buttons: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -144,11 +152,27 @@ def _component(raw, name, base):
             continue
         if key == "file":
             values[key] = _path(table, key, where, base)
+        elif key == "remove_buttons":
+            values[key] = _buttons(table[key], f"{where} {key}")
         else:
             values[key] = _text(table, key, where)
     if values.get("visibility", VISIBILITIES[0]) not in VISIBILITIES:
         raise DescriptorError(f"{where} visibility must be one of: {', '.join(VISIBILITIES)}")
     return Component(mode, **values)
+
+
+def _buttons(value, where):
+    wrong = DescriptorError(
+        f'{where} must be a list of "source:action", action one of: {", ".join(ACTIONS)}'
+    )
+    if not isinstance(value, list):
+        raise wrong
+    for button in value:
+        source, _, action = button.partition(":") if isinstance(button, str) else ("", "", "")
+        if action not in ACTIONS:
+            raise wrong
+        _name(source, where)
+    return tuple(value)
 
 
 def _table(value, allowed, where):
