@@ -447,6 +447,7 @@ export const QUEUE_REASONS: Record<string, [string, string]> = {
   row_security: ['row-level security stops the role from reading the whole table', 'grant the role BYPASSRLS or change the policy'],
   copy_too_long: ['the copy can\'t finish within one run', 'use the table\'s "Start from log" action instead, or give the backfill Flight a longer max runtime in your deploy file'],
   kept_table_in_way: ['a kept table in the mirror has the same name', 'rename or drop that table'],
+  no_free_slot: ['the source had no free replication slot or walsender', 'free one, or raise max_replication_slots, max_wal_senders or max_connections on the source'],
   retention_expired: ['the changes it needed expired before it finished', ''],
   no_progress: ['repeated runs made no progress', 'open the backfill Flight\'s run log'],
   refused: ['the table can\'t be rebuilt as it is', 'open the backfill Flight\'s run log'],

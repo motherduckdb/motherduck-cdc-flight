@@ -921,3 +921,84 @@ def test_canary_returning_is_caught(name, line):
 
 
 # The queue's claim at a generation's start, and the worker's cancel ----------------------------
+
+
+# A blocked request the owner has moved past -----------------------------------------------------
+
+
+def test_no_free_slot_waits_once_then_blocks(store):
+    ask(store, "public.a")
+    for expected in ("retry_wait", "blocked"):
+        taken = claim(store)
+        queue.block(store, taken, reason_code=queue_spec.NO_FREE_SLOT, reason="full")
+        assert store.state(1) == expected
+        assert claim(store) is None  # the wait isn't over
+        store.due(1)
+
+
+def test_a_copy_that_found_no_slot_waits_once_then_blocks(store):
+    ask(store, "public.a")
+    for generation, expected in (("g1", "retry_wait"), ("g2", "blocked")):
+        taken = claim(store)
+        with store.transaction():
+            store.generation(taken.relation_id, generation, lease=True)
+            assert queue.link(store, taken, generation)
+        store.end_generation(generation, "failed", queue_spec.NO_FREE_SLOT)
+        assert queue.settle(store, taken) == expected
+        row = store.request(1)
+        assert row["reason_code"] == "no_free_slot"
+        assert claim(store) is None and store.state(1) == expected  # counted once
+        store.due(1)
+
+
+def _blocked(store, relation_id=1, types=None):
+    ask(store, TABLES[relation_id], types=types)
+    queue.block(store, claim(store), reason_code="copy_too_long", reason="too long")
+
+
+@pytest.mark.parametrize(
+    "gone, expected",
+    [
+        ("mirror", ("complete", None)),
+        ("mirror_native", ("cancelled", "superseded")),
+        ("removed", ("cancelled", "table_removed")),
+        ("retired", ("cancelled", "table_removed")),
+        ("epoch", ("cancelled", "epoch_changed")),
+    ],
+)
+def test_a_claim_closes_a_blocked_request_that_is_over(store, gone, expected):
+    _blocked(store, types="text" if gone == "mirror_native" else None)
+    if gone.startswith("mirror"):
+        store.mirrored(1, "other", type_mapping=3 if gone == "mirror_native" else 2)
+    elif gone == "epoch":
+        store.execute("UPDATE {s}source SET epoch=2")
+    else:
+        store.execute("UPDATE {s}tables SET held_reason='removed' WHERE relation_id=1")
+        if gone == "retired":  # the same name, added again as a new relation
+            store.execute("INSERT INTO {s}tables VALUES (9,'public','a',NULL,NULL)")
+    assert claim(store) is None
+    row = store.request(1)
+    assert (row["state"], row["reason_code"]) == expected
+    if gone == "mirror_native":
+        assert row["reason"] == queue.REPLACED_REASON
+
+
+def test_a_held_table_keeps_its_block(store):
+    _blocked(store)
+    store.mirrored(1, "other")
+    store.execute("UPDATE {s}tables SET held_reason='source_missing' WHERE relation_id=1")
+    assert claim(store) is None and store.state(1) == "blocked"
+
+
+@pytest.mark.parametrize("state", ["queued", "running", "retry_wait", "cancelling"])
+@pytest.mark.parametrize("code", sorted(queue_spec.FAILURE_CODES))
+def test_a_claim_settles_a_failed_generation_from_every_state(store, state, code):
+    """A run can stop after its generation's end committed, leaving its request in any
+    live state for the next claim."""
+    started(store)
+    store.end_generation("g1", "failed", code)
+    store.execute("UPDATE {m}backfill_requests SET state=?", [state])
+    store.expire_claim(1)
+    claim(store)
+    assert store.state(1) != state or state in ("running", "retry_wait")
+    assert store.request(1)["failures"] == (0 if state == "cancelling" else 1)
