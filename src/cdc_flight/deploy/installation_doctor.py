@@ -73,7 +73,13 @@ READ_AGAIN = "run this command again; if it fails again, check what this token c
 BY_HAND = {
     "setup": 'open the "Setup" Flight in MotherDuck',
     "notifier": "run `cdc-flight-deploy notifier <file>` without --apply",
-    "dive": "run `cdc-flight-deploy dive` without --apply",
+    "dive": "run `cdc-flight-deploy dive --share md:_share/cdc_ops/<id>` without --apply",
+}
+# How each optional component is named to the owner.
+COMPONENTS = {
+    "setup": 'the "Setup" Flight',
+    "notifier": "the notifier Flight",
+    "dive": "the operations Dive",
 }
 UNCHECKED_ALWAYS = (
     *doctor.NOT_CHECKED,
@@ -114,7 +120,7 @@ def source_report(con, source, installation):
                     "source",
                     doctor.PROBLEM,
                     f"nothing records the source {source} in the status database",
-                    "deploy it, or take it out of the descriptor's sources",
+                    "deploy it, or take it out of the installation file's sources",
                 )
             ]
         else:
@@ -137,7 +143,7 @@ def shared_report(name, component):
             dict(
                 id=name,
                 state=doctor.UNCHECKED,
-                summary=f"the {name} component was not inspected: this release can't yet",
+                summary=f"{COMPONENTS[name]} was not inspected: this release can't yet",
                 next_step=BY_HAND[name],
                 kind=VERIFICATION,
             )
@@ -197,7 +203,13 @@ def as_text(out):
         lines.append(f"Source {part['source']}: {part['state']}")
         lines += _lines(part["checks"])
     for part in out["shared"]:
-        lines.append(f"{part['component'].capitalize()}: {part['mode']}")
+        name = COMPONENTS[part["component"]]
+        mode = part["mode"]
+        said = {
+            installation_file.UNSPECIFIED: "not in the installation file",
+            installation_file.ABSENT: "marked absent in the installation file",
+        }.get(mode, mode)
+        lines.append(f"{name[0].upper()}{name[1:]}: {said}")
         lines += _lines(part["checks"])
     lines.append("Not checked by this command:")
     lines += [f"  - {line}" for line in out["unchecked"]]

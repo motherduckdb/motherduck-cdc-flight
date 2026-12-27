@@ -3,6 +3,8 @@ database and change log, on a connection that runs only reads."""
 
 import json
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import duckdb
@@ -181,3 +183,32 @@ def test_the_command_stops_on_a_wrong_identity(tmp_path, monkeypatch, seen):
         report.main(["--installation", str(path)])
     assert "private-someone" not in str(done.value)
     assert not [sql for sql in seen.ran if "ingest" in sql]
+
+
+@pytest.mark.parametrize(
+    "extra, said",
+    [
+        ("", "not in the installation file"),
+        ('[dive]\nmode = "absent"\n', "marked absent in the installation file"),
+        ('[dive]\nmode = "inspect-only"\n', "inspect-only"),
+    ],
+)
+def test_text_says_what_the_file_says_of_a_component(seen, extra, said):
+    out = report.report(seen, installation(DESCRIPTOR.split("[dive]")[0] + extra))
+    assert f"\nThe operations Dive: {said}\n" in report.as_text(out)
+
+
+def test_the_doctor_alone_imports_no_deploy_code():
+    """`--source` needs nothing of the deploy tools: core's doctor modules don't import them."""
+    loaded = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, cdc_flight.core.ops.doctor_cli\n"
+            "print([m for m in sys.modules if m.startswith('cdc_flight.deploy')])",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    assert loaded.stdout.strip() == "[]"

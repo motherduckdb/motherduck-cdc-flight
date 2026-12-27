@@ -440,12 +440,19 @@ sources = ["orders", "billing"]
 ```
 
 Optional keys are `region`, `database` and `ops_database`. It holds names only, never a password or
-token; [the descriptor](../dev-docs/installation.md#the-descriptor) lists every key.
+token; [the installation file's keys](../dev-docs/installation.md#the-descriptor) are all listed there.
+You can also say what there is besides the sources, in `[setup]`, `[notifier]` and `[dive]` tables:
+
+```toml
+[dive]
+mode = "inspect-only"            # or "absent" (there is none), or "managed"
+```
 
 The command first checks that the token's user, organization and databases are the ones the file
 names, and stops if they aren't. It then runs the checks above for each source, says for each whether
 it is `present`, `absent`, `deleted` or `unknown` (it couldn't be read), and says next to each problem
-what kind of step it needs: `retry`, `approval`, `verification`, `incompatible` or `decision`.
+what kind of step it needs: `retry` (it may clear on another run), `verification` (check something),
+`incompatible` (releases or versions don't match) or `decision` (you choose what to do).
 
 It doesn't inspect the "Setup" Flight, the notifier or the Dive yet: one the file marks `managed` or
 `inspect-only` is reported `unchecked`, so the exit code is then 3 at best. It changes nothing. Its

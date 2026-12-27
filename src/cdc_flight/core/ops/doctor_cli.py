@@ -70,7 +70,7 @@ def main(argv=None, installation=None):
     parser.add_argument(
         "--installation",
         metavar="FILE",
-        help="check every source of the installation this descriptor selects",
+        help="check every source of the installation this file selects",
     )
     args = parser.parse_args(argv)
     if args.installation is not None:
