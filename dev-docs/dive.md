@@ -82,6 +82,15 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   once the viewer is known to be the owner. Until it answers, the buttons are disabled and
   the agent guides are hidden (the injected ids may be stale); if the query fails (an ops db without the
   table), the injected ids stand.
+- **A deployed Dive can be inspected without changing it.** `deploy_dive.inspect` returns, as
+  fields, the Dive of a title (its id, owner, description and share), fingerprints of its
+  source and of what this release would deploy, and every action Flight it can run for every
+  source of the status database, the org-wide Setup Flight included: the registry's ids, else
+  the ids injected into the live source, each with the inputs that Flight declares and how
+  they differ from this release's. It only runs SELECTs, on an already attached database.
+  What couldn't be read is unknown, not absent: an inspection made as anyone but the expected
+  owner doesn't list that owner's Dive. No command prints it yet; `--apply` keeps its own
+  checks, which cover the source Flights' rows and `--flights`.
 - **The Setup view reads only public progress.** The Setup Flight is one per org, so its
   registry row in `cdc_ops.flights` has `source_id = '*'`, like the Notifier's. `flightIn`
   finds it there for the `setup` kind, and every list of sources skips `'*'` (`sourceIds`,

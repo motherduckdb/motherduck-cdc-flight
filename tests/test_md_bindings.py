@@ -115,6 +115,31 @@ def _dive_statements():
     return out
 
 
+def _inspect_calls():
+    """The Dive inspection's reads: a listed Dive, and one registered action Flight."""
+    con = Recorder(
+        [
+            ("current_user", Result([("me",)])),
+            ("FROM MD_LIST_DIVES", Result([(ZERO, "me", "d", 1)])),
+            ("FROM MD_GET_DIVE_VERSION", Result([("ops", "md:_share/cdc_ops/" + ZERO)])),
+            ("FROM MD_GET_DIVE(", Result([('"__CDC_FLIGHTS__"',)])),
+            ("duckdb_databases", Result([(1,)])),
+            ("duckdb_tables", Result([(1,)])),
+            ("main.flights", Result([(PROBE, "table-action", ZERO)])),
+            ("MD_GET_FLIGHT_VERSION", Result([([],)])),
+            ("MD_GET_FLIGHT(", Result([("me", 1)])),
+        ]
+    )
+    deploy_dive.inspect(
+        con,
+        title=PROBE + " dive",
+        database="cdc_ops",
+        share="md:_share/cdc_ops/" + ZERO,
+        expect_user="me",
+    )
+    return con.calls
+
+
 def _deploy_flights_calls():
     """deploy_flights.MD's statements for the Setup Flight's own definition: create, every
     field of update, the read-back state, the list and the grantee count."""
@@ -178,6 +203,7 @@ SOURCES = {
     "deploy_flights": _deploy_flights_calls,
     "start": _start_statements,
     "setup_cli": _setup_cli_calls,
+    "inspect": _inspect_calls,
 }
 
 
@@ -205,6 +231,10 @@ COVERED = {
     # start's own statements, module-level constants it lists in START_STATEMENTS.
     ("setup_flight", "<module>"): "start",
     ("deploy_dive", "dive_statements"): "dive_statements",
+    ("deploy_dive", "flight_record"): "inspect",
+    ("deploy_dive", "declared_inputs"): "inspect",
+    ("deploy_dive", "other_run_grantees"): "inspect",
+    ("deploy_dive", "_live_dive"): "inspect",
     ("deploy_flights", "MD.flights"): "deploy_flights",
     ("deploy_flights", "MD.state"): "deploy_flights",
     ("deploy_flights", "MD.grantees"): "deploy_flights",
@@ -216,7 +246,6 @@ COVERED = {
 }
 # (file stem, enclosing function) -> why the Setup Flight never runs it.
 NOT_ON_SETUP_PATH = {
-    ("deploy_dive", "check_flights"): "the deploy-dive CLI's --flights check; setup never calls it",
     (
         "flight_schedules",
         "unschedule",
