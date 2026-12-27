@@ -157,7 +157,7 @@ def _lines(title, part):
 def as_text(plan):
     seen = plan["observed"]
     lines = [
-        f"Upgrade to {plan['target']} of {seen['user']} in {seen['org']} "
+        f"Plan to upgrade {seen['user']}'s installation in {seen['org']} to {plan['target']} "
         f"(org id {seen['org_id']}, region {seen['region'] or 'unknown'}). Nothing was changed."
     ]
     for part in plan["sources"]:
@@ -165,7 +165,11 @@ def as_text(plan):
     for part in plan["shared"]:
         name = SHARED_NAMES[part["component"]]
         if part["action"] is None:
-            lines.append(f"{name}: left as it is ({part['mode']} in the installation file)")
+            said = {
+                installation_file.UNSPECIFIED: "not in the installation file",
+                installation_file.ABSENT: "marked absent in the installation file",
+            }.get(part["mode"], f"{part['mode']} in the installation file")
+            lines.append(f"{name}: left as it is ({said})")
             continue
         lines += _lines(name, part)
         if part["dependents"]:

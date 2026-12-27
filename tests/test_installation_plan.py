@@ -121,3 +121,12 @@ def test_an_absent_managed_setup_flight_blocks(tmp_path):
 def test_the_digest_of_a_known_plan_is_pinned(tmp_path):
     """The whole input document, so a renamed or added key is noticed: a new PREFIX."""
     assert plan(tmp_path)["digest"] == "u1:0662b2fd9d8951237b5a4203ca167dec"
+
+
+def test_the_text_says_what_the_file_says_of_a_component(tmp_path):
+    text = plans.as_text(
+        plan(tmp_path, installed=installation(tmp_path, '[dive]\nmode = "absent"\n'))
+    )
+    assert text.startswith("Plan to upgrade owner's installation in my-org to 1.2.3 ")
+    assert "The notifier Flight: left as it is (not in the installation file)" in text
+    assert "The operations Dive: left as it is (marked absent in the installation file)" in text
