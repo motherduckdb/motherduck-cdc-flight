@@ -247,6 +247,14 @@ def test_a_deleted_source_is_never_rebuilt_from_its_revision(world, how):
     assert codes(source) == [si.DELETED]
 
 
+def test_a_deleted_sources_schedules_that_delete_source_turned_off_are_not_drift(world):
+    world.deploy("shop", **ENABLED)
+    world.fake.flights_[world.id("shop", "ingest")]["summary"]["schedule_status"] = "DISABLED"
+    world.sync()
+    world.con.execute("INSERT INTO cdc_ops.main.deleted_sources (source_id) VALUES ('shop')")
+    assert codes(world.inventory()[0]["shop"]) == [si.DELETED]
+
+
 def test_a_failed_deletion_read_is_unknown_and_rebuilds_nothing(world):
     world.deploy("shop")
     world.con.execute("DROP TABLE cdc_ops.main.ingest_status")
@@ -429,6 +437,14 @@ def test_a_failed_listing_is_unknown_never_absent(world, monkeypatch):
     assert found["nobody"].state == inspection.UNKNOWN
     assert not {si.MISSING, si.UNREGISTERED} & set(codes(found["shop"]))
     assert any("can't list the Flights (SystemExit)" in p.detail for p in whole.problems)
+
+
+def test_a_failed_listing_never_says_a_flight_is_missing(world, monkeypatch):
+    world.deploy("shop")
+    world.con.execute("DELETE FROM cdc_ops.main.flights")
+    monkeypatch.setattr(df.MD, "flights", lambda self, owner_only: 1 / 0)
+    source = world.inventory(sources=["shop"])[0]["shop"]
+    assert si.MISSING not in codes(source) and source.blocked
 
 
 def test_a_failed_registry_read_blocks_every_source(world, monkeypatch):
