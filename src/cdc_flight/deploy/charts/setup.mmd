@@ -9,11 +9,24 @@ flowchart TD
   act -->|reach| reach[Probe TLS to the server, with no login]:::extract
   act -->|check| check[Create the Preflight Flight and run it in report mode]:::flight
   act -->|status| status[Read the setup rows]:::query
+  act -->|draft| draft[Check the form's answers and store a draft of the server checklist and DBA script]:::load
+  act -->|start| plan{Plan the deploy and check the approval}:::check
+  plan -->|refused| record
+  plan -->|dry run| record
+  plan -->|approved| deploy[Deploy the Flights, run preflight and turn ingest on]:::flight
+  deploy --> ready{Did preflight pass and ingest turn on?}:::check
+  ready -->|no| record
+  ready -->|yes| backfills{Does the source use the rebuild queue?}:::switch
+  backfills -->|yes| queued[Store the tables' rebuild requests and start one backfill Flight run]:::flight
+  backfills -->|no| lanes[Start the backfill Flight for each lane of tables]:::flight
+  queued --> record
+  lanes --> record
   act -->|discard| discard[Delete the Preflight Flight and the setup records]:::load
   bootstrap --> record
   reach --> record
   check --> record
   status --> record
+  draft --> record
   discard --> record
   record[Record the full result in cdc_deploy, owner only]:::load
   record --> public[Write the public progress and the audit row to cdc_ops]:::load

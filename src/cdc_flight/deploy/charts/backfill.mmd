@@ -1,4 +1,5 @@
 flowchart TD
+  claim[On the rebuild queue, claim the next table's request]:::query --> start
   start{New or resumed generation}:::switch
   start -->|new| pin[Register the generation pin]:::query
   start -->|resume| resume{Resume at}:::switch
@@ -14,4 +15,7 @@ flowchart TD
   outcome -->|published| done(Done):::transform
   outcome -->|failed| done
   outcome -->|stopped| done
+  done --> settle[On the rebuild queue, settle the request: complete, blocked or retry later]:::load
+  claim --> another[Start another backfill Flight run if a slot is free and a request waits]:::flight
+  settle --> another
   class scan fraction
