@@ -606,10 +606,12 @@ that was approved but isn't queued yet. While a table's rebuild is running or st
 partway, "Remove" is refused until you cancel it.
 
 **A first copy that wasn't queued.** If "add" registers a table but its rebuild can't be stored,
-apply runs retry it for 7 days, unless you cancel it, remove the table or add it again. A table
+apply runs retry it for 7 days, unless you cancel it, remove the table or add it again. The Dive
+shows no button for a copy that isn't queued: to cancel it, run `cancel-rebuilds` on the
+table-action Flight, or ask the agent. A table
 that a Flight's `CDC_TABLES` leaves out waits until it's listed. After 7 days, use the
 "Start first copy" action. The retry needs the apply, table-action and table-membership Flights
-on the same release.
+on a release that has it.
 
 ### The quarantine Flight
 
