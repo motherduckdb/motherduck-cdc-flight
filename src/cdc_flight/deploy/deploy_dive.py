@@ -782,7 +782,8 @@ def planned(con, *, title, database, share, expect_user, flights=None, upgrading
     )
     blocked = _blocker(found, upgrading)
     if blocked:
-        return result(*blocked, **more)
+        # nothing to approve over a Flight that couldn't be read
+        return result(*blocked, **({} if blocked[0] == inspection.UNKNOWN else more))
     changes = tuple(
         name
         for name, differs in (
