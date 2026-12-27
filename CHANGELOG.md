@@ -12,8 +12,6 @@ without a resync, and queues table rebuilds, so a failed start or a lost run doe
 2.0.1. To upgrade, plan and apply each source, upgrade the org's "Setup" Flight (`cdc-flight-deploy setup bootstrap`),
 then redeploy the notifier and the operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 
-- **`cdc-flight-doctor` says when a running rebuild's Flight run was last heard from,** and from when another run
-  can take it over, so a lost run doesn't just read "running".
 - **Setup's status no longer suggests "Resync" where it is refused.** A backfill that never started, or a failed
   first copy, has no replica table: the status and the Dive now name the "Start first copy" action for those.
 - **The apply Flight's config gains two Flight ids** (`CDC_BACKFILL_FLIGHT_ID`, `CDC_MEMBERSHIP_FLIGHT_ID`),
@@ -68,6 +66,8 @@ then redeploy the notifier and the operations Dive ([docs/upgrading.md](docs/upg
   runs, tables that aren't live, rebuilds, why a backfill run failed, release levels, and deployed Flights that changed since their
   deploy) and says what it couldn't check. It changes
   nothing and needs no PostgreSQL connection ([docs/operations.md](docs/operations.md)).
+- **`cdc-flight-doctor` says when a running rebuild's Flight run was last heard from,** and from when another run
+  can take it over, so a lost run doesn't just read "running".
 - **A rebuild queue, on for every source you upgrade.** "Resync", "Start first copy" and adding a table store the
   rebuild before anything starts, so a failed start or a lost run doesn't drop it: a few tables rebuild at a
   time, the apply Flight restarts waiting work, and a rebuild that fails in a way that would repeat waits for
