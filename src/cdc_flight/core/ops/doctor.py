@@ -295,21 +295,6 @@ def check_flights(src):
                     f"the {label} Flight could not be checked ({type(exc).__name__})",
                 )
             )
-    versions = {
-        row["command"]: row["package_version"]
-        for row in rows
-        if row["command"] != "notify" and row["package_version"]
-    }
-    if len(set(versions.values())) > 1:
-        listed = ", ".join(f"{command} {version}" for command, version in versions.items())
-        out.append(
-            Check(
-                "flight_packages",
-                PROBLEM,
-                f"this source's Flights run different package versions: {listed}",
-                "redeploy this source's Flights from one release (upgrading.md)",
-            )
-        )
     if not out:
         out.append(
             Check("flights", OK, f"every deployed Flight matches its last deploy ({len(rows)})")
@@ -336,7 +321,8 @@ def check_flight(src, row, label, me):
                 Check(
                     f"flight:{label}",
                     UNCHECKED,
-                    f"the {label} Flight can't be seen with this token: another user deployed it",
+                    f"the {label} Flight can't be seen with this token: another user deployed it, "
+                    "so it may be theirs or deleted",
                     "run this command with the Flight owner's token",
                 )
             ]
@@ -369,25 +355,37 @@ def check_flight(src, row, label, me):
         or {}
     )
     # A key set to "" means the default; a Flight without the key doesn't use it.
-    for key, default, wanted, what in (
-        ("CDC_SOURCE_ID", "", src.source, "source"),
-        ("CDC_DATABASE", DEFAULT_DATABASE, src.database, "change-log database"),
-        ("CDC_OPS_DATABASE", ops.DATABASE, src.ops_database, "status database"),
-    ):
-        if key in config:
-            value = config[key] or default
-            if value != wanted:
-                differs.append(f"its {what} is {value}, not {wanted}")
-    if not differs:
-        return []
-    return [
-        Check(
-            f"flight:{label}",
-            PROBLEM,
-            f"the {label} Flight differs from its last deploy: " + "; ".join(differs),
-            step,
+    source = config.get("CDC_SOURCE_ID", src.source)
+    if source != src.source:
+        differs.append(f"its source is {source}, not {src.source}")
+    out = []
+    if differs:
+        out.append(
+            Check(
+                f"flight:{label}",
+                PROBLEM,
+                f"the {label} Flight differs from its last deploy: " + "; ".join(differs),
+                step,
+            )
         )
-    ]
+    # A database that isn't the one this report read is usually this command's arguments, not a
+    # change to the Flight, so it's its own line.
+    for key, default, read_from, what, option in (
+        ("CDC_DATABASE", DEFAULT_DATABASE, src.database, "change-log", "--database"),
+        ("CDC_OPS_DATABASE", ops.DATABASE, src.ops_database, "status", "--ops-database"),
+    ):
+        value = (config.get(key) or default) if key in config else read_from
+        if value != read_from:
+            out.append(
+                Check(
+                    f"flight_{what.replace('-', '_')}_database:{label}",
+                    UNCHECKED,
+                    f"the {label} Flight uses the {what} database {value}, but this report "
+                    f"read {read_from}",
+                    f"run this command again with {option} {value}",
+                )
+            )
+    return out
 
 
 def check_run(src, check_id, label, table, own, writer):

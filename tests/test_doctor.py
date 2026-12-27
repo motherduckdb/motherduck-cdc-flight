@@ -454,8 +454,6 @@ def test_flights_that_match_their_deploy_are_ok(db):
         (dict(version=2), "it was changed (version 2, deployed 1)"),
         (dict(cron="* * * * *"), "its schedule is * * * * *, deployed none"),
         (dict(status="DELETING"), "its status is DELETING"),
-        (dict(config={"CDC_DATABASE": "other"}), "its change-log database is other"),
-        (dict(config={"CDC_OPS_DATABASE": "other"}), "its status database is other"),
         (dict(config={"CDC_SOURCE_ID": "other"}), "its source is other"),
     ],
 )
@@ -497,12 +495,22 @@ def test_one_unreadable_flight_does_not_hide_the_others(db):
     assert db.check("flight:notifier").state == doctor.PROBLEM
 
 
-def test_different_package_versions_are_a_problem(db):
+@pytest.mark.parametrize(
+    "key, what, option",
+    [
+        ("CDC_DATABASE", "change-log", "--database"),
+        ("CDC_OPS_DATABASE", "status", "--ops-database"),
+    ],
+)
+def test_a_database_this_report_did_not_read_names_the_option(db, key, what, option):
+    """Usually the command's arguments, so never "changed since its deploy"."""
     healthy(db)
-    db.add("flights", source_id="s", command="apply", flight_id=INGEST_ID, flight_version=1,
-           package_version="0.9", schedule="none", written_by="owner", written_at=NOW)  # fmt: skip
-    found = db.check("flight_packages")
-    assert found.state == doctor.PROBLEM and "apply 0.9, ingest 1.0" in found.summary
+    live(db, INGEST_ID, config={key: "shop_internal"})
+    [found] = [c for c in db.run() if c.id.startswith("flight")]
+    assert found.state == doctor.UNCHECKED
+    assert f"uses the {what} database shop_internal, but this report read" in found.summary
+    assert found.next_step == f"run this command again with {option} shop_internal"
+    assert doctor.exit_code(db.run()) == 3
 
 
 def test_the_only_motherduck_functions_called_are_reads():

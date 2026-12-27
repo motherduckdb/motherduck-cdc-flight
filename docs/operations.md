@@ -398,9 +398,9 @@ Each line is one check:
 - **alerts**: the open rows of the `alerts` view, with their next steps ([alerting.md](alerting.md)),
   and the rules you muted or disabled.
 - **deployed Flights**: each Flight the last deploy recorded, and the notifier, against what MotherDuck
-  reports now: whether it is there and active, was changed since, has another schedule or names another
-  database or source; and whether the source's Flights run one package version. It never reads a
-  Flight's source code or prints its config.
+  reports now: whether it is there and active, was changed since, or has another schedule or source; and
+  whether it uses the databases this report read. It never reads a Flight's source code, and from its
+  config it prints only a source or database name that differs.
 - **notifier Flight**: whether it evaluated the alerts recently: within 15 minutes, or three intervals
   of its schedule if that is longer.
 - **last runs**: the newest ingest, apply, backfill, compaction and preflight runs.
