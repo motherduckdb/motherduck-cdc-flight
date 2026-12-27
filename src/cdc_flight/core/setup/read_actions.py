@@ -188,6 +188,10 @@ class Deploy:
     drop_empty_store: object = (
         None  # (source_id, *, dry_run) -> "absent" | "kept: registered" | ...
     )
+    # With the durable queue (core.backfill.queue):
+    queue_backfills: object = None  # (source_id, tables, batch_id) -> (queued, left), or None
+    trigger_worker: object = None  # (source_id) -> the run, or None
+    queue_requests: object = None  # (source_id) -> {table: (state, reason)}
     drop_empty_mirror: object = (
         None  # (source_id, *, dry_run) -> "absent" | "kept: not empty" | ...
     )
@@ -462,7 +466,10 @@ def _backfills_check(ctx, source_id, body, full):
     None when there's nothing to check or nothing changes."""
     if body.get("stop") != "done" or body.get("code") not in ("start_ok", "backfill_unconfirmed"):
         return None
-    tables = list((body.get("progress") or {}).get("backfills") or ())
+    progress = body.get("progress") or {}
+    tables = list(progress.get("backfills") or ())
+    if progress.get("queue"):  # queued tables wait their turn; apply restarts the queue
+        return None
     if not tables or ctx.deploy.backfills_unconfirmed is None:
         return None
     since = body.get("at") if body.get("code") == "start_ok" else None
@@ -511,7 +518,16 @@ ACTIVE_GENERATION = ("snapshotting", "catching_up")
 ENDED_GENERATION = ("failed", "abandoned")
 
 
-def backfill_states(tables, seen, unconfirmed):
+# A rebuild request's say over a table that isn't copied yet (core.backfill.queue).
+QUEUE_WAITING = ("queued", "retry_wait")
+QUEUE_CANCELLED = ("cancelling", "cancelled")
+BACKFILL_CANCELLED = (
+    'The backfill of the table {table} was cancelled. Ask the agent to run the "Start first copy" '
+    "action on it to copy it."
+)
+
+
+def backfill_states(tables, seen, unconfirmed, requests=None):
     """Each of start's tables (plan order) with its state and owner line. `seen`: table ->
     {copied, state, chunks, chunks_total, run_status, error, mirrored}, from its newest
     generation (the Dive's setupStatus and tableStatus rules) and whether apply_status shows a
@@ -520,7 +536,11 @@ def backfill_states(tables, seen, unconfirmed):
     copied (any generation published, or later replaced) wins. Then the newest generation:
     running is copying (n of ~m chunks, m never below n; a read replica's wait in its place)
     or catching_up; ended is failed. No generation yet: not_started if the lane rule flags
-    it, else waiting."""
+    it, else waiting.
+
+    `requests` (a queued start): table -> (state, reason) of its newest request. A queued or
+    retrying one is waiting and a blocked one failed, whatever its last generation did; a
+    cancelled one is cancelled."""
     out = []
     lanes = {t: n for n, lane in enumerate(lanes_of(tables)) for t in lane}
     for table in tables:
@@ -530,8 +550,16 @@ def backfill_states(tables, seen, unconfirmed):
             total = max(total, chunks or 0)
         gen = row.get("state")
         wait = REPLICA_WAITS.get(row.get("run_status") or "")
+        asked, reason = (requests or {}).get(table) or (None, None)
+        failed = BACKFILL_FAILED if row.get("mirrored") else BACKFILL_FIRST_FAILED
         if row.get("copied"):
             state, text = "copied", BACKFILL_COPIED.format(table=table)
+        elif asked in QUEUE_WAITING:
+            state, text = "waiting", BACKFILL_WAITING.format(table=table)
+        elif asked == "blocked":
+            state, text = "failed", failed.format(table=table, error=reason or "unknown error")
+        elif asked in QUEUE_CANCELLED and gen not in ACTIVE_GENERATION:
+            state, text = "failed", BACKFILL_CANCELLED.format(table=table)
         elif gen in ACTIVE_GENERATION:
             state = "copying" if gen == "snapshotting" else "catching_up"
             if wait:
@@ -545,7 +573,6 @@ def backfill_states(tables, seen, unconfirmed):
         elif gen in ENDED_GENERATION:
             error = (row.get("error") or "").strip().split("\n", 1)[0].strip().rstrip(".")
             error = error or "unknown error"
-            failed = BACKFILL_FAILED if row.get("mirrored") else BACKFILL_FIRST_FAILED
             state, text = "failed", failed.format(table=table, error=error)
         elif table in unconfirmed:
             state, text = "not_started", BACKFILL_UNCONFIRMED.format(table=table)
@@ -579,10 +606,12 @@ def _backfills_progress(ctx, source_id, body, out):
     unconfirmed = list(unconfirmed) if code == "backfill_unconfirmed" else []
     try:
         seen = ctx.deploy.backfills_progress(source_id, tables)
+        queued = (body.get("progress") or {}).get("queue")
+        requests = ctx.deploy.queue_requests(source_id) if queued else None
     except Exception as e:  # display only: status's own result and update still stand
         log.warning("status: the backfills' progress couldn't be read (%s)", type(e).__name__)
         return out
-    states = backfill_states(tables, seen, unconfirmed)
+    states = backfill_states(tables, seen, unconfirmed, requests)
     lines = [s["text"] for s in states]
     summary = backfill_summary(states, unconfirmed)
     full = dict(out.full, backfills=states, backfill_lines=[summary, *lines] if summary else lines)

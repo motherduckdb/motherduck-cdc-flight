@@ -2859,6 +2859,15 @@ def test_the_setup_view_derives_backfills_that_havent_started(tmp_path):
                 "INSERT INTO cdc_ops.main.ingest_status (source_id, written_at, status) VALUES (?, now(), 'drained')",
                 [source],
             )
+        # a start that queued its backfills: a queued table waits its turn, never flagged
+        queued = json.dumps(
+            dict(json.loads(body("start_ok", old)), progress=progress | {"queue": True})
+        )
+        con.execute("INSERT INTO cdc_ops.main.setup VALUES ('queued', ?, now(), 'x')", [queued])
+        con.execute(
+            "INSERT INTO cdc_ops.main.ingest_status (source_id, written_at, status) "
+            "VALUES ('queued', now(), 'drained')"
+        )
         # items' backfill row exists but hasn't started: still unconfirmed
         row = dict(source="old", relation=7, schema="public", table="items", state="not_started")
         con.execute(dive_preview.APPLY_ROW.format(db="cdc_ops.main.", **row))
@@ -2866,6 +2875,7 @@ def test_the_setup_view_derives_backfills_that_havent_started(tmp_path):
         "old": (["public.orders", "public.items"], True),
         "recent": ([], False),
         "marked": (["public.orders", "public.items"], True),
+        "queued": ([], False),
     }
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{path}' AS cdc_ops")
@@ -2877,7 +2887,9 @@ def test_the_setup_view_derives_backfills_that_havent_started(tmp_path):
                 )
                 con.execute(dive_preview.APPLY_ROW.format(db="cdc_ops.main.", **row))
     # apply saw them start: the card goes, with no status run
-    assert unconfirmed() == {"old": ([], False), "recent": ([], False), "marked": ([], False)}
+    assert unconfirmed() == {
+        "old": ([], False), "recent": ([], False), "marked": ([], False), "queued": ([], False),
+    }  # fmt: skip
     assert "cdc_deploy" not in SNAPSHOT["queries"]["setupStatus"]["all"]
 
 

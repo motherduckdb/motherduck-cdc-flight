@@ -27,6 +27,8 @@ INGEST_ON = [
 
 
 class Deploy:
+    queue_backfills = None  # no durable queue: start runs its lanes
+
     def __init__(self, **over):
         self.calls = []
         self.second = over.pop("second", INGEST_ON)
@@ -1857,3 +1859,120 @@ def test_a_short_slot_wait_blames_starts_time_not_the_primary(monkeypatch):
         "read replica. Run start again."
     )
     assert out.full["detail"].endswith(write_actions.STOP_DISCARD)
+
+
+class QueueDeploy(Deploy):
+    """A source that uses the rebuild queue."""
+
+    def __init__(self, *, asked=("public.orders", "public.shared"), worker=("f", 1), **over):
+        super().__init__(**over)
+        self.asked, self.worker = list(asked), worker
+
+    def queue_backfills(self, source, tables, batch_id):
+        self.calls.append(("queue", tuple(tables), batch_id))
+        if isinstance(self.asked[0] if self.asked else None, Exception):
+            raise self.asked[0]
+        return self.asked, [t for t in tables if t not in self.asked]
+
+    def trigger_worker(self, source):
+        self.calls.append(("worker", source))
+        if isinstance(self.worker, Exception):
+            raise self.worker
+        return self.worker
+
+
+def test_start_with_the_queue_stores_every_table_then_starts_one_worker(monkeypatch):
+    deploy = QueueDeploy()
+    out = _real(_ctx(deploy, monkeypatch))
+    wrapper = plan_text.wrapper_digest("first-digest", SHA, SCRIPT_SHA, "owner_a")
+    assert out.full["status"] == "done" and out.full["code"] == "start_ok", out.full
+    assert [c[0] for c in deploy.calls if c[0] in ("queue", "worker", "backfill")] == [
+        "queue",
+        "worker",
+    ]
+    assert ("queue", ("public.orders", "public.shared"), wrapper) in deploy.calls
+    assert out.public["progress"]["queue"] is True
+    assert out.public["progress"]["backfills"] == ["public.orders", "public.shared"]
+    assert "detail" not in out.full and out.full["not_queued"] == []
+
+
+@pytest.mark.parametrize("worker", [None, RuntimeError("no")])
+def test_a_worker_that_does_not_start_is_not_a_failed_start(monkeypatch, worker):
+    out = _real(_ctx(QueueDeploy(worker=worker), monkeypatch))
+    assert out.full["status"] == "done", out.full
+    assert out.full["detail"] == write_actions.QUEUE_NOT_STARTED
+
+
+def test_a_resumed_start_with_nothing_left_to_ask_starts_no_worker(monkeypatch):
+    deploy = QueueDeploy(asked=())
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["status"] == "done" and out.full["queued"] == [], out.full
+    assert not [c for c in deploy.calls if c[0] == "worker"]
+
+
+def test_a_queue_that_cannot_store_the_requests_fails_the_start(monkeypatch):
+    deploy = QueueDeploy(asked=(RuntimeError("secret"),))
+    out = _real(_ctx(deploy, monkeypatch))
+    assert out.full["code"] == "start_failed_backfill", out.full
+    assert "queuing the backfills failed (RuntimeError)" in out.full["detail"]
+    assert "secret" not in out.full["detail"]
+
+
+def test_a_release_with_the_queue_checks_the_lanes_only_when_the_source_has_none(monkeypatch):
+    fitted = []
+    monkeypatch.setattr(write_actions, "_lanes_fit", lambda tables: fitted.append(list(tables)))
+    monkeypatch.setitem(write_actions.STAMP, "backfill", write_actions.QUEUE)
+    _real(_ctx(QueueDeploy(), monkeypatch))
+    assert fitted == []
+    _real(_ctx(Deploy(), monkeypatch))  # the store reads the queue off
+    assert fitted == [["public.orders", "public.shared"]]
+
+
+def queued_body():
+    body = _done_body()
+    return dict(body, progress=dict(body["progress"], queue=True))
+
+
+class QueuedProgress(ProgressDeploy):
+    def __init__(self, requests, seen):
+        super().__init__(["public.shared"], seen)
+        self.requests = requests
+
+    def queue_requests(self, source):
+        return self.requests
+
+
+def test_status_of_a_queued_start_shows_the_requests_and_flags_nothing():
+    from cdc_flight.core.setup import read_actions
+
+    def status(requests, seen=()):
+        deploy = QueuedProgress(requests, dict(seen))
+        ctx = Context(con=None, run_id="r", user="owner_a", deploy=read_actions.Deploy(
+            backfills_unconfirmed=deploy.backfills_unconfirmed,
+            backfills_progress=deploy.backfills_progress,
+            queue_requests=deploy.queue_requests,
+        ))  # fmt: skip
+        inputs = setup_inputs.parse({"CDC_ACTION": "status", "CDC_SOURCE_ID": "shop"})
+        out = read_actions.status(ctx, inputs, rows={"shop": queued_body()})
+        assert not deploy.asked  # the lane rule isn't consulted
+        return [(b["state"], b["text"]) for b in out.full["backfills"]]
+
+    waiting = "The backfill of the table public.{} is waiting to start."
+    assert status({"public.orders": ("queued", None), "public.shared": ("retry_wait", "x")}) == [
+        ("waiting", waiting.format("orders")),
+        ("waiting", waiting.format("shared")),
+    ]
+    ended = {"public.orders": dict(copied=False, state="failed", error="boom")}
+    states = status(
+        {"public.orders": ("queued", None), "public.shared": ("blocked", "the slot is gone")}, ended
+    )
+    assert states[0][0] == "waiting"  # asked again since the generation failed
+    assert states[1] == (
+        "failed",
+        "The backfill of the table public.shared failed: the slot is gone. Ask the agent to run "
+        'the "Start first copy" action on it to try again.',
+    )
+    assert status({"public.orders": ("cancelled", None)})[0] == (
+        "failed",
+        read_actions.BACKFILL_CANCELLED.format(table="public.orders"),
+    )
