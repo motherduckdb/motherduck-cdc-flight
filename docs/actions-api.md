@@ -55,7 +55,11 @@ follows these steps every time:
    - `failed`: the preview is spent. Follow `next_steps`. Never rerun the same preview.
    - `done` or `already`: follow `next_steps` (for example, resync a table after a quarantine).
 8. **A `done` that starts another Flight** means it **started**: follow `triggered.run_id` to
-   that run, or read `cdc_ops.backfill_status`.
+   that run, or read `cdc_ops.backfill_status`. **A rebuild is different on a source that uses
+   the [rebuild queue](operations.md#the-rebuild-queue)** (`resync`, `start-snapshot`,
+   `resync-all`, `add`, `exclude-columns`): `done` means the rebuild is **stored**, not started.
+   Read the table's row in `cdc_ops.backfill_requests` for its state. `triggered` may be absent,
+   and the run it names takes whichever rebuild is next, not necessarily yours.
 
 **Never change a Flight**, with one exception: when the user asks to remove the Flights a deleted source left behind,
 follow [Removing leftover Flights](operations.md#removing-leftover-flights). The Dive's Agent guide says the same.
@@ -146,6 +150,13 @@ Formats: a table is `schema.table`. A state is `live`, `paused`, `needs_action` 
 
 ### `table-action`
 
+A source uses the [rebuild queue](operations.md#the-rebuild-queue) once its backfill and apply
+Flights both run a release that has it. `rebuild_queue` on the newest `cdc_ops.apply_runs` row
+whose `table_name` is NULL says whether it did at that apply run. With the queue, the rebuild
+actions below store the rebuild and start one backfill run to work the queue. A rebuild that
+is already queued or waiting answers `done` ("already queued"), a blocked one is queued again, and
+one that is running or being cancelled is refused (`resync-all` passes over those).
+
 Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_EXPECTED_STATE`, `CDC_EXPECTED_BLOCKED_LSN`,
 `CDC_DROPPED_COLUMNS`, `CDC_DELETES`, `CDC_SCHEMA_POLICY`, `CDC_RENAMES`, `CDC_DROPS`, `CDC_DROP_MODE`, `CDC_TYPES`,
 `CDC_CONFIRM`, `CDC_DRY_RUN`, `CDC_PREVIEW_ID`, `CDC_REQUEST_ID`. No PostgreSQL connection.
@@ -155,9 +166,9 @@ Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_EXPECTED_STATE`, `CDC_EXPECTED_BLOCKED_LSN
 | `pause` | `CDC_TABLE`, `CDC_EXPECTED_STATE` | – | – | `live` → `paused` |
 | `resume` | `CDC_TABLE`, `CDC_EXPECTED_STATE` | – | – | `paused` → `live` |
 | `retry` | `CDC_TABLE`, `CDC_EXPECTED_BLOCKED_LSN` (`X/Y`, or `none`) | – | – | `needs_action` → `live` after a repair; replays the whole blocked unit |
-| `resync` | `CDC_TABLE`, `CDC_EXPECTED_STATE`; `CDC_TYPES` (`native` or `text`; blank: native once every Flight supports it) | – | backfill | a full reload of the table; `text` builds its mirror with PostgreSQL's text form for uuid, interval and arrays (the way out for values native types can't hold) |
+| `resync` | `CDC_TABLE`, `CDC_EXPECTED_STATE`; `CDC_TYPES` (`native` or `text`; blank: native once every Flight supports it) | – | backfill | a full reload of the table; `text` builds its mirror with PostgreSQL's text form for uuid, interval and arrays (the way out for values native types can't hold). With the rebuild queue, it queues the reload |
 | `start-from-log` | `CDC_TABLE` | – | – | an append table's first mirror generation, from the log |
-| `start-snapshot` | `CDC_TABLE`; `CDC_TYPES` as `resync` | – | backfill | a registered table's first snapshot |
+| `start-snapshot` | `CDC_TABLE`; `CDC_TYPES` as `resync` | – | backfill | a registered table's first snapshot (with the rebuild queue, queued) |
 | `accept-types` | `CDC_TABLE`; `CDC_CONFIRM` on the real run | from the dry run | – | accepts a held source type change under the same mirror type; `retry` next |
 | `set-dropped-columns` | `CDC_TABLE`, `CDC_DROPPED_COLUMNS` (`retire`, `remove` or `default`); `CDC_CONFIRM` on the real run | from the dry run | – | what apply does from now on with the table's columns dropped at the source: keep them with their values frozen (`retire`), drop them from the mirror (`remove`), or the source's default; columns already retired stay; the table's state is unchanged |
 | `set-deletes` | `CDC_TABLE`, `CDC_DELETES` (`hard`, `soft` or `default`); `CDC_CONFIRM` on the real run | from the dry run | – | what a source delete does to the table's rows from now on: remove them (`hard`), keep them marked `_cdc_deleted` (`soft`), or the source's default. Hard to soft takes effect at the next apply run; soft to hard removes the rows marked deleted now. Refused for an insert-only table, and until every Flight runs a release with soft delete |
@@ -184,9 +195,9 @@ framework keys. `add`, `exclude-columns` and `follow-rename` read PostgreSQL.
 
 | Action | Inputs | Confirmation | Starts | Effect |
 | --- | --- | --- | --- | --- |
-| `add` | `CDC_TABLE`; optional `CDC_MODE` (`keyed` or `append`), `CDC_IGNORE_DELETES` (`0` or `1`, append only) and `CDC_EXCLUDE` (comma-separated column names) | – | backfill | Registers a published table, then starts its backfill. An append add starts the snapshot only when the backfill Flight can take one; otherwise the next step is `start-from-log`. `CDC_EXCLUDE` sets the table's excluded columns with the registration ([tables.md](tables.md#excluded-columns)). |
+| `add` | `CDC_TABLE`; optional `CDC_MODE` (`keyed` or `append`), `CDC_IGNORE_DELETES` (`0` or `1`, append only) and `CDC_EXCLUDE` (comma-separated column names) | – | backfill | Registers a published table, then starts its backfill (with the rebuild queue, queues it). An append add starts the snapshot only when the backfill Flight can take one; otherwise the next step is `start-from-log`. `CDC_EXCLUDE` sets the table's excluded columns with the registration ([tables.md](tables.md#excluded-columns)). |
 | `exclude-columns` | `CDC_TABLE`; `CDC_EXCLUDED_COLUMNS` (comma-separated names, blank for none); `CDC_CONFIRM` on the real run | `EXCLUDE COLUMNS <schema.table> <digest>`, from the dry run | backfill, when a column is no longer excluded or after an unverified widening | The "Change excluded columns" action: sets the table's excluded columns, from the "Ingest" Flight's next run onward ([tables.md](tables.md#excluded-columns)). |
-| `remove` | `CDC_TABLE`; for a table that still exists, `CDC_FORCE=1` and `CDC_CONFIRM` | `REMOVE <schema.table>`, on both runs | – | Stops capturing the table. The mirror table is kept. |
+| `remove` | `CDC_TABLE`; for a table that still exists, `CDC_FORCE=1` and `CDC_CONFIRM` | `REMOVE <schema.table>`, on both runs | – | Stops capturing the table. The mirror table is kept. Refused while a backfill of the table is running or stopped partway; with the rebuild queue, cancel its rebuild first (`cancel-rebuilds` with `CDC_TABLE`; blank cancels every rebuild). |
 | `follow-rename` | `CDC_RELATION_ID`; no dry run and no preview | – | – | Started by the "Apply" Flight; not for the owner or the agent to run. It renames a table held as renamed to its new name in the same schema, in the mirror and the registry, with no resync. It re-checks everything first and otherwise refuses, leaving the hold. |
 
 ### `epoch`
@@ -200,7 +211,8 @@ Changes PostgreSQL replication slots.
 | `skip-to-lsn` | `CDC_EXPECTED_EPOCH`, `CDC_TO_LSN`, `CDC_CONFIRM` | `SKIP <source> TO <X/Y>` | Advances the slot and begins the next epoch. WAL before the target is never ingested. |
 
 Afterwards every mirror needs a resync: run `resync-all` on `table-action` until `remaining`
-is 0 (once, when the source uses the rebuild queue).
+is 0 (once, when the source uses the rebuild queue), then `resync` each insert-only table:
+`resync-all` leaves them out.
 
 ### `delete-source`
 
@@ -228,7 +240,7 @@ too, and only a redacted copy (codes and states, never a host, database or user)
 | `check` | `CDC_SOURCE_ID` | dry run, then real run | – | Creates (or updates) the source's "Preflight" Flight and runs it in report mode, which creates nothing; reports what the first preflight would find. An item with no value (such as `replica`) has `value` null: its `ok` is the whole result. `slots` and `senders` are free out of total. |
 | `status` | optional `CDC_SOURCE_ID`; `CDC_BACK_TO` (`2` or `A`) with `CDC_ITEMS` (checklist ids) | none: one run | – | Where setup stands, for one source or all; for one source whose setup is done, each of start's tables' backfill. With `CDC_BACK_TO`, sends the source back to the server step with those checklist items. |
 | `discard` | `CDC_SOURCE_ID`, `CDC_CONFIRM` | dry run, then real run | `DISCARD <source>`, on both runs | Before the source is registered: deletes the Flights setup deployed for it (`check`'s "Preflight" Flight and, after a failed `start`, every Flight `start` deployed) and its setup records, and after a failed `start` drops the empty change-log schema and the empty MotherDuck database `<source>_mirror`. Once the source is registered, "Delete source" is the exit instead. |
-| `start` | `CDC_SOURCE_ID`; optional `CDC_DRAFT_SHA256` (blank: the latest draft) | dry run (the plan), then real run | the dry run's confirm digest (`observed.confirm`), on the real run only | The dry run plans the source's deploy file and returns the plan lines and the digest that approves them. The real run deploys the source's Flights, runs preflight, turns the ingest Flight's schedule on, and starts each table's backfill, in that order; a failure stops there and says what's already done. |
+| `start` | `CDC_SOURCE_ID`; optional `CDC_DRAFT_SHA256` (blank: the latest draft) | dry run (the plan), then real run | the dry run's confirm digest (`observed.confirm`), on the real run only | The dry run plans the source's deploy file and returns the plan lines and the digest that approves them. The real run deploys the source's Flights, runs preflight, turns the ingest Flight's schedule on, and starts the tables' backfills (with the [rebuild queue](operations.md#the-rebuild-queue), queues each table's first copy and starts one backfill run), in that order; a failure stops there and says what's already done. |
 
 Statuses: `would`, `done`, `already`, `refused`, `busy` (another setup run holds the source's
 lease), `waiting` (the "Preflight" Flight's report isn't in yet) and `failed`.
@@ -283,10 +295,16 @@ without one. For a typed-first action it's the literal the dry run checked.
    - Actions that change one database (`pause`, `resume`, `retry`, `quarantine`, `accept-types`,
      `set-dropped-columns`, `set-deletes`, `set-schema-policy`, `map-columns`, `start-from-log`, `add`, `remove`) spend it in the
      change's own transaction. A `busy` or a
-     refusal leaves it unspent. (An `add` whose backfill start then fails is `failed`: the
+     refusal leaves it unspent. (Without the rebuild queue, an `add` whose backfill then fails to
+     start is `failed`. With it, a failed start is still `done` and the rebuild waits in the
+     queue; the result is `failed` only if the rebuild can't be queued. Either way the
      registration is committed and the preview is spent.)
    - Actions that start another Flight (`resync`, `start-snapshot`, `resync-all`,
-     `compact-now`) spend it, then start the Flight. If the start fails, it's spent.
+     `compact-now`) spend it, then start the Flight. If the start fails, it's spent. With the
+     rebuild queue, the three rebuild actions store the rebuild in the same transaction as the
+     spend, so a failed start is still `done`; a `refused` or `busy` answer leaves the preview
+     unspent.
+   - `cancel-rebuilds` spends it in the transaction that records the cancel.
    - `recover-slot`, `skip-to-lsn` and `delete-source` spend it before changing PostgreSQL. If
      the run then stops, it's spent.
 4. **Two paths finish earlier work without a new preview.**
@@ -320,8 +338,9 @@ A `would` also has:
 | `confirm` | the exact `CDC_CONFIRM` the real run sends, or `null` ([Confirmations](#confirmations)) |
 
 Per Flight:
-- **`table-action`:** `triggered` (`flight`, `run_id`, `run_number` of the started run), and
-  `remaining` (`resync-all`).
+- **`table-action`:** `triggered` (`flight`, `run_id`, `run_number` of the started run; absent
+  when no run started), and `remaining` (`resync-all` without the rebuild queue; with it,
+  `observed.queued` is true and `detail` says how many were queued).
 - **`table-membership`:** `result`, the core's own word (`added`, `adopted`, `reactivated`,
   `relabelled`, `removed`, `excluded`, `excluded_resync`, `drain_required`, …), and
   `triggered`.
@@ -340,12 +359,12 @@ Per Flight:
 | `status` | Exit code | Meaning |
 | --- | --- | --- |
 | `would` | 0 | The dry run decided. A preview was recorded. |
-| `done` | 0 | The change was made. For an action that starts a Flight, it was started. |
+| `done` | 0 | The change was made. For an action that starts a Flight, it was started; for a rebuild on a source with the rebuild queue, the rebuild was stored (step 8). |
 | `already` | 0 | Nothing to do. |
 | `waiting` | 0 | `epoch`, `delete-source`: nothing (more) changed yet. Run again. |
 | `refused` | 2 | Invalid, stale or not allowed. `detail` says why. |
 | `busy` | 3 | Another run holds the table or source, or (membership) an open unit must drain first (`result: drain_required`). Run again later. |
-| `failed` | 1 | The change was made, but starting the next Flight failed. The preview is spent; follow `next_steps`. |
+| `failed` | 1 | A step after the run began acting failed: starting the next Flight, queuing a rebuild after a table change, or `cancel-rebuilds` not finishing. Read `detail`, which says what did happen, and follow `next_steps`. Treat the preview as spent. |
 | (none) | 1 | The run crashed: there's no result line and no audit row. See the log. A membership Flight without its PostgreSQL secret fails this way. |
 
 **Read `status`, not the exit code.** Exit 0 covers four statuses.
@@ -359,6 +378,10 @@ Per Flight:
 | `CDC_EXPECTED_EPOCH` (quarantine) | `apply_status.epoch` |
 | quarantine's unit | `apply_status.blocked_unit_start_lsn` and `blocked_unit_end_lsn`, as `X/Y` |
 | `CDC_EXPECTED_EPOCH` (epoch, delete-source) | `cdc_ops.ingest_status.epoch` |
+
+On a source that uses the rebuild queue, `cdc_ops.backfill_requests` has a row per rebuild (`state`,
+`reason_code`, `reason`; closed rows are kept 30 days), and
+[`cdc-flight-doctor`](operations.md#checking-a-source-cdc-flight-doctor) shows the same.
 
 ### LSNs
 

@@ -216,7 +216,8 @@ row-level-security opt-in, and the check's report. The owner reads it whole:
 > rows); share the Dive with <whom>. Approve with: `cdc-flight-deploy setup start --source <source> --preview <run id> --confirm <digest>`
 
 The real run deploys the Flights, runs the "Preflight" Flight, turns on the ingest Flight and starts the backfills
-in order. A plan's approval lasts 15 minutes and is used once; after that, show the plan again.
+in order (with the [rebuild queue](operations.md#the-rebuild-queue), it queues each table's first
+copy, and a few copy at a time). A plan's approval lasts 15 minutes and is used once; after that, show the plan again.
 
 If `start` stops partway, it says what's already done:
 
@@ -233,8 +234,8 @@ If `start` stops partway, it says what's already done:
 
 Then the source appears on the operations Dive's Overview, and its tables fill as the backfills finish.
 To follow the backfills, run `status` with the source id. For each of start's tables, it says whether the
-backfill is waiting to start, copying (with its chunks), applying the changes made since it started, copied, or
-failed.
+backfill is waiting to start, copying (with its chunks), applying the changes made since it started, copied,
+failed or cancelled.
 
 ## A read replica source
 

@@ -16,14 +16,14 @@ it installs:
   commit merged into `main`.
 
 For a published release, check out its tag and build with the same version. For example,
-`git fetch origin --tags && git switch --detach v0.3.1`, then `uv sync --dev` and use
-`--package 0.3.1`.
+`git fetch origin --tags && git switch --detach v0.6.0`, then `uv sync --dev` and use
+`--package 0.6.0`.
 
 ```sh
-git fetch origin --tags && git switch --detach v0.3.1
+git fetch origin --tags && git switch --detach v0.6.0
 uv sync --dev
 for c in preflight ingest apply backfill; do
-  uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.3.1
+  uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.6.0
 done
 ```
 
@@ -439,6 +439,8 @@ scripts/deploy_flights.py ~/cdc/shop.toml`). The plan's first line says which co
 - **The destructive Flights** (epoch, delete-source: the Dive's Danger zone) are created
   by default. `[destructive] enabled = false` leaves them out; existing ones are left
   alone, never deleted.
+- **`[backfill] concurrency`** (1 to 4, default 2): how many tables the rebuild queue copies at
+  once, baked into the backfill stub. It isn't a Flight config key.
 - **`[apply] dropped_columns`** (`"retire"`, the default, or `"remove"`): the source's
   default for a column dropped at the source, baked into the apply and table-action stubs
   (only when `"remove"`, so a default stub is unchanged). It isn't a Flight config key, so
@@ -484,7 +486,8 @@ Config is each Flight's declared template with `CDC_SOURCE_ID`, `CDC_DSN_ENV`,
 `CDC_PUBLICATION`/`CDC_HEARTBEAT`/`CDC_SLOT` when set, `CDC_HEARTBEAT_WRITER=external` when
 `[postgres] heartbeat_writer = "external"` (a read replica (standby) as the source), and for preflight `CDC_TABLES` and
 `CDC_CREATE_OBJECTS`; the action Flights take theirs in `OWNER` (`heartbeat_writer` likewise,
-only when external).
+only when external). Apply's config also names the backfill and table-membership Flights
+(`CDC_BACKFILL_FLIGHT_ID`, `CDC_MEMBERSHIP_FLIGHT_ID`).
 
 ### The deploy file in MotherDuck
 
@@ -772,7 +775,7 @@ the key.
 | preflight | none (on demand, once per source) | 600 | yes |
 | ingest | `*/3 * * * *` | 900 | yes |
 | apply | `*/10 * * * *` (the safety cron) | 900 | no |
-| backfill | none (on demand, then self-chained) | 1800 | yes |
+| backfill | none (on demand, then self-chained; with the rebuild queue, apply starts it too) | 1800 | yes |
 | compact | `0 3 * * *` | 900 | no |
 
 Cron is UTC, five fields. Runs may overlap, because leases make a second run exit
@@ -833,21 +836,27 @@ run echo another variable such as the MotherDuck token.
 
 ### Backfill re-triggers itself
 
-Starting a backfill is an operator action: run the backfill Flight with
-`CDC_BACKFILL_TABLE=<schema.table>`. Each run advances the generation until its
+A source uses the [rebuild queue](operations.md#the-rebuild-queue) once its backfill and apply
+Flights both run a release that has it. Without the queue, starting a backfill is an operator
+action: run the backfill Flight with `CDC_BACKFILL_TABLE=<schema.table>`. With it, the actions,
+adding a table and the "Setup" Flight store rebuilds and start a run, apply starts one when a
+rebuild is waiting, and a run given `CDC_BACKFILL_TABLE` queues that table first and copies it
+only when its turn comes. How a run continues one table's copy is the same either way. Each run advances the generation until its
 deadline. Then, while the status is `snapshotting`, `catching_up`,
 `waiting_for_marker`, `waiting_for_ingest`, `busy_publish`, or (a read replica source)
 `waiting_for_replay`, `waiting_past_replay` or `waiting_for_primary`, the run starts the same Flight again (its
 own `MOTHERDUCK_FLIGHT_ID`, never a config value).
 
-- Every re-triggered run passes `CDC_BACKFILL_START=0`. It only resumes the active
+- Without the queue, every re-triggered run passes `CDC_BACKFILL_START=0`; with it, the run
+  passes `CDC_BACKFILL_REQUEST` and `CDC_BACKFILL_CLAIM`, which hand its rebuild on. It only resumes the active
   generation, so a retry never starts a second one. The exception is a resync that
   can't start yet because the "Ingest" Flight hasn't passed a source key change (after a
   catalog hold, say) or caught up with a change to the table's excluded columns: it
   returns `waiting_for_ingest` with no generation, and its re-triggered run starts again.
 - The chain stops on `published`, `failed` (exit 2), `idle`, or `busy`. `busy`
   means another run or an unexpired lease holds the generation, and that run's
-  chain continues.
+  chain continues. With the queue, a run that is done with one table starts another run if a
+  rebuild is waiting and the queue can run another.
 - The waiting statuses sleep `CDC_BACKFILL_RETRIGGER_DELAY_SECONDS` (default 30)
   before re-triggering, so the chain doesn't outrun the ingest cron.
 - The operator's one-off overrides, such as `CDC_BACKFILL_CHUNK_ROWS` or
@@ -867,11 +876,14 @@ marker change. `catching_up` always counts as moving. Two bounds stop the chain:
 
 When a bound is hit, the run prints `{"status": "stalled", "bound": ...}` with a
 detail line and exits 3, so the run shows FAILED. A failed re-trigger also exits
-3, with `"status": "retrigger_failed"`. The generation keeps its state in all
+3, with `"status": "retrigger_failed"`. With the queue, both instead leave the rebuild
+waiting to retry, and the run exits 0. The generation keeps its state in all
 cases. Each re-trigger logs the new run's id and run number. The id joins to
 `query_history.user_agent` as `md-flights(<flight_id>,run_id=...)`.
 
-**Recovery.** Fix the cause, usually a stopped ingest. Then rerun the backfill
+**Recovery.** Fix the cause, usually a stopped ingest. With the queue there's nothing to rerun:
+a waiting rebuild retries after a back-off, a lost run is replaced after its 15-minute claim
+runs out, and a blocked rebuild is queued again when you ask for it again. Without it, rerun the backfill
 Flight with `CDC_BACKFILL_TABLE=<table>` and `CDC_BACKFILL_START=0`; it carries `CDC_BACKFILL_TYPES` (the
 "Resync" action's text-types request) like every other declared key, though a resume-only run never reads it. A
 first start that's refused fails the run, which doesn't re-trigger: repeat the action with `CDC_TYPES=text`. If the
@@ -881,10 +893,13 @@ Backfill knobs: `CDC_BACKFILL_RETRIGGER` (`0` disables the chain),
 `CDC_BACKFILL_MAX_STALLED_RUNS` (1..100), `CDC_BACKFILL_MAX_WAITING_RUNS`
 (1..1000), `CDC_BACKFILL_RETRIGGER_DELAY_SECONDS` (0..600),
 `CDC_BACKFILL_CHUNK_ROWS`, and `CDC_BACKFILL_ABANDON=1` to abandon the active
-generation. `CDC_BACKFILL_STALLED_RUNS`, `CDC_BACKFILL_WAITING_RUNS` and
-`CDC_BACKFILL_LAST_PROGRESS` are chain state, set by the loop.
+generation (with the queue, it cancels the table's rebuild). `CDC_BACKFILL_WORKER=1` starts a
+run that takes the queue's next rebuild. `CDC_BACKFILL_STALLED_RUNS`, `CDC_BACKFILL_WAITING_RUNS` and
+`CDC_BACKFILL_LAST_PROGRESS`, `CDC_BACKFILL_REQUEST` and `CDC_BACKFILL_CLAIM` are chain state,
+set by the loop.
 
-**Lanes.** `CDC_BACKFILL_QUEUE` is a comma-separated list of `schema.table` names to backfill after this
+**Lanes** (sources without the rebuild queue, and a "Setup" Flight not yet upgraded).
+`CDC_BACKFILL_QUEUE` is a comma-separated list of `schema.table` names to backfill after this
 one, at most 64 KB in all; "" (the default) means none. The Setup Flight's `start` splits a new source's tables into
 two lanes and starts each lane's first table with the rest as its queue, so at most two backfills run at
 once; its dry run refuses a table set whose lane wouldn't fit. When a table's chain ends in any way (published, failed, refused, busy, stalled or waiting), its last
@@ -897,8 +912,10 @@ store, a lost fence, refused config) ends its lane. A run killed at its max runt
 Setup Flight's `status` then names the lane's next table. A queue passed to a manual run starts one more lane,
 the same as starting that backfill by hand.
 
-Once a source uses the rebuild queue, `start` uses no lanes: it stores one rebuild request per table and starts
-one backfill run, and a few tables copy at a time. A table it was asked to copy before, or that has a copy
+Once a source uses the rebuild queue, there are no lanes. An upgraded Setup Flight's `start` stores one rebuild
+request per table and starts one backfill run; two tables copy at a time unless `[backfill] concurrency` in the
+deploy file says otherwise (1 to 4), and one insert-only table at a time. A run given `CDC_BACKFILL_QUEUE` (from an
+older release's chain) stores those names as rebuild requests and hands nothing on. A table it was asked to copy before, or that has a copy
 already, is left alone. `status` then shows each table: waiting, copying, copied, failed with why, or cancelled.
 
 ## Updating and rolling back a Flight
@@ -936,11 +953,11 @@ store a newer Flight has run on gains them for good.
   run is still running when it triggers. Chaining doesn't work there; the crons
   carry ingest and apply, and backfill must be rerun by hand.
 - If MotherDuck rejects a chaining call (`MD_RUN_FLIGHT`), ingest logs `trigger_failed` and
-  relies on the apply cron, and backfill exits 3.
+  relies on the apply cron, and backfill exits 3 (with the rebuild queue, the rebuild waits
+  instead, and apply starts a run).
 - Scheduled ingest and apply have been exercised on F16. See the
   [performance guide](performance.md) for measured conditions.
-- Not yet exercised on deployed Flights: backfill re-triggering itself (backfill
-  has run through the local CLI only), and the Lite plan.
+- Not yet exercised on deployed Flights: the Lite plan.
 
 Sources: [MD_RUN_FLIGHT](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/flights/md-run-flight/),
 [GRANT RUN ON FLIGHT](https://motherduck.com/docs/sql-reference/motherduck-sql-reference/flights/grant-run-on-flight),

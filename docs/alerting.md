@@ -124,7 +124,7 @@ enabled = false
   a disabled rule is approved like a Flight change: `--apply --expect` refuses a file whose
   `[alerts]` changed after the plan was approved. A file without `[alerts]` prints
   `alerts: defaults` and keeps its earlier digest.
-- Rules without a threshold (`slot_lost`, `new_epoch`, `backfill_failed`,
+- Rules without a threshold (`slot_lost`, `new_epoch`, `backfill_failed`, `backfill_blocked`,
   `flight_missing`, `replica_feedback_off`, `schema_followed`) refuse one.
 - **`wal_retained`, `wal_retained_bytes`, `slot_lost`, `wal_time_to_loss`, `wal_time_to_loss_page` and
   `replica_feedback_off` are PostgreSQL rules**
@@ -269,7 +269,7 @@ immediate alert start it at once, after their status report:
 |---|---|
 | ingest | found the slot lost, missing or invalidated, and the stored status didn't say so yet; or made `ingest_failing` true: the failed run that completes its threshold of failures in a row (3 by default), once per streak |
 | apply | moved a table into Needs action or needs-resync (below), or made `apply_failing` true: the failed run that completes its threshold of failures in a row (3 by default), once per streak |
-| backfill | failed (a failed backfill run never re-triggers itself); or, with the rebuild queue, left a table's rebuild newly blocked |
+| backfill | failed (a failed backfill run never re-triggers its own table's copy); or, with the rebuild queue, left a table's rebuild newly blocked |
 | epoch ("Recover slot", "Skip to LSN") | registered a new epoch |
 
 - **A needs-resync table's alert waits for its threshold** (`table_held`, 15 minutes by default). The
@@ -292,6 +292,7 @@ immediate alert start it at once, after their status report:
   - the WAL alerts (`wal_retained`, `wal_retained_bytes`, `wal_time_to_loss`, `wal_time_to_loss_page`),
     mirror lag, the read replica's alerts, and registry holds (after `table_held`'s threshold);
   - alerts that only time brings about: `ingest_absent`, `recovery_stuck`, `backfill_stalled`,
+    `backfill_not_progressing`, `backfill_queue_stuck`,
     `paused_expiring`, and every alert of a source whose Flights have all stopped;
   - what only the notifier itself sees: `flight_missing`, `flight_stuck`, `notifier_failing`.
 - **A resolve takes two evaluations** at least 4 minutes apart, so usually 5 to 10 minutes after the

@@ -37,6 +37,27 @@ flowchart LR
     RB -->|the backfill publishes| LV
 ```
 
+### With the rebuild queue
+
+A source uses the [rebuild queue](operations.md#the-rebuild-queue) once its backfill and apply
+Flights both run a release that has it. Then "Resync", "Start first copy" and adding a table don't
+start a backfill at once: the rebuild waits its turn, and each arrow into Rebuilding above
+passes through this:
+
+```mermaid
+flowchart LR
+    ASK(["a rebuild is asked for"]) --> P["Rebuild pending"]
+    P -->|its turn comes| RB["Rebuilding<br/>(or waiting to retry)"]
+    RB -->|the backfill publishes| LV["Live"]
+    RB -->|a failure that would repeat| BL["Needs action:<br/>Rebuild blocked"]
+    BL -->|ask again| P
+    P & RB & BL -->|Cancel queued rebuilds| CX["the table's own state"]
+```
+
+A table that was live, paused or held keeps that state underneath until the rebuild publishes. A
+cancelled rebuild throws away the rows it copied: a table in its first copy is left with no replica
+table, and a table that needs a resync still needs one.
+
 **Your mirror table stays queryable in every state.** While a table is held, paused or rebuilding,
 the mirror keeps the rows it had at its last applied change. A rebuild builds a new copy alongside
 the old one, and replaces the old one in a single step when it publishes.
@@ -44,12 +65,12 @@ the old one, and replaces the old one in a single step when it publishes.
 | State | What the Dive shows | What it means | What to do |
 | --- | --- | --- | --- |
 | Not enabled | Not enabled | The table is in the publication, but it was never added. | Use the "Enable" action to start replicating it ([Table membership](#table-membership)). |
-| Not started | Needs action (Rebuilding once its backfill runs) | The table was added, and its first load hasn't run yet or was refused. | Let the backfill Flight start its first copy, or use the "Start first copy" action (no Dive button yet: ask the agent), or the "Start from log" action for an insert-only table. |
+| Not started | Needs action (Rebuild pending while its rebuild is queued, Rebuilding once it runs) | The table was added, and its first load hasn't run yet or was refused. | Let the backfill Flight start its first copy, or use the "Start first copy" action (no Dive button yet: ask the agent), or the "Start from log" action for an insert-only table. |
 | Rebuilding | Rebuilding | A backfill is loading the table from a snapshot, then catching it up from the change log. | Nothing. If it fails, the table keeps the state it had before, and the Dive shows the error. |
 | Live | OK, Stale or Waiting | Apply is keeping the mirror current. **OK:** caught up. **Stale:** further behind than the apply staleness limit. **Waiting:** the source's sync has stopped, and the cause shows on the source. | Nothing for OK. For Stale or Waiting, look at the source. Stale turns into Needs action after 24 hours behind. |
 | Paused | Paused | The owner paused apply for this table. The change log keeps its changes, up to the retention limit. | Use the "Resume" action. The Dive shows Needs action when the pause's retention runs out within 24 hours ([retention.md](retention.md#consumer-expiry)). |
 | Needs action | Needs action (Rebuilding while its resync runs) | Apply stopped at a change it can't apply safely. The hold code says why ([operations.md](operations.md#hold-codes)). | The hold code's fix, in the table's drawer: the "Retry" action after a repair; the "Confirm type change" or "Resolve missing columns" action, then the "Retry" action; the "Quarantine" action for a poison unit; or the "Resync" action. |
-| Needs resync | Needs action, or Rebuild pending after a slot recovery, or Rebuilding while its resync runs | The mirror can't be caught up from the log any more: its key or partitions changed, the table was truncated, history was lost, the source moved to a new epoch, or retention expired. | Use the "Resync" action on this table, or the "Resync tables that need it" action after a slot recovery. |
+| Needs resync | Needs action, or Rebuild pending after a slot recovery or while its rebuild is queued, or Rebuilding while its resync runs | The mirror can't be caught up from the log any more: its key or partitions changed, the table was truncated, history was lost, the source moved to a new epoch, or retention expired. | Use the "Resync" action on this table, or the "Resync tables that need it" action after a slot recovery. |
 | Removed | Not shown | The table was removed. Its mirror and its logged changes are kept. | Use the "Enable" action again to replicate it (it reloads). The "Enable" action adds a table keyed; to add an insert-only table again, ask the agent. |
 
 Retention expires a table only when expiry is on ([retention.md](retention.md#consumer-expiry)).
@@ -97,8 +118,8 @@ removed with the "Remove" action, without force.
 - **A TRUNCATE is applied, not held.**
 - **A partition change is Needs action** (`partitions_changed`), fixed by the "Start from log" or
   "Resync" action.
-- **The "Resync tables that need it" action skips them, and they never show Rebuild pending.** Each one needs its own "Resync"
-  action.
+- **The "Resync tables that need it" action skips them, and a slot recovery doesn't show them as Rebuild pending.** Each one needs its own "Resync"
+  action (with the rebuild queue, it shows Rebuild pending until it starts).
 - **The Dive shows Rebuilding during a re-snapshot**, which runs alongside the held mirror.
 
 ## Table membership
@@ -114,7 +135,7 @@ that also restricts apply and backfill to its tables.
 | -- | -- | -- |
 | its OID, under its name | none | captured |
 | no OID | `dropped` (or `replaced`, if another table has the name) | held |
-| its OID, another name | `renamed` | held; its changes keep being logged and its key tracked |
+| its OID, another name | `renamed` | held, unless the rename is followed ([source DDL](#source-ddl)); its changes keep being logged and its key tracked |
 | its OID, not in the publication | `unpublished` | held |
 | its OID, failing a per-table check | see below | held; after the DBA's fix, a resync |
 
@@ -182,7 +203,8 @@ the source:
 **Operator commands** (`cdc-flight-tables`, run outside a Flight; see
 [flights.md](flights.md)):
 - **`remove --table s.t [--force]`:** a held table, or with `--force` one that still
-  exists. It refuses while a backfill generation is active.
+  exists. It refuses while a backfill generation is active; with the
+  [rebuild queue](operations.md#the-rebuild-queue), cancel the table's rebuild first.
   - It fences the table's apply runs (its apply lease), then marks the row `removed`
     and releases its retention pins in one guarded transaction.
   - The row stays, so changes still in the WAL decode (logged, never applied). The

@@ -465,6 +465,8 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
      source. `"retire"` (the default) keeps it with each row's value at the drop; `"remove"`
      drops it from the replica table. One table can differ (`set-dropped-columns`,
      [tables.md](tables.md#source-ddl)).
+   - optional, `[backfill] concurrency`: how many tables the rebuild queue copies at once (1 to 4,
+     default 2);
    - optional, `[apply] deletes`: what the replica does with a row deleted at the source. `"hard"` (the
      default) removes it; `"soft"` keeps it, marked `_cdc_deleted` ([tables.md](tables.md#soft-deletes)).
      One table can differ (`set-deletes`).
@@ -598,6 +600,8 @@ human approved, ask again: don't leave a new slot unread.
 away from busy hours).
 - **Keyed tables** that preflight registered: run the backfill Flight once per table with
   `CDC_BACKFILL_TABLE=<schema.table>`. It re-triggers itself until the table is published.
+  With the [rebuild queue](operations.md#the-rebuild-queue), the run queues the table first and
+  copies it when its turn comes.
 - **Append tables** need every keyed-path Flight to have recorded its release stamp first.
   A Flight records it on any run that gets past input validation:
   - table-action: a dry run, `CDC_ACTION=compact-now`, `CDC_DRY_RUN=1`;
@@ -608,7 +612,7 @@ away from busy hours).
     no mirror yet), so the run shows as failed with exit 2: expected;
   - backfill: any run. If no keyed table was backfilled, run it once with
     `CDC_BACKFILL_TABLE=<a captured table>` and `CDC_BACKFILL_START=0` (it reports idle).
-    Its stamp must be 2 for the add to start an append table's snapshot;
+    Its stamp must be at least 2 for the add to start an append table's snapshot;
   - apply has run by now; table-membership stamps on the add's dry run below.
 
   After that dry run, check that `cdc-flight-tables releases` lists all five as stamped. (`--not-deployed` is
@@ -620,8 +624,8 @@ away from busy hours).
   table-membership Flight: `CDC_ACTION=add`, `CDC_MODE=append` (and `CDC_IGNORE_DELETES=1`
   if chosen), a dry run first (it stamps table-membership; check `releases` now), then the
   real add. The add starts its snapshot backfill. A table over the snapshot limit is
-  refused: that backfill run ends `refused` (exit 2, expected), and the next step is the
-  table action `start-from-log`. The backfill's `CDC_RUNTIME_SECONDS` (default 540) must
+  refused: that backfill run ends `refused` (exit 2, expected; with the rebuild queue, the
+  rebuild is also blocked), and the next step is the table action `start-from-log`. The backfill's `CDC_RUNTIME_SECONDS` (default 540) must
   leave room for the slot wait (up to 300 s) and the copy. It can go up to about 840 s (it
   must stay below the 900 s lease); `max_runtime_sec` 1800 is only the kill limit.
 - **Tables added later:** the human grants `<role>` `SELECT` on the table (`add` checks it,
