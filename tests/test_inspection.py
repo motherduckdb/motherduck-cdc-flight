@@ -88,7 +88,15 @@ def source_flight(md, source, notify_id):
 
 def setup_deployed(md, owner=None, version="0.6.0"):
     d = setup_flight.definition(version, version)
-    fid = md.add(d.name, owner=owner, source_code=d.source_code, config=dict(d.config))
+    fid = md.add(
+        d.name,
+        owner=owner,
+        source_code=d.source_code,
+        requirements_txt=d.requirements_txt,
+        config=dict(d.config),
+        max_runtime_sec=d.max_runtime_sec,
+        metadata={"chart": d.chart},
+    )
     md.rows.append(registered("*", "setup", fid))
     return fid
 

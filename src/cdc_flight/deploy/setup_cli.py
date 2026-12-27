@@ -332,7 +332,7 @@ def problems(found, tool_version=None):
             decide(
                 "not_setup_flight",
                 "the Flight under the Setup Flight's name isn't one this tool built",
-                "check it in MotherDuck; rename it if it isn't the Setup Flight",
+                'check it in MotherDuck; rename it if it isn\'t the "Setup" Flight',
             )
         elif facts.get("commit"):
             add("commit_build", inspection.NOTE, f"{flight} was built from a commit, not a release")
