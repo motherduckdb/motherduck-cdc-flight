@@ -111,28 +111,37 @@ def test_the_wait_doubles_from_three_minutes_to_an_hour_while_nothing_claims(sto
         assert wake_row(store) == (count + 1,)
 
 
-def test_a_claim_resets_the_wait(store, woken):
+def test_workers_that_claim_and_fail_before_any_rows_keep_the_wait(store, woken):
+    """A source no run can reach: the claims succeed (they read only the mirror)."""
+    ask(store, "public.a", "public.b")
+    assert len(woken()) == 1
+    queue.retry(store, claim(store), reason_code="OperationalError")
+    assert wake_row(store) == (1,) and woken() == []  # the second table waits too
+    age_wake(store, 185)
+    assert len(woken()) == 1
+    taken = claim(store)
+    store.generation(taken.relation_id, "empty", lease=True, chunks=0, rows=0)
+    assert queue.link(store, taken, "empty")
+    queue.retry(store, taken, reason_code="OperationalError")  # a generation, but no rows
+    assert wake_row(store) == (2,) and woken() == []
+
+
+@pytest.mark.parametrize("step", ["renew", "retry", "complete"])
+def test_a_backfill_that_moves_resets_the_wait(store, woken, step):
     ask(store, "public.a")
     woken()
     taken = claim(store)
-    assert taken and wake_row(store) == (0,)
-    store.expire_claim(1)
-    assert len(woken()) == 1  # no wait left over
-
-
-def test_a_claim_that_only_closes_a_request_resets_the_wait(store, woken):
-    ask(store, "public.a")
-    woken()
-    store.execute("UPDATE {m}backfill_requests SET state='cancelling'")
-    assert claim(store) is None and store.state(1) == "cancelled"
+    assert wake_row(store) == (1,)  # the claim alone
+    store.generation(taken.relation_id, "g1", lease=True)
+    assert queue.link(store, taken, "g1")
+    if step == "renew":
+        assert queue.renew(store, taken, limit=2)
+    elif step == "retry":
+        queue.retry(store, taken, reason_code="stalled")
+    else:
+        store.end_generation("g1", "published")
+        assert queue.settle(store, taken) == "complete"
     assert wake_row(store) == (0,)
-
-
-def test_a_claim_that_finds_nothing_keeps_the_wait(store, woken):
-    ask(store, "public.a")
-    woken()
-    assert claim(store, request_id="someone-elses") is None
-    assert wake_row(store) == (1,)
 
 
 def test_a_mirror_from_before_the_wake_table_gets_it(store, woken):

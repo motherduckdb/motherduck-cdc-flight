@@ -212,17 +212,21 @@ def test_a_cancel_and_a_workers_advance_of_one_generation_both_land(pair, opened
     assert first.one("SELECT cancel_requested,chunks FROM {m}generations") == (True, 2)
 
 
-def test_applys_wake_against_a_claim_in_flight(pair):
-    """The claim resets the wake row under the guard, apply writes it without: the later
-    writer loses (apply drops the error and wakes another time), never the claim."""
+def test_applys_wake_against_a_workers_reset_in_flight(pair):
+    """A renewal that saw rows land resets the wake row under the guard, apply writes it
+    without: the later writer loses (apply drops the error), never the worker."""
     first, peer = pair
     operate(first, {"name": "enqueue"})
     wake = {"name": "wake"}
     assert peer(wake) == {"ok": True}
     assert peer(wake) == {"ok": False}  # too soon
+    taken = operate(first, {"name": "claim", "limit": 1})["ok"]
+    assert first.one("SELECT unclaimed_wakes FROM {m}backfill_wake") == (1,)
+    first.generation(taken["relation_id"], "g1", guard="g")
+    first.expire_claim(taken["relation_id"])
     first.execute("UPDATE {m}backfill_wake SET woke_at=current_timestamp-INTERVAL 1 HOUR")
-    claim = {"name": "claim", "limit": 1}
-    mine, theirs = during(first, peer, wake, lambda: operate(first, claim))
-    assert mine["ok"] and theirs == CONFLICT
+    renew = {"name": "renew", "claim": taken}
+    mine, theirs = during(first, peer, wake, lambda: operate(first, renew))
+    assert mine == {"ok": True} and theirs == CONFLICT
     assert first.one("SELECT unclaimed_wakes FROM {m}backfill_wake") == (0,)
-    assert peer(wake) == {"ok": False}  # the claim holds its slot
+    assert peer(wake) == {"ok": False}  # the worker holds its slot

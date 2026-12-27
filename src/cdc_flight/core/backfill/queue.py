@@ -518,6 +518,12 @@ def _progress(gen):
     return f"{gen['generation_id']}:{gen['chunks']}:{gen['rows']}:{gen['catchup_lsn']}"
 
 
+def _rows_landed(store):
+    """A backfill moved: apply's next wake needn't wait (record_wake). A claim alone isn't
+    this: it reads only the mirror, so a run that can't reach the source claims all the same."""
+    store.execute("UPDATE {m}backfill_wake SET unclaimed_wakes=0 WHERE id=1")
+
+
 def _lease_live(view, relation_id):
     gen = view.active.get(relation_id)
     return bool(gen and gen["lease_live"])
@@ -586,6 +592,8 @@ def _move(store, request, event, assignments="", parameters=()):
     if count != 1:
         raise InvariantViolation(f"request {request['request_id']}: {event} moved {count} rows")
     request["state"] = state
+    if event == "complete":
+        _rows_landed(store)
 
 
 _CLEAR_GENERATION = (
@@ -694,19 +702,6 @@ def claim(
 
 def _claim_step(store, epoch, registry, catalog, run_id, limit, compatible, request_id, ttl, skip):
     view = _view(store)
-    before = [(r, r["state"]) for r in view.requests]
-    result = _choose(
-        store, view, epoch, registry, catalog, run_id, limit, compatible, request_id, ttl, skip
-    )
-    if result is not None or any(r["state"] != state for r, state in before):
-        # This worker did something: apply's next wake needn't wait (record_wake).
-        store.execute("UPDATE {m}backfill_wake SET unclaimed_wakes=0 WHERE id=1")
-    return result
-
-
-def _choose(
-    store, view, epoch, registry, catalog, run_id, limit, compatible, request_id, ttl, skip
-):
     mirrors = _mirrors(store, catalog)
     # 1. Requests whose own generation has ended.
     for request in view.requests:
@@ -939,10 +934,12 @@ def _revive(store, view, request, limit):
 
 def _extend(store, view, request, ttl, assignments="", parameters=()):
     """Renew the claim, and record the generation's progress since the last look."""
-    gen = view.gens.get(request["generation_id"])
-    progress = _progress(view.active.get(request["relation_id"]) or gen)
+    gen = view.active.get(request["relation_id"]) or view.gens.get(request["generation_id"])
+    progress = _progress(gen)
     if progress != request["progress"]:
         assignments += ",attempts=0,stalls=0,progressed_at=current_timestamp"
+        if gen and gen["chunks"]:
+            _rows_landed(store)
     _move(
         store,
         request,
@@ -1073,6 +1070,8 @@ def retry(
         assignments = f"not_before={_EXPIRY},stalls=?,attempts=?,progress=?,reason_code=?,reason=?"
         if moved:
             assignments += ",progressed_at=current_timestamp"
+            if gen and gen["chunks"]:
+                _rows_landed(store)
         _move(
             store,
             request,
@@ -1363,9 +1362,9 @@ def read_for_wake(store) -> QueueRead:
 
 def record_wake(store, read: QueueRead) -> bool:
     """Record a wake and return True, unless the last one is too recent: 3 minutes doubling to
-    an hour while no claim follows. Written before the Flight starts, so a failure after it
-    costs one wait and never loops. Its own row: a claim conflicts with it only when both
-    write at once, and then retries."""
+    an hour while no backfill moves (_rows_landed). Written before the Flight starts, so a
+    failure after it costs one wait and never loops. Its own row: a worker's reset conflicts
+    with it only when both write at once."""
     if "backfill_wake" not in read.tables:
         store.execute(TABLES["backfill_wake"])
     row = store.execute(
