@@ -804,6 +804,7 @@ NOT_REACHED = {
     "core.ops.hold_codes": "the closed hold-code set, read by tests and docs",
     "notifier": "the notifier Flight, built self-contained by scripts/build_notifier.py (no package install)",
     "core.ops.label_cli": "the cdc-flight-label CLI, run outside a Flight",
+    "core.ops.ops_queue": "the queue's cdc_ops copy; apply's wake and the queue's writers call it next",
     "core.ops.doctor": "cdc-flight-doctor's checks; only its CLI imports them",
     "core.ops.doctor_cli": "the cdc-flight-doctor CLI, run outside a Flight",
     "core.ops.tables_cli": "the cdc-flight-tables CLI, run outside a Flight",

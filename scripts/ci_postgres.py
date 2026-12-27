@@ -119,6 +119,7 @@ CORE_NEUTRAL_FILES = {
         "ops/ops_cleanup.py",
         "ops/ops_compact.py",
         "ops/ops_ingest.py",
+        "ops/ops_queue.py",
         "ops/ops_init.py",
         "ops/source_label.py",
         "release_version.py",
