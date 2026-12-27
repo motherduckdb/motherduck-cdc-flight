@@ -69,7 +69,7 @@ def blocked(store) -> set:
         return set()
 
 
-def _asked_since(store, relation_id, since) -> bool:
+def asked_since(store, relation_id, since) -> bool:
     """Whether the relation got a generation or a queue request at or after `since`: the
     approved copy was asked for, by whoever. False with no queue tables yet."""
     for table, column in (("generations", "created_at"), ("backfill_requests", "asked_at")):
@@ -106,7 +106,7 @@ def _decide(store, intent, epoch, deleting, selected):
         or row[4] != intent["key_version"]
     ):
         return intents.OBSOLETE, "the registration changed"
-    if _asked_since(store, intent["relation_id"], intent["created_at"]):
+    if asked_since(store, intent["relation_id"], intent["created_at"]):
         return intents.SATISFIED, "asked for"
     if row[2] or (selected and f"{row[0]}.{row[1]}" not in selected):
         return intents.PENDING, None

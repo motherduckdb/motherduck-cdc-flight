@@ -116,11 +116,17 @@ def cancellable(execute, database, source_id, table=None) -> list[dict]:
     if not exists(execute, database, source_id):
         return []
     rows = execute(
-        "SELECT operation_id,relation_id,schema_name,table_name,state FROM "
+        "SELECT operation_id,relation_id,schema_name,table_name,state,created_at FROM "
         "{s}first_copy_intents WHERE state IN ('pending','queued') ORDER BY operation_id"
     ).fetchall()
     return [
-        dict(operation_id=r[0], relation_id=r[1], table=f"{r[2]}.{r[3]}", state=r[4])
+        dict(
+            operation_id=r[0],
+            relation_id=r[1],
+            table=f"{r[2]}.{r[3]}",
+            state=r[4],
+            created_at=r[5],
+        )
         for r in rows
         if table is None or f"{r[2]}.{r[3]}" == table
     ]

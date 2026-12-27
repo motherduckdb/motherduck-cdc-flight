@@ -831,6 +831,25 @@ def _preview_row(apply, preview_id):
         return {}, None
 
 
+def _outside(apply, approved):
+    """Of intents whose request isn't in the cancel's scope by time: (those a cancel still
+    stops, those of them with no request at all). One whose copy already ran is neither."""
+    if not approved:
+        return [], []
+    stops, waiting = [], []
+    for item in approved:
+        current = queue.request_of(apply, item["relation_id"])
+        if current is not None:
+            if current[0] in queue.asked_by(apply, item["operation_id"]):
+                stops.append(item)
+        elif item["state"] == intents.PENDING and not wake.asked_since(
+            apply, item["relation_id"], item["created_at"]
+        ):
+            stops.append(item)
+            waiting.append(item)
+    return stops, waiting
+
+
 def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     """cancel-rebuilds: the source's live requests, or one table's. The real run cancels
     what the preview listed: requests asked for up to the preview's newest ask
@@ -863,7 +882,7 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     states = {}
     for item in live:
         states[item.state] = states.get(item.state, 0) + 1
-    unqueued = [i for i in approved if i["relation_id"] not in found]
+    unqueued, waiting = _outside(apply, [i for i in approved if i["relation_id"] not in found])
     if unqueued:
         states["not_queued"] = len(unqueued)
     observed = dict(
@@ -880,7 +899,7 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     if not count:
         detail = (
             "no table rebuild is queued"
-            if cutoff is None
+            if cutoff is None and not listed
             else "none of the table rebuilds the dry run listed is still queued"
         )
         return decided("already", ActionResult("already", table, detail, [], shown))
@@ -937,7 +956,11 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
     run.step("outcome", "ok", branch="done")
     run.step("done", "ok")
     # After the queue's fence: a failure here leaves them for apply, which gets the empty batch.
+    # Only what this run stopped: a copy that already ran keeps its intent.
+    stopped = {c.table for c in cancelled}
     for item in approved:
+        if item["table"] not in stopped and item not in waiting:
+            continue
         try:
             intents.settle(
                 apply.execute,
@@ -951,7 +974,7 @@ def cancel_rebuilds(apply, inputs, *, run_id, actor, run, decided, preview):
             emit(event="first_copy_settle_failed", error=type(exc).__name__)
     now = sum(c.outcome == "cancelled" for c in cancelled)
     stopping = len(cancelled) - now
-    now += sum(i["table"] not in {c.table for c in cancelled} for i in unqueued)
+    now += sum(i["table"] not in stopped for i in waiting)
     parts = []
     if now or not stopping:
         parts.append(CANCEL_DONE_ONE if now == 1 else CANCEL_DONE.format(cancelled=now))

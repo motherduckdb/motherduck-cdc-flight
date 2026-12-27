@@ -1413,15 +1413,25 @@ def _consume(store, operations) -> set:
                 "VALUES (?,'cancelled','[]',current_timestamp,'cancel')",
                 [operation],
             )
-        else:
-            named |= {item["request_id"] for item in json.loads(row[0]) if item["request_id"]}
-        named |= {
-            r[0]
-            for r in store.execute(
-                "SELECT request_id FROM {m}backfill_requests WHERE batch_id=?", [operation]
-            ).fetchall()
-        }
+        named |= asked_by(store, operation)
     return named
+
+
+def asked_by(store, operation) -> set:
+    """The ids of the requests a batch id asked for: those its stored batch names (an ask that
+    joined another's request) and those it made. Read only."""
+    row = store.execute(
+        "SELECT tables FROM {m}backfill_batches WHERE batch_id=?", [operation]
+    ).fetchone()
+    named = (
+        {item["request_id"] for item in json.loads(row[0]) if item["request_id"]} if row else set()
+    )
+    return named | {
+        r[0]
+        for r in store.execute(
+            "SELECT request_id FROM {m}backfill_requests WHERE batch_id=?", [operation]
+        ).fetchall()
+    }
 
 
 def _finish_cancel(store, request_id):

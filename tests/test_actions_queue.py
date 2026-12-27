@@ -459,3 +459,52 @@ def test_cancel_of_an_unqueued_copy_leaves_a_rebuild_asked_for_after_the_dry_run
     out = go(harness, preview_id=preview, **env)
     assert out["status"] == "done", out
     assert {r[0]: r[1] for r in requests(harness)} == {ITEMS_T: "cancelled", other: "queued"}
+
+
+def intent_state(h, operation):
+    c = h.log.config
+    return intents.state(h.log.execute, c.database, c.source_id, operation)
+
+
+def queue_intent(h, operation, state=intents.QUEUED):
+    queue.enqueue(
+        h.apply,
+        [queue.Ask(ITEMS_T)],
+        batch_id=operation,
+        action="add",
+        actor="owner",
+        keep_refused=False,
+    )
+    if state != intents.PENDING:
+        intents.settle(h.log.execute, operation, state, "", "apply")
+
+
+def complete(h):
+    mirror_sql(h, "UPDATE {m}backfill_requests SET state='complete'")
+
+
+@LOCAL
+@pytest.mark.parametrize("state", [intents.QUEUED, intents.PENDING])
+def test_cancel_leaves_a_copy_that_finished_after_the_dry_run(harness, state):
+    approve(harness, "op-1")
+    queue_intent(harness, "op-1", state)
+    env = dict(action="cancel-rebuilds", table=ITEMS_T)
+    preview = dry(harness, **env)
+    complete(harness)
+    out = go(harness, preview_id=preview, **env)
+    assert out["status"] == "already", out
+    assert out["detail"] == "none of the table rebuilds the dry run listed is still queued"
+    assert intent_state(harness, "op-1") == state
+    assert [r[1] for r in requests(harness)] == ["complete"]
+
+
+@LOCAL
+def test_cancel_takes_a_queued_copy_asked_for_again_after_the_dry_run(harness):
+    approve(harness, "op-1")
+    queue_intent(harness, "op-1")
+    env = dict(action="cancel-rebuilds", table=ITEMS_T)
+    preview = dry(harness, **env)
+    mirror_sql(harness, "UPDATE {m}backfill_requests SET asked_at=asked_at+INTERVAL 1 HOUR")
+    out = go(harness, preview_id=preview, **env)
+    assert (out["status"], out["detail"]) == ("done", action_flight.CANCEL_DONE_ONE), out
+    assert intent_state(harness, "op-1") == "cancelled"
