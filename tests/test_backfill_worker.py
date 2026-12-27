@@ -12,7 +12,7 @@ from test_backfill import populated  # noqa: F401 (fixture)
 from cdc_flight import cli
 from cdc_flight.core.apply.apply import ApplyError
 from cdc_flight.core.backfill import backfill as backfill_mod
-from cdc_flight.core.backfill import queue, queue_spec, worker
+from cdc_flight.core.backfill import concurrency, queue, queue_spec, worker
 from cdc_flight.core.backfill.step import BackfillState
 from cdc_flight.core.log.ingest import run_once
 from cdc_flight.core.ops import ops_apply
@@ -452,3 +452,33 @@ def test_the_command_started_with_the_worker_config_claims_the_next_request(
         return
     cli.backfill_main(command)
     assert runs.requests() == [("big", "running")]
+
+
+# What a run leaves behind it -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("limit", [1, 2])
+def test_a_refused_table_still_hands_on(flight, monkeypatch, limit):
+    """A copy that raises after connecting starts another worker, so the tables behind it
+    don't wait for apply's wake, whose back-off would double on each refused one."""
+    runs, source = flight
+    monkeypatch.setattr(concurrency, "limit", lambda: limit)
+    big, pairs = f"{source.schema}.big", f"{source.schema}.pairs"
+    ask(runs.backfill, big, pairs)
+    runs.backfill.execute(
+        "UPDATE {m}backfill_requests SET size_estimate=1 WHERE table_name='pairs'"
+    )
+    real, refused = backfill_mod.Backfill.run_table, []
+
+    def run_table(self, table, *args, **kwargs):
+        if table == big:
+            refused.append(table)
+            raise ApplyError("row security hides rows")
+        return real(self, table, *args, **kwargs)
+
+    monkeypatch.setattr(backfill_mod.Backfill, "run_table", run_table)
+    with pytest.raises(ApplyError):
+        runs.run({"CDC_BACKFILL_WORKER": "1"})
+    assert runs.triggered and len(refused) == 1
+    runs.drain()
+    assert runs.requests() == [("big", "blocked"), ("pairs", "complete")]

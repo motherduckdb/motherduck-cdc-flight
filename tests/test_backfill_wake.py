@@ -309,3 +309,74 @@ def test_apply_takes_its_flight_ids_as_the_deploy_bakes_them():
 
     assert {"CDC_BACKFILL_FLIGHT_ID", "CDC_MEMBERSHIP_FLIGHT_ID"} <= set(FLIGHT_CONFIG["apply"])
     assert cli.follow_renames(None, type("A", (), {"follow_renames": [(1, "d")]}), "", "r", 99) == 0
+
+
+@pytest.mark.parametrize("gone", ["mirror", "removed", "retired"])
+def test_applys_run_closes_a_blocked_request_with_no_other_work(store, woken, shown, gone):
+    ask(store, "public.a")
+    queue.block(store, claim(store), reason_code="copy_too_long", reason="too long")
+    woken()
+    assert shown() == [("public.a", "blocked")]
+    if gone == "mirror":
+        store.mirrored(1, "other")
+    else:
+        store.execute("UPDATE {s}tables SET held_reason='removed' WHERE relation_id=1")
+        if gone == "retired":
+            store.execute("INSERT INTO {s}tables VALUES (9,'public','a',NULL,NULL)")
+    assert woken() == []  # closed by apply itself: no worker
+    state = "complete" if gone == "mirror" else "cancelled"
+    assert store.state(1) == state and shown() == [("public.a", state)]
+
+
+def test_a_removed_tables_generation_is_left_to_a_worker(store, woken):
+    ask(store, "public.a")
+    queue.block(store, claim(store), reason_code="copy_too_long", reason="too long")
+    store.generation(1, "g1", age=0)
+    store.execute("UPDATE {s}tables SET held_reason='removed' WHERE relation_id=1")
+    assert len(woken()) == 1 and store.state(1) == "blocked"
+    assert claim(store) is None and store.state(1) == "cancelled"
+
+
+def test_a_generation_that_cant_be_ended_leaves_the_other_tables_their_turn(store, monkeypatch):
+    ask(store, "public.a", "public.b")
+    # Replaced before public.a is claimed.
+    store.generation(1, "g1", epoch=0, staging="a__gen_g1")
+    store.execute("UPDATE {m}backfill_requests SET size_estimate=1 WHERE relation_id=2")
+
+    execute = store.execute
+
+    def failing(statement, parameters=()):
+        if statement.startswith("DROP TABLE"):
+            raise duckdb.CatalogException("DROP failed")
+        return execute(statement, parameters)
+
+    monkeypatch.setattr(store, "execute", failing)
+    end = queue.ender(store, "r")
+
+    def claimed():
+        return queue.claim(store, run_id="r", limit=2, compatible=lambda g: True, end=end)
+
+    assert claimed().table == "public.b"
+    assert "DROP failed" in store.request(1)["reason"]
+    store.execute("UPDATE {m}backfill_requests SET state='complete' WHERE relation_id=2")
+    with pytest.raises(duckdb.CatalogException):
+        claimed()
+
+
+@pytest.mark.parametrize("blocked, statements", [(False, 6), (True, 6)], ids=["queued", "blocked"])
+def test_a_blocked_row_that_is_not_over_costs_apply_nothing_more(
+    store, woken, monkeypatch, blocked, statements
+):
+    ask(store, "public.a")
+    taken = claim(store)
+    if blocked:
+        queue.block(store, taken, reason_code="copy_too_long", reason="too long")
+    seen, execute = [], store.execute
+
+    def counting(statement, parameters=()):
+        seen.append(statement)
+        return execute(statement, parameters)
+
+    monkeypatch.setattr(store, "execute", counting)
+    woken()
+    assert len(seen) == statements, seen
