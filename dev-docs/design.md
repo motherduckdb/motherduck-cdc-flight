@@ -281,7 +281,7 @@ and the owned Flights, under the rules above, and returns one result per source 
 ### Source adapter
 
 `deploy/source_adapter.py` is what an upgrade's apply and resume judge one source by; no command calls it yet.
-Both functions are read only.
+`approve()` and `compare()` are read only.
 
 - **`approve()`** records, from the same pass as `planned()`, the states the source starts from and must end
   in: each Flight's step, version and fingerprint, the saved revision and the target file's digest, the
@@ -293,6 +293,13 @@ Both functions are read only.
   steps to be exactly the approved remainder, with the approved content: another tool build is a conflict. It
   never compares a new plan digest. The alerts view has no read, so it has no state. An override source that
   resumes after its file was saved still has a `[source.<id>]` entry to remove: the command that applies says so.
+- **`apply()`** refuses unless every phase is as approved, then does only what is still to do, in the deploy's
+  order: the approved Flight updates, the deploy file, the registry, the release records, the alerts view. It
+  re-reads each target just before its write and reads each write back. A journal is told `intent` before a
+  write and `done` after its read-back; one that raises stops before the write. A write that raises leaves its
+  intent open and is never repeated in the same run: the next run compares again, and repeats it only if the
+  target is still exactly as before. An operation that lands after that re-read can leave the registry one
+  Flight version behind, which the inventory then reports.
 
 ## Data model
 

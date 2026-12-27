@@ -89,6 +89,7 @@ class World:
     """Sources deployed by the real deploy code into a FakeMD, then copied into DuckDB."""
 
     def __init__(self, tmp_path):
+        tmp_path.mkdir(exist_ok=True)
         self.tmp_path = tmp_path
         self.con = duckdb.connect()
         self.con.execute("SET TimeZone='UTC'")

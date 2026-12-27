@@ -279,3 +279,233 @@ def test_a_finding_no_partial_apply_produces_stops_compare(world, finding):
     phases = compare(world, approval)
     assert {p.name for p in phases} == {"inventory"}
     assert {p.state for p in phases} == {"conflict"}
+
+
+class Live(df.MD):
+    """A df.MD that reads the World through its refusing connection and writes as the deploy
+    would: Flights into the FakeMD, the rest into the World's tables. `fail`: (write name, its
+    nth call, "before" or "after" the effect) raises there."""
+
+    def __init__(self, world, fail=None):
+        self.world, self.fail, self.writes = world, fail, []
+        super().__init__(ts.Guard(world.con))
+
+    def _effect(self, name, call):
+        nth = sum(1 for w in self.writes if w == name) + 1
+        self.writes.append(name)
+        if self.fail == (name, nth, "before"):
+            raise ConnectionError("postgres://user:pw@host")
+        out = call()
+        if self.fail == (name, nth, "after"):
+            raise ConnectionError("postgres://user:pw@host")
+        return out
+
+    def update(self, flight_id, d, fields):
+        def call():
+            self.world.fake.update(flight_id, d, fields)
+            self.world.sync()
+
+        self._effect("update", call)
+
+    def create(self, d):
+        raise AssertionError("an upgrade creates no Flight")
+
+    def store_deploy_file(self, src, plan_digest, version, user):
+        args = (
+            src.source,
+            src.org,
+            src.text,
+            src.ca_files,
+            plan_digest,
+            src.package,
+            version,
+            user,
+        )
+        return self._effect("file", lambda: self.world.store.store(*args))
+
+    def register(self, source, rows, package, version, user, alerts=(), **kw):
+        def call():
+            con = self.world.con
+            con.execute("DELETE FROM cdc_ops.main.flights WHERE source_id = ?", [source])
+            for row in rows:
+                con.execute(
+                    "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, "
+                    "flight_name, flight_version, package, package_version, written_by, "
+                    "schedule, interval_s, max_runtime_sec, logs_enabled, logs_days) "
+                    "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                    [source, row["command"], row["id"], row["name"], row["version"], package,
+                     version, user, row["schedule"], row["interval_s"], row["max_runtime_sec"],
+                     row["logs_enabled"], row["logs_days"]],
+                )  # fmt: skip
+            return "written"
+
+        return self._effect("registry", call)
+
+    def record_releases(self, source, rows, release, absent=()):
+        def call():
+            levels = {r["command"]: release["levels"][r["command"]] for r in rows
+                      if r["command"] in release["log_readers"]}  # fmt: skip
+            ts.releases_table(self.world, **{c.replace("-", "_"): v for c, v in levels.items()})
+            return "written"
+
+        return self._effect("releases", call)
+
+    def install_alerts_view(self, database="cdc_ops"):
+        return self._effect("view", lambda: "created")
+
+
+class Journal:
+    def __init__(self, fail=None):
+        self.entries, self.fail = [], fail
+
+    def intent(self, phase):
+        if self.fail == (phase.name, phase.command):
+            raise RuntimeError("the journal is gone")
+        self.entries.append(("intent", phase.name, phase.command))
+
+    def done(self, phase, evidence):
+        json.dumps(evidence)
+        self.entries.append(("done", phase.name, phase.command))
+
+
+def upgrade(world, approval, fail=None, journal=None, **kw):
+    md, journal = Live(world, fail), journal or Journal()
+    result = sa.apply(md, deploy_store.Store(md.con), approval, journal, org=ORG, **kw)
+    return md, journal, result
+
+
+def final(world):
+    """What an apply leaves, but for version counters and times."""
+    flights = {
+        f["summary"]["flight_name"]: (f["versions"][-1], f["summary"]["schedule_cron"])
+        for f in world.fake.flights_.values()
+    }
+    rows = world.con.execute(
+        "SELECT command, flight_id, package, package_version, schedule FROM cdc_ops.main.flights "
+        "ORDER BY command"
+    ).fetchall()
+    records = world.con.execute(
+        "SELECT command, keyless_guard FROM cdc_internal.shop.releases ORDER BY command"
+    ).fetchall()
+    return flights, rows, records, world.store.latest("shop").toml
+
+
+def test_an_apply_does_each_write_once_and_ends_where_the_deploy_would(world):
+    deployed(world)
+    approval = approve(world)
+    md, journal, result = upgrade(world, approval)
+    assert {p.state for p in result.phases} == {"done"} and result.alerts_view == "created"
+    assert md.writes.count("update") == len(approval.steps)
+    assert [w for w in md.writes if w != "update"] == ["file", "registry", "releases", "view"]
+    intents = [e[1:] for e in journal.entries if e[0] == "intent"]
+    assert intents == [e[1:] for e in journal.entries if e[0] == "done"]
+    assert [n for n, c in intents if c is None] == ["file", "registry", "releases"]
+    mine = final(world)
+    again, _, _ = upgrade(world, approval)
+    assert again.writes == ["view"] and final(world) == mine
+
+
+FAILURES = [(n, i, when) for when in ("before", "after") for n, i in (
+    ("update", 1), ("update", 3), ("file", 1), ("registry", 1), ("releases", 1))]  # fmt: skip
+
+
+@pytest.mark.parametrize("fail", FAILURES, ids=["-".join(map(str, f)) for f in FAILURES])
+def test_a_failure_around_every_write_resumes_with_each_effect_once(world, fail):
+    deployed(world)
+    approval = approve(world)
+    md, journal = Live(world, fail), Journal()
+    with pytest.raises(sa.Stopped) as stopped:
+        sa.apply(md, deploy_store.Store(md.con), approval, journal, org=ORG)
+    assert stopped.value.phases[0].state == "unknown" and "pw@host" not in str(stopped.value)
+    assert journal.entries[-1][0] == "intent"
+    second, _, result = upgrade(world, approval)
+    assert {p.state for p in result.phases} == {"done"}
+    name, _, when = fail
+    total = md.writes.count(name) + second.writes.count(name)
+    wanted = len(approval.steps) if name == "update" else 1
+    assert total == wanted + (when == "before")
+
+
+def test_an_owners_edit_between_two_flights_stops_the_apply_there(world):
+    deployed(world)
+    approval = approve(world)
+    third = list(approval.steps)[2]
+
+    class Edits(Journal):
+        def done(self, phase, evidence):
+            super().done(phase, evidence)
+            if len([e for e in self.entries if e[0] == "done"]) == 1:
+                flight = world.fake.flights_[world.id("shop", third)]
+                flight["versions"][-1]["max_runtime_sec"] += 1
+                flight["summary"]["current_version"] += 1
+                world.sync()
+
+    with pytest.raises(sa.Stopped) as stopped:
+        upgrade(world, approval, journal=Edits())
+    assert [(p.command, p.state) for p in stopped.value.phases] == [(third, "conflict")]
+    with pytest.raises(sa.Stopped):
+        upgrade(world, approval)
+
+
+def test_a_journal_that_fails_stops_before_the_write(world):
+    deployed(world)
+    approval = approve(world)
+    command = list(approval.steps)[1]
+    md = Live(world)
+    with pytest.raises(RuntimeError, match="the journal is gone"):
+        sa.apply(md, deploy_store.Store(md.con), approval, Journal(("flight", command)), org=ORG)
+    assert md.writes == ["update"]
+
+
+def test_a_conflict_writes_nothing(world):
+    deployed(world)
+    approval = approve(world)
+    world.fake.grants[world.id("shop", "apply")] = 1
+    world.sync()
+    md = Live(world)
+    with pytest.raises(sa.Stopped):
+        sa.apply(md, deploy_store.Store(md.con), approval, Journal(), org=ORG)
+    assert md.writes == []
+
+
+def test_an_apply_ends_where_the_clis_own_apply_would(world, tmp_path):
+    other = ts.World(tmp_path / "cli")
+    for w in (world, other):
+        deployed(w)
+    found = other.inventory()[0]["shop"]
+    plan = df.run(other.fake, found.desired, TARGET)
+    df.run(other.fake, found.desired, TARGET, apply=True, expect=plan.summary["digest"])
+    upgrade(world, approve(world))
+
+    def flights(w):
+        text = json.dumps(
+            {
+                f["summary"]["flight_name"]: (f["versions"][-1], f["summary"]["schedule_cron"])
+                for f in w.fake.flights_.values()
+            },
+            sort_keys=True,
+            default=str,
+        )
+        # Each world's Flights have their own ids: compare them by name.
+        for fid, f in w.fake.flights_.items():
+            text = text.replace(fid, f["summary"]["flight_name"])
+        return json.loads(text)
+
+    ours, theirs = flights(world), flights(other)
+    other.con.close()
+    assert ours == theirs
+
+
+def test_an_override_source_applies_and_resumes(world):
+    world.deploy("shop", save=False)
+    path = world.path("shop")
+    guard = ts.Guard(world.con)
+    found = world.inventory(overrides={"shop": path})[0]["shop"]
+    approval = sa.approve(df.MD(guard), deploy_store.Store(guard), found, TARGET)
+    with pytest.raises(sa.Stopped):
+        upgrade(world, approval, ("registry", 1, "before"), override=path)
+    md, _, result = upgrade(world, approval, override=path)
+    assert md.writes == ["registry", "view"]
+    assert {p.name: p.state for p in result.phases if p.command is None} == dict(
+        file="done", registry="done", releases="not_applicable"
+    )

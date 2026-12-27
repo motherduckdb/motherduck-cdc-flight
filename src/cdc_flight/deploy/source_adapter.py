@@ -1,8 +1,9 @@
-"""One source's upgrade as an approval and a comparison with it (dev-docs/design.md, "Source
-adapter"). Read only: `approve()` records what an owner approves, the states a source starts
+"""One source's upgrade as an approval, a comparison with it and its apply (dev-docs/design.md,
+"Source adapter"). `approve()` and `compare()` only read; `approve()` records what an owner approves, the states a source starts
 from and the ones it must end in; `compare()` says of each phase of the deploy, in its order,
 whether it is done, still to do, or neither. A partly applied source is judged by that record,
-never by a new plan's digest. The record holds no file text, setting value or secret."""
+never by a new plan's digest. `apply()` writes only what compare() says is still to do, telling
+a journal before and after each write. The record holds no file text, setting value or secret."""
 
 import dataclasses
 import hashlib
@@ -23,6 +24,15 @@ ROW = ("command", "flight_id", "flight_name", "flight_version", "package", "pack
 
 class Refused(ValueError):
     """There is nothing to approve: the reason holds no value of a file or secret."""
+
+
+class Stopped(Exception):
+    """apply() went no further: `phases` say where and why (a conflict, an unknown, or a write
+    that failed or whose reply was lost)."""
+
+    def __init__(self, phases):
+        self.phases = tuple(phases)
+        super().__init__("; ".join(f"{p.name} {p.command or ''}: {p.reason}" for p in self.phases))
 
 
 @dataclasses.dataclass(frozen=True)
@@ -255,10 +265,17 @@ def compare(md, store, approval, *, org, override=None, ops_database="cdc_ops",
     """The Phases of an approved source upgrade, in the deploy's order, as things are now.
     `override`: the source's override file, when the installation file names one. A CONFLICT
     or UNKNOWN anywhere means nothing more may be written."""
+    return _looked(md, store, approval, org, override, ops_database, database)[0]
+
+
+def _looked(md, store, approval, org, override, ops_database, database):
+    """(compare()'s phases, the plan, {command: replanned step}); the last two None when
+    something stopped the comparison."""
     try:
         return _compare(md, store, approval, org, override, ops_database, database)
     except (Exception, SystemExit) as exc:  # the type only: a message can hold a value
-        return (Phase("inventory", None, UNKNOWN, f"couldn't compare ({type(exc).__name__})"),)
+        stop = Phase("inventory", None, UNKNOWN, f"couldn't compare ({type(exc).__name__})")
+        return (stop,), None, None
 
 
 def _compare(md, store, approval, org, override, ops_database, database):
@@ -280,25 +297,32 @@ def _compare(md, store, approval, org, override, ops_database, database):
         p for p in found.problems if p.blocks and not p.partial and p.code not in PARTIAL_CODES
     ]
     if stops:
-        return tuple(
-            Phase(
-                "inventory",
-                p.command,
-                UNKNOWN if p.code == source_inventory.UNREADABLE else CONFLICT,
-                p.detail,
-            )
-            for p in stops
+        return (
+            tuple(
+                Phase(
+                    "inventory",
+                    p.command,
+                    UNKNOWN if p.code == source_inventory.UNREADABLE else CONFLICT,
+                    p.detail,
+                )
+                for p in stops
+            ),
+            None,
+            None,
         )
     src = found.desired
     target = (approval.file["sha256"], approval.file["ca"])
     if src is None or (deploy_store.sha256(src.text), _ca(src)) != target:
-        return (Phase("inventory", None, CONFLICT, "the deploy file isn't the approved one"),)
+        stop = Phase("inventory", None, CONFLICT, "the deploy file isn't the approved one")
+        return (stop,), None, None
     try:
         plan = df.plan_source(md, src, approval.version)
     except SystemExit as exc:  # the deploy's own refusals; their text can hold values
         if source_inventory.failed_read(exc):
-            return (Phase("inventory", None, UNKNOWN, "a read the source's plan needs failed"),)
-        return (Phase("inventory", None, CONFLICT, "the deploy's checks now refuse the source"),)
+            stop = Phase("inventory", None, UNKNOWN, "a read the source's plan needs failed")
+        else:
+            stop = Phase("inventory", None, CONFLICT, "the deploy's checks now refuse the source")
+        return (stop,), None, None
     replanned = {s.command: s for s in plan.steps if s.action != "opted out"}
     phases, flights = [], {}
     for command, approved in approval.steps.items():
@@ -311,4 +335,132 @@ def _compare(md, store, approval, org, override, ops_database, database):
     registry = _registry_state(md, approval, plan.src, plan, flights, ops_database)
     phases.append(Phase("registry", None, *registry))
     phases.append(Phase("releases", None, *_releases(md, approval, flights, plan)))
-    return tuple(phases)
+    return tuple(phases), plan, replanned
+
+
+@dataclasses.dataclass(frozen=True)
+class Result:
+    phases: tuple  # compare()'s after the writes: each done or not_applicable
+    alerts_view: str  # what installing it returned; "skipped" or "failed:<type>" is a warning
+
+
+def _write(journal, phase, call):
+    """call() after journal.intent(phase). A journal that raises stops before the write and
+    passes through; a write that raises leaves the intent open."""
+    journal.intent(phase)
+    try:
+        return call()
+    except (Exception, SystemExit) as exc:  # the type only: a message can hold a value
+        reason = f"the write failed or its reply was lost ({type(exc).__name__})"
+        raise Stopped([dataclasses.replace(phase, state=UNKNOWN, reason=reason)]) from None
+
+
+def _still_to_do(phase, state, reason):
+    """The re-read just before a write: a manual deploy can race any of them."""
+    if state != TODO:
+        reason = reason or "it changed while applying"
+        raise Stopped([dataclasses.replace(phase, state=CONFLICT, reason=reason)])
+
+
+def _read_back(phase, ok, reason):
+    if not ok:
+        raise Stopped([dataclasses.replace(phase, state=CONFLICT, reason=reason)])
+
+
+def _apply_flight(md, approval, journal, src, step, phase):
+    approved = approval.steps[phase.command]
+
+    def guard(step, d):
+        _still_to_do(phase, *_flight(md, approved, step))
+        if df.content(d) != approved["content"]:
+            _still_to_do(phase, CONFLICT, "this tool would deploy something else than was approved")
+        journal.intent(phase)
+        sent.append(d)
+
+    sent = []
+    try:
+        df.execute(md, src, approval.version, [step], guard=guard)
+    except (Exception, SystemExit) as exc:
+        if not sent:  # nothing was written: the guard, the journal or a read before the write
+            raise
+        reason = f"the write failed or its reply was lost ({type(exc).__name__})"
+        raise Stopped([dataclasses.replace(phase, state=UNKNOWN, reason=reason)]) from None
+    summary, live = md.state(step.flight_id)
+    ok = (
+        not df.differences(sent[0], df.observed(summary, live))
+        and str(summary.get("status", "ACTIVE")) == "ACTIVE"
+        and md.grantees(step.flight_id) == 0
+    )
+    _read_back(phase, ok, "it doesn't read back as approved")
+    source_sha = deploy_store.sha256(live.get("source_code") or "")
+    journal.done(phase, dict(version=int(summary["current_version"]), source_sha256=source_sha))
+
+
+def apply(md, store, approval, journal, *, org, override=None, ops_database="cdc_ops",
+          database="cdc_internal"):  # fmt: skip
+    """Do what compare() says is still to do, in the deploy's order, and return the Result.
+    `journal.intent(phase)` is told before each write and `journal.done(phase, evidence)` once
+    it is read back. Stopped on anything that isn't as approved, before writing more. A first
+    apply and a resume are the same call."""
+    look = dict(org=org, override=override, ops_database=ops_database, database=database)
+    phases, plan, replanned = _looked(md, store, approval, **look)
+    stops = [p for p in phases if p.state in (CONFLICT, UNKNOWN)]
+    if stops:
+        raise Stopped(stops)
+    src, version = plan.src, approval.version
+    states = {(p.name, p.command): p for p in phases}
+    for command in [s.command for s in plan.steps if s.command in approval.steps]:
+        phase = states[("flight", command)]
+        if phase.state == TODO:
+            _apply_flight(md, approval, journal, src, replanned[command], phase)
+    ok, rows = df.read_back(md, src, version)
+    if not ok:
+        raise Stopped([Phase("flight", None, CONFLICT, "the Flights don't read back as approved")])
+    flights = dict.fromkeys(approval.steps, DONE)
+    user = md.user_info()[1]
+    summary = dict(result="ok")
+
+    phase = states[("file", None)]
+    if phase.state == TODO:
+        _still_to_do(phase, *_file(store, approval))
+        _write(journal, phase, lambda: md.store_deploy_file(src, approval.digest, version, user))
+        state, reason = _file(store, approval)
+        _read_back(phase, state == DONE, reason or "the saved revision doesn't read back")
+        journal.done(phase, dict(revision=store.latest(approval.source).revision))
+
+    def registry():
+        return _registry_state(md, approval, src, plan, flights, ops_database)
+
+    phase = states[("registry", None)]
+    if registry()[0] == TODO:
+        _still_to_do(phase, *registry())
+        write = lambda: md.register(  # noqa: E731
+            approval.source, df.registry_rows(src, rows), src.package, version, user, src.alerts
+        )
+        _write(journal, phase, write)
+        state, reason = registry()
+        _read_back(phase, state == DONE, reason or "the rows don't read back")
+        journal.done(phase, dict(rows=len(rows)))
+
+    phase = states[("releases", None)]
+    if _releases(md, approval, flights, plan)[0] == TODO:
+        _still_to_do(phase, *_releases(md, approval, flights, plan))
+
+        def record():
+            if not df.record_levels(md, src, plan.steps, rows, summary, True):
+                raise RuntimeError(summary["releases"])
+
+        _write(journal, phase, record)
+        state, reason = _releases(md, approval, flights, plan)
+        _read_back(phase, state == DONE, reason or "the release records don't read back")
+        journal.done(phase, dict(releases=summary["releases"]))
+
+    # No read can check the alerts view, so it has no intent and no done: best effort, again
+    # on a resume.
+    registered = dict(registry="written" if approval.registry is not None else "skipped")
+    df.record_view(md, registered)
+    after = compare(md, store, approval, **look)
+    stops = [p for p in after if p.state not in (DONE, NOT_APPLICABLE)]
+    if stops:
+        raise Stopped(stops)
+    return Result(after, registered["alerts_view"])
