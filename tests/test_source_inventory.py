@@ -15,11 +15,14 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
 import test_deploy_flights as t  # noqa: E402
+from deploy_golden import _host_key  # noqa: E402
 
 from cdc_flight import ops_schema  # noqa: E402
 from cdc_flight.deploy import deploy_flights as df  # noqa: E402
-from cdc_flight.deploy import deploy_store, inspection  # noqa: E402
+from cdc_flight.deploy import deploy_store, inspection, support  # noqa: E402
 from cdc_flight.deploy import source_inventory as si  # noqa: E402
+
+HOST_KEY = _host_key()
 
 PIN, TARGET = "0.0.1", "0.0.2"
 ORG = "my-org"
@@ -146,6 +149,13 @@ class World:
             df.MD(guard), deploy_store.Store(guard), list(sources), org=ORG, target=TARGET, **kw
         )
         return {s.source: s for s in found.sources}, found
+
+
+@pytest.fixture(autouse=True)
+def releases(monkeypatch):
+    """The fixtures' pins are releases this tool deploys, as its own is in life."""
+    for version in (PIN, TARGET):
+        monkeypatch.setitem(support.TIERS, version, support.DEPLOY)
 
 
 @pytest.fixture
@@ -560,7 +570,7 @@ def test_a_first_apply_that_recorded_nothing_is_unregistered(world):
 def test_a_commit_pin_is_reported(world):
     world.deploy("shop", **{f'package = "{t.SHA}"': f'package = "{t.SHA}"'})
     source = world.inventory()[0]["shop"]
-    assert si.COMMIT_PIN in codes(source)
+    assert si.COMMIT_PIN in codes(source) and source.desired is None
 
 
 def test_an_invalid_saved_file_leaks_nothing(world, caplog):
@@ -645,3 +655,197 @@ def test_the_release_defaults_drift_compares_are_stable():
         "epoch": (None, 600, None),
         "delete-source": (None, 600, None),
     }
+
+
+# --- report lines -------------------------------------------------------------------------
+
+
+def test_every_code_has_report_wording():
+    codes_defined = {
+        v for k, v in vars(si).items()
+        if k.isupper() and not k.startswith("_") and isinstance(v, str) and re.fullmatch(r"[a-z_]+", v)
+        and k not in ("PRESENT", "ABSENT", "UNKNOWN", "PROBLEM", "UNCHECKED", "NOTE", "OK",
+                      "RETRY", "APPROVAL", "VERIFICATION", "INCOMPATIBLE", "DECISION")
+    }  # fmt: skip
+    assert codes_defined == set(si.REPORTED)
+    for code, (state, kind, next_step) in si.REPORTED.items():
+        assert (kind is None) == (state == inspection.NOTE)
+        assert (next_step is None) == (state == inspection.NOTE or code == si.DRIFT)
+
+
+def test_a_clean_source_has_one_ok_line(world):
+    world.deploy("shop")
+    [line] = si.problems(world.inventory()[0]["shop"])
+    assert (line.code, line.state, line.next_step, line.kind) == ("inventory:ok", "ok", None, None)
+
+
+def test_report_lines_name_commands_and_settings_and_nothing_else(world):
+    world.deploy("shop", **ENABLED)
+    flight = world.fake.flights_[world.id("shop", "ingest")]
+    flight["summary"]["schedule_status"] = "DISABLED"
+    world.sync()
+    lines = si.problems(world.inventory()[0]["shop"])
+    assert [line.code for line in lines] == ["inventory:drift:ingest"]
+    assert lines[0].summary.startswith("the ingest command's Flight: ")
+    assert lines[0].summary.endswith("(schedule)") and lines[0].kind == inspection.DECISION
+    text = repr(lines)
+    for private in (world.id("shop", "ingest"), "cdc-shop-ingest", "cdc_pg", "public.orders"):
+        assert private not in text
+
+
+def test_a_failed_shared_read_is_reported_once_and_never_reads_as_ok(world, monkeypatch):
+    world.deploy("shop")
+    world.deploy("billing")
+    monkeypatch.setattr(df.MD, "flight_registry", lambda self, database="cdc_ops": 1 / 0)
+    found, whole = world.inventory()
+    for source in found.values():
+        assert "inventory:ok" not in {line.code for line in si.problems(source)}
+    [line] = si.shared_problems(whole)
+    assert (line.code, line.state, line.kind) == ("inventory:unknown", "unchecked", "verification")
+    assert line.next_step == inspection.READ_AGAIN
+
+
+def test_unselected_sources_are_a_note(world):
+    world.deploy("shop")
+    world.deploy("billing")
+    _, whole = world.inventory(sources=["shop"])
+    [line] = si.shared_problems(whole)
+    assert (line.state, line.kind) == ("note", None) and line.summary.endswith(": billing")
+
+
+def test_one_unreadable_flight_is_reported_once(world, monkeypatch):
+    world.deploy("shop")
+    world.deploy("billing")
+    version = world.fake.flights_[world.id("shop", "apply")]["versions"][-1]
+    world.fake.add("someone-elses", **version)
+    world.sync()
+    bad = world.id("shop", "apply")
+    bad = next(f for f, v in world.fake.flights_.items()
+               if v["summary"]["flight_name"] == "someone-elses")  # fmt: skip
+    real = df.MD.state
+    monkeypatch.setattr(df.MD, "state", lambda self, fid: 1 / 0 if fid == bad else real(self, fid))
+    found, whole = world.inventory()
+    for source in found.values():
+        assert not [x for x in si.problems(source) if x.code == "inventory:unknown"]
+        assert "inventory:ok" not in {x.code for x in si.problems(source)}
+    assert [x.code for x in si.shared_problems(whole)] == ["inventory:unknown"]
+
+
+def steps(source):
+    return {line.code: line.next_step for line in si.problems(source)}
+
+
+def test_a_registry_conflict_never_advises_removing_a_flight(world):
+    world.deploy("shop")
+    world.deploy("billing")
+    world.con.execute(
+        "UPDATE cdc_ops.main.flights SET flight_id = ? WHERE source_id = 'billing' AND "
+        "command = 'apply'",
+        [world.id("shop", "apply")],
+    )
+    step = steps(world.inventory()[0]["shop"])["inventory:duplicate:apply"]
+    assert "remove" not in step and "registry rows" in step
+
+
+def test_a_rename_or_grant_is_never_undone_by_an_apply(world):
+    world.deploy("shop")
+    backfill = world.id("shop", "backfill")
+    world.fake.flights_[backfill]["summary"]["flight_name"] = "renamed"
+    world.fake.grants[world.id("shop", "apply")] = 1
+    world.sync()
+    found = steps(world.inventory()[0]["shop"])
+    assert found["inventory:drift:backfill"] == "rename the Flight back in MotherDuck"
+    assert found["inventory:drift:apply"] == "remove the grant on the Flight in MotherDuck"
+
+
+def test_an_override_beside_a_saved_file_advises_removing_the_entry(world):
+    world.deploy("shop")
+    source = world.inventory(overrides={"shop": world.path("shop")})[0]["shop"]
+    assert "[source.<id>]" in steps(source)["inventory:conflicting"]
+
+
+def test_a_source_nothing_records_is_one_line(world):
+    world.deploy("shop")
+    [line] = si.problems(world.inventory(sources=["nobody"])[0]["nobody"])
+    assert (line.code, line.state, line.kind) == ("inventory:absent", "problem", "decision")
+
+
+def test_an_unrecorded_version_advises_a_redeploy_not_a_retry(world):
+    world.deploy("shop")
+    world.con.execute("UPDATE cdc_ops.main.flights SET flight_version = NULL")
+    for step in steps(world.inventory()[0]["shop"]).values():
+        assert step == "plan and apply the source's deploy file, which records it"
+
+
+# --- a recognised release --------------------------------------------------------------------
+
+OLD = "0.5.3"  # RECOGNISED in support.TIERS
+
+
+def test_a_recognised_releases_settings_are_not_compared_and_never_block(world):
+    world.deploy("shop", **{f'package = "{t.SHA}"': f'package = "{OLD}"'})
+    flight = world.fake.flights_[world.id("shop", "preflight")]
+    flight["versions"][-1]["config"]["CDC_TABLES"] = '["public.other"]'  # edited by hand
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert not source.blocked and codes(source) == [si.NOT_COMPARED]
+    [line] = si.problems(source)
+    assert (line.state, line.kind) == ("unchecked", "verification")
+    assert line.summary == "settings not compared: this tool can't render release 0.5.3"
+    assert source.desired.package == TARGET
+
+
+def test_a_recognised_release_still_compares_what_needs_no_render(world):
+    world.deploy("shop", **{f'package = "{t.SHA}"': f'package = "{OLD}"', **ENABLED})
+    flight = world.fake.flights_[world.id("shop", "ingest")]
+    flight["summary"]["schedule_status"] = "DISABLED"
+    flight["versions"][-1]["max_runtime_sec"] += 1
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert source.blocked
+    assert set(fields(source, si.DRIFT)) == {"schedule", "max_runtime_sec"}
+    flight["summary"]["current_version"] += 1
+    world.sync()
+    assert si.UNRECORDED in codes(world.inventory()[0]["shop"])
+
+
+@pytest.mark.parametrize("ssh", [False, True])
+def test_the_secrets_compared_without_a_render_are_the_renders(world, ssh):
+    replace = {}
+    if ssh:
+        replace["[logs]"] = (
+            '[ssh]\nhost = "bastion"\nuser = "u"\nsecret = "cdc_ssh"\n'
+            f'host_key = "{HOST_KEY}"\n[logs]'
+        )
+    src = df.load_source(world.path("shop", **replace))
+    for command in src.commands():
+        assert si._saved_secrets(src, command) == df.desired(src, command, {}, PIN).secrets
+
+
+@pytest.mark.parametrize("pin", ["0.9.0", "0.5.2"])
+def test_a_release_this_tool_doesnt_know_blocks_and_has_no_desired_file(world, pin):
+    world.deploy("shop", **{f'package = "{t.SHA}"': f'package = "{pin}"'})
+    source = world.inventory()[0]["shop"]
+    assert source.blocked and codes(source) == [si.UNKNOWN_RELEASE] and source.desired is None
+    [line] = si.problems(source)
+    assert (line.state, line.kind) == ("problem", "incompatible") and pin in line.summary
+
+
+def test_an_unknown_live_release_blocks_too(world):
+    world.deploy("shop")
+    flight = world.fake.flights_[world.id("shop", "apply")]
+    flight["versions"][-1]["requirements_txt"] = "motherduck-cdc-flight==0.9.0\n"
+    flight["summary"]["current_version"] += 1
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert si.UNKNOWN_RELEASE in codes(source) and source.desired is None
+    assert "inventory:ok" not in {line.code for line in si.problems(source)}
+
+
+def test_an_opted_out_flight_is_a_note_beside_ok(world):
+    world.deploy("shop")
+    world.con.execute("DELETE FROM cdc_ops.main.flights")
+    world.con.execute("DELETE FROM cdc_deploy.main.deploy_files")
+    world.deploy("shop", **{"[destructive]\nenabled = true": "[destructive]\nenabled = false"})
+    lines = si.problems(world.inventory()[0]["shop"])
+    assert sorted(line.state for line in lines) == ["note", "note", "ok"]
