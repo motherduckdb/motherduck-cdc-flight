@@ -532,7 +532,7 @@ BACKFILL_CANCELLED = (
 
 BACKFILL_HELD = (
     "The table {table} is held, so it isn't queued for its first copy. The Dive shows why on the "
-    "table."
+    'table; once that is fixed, ask the agent to run the "Start first copy" action on it.'
 )
 BACKFILL_NOT_QUEUED = (
     "The table {table} isn't queued for its first copy. Ask the agent to run the \"Start first "
