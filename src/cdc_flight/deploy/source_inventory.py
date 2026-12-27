@@ -41,7 +41,16 @@ NO_REVISION = "no_revision"
 INVALID_FILE = "invalid_file"
 COMMIT_PIN = "commit_pin"
 DRIFT = "drift"
+# A live Flight changed with no registry record of it: an interrupted deploy or a manual change.
+UNRECORDED = "unrecorded_change"
+OPTED_OUT = "opted_out"  # a leftover Flight of a command the file opts out of: never blocks
 UNREADABLE = "unknown"
+
+# The registry columns a result keeps (written_by is a user name, often an email).
+REGISTERED = (
+    "command", "flight_id", "flight_name", "flight_version", "package", "package_version",
+    "schedule", "max_runtime_sec",
+)  # fmt: skip
 
 # A stub's baked constants that differ between releases or are compared elsewhere. Every other
 # module-level constant is the owner's setting (a default bakes none, on both sides).
@@ -52,19 +61,23 @@ PACKAGE_LINE = re.compile(r"""(?m)^[ \t]*package[ \t]*=[ \t]*(["'])(?P<pin>[^"'\
 @dataclasses.dataclass(frozen=True)
 class Problem:
     code: str
-    detail: str
+    detail: str  # fixed words
     command: str | None = None
+    fields: tuple = ()  # the names of the settings or properties that differ
+    blocks: bool = True
 
 
 @dataclasses.dataclass(frozen=True)
 class SeenFlight:
     """One registered or recognised Flight. `live`: PRESENT, ABSENT, UNKNOWN or
-    "inaccessible"."""
+    "inaccessible". `package` and `version` are the live ones, when read."""
 
     command: str
     flight_id: str
     live: str
-    registered: bool
+    registered: bool | None  # None: the registry couldn't be read
+    package: str | None = None
+    version: int | None = None
 
 
 @dataclasses.dataclass(frozen=True)
@@ -74,7 +87,7 @@ class SourceInventory:
     deleted: bool | None  # None: not known
     revision: int | None = None  # the saved revision the desired file was rebuilt from
     package: str | None = None  # that revision's pin
-    registered: tuple = ()  # the registry rows, as MD.flight_registry gives them
+    registered: tuple = ()  # the registry rows: REGISTERED, and written_by_you
     flights: tuple = ()  # SeenFlight
     problems: tuple = ()
     # The validated Source of the file with the pin changed, or None. Never for output.
@@ -83,7 +96,7 @@ class SourceInventory:
     @property
     def blocked(self):
         """Whether anything here stops an upgrade of this source."""
-        return bool(self.problems)
+        return any(p.blocks for p in self.problems)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -150,7 +163,7 @@ class _Listing:
     """The owned and visible Flights, read once. `ok` False: a read failed."""
 
     def __init__(self, md, problems):
-        self.md, self.ok, self.mine, self.every, self._states = md, True, {}, {}, {}
+        self.client, self.ok, self.mine, self.every, self._states = md, True, {}, {}, {}
         self.me = None
         try:
             self.me = md.user_info()[1]
@@ -165,7 +178,7 @@ class _Listing:
         any other failure raises."""
         if flight_id not in self._states:
             try:
-                self._states[flight_id] = self.md.state(flight_id)
+                self._states[flight_id] = self.client.state(flight_id)
             except (duckdb.CatalogException, IndexError):
                 self._states[flight_id] = None
         return self._states[flight_id]
@@ -218,7 +231,9 @@ def _deleted(md, source, ops_database, database):
 def _saved(store, source, revisions, override, org):
     """(text, ca_files, revision number, problems) of the file to rebuild from."""
     if override is not None:
-        if revisions is None or source in revisions:
+        if revisions is None:
+            return None, None, None, [Problem(UNREADABLE, "can't tell whether a file is saved")]
+        if source in revisions:
             return None, None, None, [Problem(CONFLICTING, "an override file, and a saved one")]
         try:
             src = df.load_source(Path(override))
@@ -247,53 +262,80 @@ def _load(text, ca_files):
         return None, [Problem(INVALID_FILE, f"the file doesn't validate ({type(exc).__name__})")]
 
 
+def _alerts(md, src, source, ops_database, problems):
+    """The saved file's [alerts] against the rows the last apply wrote: an older file would
+    reset thresholds, disables and mutes, which live in no Flight."""
+    try:
+        live = md.alert_settings(source, ops_database)
+    except Exception as exc:
+        problems.append(Problem(UNREADABLE, f"can't read the alert settings ({type(exc).__name__})"))  # fmt: skip
+        return
+    wanted = [
+        (rule, threshold, enabled, None if muted is None else muted.timestamp())
+        for rule, threshold, enabled, muted in src.alerts
+    ]
+    if sorted(map(repr, wanted)) != sorted(map(repr, live)):
+        problems.append(Problem(DRIFT, "differs from the saved file", fields=("alerts",)))
+
+
 def _compare(src, command, ids, row, listing, flight_id, problems):
     """The registered Flight `flight_id` against the registry row and the saved file `src`
     (None: the registry only). Appends to `problems`."""
 
-    def add(code, detail):
-        problems.append(Problem(code, detail, command))
+    def add(code, detail, fields=()):
+        problems.append(Problem(code, detail, command, tuple(fields)))
 
     summary, version = listing.state(flight_id)
     now = df.observed(summary, version)
+    # What the registry and MotherDuck keep outside a Flight's version.
+    outside = []
     if str(summary.get("status", "ACTIVE")) != "ACTIVE":
-        add(DRIFT, "the Flight's status is not ACTIVE")
+        outside.append("status")
+    if row.get("flight_name") and summary.get("flight_name") != row["flight_name"]:
+        outside.append("name")
+    if row.get("schedule") is not None and (now["schedule"] or "none") != row["schedule"]:
+        outside.append("schedule")
+    if outside:
+        add(DRIFT, "differs from the registry", outside)
+    if listing.client.grantees(flight_id):
+        add(DRIFT, "the Flight has grantees", ("grantees",))
+    changed = False
     if row.get("flight_version") is None:
         add(UNREADABLE, "the registry doesn't record the Flight's version")
-    elif int(summary["current_version"]) != int(row["flight_version"]):
-        add(DRIFT, "changed since the last recorded deploy")
-    if row.get("flight_name") and summary.get("flight_name") != row["flight_name"]:
-        add(DRIFT, "renamed since the last recorded deploy")
-    registered = row.get("schedule")
-    if registered is not None and (now["schedule"] or "none") != registered:
-        add(DRIFT, "schedule differs from the registry")
-    if listing.md.grantees(flight_id):
-        add(DRIFT, "the Flight has grantees")
-    pin = live_pin(now["requirements_txt"])
-    if row.get("package") and pin != row["package"]:
-        add(CONFLICTING, "the live requirements pin differs from the registry")
-    if src is None:
-        return
-    d = df.desired(src, command, ids, src.package)
-    fields = [
-        name
-        for name, differs in (
-            ("schedule", d.schedule != now["schedule"]),
-            ("instance", d.instance is not None and d.instance != now["instance"]),
-            ("max_runtime_sec", d.max_runtime_sec != now["max_runtime_sec"]),
-            ("secrets", d.secrets != now["secrets"]),
-        )
-        if differs
-    ]
-    fields += [f"config {k}" for k in differing(d.config, now["config"])]
-    fields += sorted(k for k in set(baked(d.source_code)) | set(baked(now["source_code"]))
-                     if baked(d.source_code).get(k) != baked(now["source_code"]).get(k))  # fmt: skip
-    try:
-        fields += [f"owner {k}" for k in differing(owner_of(d.source_code), owner_of(now["source_code"]))]  # fmt: skip
-    except (ValueError, SyntaxError):
-        add(UNREADABLE, "the Flight's OWNER can't be read")
-    if fields:
-        add(DRIFT, "differs from the saved file: " + ", ".join(fields))
+    else:
+        changed = int(summary["current_version"]) != int(row["flight_version"])
+    # What a Flight's version covers: with an unrecorded change, part of that one finding.
+    versioned = []
+    if row.get("package") and live_pin(now["requirements_txt"]) != row["package"]:
+        versioned.append("package")
+        if not changed:
+            add(CONFLICTING, "the live requirements pin differs from the registry", ("package",))
+    if src is not None:
+        d = df.desired(src, command, ids, src.package)
+        if d.schedule != now["schedule"]:
+            add(DRIFT, "differs from the saved file", ("schedule",))
+        saved = [
+            name
+            for name, differs in (
+                ("instance", d.instance is not None and d.instance != now["instance"]),
+                ("max_runtime_sec", d.max_runtime_sec != now["max_runtime_sec"]),
+                ("secrets", d.secrets != now["secrets"]),
+            )
+            if differs
+        ]
+        saved += [f"config {k}" for k in differing(d.config, now["config"])]
+        wanted, live = baked(d.source_code), baked(now["source_code"])
+        saved += sorted(k for k in set(wanted) | set(live) if wanted.get(k) != live.get(k))
+        try:
+            owners = owner_of(d.source_code), owner_of(now["source_code"])
+            saved += [f"owner {k}" for k in differing(*owners)]
+        except (ValueError, SyntaxError):
+            add(UNREADABLE, "the Flight's OWNER can't be read")
+        if saved and not changed:
+            add(DRIFT, "differs from the saved file", saved)
+        versioned += saved
+    if changed:
+        add(UNRECORDED, "changed since the last recorded deploy (an interrupted deploy or a manual change)", versioned)  # fmt: skip
 
 
 def _source(md, store, source, rows, recognised, complete, listing, revisions, override, org,
@@ -340,6 +382,15 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
     ids = {r["command"]: r["flight_id"] for r in mine}
     expected = set(src.commands()) if src is not None else set(commands)
     seen, twice = [], listing.twice()
+
+    def flight(command, fid, live, registered):
+        package = version = None
+        if live in (PRESENT, "inaccessible") and listing.state(fid) is not None:
+            summary, current = listing.state(fid)
+            package = live_pin(current.get("requirements_txt") or "")
+            version = int(summary["current_version"])
+        seen.append(SeenFlight(command, fid, live, registered, package, version))
+
     for r in mine:
         command, fid = r["command"], r["flight_id"]
         if src is not None and command not in expected:
@@ -356,7 +407,11 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
                     live = PRESENT
             except Exception as exc:
                 problems.append(Problem(UNREADABLE, f"can't read the Flight ({type(exc).__name__})", command))  # fmt: skip
-        seen.append(SeenFlight(command, fid, live, True))
+        try:
+            flight(command, fid, live, True)
+        except Exception as exc:
+            problems.append(Problem(UNREADABLE, f"can't read the Flight ({type(exc).__name__})", command))  # fmt: skip
+            seen.append(SeenFlight(command, fid, UNKNOWN, True))
         if live == ABSENT:
             problems.append(Problem(MISSING, "the registered Flight doesn't exist", command))
         elif live == "inaccessible":
@@ -371,6 +426,8 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
             if df.foreign(checker, command, now) or not df.recognised(checker, command, now):
                 problems.append(Problem(CONFLICTING, "the Flight isn't this source's stub", command))  # fmt: skip
                 continue
+            if deleted:  # delete-source changed it: nothing here to reconcile
+                continue
             try:
                 _compare(src if command in expected else None, command, ids, r, listing, fid, problems)  # fmt: skip
             except Exception as exc:
@@ -384,22 +441,37 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
             problems.append(Problem(DUPLICATE, "two Flights of this source's command", command))
         for fid in flight_ids:
             if fid not in registered_ids:
-                seen.append(SeenFlight(command, fid, PRESENT, False))
-                problems.append(
-                    Problem(UNREGISTERED, "a Flight the registry doesn't name", command)
-                )
-    if src is not None and rows is not None:
+                flight(command, fid, PRESENT, None if rows is None else False)
+                if rows is None:  # not known to be unregistered
+                    continue
+                if src is not None and command not in expected:
+                    problems.append(Problem(OPTED_OUT, "a Flight of a command the file opts out of", command, blocks=False))  # fmt: skip
+                else:
+                    problems.append(Problem(UNREGISTERED, "a Flight the registry doesn't name", command))  # fmt: skip
+    if src is not None and mine:
+        _alerts(md, src, source, ops_database, problems)
+    if src is not None and rows is not None and complete:
         for command in sorted(expected - set(commands)):
             if (source, command) not in recognised:
                 problems.append(Problem(MISSING, "no Flight is recorded or found", command))
 
     if seen or mine or number is not None or deleted:
         state = PRESENT
-    elif rows is None or not complete or revisions is None or deleted is None:
+    elif (
+        rows is None
+        or not complete
+        or revisions is None
+        or deleted is None
+        or any(p.code == UNREADABLE for p in problems)
+    ):
         state = UNKNOWN
     else:
         state = ABSENT
-    return SourceInventory(source, state, deleted, number, package, tuple(mine), tuple(seen),
+    registered = tuple(
+        {**{k: r.get(k) for k in REGISTERED}, "written_by_you": r.get("written_by") == listing.me}
+        for r in mine
+    )
+    return SourceInventory(source, state, deleted, number, package, registered, tuple(seen),
                            tuple(problems), desired)  # fmt: skip
 
 

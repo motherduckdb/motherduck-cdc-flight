@@ -1221,6 +1221,28 @@ class MD:
             )
         )
 
+    def alert_settings(self, source, database="cdc_ops"):
+        """[(rule, threshold, enabled, muted_until as epoch seconds)] of `source`'s rows in
+        `database`.main.alert_settings; [] when there is no database or table. A failed read
+        raises. Read only."""
+        from cdc_flight.core.apply.attach import attach_motherduck
+
+        store = self._rows("SELECT current_database() AS name")[0]["name"]
+        if not attach_motherduck(self.con, store, database):
+            return []
+        if not self._rows(
+            "SELECT 1 AS x FROM duckdb_tables() WHERE database_name = ? AND schema_name = 'main' "
+            "AND table_name = 'alert_settings'",
+            [database],
+        ):
+            return []
+        rows = self._rows(
+            "SELECT rule, threshold, enabled, epoch(muted_until) AS muted "
+            f"FROM {quoted_name(database)}.main.alert_settings WHERE source_id = ?",
+            [source],
+        )
+        return [(r["rule"], r["threshold"], r["enabled"], r["muted"]) for r in rows]
+
     def store_lifecycle(self, source, database=DEFAULT_DATABASE):
         """The source store's lifecycle (`deleting`, `deleted` or None), or "absent" when the
         database, the source's schema or its `source` table isn't in the catalog. Fails

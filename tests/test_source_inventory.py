@@ -88,7 +88,7 @@ class World:
         for name in ("cdc_ops", "cdc_deploy", "cdc_internal"):
             self.con.execute(f"ATTACH ':memory:' AS {name}")
         self.con.execute(MD_FAKES)
-        for ddl in (ops_schema.FLIGHTS, ops_schema.DELETED_SOURCES):
+        for ddl in (ops_schema.FLIGHTS, ops_schema.DELETED_SOURCES, ops_schema.ALERT_SETTINGS):
             for table, columns in ddl.items():
                 self.con.execute(f"CREATE TABLE cdc_ops.main.{table} ({columns})")
         self.con.execute("CREATE TABLE cdc_ops.main.ingest_status (source_id VARCHAR, lifecycle VARCHAR)")  # fmt: skip
@@ -114,6 +114,12 @@ class World:
                 [source, row["command"], row["id"], row["name"], row["version"], src.package,
                  version, row["schedule"], row["max_runtime_sec"]],
             )  # fmt: skip
+        for rule, threshold, enabled, muted_until in self.fake.alerts:
+            self.con.execute(
+                "INSERT INTO cdc_ops.main.alert_settings (source_id, rule, threshold, enabled, "
+                "muted_until) VALUES (?, ?, ?, ?, ?)",
+                [source, rule, threshold, enabled, muted_until],
+            )
         if save:
             self.store.store(source, src.org, src.text, src.ca_files, "d", src.package, version, "owner")  # fmt: skip
         self.sync()
@@ -238,7 +244,7 @@ def test_a_deleted_source_is_never_rebuilt_from_its_revision(world, how):
         world.con.execute("INSERT INTO cdc_internal.shop.source VALUES (1, 'deleted')")
     source = world.inventory()[0]["shop"]
     assert source.deleted is True and source.desired is None and source.revision is None
-    assert si.DELETED in codes(source)
+    assert codes(source) == [si.DELETED]
 
 
 def test_a_failed_deletion_read_is_unknown_and_rebuilds_nothing(world):
@@ -259,11 +265,16 @@ def test_a_manually_disabled_ingest_schedule_blocks_and_stays_disabled(world):
     flight["summary"]["schedule_status"] = "DISABLED"
     world.sync()
     source = world.inventory()[0]["shop"]
-    assert [(p.code, p.command, p.detail) for p in source.problems] == [
-        (si.DRIFT, "ingest", "schedule differs from the registry"),
-        (si.DRIFT, "ingest", "differs from the saved file: schedule"),
+    assert [(p.code, p.command, p.detail, p.fields) for p in source.problems] == [
+        (si.DRIFT, "ingest", "differs from the registry", ("schedule",)),
+        (si.DRIFT, "ingest", "differs from the saved file", ("schedule",)),
     ]
     assert flight["summary"]["schedule_status"] == "DISABLED"
+
+
+def fields(source, code, command=None):
+    return [f for p in source.problems if p.code == code and command in (None, p.command)
+            for f in p.fields]  # fmt: skip
 
 
 def test_a_change_since_the_last_recorded_deploy_blocks(world):
@@ -272,7 +283,36 @@ def test_a_change_since_the_last_recorded_deploy_blocks(world):
     flight["summary"]["current_version"] += 1
     world.sync()
     source = world.inventory()[0]["shop"]
-    assert details(source, "apply") == ["changed since the last recorded deploy"]
+    assert [(p.code, p.command, p.fields) for p in source.problems] == [
+        (si.UNRECORDED, "apply", ())
+    ]
+
+
+def test_an_interrupted_upgrade_is_one_unrecorded_change_carrying_the_live_pin(world):
+    """Flights updated to the target, nothing recorded: the saved file and registry are old."""
+    world.deploy("shop")
+    for flight in world.fake.flights_.values():
+        flight["versions"][-1]["requirements_txt"] = f"motherduck-cdc-flight=={TARGET}\n"
+        flight["summary"]["current_version"] += 1
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert codes(source) == [si.UNRECORDED]
+    assert all(p.fields == ("package",) for p in source.problems)
+    assert {f.package for f in source.flights} == {TARGET}
+    assert {f.version for f in source.flights} == {2}
+
+
+def test_an_unrecorded_edit_holds_its_differences_and_not_the_schedule(world):
+    world.deploy("shop", **ENABLED)
+    flight = world.fake.flights_[world.id("shop", "ingest")]
+    flight["versions"][-1]["max_runtime_sec"] += 60
+    flight["summary"]["current_version"] += 1
+    flight["summary"]["schedule_status"] = "DISABLED"
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert codes(source) == [si.DRIFT, si.UNRECORDED]
+    assert fields(source, si.UNRECORDED) == ["max_runtime_sec"]
+    assert set(fields(source, si.DRIFT)) == {"schedule"}
 
 
 def test_status_rename_and_grantees_block(world):
@@ -283,9 +323,9 @@ def test_status_rename_and_grantees_block(world):
     world.fake.flights_[backfill]["summary"]["flight_name"] = "someone-renamed-it"
     world.sync()
     source = world.inventory()[0]["shop"]
-    assert "the Flight's status is not ACTIVE" in details(source, "preflight")
-    assert "the Flight has grantees" in details(source, "apply")
-    assert "renamed since the last recorded deploy" in details(source, "backfill")
+    assert fields(source, si.DRIFT, "preflight") == ["status"]
+    assert fields(source, si.DRIFT, "apply") == ["grantees"]
+    assert fields(source, si.DRIFT, "backfill") == ["name"]
 
 
 def test_a_stale_saved_file_is_caught_against_the_live_flights(world):
@@ -295,7 +335,7 @@ def test_a_stale_saved_file_is_caught_against_the_live_flights(world):
     world.deploy("shop", save=False, **{"[logs]": '[apply]\ndeletes = "soft"\n[logs]'})
     world.store.store("shop", ORG, old, {}, "d", PIN, PIN, "owner")
     source = world.inventory()[0]["shop"]
-    assert "differs from the saved file: DELETES" in details(source, "apply")
+    assert "DELETES" in fields(source, si.DRIFT, "apply")
 
 
 def test_a_stale_config_value_is_caught(world):
@@ -303,7 +343,47 @@ def test_a_stale_config_value_is_caught(world):
     world.deploy("shop", save=False, **{'"public.orders", ': ""})
     world.store.store("shop", ORG, old, {}, "d", PIN, PIN, "owner")
     source = world.inventory()[0]["shop"]
-    assert any("config CDC_TABLES" in d for d in details(source, "preflight"))
+    assert "config CDC_TABLES" in fields(source, si.DRIFT, "preflight")
+
+
+ALERTS = {
+    "[logs]": "[alerts]\nmuted_until = 2027-01-01T00:00:00Z\n"
+    "[alerts.ingest_absent]\nthreshold = 9999\n[logs]"
+}
+
+
+def test_matching_alert_settings_are_clean(world):
+    world.deploy("shop", **ALERTS)
+    assert world.inventory()[0]["shop"].problems == ()
+
+
+def test_a_saved_file_that_would_reset_alert_settings_blocks(world):
+    old = world.path("shop").read_text()
+    world.deploy("shop", save=False, **ALERTS)
+    world.store.store("shop", ORG, old, {}, "d", PIN, PIN, "owner")
+    source = world.inventory()[0]["shop"]
+    assert fields(source, si.DRIFT) == ["alerts"] and source.blocked
+
+
+def test_unreadable_alert_settings_block(world):
+    world.deploy("shop")
+    world.con.execute("DROP TABLE cdc_ops.main.alert_settings")
+    world.con.execute("CREATE TABLE cdc_ops.main.alert_settings (source_id VARCHAR)")
+    source = world.inventory()[0]["shop"]
+    assert any("can't read the alert settings" in d for d in details(source))
+
+
+def test_an_opted_out_commands_leftover_flight_is_noted_and_never_blocks(world):
+    world.deploy("shop")
+    world.con.execute("DELETE FROM cdc_ops.main.flights")
+    world.con.execute("DELETE FROM cdc_deploy.main.deploy_files")
+    world.deploy("shop", **{"[destructive]\nenabled = true": "[destructive]\nenabled = false"})
+    source = world.inventory()[0]["shop"]
+    assert {(p.code, p.command, p.blocks) for p in source.problems} == {
+        (si.OPTED_OUT, "epoch", False),
+        (si.OPTED_OUT, "delete-source", False),
+    }
+    assert not source.blocked
 
 
 def test_a_registry_row_without_a_version_is_unknown(world):
@@ -347,6 +427,7 @@ def test_a_failed_listing_is_unknown_never_absent(world, monkeypatch):
     found, whole = world.inventory(sources=["shop", "nobody"])
     assert found["shop"].state == inspection.PRESENT and found["shop"].blocked
     assert found["nobody"].state == inspection.UNKNOWN
+    assert not {si.MISSING, si.UNREGISTERED} & set(codes(found["shop"]))
     assert any("can't list the Flights (SystemExit)" in p.detail for p in whole.problems)
 
 
@@ -360,6 +441,8 @@ def test_a_failed_registry_read_blocks_every_source(world, monkeypatch):
     found, _ = world.inventory()
     for source in found.values():
         assert source.blocked and "secret_host" not in repr(source)
+        assert not {si.MISSING, si.UNREGISTERED} & set(codes(source))
+        assert [f.registered for f in source.flights] == [None] * len(source.flights)
 
 
 def test_a_failed_revision_listing_is_unknown(world, monkeypatch):
@@ -371,6 +454,29 @@ def test_a_failed_revision_listing_is_unknown(world, monkeypatch):
     monkeypatch.setattr(deploy_store.Store, "sources", broken)
     found, _ = world.inventory(sources=["nobody"])
     assert found["nobody"].state == inspection.UNKNOWN and found["nobody"].blocked
+
+
+def test_a_saved_file_that_cant_be_read_is_unknown_not_absent(world, monkeypatch):
+    world.deploy("shop")
+    world.con.execute("DELETE FROM cdc_ops.main.flights")
+    world.fake.flights_.clear()
+    world.sync()
+
+    def broken(self, source):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(deploy_store.Store, "latest", broken)
+    found, _ = world.inventory(sources=["shop"])
+    assert found["shop"].state == inspection.UNKNOWN and found["shop"].blocked
+    assert si.MISSING not in codes(found["shop"])
+
+
+def test_an_override_with_an_unreadable_listing_is_unknown(world, monkeypatch):
+    world.deploy("shop", save=False)
+    monkeypatch.setattr(deploy_store.Store, "sources", lambda self: 1 / 0)
+    found, _ = world.inventory(sources=["shop"], overrides={"shop": world.path("shop")})
+    assert "can't tell whether a file is saved" in details(found["shop"])
+    assert si.CONFLICTING not in codes(found["shop"])
 
 
 def test_no_saved_file_database_leaves_no_revision(world, monkeypatch):
@@ -458,6 +564,10 @@ def test_the_results_hold_nothing_from_the_deploy_file(world):
     text = repr(whole) + repr([dataclasses.astuple(s.flights[0]) for s in found.values()
                                if s.flights])  # fmt: skip
     assert "cdc_pg" not in text and "public.orders" not in text
+    world.con.execute("UPDATE cdc_ops.main.flights SET written_by = 'someone@example.com'")
+    found, whole = world.inventory()
+    assert "someone@example.com" not in repr(whole)
+    assert [r["written_by_you"] for r in found["shop"].registered][0] is False
 
 
 def test_an_override_serves_only_a_source_with_no_saved_file(world):

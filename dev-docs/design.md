@@ -231,17 +231,23 @@ for planning an upgrade of a whole installation; no command calls it yet. Its ru
 it yet. It reads the saved deploy files (`cdc_deploy`), the registry (`cdc_ops.flights`), the deletion records
 and the owned Flights, under the rules above, and returns one result per source with its problems.
 
+- **The approved revision** is the latest saved one: the last apply that read back clean and stored its file.
+  There is no separate approval record.
 - **Saved files are evidence, not membership.** `Store.sources()` lists what past applies saved. A source is
   inventoried only when selected; others it finds are listed as unselected and left alone.
-- **A deleted source is never rebuilt:** the tombstone, `ingest_status.lifecycle` or the store's lifecycle
-  decides. If one of them can't be read, nothing is rebuilt.
+- **A deleted source is never rebuilt:** the tombstone decides, and so do `ingest_status.lifecycle` and the
+  store's lifecycle, which read deleted before the tombstone is written. If one of them can't be read, nothing
+  is rebuilt.
 - **The desired file** is the latest saved file (or, for a source with none, an override file) with only the
   `package` value changed, validated as any deploy file.
-- **Drift blocks.** A live Flight version other than the registered one means a change since the last
-  recorded deploy (an owner's edit or an interrupted apply). The schedule, status, name, grantees and the
-  requirements' pin are compared with the registry. Because the saved file can be older than the last apply,
-  its schedule, instance, runtime, secrets, config values, `OWNER` values and baked settings are compared with
-  the live Flights too. Stubs aren't re-rendered for another release: this tool renders only its own code.
+- **Two kinds of difference, both blocking.** `unrecorded_change`: a live Flight version other than the
+  registered one, so it changed with no record (an interrupted deploy or a manual change); it carries the
+  names of the settings that differ, and each result carries the live pin, so a resume can tell an upgrade it
+  made from an owner's edit. `drift`: what a version doesn't cover (schedule, status, name, grantees,
+  alert settings), and, on an unchanged version, settings that differ from the saved file, since the saved file
+  can be older than the last apply (instance, runtime, secrets, config, `OWNER`, baked settings). Stubs
+  aren't re-rendered for another release: this tool renders only its own code.
+- **Opt-outs are kept:** a leftover Flight of a command the file opts out of is noted and doesn't block.
 
 ## Data model
 
