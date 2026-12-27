@@ -395,6 +395,8 @@ export const OPTIONAL_COLUMNS: Record<string, string> = {
   // the followed schema changes (cdc_ops.schema_changes, the History's other rows): its column
   // marks the table present; an ops db from before it has neither History rows nor the count
   'schema_changes.code': 'VARCHAR',
+  // the backfill queue's requests (cdc_ops.backfill_requests): its column marks the table present
+  'backfill_requests.state': 'VARCHAR',
   'ingest_status.standby': 'VARCHAR',
   'ingest_runs.standby': 'VARCHAR',
   // the source's WAL position at each run's end (slot-loss A-1): the WAL generation rate
@@ -430,6 +432,47 @@ ${Object.entries(CATALOG_REASONS).map(([k, v]) => `      WHEN ${detail} = ${q(v)
 ${Object.entries(APPEND_CATALOG_REASONS).map(([k, v]) => `      WHEN ${detail} = ${q(v)} THEN ${q(k)}`).join('\n')}
 ${LEGACY_CATALOG_REASONS.map(([k, v]) => `      WHEN ${detail} = ${q(v)} THEN ${q(k)}`).join('\n')}
     END`;
+
+/** Why a queued rebuild is blocked, by its reason_code: [what happened, what to fix first ('' when
+ * asking again is enough)]. The alerts view's map (alert_rules.QUEUE_REASONS); a test holds them equal. */
+export const QUEUE_REASONS: Record<string, [string, string]> = {
+  copy_interrupted: ['the copy was interrupted', ''],
+  connection_lost: ['the copy lost its connection to the source', 'on a read replica, raise max_standby_streaming_delay'],
+  data_error: ['a value couldn\'t be written to the replica', 'open the backfill Flight\'s run log'],
+  source_held: ['the source table is held', 'fix the cause shown on the table'],
+  key_changed: ['the table\'s key (replica identity) changed during the copy', ''],
+  schema_changed: ['the table\'s columns changed during the copy', ''],
+  needs_full_image: ['an update needs the full old row', 'set REPLICA IDENTITY FULL on the source table'],
+  out_of_memory: ['the copy ran out of memory', 'give the backfill Flight a larger instance in your deploy file'],
+  row_security: ['row-level security stops the role from reading the whole table', 'grant the role BYPASSRLS or change the policy'],
+  copy_too_long: ['the copy can\'t finish within one run', 'give the backfill Flight a longer max runtime, or use "Start from log"'],
+  kept_table_in_way: ['a kept table in the mirror has the same name', 'rename or drop that table'],
+  retention_expired: ['the changes it needed expired before it finished', ''],
+  no_progress: ['repeated runs made no progress', 'open the backfill Flight\'s run log'],
+  refused: ['the table can\'t be rebuilt as it is', 'see the reason on the table in the Dive'],
+  other: ['the copy failed', 'open the backfill Flight\'s run log'],
+};
+export const QUEUE_REASON_UNKNOWN: [string, string] = ['it failed', 'open the backfill Flight\'s run log'];
+
+/** The queued rebuild states that are still live (core.backfill.queue_spec.LIVE). */
+export const LIVE_REQUEST = ['queued', 'running', 'retry_wait', 'cancelling', 'blocked'];
+/** Each table's newest queued rebuild: its state, how many are ahead of it (queued ones of its
+ * source, in the order the backfill Flight takes them) and whether it is of the source's newest batch. No rows
+ * from an ops db without the table. */
+const queueRows = (f: Filters, has: ReadonlySet<string>) =>
+  has.has('backfill_requests.state')
+    ? `
+    SELECT source_id, table_name, state AS req_state, kind AS req_kind, reason_code AS req_reason_code, asked_at,
+           CASE WHEN state = 'queued' THEN count(*) FILTER (WHERE state = 'queued') OVER (
+             PARTITION BY source_id ORDER BY priority, attempts, size_estimate, asked_at, request_id
+             ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING) END AS queue_ahead,
+           batch_id = arg_max(batch_id, queued_at) OVER (PARTITION BY source_id) AS in_batch
+    FROM ${T('backfill_requests')} WHERE true${bySource(f)}
+    QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY asked_at DESC) = 1`
+    : `
+    SELECT NULL::VARCHAR AS source_id, NULL::VARCHAR AS table_name, NULL::VARCHAR AS req_state,
+           NULL::VARCHAR AS req_kind, NULL::VARCHAR AS req_reason_code, NULL::TIMESTAMPTZ AS asked_at,
+           NULL::BIGINT AS queue_ahead, NULL::BOOLEAN AS in_batch WHERE false`;
 
 /**
  * One row per table and source with the table's status (STATUSES, first match wins):
@@ -517,6 +560,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            chunks, chunks_total, created_at
     FROM ${T('backfill_status')} WHERE true${bySource(f)}
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY created_at DESC) = 1
+  ), req AS (${queueRows(f, has)}
   ), gen_run AS (
     -- a generation's failure reason is in detail (error names a crashed run's exception)
     SELECT source_id, generation_id, coalesce(${has.has('backfill_runs.detail') ? 'detail' : 'NULL'}, error) AS gen_error, written_at AS gen_run_at,
@@ -559,6 +603,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     SELECT source_id, table_name FROM apply UNION SELECT source_id, table_name FROM holds
     UNION SELECT source_id, table_name FROM gen WHERE gen_state IN (${ACTIVE_GENERATION.map(q).join(', ')}, 'failed')
     UNION SELECT source_id, table_name FROM awaiting
+    UNION SELECT source_id, table_name FROM req WHERE req_state IN (${LIVE_REQUEST.map(q).join(', ')})
   ), joined AS (
     SELECT e.source_id, e.table_name, a.relation_id, a.state, a.detail AS apply_detail, a.epoch, i.source_epoch,
            greatest(i.source_epoch, tr.transition_epoch) AS known_epoch,
@@ -581,6 +626,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            aw.awaiting_at IS NOT NULL AS awaiting, aw.first_awaiting_at,
            (a.epoch = i.source_epoch AND a.applied_lsn >= i.checkpoint_lsn) AS caught_up,
            i.durable_at_s, i.checkpoint_lsn,
+           rq.req_state, rq.req_kind, rq.req_reason_code, rq.queue_ahead, rq.in_batch, rq.asked_at AS req_asked_at,
            coalesce(fl.stopped, false) OR i.wal_status IN ('lost', 'missing') OR i.slot_unusable OR i.lifecycle IS NOT NULL AS stopped,
            fl.stale_after_s, coalesce(ap.changes, 0) AS changes_7d
     FROM every e
@@ -594,6 +640,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     LEFT JOIN kept k ON k.source_id = e.source_id AND k.table_name = e.table_name
     LEFT JOIN refusal rf ON rf.source_id = e.source_id AND rf.table_name = e.table_name
     LEFT JOIN awaiting aw ON aw.source_id = e.source_id AND aw.table_name = e.table_name
+    LEFT JOIN req rq ON rq.source_id = e.source_id AND rq.table_name = e.table_name
   ), judged AS (
     SELECT *,
            CASE WHEN caught_up THEN 0 WHEN durable_at_s IS NOT NULL AND updated_at_s IS NOT NULL
@@ -607,6 +654,12 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            WHEN hold_reason = 'unmanaged' THEN 'not_enabled'
            WHEN hold_reason IN (${APPEND_INVALID.map(q).join(', ')}) OR reason = 'append_keyed_frames' THEN 'append_invalid'
            WHEN hold_reason IS NOT NULL THEN 'registry'
+           -- a queued rebuild decides the table's line, whatever apply and the generation say
+           WHEN req_state = 'queued' THEN 'queued'
+           WHEN req_state = 'running' THEN 'rebuilding'
+           WHEN req_state = 'retry_wait' THEN 'retry_wait'
+           WHEN req_state = 'cancelling' THEN 'cancelling'
+           WHEN req_state = 'blocked' THEN 'rebuild_blocked'
            -- a held table's resync runs beside its held mirror (keyed, or an insert-only
            -- re-snapshot): it reads Rebuilding until it publishes, or Needs action again if it fails
            WHEN state = 'needs_action' AND rebuilding THEN 'rebuilding'
@@ -643,9 +696,9 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     FROM judged
   )
   SELECT c.source_id, c.table_name, c.relation_id,
-         CASE WHEN kind IN ('registry', 'blocked', 'rebuild_failed', 'needs_resync', 'append_changed', 'catalog_changed',
-                           'type_changed', 'append_invalid', 'not_started') THEN 'needs_action'
-              WHEN kind = 'first_copy' THEN 'rebuilding'
+         CASE WHEN kind IN ('registry', 'blocked', 'rebuild_failed', 'rebuild_blocked', 'needs_resync', 'append_changed',
+                           'catalog_changed', 'type_changed', 'append_invalid', 'not_started') THEN 'needs_action'
+              WHEN kind IN ('first_copy', 'retry_wait', 'cancelling') THEN 'rebuilding'
               WHEN kind = 'paused' AND expires_in_s < ${URGENT_S} THEN 'needs_action'
               WHEN kind = 'stale' AND behind_s > ${URGENT_S} THEN 'needs_action'
               ELSE kind END AS status,
@@ -655,7 +708,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
                    WHEN 'not_started' THEN refused_detail
                    WHEN 'rebuild_failed' THEN gen_error ELSE apply_detail END AS detail,
          round(behind_s) AS behind_s, round(expires_in_s) AS expires_in_s, expires_at_us / 1e6 AS expires_at_s,
-         CASE WHEN kind IN ('rebuilding') THEN ${epochS('c.gen_created_at')}
+         CASE WHEN kind IN ('rebuilding') THEN ${epochS('coalesce(c.gen_created_at, c.req_asked_at)')}
               WHEN kind = 'first_copy' THEN ${epochS('c.first_awaiting_at')}
               WHEN kind = 'rebuild_failed' THEN ${epochS('gen_run_at')}
               WHEN kind IN ('registry', 'not_enabled', 'removed', 'append_invalid') THEN ${epochS('hold_since')}
@@ -677,7 +730,8 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
               THEN c.gen_error END AS rebuild_error,
          CASE WHEN kind <> 'not_started' THEN c.refused_detail END AS refused_detail,
          (contains(coalesce(c.refused_detail, ''), ${q(WAITS_FOR_INGEST)})
-           OR contains(coalesce(c.refused_detail, ''), ${q(WAITING_FOR_INGEST)})) AS waits_for_ingest
+           OR contains(coalesce(c.refused_detail, ''), ${q(WAITING_FOR_INGEST)})) AS waits_for_ingest,
+         c.req_state, c.req_kind, c.req_reason_code, c.queue_ahead, c.in_batch
   FROM classed c
   -- who started it: the newest real run of the matching action before it began
   LEFT JOIN LATERAL (
@@ -1285,13 +1339,13 @@ export const QUERIES: Record<string, { columns: string[]; sql: (f: Filters) => s
   tableStatus: {
     sql: tableStatus,
     columns: ['source_id', 'table_name', 'relation_id', 'status', 'kind', 'state', 'detail', 'behind_s', 'expires_in_s', 'expires_at_s', 'since_at_s', 'held_for_s', 'actor', 'actor_action', 'chunks', 'chunks_total', 'generation_id', 'gen_state', 'gen_run_status', 'updated_at_s', 'durable_at_s', 'epoch', 'source_epoch', 'applied_lsn', 'checkpoint_lsn', 'blocked_commit_lsn', 'blocked_unit', 'pin_lsn', 'pin_moved_at_s', 'quarantines', 'changes_7d',
-      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'deletes', 'deletes_source', 'excluded_columns', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
+      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'deletes', 'deletes_source', 'excluded_columns', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest', 'req_state', 'req_kind', 'req_reason_code', 'queue_ahead', 'in_batch'],
   },
   // the same status on an ops db without any optional column (an older writer's)
   tableStatusOld: {
     sql: (f: Filters) => tableStatus(f, new Set()),
     columns: ['source_id', 'table_name', 'relation_id', 'status', 'kind', 'state', 'detail', 'behind_s', 'expires_in_s', 'expires_at_s', 'since_at_s', 'held_for_s', 'actor', 'actor_action', 'chunks', 'chunks_total', 'generation_id', 'gen_state', 'gen_run_status', 'updated_at_s', 'durable_at_s', 'epoch', 'source_epoch', 'applied_lsn', 'checkpoint_lsn', 'blocked_commit_lsn', 'blocked_unit', 'pin_lsn', 'pin_moved_at_s', 'quarantines', 'changes_7d',
-      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'deletes', 'deletes_source', 'excluded_columns', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest'],
+      'reason', 'capture_mode', 'ignore_deletes', 'deletes_ignored', 'last_truncate_lsn', 'schema_diff', 'retired_columns', 'dropped_columns', 'dropped_columns_source', 'deletes', 'deletes_source', 'excluded_columns', 'log_start_lsn', 'kept_aside', 'rebuild_error', 'refused_detail', 'waits_for_ingest', 'req_state', 'req_kind', 'req_reason_code', 'queue_ahead', 'in_batch'],
   },
   opsColumns: { sql: opsColumns, columns: ['col'] },
   actionFlights: { sql: () => actionFlights(), columns: ['source_id', 'command', 'flight_id'] },

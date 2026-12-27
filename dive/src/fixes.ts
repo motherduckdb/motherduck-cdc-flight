@@ -226,6 +226,16 @@ export function fixOptions(t: TableRow): FixOption[] {
       return [{ ...retry(), suggested: true }, quarantine(), resync(), remove()];
     case 'paused':
       return [resume(), na(quarantine(), NOTHING_FAILED), resync(), remove()];
+    case 'rebuild_blocked':
+      return [
+        na(retry(), 'Doesn’t apply to a blocked rebuild.'),
+        na(quarantine(), 'Doesn’t apply to a blocked rebuild.'),
+        t.req_kind === 'first_copy'
+          ? na(resync(), 'A table with no replica yet can’t use the "Resync" action: ask the agent to run “Start first copy”.')
+          : resync({ does: 'Ask for the rebuild again, from a fresh snapshot.', suggested: true }),
+        ...(append ? [startFromLog()] : []),
+        remove(),
+      ];
     case 'rebuild_failed':
       return [
         na(retry(), 'Doesn’t apply to a failed rebuild.'),
@@ -242,6 +252,14 @@ export function fixOptions(t: TableRow): FixOption[] {
         na(resync(), 'A table with no replica yet can’t use the "Resync" action: the backfill Flight starts its first copy.'),
         remove(),
       ];
+    case 'retry_wait':
+    case 'cancelling':
+      return [
+        na(retry(), NOTHING_FAILED),
+        na(quarantine(), NOTHING_FAILED),
+        na(resync(), 'This table’s rebuild is already in the queue.'),
+        remove(),
+      ];
     case 'rebuilding':
       return [
         na(retry(), NOTHING_FAILED),
@@ -249,8 +267,11 @@ export function fixOptions(t: TableRow): FixOption[] {
         na(resync({ does: 'Restart the rebuild from a new snapshot.', cost: `The ${formatInt(t.chunks ?? 0)} chunks done so far are discarded.` }), 'Refused while a rebuild runs: wait for it to finish or fail.'),
         remove(),
       ];
-    case 'needs_resync':
     case 'queued':
+      if (t.req_state === 'queued')
+        return [na(retry(), NOTHING_FAILED), na(quarantine(), NOTHING_FAILED), na(resync(), 'This table’s rebuild is already in the queue.'), remove()];
+    // a recovery's queue (no request yet) offers what a table that needs a resync offers
+    case 'needs_resync':
       return [na(retry(), 'The change log can’t bring this table up to date.'), na(quarantine(), NOTHING_FAILED), resync({ suggested: true }), ...(append ? [startFromLog()] : []), remove()];
     case 'registry':
       return [na(retry(), 'The source table changed: nothing to retry.'), na(quarantine(), NOTHING_FAILED), na(resync(), 'Refused while the source table is held.'), { ...remove(), suggested: true }];

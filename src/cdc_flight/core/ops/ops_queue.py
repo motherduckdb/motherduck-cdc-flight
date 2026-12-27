@@ -15,6 +15,8 @@ COLUMNS = (
     ("reason_code", "reason_code"),
     ("reason", "reason"),
     ("priority", "priority"),
+    ("attempts", "attempts"),
+    ("size_estimate", "size_estimate"),
     ("queued_at", "created_at"),
     ("asked_at", "asked_at"),
     ("not_before", "not_before"),

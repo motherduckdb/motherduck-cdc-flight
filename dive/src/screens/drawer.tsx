@@ -13,7 +13,7 @@ import { OWNER } from '../owner';
 import * as Q from '../queries';
 import { caps, CARD, DISABLED, INK, MONO, MUTED, PAGE, RULE, STATUS } from '../theme';
 
-const FIXES = ['blocked', 'paused', 'rebuild_failed', 'needs_resync', 'registry', 'append_changed', 'catalog_changed', 'type_changed', 'append_invalid', 'not_started'];
+const FIXES = ['blocked', 'paused', 'rebuild_failed', 'rebuild_blocked', 'needs_resync', 'registry', 'append_changed', 'catalog_changed', 'type_changed', 'append_invalid', 'not_started'];
 const fixTitle = (t: TableRow) => (FIXES.includes(t.kind) ? 'Fix options' : 'Options');
 
 /** The design's preview notice: the newest dry run that would act on this table, still

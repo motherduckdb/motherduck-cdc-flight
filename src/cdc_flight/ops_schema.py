@@ -295,6 +295,7 @@ SCHEMA_CHANGES = {
 QUEUE_REQUESTS = {
     "backfill_requests": "source_id VARCHAR,request_id VARCHAR,batch_id VARCHAR,table_name VARCHAR,"
     "kind VARCHAR,state VARCHAR,reason_code VARCHAR,reason VARCHAR,priority INTEGER,"
+    "attempts INTEGER,size_estimate BIGINT,"
     "queued_at TIMESTAMPTZ,asked_at TIMESTAMPTZ,not_before TIMESTAMPTZ,progressed_at TIMESTAMPTZ,"
     "updated_at TIMESTAMPTZ,generation_id VARCHAR,PRIMARY KEY(source_id,request_id)"
 }

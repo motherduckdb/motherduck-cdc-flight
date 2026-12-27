@@ -683,7 +683,7 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
         assert again == []  # idempotent: nothing on a current schema
     screens = every(path)
     assert screens.pop("statusAsOf") == [{"as_of_at_s": None}]  # an aggregate: no status yet
-    assert len(screens.pop("opsColumns")) == 20  # the probe: every optional column exists
+    assert len(screens.pop("opsColumns")) == 21  # the probe: every optional column exists
     assert all(rows == [] for rows in screens.values())
 
 
@@ -2499,6 +2499,69 @@ def test_a_hold_code_wins_over_the_stored_text(tmp_path):
     }
 
 
+def test_a_queued_rebuild_decides_its_tables_line(tmp_path):
+    """A live request's state wins over what apply and the generation say; a queued one counts
+    the ones the backfill Flight takes first; the newest batch is marked."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute("USE cdc_ops")
+        con.execute(
+            "INSERT INTO ingest_status BY NAME SELECT 'q' AS source_id, current_timestamp AS written_at,"
+            " 'drained' AS status, 1 AS epoch, 100 AS checkpoint_lsn"
+        )
+        for i, t in enumerate(["run", "wait", "stop", "blk", "q1", "q2", "done", "off"]):
+            con.execute(
+                "INSERT INTO apply_status BY NAME SELECT 'q' AS source_id, ? AS relation_id,"
+                " 'public' AS schema_name, ? AS table_name, 'needs_resync' AS state, 1 AS epoch,"
+                " 100 AS applied_lsn, current_timestamp AS held_since",
+                [i + 1, t],
+            )
+        requests = [  # table, state, priority, attempts, minutes ago, batch
+            ("run", "running", 1, 0, 9, "b2"),
+            ("wait", "retry_wait", 1, 1, 9, "b2"),
+            ("stop", "cancelling", 1, 0, 9, "b2"),
+            ("blk", "blocked", 1, 0, 9, "b2"),
+            ("q2", "queued", 1, 0, 7, "b2"),
+            ("q1", "queued", 1, 0, 8, "b2"),
+            ("done", "complete", 1, 0, 9, "b2"),
+            ("off", "cancelled", 1, 0, 60, "b1"),
+            ("fresh", "queued", 1, 1, 30, "b2"),  # tried once: behind the untried ones
+        ]
+        for t, state, priority, attempts, ago, batch in requests:
+            con.execute(
+                "INSERT INTO backfill_requests BY NAME SELECT 'q' AS source_id, ? AS request_id,"
+                " ? AS batch_id, 'public.' || ? AS table_name, 'resync' AS kind, ? AS state,"
+                " ? AS priority, ? AS attempts, 0 AS size_estimate,"
+                " current_timestamp - INTERVAL (?) MINUTE AS asked_at,"
+                " current_timestamp - INTERVAL (?) MINUTE AS queued_at",
+                [t, batch, t, state, priority, attempts, ago, ago],
+            )
+    _, got = read(path, "tableStatus")
+    by = {r["table_name"].split(".")[1]: r for r in got if r["source_id"] == "q"}
+    assert {t: (r["status"], r["kind"], r["queue_ahead"]) for t, r in by.items()} == {
+        "run": ("rebuilding", "rebuilding", None),
+        "wait": ("rebuilding", "retry_wait", None),
+        "stop": ("rebuilding", "cancelling", None),
+        "blk": ("needs_action", "rebuild_blocked", None),
+        "q1": ("queued", "queued", 0),
+        "q2": ("queued", "queued", 1),
+        "fresh": ("queued", "queued", 2),  # no apply row: the request alone shows the table
+        "done": ("needs_action", "needs_resync", None),
+        "off": ("needs_action", "needs_resync", None),
+    }
+    assert {t for t, r in by.items() if r["in_batch"]} == set(by) - {"off"}
+
+
+def test_the_dives_queue_reasons_are_the_alerts():
+    from cdc_flight import alert_rules
+
+    got = SNAPSHOT["queue_reasons"]
+    assert {k: tuple(v) for k, v in got["codes"].items()} == alert_rules.QUEUE_REASONS
+    assert tuple(got["unknown"]) == alert_rules.QUEUE_REASON_UNKNOWN
+
+
 def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
     """An older writer's ops db lacks hold_code and the append columns (OPTIONAL_COLUMNS):
     the probe finds which exist, and the status reads absent ones as NULL, falling back to
@@ -2513,13 +2576,15 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
             deploy_dive.create_schema(con)
     _, rows = read(full, "opsColumns")
     names = {r["col"] for r in rows}
-    assert len(names) == 20  # every optional column is one the deploy creates
+    assert len(names) == 21  # every optional column is one the deploy creates
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{old}' AS cdc_ops")
         con.execute("USE cdc_ops")
         for col in sorted(names):
             table, column = col.split(".")
-            con.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+            if table != "backfill_requests":
+                con.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+        con.execute("DROP TABLE backfill_requests")  # the whole table is newer
         con.execute(
             "INSERT INTO ingest_status BY NAME SELECT 'od' AS source_id, current_timestamp AS written_at,"
             " 'drained' AS status, 1 AS epoch, 100 AS checkpoint_lsn"
