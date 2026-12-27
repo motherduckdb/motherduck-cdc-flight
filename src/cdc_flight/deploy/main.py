@@ -34,8 +34,9 @@ def usage():
     lines = [
         "usage: cdc-flight-deploy {flights,dive,notifier,file,setup,upgrade} ...",
         "",
-        "Plan and apply a source's Flights, the operations Dive or the notifier, or export a "
-        f"source's saved deploy file, from this release ({origin.version()}).",
+        "Plan and apply a source's Flights, the operations Dive or the notifier, export a "
+        "source's saved deploy file, or preview an upgrade of a whole installation, from this "
+        f"release ({origin.version()}).",
         "",
     ]
     lines += [f"  {name:<9} {what}" for name, (_, what) in COMMANDS.items()]

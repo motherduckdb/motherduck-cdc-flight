@@ -486,6 +486,9 @@ codes: 0 complete, 2 something is blocked, 3 something couldn't be determined, 1
 unknown plan has no digest and names each cause. Fix them, or take sources out of the file and set the
 shared components you leave for later to `mode = "inspect-only"`.
 
+A plan that would take an action button away from the Dive is blocked and names it, such as
+`orders:delete-source`; to accept the loss, set `remove_buttons = ["orders:delete-source"]` in `[dive]`.
+
 ## Deploying
 
 Create the database once, as the Flights' owner (`CREATE DATABASE cdc_ops`, or the

@@ -5,8 +5,9 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
-- **`cdc-flight-deploy upgrade <file>` previews an upgrade of a whole installation.** For each source, the "Setup"
-  Flight, the notifier and the Dive it shows what this release would change, with one digest over a complete plan.
+- **`cdc-flight-deploy upgrade <file>` previews an upgrade of a whole installation.** It shows what this
+  release would change for each source, and for the "Setup" Flight, the notifier and the Dive that the file marks
+  `managed`, with one digest over a complete plan.
   It changes nothing; there is no apply or resume yet
   ([docs/operations.md](docs/operations.md#preview-an-upgrade-of-the-installation)).
 
