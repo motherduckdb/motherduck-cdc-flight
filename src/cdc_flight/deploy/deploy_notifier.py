@@ -26,7 +26,8 @@ import tomllib
 from pathlib import Path
 
 from cdc_flight import notifier
-from cdc_flight.deploy import build_notifier, origin
+from cdc_flight.core.runtime import chain
+from cdc_flight.deploy import build_notifier, inspection, origin
 from cdc_flight.deploy import deploy_flights as df
 
 COMMAND = "notify"
@@ -98,7 +99,7 @@ def load(path):
     org = raw.get("org")
     if not isinstance(org, str) or not org:
         raise SourceError("org is required")
-    name = n.get("name", "cdc-notifier")
+    name = n.get("name", DEFAULT_NAME)
     if not isinstance(name, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", name):
         raise SourceError("notifier.name: letters, digits, '-', '_', '.'")
     schedule = n.get("schedule", DEFAULT_SCHEDULE)
@@ -218,6 +219,73 @@ def read_back(md, nf):
     if fields:
         row["differs"] = fields
     return row["ok"], row
+
+
+DEFAULT_NAME = "cdc-notifier"
+
+
+def _dependents(md, rows, flight_id, problems):
+    """The sources whose Flights, as cdc_ops.flights records them, bake `flight_id` live for
+    their immediate kicks; None when any of them can't be read."""
+    out, complete = set(), rows is not None
+    for row in rows or ():
+        source, command, source_flight = row["source_id"], row["command"], row["flight_id"]
+        if source == SOURCE or chain.NOTIFY_KEY not in chain.FLIGHT_CONFIG.get(command, ()):
+            continue
+        current = problems.read(
+            f"{source}'s {command} Flight", lambda: df.observed(*md.state(source_flight))
+        )
+        if current is None:
+            complete = False
+        elif current["config"].get(chain.NOTIFY_KEY) == flight_id:
+            out.add(source)
+    return tuple(sorted(out)) if complete else None
+
+
+def inspect(md, nf=None, database=None):
+    """The notifier Flight as it is, read only (inspection.Component). `md`:
+    deploy_flights.MD. `nf`: the notifier file, when the owner has it; then the facts say
+    whether the live Flight matches it. "absent" assumes the caller can see the database of
+    cdc_ops.flights: one it can't see reads as one that isn't there. Secrets are named, never read; addresses and the
+    Dive link are left out."""
+    database = database or (nf.database if nf else notifier.DATABASE)
+    problems = inspection.Problems()
+    rows = problems.read("cdc_ops.flights", lambda: md.flight_registry(database))
+    registered = None
+    if rows is not None:
+        registered = next(
+            (r["flight_id"] for r in rows if (r["source_id"], r["command"]) == (SOURCE, COMMAND)),
+            "",
+        )
+    name = nf.name if nf else DEFAULT_NAME
+    found = inspection.find_flight(md, name, registered, problems)
+    facts, dependents = {}, ()
+    if nf:
+        facts["file_fingerprint"] = df.content(desired(nf))
+    if found.state == inspection.PRESENT:
+        # plan() refuses a notifier with grantees: it is owner-only.
+        facts["grantees"] = problems.read("its grantees", lambda: md.grantees(found.flight_id))
+        current = problems.read(
+            "the Flight's version", lambda: df.observed(*md.state(found.flight_id))
+        )
+        if current is not None:
+            facts.update(
+                recognised=recognised(current),
+                schedule=current["schedule"],
+                routes=current["config"].get("CDC_ALERT_ROUTES"),
+                secrets=current["secrets"],
+            )
+            if nf:
+                differs = df.differences(desired(nf), current)
+                if found.name != nf.name:  # plan() looks by name: it would create another
+                    differs = ["name", *differs]
+                facts.update(matches_file=not differs, differs=tuple(differs))
+        dependents = _dependents(md, rows, found.flight_id, problems)
+    elif found.state == inspection.UNKNOWN:
+        dependents = None
+    return inspection.Component(
+        "notifier", found.state, found.flight_id, found.owned, facts, dependents, tuple(problems)
+    )
 
 
 def main(argv=None, md=None):
