@@ -3,6 +3,7 @@ backfill runs claim and copy and start each other, apply runs wake the queue, ea
 started with exactly the config the one before it gave. The queue's release level is forced
 in this test only; `Platform` stands in for MotherDuck's Flight runs."""
 
+import dataclasses
 import os
 import uuid
 from pathlib import Path
@@ -10,6 +11,7 @@ from types import SimpleNamespace
 
 import conftest
 import deploy_golden
+import psycopg2
 import pytest
 from test_action_flight import BACKFILL_FLIGHT, dry, go
 from test_backfill import Session
@@ -442,3 +444,39 @@ def test_a_cancel_during_a_chunk_stops_the_copy_there(platform, monkeypatch):
     assert len(seen) == 2
     ((state,),) = platform.rows("SELECT state FROM {m}generations")
     assert state == "abandoned"
+
+
+def test_an_unreachable_source_costs_one_failing_run_per_wake_backing_off(platform):
+    """No run of a chain, and no other worker, follows one that can't reach the source."""
+    platform.copy_all()
+    platform.pending.clear()  # the actions' workers: apply's wake is the only starter here
+    unreachable = dataclasses.replace(
+        platform.backfill.config, dsn="host=127.0.0.1 port=1 dbname=unused connect_timeout=2"
+    )
+
+    def wake_after(seconds):
+        """The runs apply starts, `seconds` after the last wake, every retry being due."""
+        platform.backfill.execute("UPDATE {m}backfill_requests SET not_before=NULL")
+        platform.backfill.execute(
+            "UPDATE {m}backfill_wake SET woke_at=current_timestamp-?*INTERVAL '1 second'",
+            [seconds],
+        )
+        return platform.run_apply()
+
+    started = platform.run_apply()
+    for wait in (180, 360, 720):
+        assert [config for _, config in started] == [queue_spec.WORKER_CONFIG]
+        _, config = platform.pending.pop(0)
+        with pytest.raises(psycopg2.OperationalError):
+            platform.run_backfill(config, unreachable)
+        assert platform.pending == []  # it started nothing itself
+        assert platform.slots() == 0
+        assert wake_after(wait - 5) == [], wait
+        started = wake_after(wait + 5)
+    assert len(started) == 1
+    assert platform.rows("SELECT count(*) FROM {m}generations") == [(0,)]
+    assert set(platform.requests().values()) <= {"queued", "retry_wait"}
+    # The source is back.
+    platform.pump()
+    assert platform.requests() == dict.fromkeys(NAMES, "complete")
+    platform.assert_copied()
