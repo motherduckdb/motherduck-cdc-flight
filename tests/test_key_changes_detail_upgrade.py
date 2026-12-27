@@ -149,6 +149,33 @@ def test_the_table_action_flight_adds_detail_in_its_attach(tmp_path, monkeypatch
     _restored_after_reopen(own, env)
 
 
+def test_the_table_action_flight_writes_the_queues_copy_before_it_finishes(tmp_path, monkeypatch):
+    own = OwnStores(tmp_path)
+    env = old_store(own.stores)
+    own.close()
+    owner = af.Owner(
+        env.config.source_id,
+        backfill_flight="00000000-0000-0000-0000-000000000001",
+        compact_flight="00000000-0000-0000-0000-000000000002",
+        database=env.config.database,
+        mirror_database=env.config.mirror_database,
+        ops_database="ops_absent",
+    )
+    calls = []
+
+    def project_now(con, store, config, ops_database):
+        calls.append((config.database, config.source_id, config.mirror_database, ops_database))
+
+    monkeypatch.setattr(af.duckdb, "connect", _LocalMD(own.files).connect)
+    monkeypatch.setattr(af, "perform", lambda *a, **k: {"status": "done", "action": "pause"})
+    monkeypatch.setattr(af, "finish", lambda *a, **k: calls.append("finish"))
+    monkeypatch.setattr(af.wake, "project_now", project_now)
+    environ = {"CDC_ACTION": "pause", "CDC_TABLE": TABLE, "CDC_EXPECTED_STATE": "live"}
+    af.main(owner, dict(environ, CDC_PREVIEW_ID=str(uuid.uuid4())))
+    names = (owner.database, owner.source_id, owner.mirror_database, "ops_absent")
+    assert calls == [names, "finish"]
+
+
 def test_cdc_flight_tables_adds_detail_before_its_action(tmp_path, monkeypatch, capsys):
     own = OwnStores(tmp_path)
     env = old_store(own.stores)
