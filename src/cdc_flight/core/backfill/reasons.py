@@ -13,7 +13,6 @@ from cdc_flight.core.log.ingest_common import FenceLost
 from cdc_flight.core.log.retention_common import SourceDeleted, is_conflict
 from cdc_flight.core.runtime.chain import ConfigError
 from cdc_flight.core.runtime.config import LeaseBusy
-from cdc_flight.core.tunnel.ssh import TunnelConfigError
 
 # A later run may succeed with nothing changed.
 STALLED = "stalled"  # neither the generation nor ingest moved
@@ -56,10 +55,11 @@ def _infra(exc, source_errors):
     ) or any(marker in text for marker in TRANSIENT)
 
 
-def reason_of(result, outcome, exc, *, source_errors=()):
+def reason_of(result, outcome, exc, *, source_errors=(), source_config_errors=()):
     """The reason for a failed run. What the run concluded comes first (`result.status`, the
     chain's `outcome`: those paths raise SystemExit themselves), then the exception's type.
-    `source_errors`: the source driver's connection errors."""
+    `source_errors`: the source driver's connection errors; `source_config_errors`: the
+    source's errors for a setting that can't work (some are connection errors too)."""
     if result is not None and result.status == "failed":
         return GENERATION_FAILED
     if result is not None and result.status == "refused":
@@ -72,8 +72,8 @@ def reason_of(result, outcome, exc, *, source_errors=()):
         return FENCE_LOST
     if isinstance(exc, LeaseBusy) or is_conflict(exc):
         return BUSY
-    # TunnelConfigError is also the source driver's connection error: check it before `infra`.
-    if isinstance(exc, (ConfigError, errors.SourceMismatch, TunnelConfigError, SystemExit)):
+    # A source's config error may also be its connection error: check it before `infra`.
+    if isinstance(exc, (ConfigError, errors.SourceMismatch, SystemExit, *source_config_errors)):
         return CONFIG
     if isinstance(exc, (ApplyError, errors.PreflightError)):
         return REFUSED
