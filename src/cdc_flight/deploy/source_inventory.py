@@ -535,20 +535,26 @@ def _source(md, store, source, rows, recognised, complete, listing, revisions, o
 
 # How a report words each code: (state, kind, next step). No step for a note.
 _DEPLOY = "plan the source's deploy file with `cdc-flight-deploy flights <file>`"
+_APPLY = _DEPLOY + " and apply that plan"
 _REDEPLOY = "plan and apply the source's deploy file, which records it"
 _REWRITE_ROWS = "plan and apply the source's deploy file, which rewrites its registry rows"
 REPORTED = {
     DELETED: (PROBLEM, DECISION, "take the source out of the installation file's sources"),
-    UNREGISTERED: (PROBLEM, DECISION, "check the Flight in MotherDuck, then " + _DEPLOY),
-    MISSING: (PROBLEM, DECISION, _DEPLOY + " to see what it would create"),
+    UNREGISTERED: (PROBLEM, DECISION, "check the Flight in MotherDuck, then " + _APPLY),
+    MISSING: (PROBLEM, DECISION, _DEPLOY + " to see what it would create, then apply that plan"),
     INACCESSIBLE: (PROBLEM, DECISION, "connect as the Flight's owner to change it"),
     DUPLICATE: (PROBLEM, DECISION, "keep one in MotherDuck and remove the other"),
-    CONFLICTING: (PROBLEM, DECISION, "find which record is right, then " + _DEPLOY),
-    NO_REVISION: (PROBLEM, DECISION, "name the source's deploy file in the installation file"),
-    INVALID_FILE: (PROBLEM, DECISION, "correct the deploy file, then " + _DEPLOY),
-    COMMIT_PIN: (PROBLEM, INCOMPATIBLE, "set the file's package to a release"),
+    CONFLICTING: (PROBLEM, DECISION, "find which record is right, then " + _APPLY),
+    NO_REVISION: (
+        PROBLEM,
+        DECISION,
+        'name the source\'s deploy file in the installation file: file = "<deploy file>" under '
+        "[source.<id>]",
+    ),
+    INVALID_FILE: (PROBLEM, DECISION, "correct the deploy file, then " + _APPLY),
+    COMMIT_PIN: (PROBLEM, INCOMPATIBLE, "set the file's package to a release, then " + _APPLY),
     DRIFT: (PROBLEM, DECISION, None),  # by field: _drift_step
-    UNRECORDED: (PROBLEM, VERIFICATION, "check what changed, then " + _DEPLOY),
+    UNRECORDED: (PROBLEM, VERIFICATION, "check what changed, then " + _APPLY),
     OPTED_OUT: (NOTE, None, None),
     UNKNOWN_RELEASE: (
         PROBLEM,
@@ -572,7 +578,7 @@ def _drift_step(fields):
     if "status" in fields:
         steps.append("check the Flight's status in MotherDuck")
     if set(fields) - {"name", "grantees", "status"}:
-        steps.append("change the deploy file to match, or " + _DEPLOY + " to overwrite it")
+        steps.append("change the deploy file to match, or " + _APPLY + " to overwrite it")
     return "; ".join(steps)
 
 
