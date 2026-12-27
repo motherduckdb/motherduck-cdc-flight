@@ -155,7 +155,7 @@ Flights both run a release that has it. `rebuild_queue` on the newest `cdc_ops.a
 whose `table_name` is NULL says whether it did at that apply run. With the queue, the rebuild
 actions below store the rebuild and start one backfill run to work the queue. A rebuild that
 is already queued or waiting answers `done` ("already queued"), a blocked one is queued again, and
-one that is running or being cancelled is refused.
+one that is running or being cancelled is refused (`resync-all` passes over those).
 
 Keys: `CDC_ACTION`, `CDC_TABLE`, `CDC_EXPECTED_STATE`, `CDC_EXPECTED_BLOCKED_LSN`,
 `CDC_DROPPED_COLUMNS`, `CDC_DELETES`, `CDC_SCHEMA_POLICY`, `CDC_RENAMES`, `CDC_DROPS`, `CDC_DROP_MODE`, `CDC_TYPES`,

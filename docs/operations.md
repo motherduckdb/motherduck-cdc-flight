@@ -566,8 +566,8 @@ count as the smallest and go in the order asked.
 **Waiting and blocked.** A run that stops for a reason that may pass (a lost connection, a
 busy table) leaves its rebuild waiting: 1 minute, then 5, 15 and 60 while nothing advances. A
 failure that would repeat blocks the rebuild, as do 5 lost or unexplained runs without
-progress. Two failures get one more try first: an insert-only or read replica copy that lost
-its connection or was interrupted, and a copy that found no free replication slot or
+progress. Two failures get one more try first: an insert-only table's copy that lost its
+connection or was interrupted, and a copy that found no free replication slot or
 walsender, which waits 5 minutes. [`backfill_requests`](#tables) says why (`reason_code`, `reason`). Fix the cause,
 then ask again. A blocked rebuild that no longer applies closes by itself after the next apply
 Flight run: its table was removed, the source moved to a new epoch, or the table was copied
