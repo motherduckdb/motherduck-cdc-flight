@@ -9,7 +9,7 @@ const row = (kind: string, over: Partial<TableRow> = {}) => ({ kind, ...over }) 
 
 test('a queued rebuild says where it stands', () => {
   assert.equal(details(row('queued', { req_state: 'queued', queue_ahead: 2 })).why, 'Queued (2 ahead)');
-  assert.equal(details(row('queued')).why, 'Queued for rebuild');
+  assert.equal(details(row('queued')).why, 'Waiting for a rebuild');
   assert.equal(details(row('retry_wait')).why, 'Waiting to retry');
   assert.equal(details(row('cancelling')).why, 'Stopping the rebuild');
 });

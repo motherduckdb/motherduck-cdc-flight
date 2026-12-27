@@ -159,7 +159,7 @@ for step 4's links.
 - **Slots:** smaller computes allow 5 replication slots, and Supabase Realtime can use up to 2
   of them. Check that two are free (item 2).
 - **Major version upgrades drop logical replication slots.** After one, use the "Recover slot"
-  action, then the "Resync next queued table" action.
+  action, then the "Resync tables that need it" action.
 - **TLS:** build the Flights with `--pg-ca supabase` ([flights.md](flights.md#postgresql-tls-verify-full));
   that root hasn't been checked against a Supabase server yet.
 

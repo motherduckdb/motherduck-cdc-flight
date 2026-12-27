@@ -188,7 +188,7 @@ export const historyLine = (action: string, actor: string, verb: string, status:
   if (started) return status === 'done' ? started.done : started.other;
   return `${who(actor)} ${verb}`;
 };
-const ACTION_LABEL: Record<string, string> = { resync: 'Resync', add: 'Enable', 'resync-all': 'Resync next queued table', 'recover-slot': 'Recover slot', pause: 'Pause' };
+const ACTION_LABEL: Record<string, string> = { resync: 'Resync', add: 'Enable', 'resync-all': 'Resync tables that need it', 'recover-slot': 'Recover slot', pause: 'Pause' };
 
 /** The time left before a date, coarse ("9 h", "6 d"). */
 const left = (s: number | null) => (s == null ? null : formatAge(Math.max(0, s)).replace(/ \d+ (min|h)$/, ''));
@@ -229,7 +229,7 @@ export function details(t: TableRow, tz?: string): { why: string; since: string 
       // drill3 batch (the user's approved wording, 2026-12-16)
       return { why: 'Waiting for its first copy', since: '' };
     case 'queued':
-      if (t.req_state !== 'queued') return { why: 'Queued for rebuild', since: '' };
+      if (t.req_state !== 'queued') return { why: 'Waiting for a rebuild', since: '' };
       return { why: `Queued (${formatInt(t.queue_ahead ?? 0)} ahead)`, since: '' };
     case 'retry_wait':
       return { why: 'Waiting to retry', since: '' };
@@ -588,7 +588,7 @@ export function sourceHeadline(s: SourceRow, tables: TableRow[]): { status: Sour
   if (batch)
     return { status: 'recovering', label: rec ? 'Recovering' : 'Rebuilding', headline: batch.line, detail: null, rank: batch.blocked ? 0 : 2 };
   if (rec) {
-    const parts = [`${rec.rebuilt.length} rebuilt`, `${rec.rebuilding.length} rebuilding`, `${rec.failed.length} failed`, `${rec.queued.length} queued`];
+    const parts = [`${rec.rebuilt.length} rebuilt`, `${rec.rebuilding.length} rebuilding`, `${rec.failed.length} failed`, `${rec.queued.length} pending`];
     return { status: 'recovering', label: 'Recovering', headline: parts.join(' · '), detail: null, rank: rec.failed.length ? 0 : 2 };
   }
   const quiet = noSuccess(s);

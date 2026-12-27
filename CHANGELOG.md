@@ -70,9 +70,12 @@ operations Dive ([docs/upgrading.md](docs/upgrading.md)).
 - **A new action, "Cancel queued rebuilds"**, cancels the table rebuilds in a source's rebuild queue, including
   one that is running, which stops within a chunk. A source uses the queue only once its backfill and apply
   Flights run a release that has it; until then the action says so and changes nothing.
-- **With the rebuild queue, "Resync next queued table" queues every table that needs a resync** (except
+- **With the rebuild queue, "Resync tables that need it" queues every table that needs a resync** (except
   insert-only ones) at once, and a few rebuild at a time. Without the queue it resyncs one table per use, as
   before.
+- **The "Resync next queued table" action is now called "Resync tables that need it".** It does the same, and
+  `resync-all` is unchanged.
+- **The Dive's table status "Queued" is now "Rebuild pending".** Only the label changed.
 
 ## 0.5.3
 

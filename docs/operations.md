@@ -462,7 +462,7 @@ flowchart LR
     REG -->|slot lost, missing, or unable to decode| LOST["Slot unavailable"]
     LOST -->|Recover slot| REC["Recovering"]
     REG -->|Skip to LSN| REC
-    REC -->|every table rebuilt: Resync next queued table| REG
+    REC -->|every table rebuilt: Resync tables that need it| REG
     REG & LOST -->|Delete source| DEL["Deleting"]
     DEL -->|slot, publication and heartbeat dropped| GONE["Deleted"]
 ```
@@ -471,7 +471,7 @@ flowchart LR
 | --- | --- | --- |
 | Registered | Healthy, or Warning, Needs action, In progress or Not enabled, from its tables and its sync | Normal operation. |
 | Slot lost, missing, or unable to decode | Needs action: "Replication slot invalidated" | Use the "Recover slot" action ([The epoch Flight](#the-epoch-flight), [recovery runbook](runbooks.md#r1-slot-lost-missing-or-unable-to-decode)). |
-| Recovering | Recovering; its tables show Queued, then Rebuilding | Use the "Resync next queued table" action until none remain (with the rebuild queue, one use queues them all), and the "Resync" action on each insert-only table. Each table's mirror stays queryable at its old data until its rebuild publishes. |
+| Recovering | Recovering; its tables show Rebuild pending, then Rebuilding | Use the "Resync tables that need it" action (with the rebuild queue, one use queues every table that needs a resync, except insert-only ones; without it, use it again until only insert-only tables are left), and the "Resync" action on each insert-only table. Each table's mirror stays queryable at its old data until its rebuild publishes. |
 | Deleting | Needs action: "Source being deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Use the "Delete source" action again. It finishes what's left. |
 | Deleted | Needs action: "Source deleted · N tables" ("Source deleting or deleted" when the Dive can't tell which) | Nothing. The source id is final: to capture the database again, register it under a new id. The mirrors and the change log are kept. |
 
@@ -490,7 +490,7 @@ heartbeat. Anything the DBA created is printed as DDL for the DBA to run. Its ty
 ## Action Flights
 
 Action Flights let the Flights' owner operate a source from the Dive: the "Pause", "Resume",
-"Retry", "Resync", "Resync next queued table", "Compact now", "Enable", "Remove", "Quarantine",
+"Retry", "Resync", "Resync tables that need it", "Compact now", "Enable", "Remove", "Quarantine",
 "Recover slot", "Skip to LSN" and "Delete source" actions, and the ones the agent runs. **Only
 the owner may run them:** they have no RUN grants, and the Dive is read-only for every
 other viewer ([dive.md](dive.md#actions)). The guards stop mis-clicks, stale screens and
@@ -585,7 +585,8 @@ uv run python scripts/build_flight.py epoch out/epoch.py --package <SHA> --sourc
 | `skip-to-lsn` | `CDC_EXPECTED_EPOCH`, `CDC_TO_LSN` | `SKIP <source_id> TO <X/Y>` | Advances the slot to the target and begins epoch n+1. `[checkpoint, target)` is never ingested, and the result states its size |
 
 Either way, **every mirror then needs a resync**: run `resync-all` on the table-action
-Flight, once per table, until none remain. Nothing here starts another Flight.
+Flight until only insert-only tables need a resync, then `resync` on each of
+them. Nothing here starts another Flight.
 
 - **The dry run** is read only: no lease and no PostgreSQL change. It reports what would
   happen and records the preview in `cdc_internal`'s `<source_id>.previews`.

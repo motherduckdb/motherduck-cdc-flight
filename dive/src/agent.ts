@@ -224,7 +224,7 @@ const ASK: Record<ActionName, (target: string, source: string) => string> = {
   'map-columns': (t) => `the "Resolve missing columns" action on ${t}`,
   'set-dropped-columns': (t) => `the "Change dropped-columns setting" action on ${t}`,
   'set-deletes': (t) => `the "Change delete handling" action on ${t}`,
-  'resync-all': (_, s) => `the "Resync next queued table" action on ${s}`,
+  'resync-all': (_, s) => `the "Resync tables that need it" action on ${s}`,
   // the target is a table, or the source for every queued rebuild of it
   'cancel-rebuilds': (t) => `the "Cancel queued rebuilds" action on ${t}`,
   'compact-now': (_, s) => `the "Compact now" action on ${s}`,

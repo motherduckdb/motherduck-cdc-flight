@@ -34,7 +34,8 @@ VIEW = "alerts"
 #    backfill_queue_stuck; a queued table no longer raises table_held; a failed first copy's
 #    next step is "Start first copy".
 # 8: the recovery rules' next step names "Resync next queued table", which rebuilds one.
-VERSION = 9
+# 10: the recovery rules name the action by its new label, "Resync tables that need it".
+VERSION = 10
 # alert_observations rows (the notifier's own checks) count while this fresh.
 OBSERVATION_FRESH_MIN = 15
 SEVERITY_RANK = {alert_rules.PAGE: 1, alert_rules.NOTIFY: 2, alert_rules.DIGEST: 3}
@@ -83,7 +84,7 @@ FEEDBACK_OFF = (
 )
 # new_epoch's and recovery_stuck's next step.
 RECOVERY_ACTION = (
-    'follow the recovery in the operations Dive; its "Resync next queued table" action rebuilds '
+    'follow the recovery in the operations Dive; its "Resync tables that need it" action rebuilds '
     "the next one, or with the rebuild queue queues them all, "
     "except insert-only ones"
 )

@@ -10,7 +10,7 @@ import { AGENT_POINTER, DESCRIPTION } from './meta.ts';
 
 test('the runbook reads the Dive’s own per-status help', () => {
   assert.deepEqual(RUNBOOK.map((r) => r.status), [
-    'Needs action (a failed batch)', 'Paused', 'Needs resync', 'Rebuilding / rebuild failed', 'Queued', 'Stale / Waiting', 'Not enabled',
+    'Needs action (a failed batch)', 'Paused', 'Needs resync', 'Rebuilding / rebuild failed', 'Rebuild pending', 'Stale / Waiting', 'Not enabled',
     'Insert-only table had a row changed or deleted', 'Source table changed (catalog)', 'Column type changed',
     'Source table changed; the pipeline won’t guess', 'Insert-only setup not valid',
   ]);

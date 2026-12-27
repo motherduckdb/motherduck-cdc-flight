@@ -106,8 +106,8 @@ const DONE: Partial<Record<ActionName, string>> = {
   // approved (D): the mapping waits for a separate Retry; a setting applies to later drops
   'map-columns': 'Use the "Retry" action to apply the mapping.',
   'set-dropped-columns': 'Applies to columns dropped from now on; columns already dropped stay as they are.',
-  'recover-slot': 'A new replication slot and epoch have begun. Every replica table needs a rebuild (the "Resync next queued table" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
-  'skip-to-lsn': 'The slot has moved forward and a new epoch has begun. Every replica table needs a resync (the "Resync next queued table" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
+  'recover-slot': 'A new replication slot and epoch have begun. Every replica table needs a rebuild (the "Resync tables that need it" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
+  'skip-to-lsn': 'The slot has moved forward and a new epoch has begun. Every replica table needs a resync (the "Resync tables that need it" action on the Recovery panel; the "Resync" action in each insert-only table’s drawer).',
   'delete-source': 'This source has been deleted. The replica databases and the change log are kept.',
 };
 /** delete-source's Flights (approved copy, user 2026-12-02/03). Each is named by its role,

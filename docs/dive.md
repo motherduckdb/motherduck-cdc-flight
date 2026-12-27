@@ -140,8 +140,8 @@ what moves a table between them, are in [tables.md](tables.md#table-states).
 | Needs action | apply stopped on a failed batch (`needs_action`) | Sync failed: {apply_status.detail} · Blocked since {ts} ({age}) |
 | Rebuilding | `needs_resync`, or an add or resync, with a generation snapshotting or catching up | Backfill · {done} of ~{total} chunks · Started {ts} by {who} ({action}) |
 | Needs action | `needs_resync` and its newest generation failed | Rebuild failed: {error} · Newest backfill run {ts} |
-| Queued | During a recovery: `needs_resync`, or still `live` before apply marks it, on an epoch behind the source's (the larger of ingest's and the one the last done "Recover slot" or "Skip to LSN" began, from its audit row); never an insert-only table, which needs its own Resync | Queued for rebuild |
-| Queued | its queued rebuild (`cdc_ops.backfill_requests`) is `queued`; a queued rebuild's state decides the line, over apply's state and the generation | Queued ({n} ahead) |
+| Rebuild pending | During a recovery: `needs_resync`, or still `live` before apply marks it, on an epoch behind the source's (the larger of ingest's and the one the last done "Recover slot" or "Skip to LSN" began, from its audit row); never an insert-only table, which needs its own Resync | Waiting for a rebuild |
+| Rebuild pending | its queued rebuild (`cdc_ops.backfill_requests`) is `queued`; a queued rebuild's state decides the line, over apply's state and the generation | Queued ({n} ahead) |
 | Rebuilding | its rebuild is `running`, waiting to retry (`retry_wait`) or `cancelling` | Backfill · {done} of ~{total} chunks, Waiting to retry, or Stopping the rebuild |
 | Needs action | its rebuild is `blocked` | Rebuild blocked: {fixed text for its reason code} |
 | Needs action | `needs_resync`, a keyed table's catalog-check detail | Source table changed: {reason} · or "Resync waits for the next ingest run" |
@@ -189,7 +189,7 @@ what moves a table between them, are in [tables.md](tables.md#table-states).
 - **A source's pill** is its own problem first (slot lost, sync failing), then a recovery,
   then the worst of its tables and its WAL limit (Warning from 50 %).
 - **A recovery** runs while a counted table's epoch is behind ingest's. Its buckets: rebuilt
-  (live at the current epoch), rebuilding, failed and queued. Removed and unmanaged tables
+  (live at the current epoch), rebuilding, failed and pending. Removed and unmanaged tables
   don't count.
 - **WAL limit used** is `retained_bytes / (retained_bytes + safe_wal_size)` of the current
   slot: `safe_wal_size` is what Postgres can still retain before it invalidates the slot. NULL
@@ -349,7 +349,7 @@ design's Action panel): Preview → Confirm → Run → Result, on the source's 
 | Overview and Source page rows | Fix / Resume / Enable / Progress open the table's drawer; Source page → Not enabled → Enable opens the panel for the "Enable" action. |
 | Source page → Queued rebuilds | "Cancel queued rebuilds", for every queued rebuild of the source; shown while the newest batch has one left to do or blocked. |
 | Source page → Change log retention | "Compact now" |
-| Source page → Recovery | "Resync next queued table" (with the rebuild queue, one use queues every table that needs a resync, except insert-only ones; without it, one rebuild per use, and it says how many remain) |
+| Source page → Recovery | "Resync tables that need it" (with the rebuild queue, one use queues every table that needs a resync, except insert-only ones; without it, one rebuild per use, and it says how many remain) |
 | Source page → WAL limit and slot → a leftover slot | Finish recovery: the newest completed transition again, exactly (`lastTransition`), which drops the old slot and never begins another epoch. With no recorded transition (the audit copy is best effort), the "Recover slot" action that began the current epoch E (expected E − 1, `RECOVER <source> EPOCH E`); if E began with a skip instead, the run is refused (nothing changes), and the skip is repeated with the epoch Flight and its original LSN |
 | Source page → Danger zone | "Recover slot" (while the slot is lost or missing), "Skip to LSN", "Delete source" |
 
