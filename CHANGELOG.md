@@ -5,6 +5,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **`cdc-flight-doctor --installation <file>` checks several sources at once.** An owner-local file names the
+  sources you run together; the command checks you're connected as their owner, in their organization, then reports
+  each source and the next step of each problem. It reads only. It doesn't inspect the "Setup" Flight, the notifier or
+  the Dive yet ([docs/operations.md](docs/operations.md#several-sources-at-once---installation)).
+
 ## 0.6.1
 
 A patch release for 0.6.0's rebuild queue. To upgrade from 0.6.0, plan and apply each source, upgrade the org's

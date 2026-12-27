@@ -19,8 +19,9 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
 - `src/cdc_flight/deploy/`: the deploy tools (building and deploying Flights, the Dive and the
   notifier, and the Flight Explainer charts), shipped as the `cdc-flight-deploy` command. `origin.py`
   decides between a checkout (any merged commit or tag) and an installed release (that release only).
-  `installation_file.py` (the installation descriptor) and `installation_identity.py` (is this the
-  connection it describes?) are not used by a command yet ([installation.md](dev-docs/installation.md)).
+  `installation_file.py` (the installation descriptor), `installation_identity.py` (is this the
+  connection it describes?) and `installation_doctor.py` (`cdc-flight-doctor --installation`, and
+  that command's entry point): [installation.md](dev-docs/installation.md).
 - `scripts/`: the deploy tools' checkout form (`build_flight.py`, `deploy_flights.py`,
   `deploy_dive.py`, `deploy_notifier.py`: shims over `cdc_flight.deploy`), `dive_preview.py`, package
   checks and performance tools (`scripts/perf/`).

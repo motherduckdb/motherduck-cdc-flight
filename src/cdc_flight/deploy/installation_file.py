@@ -24,7 +24,7 @@ KEYS = ("org", "region", "owner", "database", "ops_database", "sources")
 
 
 class DescriptorError(ValueError):
-    """The descriptor is invalid."""
+    """The descriptor (printed as the installation file) is invalid."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -59,7 +59,9 @@ def load(path):
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        raise DescriptorError(f"could not read the descriptor ({type(exc).__name__})") from None
+        raise DescriptorError(
+            f"could not read the installation file ({type(exc).__name__})"
+        ) from None
     return load_text(text, path.resolve().parent)
 
 
@@ -71,14 +73,14 @@ def load_text(text, base):
             or any(mark in line for mark in PRIVATE_KEY_MARKS)
         ):
             raise DescriptorError(
-                f"line {n} looks like a credential (comments too): the descriptor holds secret "
+                f"line {n} looks like a credential (comments too): the installation file holds secret "
                 "names only, never values"
             )
     try:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError:  # its message can quote the file
-        raise DescriptorError("the descriptor is not valid TOML") from None
-    _table(raw, ("installation", "source", *OPTIONAL), "the descriptor")
+        raise DescriptorError("the installation file is not valid TOML") from None
+    _table(raw, ("installation", "source", *OPTIONAL), "the installation file")
     main = _table(raw.get("installation"), KEYS, "[installation]")
 
     org = _text(main, "org", "[installation]")

@@ -12,9 +12,32 @@ Run with -I so neither the checkout nor the environment can supply cdc_flight.
 import ast
 import importlib
 import importlib.metadata
+import subprocess
 import sys
+import tempfile
 import tomllib
 from pathlib import Path
+
+
+def check_doctor():
+    """The installed `cdc-flight-doctor` script runs: its help, and --installation up to the
+    token it refuses to go without (the environment holds none, so nothing connects)."""
+    script = Path(sys.executable).parent / "cdc-flight-doctor"
+    with tempfile.TemporaryDirectory() as folder:
+        file = Path(folder) / "installation.toml"
+        file.write_text('[installation]\norg = "o"\nowner = "u"\nsources = ["s"]\n')
+
+        def run(*args):
+            env = {"PATH": "/usr/bin:/bin", "HOME": folder}
+            return subprocess.run(
+                [str(script), *args], capture_output=True, text=True, env=env, cwd=folder
+            )
+
+        helped = run("--help")
+        assert helped.returncode == 0 and "--installation" in helped.stdout, helped.stderr
+        for args in (("--source", "s"), ("--installation", str(file))):
+            done = run(*args)
+            assert done.returncode == 1 and "MOTHERDUCK_TOKEN is required" in done.stderr, done
 
 
 def main(repo):
@@ -51,6 +74,7 @@ def main(repo):
         if e.name == "cdc-flight-deploy"
     }
     assert callable(deploy_main.main)
+    check_doctor()
     # build_flight.py's ENTRY, read without importing it (it imports from src/).
     tree = ast.parse((repo / "src/cdc_flight/deploy/build_flight.py").read_text())
     entry = next(
