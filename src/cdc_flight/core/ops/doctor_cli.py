@@ -23,7 +23,7 @@ class Parser(argparse.ArgumentParser):
         raise SystemExit(f"{self.prog}: {message}")
 
 
-def connect(database, ops_database):
+def connect(database, ops_database, mirror_database=None):
     """The log database's status database as the current one, and the change-log database
     beside it when it can be attached (only the release levels need it). `attach_mode=single`
     keeps the owner's saved attachments as they are; a missing md: database is an error, not
@@ -41,6 +41,11 @@ def connect(database, ops_database):
             f"cdc-flight-doctor: could not attach the change-log database ({type(exc).__name__})",
             file=sys.stderr,
         )
+    if mirror_database:
+        try:  # only a running rebuild's "last heard from" reads it: silent without
+            con.execute(f"ATTACH IF NOT EXISTS 'md:{mirror_database}' AS {quoted(mirror_database)}")
+        except Exception:
+            pass
     return con
 
 
@@ -64,7 +69,7 @@ def main(argv=None):
     if not (os.getenv("MOTHERDUCK_TOKEN") or os.getenv("motherduck_token")):
         raise SystemExit("MOTHERDUCK_TOKEN is required; browser login is disabled")
     try:
-        con = connect(database, ops_database)
+        con = connect(database, ops_database, doctor.mirror_database(source))
     except Exception as exc:
         raise SystemExit(
             f"cdc-flight-doctor: could not open the status database {ops_database} "

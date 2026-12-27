@@ -2,11 +2,13 @@
 results (docs/operations.md). No alert rule is repeated here: the alerts view's rows are the
 findings. Changes nothing: it queries through `read`."""
 
+import os
 from dataclasses import asdict, dataclass, field
 
 import duckdb
 
 from cdc_flight import alert_rules, alert_view
+from cdc_flight.core.backfill import queue_spec
 from cdc_flight.core.ops import ops, releases
 from cdc_flight.core.runtime.config import DEFAULT_DATABASE, quoted
 
@@ -479,6 +481,34 @@ def queue_in_use(src):
     return read(src.con, releases.QUEUE_IN_USE_SQL.format(releases=table))[0]["on_queue"]
 
 
+def mirror_database(source):
+    """The source's mirror database, as its Flights name it (BackfillConfig)."""
+    return os.getenv("CDC_MIRROR_DATABASE") or f"{source}_mirror"
+
+
+def worker_heard(src):
+    """{table: (last heard from, takeover after)} of the running rebuilds, from the mirror's
+    claims and generation leases: a claim takes a request over once both have expired, and
+    each is renewed for CLAIM_SECONDS. Empty when the mirror can't be read."""
+    cdc = f"{quoted(mirror_database(src.source))}._cdc"
+    stamp = "strftime(({}) AT TIME ZONE 'UTC', '%Y-%m-%d %H:%M UTC')"
+    last = f"w.until - INTERVAL {queue_spec.CLAIM_SECONDS} SECOND"
+    try:
+        rows = read(
+            src.con,
+            f"SELECT w.t, {stamp.format(last)} AS heard, {stamp.format('w.until')} AS takeover "
+            "FROM (SELECT r.schema_name || '.' || r.table_name AS t, "
+            "greatest(r.claim_expires_at, (SELECT max(g.expires_at) FROM "
+            f"{cdc}.generations g WHERE g.relation_id = r.relation_id "
+            "AND g.state IN ('snapshotting', 'catching_up'))) AS until "
+            f"FROM {cdc}.backfill_requests r WHERE r.state = 'running') w "
+            "WHERE w.until IS NOT NULL",
+        )
+    except Exception:  # not attached, or no queue table yet: the line says only "running"
+        return {}
+    return {r["t"]: (r["heard"], r["takeover"]) for r in rows}
+
+
 def check_queue(src):
     if not src.has("backfill_requests") or not queue_in_use(src):
         return [Check("queue", OK, "the rebuild queue is not in use for this source")]
@@ -495,6 +525,7 @@ def check_queue(src):
         return [Check("queue", OK, "no table rebuild is queued")]
     order = list(REQUEST_STATES)
     rows.sort(key=lambda r: order.index(r["state"]))
+    heard = worker_heard(src) if any(r["state"] == "running" for r in rows) else {}
     listed = []
     for r in rows:
         text = f"{r['table_name']} {REQUEST_STATES[r['state']]}"
@@ -503,6 +534,9 @@ def check_queue(src):
             text += f" ({why[0]})"
         elif r["state"] == "retry_wait" and r["not_before"]:
             text += f" (not before {r['not_before']})"
+        elif r["state"] == "running" and r["table_name"] in heard:
+            last, after = heard[r["table_name"]]
+            text += f" (last heard from {last}; if it stays quiet, another run can take it over after {after})"
         listed.append(text)
     blocked = any(r["state"] == "blocked" for r in rows)
     return [
