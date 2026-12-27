@@ -18,13 +18,6 @@ MANIFESTS = Path(__file__).resolve().parent / "manifests"
 STUB_CONTRACT = 1
 
 
-def _optional(name):
-    try:
-        return importlib.import_module(name)
-    except ImportError:  # a release without that setting
-        return None
-
-
 def _owner_fields(command):
     from cdc_flight.deploy import build_flight
 
@@ -66,15 +59,22 @@ def _bake(command):
     from cdc_flight.core.runtime import run_logs
     from cdc_flight.deploy import build_flight
 
+    try:  # releases before the queue and schema following have neither
+        from cdc_flight.core.backfill import concurrency as slots
+    except ImportError:
+        slots = None
+    try:
+        from cdc_flight.core.apply import schema_policy as policy
+    except ImportError:
+        policy = None
+
     found = {}
     if command in drop_mode.COMMANDS:
         found["dropped_columns"] = dict(default=drop_mode.DEFAULT, values=list(drop_mode.MODES))
     if command in deletes_mode.COMMANDS:
         found["deletes"] = dict(default=deletes_mode.DEFAULT, values=list(deletes_mode.MODES))
-    slots = _optional("cdc_flight.core.backfill.concurrency")
     if slots and command in slots.COMMANDS:
         found["concurrency"] = dict(default=slots.DEFAULT, range=[slots.MINIMUM, slots.MAXIMUM])
-    policy = _optional("cdc_flight.core.apply.schema_policy")
     if policy and command in getattr(policy, "COMMANDS", ()):
         for setting in sorted(policy.DEFAULTS):
             found[setting] = dict(
@@ -111,7 +111,7 @@ def _command(command):
     )
 
 
-def build(version, *, recognised=False, actions=None):
+def build(version, *, recognised=False, actions=None, contract=True):
     """The manifest of the imported release. A recognition record (`recognised`) keeps only
     what inspecting and upgrading from a release needs: its levels and action inputs."""
     from cdc_flight.core import kinds
@@ -123,8 +123,9 @@ def build(version, *, recognised=False, actions=None):
         version=version,
         levels=dict(sorted(releases.STAMP.items())),
         log_readers=list(releases.LOG_READERS),
-        actions=_actions(actions or contract_file()),
     )
+    if contract:  # flights/actions.json is in a checkout, not in an install
+        body["actions"] = _actions(actions or contract_file())
     if recognised:
         return body
     specs = {name: kinds.get(name) for name in (kinds.POSTGRES,)}
@@ -164,6 +165,28 @@ def load(version, root=MANIFESTS):
     """The committed manifest of a release (a recognition record has no `commands`), or None."""
     path = root / version / "manifest.json"
     return json.loads(path.read_text()) if path.is_file() else None
+
+
+def facts(package):
+    """What a deploy of `package` needs to know about it: a release's committed manifest when
+    this tool is installed, else the running code's (a checkout deploy is of the commit it
+    has checked out, so the running code is the pinned release)."""
+    from cdc_flight.deploy import build_flight, origin
+
+    if build_flight.released(package) and origin.checkout_root() is None:
+        committed = load(package)
+        if committed and "commands" in committed:
+            return committed
+    return dict(build("running", contract=False), running=True)
+
+
+def flight_chart(release, command):
+    """The Flight Explainer chart a deploy of `release` (facts()) sets."""
+    if release.get("running"):
+        from cdc_flight.deploy import build_flight
+
+        return build_flight.chart(command)
+    return chart(release["version"], command)
 
 
 def chart(version, command, root=MANIFESTS):

@@ -824,7 +824,6 @@ NOT_REACHED = {
     "deploy.build_notifier": "builds the notifier Flight's self-contained source, run by the deploy CLI",
     "deploy.deploy_notifier": "the notifier's deploy, run by the deploy CLI",
     "deploy.deploy_file": "the deploy file's export and diff, run by the deploy CLI",
-    "deploy.manifest": "release manifests: written by scripts/release_manifest.py, read by the deploy CLI",
     "deploy.support": "which releases the deploy CLI works with, run outside a Flight",
     "deploy.inspection": "what a read-only inspection says of a shared Flight, run by the deploy CLI",
     "deploy.main": "cdc-flight-deploy's command dispatch, run outside a Flight",
