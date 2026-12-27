@@ -424,6 +424,33 @@ It doesn't look at PostgreSQL, so its report is as old as each Flight's last run
 your deploy file (`cdc-flight-deploy` without `--apply` does) or check that alert channels receive
 messages.
 
+### Several sources at once: `--installation`
+
+```sh
+cdc-flight-doctor --installation installation.toml      # --json for scripts
+```
+
+The file, kept on your machine, says which sources you run together and who runs them:
+
+```toml
+[installation]
+org = "example"                  # your MotherDuck organization's name
+owner = "owner@example.com"      # the MotherDuck user who owns the Flights
+sources = ["orders", "billing"]
+```
+
+Optional keys are `region`, `database` and `ops_database`. It holds names only, never a password or
+token; [the descriptor](../dev-docs/installation.md#the-descriptor) lists every key.
+
+The command first checks that the token's user, organization and databases are the ones the file
+names, and stops if they aren't. It then runs the checks above for each source, says for each whether
+it is `present`, `absent`, `deleted` or `unknown` (it couldn't be read), and says next to each problem
+what kind of step it needs: `retry`, `approval`, `verification`, `incompatible` or `decision`.
+
+It doesn't inspect the "Setup" Flight, the notifier or the Dive yet: one the file marks `managed` or
+`inspect-only` is reported `unchecked`, so the exit code is then 3 at best. It changes nothing. Its
+`--json` output has its own version (`"installation": 1`); the `--source` output is unchanged.
+
 ## Deploying
 
 Create the database once, as the Flights' owner (`CREATE DATABASE cdc_ops`, or the
