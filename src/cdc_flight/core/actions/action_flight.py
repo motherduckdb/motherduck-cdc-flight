@@ -665,6 +665,17 @@ def queued_resync(
     return _out(inputs, ActionResult("done", table, detail, [], shown), run_id, **extra)
 
 
+def _held_refusal(held):
+    """Why a rebuild of a held table is refused. A key added at the source is seen by ingest,
+    so the refusal says to wait for it."""
+    if held == "no_key":
+        return (
+            "the source table is held (no_key). Once it has a primary key or replica identity "
+            "index, wait for the next ingest run to see it, then run this again"
+        )
+    return f"the source table is held ({held}); see cdc-flight-tables"
+
+
 def resync_check(apply, inputs):
     """(relation_id, observed, None) for a table resync may start, else a refusal."""
     table = inputs.table
@@ -687,7 +698,7 @@ def resync_check(apply, inputs):
     observed["soft_deletes"] = table_actions.flags_present(apply, table)
     shown = _shown(observed)
     if observed["source_held"]:
-        detail = f"the source table is held ({observed['source_held']}); see cdc-flight-tables"
+        detail = _held_refusal(observed["source_held"])
         return None, None, ActionResult("refused", table, detail, [], shown)
     expected = inputs.values["expected_state"]
     if expected != observed["state"]:
@@ -768,7 +779,7 @@ def snapshot_check(apply, inputs):
     )
     shown = _shown(observed)
     if held:
-        detail = f"the source table is held ({held}); see cdc-flight-tables"
+        detail = _held_refusal(held)
         return None, None, ActionResult("refused", table, detail, [], shown)
     detail = _rebuild_refusal(apply, relation_id, observed)
     if detail:

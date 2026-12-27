@@ -450,6 +450,7 @@ export const QUEUE_REASONS: Record<string, [string, string]> = {
   copy_too_long: ['the copy can\'t finish within one run', 'for an insert-only table, use its "Start from log" action instead; for any other, give the backfill Flight a longer max runtime in your deploy file'],
   kept_table_in_way: ['a kept table in the mirror has the same name', 'rename or drop that table'],
   no_free_slot: ['the source had no free replication slot or walsender', 'free one, or raise max_replication_slots, max_wal_senders or max_connections on the source'],
+  no_key: ['the table has no primary key or replica identity index', 'add one on the source table, and wait for the next ingest run to see it'],
   retention_expired: ['the changes it needed expired before it finished', ''],
   no_progress: ['repeated runs made no progress', 'open the backfill Flight\'s run log'],
   refused: ['the table can\'t be rebuilt as it is', 'open the backfill Flight\'s run log'],
@@ -537,7 +538,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
   ), apply AS (
     SELECT source_id, relation_id, schema_name || '.' || table_name AS table_name, state, detail,
            epoch, applied_lsn, generation_id, held_since, blocked_commit_lsn, blocked_unit_start_lsn, blocked_unit_end_lsn,
-           pin_lsn, pin_updated_at, coalesce(quarantine_count, 0) AS quarantines,
+           pin_lsn, pin_updated_at, coalesce(quarantine_count, 0) AS quarantines, written_at AS applied_written_at,
            ${opt(has, 'apply_status', 'capture_mode')}, ${opt(has, 'apply_status', 'ignore_deletes')},
            ${opt(has, 'apply_status', 'deletes_ignored')}, ${opt(has, 'apply_status', 'last_truncate_lsn')},
            ${opt(has, 'apply_status', 'schema_diff')}, ${opt(has, 'apply_status', 'retired_columns')},
@@ -566,7 +567,7 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
     GROUP BY ALL
   ), gen AS (
     SELECT source_id, table_name, generation_id, state AS gen_state, mode AS gen_mode, ${opt(has, 'backfill_status', 'pin_lsn', 'gen_pin_lsn')},
-           chunks, chunks_total, created_at
+           chunks, chunks_total, created_at, updated_at AS gen_updated_at
     FROM ${T('backfill_status')} WHERE true${bySource(f)}
     QUALIFY row_number() OVER (PARTITION BY source_id, table_name ORDER BY created_at DESC) = 1
   ), req AS (${queueRows(f, has)}
@@ -623,6 +624,8 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            coalesce(h.detail, CASE WHEN a.reason IN (${REGISTRY_CODES}) THEN a.detail END) AS hold_detail,
            coalesce(h.held_since, CASE WHEN a.reason IN (${REGISTRY_CODES}) THEN a.held_since END) AS hold_since,
            g.generation_id AS gen_id, g.gen_state, g.chunks, g.chunks_total, g.created_at AS gen_created_at,
+           -- published after apply last wrote the table's row: the row predates the new copy
+           coalesce(g.gen_state = 'published' AND g.gen_updated_at > a.applied_written_at, false) AS rebuilt_unseen,
            gr.gen_error, gr.gen_run_at, gr.gen_run_status, p.expires_at_us,
            a.capture_mode, a.ignore_deletes, a.deletes_ignored, a.last_truncate_lsn, a.schema_diff, a.retired_columns, a.dropped_columns, a.dropped_columns_source, a.deletes, a.deletes_source, a.excluded_columns, a.reason,
            CASE WHEN g.gen_mode = 'log_incomplete' AND g.gen_state = 'published' AND g.generation_id = a.generation_id
@@ -669,6 +672,8 @@ export const tableStatus = (f: Filters, has: ReadonlySet<string> = ALL_COLUMNS) 
            WHEN req_state = 'retry_wait' THEN 'retry_wait'
            WHEN req_state = 'cancelling' THEN 'cancelling'
            WHEN req_state = 'blocked' THEN 'rebuild_blocked'
+           -- the rebuild is done and apply hasn't run since: what its row asks for is met
+           WHEN rebuilt_unseen AND state IN ('needs_resync', 'needs_action') THEN 'ok'
            -- a held table's resync runs beside its held mirror (keyed, or an insert-only
            -- re-snapshot): it reads Rebuilding until it publishes, or Needs action again if it fails
            WHEN state = 'needs_action' AND rebuilding THEN 'rebuilding'

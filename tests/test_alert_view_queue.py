@@ -44,7 +44,7 @@ def failed_generation(db, table="public.t", state="failed"):
 def test_the_reasons_are_the_codes_that_block():
     blocking = queue_spec.FAILURE_CODES - queue_spec.OBSOLETE
     blocking -= {queue_spec.SUPERSEDED, queue_spec.CANCELLED}
-    assert set(alert_rules.QUEUE_REASONS) == blocking | {"refused"}
+    assert set(alert_rules.QUEUE_REASONS) == blocking | {"refused", queue_spec.NO_KEY}
 
 
 def test_a_blocked_rebuild_alerts_from_its_code_never_its_free_text(db):
@@ -135,7 +135,9 @@ def test_the_queue_is_stuck_only_for_work_that_was_eligible_for_the_threshold(db
     assert "backfill_queue_stuck" not in db.rules()
     db.con.execute("UPDATE backfill_requests SET not_before = ?", [ago(minutes=70)])
     a = db.one("backfill_queue_stuck")
-    assert a["message"] == "1 queued rebuild(s) have waited for 1 h 10 min and none has moved"
+    assert (
+        a["message"] == "1 rebuild(s) due for a try have waited for 1 h 10 min and none has moved"
+    )
     # a long run holds the others up: not stuck, whenever it last renewed its claim
     request(db, "running", "public.u", progressed_at=ago(minutes=70))
     assert "backfill_queue_stuck" not in db.rules()
@@ -195,3 +197,30 @@ def test_a_source_that_doesnt_use_the_queue_has_its_rows_ignored(db, runs, alert
                written_at=ago(minutes=len(runs) - i), rebuild_queue=on_queue)  # fmt: skip
     request(db, "blocked", reason_code="other")
     assert [a["rule"] for a in db.alerts()].count("backfill_blocked") == alerts
+
+
+def test_a_keyless_table_names_the_missing_key_and_the_wait(db):
+    request(db, "blocked", reason_code="no_key")
+    a = db.one("backfill_blocked")
+    assert a["message"] == (
+        "The rebuild of public.t is blocked: the table has no primary key or replica identity index"
+    )
+    assert a["action"] == (
+        "add one on the source table, and wait for the next ingest run to see it; "
+        'then use the table\'s "Resync" action'
+    )
+
+
+@pytest.mark.parametrize("unreachable", [False, True])
+def test_a_stuck_queue_points_at_a_source_ingest_cant_reach(db, unreachable):
+    request(db, "queued", asked_at=ago(hours=5))
+    if unreachable:
+        db.con.execute(
+            "UPDATE ingest_status SET last_failure_error = 'OperationalError' WHERE source_id = 's'"
+        )
+        db.add(
+            "ingest_runs", source_id="s", run_id="down", status="failed", written_at=ago(seconds=0)
+        )
+    a = db.one("backfill_queue_stuck")
+    assert a["message"].startswith("1 rebuild(s) due for a try have waited for ")
+    assert ("couldn't connect to the source" in a["action"]) is unreachable

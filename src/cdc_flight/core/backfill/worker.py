@@ -221,7 +221,8 @@ class Worker:
         try:
             refusal = isinstance(exc, (ApplyError, errors.PreflightError))
             if refusal and self.backfill.active(claim.relation_id) is None:
-                queue.block(self.backfill, claim, reason_code="refused", reason=str(exc))
+                code = queue_spec.failure_code(str(exc), "refused")
+                queue.block(self.backfill, claim, reason_code=code, reason=str(exc))
                 return
             # A refusal over an active generation counts too, so it can't retry forever.
             transient = isinstance(exc, self.transient)

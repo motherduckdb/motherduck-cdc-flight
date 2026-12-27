@@ -3464,3 +3464,33 @@ def test_a_single_rebuild_asked_after_a_batch_joins_it_in_the_progress_line(tmp_
         )
     by = {r["table_name"]: r["in_batch"] for r in read(path, "tableStatus")[1]}
     assert by == {f"public.{t}": True for t in ("mid1", "mid2", "big1", "big2", "small2")}
+
+
+@pytest.mark.parametrize("state", ["needs_resync", "needs_action"])
+def test_a_finished_rebuild_isnt_flagged_from_applys_older_row(tmp_path, state):
+    """Publication reaches cdc_ops at once; apply's row for the table only at apply's next run."""
+    path = tmp_path / "cdc_ops.duckdb"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        deploy_dive.create_schema(con)
+        con.execute(
+            "INSERT INTO cdc_ops.main.apply_status (source_id, relation_id, schema_name, "
+            "table_name, state, epoch, applied_lsn, written_at) "
+            "VALUES ('q', 1, 'public', 't', ?, 1, 5, now() - INTERVAL 5 MINUTE)",
+            [state],
+        )
+        con.execute(
+            "INSERT INTO cdc_ops.main.backfill_status (source_id, generation_id, table_name, state, "
+            "created_at, updated_at) VALUES ('q', 'g', 'public.t', 'published', "
+            "now() - INTERVAL 3 MINUTE, now() - INTERVAL 1 MINUTE)"
+        )
+
+    def status():
+        [row] = [r for r in read(path, "tableStatus")[1] if r["table_name"] == "public.t"]
+        return row["status"]
+
+    assert status() != "needs_action"
+    with duckdb.connect() as con:
+        con.execute(f"ATTACH '{path}' AS cdc_ops")
+        con.execute("UPDATE cdc_ops.main.apply_status SET written_at = now()")  # apply ran since
+    assert status() == "needs_action"
