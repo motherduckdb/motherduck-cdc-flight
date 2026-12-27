@@ -225,6 +225,24 @@ for planning an upgrade of a whole installation; no command calls it yet. Its ru
 - **Not read:** the Setup Flight's visibility, which only the share's access records.
 - **Nothing private:** ids, releases, schedules, routes and secret names only.
 
+### Source inventory
+
+`deploy/source_inventory.py`'s `inventory()` does the same for an explicit list of sources; no command calls
+it yet. It reads the saved deploy files (`cdc_deploy`), the registry (`cdc_ops.flights`), the deletion records
+and the owned Flights, under the rules above, and returns one result per source with its problems.
+
+- **Saved files are evidence, not membership.** `Store.sources()` lists what past applies saved. A source is
+  inventoried only when selected; others it finds are listed as unselected and left alone.
+- **A deleted source is never rebuilt:** the tombstone, `ingest_status.lifecycle` or the store's lifecycle
+  decides. If one of them can't be read, nothing is rebuilt.
+- **The desired file** is the latest saved file (or, for a source with none, an override file) with only the
+  `package` value changed, validated as any deploy file.
+- **Drift blocks.** A live Flight version other than the registered one means a change since the last
+  recorded deploy (an owner's edit or an interrupted apply). The schedule, status, name, grantees and the
+  requirements' pin are compared with the registry. Because the saved file can be older than the last apply,
+  its schedule, instance, runtime, secrets, config values, `OWNER` values and baked settings are compared with
+  the live Flights too. Stubs aren't re-rendered for another release: this tool renders only its own code.
+
 ## Data model
 
 Three kinds of MotherDuck database, chosen so that every correctness-critical transaction writes exactly one of them: cdc_internal (change log, batch manifests, ingestion checkpoints, schema history, retention pins; shared across sources), one `<source>_mirror` database per source (mirror tables, apply checkpoints, generation state, fencing state), and cdc_ops (derived status for the Dive; eventually consistent).

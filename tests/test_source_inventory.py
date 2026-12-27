@@ -1,0 +1,521 @@
+"""The source inventory (deploy/source_inventory.py): the real deploy_flights.MD and
+deploy_store.Store over a local DuckDB that stands in for MotherDuck, behind a connection
+that refuses anything but one SELECT of allow-listed MD_* functions. The Flights, registry
+and saved files are what a real deploy_flights apply produced."""
+
+import dataclasses
+import logging
+import re
+import sys
+from pathlib import Path
+
+import duckdb
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tests"))
+import test_deploy_flights as t  # noqa: E402
+
+from cdc_flight import ops_schema  # noqa: E402
+from cdc_flight.deploy import deploy_flights as df  # noqa: E402
+from cdc_flight.deploy import deploy_store, inspection  # noqa: E402
+from cdc_flight.deploy import source_inventory as si  # noqa: E402
+
+PIN, TARGET = "0.0.1", "0.0.2"
+ORG = "my-org"
+# The only MotherDuck functions an inventory may call.
+READS = {
+    "md_user_info",
+    "md_list_flights",
+    "md_get_flight",
+    "md_get_flight_version",
+    "md_list_flight_grantees",
+    "md_all_databases",
+}
+
+MD_FAKES = """
+CREATE TABLE fake_flights (id UUID, flight_name VARCHAR, owner_name VARCHAR,
+    current_version INTEGER, schedule_cron VARCHAR, schedule_status VARCHAR, status VARCHAR,
+    source_code VARCHAR, requirements_txt VARCHAR, config MAP(VARCHAR, VARCHAR),
+    flight_secret_names VARCHAR[], instance_type VARCHAR, max_runtime_sec INTEGER,
+    metadata MAP(VARCHAR, VARCHAR), access_token_name VARCHAR, grantees INTEGER);
+CREATE MACRO md_user_info() AS TABLE SELECT 'my-org' AS org_name, 'owner' AS username;
+CREATE MACRO md_list_flights("LIMIT" := NULL, "OFFSET" := NULL, owner_only := NULL) AS TABLE
+    SELECT id AS flight_id, flight_name, owner_name FROM fake_flights
+    WHERE NOT owner_only OR owner_name = 'owner';
+CREATE MACRO md_get_flight(flight_id := NULL) AS TABLE
+    SELECT flight_name, current_version, schedule_cron, schedule_status, status, owner_name
+    FROM fake_flights WHERE id = flight_id;
+CREATE MACRO md_get_flight_version(flight_id := NULL, version_number := NULL) AS TABLE
+    SELECT source_code, requirements_txt, config, flight_secret_names, instance_type,
+        max_runtime_sec, metadata, access_token_name
+    FROM fake_flights WHERE id = flight_id AND current_version = version_number;
+CREATE MACRO md_list_flight_grantees(flight_id) AS TABLE
+    SELECT unnest(range(f.grantees)) AS n FROM fake_flights f WHERE f.id = flight_id;
+CREATE MACRO md_all_databases() AS TABLE SELECT database_name AS alias FROM duckdb_databases();
+"""
+
+
+class Guard:
+    """A connection that fails any write: one SELECT only, MD_* functions from READS only."""
+
+    def __init__(self, con):
+        self.con, self.statements = con, []
+
+    def execute(self, sql, params=()):
+        attach = re.fullmatch(r"ATTACH IF NOT EXISTS 'md:(\w+)' AS \"\w+\"", sql)
+        if attach:  # a no-op on an attached database; never forwarded, never md:
+            names = self.con.execute("SELECT database_name FROM duckdb_databases()").fetchall()
+            assert (attach[1],) in names, "an inventory attached a database"
+            return None
+        self.statements.append(sql)
+        found = duckdb.extract_statements(sql)
+        if len(found) != 1 or found[0].type != duckdb.StatementType.SELECT:
+            raise AssertionError(f"not a read: {sql}")
+        for name in re.findall(r"\b(md_\w+)\s*\(", sql, re.I):
+            if name.lower() not in READS:
+                raise AssertionError(f"not an allowed function: {name}")
+        return self.con.execute(sql, list(params))
+
+
+class World:
+    """Sources deployed by the real deploy code into a FakeMD, then copied into DuckDB."""
+
+    def __init__(self, tmp_path):
+        self.tmp_path = tmp_path
+        self.con = duckdb.connect()
+        self.con.execute("SET TimeZone='UTC'")
+        for name in ("cdc_ops", "cdc_deploy", "cdc_internal"):
+            self.con.execute(f"ATTACH ':memory:' AS {name}")
+        self.con.execute(MD_FAKES)
+        for ddl in (ops_schema.FLIGHTS, ops_schema.DELETED_SOURCES):
+            for table, columns in ddl.items():
+                self.con.execute(f"CREATE TABLE cdc_ops.main.{table} ({columns})")
+        self.con.execute("CREATE TABLE cdc_ops.main.ingest_status (source_id VARCHAR, lifecycle VARCHAR)")  # fmt: skip
+        self.fake = t.FakeMD(secrets=("cdc_pg",))
+        self.store = deploy_store.Store(self.con)
+
+    def path(self, source, **replace):
+        replace.setdefault('source = "shop"', f'source = "{source}"')
+        replace.setdefault(f'package = "{t.SHA}"', f'package = "{PIN}"')
+        return t.source_file(self.tmp_path, name=f"{source}.toml", **replace)
+
+    def deploy(self, source, save=True, **replace):
+        """Apply the source's file, then copy its Flights, registry rows and saved file."""
+        src = df.load_source(self.path(source, **replace))
+        plan = df.run(self.fake, src, PIN)
+        df.run(self.fake, src, PIN, apply=True, expect=plan.summary["digest"])
+        _, rows, _, version = self.fake.registered[-1]
+        for row in rows:
+            self.con.execute(
+                "INSERT INTO cdc_ops.main.flights (source_id, command, flight_id, flight_name, "
+                "flight_version, package, package_version, written_by, schedule, "
+                "max_runtime_sec) VALUES (?, ?, ?, ?, ?, ?, ?, 'owner', ?, ?)",
+                [source, row["command"], row["id"], row["name"], row["version"], src.package,
+                 version, row["schedule"], row["max_runtime_sec"]],
+            )  # fmt: skip
+        if save:
+            self.store.store(source, src.org, src.text, src.ca_files, "d", src.package, version, "owner")  # fmt: skip
+        self.sync()
+        return src
+
+    def sync(self):
+        self.con.execute("DELETE FROM fake_flights")
+        for fid, flight in self.fake.flights_.items():
+            s, v = flight["summary"], flight["versions"][-1]
+            self.con.execute(
+                "INSERT INTO fake_flights VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                [fid, s["flight_name"], s["owner_name"], s["current_version"], s["schedule_cron"],
+                 s.get("schedule_status"), s["status"], v["source_code"], v["requirements_txt"],
+                 v["config"], v["flight_secret_names"], v["instance_type"], v["max_runtime_sec"],
+                 v["metadata"], v.get("access_token_name"), self.fake.grants.get(fid, 0)],
+            )  # fmt: skip
+
+    def id(self, source, command):
+        return self.fake.by_name(f"cdc-{source}-{command}")
+
+    def inventory(self, sources=("shop", "billing"), **kw):
+        guard = Guard(self.con)
+        found = si.inventory(
+            df.MD(guard), deploy_store.Store(guard), list(sources), org=ORG, target=TARGET, **kw
+        )
+        return {s.source: s for s in found.sources}, found
+
+
+@pytest.fixture
+def world(tmp_path):
+    w = World(tmp_path)
+    yield w
+    w.con.close()
+
+
+def codes(source):
+    return sorted({p.code for p in source.problems})
+
+
+def details(source, command=None):
+    return [p.detail for p in source.problems if command in (None, p.command)]
+
+
+ENABLED = {"enabled = false": "enabled = true"}
+
+
+# --- read only ------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM MD_UPDATE_FLIGHT(flight_id := 'x')",
+        "SELECT * FROM MD_CREATE_FLIGHT(name := 'x')",
+        "SELECT * FROM MD_RUN_FLIGHT(flight_id := 'x')",
+        "SELECT * FROM MD_DELETE_FLIGHT(flight_id := 'x')",
+        "DELETE FROM cdc_ops.main.flights",
+        "SELECT 1; DELETE FROM cdc_ops.main.flights",
+    ],
+)
+def test_the_guard_fails_a_write(world, sql):
+    with pytest.raises(AssertionError):
+        Guard(world.con).execute(sql)
+
+
+def test_the_guard_fails_the_store_and_registry_writes(world):
+    guard = Guard(world.con)
+    for call in (
+        lambda: deploy_store.Store(guard).ensure(),
+        lambda: df.MD(guard).register("shop", [], "p", "v", "owner"),
+    ):
+        with pytest.raises(AssertionError):
+            call()
+
+
+# --- two sources ----------------------------------------------------------------------------
+
+
+def test_two_clean_sources_are_rebuilt_with_only_the_pin_changed(world):
+    world.deploy("shop")
+    world.deploy("billing", **ENABLED)
+    found, whole = world.inventory()
+    for name, source in found.items():
+        assert (source.state, source.deleted, source.problems) == (inspection.PRESENT, False, ())
+        assert (source.revision, source.package) == (1, PIN)
+        assert source.desired.package == TARGET and source.desired.source == name
+        saved = world.store.latest(name).toml
+        assert source.desired.text == saved.replace(f'"{PIN}"', f'"{TARGET}"')
+        assert [f.live for f in source.flights] == [inspection.PRESENT] * len(source.registered)
+    assert whole.unselected == () and not found["shop"].blocked
+
+
+def test_an_unselected_source_is_listed_and_never_inventoried(world):
+    world.deploy("shop")
+    world.deploy("billing")
+    found, whole = world.inventory(sources=["shop"])
+    assert list(found) == ["shop"] and whole.unselected == ("billing",)
+
+
+def test_a_source_nothing_knows_is_absent(world):
+    world.deploy("shop")
+    found, _ = world.inventory(sources=["nobody"])
+    assert found["nobody"].state == inspection.ABSENT
+    assert codes(found["nobody"]) == [si.NO_REVISION]
+
+
+# --- deleted --------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("how", ["tombstone", "ingest status", "store lifecycle"])
+def test_a_deleted_source_is_never_rebuilt_from_its_revision(world, how):
+    world.deploy("shop")
+    if how == "tombstone":
+        world.con.execute("INSERT INTO cdc_ops.main.deleted_sources (source_id) VALUES ('shop')")
+    elif how == "ingest status":
+        world.con.execute(
+            "INSERT INTO cdc_ops.main.ingest_status VALUES ('shop', 'deleting_or_deleted')"
+        )
+    else:  # the store reads deleted before the tombstone is written
+        world.con.execute("CREATE SCHEMA cdc_internal.shop")
+        world.con.execute("CREATE TABLE cdc_internal.shop.source (id INTEGER, lifecycle VARCHAR)")
+        world.con.execute("INSERT INTO cdc_internal.shop.source VALUES (1, 'deleted')")
+    source = world.inventory()[0]["shop"]
+    assert source.deleted is True and source.desired is None and source.revision is None
+    assert si.DELETED in codes(source)
+
+
+def test_a_failed_deletion_read_is_unknown_and_rebuilds_nothing(world):
+    world.deploy("shop")
+    world.con.execute("DROP TABLE cdc_ops.main.ingest_status")
+    world.con.execute("CREATE TABLE cdc_ops.main.ingest_status (nothing INTEGER)")
+    source = world.inventory()[0]["shop"]
+    assert source.deleted is None and source.desired is None and source.blocked
+    assert any("can't read the ingest status" in d for d in details(source))
+
+
+# --- drift ----------------------------------------------------------------------------------
+
+
+def test_a_manually_disabled_ingest_schedule_blocks_and_stays_disabled(world):
+    world.deploy("shop", **ENABLED)
+    flight = world.fake.flights_[world.id("shop", "ingest")]
+    flight["summary"]["schedule_status"] = "DISABLED"
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert [(p.code, p.command, p.detail) for p in source.problems] == [
+        (si.DRIFT, "ingest", "schedule differs from the registry"),
+        (si.DRIFT, "ingest", "differs from the saved file: schedule"),
+    ]
+    assert flight["summary"]["schedule_status"] == "DISABLED"
+
+
+def test_a_change_since_the_last_recorded_deploy_blocks(world):
+    world.deploy("shop")
+    flight = world.fake.flights_[world.id("shop", "apply")]
+    flight["summary"]["current_version"] += 1
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert details(source, "apply") == ["changed since the last recorded deploy"]
+
+
+def test_status_rename_and_grantees_block(world):
+    world.deploy("shop")
+    world.fake.flights_[world.id("shop", "preflight")]["summary"]["status"] = "DELETED"
+    world.fake.grants[world.id("shop", "apply")] = 1
+    backfill = world.id("shop", "backfill")
+    world.fake.flights_[backfill]["summary"]["flight_name"] = "someone-renamed-it"
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert "the Flight's status is not ACTIVE" in details(source, "preflight")
+    assert "the Flight has grantees" in details(source, "apply")
+    assert "renamed since the last recorded deploy" in details(source, "backfill")
+
+
+def test_a_stale_saved_file_is_caught_against_the_live_flights(world):
+    """The registry and the Flights are a later apply's (deletes = soft); the saved revision
+    is the older file (an apply that stored none, or lost the race)."""
+    old = world.path("shop").read_text()
+    world.deploy("shop", save=False, **{"[logs]": '[apply]\ndeletes = "soft"\n[logs]'})
+    world.store.store("shop", ORG, old, {}, "d", PIN, PIN, "owner")
+    source = world.inventory()[0]["shop"]
+    assert "differs from the saved file: DELETES" in details(source, "apply")
+
+
+def test_a_stale_config_value_is_caught(world):
+    old = world.path("shop").read_text()
+    world.deploy("shop", save=False, **{'"public.orders", ': ""})
+    world.store.store("shop", ORG, old, {}, "d", PIN, PIN, "owner")
+    source = world.inventory()[0]["shop"]
+    assert any("config CDC_TABLES" in d for d in details(source, "preflight"))
+
+
+def test_a_registry_row_without_a_version_is_unknown(world):
+    world.deploy("shop")
+    world.con.execute("UPDATE cdc_ops.main.flights SET flight_version = NULL")
+    source = world.inventory()[0]["shop"]
+    assert si.UNREADABLE in codes(source) and source.blocked
+
+
+# --- Flights that are missing, someone else's, or unknown ------------------------------------
+
+
+def test_a_deleted_flight_is_missing_and_someone_elses_is_inaccessible(world):
+    world.deploy("shop")
+    del world.fake.flights_[world.id("shop", "apply")]
+    world.fake.flights_[world.id("shop", "backfill")]["summary"]["owner_name"] = "other"
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    live = {f.command: f.live for f in source.flights}
+    assert live["apply"] == inspection.ABSENT and live["backfill"] == "inaccessible"
+    assert si.MISSING in codes(source) and si.INACCESSIBLE in codes(source)
+
+
+def test_a_flight_deployed_by_another_user_and_not_found_is_inaccessible(world):
+    world.deploy("shop")
+    del world.fake.flights_[world.id("shop", "apply")]
+    world.con.execute("UPDATE cdc_ops.main.flights SET written_by = 'other'")
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert {f.command: f.live for f in source.flights}["apply"] == "inaccessible"
+    assert si.MISSING not in codes(source)
+
+
+def test_a_failed_listing_is_unknown_never_absent(world, monkeypatch):
+    world.deploy("shop")
+
+    def partial(self, owner_only):
+        raise SystemExit("refused: can't list every Flight in one page")
+
+    monkeypatch.setattr(df.MD, "flights", partial)
+    found, whole = world.inventory(sources=["shop", "nobody"])
+    assert found["shop"].state == inspection.PRESENT and found["shop"].blocked
+    assert found["nobody"].state == inspection.UNKNOWN
+    assert any("can't list the Flights (SystemExit)" in p.detail for p in whole.problems)
+
+
+def test_a_failed_registry_read_blocks_every_source(world, monkeypatch):
+    world.deploy("shop")
+
+    def broken(self, database="cdc_ops"):
+        raise RuntimeError("boom: md:secret_host")
+
+    monkeypatch.setattr(df.MD, "flight_registry", broken)
+    found, _ = world.inventory()
+    for source in found.values():
+        assert source.blocked and "secret_host" not in repr(source)
+
+
+def test_a_failed_revision_listing_is_unknown(world, monkeypatch):
+    world.deploy("shop")
+
+    def broken(self):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(deploy_store.Store, "sources", broken)
+    found, _ = world.inventory(sources=["nobody"])
+    assert found["nobody"].state == inspection.UNKNOWN and found["nobody"].blocked
+
+
+def test_no_saved_file_database_leaves_no_revision(world, monkeypatch):
+    world.deploy("shop")
+    monkeypatch.setattr(deploy_store.Store, "attach", lambda self: False)
+    source = world.inventory()[0]["shop"]
+    assert source.revision is None and source.desired is None and codes(source) == [si.NO_REVISION]
+
+
+# --- duplicates and conflicts ----------------------------------------------------------------
+
+
+def test_a_second_flight_of_one_name_and_an_unregistered_one_are_each_reported(world):
+    world.deploy("shop")
+    original = world.fake.flights_[world.id("shop", "apply")]
+    world.fake.add("cdc-shop-apply", **original["versions"][-1])
+    world.sync()
+    source = world.inventory()[0]["shop"]
+    assert si.DUPLICATE in codes(source) and si.UNREGISTERED in codes(source)
+    assert "two Flights of one name" in details(source, "apply")
+    assert "two Flights of this source's command" in details(source, "apply")
+    assert len([f for f in source.flights if not f.registered]) == 1
+
+
+def test_two_sources_naming_one_flight_and_two_rows_of_one_command(world):
+    world.deploy("shop")
+    world.deploy("billing")
+    shared = world.id("shop", "apply")
+    world.con.execute(
+        "UPDATE cdc_ops.main.flights SET flight_id = ? WHERE source_id = 'billing' AND "
+        "command = 'apply'",
+        [shared],
+    )
+    found, _ = world.inventory()
+    assert "another source's row names the Flight" in details(found["shop"], "apply")
+    assert "the Flight isn't this source's stub" in details(found["billing"], "apply")
+
+
+def test_mixed_and_disagreeing_pins_conflict(world):
+    world.deploy("shop")
+    world.con.execute("UPDATE cdc_ops.main.flights SET package = '0.0.9' WHERE command = 'apply'")
+    source = world.inventory()[0]["shop"]
+    assert "the registry's rows have different packages" in details(source)
+    assert "the saved file's pin differs from the registry" in details(source)
+    assert "the live requirements pin differs from the registry" in details(source, "apply")
+
+
+def test_a_revision_from_another_organization_is_not_rebuilt(world):
+    world.deploy("shop")
+    world.con.execute("UPDATE cdc_deploy.main.deploy_files SET org = 'other'")
+    source = world.inventory()[0]["shop"]
+    assert si.CONFLICTING in codes(source)
+
+
+def test_a_first_apply_that_recorded_nothing_is_unregistered(world):
+    world.deploy("shop")
+    world.con.execute("DELETE FROM cdc_ops.main.flights")
+    source = world.inventory()[0]["shop"]
+    assert si.UNREGISTERED in codes(source) and source.state == inspection.PRESENT
+
+
+# --- the file ----------------------------------------------------------------------------------
+
+
+def test_a_commit_pin_is_reported(world):
+    world.deploy("shop", **{f'package = "{t.SHA}"': f'package = "{t.SHA}"'})
+    source = world.inventory()[0]["shop"]
+    assert si.COMMIT_PIN in codes(source)
+
+
+def test_an_invalid_saved_file_leaks_nothing(world, caplog):
+    world.deploy("shop")
+    marker = "zz_private_marker"
+    world.store.store("shop", ORG, f'source = "{marker}\n', {}, "d", PIN, PIN, "owner")
+    with caplog.at_level(logging.DEBUG):
+        found, whole = world.inventory()
+    source = found["shop"]
+    assert si.INVALID_FILE in codes(source)
+    assert marker not in repr(whole) + repr(source) + caplog.text
+
+
+def test_the_results_hold_nothing_from_the_deploy_file(world):
+    world.deploy("shop")
+    found, whole = world.inventory()
+    text = repr(whole) + repr([dataclasses.astuple(s.flights[0]) for s in found.values()
+                               if s.flights])  # fmt: skip
+    assert "cdc_pg" not in text and "public.orders" not in text
+
+
+def test_an_override_serves_only_a_source_with_no_saved_file(world):
+    world.deploy("shop", save=False)
+    world.deploy("billing")
+    path = world.path("shop")
+    found, _ = world.inventory(overrides={"shop": path, "billing": world.path("billing")})
+    shop = found["shop"]
+    assert shop.problems == () and shop.revision is None and shop.desired.package == TARGET
+    assert "an override file, and a saved one" in details(found["billing"])
+
+
+def test_an_override_for_another_source_is_refused(world):
+    world.deploy("shop", save=False)
+    found, _ = world.inventory(sources=["shop"], overrides={"shop": world.path("billing")})
+    assert "the file names another source or organization" in details(found["shop"])
+    assert found["shop"].desired is None
+
+
+@pytest.mark.parametrize("newline", ["\n", "\r\n"])
+def test_repin_changes_only_the_package_value(newline):
+    text = newline.join(
+        ['# package = "0.0.1" is the pin', 'org = "o"', 'package = "0.0.1"  # "0.0.1"', ""]
+    )
+    assert si.repin(text, "0.0.2") == text.replace('package = "0.0.1"  #', 'package = "0.0.2"  #')
+
+
+def test_repin_leaves_another_sections_package_alone():
+    text = 'package = "0.0.1"\nnote = """\npackage = "0.0.1"\n"""\n[secrets]\npackage = "p"\n'
+    assert si.repin(text, "0.0.2") == text.replace('package = "0.0.1"', 'package = "0.0.2"', 1)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'org = "o"\n',  # no package
+        '"package" = "0.0.1"\n',  # a quoted key
+        "package = '''0.0.1'''\n",
+        "package = 1\n",
+        "not toml [",
+    ],
+)
+def test_repin_refuses_what_it_cannot_change_alone(text):
+    assert si.repin(text, "0.0.2") is None
+
+
+def test_the_release_defaults_drift_compares_are_stable():
+    """Drift compares the rebuilt schedule, runtime and instance with the live ones, so these
+    must not move between releases without the inventory knowing (docs/flights.md's table)."""
+    assert {c: (d.schedule, d.max_runtime_sec, d.instance) for c, d in df.DEFAULTS.items()} == {
+        "preflight": (None, 600, None),
+        "ingest": (None, 900, "F16"),
+        "apply": ("*/10 * * * *", 900, "F16"),
+        "backfill": (None, 1800, None),
+        "compact": ("0 3 * * *", 900, None),
+        "table-action": (None, 300, None),
+        "table-membership": (None, 300, None),
+        "quarantine": (None, 300, None),
+        "epoch": (None, 600, None),
+        "delete-source": (None, 600, None),
+    }
