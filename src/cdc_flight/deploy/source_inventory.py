@@ -18,6 +18,7 @@ older than the last apply."""
 
 import ast
 import dataclasses
+import hashlib
 import json
 import re
 import tomllib
@@ -26,7 +27,7 @@ from pathlib import Path
 
 import duckdb
 
-from cdc_flight.deploy import build_flight, origin, support
+from cdc_flight.deploy import baked_changes, build_flight, inspection, origin, support
 from cdc_flight.deploy import deploy_flights as df
 from cdc_flight.deploy.inspection import (
     ABSENT,
@@ -658,3 +659,140 @@ def inventory(md, store, sources, *, org, target, ops_database="cdc_ops",
     others = {r["source_id"] for r in rows or ()} | set(revisions or ())
     unselected = tuple(sorted(others - set(sources) - {"*"}))
     return Inventory(tuple(found), unselected, tuple(problems))
+
+
+# --- what an upgrade would do ----------------------------------------------------------------
+
+
+def _moved(command, kind, live, wanted):
+    """ "<command>: <kind> <NAME> changed|added|removed", sorted by name; never a value."""
+    out = []
+    for name in sorted(set(live) | set(wanted)):
+        if name not in live:
+            out.append(f"{command}: {kind} {name} added")
+        elif name not in wanted:
+            out.append(f"{command}: {kind} {name} removed")
+        elif live[name] != wanted[name]:
+            out.append(f"{command}: {kind} {name} changed")
+    return out
+
+
+def _settings(code):
+    """{name: value} of a stub's settings, its OWNER's keys one by one; None when unreadable."""
+    found = baked_changes.baked(code)
+    if found is None:
+        return None
+    try:
+        owner = json.loads(found.get("OWNER") or "{}")
+    except (TypeError, ValueError):
+        owner = None
+    if not isinstance(owner, dict):
+        return found
+    found.pop("OWNER", None)
+    return found | {f"OWNER.{key}": value for key, value in owner.items()}
+
+
+def _overwritten(command, now, wanted):
+    """Every config key and baked setting the target changes on the live Flight: what a hand
+    edit there loses."""
+    out = _moved(command, "config", now["config"], dict(wanted.config))
+    if now["source_code"] == wanted.source_code:
+        return out
+    live, target = _settings(now["source_code"]), _settings(wanted.source_code)
+    if live is None or target is None:
+        return [*out, f"{command}: the live code's settings can't be read; it is replaced"]
+    return out + _moved(command, "setting", live, target)
+
+
+def _recorded(level, declared):
+    """A release record as the plan shows it."""
+    if level is not None:
+        return str(level)
+    return "not deployed" if declared else "none"
+
+
+def planned(md, found, version):
+    """What deploying a SourceInventory's desired file would do (inspection.PlannedStep), by the
+    same plan_source() `cdc-flight-deploy flights` approves. Read only."""
+    own = [p for p in found.problems if p.blocks]
+    if own:
+        refused = [p for p in own if p.code != UNREADABLE]
+        action = inspection.BLOCKED if refused else inspection.UNKNOWN
+        reason = "; ".join(line.summary for line in _lines(refused or own))
+        return inspection.PlannedStep(action, reason)
+    if found.desired is None:
+        return inspection.PlannedStep(inspection.UNKNOWN, "there is no deploy file to plan from")
+    try:
+        return _planned(md, found, version)
+    except SystemExit as exc:  # the deploy's own refusals; their text can hold values
+        if re.search(r"(?:couldn't|can't) (?:read|list)", str(exc)):
+            return inspection.PlannedStep(
+                inspection.UNKNOWN, "a read the source's plan needs failed"
+            )
+        reason = "the source's deploy checks refuse it: plan its deploy file to see why"
+        return inspection.PlannedStep(inspection.BLOCKED, reason)
+    except Exception as exc:
+        reason = f"couldn't plan the source ({type(exc).__name__})"
+        return inspection.PlannedStep(inspection.UNKNOWN, reason)
+
+
+def _planned(md, found, version):
+    from cdc_flight.core.ops import releases
+
+    plan = df.plan_source(md, found.desired, version)
+    ids = {s.command: s.flight_id for s in plan.steps if s.flight_id}
+    levels = md.release_levels(plan.src.source)
+    before, changes, actions, refused = {}, [], set(), []
+    before["revision"] = "none" if found.revision is None else str(found.revision)
+    for step in plan.steps:
+        command = step.command
+        if step.action == "opted out":
+            # An apply declares a log reader with no Flight as not deployed (declare_absent).
+            if levels is not None and command in releases.LOG_READERS and not step.flight_id:
+                level, declared = levels.get(command, (None, False))
+                before[f"{command}:level"] = _recorded(level, declared)
+                if level is None and not declared:
+                    changes.append(f"{command}: release record none -> not deployed")
+                    actions.add("update")
+            continue
+        actions.add(step.action)
+        now = None
+        if step.flight_id:
+            summary, live = md.state(step.flight_id)
+            now = df.observed(summary, live)
+            state = inspection.before(summary, now)
+            before[f"{command}:version"] = state["current_version"]
+            before[f"{command}:live"] = state["fingerprint"]
+        if step.action == "REFUSE":
+            refused.append(command)
+            continue
+        if step.action != "unchanged":
+            changes.append(f"{command}: {step.action} {', '.join(step.fields)}".rstrip())
+        if step.action == "update":
+            changes += _overwritten(command, now, df.desired(plan.src, command, ids, version))
+        changes += [f"{command}: {warning}" for warning in step.warnings]
+        # A deploy records this code's level over whatever is there: a write of its own
+        # (a raise opens a gate, a lower level closes one).
+        target = releases.STAMP.get(command)
+        if levels is not None and target is not None:
+            recorded, declared = levels.get(command, (None, False))
+            before[f"{command}:level"] = shown = _recorded(recorded, declared)
+            if recorded != target:
+                changes.append(f"{command}: release level {shown} -> {target}")
+                actions.add("update")
+    deployed = [[s.command, s.content] for s in plan.steps if s.action != "opted out"]
+    content = hashlib.sha256(json.dumps([plan.digest, deployed]).encode()).hexdigest()
+    reason = None
+    if refused:
+        action = inspection.BLOCKED
+        reason = (
+            f"the source's own plan refuses the Flight of: {', '.join(refused)}; "
+            "plan its deploy file to see why"
+        )
+    elif actions & {"create", "update"}:
+        action = inspection.UPDATE
+    else:
+        action = inspection.UNCHANGED
+    return inspection.PlannedStep(
+        action, reason, content=content, before=before, changes=tuple(changes)
+    )
