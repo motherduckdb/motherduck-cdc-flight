@@ -454,10 +454,6 @@ mode = "managed"
 file = "notifier.toml"           # your notifier file, beside this one
 ```
 
-A `managed` `[dive]` also takes its `title` and `share`. An upgrade that would take an action button
-away from the Dive is refused and names it, such as `orders:delete-source`; to accept the loss, list it
-as `remove_buttons = ["orders:delete-source"]` in `[dive]`.
-
 The command first checks that the token's user, organization and databases are the ones the file
 names, and stops if they aren't. It then runs the checks above for each source, says for each whether
 it is `present`, `absent`, `deleted` or `unknown` (it couldn't be read), and says next to each problem

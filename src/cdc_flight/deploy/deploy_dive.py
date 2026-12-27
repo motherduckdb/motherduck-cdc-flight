@@ -741,8 +741,9 @@ def _blocker(found, upgrading, refused):
         return (
             inspection.BLOCKED,
             f"the upgrade would remove these action buttons from the Dive: {_named(refused)}. "
-            "Keep them (their source must deploy those Flights, or be given their ids), or "
-            f"accept it with remove_buttons = [{names}] under [dive] in the installation file",
+            "To keep them, their source's deploy file must deploy those actions and the source "
+            f"must be applied; to remove them, add remove_buttons = [{names}] under [dive] in "
+            "the installation file",
         )
     return None
 
