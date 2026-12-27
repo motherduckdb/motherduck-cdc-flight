@@ -473,9 +473,7 @@ def test_a_blocked_request_is_closed_by_apply_once_the_old_way_copied_the_table(
     big = platform.tables[0]
     platform.action(action="start-snapshot", table=big)
     platform.pending.clear()
-    platform.backfill.execute(
-        "UPDATE {m}backfill_requests SET state='blocked',reason_code='other'"
-    )
+    platform.backfill.execute("UPDATE {m}backfill_requests SET state='blocked',reason_code='other'")
     for command in STAMPED:  # rolled back, and the table copied by a direct run
         monkeypatch.setitem(releases.STAMP, command, releases.SCHEMA_FOLLOW)
         levels(platform, **{command.replace("-", "_"): releases.SCHEMA_FOLLOW})
