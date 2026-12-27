@@ -72,10 +72,11 @@ A source uses the [rebuild queue](operations.md#the-rebuild-queue) as soon as yo
 is nothing to turn on.
 
 - **What changes:** "Resync", "Start first copy" and adding a table store the rebuild and answer `done`; the
-  backfill Flight does it when a slot is free, two at a time unless `[backfill] concurrency` in the source file
-  says otherwise. "Resync tables that need it" queues every table that needs a resync at once, except
-  insert-only and source-held ones. A rebuild that can't succeed by retrying is blocked, and the Dive,
-  `cdc-flight-doctor` and an alert say why.
+  backfill Flight does it when a slot is free, two at a time unless `[backfill] concurrency` in the deploy file says
+  otherwise. "Resync tables that need it" queues every table that needs a resync at once, except insert-only and
+  source-held ones. A rebuild that can't succeed by retrying is blocked, and the Dive, `cdc-flight-doctor` and an
+  alert say why. A dry run of "Resync tables that need it" (or "Resync next queued table", its old name) made before
+  the upgrade is refused when confirmed: run it again.
 - **The "Setup" Flight** queues its first copies once you've upgraded it too. Until then its `start` runs two
   lanes of backfills, as before.
 - **Backfills running while you upgrade** carry on, and join the queue when their current run ends. Until then they
