@@ -176,7 +176,9 @@ def world(tmp_path, monkeypatch):
 
 def planned(world, tmp_path, extra=""):
     """The whole plan, on a connection that refuses anything but a read."""
-    text = FILE_TEXT.replace('["s"]', '["shop"]').split("[source.s]")[0]  # no override: a saved file
+    text = FILE_TEXT.replace('["s"]', '["shop"]').split("[source.s]")[
+        0
+    ]  # no override: a saved file
     guarded = Guarded(world.con)
     out = plans.plan(guarded, installation_file.load_text(text + extra, str(tmp_path)), TARGET)
     assert guarded.refused == []
