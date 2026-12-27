@@ -91,6 +91,23 @@ export function fixOptions(t: TableRow): FixOption[] {
     suggested: true,
     spec: { ...base, action: 'resume', verb: 'resume', would: 'Resume updates to this table. Changelogs ingested while it was paused are applied to the replica table in order.', inputs: { table: t.table_name, expectedState: 'paused' } },
   });
+  const cancel = (): FixOption => {
+    const first = t.req_kind === 'first_copy';
+    return {
+      name: 'Cancel queued rebuilds',
+      does: first ? 'Cancel this table’s first copy.' : 'Cancel this table’s rebuild.',
+      cost: first
+        ? 'Rows copied so far are thrown away, and the table is left with no replica table.'
+        : 'Rows copied so far are thrown away. The replica table keeps its old data, and a table that needs a resync still needs one.',
+      spec: {
+        ...base,
+        action: 'cancel-rebuilds',
+        verb: 'cancel',
+        would: first ? 'Cancel this table’s first copy.' : 'Cancel this table’s rebuild.',
+        inputs: { table: t.table_name },
+      },
+    };
+  };
   const pause = (): FixOption => ({
     name: 'Pause',
     does: 'Stop applying changes to this table; they wait in the change log.',
@@ -234,6 +251,7 @@ export function fixOptions(t: TableRow): FixOption[] {
           ? na(resync(), 'A table with no replica yet can’t use the "Resync" action: ask the agent to run “Start first copy”.')
           : resync({ does: 'Ask for the rebuild again, from a fresh snapshot.', suggested: true }),
         ...(append ? [startFromLog()] : []),
+        cancel(),
         remove(),
       ];
     case 'rebuild_failed':
@@ -268,6 +286,7 @@ export function fixOptions(t: TableRow): FixOption[] {
         na(retry(), NOTHING_FAILED),
         na(quarantine(), NOTHING_FAILED),
         na(resync(), 'This table’s rebuild is already in the queue.'),
+        t.kind === 'cancelling' ? na(cancel(), 'This rebuild is already being cancelled.') : cancel(),
         remove(),
       ];
     case 'rebuilding':
@@ -275,11 +294,12 @@ export function fixOptions(t: TableRow): FixOption[] {
         na(retry(), NOTHING_FAILED),
         na(quarantine(), NOTHING_FAILED),
         na(resync({ does: 'Restart the rebuild from a new snapshot.', cost: `The ${formatInt(t.chunks ?? 0)} chunks done so far are discarded.` }), 'Refused while a rebuild runs: wait for it to finish or fail.'),
+        ...(t.req_state === 'running' ? [cancel()] : []),
         remove(),
       ];
     case 'queued':
       if (t.req_state === 'queued')
-        return [na(retry(), NOTHING_FAILED), na(quarantine(), NOTHING_FAILED), na(resync(), 'This table’s rebuild is already in the queue.'), remove()];
+        return [na(retry(), NOTHING_FAILED), na(quarantine(), NOTHING_FAILED), na(resync(), 'This table’s rebuild is already in the queue.'), cancel(), remove()];
     // a recovery's queue (no request yet) offers what a table that needs a resync offers
     case 'needs_resync':
       return [na(retry(), 'The change log can’t bring this table up to date.'), na(quarantine(), NOTHING_FAILED), resync({ suggested: true }), ...(append ? [startFromLog()] : []), remove()];

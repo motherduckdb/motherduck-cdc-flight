@@ -12,7 +12,7 @@ test('the guide holds the seven rules, then only the Flights the source has and 
   assert.deepEqual(rows.filter((r) => r.kind === 'rule').map((r) => r.value), [...RULES]);
   assert.deepEqual(rows.filter((r) => r.kind === 'flight').map((r) => [r.name, r.value]), [['table-action', ids.table_action], ['epoch', ids.epoch]]);
   assert.deepEqual(rows.filter((r) => r.kind === 'context').map((r) => r.name), ['source', 'ops database', 'log lines']);
-  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(13).fill('action'), 'action', 'action', 'advice', 'advice', 'advice', ...Array(8).fill('placeholder'), 'context', 'context', 'context']);
+  assert.deepEqual(rows.map((r) => r.kind), [...RULES.map(() => 'rule'), 'flight', 'flight', ...Array(14).fill('action'), 'action', 'action', 'advice', 'advice', 'advice', ...Array(8).fill('placeholder'), 'context', 'context', 'context']);
   assert.deepEqual(rows.filter((r) => r.kind === 'placeholder').map((r) => r.name), ['{table}', '{source}', '{next_epoch}', '{to_lsn}', '{digest}', '{dropped_columns}', '{deletes}', '{schema_policy}']);
   assert.equal(rows.find((r) => r.name === 'source')?.value, 'shop');
 });
@@ -65,7 +65,7 @@ test('a cue always asks for a preview, naming the action by its label', () => {
 
 test('each action row comes from flights/actions.json, for the Flights the source has', () => {
   const all = actionRows({ table_action: 'a', quarantine: 'b', table_membership: 'c', epoch: 'd', delete_source: 'e' });
-  assert.deepEqual(all.map((r) => r.name), ['pause', 'resume', 'retry', 'resync', 'start-from-log', 'start-snapshot', 'accept-types', 'set-dropped-columns', 'set-deletes', 'set-schema-policy', 'map-columns', 'resync-all', 'compact-now', 'quarantine', 'add', 'remove', 'exclude-columns', 'recover-slot', 'skip-to-lsn', 'delete-source']);
+  assert.deepEqual(all.map((r) => r.name), ['pause', 'resume', 'retry', 'resync', 'start-from-log', 'start-snapshot', 'accept-types', 'set-dropped-columns', 'set-deletes', 'set-schema-policy', 'map-columns', 'resync-all', 'cancel-rebuilds', 'compact-now', 'quarantine', 'add', 'remove', 'exclude-columns', 'recover-slot', 'skip-to-lsn', 'delete-source']);
   const row = (name: string) => all.find((r) => r.name === name)?.value;
   assert.equal(row('pause'), 'table-action Flight; CDC_ACTION=pause; needs CDC_TABLE, CDC_EXPECTED_STATE; no confirmation; the owner sees it as the "Pause" action');
   assert.equal(row('resync-all'), 'table-action Flight; CDC_ACTION=resync-all; no other inputs; no confirmation; starts the backfill Flight; the owner sees it as the "Resync next queued table" action');

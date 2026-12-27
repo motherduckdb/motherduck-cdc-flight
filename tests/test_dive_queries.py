@@ -1351,7 +1351,12 @@ def test_every_dive_action_config_is_what_its_flight_accepts():
     # forms; until then they run through MD_RUN_FLIGHT or the CLI. set-schema-policy has no
     # Dive button by design: the agent runs it. follow-rename is started by apply, never
     # by the Dive or the agent.
-    not_yet_rendered = {"start-snapshot", "accept-types", "set-schema-policy", "follow-rename"}
+    not_yet_rendered = {
+        "start-snapshot",
+        "accept-types",
+        "set-schema-policy",
+        "follow-rename",
+    }
     assert (
         set(SNAPSHOT["actions"])
         == (set(action_flight.USES) | {a for spec in list(specs.values())[1:] for a in spec.uses})

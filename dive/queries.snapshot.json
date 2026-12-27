@@ -1367,6 +1367,83 @@
         }
       ]
     },
+    "cancel-rebuilds": {
+      "flight": "table_action",
+      "forms": [
+        {
+          "dry": {
+            "CDC_ACTION": "cancel-rebuilds",
+            "CDC_TABLE": "",
+            "CDC_EXPECTED_STATE": "",
+            "CDC_EXPECTED_BLOCKED_LSN": "",
+            "CDC_DROPPED_COLUMNS": "",
+            "CDC_DELETES": "",
+            "CDC_SCHEMA_POLICY": "",
+            "CDC_RENAMES": "",
+            "CDC_DROPS": "",
+            "CDC_DROP_MODE": "",
+            "CDC_TYPES": "",
+            "CDC_CONFIRM": "",
+            "CDC_DRY_RUN": "1",
+            "CDC_PREVIEW_ID": "",
+            "CDC_REQUEST_ID": "dive-snapshot-request"
+          },
+          "real": {
+            "CDC_ACTION": "cancel-rebuilds",
+            "CDC_TABLE": "",
+            "CDC_EXPECTED_STATE": "",
+            "CDC_EXPECTED_BLOCKED_LSN": "",
+            "CDC_DROPPED_COLUMNS": "",
+            "CDC_DELETES": "",
+            "CDC_SCHEMA_POLICY": "",
+            "CDC_RENAMES": "",
+            "CDC_DROPS": "",
+            "CDC_DROP_MODE": "",
+            "CDC_TYPES": "",
+            "CDC_CONFIRM": "",
+            "CDC_DRY_RUN": "",
+            "CDC_PREVIEW_ID": "00000000-0000-4000-8000-000000000001",
+            "CDC_REQUEST_ID": "dive-snapshot-request"
+          }
+        },
+        {
+          "dry": {
+            "CDC_ACTION": "cancel-rebuilds",
+            "CDC_TABLE": "public.items",
+            "CDC_EXPECTED_STATE": "",
+            "CDC_EXPECTED_BLOCKED_LSN": "",
+            "CDC_DROPPED_COLUMNS": "",
+            "CDC_DELETES": "",
+            "CDC_SCHEMA_POLICY": "",
+            "CDC_RENAMES": "",
+            "CDC_DROPS": "",
+            "CDC_DROP_MODE": "",
+            "CDC_TYPES": "",
+            "CDC_CONFIRM": "",
+            "CDC_DRY_RUN": "1",
+            "CDC_PREVIEW_ID": "",
+            "CDC_REQUEST_ID": "dive-snapshot-request"
+          },
+          "real": {
+            "CDC_ACTION": "cancel-rebuilds",
+            "CDC_TABLE": "public.items",
+            "CDC_EXPECTED_STATE": "",
+            "CDC_EXPECTED_BLOCKED_LSN": "",
+            "CDC_DROPPED_COLUMNS": "",
+            "CDC_DELETES": "",
+            "CDC_SCHEMA_POLICY": "",
+            "CDC_RENAMES": "",
+            "CDC_DROPS": "",
+            "CDC_DROP_MODE": "",
+            "CDC_TYPES": "",
+            "CDC_CONFIRM": "",
+            "CDC_DRY_RUN": "",
+            "CDC_PREVIEW_ID": "00000000-0000-4000-8000-000000000001",
+            "CDC_REQUEST_ID": "dive-snapshot-request"
+          }
+        }
+      ]
+    },
     "compact-now": {
       "flight": "table_action",
       "forms": [

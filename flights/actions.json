@@ -104,6 +104,8 @@
           "decision_fields": ["state", "generation", "epoch", "blocked", "format_version", "source_epoch", "generation_id", "unit_start_lsn", "unit_end_lsn", "unit_commit_count", "unit_digest", "config_revision", "column_digest", "dropped_columns"]},
         "resync-all": {"required": [], "optional": [], "confirm": "none", "triggers": "backfill",
           "decision_fields": ["needs_resync"]},
+        "cancel-rebuilds": {"required": [], "optional": ["CDC_TABLE"], "confirm": "none", "triggers": null,
+          "decision_fields": ["scope", "asked_through"]},
         "compact-now": {"required": [], "optional": [], "confirm": "none", "triggers": "compact",
           "decision_fields": []}
       }

@@ -1,6 +1,7 @@
 // The queued rebuilds' lines, help, actions and the source's batch progress.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fixOptions } from './fixes.ts';
 import { batchLine, details, help, type TableRow } from './model.ts';
 
 const row = (kind: string, over: Partial<TableRow> = {}) => ({ kind, ...over }) as TableRow;
@@ -38,4 +39,14 @@ test('a first copy is never promised old data', () => {
 
 test('a closed first copy says nothing about a later rebuild', () => {
   assert.match(help(row('rebuilding', { req_kind: 'first_copy', req_state: 'complete' })), /keeps its old data/);
+});
+
+test('a queued, waiting, running or blocked rebuild offers cancel; a cancelling one says why not', () => {
+  const cancel = (kind: string, req_state: string) =>
+    fixOptions(row(kind, { req_state, source_id: 's', table_name: 'public.t', state: 'needs_resync' })).find((o) => o.name === 'Cancel queued rebuilds');
+  for (const [kind, state] of [['queued', 'queued'], ['retry_wait', 'retry_wait'], ['rebuilding', 'running'], ['rebuild_blocked', 'blocked']])
+    assert.deepEqual(cancel(kind, state)?.spec?.inputs, { table: 'public.t' }, kind);
+  assert.equal(cancel('cancelling', 'cancelling')?.spec, undefined);
+  assert.equal(cancel('cancelling', 'cancelling')?.na, 'This rebuild is already being cancelled.');
+  assert.equal(cancel('rebuilding', 'complete'), undefined);
 });

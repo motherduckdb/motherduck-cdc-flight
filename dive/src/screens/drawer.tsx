@@ -5,7 +5,7 @@ import { formatAge, formatInt, formatTs, N, S } from '../format';
 import { CopyLink, Fact, LAG_NOTE, NameLink, SOURCE_CLOCK, StatusPill, Ticks, useReadOnly, useRows, useTableHistory, useTableStatus, useView, useOpenLogs } from '../kit';
 import { ActionButton, ActionText, useActions } from '../action';
 import { AgentCue, QuestionCue } from './agent';
-import { askLostColumns, askTypeChange } from '../agent';
+import { askLostColumns, askTypeChange, OWNER_LABEL } from '../agent';
 import { ACTIONS, PREVIEW_MINUTES } from '../actions';
 import { actionsOf, cueSpec, excludeSpec, fixOptions, type FixOption } from '../fixes';
 import { afterTable, appendFacts, chunkTotal, DELETES_CHOICES, DELETES_HINT, DELETES_LABEL, DELETES_SHOWN, details, EXCLUDED_HINT, EXCLUDED_LABEL, excludedColumns, quotedNames, help, historyLine, lastUpdated, mapsColumns, schemaHistoryLine, retiredColumns, shownStatus, sourceName, sourceRow, tableRow, ticksOf, who, type TableRow } from '../model';
@@ -145,10 +145,9 @@ export const dropKept = (kept: string): string => {
   return `DROP TABLE "<replica database>"."${schema.replace(/"/g, '""')}"."${rest.join('.').replace(/"/g, '""')}";`;
 };
 
-/** An audit row's action by the owner's label, never its API name (accept-types has no button). */
-const actionLabel = (action: string): string =>
-  action === 'accept-types' ? 'Confirm type change' : action === 'start-snapshot' ? 'Start first copy' : (ACTIONS as Record<string, { label: string } | undefined>)[action]?.label ?? action;
-const AUDIT_VERB: Record<string, string> = { pause: 'paused the table', resume: 'resumed the table', retry: 'used the "Retry" action', resync: 'used the "Resync" action', 'start-from-log': 'used the "Start from log" action', quarantine: 'used the "Quarantine" action', add: 'enabled the table', remove: 'removed the table', 'compact-now': 'used the "Compact now" action', 'resync-all': 'used the "Resync next queued table" action' };
+/** An audit row's action by the owner's label, never its API name (some have no button). */
+const actionLabel = (action: string): string => OWNER_LABEL[action] ?? action;
+const AUDIT_VERB: Record<string, string> = { pause: 'paused the table', resume: 'resumed the table', retry: 'used the "Retry" action', resync: 'used the "Resync" action', 'start-from-log': 'used the "Start from log" action', quarantine: 'used the "Quarantine" action', add: 'enabled the table', remove: 'removed the table', 'compact-now': 'used the "Compact now" action', 'resync-all': 'used the "Resync next queued table" action', 'cancel-rebuilds': 'used the "Cancel queued rebuilds" action' };
 const RESULT_LABEL: Record<string, string> = { done: 'Done', already: 'Nothing to do', would: 'Preview ok', refused: 'Refused', busy: 'Busy', waiting: 'Waiting', failed: 'Failed' };
 
 /** One option card in the drawer (also rendered by the dev copy gallery, dive/gallery). */

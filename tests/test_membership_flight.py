@@ -16,8 +16,10 @@ from dataclasses import replace
 import pytest
 from flight_stub import BACKFILL_FLIGHT, assert_stub_ok, stub_env, stub_for
 from test_action_flight import OWNER_ONLY, SHIM, FakeCon, Trigger
+from test_actions_queue_worker import start_backfill
 from test_actions_spec import enveloped
 from test_backfill import drive
+from test_backfill_worker import Flight
 from test_explainer import branches, drift
 from test_phase2 import Harness
 from test_schema_cases import CASES, schema_source  # noqa: F401 (fixture)
@@ -27,8 +29,12 @@ from test_table_hold import add_to_publication, ingest_once, recreate
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.actions import action_flight as af
 from cdc_flight.core.actions import membership
+from cdc_flight.core.backfill import queue
+from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.ingest_log import IngestLog, LeaseBusy
+from cdc_flight.core.ops.releases import QUEUE
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
+from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.core.runtime.flightlog import Run
 from cdc_flight.sources.postgres.adapter import PostgresAdapter
 
@@ -795,3 +801,192 @@ def test_a_started_append_add_drops_its_start_from_log_step():
         membership._start_step(table),
         "check the Dive",
     ]
+
+
+# With the durable queue ------------------------------------------------------------------
+
+
+def queue_on(fixture):
+    _, _, log, _, apply = fixture
+    c = apply.config
+    config = BackfillConfig(c.source_id, (), database=c.database, mirror_database=c.mirror_database)
+    Backfill(apply.con, config, adapter=None).initialize()
+    queue.initialize(apply)
+    for command in ("backfill", "apply"):
+        log.execute("DELETE FROM {s}releases WHERE command=?", [command])
+        log.execute(
+            "INSERT INTO {s}releases (command,keyless_guard,recorded_at) "
+            "VALUES (?,?,current_timestamp)",
+            [command, QUEUE],
+        )
+
+
+def queued(fixture, table):
+    apply = fixture[4]
+    return apply.execute(
+        "SELECT state,kind,batch_id FROM {m}backfill_requests WHERE schema_name||'.'||table_name=?",
+        [table],
+    ).fetchall()
+
+
+def new_published_table(schema_source):  # noqa: F811
+    source, ingest, *_ = schema_source
+    recreate(source, "t_new")
+    add_to_publication(source, ingest, "t_new")
+    return f"{source.schema}.t_new"
+
+
+@LOCAL
+@PG
+def test_add_with_the_queue_stores_the_request_and_starts_one_run(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+):
+    queue_on(schema_source)
+    table = new_published_table(schema_source)
+    preview = dry(schema_source, action="add", table=table)
+    trigger = Trigger()
+    done = go(schema_source, trigger=trigger, action="add", table=table, preview_id=preview)
+    assert (done["status"], done["result"]) == ("done", "added"), done
+    assert done["detail"].endswith("the table's backfill is queued"), done
+    assert trigger.calls == [(BACKFILL_FLIGHT, {"CDC_BACKFILL_WORKER": "1"})]
+    assert queued(schema_source, table) == [("queued", "first_copy", preview)]
+    _, ingest, log, _, apply = schema_source
+    backfill = Backfill(apply.con, apply.config, adapter=PostgresAdapter())
+    start_backfill(Flight(backfill, ingest, log), trigger.calls[0][1], monkeypatch)
+    assert [r[0] for r in queued(schema_source, table)] != ["queued"]
+
+
+@LOCAL
+@PG
+def test_add_with_the_queue_and_a_failed_trigger_keeps_the_request(stores, schema_source):  # noqa: F811
+    queue_on(schema_source)
+    table = new_published_table(schema_source)
+    preview = dry(schema_source, action="add", table=table)
+    out = go(
+        schema_source,
+        trigger=Trigger(RuntimeError("no")),
+        action="add",
+        table=table,
+        preview_id=preview,
+    )
+    assert out["status"] == "done" and "until an apply Flight run starts" in out["detail"], out
+    assert [r[0] for r in queued(schema_source, table)] == ["queued"]
+
+
+@LOCAL
+@PG
+def test_an_add_whose_request_fails_to_store_says_to_start_the_first_copy(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+):
+    queue_on(schema_source)
+    table = new_published_table(schema_source)
+    preview = dry(schema_source, action="add", table=table)
+
+    def fail(*args, **kwargs):
+        raise RuntimeError("no")
+
+    monkeypatch.setattr(queue, "enqueue", fail)
+    trigger = Trigger()
+    out = go(schema_source, trigger=trigger, action="add", table=table, preview_id=preview)
+    assert out["status"] == "failed" and "was added" in out["detail"], out
+    assert out["next_steps"] == ['use the "Start first copy" action on the table']
+    assert trigger.calls == [] and registry(schema_source, table)
+
+
+def excluded(schema_source, monkeypatch, *, ask=None):  # noqa: F811
+    """An exclude-columns run whose registry change already happened, with the queue on."""
+    queue_on(schema_source)
+    table = f"{schema_source[0].schema}.{CASES[0]}"
+    done = membership.MembershipResult("excluded_resync", table, "changed", [], {})
+    monkeypatch.setattr(membership, "exclude_columns", lambda *a, **k: done)
+    if ask is not None:
+        monkeypatch.setattr(queue, "enqueue", ask)
+    trigger = Trigger()
+    out = go(
+        schema_source,
+        trigger=trigger,
+        action="exclude-columns",
+        table=table,
+        excluded_columns="a",
+        confirm="EXCLUDE COLUMNS x",
+        preview_id=str(uuid.uuid4()),
+    )
+    return out, trigger, table
+
+
+@LOCAL
+@PG
+def test_an_exclusion_change_queues_its_resync(stores, schema_source, monkeypatch):  # noqa: F811
+    out, trigger, table = excluded(schema_source, monkeypatch)
+    assert out["status"] == "done", out
+    assert trigger.calls == [(BACKFILL_FLIGHT, {"CDC_BACKFILL_WORKER": "1"})]
+    assert queued(schema_source, table)[0][0] == "queued"
+
+
+@LOCAL
+@PG
+@pytest.mark.parametrize("outcome", [RuntimeError("no"), "refused", "cancelling"])
+def test_an_exclusion_change_whose_resync_is_not_queued_says_to_resync(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+    outcome,
+):
+    def ask(*args, **kwargs):
+        if isinstance(outcome, Exception):
+            raise outcome
+        return [queue.Enqueued("t", 1, None, outcome, "why")]
+
+    out, trigger, table = excluded(schema_source, monkeypatch, ask=ask)
+    assert out["status"] == "failed" and "excluded columns changed" in out["detail"], out
+    assert out["next_steps"] == ['use the "Resync" action on the table']
+    assert trigger.calls == []
+
+
+@LOCAL
+@PG
+def test_a_running_backfill_that_could_not_be_started_again_is_not_reported_as_waiting(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+):
+    queue_on(schema_source)
+    table = f"{schema_source[0].schema}.{CASES[0]}"
+    done = membership.MembershipResult("excluded_resync", table, "changed", [], {})
+    running = queue.Enqueued(table, 1, "r", "already_running", None)
+    monkeypatch.setattr(membership, "exclude_columns", lambda *a, **k: done)
+    monkeypatch.setattr(queue, "enqueue", lambda *a, **k: [running])
+    out = go(
+        schema_source,
+        trigger=Trigger(error=RuntimeError("no")),
+        action="exclude-columns",
+        table=table,
+        excluded_columns="a",
+        confirm="EXCLUDE COLUMNS x",
+        preview_id=str(uuid.uuid4()),
+    )
+    assert out["detail"].endswith("the table's backfill is already running"), out
+
+
+@LOCAL
+@PG
+@pytest.mark.parametrize("requested", [True, False])
+def test_removing_a_table_with_a_queued_rebuild_says_to_cancel_it(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+    requested,
+):
+    queue_on(schema_source)
+    table = f"{schema_source[0].schema}.{CASES[0]}"
+    refused = membership.MembershipResult("refused", table, membership.ACTIVE_GENERATION, [], {})
+    live = {1: queue.Live(table, "running", True, 1)} if requested else {}
+    monkeypatch.setattr(membership, "remove_table", lambda *a, **k: refused)
+    monkeypatch.setattr(queue, "live", lambda store: live)
+    out = go(schema_source, action="remove", table=table, preview_id=str(uuid.uuid4()))
+    assert out["status"] == "refused", out
+    assert ('"Cancel queued rebuilds"' in out["detail"]) is requested, out

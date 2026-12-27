@@ -55,7 +55,7 @@ export function deleteLists(drops: unknown, dba: unknown): { drops: string[]; db
 export const NAME: Record<ActionName, string> = {
   pause: 'Pause', resume: 'Resume', retry: 'Retry', resync: 'Resync', 'start-from-log': 'Start From Log',
   'map-columns': 'Resolve Missing Columns', 'set-dropped-columns': 'Change Dropped-Columns Setting', 'set-deletes': 'Change Delete Handling', 'exclude-columns': 'Change Excluded Columns',
-  'resync-all': 'Resync', 'compact-now': 'Compaction', add: 'Enable', remove: 'Remove', quarantine: 'Quarantine',
+  'resync-all': 'Resync', 'cancel-rebuilds': 'Cancel Queued Rebuilds', 'compact-now': 'Compaction', add: 'Enable', remove: 'Remove', quarantine: 'Quarantine',
   'recover-slot': 'Recover Slot', 'skip-to-lsn': 'Skip To LSN', 'delete-source': 'Delete Source',
   check: 'Check the database', start: 'Plan and start',
 };
@@ -70,7 +70,7 @@ export const resultNameOf = (spec: { action: ActionName; title?: string }) => {
 export const RUNNING: Record<ActionName, string> = {
   pause: 'Pausing table sync', resume: 'Resuming table sync', retry: 'Retrying table sync', resync: 'Resyncing table',
   'start-from-log': 'Starting table from the changelogs', 'map-columns': 'Resolving missing columns',
-  'set-dropped-columns': 'Changing the dropped-columns setting', 'set-deletes': 'Changing delete handling', 'resync-all': 'Resyncing next queued table', 'compact-now': 'Compacting change log',
+  'set-dropped-columns': 'Changing the dropped-columns setting', 'set-deletes': 'Changing delete handling', 'resync-all': 'Resyncing next queued table', 'cancel-rebuilds': 'Cancelling queued rebuilds', 'compact-now': 'Compacting change log',
   'exclude-columns': 'Changing excluded columns',
   add: 'Enabling table', remove: 'Removing table', quarantine: 'Quarantining batch', 'recover-slot': 'Recovering slot',
   'skip-to-lsn': 'Skipping to LSN', 'delete-source': 'Deleting source',
@@ -83,6 +83,7 @@ const DONE: Partial<Record<ActionName, string>> = {
   resume: 'Updates to this table have resumed. Changelogs ingested while it was paused are being applied to the replica table in order.',
   retry: 'The failed batch has been retried on the replica table.',
   remove: 'This table has been removed. Changelogs are no longer ingested for it; the replica table is kept as it is.',
+  'cancel-rebuilds': 'The queued rebuilds have been cancelled. A running one stops within a chunk.',
   quarantine: 'The failed batch has been set aside, and newer changelogs are being applied to the replica table. The batch is a recorded gap until you use the "Resync" action.',
   'start-from-log': 'This table has restarted from the current position in the changelogs. Rows inserted before then aren’t in the replica table.',
   // approved (D): the mapping waits for a separate Retry; a setting applies to later drops
@@ -167,7 +168,7 @@ const ALREADY: Record<ActionName, string> = {
   'set-dropped-columns': 'This table already uses that setting.',
   // shown only without the Flight's own text (VERBATIM)
   'exclude-columns': 'Nothing to do.', 'set-deletes': 'Nothing to do.',
-  'resync-all': 'No table needs a resync.', 'compact-now': 'The change log is already compacted.', add: 'This table is already enabled.',
+  'resync-all': 'No table needs a resync.', 'cancel-rebuilds': 'No table rebuild is queued.', 'compact-now': 'The change log is already compacted.', add: 'This table is already enabled.',
   remove: 'This table is already removed.', quarantine: 'This batch is already set aside.',
   'recover-slot': 'This source already has a working slot.', 'skip-to-lsn': 'This source is already past that position.',
   'delete-source': 'This source is already deleted.',

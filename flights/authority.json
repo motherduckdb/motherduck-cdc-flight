@@ -820,8 +820,14 @@
       "token": "SCHEMA",
       "effect": "executes",
       "commands": [
-        "backfill"
-      ]
+        "backfill",
+        "table-action",
+        "table-membership"
+      ],
+      "not_executed": {
+        "quarantine": "quarantine never calls a queue action",
+        "setup": "setup calls no queue action yet"
+      }
     },
     {
       "kind": "md_create",

@@ -1,0 +1,73 @@
+"""Each queue action on a real source, then `backfill_main` with exactly the config the
+action started the backfill Flight with: that run claims the stored request."""
+
+import uuid
+from types import SimpleNamespace
+
+import pytest
+from test_action_flight import Trigger, dry, go, mirror_sql, rel
+from test_backfill import populated  # noqa: F401 (fixture)
+from test_backfill_worker import SELF_ID, CommandConnection, Flight, ask
+
+from cdc_flight import cli
+from cdc_flight.core.apply.apply import Apply
+from cdc_flight.core.backfill import queue_spec
+from cdc_flight.core.ops import ops_apply
+
+pytestmark = pytest.mark.postgres
+
+
+@pytest.fixture
+def flight(stores, populated):  # noqa: F811
+    source, _, ingest, log, backfill = populated
+    apply = Apply(backfill.con, backfill.config)
+    apply.initialize()
+    h = SimpleNamespace(
+        apply=apply, config=backfill.config, store=SimpleNamespace(con=backfill.con)
+    )
+    yield Flight(backfill, ingest, log), h, source
+
+
+def start_backfill(runs, config, monkeypatch):
+    """The `backfill` command as the Flight runs it, with `config` as its overrides."""
+    environ = {"MOTHERDUCK_FLIGHT_ID": SELF_ID, "CDC_BACKFILL_RETRIGGER_DELAY_SECONDS": "0"}
+    with monkeypatch.context() as m:  # `duckdb.connect` is the fixtures' teardown's too
+        for name, value in {**environ, **config}.items():
+            m.setenv(name, value)
+        m.setattr(cli.BackfillConfig, "from_env", lambda: runs.backfill.config)
+        m.setattr(cli.duckdb, "connect", lambda *a: CommandConnection(runs.backfill.con))
+        m.setattr(cli, "run_flight", lambda *a: ("run", 1))
+        m.setattr(cli, "flush_logs", lambda *a, **k: None)
+        m.setattr(ops_apply, "report_backfill", lambda *a, **k: None)
+        cli.backfill_main(SimpleNamespace(command="backfill", table="", abandon=False))
+
+
+@pytest.mark.parametrize("action", ["start-snapshot", "resync", "resync-all"])
+def test_the_run_an_action_starts_claims_its_request(flight, monkeypatch, action):
+    runs, h, source = flight
+    table = f"{source.schema}.big"
+    env = dict(action=action)
+    if action != "resync-all":
+        env["table"] = table
+    before = []
+    if action != "start-snapshot":  # a table with a first copy, which then needs a resync
+        ask(runs.backfill, table, batch="first")
+        runs.run(dict(queue_spec.WORKER_CONFIG))
+        runs.drain()
+        assert runs.requests() == [("big", "complete")]
+        before = runs.requests()
+        mirror_sql(
+            h,
+            "UPDATE {m}apply_state SET state='needs_resync',held_since=current_timestamp "
+            "WHERE relation_id=?",
+            [rel(h, table)],
+        )
+    if action == "resync":
+        env["expected_state"] = "needs_resync"
+    trigger = Trigger()
+    out = go(h, trigger=trigger, run_id=str(uuid.uuid4()), preview_id=dry(h, **env), **env)
+    assert out["status"] == "done", out
+    assert runs.requests() == before + [("big", "queued")]
+    [(_, config)] = trigger.calls
+    start_backfill(runs, config, monkeypatch)
+    assert runs.requests() == before + [("big", "running")]
