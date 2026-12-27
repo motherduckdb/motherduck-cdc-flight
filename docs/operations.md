@@ -403,8 +403,11 @@ Each line is one check:
   config it prints only a source or database name that differs.
 - **notifier Flight**: whether it evaluated the alerts recently: within 15 minutes, or three intervals
   of its schedule if that is longer.
-- **last runs**: the newest ingest, apply, backfill, compaction and preflight runs.
+- **last runs**: the newest ingest, apply, backfill, compaction and preflight runs, with why a backfill
+  run failed.
 - **tables**: those not live, and those being rebuilt.
+- **rebuild queue**: the queued, running, waiting and blocked table rebuilds, or that the source doesn't
+  use the queue.
 - **release levels**: Flights on an older release, and what waits for them
   ([upgrading.md](upgrading.md)).
 

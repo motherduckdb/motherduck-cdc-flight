@@ -33,6 +33,29 @@ RUNS = (
 )
 # Preflight has no STATUS_HEALTH entry (the view raises nothing on it).
 PREFLIGHT_HEALTH = {"ready": "ok", "failed": "failed", "waiting_for_primary": "attention"}
+# Why a backfill run failed (backfill_runs.reason, core/backfill/reasons.py): what to say, and
+# whether a later run may succeed with nothing changed. A test holds the keys.
+RUN_REASONS = {
+    "stalled": ("neither the copy nor ingest moved", True),
+    "waiting": ("ingest moved and the copy didn't", True),
+    "trigger_failed": ("it couldn't start the next run", True),
+    "busy": ("another run held a lease, or a write conflicted", True),
+    "fence_lost": ("another run took over", True),
+    "infra": ("the database or the connection to it failed", True),
+    "generation_failed": ("the copy failed", False),
+    "refused": ("the table can't be copied as it is", False),
+    "config": ("a setting is wrong", False),
+    "source_deleted": ("the source has been deleted", False),
+    "error": ("an unexpected error", False),
+}
+# How a queued rebuild's state reads, in the order they are listed.
+REQUEST_STATES = {
+    "blocked": "blocked",
+    "running": "running",
+    "retry_wait": "waiting to retry",
+    "cancelling": "being cancelled",
+    "queued": "queued",
+}
 # How an unchecked line names its check.
 NAMES = {
     "alerts": "open alerts",
@@ -42,6 +65,7 @@ NAMES = {
     **{run[0]: f"the newest {run[1]} run" for run in RUNS},
     "tables": "table states",
     "rebuilds": "table rebuilds",
+    "queue": "the rebuild queue",
     "release_levels": "release levels",
 }
 # (who waits, the level every log reader needs)
@@ -400,6 +424,7 @@ def check_run(src, check_id, label, table, own, writer):
         return [Check(check_id, NOTE, f"no {label} run is recorded")]
     status, when = rows[0]["status"], age(rows[0]["age_s"])
     state = {"ok": OK, "failed": PROBLEM}.get(health.get(status), NOTE)
+    why = run_reason(src, own) if table == "backfill_runs" else None
     # Only a preflight run rewrites preflight_status: a later successful ingest outdates it.
     if writer is None and state == PROBLEM and ingest_succeeded_within(src, rows[0]["age_s"]):
         state = NOTE
@@ -407,8 +432,88 @@ def check_run(src, check_id, label, table, own, writer):
         Check(
             check_id,
             state,
-            f"the newest {label} run: {status}, {when}",
-            f"open the {label} Flight's run log" if state == PROBLEM else None,
+            f"the newest {label} run: {status}, {when}" + (f": {why[0]}" if why else ""),
+            run_next_step(label, state, why),
+        )
+    ]
+
+
+def run_next_step(label, state, why):
+    if state != PROBLEM:
+        return None
+    step = f"open the {label} Flight's run log"
+    return f"a later run may succeed; if it fails again, {step}" if why and why[1] else step
+
+
+def run_reason(src, own):
+    """RUN_REASONS' entry for the newest backfill run that did anything, or None: an ops
+    database from before the column, a run that didn't fail, or a reason this release doesn't know."""
+    if not read(
+        src.con,
+        "SELECT 1 AS one FROM duckdb_columns() WHERE database_name = ? AND schema_name = 'main' "
+        "AND table_name = 'backfill_runs' AND column_name = 'reason'",
+        [src.ops_database],
+    ):
+        return None
+    rows = src.rows(
+        "backfill_runs",
+        "reason",
+        where=f"source_id = ? AND coalesce(status, '') <> 'busy'{own}",
+        tail="ORDER BY written_at DESC LIMIT 1",
+    )
+    return RUN_REASONS.get(rows[0]["reason"]) if rows else None
+
+
+def queue_in_use(src):
+    """queue.enabled's rule, read with a SELECT: the backfill and apply Flights both record a
+    release that has the rebuild queue."""
+    # Asked first: DuckDB reads a missing table named like a Python object as that object.
+    if not read(
+        src.con,
+        "SELECT 1 AS one FROM duckdb_tables() WHERE database_name = ? AND schema_name = ? "
+        "AND table_name = 'releases'",
+        [src.database, src.source],
+    ):
+        return False  # no release has stamped this source
+    rows = read(
+        src.con,
+        "SELECT command AS c, keyless_guard AS g "
+        f"FROM {quoted(src.database)}.{quoted(src.source)}.releases",
+    )
+    levels = {r["c"]: r["g"] for r in rows}
+    return all((levels.get(command) or 0) >= releases.QUEUE for command in ("backfill", "apply"))
+
+
+def check_queue(src):
+    if not src.has("backfill_requests") or not queue_in_use(src):
+        return [Check("queue", OK, "the rebuild queue is not in use for this source")]
+    states = ", ".join("?" for _ in REQUEST_STATES)
+    rows = src.rows(
+        "backfill_requests",
+        "table_name, state, reason_code",
+        where=f"source_id = ? AND state IN ({states})",
+        params=[src.source, *REQUEST_STATES],
+        tail="ORDER BY table_name",
+    )
+    if not rows:
+        return [Check("queue", OK, "no table rebuild is queued")]
+    order = list(REQUEST_STATES)
+    rows.sort(key=lambda r: order.index(r["state"]))
+    listed = []
+    for r in rows:
+        text = f"{r['table_name']} {REQUEST_STATES[r['state']]}"
+        if r["state"] == "blocked":
+            why = alert_rules.QUEUE_REASONS.get(r["reason_code"], alert_rules.QUEUE_REASON_UNKNOWN)
+            text += f" ({why[0]})"
+        listed.append(text)
+    blocked = any(r["state"] == "blocked" for r in rows)
+    return [
+        Check(
+            "queue",
+            NOTE,
+            "rebuild queue: " + ", ".join(listed),
+            "the operations Dive shows what to do for a blocked table" if blocked else None,
+            rows,
         )
     ]
 
@@ -554,6 +659,7 @@ def diagnose(con, source, database, ops_database):
         *((run[0], lambda run=run: check_run(src, *run)) for run in RUNS),
         ("tables", lambda: check_tables(src)),
         ("rebuilds", lambda: check_rebuilds(src)),
+        ("queue", lambda: check_queue(src)),
         ("release_levels", lambda: check_releases(src)),
     ]
     for check_id, check in wanted:
