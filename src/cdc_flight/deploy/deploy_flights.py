@@ -1134,6 +1134,41 @@ class MD:
         )
         return rows[0]["flight_id"] if rows else ""
 
+    def flight_registry(self, database="cdc_ops"):
+        """The rows of `database`.main.flights as dicts (every column the table has); [] when
+        MotherDuck confirms there is no database or table. A failed read raises. Read only."""
+        from cdc_flight.core.apply.attach import attach_motherduck
+
+        store = self._rows("SELECT current_database() AS name")[0]["name"]
+        if not attach_motherduck(self.con, store, database) or not self._has_flights(database):
+            return []
+        # Never the timestamps: DuckDB converts TIMESTAMPTZ with pytz, not installed.
+        return self._rows(
+            f"SELECT COLUMNS(lambda c: c NOT IN ('written_at', 'schedule_since')) "
+            f"FROM {quoted_name(database)}.main.flights ORDER BY source_id, command"
+        )
+
+    def setup_sources(self, database="cdc_ops"):
+        """The sources with a row in `database`.main.setup (those set up, or being set up,
+        through the Setup Flight); [] when there is no database or table. A failed read
+        raises. Read only."""
+        from cdc_flight.core.apply.attach import attach_motherduck
+
+        store = self._rows("SELECT current_database() AS name")[0]["name"]
+        if not attach_motherduck(self.con, store, database):
+            return []
+        if not self._rows(
+            "SELECT 1 AS x FROM duckdb_tables() WHERE database_name = ? AND schema_name = 'main' "
+            "AND table_name = 'setup'",
+            [database],
+        ):
+            return []
+        rows = self._rows(
+            f"SELECT source_id FROM {quoted_name(database)}.main.setup "
+            "WHERE source_id <> '*' ORDER BY source_id"
+        )
+        return [r["source_id"] for r in rows]
+
     def _has_flights(self, database):
         return bool(self._rows(
             "SELECT 1 AS x FROM duckdb_tables() WHERE database_name = ? AND schema_name = 'main' "
