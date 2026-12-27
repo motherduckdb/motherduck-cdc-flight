@@ -364,6 +364,7 @@ def stub(
     kind_lines=None,
     connect=None,
     schema_policy=None,
+    concurrency=None,
 ):
     """A package Flight's source: no secret, no URL, no code beyond the version check.
     `sha` (a commit, or a release X.Y.Z) must be what pinned() took. `token`: the name of
@@ -381,13 +382,19 @@ def stub(
     `kind_lines`: the type's own (literal lines, bake code) (DeploySpec.bake_lines), right after
     SOURCE_KIND and before SSH; it needs `source_kind`. `schema_policy`: {setting: mode}, the
     source's schema policy defaults (schema_policy.py), baked into apply and table-action
-    only when a mode isn't its default, so a default stub is unchanged."""
+    only when a mode isn't its default, so a default stub is unchanged. `concurrency`: the
+    queue's `[backfill] concurrency`, baked into backfill only when it isn't the default."""
     owner = _settings(command, owner, pg_ca, pg_ca_file)
     ssh = _ssh_settings(command, ssh, token)
     from cdc_flight.core.apply import deletes_mode, drop_mode
     from cdc_flight.core.apply import schema_policy as policy
+    from cdc_flight.core.backfill import concurrency as slots
     from cdc_flight.core.runtime import run_logs
 
+    if concurrency is not None:
+        slots.check(concurrency)
+        if command not in slots.COMMANDS:
+            raise ValueError(f"concurrency: {command} doesn't run backfills")
     if logs_days is not None:
         run_logs.check(logs_days)
 
@@ -451,6 +458,11 @@ def stub(
     if deletes not in (None, deletes_mode.DEFAULT):
         pg_ca_line += f"DELETES = {deletes!r}\n"
         bake += "from cdc_flight import deletes_mode\n\ndeletes_mode.bake(DELETES)\n"
+    if concurrency not in (None, slots.DEFAULT):
+        pg_ca_line += f"CONCURRENCY = {concurrency!r}\n"
+        bake += (
+            "from cdc_flight.core.backfill import concurrency\n\nconcurrency.bake(CONCURRENCY)\n"
+        )
     for setting, mode in sorted((schema_policy or {}).items()):
         if mode != policy.DEFAULTS[setting]:
             name = setting.upper()
