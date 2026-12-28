@@ -65,7 +65,10 @@ def _strings(value):
     return [value] if isinstance(value, str) else []
 
 
-class MD(df.MD):
+BASE = df.MD  # a test replaces df.MD with its own maker
+
+
+class MD(BASE):
     """df.MD whose database calls are real and whose Flight calls go to a FakeMD. Every write
     goes through `_effect(name, call)`, where a test can fail it."""
 
@@ -101,22 +104,22 @@ class MD(df.MD):
         return self._effect("update", lambda: self.fake.update(flight_id, d, fields))
 
     def store_deploy_file(self, *args):
-        return self._effect("file", lambda: df.MD.store_deploy_file(self, *args))
+        return self._effect("file", lambda: BASE.store_deploy_file(self, *args))
 
     def register(self, *args, **kwargs):
-        return self._effect("registry", lambda: df.MD.register(self, *args, **kwargs))
+        return self._effect("registry", lambda: BASE.register(self, *args, **kwargs))
 
     def record_releases(self, *args, **kwargs):
-        return self._effect("releases", lambda: df.MD.record_releases(self, *args, **kwargs))
+        return self._effect("releases", lambda: BASE.record_releases(self, *args, **kwargs))
 
     def install_alerts_view(self, *args):
-        return self._effect("view", lambda: df.MD.install_alerts_view(self, *args))
+        return self._effect("view", lambda: BASE.install_alerts_view(self, *args))
 
 
 def seed(con, fake, src, version, level):
     """What a deploy of `src` at `version` left in the databases, written by the deploy's own
     store and registry code into `con` (a Renamed one), from a FakeMD that ran that deploy."""
-    md = df.MD(con)
+    md = BASE(con)
     deploy_store.Store(con).store(
         src.source, src.org, src.text, src.ca_files, "d", src.package, version, "owner"
     )

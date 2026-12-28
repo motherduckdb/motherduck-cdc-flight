@@ -1,6 +1,6 @@
 """Carry out an approved installation upgrade, finish one, or close one, over the upgrade
-journal (deploy/journal.py). No command calls it yet (dev-docs/installation.md, "The upgrade
-journal").
+journal (deploy/journal.py), for `cdc-flight-deploy upgrade` (deploy/upgrade_cli.py;
+dev-docs/installation.md, "The upgrade journal").
 
 A component is one thing that is upgraded: `name` ("source:<id>", "setup", "notifier:<db>"
 or "dive:<db>", which is also the resource it claims) and `apply(journal, guard)`. It writes
@@ -82,6 +82,51 @@ def thing(component, phase, command):
     if phase == "flight":
         return f"its {command} Flight" if component.startswith("source:") else ""
     return THINGS.get(phase, "")
+
+
+def written(events):
+    """What an upgrade's `done` events say it has written, a line per component."""
+    flights, others, order = {}, {}, {}
+    for event in events:
+        component, phase = event["component"], event["phase"]
+        order[component] = None
+        if phase == "flight" and component.startswith("source:"):
+            flights.setdefault(component, {})[event["command"]] = None
+        else:
+            of = thing(component, phase, event["command"])
+            others.setdefault(component, {})[of] = None
+    out = []
+    for component in order:
+        said = []
+        if component in flights:
+            said.append(f"Flights {', '.join(flights[component])}")
+        said += [of for of in others.get(component, ()) if of]
+        name = named(component)
+        out.append(f"{name} ({', '.join(said)})" if said else name)
+    return out
+
+
+def unfinished(con):
+    """The open upgrades of the journal, read only; [] without a journal. jn.Refused or a
+    failed read raises."""
+    journal = jn.Journal(con)
+    if not journal.exists():
+        return []
+    out = []
+    for upgrade_id, target, released in journal.unfinished():
+        row = journal.upgrade(upgrade_id)
+        done = [e for e in journal.events(upgrade_id) if e["kind"] == "done"]
+        out.append(
+            dict(
+                id=upgrade_id,
+                target=target,
+                digest=row["digest"],
+                released=bool(released),
+                covers=[named(name) for name in row["approvals"]],
+                written=written(done),
+            )
+        )
+    return out
 
 
 class Guarded:

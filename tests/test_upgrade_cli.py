@@ -19,6 +19,7 @@ from test_source_adapter import Live, deployed  # noqa: E402
 from cdc_flight.core.ops import doctor_cli  # noqa: E402
 from cdc_flight.deploy import (  # noqa: E402
     deploy_flights,
+    installation_doctor,
     installation_identity,
     transitions,
     upgrade_cli,
@@ -223,3 +224,24 @@ def test_a_usage_error_opens_nothing(command, args, monkeypatch):
     with pytest.raises(SystemExit) as stopped:
         command(*args)
     assert isinstance(stopped.value.code, str)  # exit 1: 2 means blocked
+
+
+def test_the_doctor_lists_an_unfinished_upgrade(command):
+    digest = command.digest()
+
+    def reading():
+        return installation_doctor._upgrades(Con(command.live, command.world.con))
+
+    assert reading() == ([], [])  # no journal: none
+    command.live.fail = ("registry", 1, "before")
+    found = upgrade_id(command("--apply", "--expect", digest)[1])
+    listed, lines = reading()
+    assert [(one["id"], one["released"]) for one in listed] == [(found, True)]
+    assert [(line["state"], line["kind"]) for line in lines] == [("problem", "decision")]
+    assert f"upgrade {found} to {ts.TARGET} is unfinished: source shop" in lines[0]["summary"]
+    command.world.con.execute("UPDATE cdc_deploy.main.upgrades SET schema_version = 99")
+    listed, lines = reading()
+    assert listed is None and lines[0]["state"] == "unchecked", lines
+    assert "another release wrote the upgrade journal" in lines[0]["summary"]
+    code, out = command()
+    assert "Unfinished upgrades: unknown: another release wrote" in out, out

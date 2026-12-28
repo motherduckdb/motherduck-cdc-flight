@@ -32,51 +32,6 @@ def commands(upgrade_id, digest):
     ]
 
 
-def _written(events):
-    """What an upgrade's `done` events say it has written, a line per component."""
-    flights, others, order = {}, {}, {}
-    for event in events:
-        component, phase = event["component"], event["phase"]
-        order[component] = None
-        if phase == "flight" and component.startswith("source:"):
-            flights.setdefault(component, {})[event["command"]] = None
-        else:
-            thing = upgrade_apply.thing(component, phase, event["command"])
-            others.setdefault(component, {})[thing] = None
-    out = []
-    for component in order:
-        said = []
-        if component in flights:
-            said.append(f"Flights {', '.join(flights[component])}")
-        said += [thing for thing in others.get(component, ()) if thing]
-        name = upgrade_apply.named(component)
-        out.append(f"{name} ({', '.join(said)})" if said else name)
-    return out
-
-
-def unfinished(con):
-    """The open upgrades of the journal, read only; [] without a journal. jn.Refused or a
-    failed read raises."""
-    journal = jn.Journal(con)
-    if not journal.exists():
-        return []
-    out = []
-    for upgrade_id, target, released in journal.unfinished():
-        row = journal.upgrade(upgrade_id)
-        done = [e for e in journal.events(upgrade_id) if e["kind"] == "done"]
-        out.append(
-            dict(
-                id=upgrade_id,
-                target=target,
-                digest=row["digest"],
-                released=bool(released),
-                covers=[upgrade_apply.named(name) for name in row["approvals"]],
-                written=_written(done),
-            )
-        )
-    return out
-
-
 def upgrade_lines(found):
     for one in found:
         held = (
@@ -95,7 +50,7 @@ def preview(con, described, version, as_json):
     out = installation_plan.plan(con, described, version)
     code, unread = installation_plan.exit_code(out), None
     try:
-        out["upgrades"] = unfinished(con)
+        out["upgrades"] = upgrade_apply.unfinished(con)
     except Exception as exc:  # the type only: a message can name a connection
         out["upgrades"] = None
         reason = f"couldn't read the upgrade journal ({type(exc).__name__})"
@@ -165,7 +120,7 @@ def _abandon(con, journal, described, args):
     done = upgrade_apply.abandon(journal, args.abandon)
     _say(f"upgrade {args.abandon}: abandoned.")
     _say("Nothing was undone, so the installation may be partly upgraded.")
-    _say(f"Written before it was abandoned: {'; '.join(_written(done)) or 'nothing'}.")
+    _say(f"Written before it was abandoned: {'; '.join(upgrade_apply.written(done)) or 'nothing'}.")
     _say("A source left part way shows as blocked in the preview: upgrade that one by hand")
     _say("(docs/upgrading.md).")
     _say(f"See what is left to do: {COMMAND}")

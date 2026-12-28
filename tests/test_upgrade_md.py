@@ -2,7 +2,10 @@
 Flights faked (tests/upgrade_md.py): a process lost after each kind of write, and a second one
 arriving. The same failures run locally, case by case, in test_upgrade_source.py."""
 
+import contextlib
 import dataclasses
+import io
+import json
 import os
 import sys
 import uuid
@@ -20,56 +23,46 @@ import upgrade_md as um  # noqa: E402
 from conftest import admin_ddl, drop_md_databases, ident, md_token  # noqa: E402
 from test_journal import Clock  # noqa: E402
 
-from cdc_flight.core.ops import releases  # noqa: E402
-from cdc_flight.deploy import deploy_store  # noqa: E402
+from cdc_flight.core.ops import doctor_cli, releases  # noqa: E402
+from cdc_flight.deploy import (  # noqa: E402
+    deploy_flights,
+    deploy_store,
+    installation_identity,
+    transitions,
+    upgrade_cli,
+)
 from cdc_flight.deploy import journal as jn  # noqa: E402
 from cdc_flight.deploy import source_adapter as sa  # noqa: E402
 from cdc_flight.deploy import source_inventory as si  # noqa: E402
-from cdc_flight.deploy import upgrade_components as uc  # noqa: E402
 
 world = ts.world
+JOURNAL = jn.Journal  # the command's is replaced with one that uses its process's clock
 deployable = ts.deployable
+IDENTITY = installation_identity.Identity("owner", us.ORG, us.ORG, "r1")
+FILE = f'''
+[installation]
+org = "{us.ORG}"
+owner = "owner"
+sources = ["shop"]
+'''
 
 
 class OnMotherDuck(um.MD):
     """us.Source's faults around the real database writes."""
 
-    def __init__(self, installation, run):
-        super().__init__(installation.connection(run), installation.fake)
+    def __init__(self, con, fake, run):
+        super().__init__(con, fake)
         self.run = run
 
     def _effect(self, name, call):
+        arrives, self.run.after_intent = self.run.after_intent, None
+        if arrives:  # once, before this process's first write, after its intent
+            arrives()
         return us.Source._effect(self, name, call)
 
 
-class Source(uc.Source):
-    """The product's source component, telling the test of each intent it records."""
-
-    def __init__(self, run, approval):
-        live = OnMotherDuck(run.world, run)
-        env = uc.Env(live, deploy_store.Store(live.con), SimpleNamespace(org=us.ORG), say=str)
-        record = dataclasses.asdict(approval)  # what us.finish rebuilds from
-        super().__init__(env, us.NAME, record, approval, None)
-        self.run = run
-
-    def apply(self, journal, guard):
-        run = self.run
-
-        class Told:
-            def intent(self, phase):
-                journal.intent(phase)
-                if run.after_intent:
-                    run.after_intent(phase)
-
-            done = staticmethod(journal.done)
-            beat = staticmethod(journal.beat)
-
-        super().apply(Told(), guard)
-
-
 class Run(us.Run):
-    def component(self, approval):
-        return Source(self, approval)
+    pass
 
 
 @dataclasses.dataclass
@@ -83,10 +76,10 @@ class Installation:
         return um.Renamed(self.con.cursor(), self.names, lambda: run.dead)
 
     def run(self):
-        return Run(self, OnMotherDuck)
+        return Run(self)
 
     def journal(self, run, clock):
-        return jn.Journal(self.connection(run), clock=clock, sleep=clock.sleep)
+        return JOURNAL(self.connection(run), clock=clock, sleep=clock.sleep)
 
     def approve(self):
         md = um.MD(um.Renamed(self.con, self.names), self.fake)
@@ -149,23 +142,92 @@ def test_no_real_database_name_gets_past_the_renaming():
         um.REFUSED.clear()
 
 
+class Command:
+    """`cdc-flight-deploy upgrade` as processes of this installation, each with its own run
+    and clock."""
+
+    def __init__(self, installation, tmp_path, monkeypatch):
+        self.installation, self.monkeypatch = installation, monkeypatch
+        self.path = tmp_path / "installation.toml"
+        self.path.write_text(FILE)
+        self.processes, self.claims, self.before_commit = [], [], None
+        opened = JOURNAL.open
+
+        def of_this_process(con):
+            clock = self.processes[-1][1]
+            made = JOURNAL(con, clock=clock, sleep=clock.sleep)
+            made.con.before, self.before_commit = self.before_commit, None
+            return made
+
+        def keep(*args):
+            self.claims.append(opened(*args))
+            return self.claims[-1]
+
+        def connect(*args):
+            con = installation.connection(self.processes[-1][0])
+            return SimpleNamespace(execute=con.execute, cursor=con.cursor, close=lambda: None)
+
+        installed = SimpleNamespace(checkout_root=lambda: None, version=lambda: ts.TARGET)
+        monkeypatch.setattr(upgrade_cli, "origin", installed)
+        monkeypatch.setattr(jn, "Journal", of_this_process)
+        monkeypatch.setattr(JOURNAL, "open", keep)
+        monkeypatch.setattr(doctor_cli, "require_token", lambda: None)
+        monkeypatch.setattr(doctor_cli, "connect", connect)
+        monkeypatch.setattr(installation_identity, "check", lambda con, described: IDENTITY)
+        monkeypatch.setattr(transitions, "ORIGINS", (ts.PIN,))
+        monkeypatch.setattr(
+            deploy_flights,
+            "MD",
+            lambda con: OnMotherDuck(con, installation.fake, self.processes[-1][0]),
+        )
+
+    def __call__(self, run, clock, *args):
+        """(exit code, what it printed) of one process."""
+        self.processes.append((run, clock))
+        try:
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                code = upgrade_cli.main([str(self.path), *args])
+            assert "pw@host" not in out.getvalue()
+            return code, out.getvalue()
+        finally:
+            self.processes.pop()
+
+    def digest(self):
+        code, out = self(self.installation.run(), Clock(), "--json")
+        assert code == 0, out
+        return json.loads(out)["digest"]
+
+
+@pytest.fixture
+def command(installation, tmp_path, monkeypatch):
+    return Command(installation, tmp_path, monkeypatch)
+
+
 @pytest.mark.parametrize("stores", ["motherduck"])
-def test_a_source_upgrade_survives_a_lost_process_after_each_write(installation, stores):
-    approval = installation.approve()
+def test_a_source_upgrade_survives_a_lost_process_after_each_write(installation, command, stores):
+    approval = installation.approve()  # what the command approves too, for the checks below
+    digest = command.digest()
     run, clock = installation.run(), Clock()
     dies = "lands, then the process dies"
-    for nth, write in enumerate(("update", "file", "registry", "releases")):
+    upgrade_id = None
+    for write in ("update", "file", "registry", "releases"):
         run.fault, run.dead = (write, 1, dies), False
-        mine = installation.journal(run, clock)
         with pytest.raises(us.Died):
-            us.finish(mine, run) if nth else us.start(mine, run, approval)
-    run.dead = False
-    mine = installation.journal(run, clock)
-    [(upgrade_id, _, released)] = mine.unfinished()
-    assert not released  # a lost process releases nothing
-    us.finish(mine, run)
+            if upgrade_id:
+                command(run, clock, "--resume", upgrade_id, "--expect", digest)
+            else:
+                command(run, clock, "--apply", "--expect", digest)
+        run.dead = False
+        code, out = command(installation.run(), clock, "--json")
+        [found] = json.loads(out)["upgrades"]
+        assert not found["released"]  # a lost process releases nothing
+        upgrade_id = found["id"]
+    run.fault = None
+    code, out = command(run, clock, "--resume", upgrade_id, "--expect", digest)
+    assert code == 0 and f"upgrade {upgrade_id}: finished" in out, out
 
     assert run.effects == us.wanted(approval) | dict(view=run.effects["view"])
+    mine = installation.journal(run, clock)
     assert mine.upgrade(upgrade_id)["state"] == "finished"
     assert mine.open_intents([us.NAME]) == []  # done, or waited out and settled
     events = mine.events(upgrade_id)
@@ -175,49 +237,40 @@ def test_a_source_upgrade_survives_a_lost_process_after_each_write(installation,
 
 
 @pytest.mark.parametrize("stores", ["motherduck"])
-def test_a_second_process_never_writes_beside_the_first(installation, stores):
+def test_a_second_process_never_writes_beside_the_first(installation, command, stores):
     approval = installation.approve()
+    digest = command.digest()
     first, other = installation.run(), installation.run()
     clock = Clock()
-    mine = installation.journal(first, clock)
-    claims, refusals = [], []
-    opened = mine.open
+    refusals = []
 
-    def keep(*args):
-        claims.append(opened(*args))
-        return claims[-1]
-
-    mine.open = keep
-
-    def arrives(phase):
+    def arrives():
         """A second process comes while the first is at its first write, still beating."""
-        first.after_intent = None
-        theirs = installation.journal(other, Clock(1_000_000))
-        refusals.append(us.stopped(lambda: us.start(theirs, other, approval)))
-        theirs.clock.during = lambda _: claims[0].renew()
-        refusals.append(us.stopped(lambda: us.finish(theirs, other)))
+        refusals.append(command(other, Clock(1_000_000), "--apply", "--expect", digest))
+        theirs = Clock(1_000_000)
+        theirs.during = lambda _: command.claims[0].renew()
+        upgrade_id = command.claims[0].upgrade_id
+        refusals.append(command(other, theirs, "--resume", upgrade_id, "--expect", digest))
 
     first.after_intent, first.fault = arrives, ("file", 1, "raises before the call")
-    assert us.stopped(lambda: us.start(mine, first, approval)).state == "unknown"
-    assert [(r.state, r.reason) for r in refusals] == [
-        (
-            "conflict",
-            "an unfinished upgrade has one of these components: resume or abandon it first",
-        ),
-        ("unknown", "another process is working on it: run again when it has ended"),
-    ]
+    code, out = command(first, clock, "--apply", "--expect", digest)
+    assert code == 3, out
+    said = ["an unfinished upgrade has one of these components", "another process is working on it"]
+    assert [code for code, _ in refusals] == [2, 3], refusals
+    assert all(want in printed for want, (_, printed) in zip(said, refusals)), refusals
     assert not other.sent
 
     # The first gave its claims up. Of two that take them at once, one does.
-    taker = installation.journal(first, clock)
-    theirs = installation.journal(other, Clock(1_000_000))
+    upgrade_id = command.claims[0].upgrade_id
+    resume = ("--resume", upgrade_id, "--expect", digest)
     late = []
-    taker.con.before = (
+    command.before_commit = (
         "COMMIT",
-        lambda: late.append(us.stopped(lambda: us.finish(theirs, other))),
+        lambda: late.append(command(other, Clock(1_000_000), *resume)),
     )
-    us.finish(taker, first)
+    code, out = command(first, clock, *resume)
 
-    assert [r.state for r in late] == ["unknown"] and not other.sent
+    assert code == 0, out
+    assert [code for code, _ in late] == [3] and not other.sent, late
     assert first.effects == us.wanted(approval) | dict(view=first.effects["view"])
     assert installation.states(approval) == {"done"}
