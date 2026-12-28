@@ -1364,6 +1364,10 @@ class MD:
         )
         return {r["command"]: (r["level"], r["declared"]) for r in rows}
 
+    def database_exists(self, database):
+        """Whether MotherDuck lists `database`. Read only; a failed read raises."""
+        return bool(self._rows("SELECT 1 AS x FROM md_all_databases() WHERE alias=?", [database]))
+
     def install_alerts_view(self, database="cdc_ops"):
         """Create or upgrade `database`.main.alerts (alert_view.install), then snapshot it
         for share readers. Never downgrades a newer view."""

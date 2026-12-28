@@ -278,6 +278,22 @@ and the owned Flights, under the rules above, and returns one result per source 
   missing one is a blocking finding, so a release that adds a command has to let it through the inventory. No value of a file,
   setting or secret is shown.
 
+### Source adapter
+
+`deploy/source_adapter.py` is what an upgrade's apply and resume judge one source by; no command calls it yet.
+Both functions are read only.
+
+- **`approve()`** records, from the same pass as `planned()`, the states the source starts from and must end
+  in: each Flight's step, version and fingerprint, the saved revision and the target file's digest, the
+  registry rows and alert settings, and the release records. It refuses a blocked or unknown step, and a plan
+  that would create a Flight. The record holds no file text, setting value or secret.
+- **`compare()`** gives each phase of the deploy, in its order (each Flight, the deploy file, the registry, the
+  release records), as done, to do, conflict, unknown, or not applicable (its database or table didn't exist).
+  It stops on every inventory finding a partly applied upgrade can't produce, and requires the replanned
+  steps to be exactly the approved remainder, with the approved content: another tool build is a conflict. It
+  never compares a new plan digest. The alerts view has no read, so it has no state. An override source that
+  resumes after its file was saved still has a `[source.<id>]` entry to remove: the command that applies says so.
+
 ## Data model
 
 Three kinds of MotherDuck database, chosen so that every correctness-critical transaction writes exactly one of them: cdc_internal (change log, batch manifests, ingestion checkpoints, schema history, retention pins; shared across sources), one `<source>_mirror` database per source (mirror tables, apply checkpoints, generation state, fencing state), and cdc_ops (derived status for the Dive; eventually consistent).
