@@ -118,9 +118,8 @@ class Source(Component):
         flights = self._new_code(commands)
         if not flights:
             return
-        of = {
-            step["flight_id"]: f"{named(self.name)}'s {command} Flight"
-            for command, step in self.approved.steps.items()
+        its = {
+            step["flight_id"]: f"{command} Flight" for command, step in self.approved.steps.items()
         }
         try:
             transitions.wait_for_old_runs(
@@ -130,12 +129,14 @@ class Source(Component):
                 sleep=self.env.sleep,
                 beat=journal.beat,
                 say=self.env.say,
-                name=of.__getitem__,
+                name=lambda flight: f"{named(self.name)}'s {its[flight]}",
             )
         except transitions.StillRunning as exc:
+            # The stop is already under the source's name.
+            left = transitions.StillRunning(exc.runs, lambda flight: f"its {its[flight]}")
             raise ComponentStopped(
                 CONFLICT,
-                f"old code is still running: {exc}",
+                f"old code is still running: {left}",
                 closing="Nothing more will be written. Resume when it has ended.",
             ) from None
 

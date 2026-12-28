@@ -167,7 +167,8 @@ def test_only_runs_of_the_old_code_are_waited_for(current, run_version, waits):
         component._wait(beats, ("apply",))
     assert (
         stopped.value.state == ua.CONFLICT
-        and "run 7 of source shop's apply Flight" in stopped.value.reason
+        # The executor puts the source's name in front: the reason doesn't say it again.
+        and stopped.value.reason == "old code is still running: run 7 of its apply Flight"
     )
     assert beats.count == transitions.RUN_WAIT_S // transitions.POLL_S
 
