@@ -1,0 +1,184 @@
+"""The upgrade's components (deploy/upgrade_components.py): one pass from the plan to the four
+approvals, the executor carrying them out, and the wait for runs of the old code. The adapters'
+own rules are in their tests."""
+
+import collections
+
+import duckdb
+import pytest
+from test_dive_adapter import Md as DiveMd
+from test_dive_inspect import BUNDLE, OWNER, SHARE
+from test_setup_adapter import NEW, TITLE, Con, Live
+
+from cdc_flight.deploy import deploy_dive, installation_file, installation_identity, transitions
+from cdc_flight.deploy import installation_plan as plans
+from cdc_flight.deploy import journal as jn
+from cdc_flight.deploy import upgrade_apply as ua
+from cdc_flight.deploy import upgrade_components as uc
+
+FILE = f"""
+[installation]
+org = "my-org"
+owner = "{OWNER}"
+sources = ["shop"]
+[source.shop]
+file = "shop.toml"
+[setup]
+mode = "managed"
+[dive]
+mode = "managed"
+title = "{TITLE}"
+share = "{SHARE}"
+"""
+DATABASES = dict(database="cdc_internal", ops_database="cdc_ops")
+IDENTITY = installation_identity.Identity(
+    username=OWNER, org_id="org-1", org_name="my-org", region="r1"
+)
+
+
+class Both(Con):
+    """One catalog answering Setup's two listing counts and everything the Dive step reads."""
+
+    def __init__(self, tmp_path):
+        super().__init__(tmp_path)
+        self.dive = DiveMd(self.real)
+        self.dive.flights = {}
+
+    def execute(self, sql, params=()):
+        if "count(*) FROM MD_LIST_D" in sql:
+            return super().execute(sql, params)
+        self.ran.append(sql)
+        return self.dive.execute(sql, list(params or ()))
+
+
+@pytest.fixture
+def md(tmp_path, monkeypatch):
+    bundle = tmp_path / "index.tsx"
+    bundle.write_text(BUNDLE)
+    monkeypatch.setattr(deploy_dive, "BUNDLE", bundle)
+    built = Live(tmp_path)
+    built.con.real.close()
+    built.con = Both(tmp_path)
+    deploy_dive.create_schema(built.con.real, "cdc_ops")
+    monkeypatch.setattr(installation_identity, "check", lambda con, installation: IDENTITY)
+    monkeypatch.setattr(uc.deploy_flights, "MD", lambda con: built)
+    monkeypatch.setattr(uc.deploy_store, "Store", lambda con: None)
+    monkeypatch.setattr(plans, "source_steps", lambda *args: ([], {}, ()))
+    return built
+
+
+def journal():
+    con = duckdb.connect()
+    con.execute("ATTACH ':memory:' AS cdc_deploy")
+    return jn.Journal(con)
+
+
+def test_a_missing_column_is_shown_bound_added_and_then_read_by_the_dive(md, tmp_path):
+    installed = installation_file.load_text(FILE, str(tmp_path))
+    md.con.real.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN logs_days")
+
+    plan, components = uc.build(md.con, installed, NEW)
+    assert plan["digest"], (plan["blocked"], plan["unknown"])
+    assert "adds cdc_ops.flights.logs_days" in plans.as_text(plan)
+    assert [c.name for c in components] == ["setup", "dive:cdc_ops"]
+    assert components[0].approval["approval"]["schema"] == ("cdc_ops.flights.logs_days",)
+
+    mine = journal()
+    upgrade_id = ua.apply(
+        mine, plan, components, expect=plan["digest"], databases=DATABASES, say=lambda line: None,
+    )  # fmt: skip
+    assert upgrade_id and mine.upgrade(upgrade_id)["state"] == "finished"
+    assert md.con.real.execute("SELECT count(logs_days) FROM cdc_ops.main.flights").fetchone()
+    assert md.con.dive.writes == ["content", "metadata"] and md.updates == 1
+
+    # What the journal keeps makes the same components again.
+    kept = mine.upgrade(upgrade_id)["approvals"]
+    env = uc.Env(md, None, installed)
+    assert sorted(c.name for c in uc.rebuild(env, kept)) == ["dive:cdc_ops", "setup"]
+    after, nothing = uc.build(md.con, installed, NEW)
+    assert after["digest"] and nothing == []
+
+
+class Runs:
+    """md.state and md.runs of the Flights of one source."""
+
+    def __init__(self, versions, runs):
+        self.versions, self.listed = versions, runs
+        self.asked = collections.Counter()
+
+    def state(self, flight_id):
+        return dict(current_version=self.versions[flight_id]), {}
+
+    def runs(self, flight_id):
+        self.asked[flight_id] += 1
+        return self.listed.get(flight_id, [])
+
+
+class Beats:
+    def __init__(self):
+        self.count = 0
+
+    def beat(self):
+        self.count += 1
+
+
+def source(md, steps, clock):
+    approved = uc.source_adapter.Approval(
+        source="shop", version=NEW, digest="d", content="c", package="0.0.1", steps=steps,
+        file={}, registry=None, releases=None, levels={}, target_levels={},
+    )  # fmt: skip
+    env = uc.Env(
+        md, None, None, clock=lambda: clock[0],
+        sleep=lambda s: clock.__setitem__(0, clock[0] + s), say=lambda line: None,
+    )  # fmt: skip
+    return uc.Source(env, "source:shop", {}, approved, None)
+
+
+def step(flight_id, action="update", version=1):
+    return dict(flight_id=flight_id, action=action, version=version)
+
+
+@pytest.mark.parametrize(
+    "current, run_version, waits",
+    [
+        (1, 1, True),  # not updated yet: every unfinished run is old
+        (2, 1, True),  # updated: a run of the old version is still going
+        (2, 2, False),  # a run of the new code
+    ],
+)
+def test_only_runs_of_the_old_code_are_waited_for(current, run_version, waits):
+    run = dict(run_number=7, status="RUN_STATUS_RUNNING", flight_version=run_version)
+    md = Runs({"f": current}, {"f": [run]})
+    component, beats = source(md, {"apply": step("f")}, [0]), Beats()
+    if not waits:
+        component._wait(beats, ("apply",))
+        assert beats.count == 0
+        return
+    with pytest.raises(ua.ComponentStopped) as stopped:
+        component._wait(beats, ("apply",))
+    assert stopped.value.state == ua.CONFLICT and "run 7 of Flight f" in stopped.value.reason
+    assert beats.count == transitions.RUN_WAIT_S // transitions.POLL_S
+
+
+def test_an_unchanged_flights_current_runs_are_not_old(md):
+    run = dict(run_number=1, status="RUNNING", flight_version=3)
+    runs = Runs({"f": 3}, {"f": [run]})
+    source(runs, {"apply": step("f", "unchanged", 3)}, [0])._wait(Beats(), ("apply",))
+    assert runs.asked["f"] == 1
+
+
+def test_the_releases_records_wait_and_other_phases_do_not():
+    waited, told = [], []
+    journal = type("J", (), dict(intent=told.append, done=None))()
+    wrapped = uc._BeforeReleases(journal, lambda: waited.append(True))
+    for name in ("flight", "file", "registry", "releases"):
+        wrapped.intent(type("P", (), dict(name=name))())
+    assert waited == [True] and len(told) == 4
+
+
+def test_every_run_is_listed_over_pages(monkeypatch):
+    md = uc.deploy_flights.MD(None)
+    pages = [[dict(run_number=n) for n in range(500, 0, -1)], [dict(run_number=1)], []]
+    offsets = []
+    monkeypatch.setattr(md, "_rows", lambda sql, params: offsets.append(params[1]) or pages.pop(0))
+    assert len(md.runs("f")) == 500 and offsets == [0, 500]

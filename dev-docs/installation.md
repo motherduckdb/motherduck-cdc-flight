@@ -119,3 +119,10 @@ originally approved digest and compares no new one: each component proves what i
 A Flight the upgrade has already recorded as written is never written again: if it reads as before (a schedule
 switched off makes no new version), the run stops with a conflict. A schedule write that landed without being
 recorded can't be told apart, and is carried out again on resume.
+
+`deploy/upgrade_components.py` builds those components; no command calls it yet. `build()` plans and approves
+from one look at the installation, one component per part the plan updates, and stops if an approval would
+write something other than the plan showed. `rebuild()` makes them again from the approvals the journal holds.
+Where the upgrade opens a gate (`deploy/transitions.py`, from the approved release records), a source's
+component waits for runs of the old code to end: of the gate's `before_first_write` Flights before anything is
+written, and of the rest before the release records. A run still going after 15 minutes stops the upgrade.

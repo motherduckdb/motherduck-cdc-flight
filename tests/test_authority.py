@@ -824,6 +824,7 @@ NOT_REACHED = {
     "deploy.journal": "the upgrade journal, written by the deploy CLI only (no command yet)",
     "deploy.transitions": "the upgrade transition table, data and a read-only wait (no command yet)",
     "deploy.upgrade_apply": "carries out an approved upgrade, for the deploy CLI only (no command yet)",
+    "deploy.upgrade_components": "the upgrade's components over the adapters, never run by a Flight",
     "deploy.installation_plan": "an installation upgrade's plan and digest, made outside a Flight",
     "deploy.build_notifier": "builds the notifier Flight's self-contained source, run by the deploy CLI",
     "deploy.deploy_notifier": "the notifier's deploy, run by the deploy CLI",

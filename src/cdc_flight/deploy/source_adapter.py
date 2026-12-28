@@ -57,7 +57,8 @@ class Approval:
     digest: str  # plan_source()'s
     content: str  # planned()'s
     package: str  # the release the source was on
-    # {command: {key, action, content, version, fingerprint}}; the last two None for no Flight.
+    # {command: {key, flight_id, action, content, version, fingerprint}}; the last two None for
+    # no Flight.
     steps: dict
     # The target file: {sha256, ca, database (cdc_deploy exists), revision (the saved one it
     # was rebuilt from; None: an override file)}.
@@ -118,6 +119,7 @@ def approve(md, store, found, version):
             continue
         steps[s.command] = dict(
             key=_key(s),
+            flight_id=s.flight_id,
             action=s.action,
             content=s.content,
             version=before.get(f"{s.command}:version"),
