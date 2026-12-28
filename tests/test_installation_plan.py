@@ -8,7 +8,7 @@ from readonly_connection import ReadOnlyQueries
 from test_deploy_notifier import FILE, write
 from test_inspection import ReadOnly, deployed_notifier, registered, setup_deployed
 from test_setup_adapter import NEW, Live
-from test_source_inventory import PIN, TARGET, World
+from test_source_inventory import PIN, TARGET, World, t
 
 from cdc_flight.core.ops import releases
 from cdc_flight.deploy import (
@@ -19,6 +19,7 @@ from cdc_flight.deploy import (
     installation_doctor,
     installation_file,
     installation_identity,
+    manifest,
     notifier_adapter,
     setup_adapter,
     setup_flight,
@@ -425,3 +426,38 @@ def test_a_source_says_what_its_upgrade_switches_on(world, tmp_path, monkeypatch
     (source,) = planned(world, tmp_path)["sources"]
     line = "this switches on retrying a new table's first copy"
     assert source["action"] == "update" and (line in source["changes"]) is said
+
+
+@pytest.mark.parametrize(
+    "release, action, note",
+    [
+        ("0.5.3", "update", "follow the 0.6.0 steps in docs/upgrading.md"),
+        ("0.6.1", "update", None),
+        ("0.7.0", "update", None),
+        ("0.5.2", "blocked", None),  # a release this tool doesn't know
+    ],
+)
+def test_what_the_preview_shows_of_each_releases_source(
+    world, tmp_path, monkeypatch, release, action, note
+):
+    monkeypatch.setattr(transitions, "ORIGINS", ("0.6.0", "0.6.1", "0.7.0"))
+    world.con.execute("DELETE FROM cdc_ops.main.flights")  # deploy() adds the rows again
+    world.deploy("shop", **{f'package = "{t.SHA}"': f'package = "{release}"'})
+    if release != "0.5.2":
+        levels = manifest.load(release)["levels"]
+        recorded = {command: (level, False) for command, level in levels.items()}
+        monkeypatch.setattr(df.MD, "release_levels", lambda self, source, database=None: recorded)
+    out = planned(world, tmp_path)
+    (source,) = out["sources"]
+    assert source["action"] == action
+    assert note in source["notes"][0] if note else source["notes"] == [], source["notes"]
+    text = plans.as_text(out)
+    if action == "blocked":
+        assert release in source["reason"] and out["digest"] is None
+        return
+    assert out["digest"] and ("won't carry out" in text) is bool(note)
+    switched = [c for c in source["changes"] if c.startswith("this switches on")]
+    assert "this switches on retrying a new table's first copy" in switched
+    assert ("this switches on the rebuild queue" in switched) is (release == "0.5.3")
+    if note:
+        assert "settings not compared" in source["changes"][0]

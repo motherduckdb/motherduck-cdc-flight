@@ -23,6 +23,7 @@ from cdc_flight.deploy import (
     origin,
     setup_adapter,
     source_inventory,
+    support,
     transitions,
 )
 
@@ -97,25 +98,33 @@ def _override(installation, source):
 
 
 def _checked(md, installation, one, step, commands, version):
-    """A source's step, BLOCKED where the upgrade from its release isn't supported, and naming
-    what it switches on."""
+    """(a source's step, its notes): the step names what the upgrade switches on, and is BLOCKED
+    where its release can't be upgraded from. A recognised release keeps its plan, with a note
+    that it is upgraded by hand."""
+    notes = []
     if step.action != inspection.UPDATE:
-        return step
+        return step, notes
     pins = {one.package, *(flight.package for flight in one.flights)} - {None}
     for pin in sorted(pins) or [None]:
+        if pin and support.tier(pin, version) == support.RECOGNISED:
+            notes.append(
+                f"`upgrade --apply` won't carry out an upgrade from {pin}: follow the 0.6.0 steps "
+                "in docs/upgrading.md"
+            )
+            continue
         try:
             transitions.check(pin, version, version)
         except transitions.Unsupported as exc:
             reason = f"{exc}: upgrade this source by hand first (docs/upgrading.md)"
-            return dataclasses.replace(step, action=inspection.BLOCKED, reason=reason)
+            return dataclasses.replace(step, action=inspection.BLOCKED, reason=reason), notes
     recorded = md.release_levels(one.source, installation.database)
     if recorded is None:  # no store yet: nothing runs that a level would switch
-        return step
+        return step, notes
     levels = manifest.facts(version)["levels"]
     after = {command: levels[command] for command in commands if command in levels}
     before = {command: level for command, (level, _) in recorded.items()}
     lines = tuple(f"this switches on {g.feature}" for g in transitions.crossed(before, after))
-    return dataclasses.replace(step, changes=(*step.changes, *lines))
+    return dataclasses.replace(step, changes=(*step.changes, *lines)), notes
 
 
 def source_steps(md, store, installation, version):
@@ -141,7 +150,7 @@ def source_steps(md, store, installation, version):
         for one in found.sources:
             step = source_inventory.planned(md, one, version)
             commands = one.desired.commands() if _moves(step) else ()
-            step = _checked(md, installation, one, step, commands, version)
+            step, notes = _checked(md, installation, one, step, commands, version)
             binds = {}
             if _moves(step):
                 try:
@@ -149,7 +158,7 @@ def source_steps(md, store, installation, version):
                 except OSError as exc:
                     reason = f"couldn't read its override file ({type(exc).__name__})"
                     step = _unplanned(inspection.UNKNOWN, reason)
-            steps.append((one.source, step, binds))
+            steps.append((one.source, step, dict(binds, notes=notes)))
             if _moves(step):
                 registers[one.source] = set(one.desired.commands())
         return steps, registers, found.unselected
@@ -289,7 +298,10 @@ def assemble(identity, installation, version, sources, shared, unselected=()):
             region=identity.region,
             user=identity.username,
         ),
-        sources=[dict(source=source, **_said(step)) for source, step, _ in sources],
+        sources=[
+            dict(source=source, **_said(step), notes=list(binds.get("notes", ())))
+            for source, step, binds in sources
+        ],
         unselected=sorted(unselected),
         shared=[
             dict(
@@ -336,6 +348,7 @@ def as_text(plan):
     ]
     for part in plan["sources"]:
         lines += _lines(f"Source {part['source']}", part)
+        lines += [f"  note: {note}" for note in part["notes"]]
     for part in plan["shared"]:
         name = SHARED_NAMES[part["component"]]
         if part["action"] is None:
