@@ -482,13 +482,15 @@ function SetupCard({ s }: { s: SourceRow }) {
   );
 }
 
-/** The deployed package (approved copy, src/release.ts): "Package 0.1.0 · commit 4d8002f",
- * and "· 0.2.0 is available · How to upgrade" when PyPI has a newer release. */
+/** The registered packages (src/release.ts): "Registered package 0.1.0 · commit 4d8002f",
+ * "· 0.2.0 is available" when PyPI has a newer release, and "· How to upgrade" then or when
+ * the Flights' packages are mixed. */
 function PackageLine({ p }: { p: SourcePackage }) {
   return (
     <span>
       {packageHead(p)}
-      {p.newer ? <>{' · '}<Available newer={p.newer} />{' · '}<OutLink href={UPGRADE_URL}>How to upgrade</OutLink></> : null}
+      {p.newer ? <>{' · '}<Available newer={p.newer} /></> : null}
+      {p.newer || p.state === 'mixed' ? <>{' · '}<OutLink href={UPGRADE_URL}>How to upgrade</OutLink></> : null}
     </span>
   );
 }

@@ -244,12 +244,12 @@ test('"0.2.0 is available" links to that release on PyPI, in a new tab, beside "
   const answers = {
     sourceStatus: { data: [SOURCE] },
     tableStatus: { data: [TABLE] },
-    sourcePackages: { data: [{ source_id: 'shop', package: '0.1.0', package_version: '0.1.0' }] },
+    sourcePackages: { data: [{ source_id: 'shop', command: 'apply', package: '0.1.0', package_version: '0.1.0' }] },
     latestRelease: { data: [{ latest: '0.2.0' }] },
   } satisfies Partial<Record<Name, StubAnswer>>;
   const link = '<a href="https://pypi.org/project/motherduck-cdc-flight/0.2.0/" target="_blank" rel="noopener noreferrer"';
   const page = html('source', answers);
-  assert.match(page, /Package 0\.1\.0/);
+  assert.match(page, /Registered package 0\.1\.0/);
   assert.ok(page.includes(link), page);
   assert.match(page, />0\.2\.0 is available<\/a>/);
   assert.match(page, /<a href="https:\/\/github\.com\/motherduckdb\/motherduck-cdc-flight\/blob\/main\/docs\/upgrading\.md" target="_blank" rel="noopener noreferrer"[^>]*>How to upgrade<\/a>/);
@@ -424,4 +424,30 @@ test('the source page shows its schema change count only once the count answers'
   assert.doesNotMatch(pending, /Schema changes \(7 days\)/);
   assert.match(render('source', { ...base, schemaChanges: { data: [] } }), /Schema changes \(7 days\) None /);
   assert.match(render('source', { ...base, schemaChanges: { data: [{ source_id: 'shop', changes: 2 }] } }), /Schema changes \(7 days\) 2 /);
+});
+
+test('mixed packages say so on both screens, with How to upgrade', () => {
+  const rows = [['apply', '0.1.0'], ['ingest', '0.2.0']].map(([command, v]) => ({ source_id: 'shop', command, package: v, package_version: v }));
+  const answers = {
+    sourceStatus: { data: [SOURCE] },
+    tableStatus: { data: [TABLE] },
+    sourcePackages: { data: rows },
+    latestRelease: { data: [{ latest: '0.2.0' }] },
+  } satisfies Partial<Record<Name, StubAnswer>>;
+  const page = html('source', answers);
+  assert.match(page, /Mixed packages: 0\.1\.0 \(apply\); 0\.2\.0 \(ingest\)/);
+  assert.match(page, />How to upgrade<\/a>/);
+  assert.match(html('overview', answers), /mixed packages/);
+});
+
+test('an older ops database: no flights table shows no package line and no error; no version reads unknown', () => {
+  const answers = { sourceStatus: { data: [SOURCE] }, tableStatus: { data: [TABLE] }, latestRelease: { data: [{ latest: '0.2.0' }] } };
+  const gone = { ...answers, sourcePackages: { error: new Error('Catalog Error: Table with name flights does not exist') } };
+  for (const screen of ['source', 'overview'] as const) {
+    const out = html(screen, gone);
+    assert.doesNotMatch(out, /Registered package|mixed packages|is available|Catalog Error/);
+    assert.match(out, /shop/);
+  }
+  const blank = { ...answers, sourcePackages: { data: [{ source_id: 'shop', command: 'apply', package: null, package_version: null }] } };
+  assert.match(html('source', blank), /Registered package unknown/);
 });

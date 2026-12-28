@@ -13,15 +13,26 @@ export const releaseUrl = (version: string): string =>
 /** How to upgrade a source (approved link text: "How to upgrade"). */
 export const UPGRADE_URL = 'https://github.com/motherduckdb/motherduck-cdc-flight/blob/main/docs/upgrading.md';
 
-/** cdc_ops.flights, one row per source (queries.ts sourcePackages). */
-export type PackageRow = { source_id: string; package: string | null; package_version: string | null };
+/** cdc_ops.flights, one row per source and command (queries.ts sourcePackages). */
+export type PackageRow = { source_id: string; command: string; package: string | null; package_version: string | null };
 
-export type SourcePackage = {
-  /** the package's version, X.Y.Z */
+/** One registered package and the commands registered with it. */
+export type PackagePart = {
+  /** the package's version, X.Y.Z; '' when a row records none */
   version: string;
   /** a commit's short SHA when the package is a commit, not a release */
   commit: string | null;
-  /** PyPI's latest release when it is newer than `version`, else null */
+  commands: string[];
+};
+
+/** What cdc_ops.flights records of a source's packages. It is the deploy's record, not a check
+ * of the live Flights: nothing here is "verified". */
+export type SourcePackage = {
+  /** registered: every command records the same package. mixed: they don't. unknown: they
+   * agree on recording no version. */
+  state: 'registered' | 'mixed' | 'unknown';
+  parts: PackagePart[];
+  /** PyPI's latest release when it is newer than a registered version, else null */
   newer: string | null;
 };
 
@@ -39,22 +50,35 @@ export function isNewer(a: string | null | undefined, b: string | null | undefin
   return false;
 }
 
-/** What the Dive shows for a source: null when it has no flights row or no version.
+/** What the Dive shows for a source, from all its rows: null when it has none.
  * `latest`: PyPI's latest release, or null when it couldn't be read (then no flag). */
-export function sourcePackage(row: PackageRow | undefined, latest: string | null): SourcePackage | null {
-  const version = String(row?.package_version ?? '').trim();
-  if (!row || !version) return null;
-  const pkg = String(row.package ?? '').trim();
+export function sourcePackage(rows: PackageRow[], latest: string | null): SourcePackage | null {
+  if (!rows.length) return null;
+  const parts = new Map<string, PackagePart>();
+  for (const r of rows) {
+    const version = String(r.package_version ?? '').trim();
+    const pkg = String(r.package ?? '').trim();
+    const key = JSON.stringify([pkg, version]);
+    const part = parts.get(key) ?? { version, commit: /^[0-9a-f]{40}$/.test(pkg) ? pkg.slice(0, 7) : null, commands: [] };
+    part.commands.push(r.command);
+    parts.set(key, part);
+  }
+  const all = [...parts.values()].sort((a, b) => a.version.localeCompare(b.version, 'en', { numeric: true }));
+  for (const p of all) p.commands.sort();
   return {
-    version,
-    commit: /^[0-9a-f]{40}$/.test(pkg) ? pkg.slice(0, 7) : null,
-    newer: latest && isNewer(latest, version) ? latest.trim() : null,
+    state: all.length > 1 ? 'mixed' : all[0].version ? 'registered' : 'unknown',
+    parts: all,
+    newer: latest && all.some((p) => isNewer(latest, p.version)) ? latest.trim() : null,
   };
 }
 
-/** The Source page's text before the flag (approved): "Package 0.1.0 · commit 4d8002f". */
+const partText = (p: PackagePart) => [p.version || 'unknown', p.commit ? `commit ${p.commit}` : null].filter(Boolean).join(' · ');
+
+/** The Source page's text before the flag: "Registered package 0.1.0 · commit 4d8002f". */
 export function packageHead(p: SourcePackage): string {
-  return [`Package ${p.version}`, p.commit ? `commit ${p.commit}` : null].filter(Boolean).join(' · ');
+  if (p.state === 'unknown') return 'Registered package unknown';
+  if (p.state === 'mixed') return `Mixed packages: ${p.parts.map((part) => `${partText(part)} (${part.commands.join(', ')})`).join('; ')}`;
+  return `Registered package ${partText(p.parts[0])}`;
 }
 
 /** The flag's text (approved), linked to releaseUrl(newer). */

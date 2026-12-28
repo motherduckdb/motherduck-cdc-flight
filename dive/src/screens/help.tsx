@@ -7,7 +7,7 @@ import { sourceIds } from '../flights';
 import { Card, SectionTitle } from '../kit';
 import { who } from '../model';
 import { OWNER } from '../owner';
-import { HOW_ACTIONS_WORK, NO_FLIGHTS, RUNBOOK, SOURCE_PROBLEMS, THROUGH_THE_AGENT, guideOwnerOnly } from '../runbook';
+import { HOW_ACTIONS_WORK, NO_FLIGHTS, PACKAGES_HELP, RUNBOOK, SOURCE_PROBLEMS, THROUGH_THE_AGENT, guideOwnerOnly } from '../runbook';
 import { MUTED, RULE } from '../theme';
 import { AgentGuide } from './agent';
 
@@ -50,6 +50,10 @@ export function Help() {
             ))}
           </div>
         </div>
+      </Card>
+      <Card label="Packages" style={PAD}>
+        <SectionTitle>Packages</SectionTitle>
+        <p style={{ margin: 0 }}>{PACKAGES_HELP}</p>
       </Card>
       <Card label="Source problems" style={PAD}>
         <SectionTitle>Source problems</SectionTitle>
