@@ -414,7 +414,7 @@ def test_an_unsupported_upgrade_blocks_the_source(world, tmp_path, monkeypatch):
     (source,) = out["sources"]
     assert source["action"] == "blocked" and out["digest"] is None
     assert f"upgrading from {PIN} to {TARGET} isn't supported" in source["reason"]
-    assert "docs/upgrading.md" in source["reason"]
+    assert "(docs/upgrading.md)" in source["reason"]
 
 
 @pytest.mark.parametrize(
