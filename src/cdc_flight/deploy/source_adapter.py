@@ -467,54 +467,93 @@ def _apply(md, store, approval, journal, look):
             _apply_flight(md, approval, journal, src, replanned[command], phase)
         else:
             journal.done(phase, found)
-    ok, rows = df.read_back(md, src, version)
-    if not ok:
-        raise Stopped([Phase("flight", None, CONFLICT, "the Flights don't read back as approved")])
     flights = dict.fromkeys(approval.steps, DONE)
+    rows = []
+
+    def approved_flights(phase):
+        """The read-back rows, only while every Flight is still the approved one: nothing is
+        recorded about Flights that were changed or rolled back meanwhile."""
+        ok, read = df.read_back(md, src, version)
+        ids = {r["command"]: r.get("id") for r in read}
+        if ok:
+            ok = all(
+                ids.get(c) == replanned[c].flight_id
+                and df.content(df.desired(src, c, ids, version)) == approved["content"]
+                for c, approved in approval.steps.items()
+            )
+        if not ok:
+            reason = "the Flights don't read back as approved"
+            raise Stopped([dataclasses.replace(phase, state=CONFLICT, reason=reason)])
+        rows[:] = read
+
+    approved_flights(Phase("flight", None, DONE))
     user = md.user_info()[1]
     summary = dict(result="ok")
 
-    # Each of these is judged again at its turn: a conflict stops everything after it.
+    def registry():
+        return _registry_state(md, approval, src, plan, flights, ops_database)
+
+    # Each of these is judged again at its turn, and again after intent: a conflict stops
+    # everything after it.
+    def file_target():
+        approved_flights(states[("file", None)])
+        return _file(store, approval)
+
+    def registry_target():
+        approved_flights(states[("registry", None)])
+        return registry()
+
+    def releases_target():
+        phase = states[("releases", None)]
+        approved_flights(phase)
+        state, reason = registry()
+        if state not in (DONE, NOT_APPLICABLE):
+            reason = reason or "the registry isn't as approved"
+            raise Stopped([dataclasses.replace(phase, state=CONFLICT, reason=reason)])
+        return _releases(md, approval, flights, plan)
+
     phase = states[("file", None)]
-    if _still_to_do(phase, *_file(store, approval)):
-        _write(
-            journal,
-            phase,
-            lambda: _file(store, approval),
-            lambda: md.store_deploy_file(src, approval.digest, version, user),
-        )
+    wrote = _still_to_do(phase, *file_target()) and _write(
+        journal,
+        phase,
+        file_target,
+        lambda: md.store_deploy_file(src, approval.digest, version, user),
+    )
+    if wrote:
         state, reason = _file(store, approval)
         _read_back(phase, state == DONE, reason or "the saved revision doesn't read back")
         journal.done(phase, dict(revision=store.latest(approval.source).revision))
     elif phase.state != NOT_APPLICABLE:
         journal.done(phase, found)
 
-    def registry():
-        return _registry_state(md, approval, src, plan, flights, ops_database)
-
     phase = states[("registry", None)]
-    if _still_to_do(phase, *registry()):
-        write = lambda: md.register(  # noqa: E731
+    wrote = _still_to_do(phase, *registry_target()) and _write(
+        journal,
+        phase,
+        registry_target,
+        lambda: md.register(
             approval.source, df.registry_rows(src, rows), src.package, version, user, src.alerts
-        )
-        _write(journal, phase, registry, write)
+        ),
+    )
+    if wrote:
         state, reason = registry()
         _read_back(phase, state == DONE, reason or "the rows don't read back")
         journal.done(phase, dict(rows=len(rows)))
     elif approval.registry is not None:
         journal.done(phase, found)
 
+    def record():
+        if not df.record_levels(md, src, plan.steps, rows, summary, True):
+            raise RuntimeError(summary["releases"])
+
     phase = states[("releases", None)]
-    if _still_to_do(phase, *_releases(md, approval, flights, plan)):
-
-        def record():
-            if not df.record_levels(md, src, plan.steps, rows, summary, True):
-                raise RuntimeError(summary["releases"])
-
-        wrote = _write(journal, phase, lambda: _releases(md, approval, flights, plan), record)
+    wrote = _still_to_do(phase, *releases_target()) and _write(
+        journal, phase, releases_target, record
+    )
+    if wrote:
         state, reason = _releases(md, approval, flights, plan)
         _read_back(phase, state == DONE, reason or "the release records don't read back")
-        journal.done(phase, dict(releases=summary["releases"]) if wrote else found)
+        journal.done(phase, dict(releases=summary["releases"]))
     elif approval.releases is not None:
         journal.done(phase, found)
 

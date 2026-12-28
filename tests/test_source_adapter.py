@@ -2,6 +2,7 @@
 inventory tests' World (real deploy code into a FakeMD, read through a refusing connection).
 The "apply" here is the deploy's own parts, run one at a time."""
 
+import copy
 import json
 import sys
 from pathlib import Path
@@ -625,3 +626,27 @@ def test_a_journal_that_refuses_the_releases_intent_leaves_them_unwritten(world)
     assert "releases" not in md.writes
     second, _, _ = upgrade(world, approval)
     assert second.writes == ["releases", "view"]
+
+
+@pytest.mark.parametrize("phase", ["file", "registry", "releases"])
+def test_a_flight_rolled_back_while_intent_blocks_has_nothing_recorded(world, phase):
+    deployed(world)
+    approval = approve(world)
+    fid = world.id("shop", "apply")
+    old = copy.deepcopy(world.fake.flights_[fid]["versions"][-1])
+
+    class RollsBack(Journal):
+        def intent(self, wanted):
+            super().intent(wanted)
+            if wanted.name == phase:
+                flight = world.fake.flights_[fid]
+                flight["versions"].append(copy.deepcopy(old))
+                flight["summary"]["current_version"] += 1
+                world.sync()
+
+    md = Live(world)
+    with pytest.raises(sa.Stopped) as stopped:
+        sa.apply(md, deploy_store.Store(md.con), approval, RollsBack(), org=ORG)
+    assert stopped.value.phases[0].state == "conflict"
+    written = dict(file=[], registry=["file"], releases=["file", "registry"])[phase]
+    assert [w for w in md.writes if w != "update"] == written
