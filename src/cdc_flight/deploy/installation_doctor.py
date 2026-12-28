@@ -279,8 +279,20 @@ def report(con, installation, md=None):
     databases. installation_identity.IdentityError before anything else is read."""
     identity = installation_identity.check(con, installation)
     md = md or deploy_flights.MD(con)
-    sources = [source_report(con, source, installation) for source in installation.sources]
-    compared, shared_lines = _inventory(con, installation, md)
+    refusal = installation_file.source_ops_refusal(installation)
+    if refusal:  # reading another database would call deployed sources missing
+        sources = [
+            dict(
+                source=source,
+                state="unknown",
+                checks=[_line("source:ops_database", doctor.PROBLEM, *refusal, DECISION)],
+            )
+            for source in installation.sources
+        ]
+        compared, shared_lines = {source: [] for source in installation.sources}, []
+    else:
+        sources = [source_report(con, source, installation) for source in installation.sources]
+        compared, shared_lines = _inventory(con, installation, md)
     for part in sources:
         lines = compared[part["source"]]
         if part["state"] == "absent":  # already said by the line about the status database

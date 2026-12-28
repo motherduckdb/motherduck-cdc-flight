@@ -13,6 +13,10 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 - **The operations Dive says when sources are on different packages**, above the Overview's cards, and when it
   couldn't read the registered packages instead of showing none. Redeploy the Dive to get it
   ([docs/dive.md](docs/dive.md#package-version)).
+- **Fixed: an installation file naming another `ops_database` got the wrong advice.**
+  `cdc-flight-doctor --installation` said to deploy sources that were already deployed, and
+  `cdc-flight-deploy upgrade` blamed Flights the registry doesn't name. Both now say that source commands
+  record in `cdc_ops` only, and to remove the key.
 
 ## 0.7.0
 
