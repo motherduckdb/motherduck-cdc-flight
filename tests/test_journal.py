@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import sys
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -169,17 +170,30 @@ def test_a_heartbeat_runs_while_the_callers_connection_is_busy(stores):
     store = stores[0]
     mine = jn.Journal(store.con, store.database.strip('"'))
     claim = mine.open("u1", RECORD, RESOURCES)
-    claim.start(every=0.2)
+    claim.start(every=0.05)
+
+    def beat():
+        return min(row[3] for row in mine._claims("u1"))
+
+    def busy():  # slow on the caller's own connection for about a second or more
+        until = time.monotonic() + 1
+        while time.monotonic() < until:
+            store.con.execute(
+                "SELECT max(hash(a.range * b.range)) FROM range(100000) a, range(3000) b"
+            ).fetchall()
+
     try:
-        beats = lambda: {row[3] for row in mine._claims("u1")}  # noqa: E731
-        start = min(beats())
-        running = store.con.execute("SELECT count(*) FROM range(3000000) a, range(2000) b")
-        during = min(beats())
-        assert running.fetchone()[0] == 6_000_000_000
-        deadline = time.monotonic() + 30
-        while min(beats()) < start + 3 and time.monotonic() < deadline:
-            time.sleep(0.1)
-        assert min(beats()) >= start + 3 and during >= start
+        running = threading.Thread(target=busy)
+        running.start()
+        during = []
+        while running.is_alive():
+            mine.exists()  # a read beside the heartbeat shares its cursor
+            seen = beat()
+            if running.is_alive():
+                during.append(seen)
+            time.sleep(0.05)
+        running.join()
+        assert max(during) - min(during) >= 2, during
         claim.check()
     finally:
         claim.close("abandoned")
@@ -203,8 +217,9 @@ def test_events_and_open_intents(pair):
     two.record("settled", "setup", "flight", "setup", dict(upgrade_id="u1", seq=left[0]["seq"]))
     assert [e["component"] for e in second.open_intents(RESOURCES)] == ["source:a"]
     assert [e["seq"] for e in second.events("u1")] == [1, 2, 3, 4]
-    with pytest.raises(ValueError):
-        two.record("returned", "setup", "flight")
+    for kind in ("returned", "settled"):  # unknown; settled without the intent it names
+        with pytest.raises(ValueError):
+            two.record(kind, "setup", "flight")
 
 
 # The write conflicts, between two clients.

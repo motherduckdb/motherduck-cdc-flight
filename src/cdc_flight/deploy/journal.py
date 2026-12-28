@@ -110,7 +110,8 @@ class Journal:
 
     def attached(self):
         try:
-            return deploy_store.Store(self.con, self.database).attach()
+            with self.lock:  # the heartbeat uses this cursor too
+                return deploy_store.Store(self.con, self.database).attach()
         except LocalStore:  # a local store without it (tests)
             return False
 
@@ -337,6 +338,8 @@ class Claim:
     def record(self, kind, component, phase, command="", evidence=None):
         if kind not in KINDS:
             raise ValueError(f"unknown journal event kind {kind!r}")
+        if kind == "settled" and not {"upgrade_id", "seq"} <= set(evidence or {}):
+            raise ValueError("a settled event names the intent's upgrade_id and seq")
         self.renew((component, phase, command, kind, evidence or {}))
 
     def check(self):
