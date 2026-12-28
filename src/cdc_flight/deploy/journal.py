@@ -5,8 +5,9 @@ SCHEMA; a tool refuses a journal of another one. No command uses it yet
 
 The journal says what was attempted, never what is true: decisions read live state.
 
-Two transactions on one claim row don't always conflict (DuckDB detects conflicts by column,
-and not between a delete and an update). So every transaction that changes an upgrade's claims
+The claim rows alone can't keep two processes apart: DuckDB detects a conflict by column, so
+two transactions that change different columns of one row both commit, and a delete never
+conflicts with an update. So every transaction that changes an upgrade's claims
 first adds one to the guard of the upgrade's row: of two, one fails.
 
 No clock is shared between clients. Each claim row carries a heartbeat counter; its holder
@@ -145,7 +146,8 @@ class Journal:
             if not self.attached():
                 raise Refused("no_database")
             self.exists()
-            for name, columns in TABLES.items():
+            # upgrades last: exists() reads it, so a crash in between leaves no journal.
+            for name, columns in reversed(TABLES.items()):
                 self.con.execute(f"CREATE TABLE IF NOT EXISTS {self.table(name)} ({columns})")
 
     def open(self, upgrade_id, record, resources):
@@ -372,6 +374,7 @@ class Claim:
         except RACED:
             self.lost = True
             raise Lost(self.upgrade_id) from None
+        self.lost = True  # given up: check() must not pass
 
     def close(self, state):
         """Finish or abandon the upgrade and give up its claims, in one transaction."""
@@ -390,3 +393,4 @@ class Claim:
         except RACED:
             self.lost = True
             raise Lost(self.upgrade_id) from None
+        self.lost = True

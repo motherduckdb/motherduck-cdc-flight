@@ -347,3 +347,21 @@ def test_closing_against_the_holders_renewal(race, winner):
         _, theirs = during(mine, peer, ops["close"], old.renew)
         assert theirs == "lost" and mine.upgrade("u1")["state"] == "open"
         old.renew()
+
+
+@pytest.mark.parametrize("given_up", ["release", "close"])
+def test_a_claim_given_up_passes_no_check(stores, given_up):
+    claim = journal(stores[0]).open("u1", RECORD, RESOURCES)
+    claim.release() if given_up == "release" else claim.close("finished")
+    with pytest.raises(jn.Lost):
+        claim.check()
+
+
+def test_a_half_created_journal_reads_as_none(stores):
+    """Every table but the last: what a crash in ensure() leaves."""
+    mine = journal(stores[0])
+    mine.ensure()
+    mine.con.execute(f"DROP TABLE {mine.table(jn.UPGRADES)}")
+    assert mine.exists() is False and list(jn.TABLES)[0] == jn.UPGRADES
+    mine.open("u1", RECORD, RESOURCES)
+    assert [row[0] for row in mine.unfinished()] == ["u1"]
