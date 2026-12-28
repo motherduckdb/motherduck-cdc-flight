@@ -200,8 +200,11 @@ def test_a_second_process_never_writes_beside_the_first(installation, stores):
     first.after_intent, first.fault = arrives, ("file", 1, "raises before the call")
     assert us.stopped(lambda: us.start(mine, first, approval)).state == "unknown"
     assert [(r.state, r.reason) for r in refusals] == [
-        ("conflict", "an unfinished upgrade has one of these components"),
-        ("unknown", "another process is working on it"),
+        (
+            "conflict",
+            "an unfinished upgrade has one of these components: resume or abandon it first",
+        ),
+        ("unknown", "another process is working on it: run again when it has ended"),
     ]
     assert not other.sent
 
