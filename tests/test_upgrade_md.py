@@ -77,6 +77,7 @@ def installation(world):
     suffix = uuid.uuid4().hex[:12]
     names = {real: f"cdc_p0_{suffix}_{real[4:]}" for real in um.REAL}
     created, con = [], None
+    um.REFUSED.clear()
     try:
         for name in names.values():
             created.append(name)  # a timed-out create may exist and must be dropped
@@ -88,10 +89,32 @@ def installation(world):
         level = releases.STAMP["apply"] - 1
         um.seed(um.Renamed(con, names), world.fake, src, ts.PIN, level)
         yield Installation(con, names, world.fake)
+        assert um.REFUSED == []
     finally:
         if con is not None:
             con.close()
         drop_md_databases(created)
+
+
+def test_no_real_database_name_gets_past_the_renaming():
+    with duckdb.connect() as con:
+        renamed = um.Renamed(con, {real: f"scratch_{real[4:]}" for real in um.REAL})
+        um.REFUSED.clear()
+        found = renamed.execute(
+            "SELECT 'CDC_Ops', ?, ?, ?", [["md:cdc_deploy"], "cdc_internal", '{"a": "cdc_ops"}']
+        ).fetchone()
+        assert found == (
+            "scratch_ops",
+            ["md:scratch_deploy"],
+            "scratch_internal",
+            '{"a": "cdc_ops"}',
+        )
+        assert um.REFUSED == []
+        for params in (["CDC_Internal"], [["cdc_ops.main.flights"]], [{"at": "md:cdc_ops?x=1"}]):
+            with pytest.raises(AssertionError, match="real database"):
+                renamed.execute("SELECT ?", params)
+        assert len(um.REFUSED) == 3
+        um.REFUSED.clear()
 
 
 @pytest.mark.parametrize("stores", ["motherduck"])

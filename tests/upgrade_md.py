@@ -12,6 +12,10 @@ from cdc_flight.deploy import deploy_flights as df
 from cdc_flight.deploy import deploy_store
 
 REAL = ("cdc_ops", "cdc_deploy", "cdc_internal")
+# A parameter that names one of REAL (a JSON record that only mentions one is data).
+A_NAME = re.compile(rf"(md:)?({'|'.join(REAL)})([.?/].*)?", re.I | re.S)
+# What Renamed refused. The product's best-effort writes swallow errors, so a test checks it.
+REFUSED = []
 
 
 class Renamed:
@@ -21,7 +25,7 @@ class Renamed:
 
     def __init__(self, con, names, dead=lambda: False):
         self.con, self.names, self.dead, self.before = con, names, dead, None
-        self.words = re.compile(rf"\b({'|'.join(names)})\b")
+        self.words = re.compile(rf"\b({'|'.join(names)})\b", re.I)
 
     def execute(self, sql, params=None):
         if self.dead():
@@ -29,12 +33,20 @@ class Renamed:
         if self.before and sql.startswith(self.before[0]):
             (_, run), self.before = self.before, None
             run()
-        sql = self.words.sub(lambda m: self.names[m[1]], sql)
+        sql = self.words.sub(lambda m: self.names[m[1].lower()], sql)
         if params is not None:
-            params = [self._value(p) for p in params]
+            params = self._value(params)
+        left = [w for w in REAL if re.search(rf"\b{w}\b", sql, re.I)]
+        if left or any(A_NAME.fullmatch(v) for v in _strings(params)):
+            REFUSED.append(sql)
+            raise AssertionError("a statement still names a real database")
         return self.con.execute(sql, params)
 
     def _value(self, value):
+        if isinstance(value, (list, tuple)):
+            return [self._value(v) for v in value]
+        if isinstance(value, dict):
+            return {self._value(k): self._value(v) for k, v in value.items()}
         if not isinstance(value, str):
             return value
         if value.startswith("md:"):
@@ -43,6 +55,14 @@ class Renamed:
 
     def cursor(self):
         return Renamed(self.con.cursor(), self.names, self.dead)
+
+
+def _strings(value):
+    if isinstance(value, dict):
+        value = [*value, *value.values()]
+    if isinstance(value, (list, tuple)):
+        return [s for v in value for s in _strings(v)]
+    return [value] if isinstance(value, str) else []
 
 
 class MD(df.MD):
