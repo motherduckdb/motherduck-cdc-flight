@@ -324,9 +324,9 @@ operations database than `cdc_ops` refuses first (`planned()` does; `approve()` 
 A deploy of the notifier file writes its Flight, then (even for an unchanged Flight) the `('*','notify')`
 registry row with the alert settings every source defaults to, then the alerts view. So the approval holds the
 Flight's before, its content and a fingerprint of the row and those settings: an owner's edit of either since
-approval is a conflict, not overwritten, and the file's alert settings are bound too. A schedule that is off
-stays off (the deploy of the file turns it on; an upgrade updates the other fields only). One made while `register`'s transaction is open is lost, as for a
-source. The plan reads as an update while the row or settings differ from the file. It never creates the
+approval is a conflict, not overwritten (one made while `register`'s transaction is open is lost, as for a
+source), and the file's alert settings are bound too. A schedule that is off stays off (the deploy of the file
+turns it on; an upgrade updates the other fields only). The plan reads as an update while the row or settings differ from the file. It never creates the
 notifier (source Flights hold its id), and refuses what `deploy_notifier.main` would: another organization, a
 missing secret, another operations database than `cdc_ops`. It also blocks when the registry row names another
 Flight than the one found by name, which source Flights wouldn't start.
