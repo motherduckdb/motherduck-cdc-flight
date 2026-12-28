@@ -87,7 +87,18 @@ def _refused(exc, upgrade_id=None):
     return Stop(state, reason, exc.upgrade_id or upgrade_id)
 
 
-def apply(journal, plan, components, *, expect, databases, actor, say=print):
+def _uncovered(plan, names, ops_database):
+    """The resources the plan would update that no component carries out."""
+    updated = [f"source:{p['source']}" for p in plan["sources"] if p["action"] == "update"]
+    updated += [
+        p["component"] if p["component"] == "setup" else f"{p['component']}:{ops_database}"
+        for p in plan["shared"]
+        if p["action"] == "update"
+    ]
+    return sorted(set(updated) - set(names))
+
+
+def apply(journal, plan, components, *, expect, databases, say=print):
     """Approve `plan` (installation_plan.assemble()'s, from the same pass as `components`,
     which carry their approval records as `.approval`) and carry it out. `databases`: the
     installation's {database, ops_database}. Every refusal here creates no table. Returns the
@@ -101,6 +112,11 @@ def apply(journal, plan, components, *, expect, databases, actor, say=print):
     parts = [*plan["sources"], *plan["shared"]]
     if any(part["action"] == "create" for part in parts):
         raise Stop(CONFLICT, "an upgrade creates nothing: install what the plan would create first")
+    names = [c.name for c in components]
+    if len(set(names)) != len(names):
+        raise Stop(CONFLICT, "a component is named twice")
+    if missing := _uncovered(plan, names, databases["ops_database"]):
+        raise Stop(CONFLICT, f"this release can't carry out: {', '.join(missing)}")
     if not components:
         return None
     if databases["ops_database"] != "cdc_ops" and any(
@@ -112,7 +128,7 @@ def apply(journal, plan, components, *, expect, databases, actor, say=print):
     record = dict(
         org_id=seen["org_id"],
         region=seen["region"],
-        actor=actor,
+        actor=seen["user"],
         target=plan["target"],
         digest=plan["digest"],
         plan=dict(envelope=plan, databases=databases),
@@ -120,7 +136,7 @@ def apply(journal, plan, components, *, expect, databases, actor, say=print):
     )
     first_seen = journal.clock()
     try:
-        claim = journal.open(upgrade_id, record, [c.name for c in components])
+        claim = journal.open(upgrade_id, record, names)
     except jn.Refused as exc:
         raise _refused(exc) from None
     say(f"upgrade {upgrade_id}: approved")
@@ -146,6 +162,8 @@ def resume(journal, upgrade_id, build, *, expect, identity, databases, target, s
         raise Stop(CONFLICT, f"it upgrades to {row['target']}: run that release", upgrade_id)
     if (row["org_id"], row["region"]) != (identity.org_id, identity.region):
         raise Stop(CONFLICT, "it was approved in another organization or region", upgrade_id)
+    if row["actor"] != identity.username:
+        raise Stop(CONFLICT, "another user approved it", upgrade_id)
     if row["plan"]["databases"] != databases:
         raise Stop(CONFLICT, "the installation file names other databases", upgrade_id)
     components = build(row["approvals"])
