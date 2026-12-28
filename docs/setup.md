@@ -103,7 +103,7 @@ Any other key is refused.
 The "Setup" Flight needs release 0.5.0 or later (0.5.1 or later for a read replica source, 0.5.2 or later for an org in an Azure region).
 
 There's one per org, named `cdc-setup`. Only its owner can run it, and it has no schedule and no secret. Its
-source is the stub below, for this release (0.6.1); copy it exactly.
+source is the stub below, for this release (0.7.0); copy it exactly.
 
 ```python
 # cdc_flight Flight stub. The code is the motherduck-cdc-flight package, which this
@@ -114,7 +114,7 @@ from pathlib import Path
 
 COMMAND = 'setup'
 EXPECTED_SHA = None
-EXPECTED_VERSION = '0.6.1'
+EXPECTED_VERSION = '0.7.0'
 
 
 
@@ -218,6 +218,9 @@ row-level-security opt-in, and the check's report. The owner reads it whole:
 The real run deploys the Flights, runs the "Preflight" Flight, turns on the ingest Flight and starts the backfills
 in order (with the [rebuild queue](operations.md#the-rebuild-queue), it queues each table's first
 copy, and a few copy at a time). A plan's approval lasts 15 minutes and is used once; after that, show the plan again.
+
+If the "Setup" Flight was upgraded or rolled back since your last `check`, `start` refuses and says so: run `draft` and `check`
+again with the same answers, then `start`'s dry run.
 
 If `start` stops partway, it says what's already done:
 

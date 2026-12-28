@@ -146,10 +146,11 @@ def bootstrap_log(con, config, *, adapter, create_objects=False, fault=None, ops
         elif info.timeline is not None and not info.created.get("slot"):
             info.warnings.append(adapter.replica.adopted_warning(configured))
     if not catalog:
-        from cdc_flight.core.ops.releases import declare_absent, record_deployed
+        from cdc_flight.core.ops.releases import STAMP, declare_absent, record_deployed
 
         for command, flight_id in flights.items():
-            record_deployed(log.execute, command, flight_id)
+            # deployed() counts only Flights at this package's version: its own levels.
+            record_deployed(log.execute, command, flight_id, STAMP[command])
         for command in absent:
             declare_absent(log.execute, command, "preflight")
     fault("before_register")

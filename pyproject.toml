@@ -1,6 +1,6 @@
 [project]
 name = "motherduck-cdc-flight"
-version = "0.6.1"
+version = "0.7.0"
 description = "Bounded PostgreSQL CDC ingestion into MotherDuck"
 requires-python = ">=3.12"
 license = "Apache-2.0"
@@ -44,7 +44,7 @@ Documentation = "https://github.com/motherduckdb/motherduck-cdc-flight/tree/main
 cdc-flight = "cdc_flight.cli:main"
 cdc-flight-tables = "cdc_flight.core.ops.tables_cli:main"
 cdc-flight-label = "cdc_flight.core.ops.label_cli:main"
-cdc-flight-doctor = "cdc_flight.core.ops.doctor_cli:main"
+cdc-flight-doctor = "cdc_flight.deploy.installation_doctor:main"
 cdc-flight-deploy = "cdc_flight.deploy.main:main"
 
 [dependency-groups]

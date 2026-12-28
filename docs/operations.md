@@ -413,8 +413,8 @@ Each line is one check:
 - **rebuild queue**: the queued, running, waiting and blocked table rebuilds, or that the source doesn't
   use the queue. For a running one, when its Flight run was last heard from and from when another run can
   take it over, read from the source's mirror database (`CDC_MIRROR_DATABASE`, else `<source id>_mirror`).
-- **release levels**: Flights on an older release, and what waits for them
-  ([upgrading.md](upgrading.md)).
+- **release levels**: Flights whose recorded level is behind the release they're deployed at, and
+  what waits for an upgrade ([upgrading.md](upgrading.md)).
 
 A line reads `problem`, `note`, `unchecked` (it couldn't be read) or `ok`. The exit code is 0 when
 there is no `problem` and nothing `unchecked`, 2 with any `problem`, 3 when something is `unchecked`
@@ -423,6 +423,76 @@ and nothing is a `problem`, and 1 when the command couldn't run.
 It doesn't look at PostgreSQL, so its report is as old as each Flight's last run. It doesn't compare
 your deploy file (`cdc-flight-deploy` without `--apply` does) or check that alert channels receive
 messages.
+
+### Several sources at once: `--installation`
+
+```sh
+cdc-flight-doctor --installation installation.toml      # --json for scripts
+```
+
+The file, kept on your machine, says which sources you run together and who runs them:
+
+```toml
+[installation]
+org = "example"                  # your MotherDuck organization's name
+owner = "owner@example.com"      # the MotherDuck user who owns the Flights
+sources = ["orders", "billing"]
+```
+
+`SELECT org_name, username FROM md_user_info()` shows what to put for `org` and `owner`. Optional keys are `region`, `database` and `ops_database`. It holds names only, never a password or
+token; [the installation file's keys](../dev-docs/installation.md#the-descriptor) are all listed there.
+You can also say what there is besides the sources, in `[setup]`, `[notifier]` and `[dive]` tables:
+
+```toml
+[dive]
+mode = "inspect-only"            # or "absent" (there is none), or "managed"
+title = "CDC operations"         # the Dive's title and share, as you deploy it with
+share = "md:_share/cdc_ops/<id>"
+# remove_buttons = ["orders:delete-source"]   # managed only: see below
+
+[notifier]
+mode = "managed"
+file = "notifier.toml"           # your notifier file, beside this one
+```
+
+The command first checks that the token's user, organization and databases are the ones the file
+names, and stops if they aren't. It then runs the checks above for each source, says for each whether
+it is `present`, `absent`, `deleted` or `unknown` (it couldn't be read), and says next to each problem
+what kind of step it needs: `retry` (it may clear on another run), `verification` (check something),
+`incompatible` (releases or versions don't match) or `decision` (you choose what to do).
+
+For each source it also compares the live Flights with what was last deployed (the saved deploy file,
+or the `file` you give under `[source.<id>]` when none was saved), so a change made by hand shows.
+It looks at the "Setup" Flight, the notifier and the Dive when the file marks them `managed` or
+`inspect-only` (for the notifier, give `file` to compare the Flight with it; for the Dive, its `title`
+and `share`): one that isn't there is a problem. It changes nothing. Its
+`--json` output has its own version (`"installation": 1`); the `--source` output is unchanged.
+
+### Preview an upgrade of the installation
+
+```sh
+cdc-flight-deploy upgrade installation.toml      # --json for scripts
+```
+
+This takes the same file and shows what the release you run it from would change: for each source,
+and for the "Setup" Flight, the notifier and the Dive that the file marks `managed`. It only reads.
+**This release has no apply and no resume for it:** apply each part with its own command
+([upgrading](upgrading.md#upgrading-to-a-new-release)). Run it from the installed release, not a
+checkout.
+
+A complete plan ends with an `installation digest`, which stays the same while nothing it covers
+changes; a short fingerprint per part, and one for the installation itself (identity, databases, release,
+what is managed), shows which moved between two plans. Exit
+codes: 0 complete, 2 something is blocked, 3 something couldn't be determined, 1 an error. A blocked or
+unknown plan has no digest and names each cause. Fix them, or take sources out of the file and set the
+shared components you leave for later to `mode = "inspect-only"`.
+
+The plan also names the sources with records that your file doesn't list, and, for each shared part it
+would change, which of them that part serves. They aren't planned, and one added after your review
+changes the digest.
+
+A plan that would take an action button away from the Dive is blocked and names it, such as
+`orders:delete-source`; to accept the loss, set `remove_buttons = ["orders:delete-source"]` in `[dive]`.
 
 ## Deploying
 

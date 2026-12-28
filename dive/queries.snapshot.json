@@ -138,11 +138,12 @@
     "sourcePackages": {
       "columns": [
         "source_id",
+        "command",
         "package",
         "package_version"
       ],
-      "all": "\n  SELECT source_id, max(package) AS package, max(package_version) AS package_version\n  FROM \"ops\".\"main\".\"flights\" WHERE source_id <> '*'\n  GROUP BY source_id ORDER BY source_id",
-      "source": "\n  SELECT source_id, max(package) AS package, max(package_version) AS package_version\n  FROM \"ops\".\"main\".\"flights\" WHERE source_id <> '*' AND source_id = 'phase2'\n  GROUP BY source_id ORDER BY source_id"
+      "all": "\n  SELECT source_id, command, package, package_version\n  FROM \"ops\".\"main\".\"flights\" WHERE source_id <> '*'\n  ORDER BY source_id, command",
+      "source": "\n  SELECT source_id, command, package, package_version\n  FROM \"ops\".\"main\".\"flights\" WHERE source_id <> '*' AND source_id = 'phase2'\n  ORDER BY source_id, command"
     },
     "syncMarks": {
       "columns": [

@@ -107,6 +107,19 @@ class Store:
         values["ca_files"] = json.loads(values["ca_files"] or "{}")
         return Revision(**values)
 
+    def sources(self):
+        """{source id: its latest revision's number} for every source with a saved file, {}
+        when there is no table yet; a failed read raises. Call attach() first. Saved files
+        are what past applies deployed, not a list of installations: a deleted source's
+        rows can outlive it, and a source deployed without cdc_deploy has none."""
+        if not self._has_table():
+            return {}
+        rows = self.con.execute(
+            f"SELECT source_id, max(revision) FROM {self.table} GROUP BY source_id "
+            "ORDER BY source_id"
+        ).fetchall()
+        return dict(rows)
+
     def latest(self, source):
         """The source's latest revision, or None (none stored, or no table yet). Call
         attach() first."""

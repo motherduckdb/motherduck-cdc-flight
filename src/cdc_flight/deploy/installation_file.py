@@ -17,14 +17,20 @@ from cdc_flight.deploy.deploy_flights import PRIVATE_KEY_MARKS, SECRET_LIKE, TOK
 # nothing; ABSENT says there is none. Neither mode, nor INSPECT_ONLY, is ever changed.
 UNSPECIFIED, ABSENT, INSPECT_ONLY, MANAGED = "unspecified", "absent", "inspect-only", "managed"
 MODES = (ABSENT, INSPECT_ONLY, MANAGED)
-OPTIONAL = {"setup": ("visibility",), "notifier": ("file",), "dive": ("title", "share")}
+OPTIONAL = {
+    "setup": ("visibility",),
+    "notifier": ("file",),
+    "dive": ("title", "share", "remove_buttons"),
+}
+# The action Flights the Dive has a button for (deploy_dive.FLIGHT_KINDS).
+ACTIONS = ("table-action", "table-membership", "quarantine", "epoch", "delete-source")
 # What a managed component can't be planned without.
 REQUIRED_WHEN_MANAGED = {"setup": (), "notifier": ("file",), "dive": ("title", "share")}
 KEYS = ("org", "region", "owner", "database", "ops_database", "sources")
 
 
 class DescriptorError(ValueError):
-    """The descriptor is invalid."""
+    """The descriptor (printed as the installation file) is invalid."""
 
 
 @dataclasses.dataclass(frozen=True)
@@ -36,6 +42,8 @@ class Component:
     file: Path | None = dataclasses.field(default=None, repr=False)
     title: str | None = dataclasses.field(default=None, repr=False)
     share: str | None = dataclasses.field(default=None, repr=False)
+    # The Dive's action buttons an upgrade may remove, as "source:command".
+    remove_buttons: tuple = ()
 
 
 @dataclasses.dataclass(frozen=True)
@@ -46,7 +54,7 @@ class Installation:
     region: str | None = None
     database: str = DEFAULT_DATABASE
     ops_database: str = "cdc_ops"
-    # {source id: a source TOML to use when there is no usable stored revision}
+    # {source id: a source TOML to use when there is no stored revision}
     overrides: dict = dataclasses.field(default_factory=dict, repr=False)
     setup: Component = Component()
     notifier: Component = Component()
@@ -59,7 +67,9 @@ def load(path):
     try:
         text = path.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError) as exc:
-        raise DescriptorError(f"could not read the descriptor ({type(exc).__name__})") from None
+        raise DescriptorError(
+            f"could not read the installation file ({type(exc).__name__})"
+        ) from None
     return load_text(text, path.resolve().parent)
 
 
@@ -71,14 +81,14 @@ def load_text(text, base):
             or any(mark in line for mark in PRIVATE_KEY_MARKS)
         ):
             raise DescriptorError(
-                f"line {n} looks like a credential (comments too): the descriptor holds secret "
+                f"line {n} looks like a credential (comments too): the installation file holds secret "
                 "names only, never values"
             )
     try:
         raw = tomllib.loads(text)
     except tomllib.TOMLDecodeError:  # its message can quote the file
-        raise DescriptorError("the descriptor is not valid TOML") from None
-    _table(raw, ("installation", "source", *OPTIONAL), "the descriptor")
+        raise DescriptorError("the installation file is not valid TOML") from None
+    _table(raw, ("installation", "source", *OPTIONAL), "the installation file")
     main = _table(raw.get("installation"), KEYS, "[installation]")
 
     org = _text(main, "org", "[installation]")
@@ -142,11 +152,27 @@ def _component(raw, name, base):
             continue
         if key == "file":
             values[key] = _path(table, key, where, base)
+        elif key == "remove_buttons":
+            values[key] = _buttons(table[key], f"{where} {key}")
         else:
             values[key] = _text(table, key, where)
     if values.get("visibility", VISIBILITIES[0]) not in VISIBILITIES:
         raise DescriptorError(f"{where} visibility must be one of: {', '.join(VISIBILITIES)}")
     return Component(mode, **values)
+
+
+def _buttons(value, where):
+    wrong = DescriptorError(
+        f'{where} must be a list of "source:action", action one of: {", ".join(ACTIONS)}'
+    )
+    if not isinstance(value, list):
+        raise wrong
+    for button in value:
+        source, _, action = button.partition(":") if isinstance(button, str) else ("", "", "")
+        if action not in ACTIONS:
+            raise wrong
+        _name(source, where)
+    return tuple(value)
 
 
 def _table(value, allowed, where):

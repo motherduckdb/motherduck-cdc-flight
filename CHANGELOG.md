@@ -3,7 +3,37 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
-## Unreleased
+## 0.7.0
+
+A minor release for owners with several sources: one command checks them all, another previews their
+upgrade, and the deploy tool can still deploy sources that stay on 0.6.x. There is no new release level, and nothing
+changes on the source database. To upgrade, plan and apply each source, upgrade the org's "Setup" Flight if it
+has one, and redeploy the operations Dive ([docs/upgrading.md](docs/upgrading.md)). The notifier doesn't need a
+redeploy.
+
+- **`cdc-flight-doctor --installation <file>` checks several sources at once.** The installation file is one you
+  write and keep on your machine: your organization, the Flights' owner and the sources you run together, names only,
+  and optionally the "Setup" Flight, the notifier and the Dive. `upgrade` (below) reads the same file. The command
+  checks you're connected as that owner, in that organization, then reports each source and the next step of each
+  problem. It reads only. It compares each source's Flights with what was last
+  deployed, and checks the "Setup" Flight, the notifier and the Dive ([docs/operations.md](docs/operations.md#several-sources-at-once---installation)).
+- **`cdc-flight-deploy upgrade <file>` previews an upgrade of a whole installation.** It shows what this
+  release would change for each source, and for the "Setup" Flight, the notifier and the Dive that the file marks
+  `managed`, with one digest over a complete plan.
+  It also names the sources with records that your file leaves out. A plan that would take an action button away
+  from the Dive is blocked and names it, unless the file's `[dive] remove_buttons` accepts that loss. It changes
+  nothing; there is no apply or resume yet
+  ([docs/operations.md](docs/operations.md#preview-an-upgrade-of-the-installation)).
+- **`cdc-flight-deploy` can deploy a source that stays on 0.6.0 or 0.6.1.** You no longer need that release's own
+  command to change such a source's deploy file. The Flights get that release's settings, defaults and charts
+  ([docs/upgrading.md](docs/upgrading.md#what-a-deploy-command-can-deploy)). `cdc-flight-doctor` now compares a
+  source's release levels with the release it is deployed at.
+- **The operations Dive shows mixed packages.** It compares the package recorded for each of a source's Flights
+  and says **Mixed packages**, with the Flights on each, instead of showing only the highest version. Redeploy the
+  Dive to get it ([docs/dive.md](docs/dive.md#package-version)).
+- **The "Setup" Flight's `start` no longer deploys a draft made for another release.** A draft checked before the
+  Flight was upgraded or rolled back pinned the old release in Flights that expect the new one, so none of them
+  would run. `start` now refuses and says to run `draft` and `check` again.
 
 - **On a source that uses the rebuild queue, a newly added table's first copy isn't lost when storing it fails.** The "add" action records the approval with
   the table, and apply runs retry it for 7 days. "Cancel queued rebuilds" cancels such a copy too. It needs the

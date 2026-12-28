@@ -2,6 +2,7 @@
 a Flight (no Flight command imports this module) with the owner's token.
 
     cdc-flight-doctor --source ID [--database DB] [--ops-database DB] [--json]
+    cdc-flight-doctor --installation FILE [--json]
 
 No PostgreSQL connection and no DSN. Exit 0: nothing wrong; 2: at least one problem; 3: no
 problem found, but something could not be checked; 1: the command could not run."""
@@ -42,14 +43,22 @@ def connect(database, ops_database, mirror_database=None):
             file=sys.stderr,
         )
     if mirror_database:
-        try:  # only a running rebuild's "last heard from" reads it: silent without
-            con.execute(f"ATTACH IF NOT EXISTS 'md:{mirror_database}' AS {quoted(mirror_database)}")
-        except Exception:
-            pass
+        attach_mirror(con, mirror_database)
     return con
 
 
-def main(argv=None):
+def attach_mirror(con, mirror_database):
+    """Only a running rebuild's "last heard from" reads it: silent without."""
+    try:
+        con.execute(f"ATTACH IF NOT EXISTS 'md:{mirror_database}' AS {quoted(mirror_database)}")
+    except Exception:
+        pass
+
+
+def main(argv=None, installation=None, levels_of=None):
+    """`installation(path, as_json)` runs --installation and exits: it needs the deploy code, which
+    core doesn't import, so the command's entry point passes it (deploy/installation_doctor.py);
+    so is `levels_of` (doctor.expected_levels)."""
     parser = Parser(prog="cdc-flight-doctor")
     parser.add_argument("--source", help="the source id (default: CDC_SOURCE_ID)")
     parser.add_argument(
@@ -59,15 +68,25 @@ def main(argv=None):
         "--ops-database", help="the status database (default: CDC_OPS_DATABASE, else cdc_ops)"
     )
     parser.add_argument("--json", action="store_true", help="print JSON")
+    parser.add_argument(
+        "--installation",
+        metavar="FILE",
+        help="check every source of the installation this file selects",
+    )
     args = parser.parse_args(argv)
+    if args.installation is not None:
+        if args.source or args.database or args.ops_database:
+            parser.error("--installation takes no --source, --database or --ops-database")
+        if installation is None:
+            parser.error("--installation needs the cdc-flight-doctor command")
+        installation(args.installation, args.json)
     try:
         source = identifier(args.source or os.getenv("CDC_SOURCE_ID", ""))
         database = identifier(args.database or os.getenv("CDC_DATABASE") or "cdc_internal")
         ops_database = identifier(args.ops_database or os.getenv("CDC_OPS_DATABASE") or "cdc_ops")
     except ValueError as exc:
         raise SystemExit(f"cdc-flight-doctor: {exc}") from None
-    if not (os.getenv("MOTHERDUCK_TOKEN") or os.getenv("motherduck_token")):
-        raise SystemExit("MOTHERDUCK_TOKEN is required; browser login is disabled")
+    require_token()
     try:
         con = connect(database, ops_database, doctor.mirror_database(source))
     except Exception as exc:
@@ -76,17 +95,22 @@ def main(argv=None):
             f"({type(exc).__name__})"
         ) from None
     try:
-        code, out = run(con, source, database, ops_database, args.json)
+        code, out = run(con, source, database, ops_database, args.json, levels_of)
     finally:
         con.close()
     print(out)
     raise SystemExit(code)
 
 
-def run(con, source, database, ops_database, as_json=False):
+def require_token():
+    if not (os.getenv("MOTHERDUCK_TOKEN") or os.getenv("motherduck_token")):
+        raise SystemExit("MOTHERDUCK_TOKEN is required; browser login is disabled")
+
+
+def run(con, source, database, ops_database, as_json=False, levels_of=None):
     """(exit code, the report) on an open connection (tests use a local database)."""
     try:
-        checks = doctor.diagnose(con, source, database, ops_database)
+        checks = doctor.diagnose(con, source, database, ops_database, levels_of)
     except doctor.UnknownSource as exc:
         known = ", ".join(exc.known) or "none"
         raise SystemExit(

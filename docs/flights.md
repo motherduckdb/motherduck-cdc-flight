@@ -16,14 +16,14 @@ it installs:
   commit merged into `main`.
 
 For a published release, check out its tag and build with the same version. For example,
-`git fetch origin --tags && git switch --detach v0.6.1`, then `uv sync --dev` and use
-`--package 0.6.1`.
+`git fetch origin --tags && git switch --detach v0.7.0`, then `uv sync --dev` and use
+`--package 0.7.0`.
 
 ```sh
-git fetch origin --tags && git switch --detach v0.6.1
+git fetch origin --tags && git switch --detach v0.7.0
 uv sync --dev
 for c in preflight ingest apply backfill; do
-  uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.6.1
+  uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.7.0
 done
 ```
 
@@ -533,8 +533,8 @@ own can fetch it, edit it, plan and apply it.
   plans as it did; it writes nothing into a folder that already has those files. It only
   reads: plan and apply the exported deploy file as any other. Rolling back is exporting
   an older revision, then planning and applying it; an older revision keeps its own
-  `package`, and an installed deploy tool deploys only its own release, so run that
-  release's tool or set `package` first.
+  `package`: if the installed deploy tool can't deploy that release
+  ([upgrading.md](upgrading.md#what-a-deploy-command-can-deploy)), run that release's tool or set `package` first.
 
   ```sh
   uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy file shop --out ~/cdc

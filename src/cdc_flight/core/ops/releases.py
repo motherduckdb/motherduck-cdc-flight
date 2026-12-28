@@ -180,9 +180,10 @@ def declare_absent(execute, command, actor):
     )
 
 
-def record_deployed(execute, command, flight_id):
+def record_deployed(execute, command, flight_id, level):
     """The deploy's record (scripts/deploy_flights.py, after a clean read-back): the
-    command's Flight now runs this release, so its level is this code's STAMP, exactly
+    command's Flight now runs the deployed release, whose level for this command is `level`
+    (its manifest; never this code's STAMP, which a newer deploy tool's may exceed), exactly
     as that Flight's first run would record it. A gated feature then activates on the
     deploy instead of waiting for every on-demand Flight to run. An older build's own run
     still records its lower level (a rollback deploy records the lower level too)."""
@@ -193,7 +194,7 @@ def record_deployed(execute, command, flight_id):
         "VALUES (?,?,?,current_timestamp) ON CONFLICT (command) DO UPDATE SET "
         "keyless_guard=excluded.keyless_guard,flight_id=excluded.flight_id,"
         "recorded_at=excluded.recorded_at,not_deployed_by=NULL,not_deployed_at=NULL",
-        [command, STAMP.get(command, KEYLESS_GUARD), flight_id],
+        [command, level, flight_id],
     )
 
 

@@ -5,11 +5,14 @@
     cdc-flight-deploy notifier <notifier>.toml [--apply --expect <digest>]
     cdc-flight-deploy file <source> [--revision N] [--out DIR]
     cdc-flight-deploy setup <action> [--source <id>] ...
+    cdc-flight-deploy upgrade <installation>.toml [--json]
 
 Each subcommand takes exactly its script's flags (scripts/deploy_flights.py, deploy_dive.py,
 deploy_notifier.py) and prints the same plan; `file` prints or writes out a source's deploy
-file saved in cdc_deploy.deploy_files (deploy_file.py). Installed, it deploys only its own release
-(origin.py).
+file saved in cdc_deploy.deploy_files (deploy_file.py); `upgrade` previews an upgrade of
+several sources and the shared components to this release, and changes nothing
+(installation_plan.py). Installed, `flights` deploys this release and the older ones it supports
+(support.py); `dive` and `notifier` deploy this release's own.
 """
 
 import importlib
@@ -23,15 +26,17 @@ COMMANDS = {
     "notifier": ("deploy_notifier", "the notifier"),
     "file": ("deploy_file", "a source's saved deploy file (print or --out)"),
     "setup": ("setup_cli", 'set up a source with the org\'s "Setup" Flight'),
+    "upgrade": ("installation_plan", "preview an upgrade of the whole installation"),
 }
 
 
 def usage():
     lines = [
-        "usage: cdc-flight-deploy {flights,dive,notifier,file,setup} ...",
+        "usage: cdc-flight-deploy {flights,dive,notifier,file,setup,upgrade} ...",
         "",
-        "Plan and apply a source's Flights, the operations Dive or the notifier, or export a "
-        f"source's saved deploy file, from this release ({origin.version()}).",
+        "Plan and apply a source's Flights, the operations Dive or the notifier, export a "
+        "source's saved deploy file, or preview an upgrade of a whole installation, from this "
+        f"release ({origin.version()}).",
         "",
     ]
     lines += [f"  {name:<9} {what}" for name, (_, what) in COMMANDS.items()]

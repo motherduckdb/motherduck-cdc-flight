@@ -401,6 +401,7 @@ The queue's contract is in [backfill.md](backfill.md#the-backfill-queue).
 | Setup's `start` | `test_setup_queue.py` |
 | The `cdc_ops` copy, its alerts and reason codes | `test_ops_queue.py`, `test_alert_view_queue.py`, `test_queue_reasons.py` |
 | Read-only inspection of the Setup and notifier Flights | `test_inspection.py` |
+| The read-only source inventory | `test_source_inventory.py` |
 | Upgrading a busy source to the queue | `test_queue_upgrade.py`, `test_queue_upgrade_append.py` |
 | End to end on a real source | `test_queue_e2e.py` |
 
@@ -409,6 +410,9 @@ The queue's contract is in [backfill.md](backfill.md#the-backfill-queue).
 | Behaviour | Test |
 | -- | -- |
 | The descriptor, its modes and refusals, and the identity check ([installation.md](installation.md)) | `test_installation_file.py` |
+| `cdc-flight-doctor --installation`: the envelope, source states, exit codes, reads only | `test_installation_doctor.py` |
+| An installation upgrade's plan and digest: what moves the digest, when there is none | `test_installation_plan.py` |
+| The Dive inspection: every source's action mappings and inputs, unknown reads, reads only | `test_dive_inspect.py` |
 
 ## Source DDL matrix
 
@@ -440,3 +444,18 @@ row.
 | RENAME TABLE | once every Flight runs a release that follows schema changes, and with table renames `follow` (the default; the deploy file's `[apply] table_renames`, or the table's own setting, which the agent can change): a table renamed within its schema onto a free name has its mirror renamed to match, with no resync. Across schemas, onto a name another table holds, for an insert-only table, with `hold`, or before that release: held (`renamed`); the "Enable" action under the new name relabels it in place. After a rename is followed, the deploy file's `[preflight] tables` still lists the old name: change it to the new one there. Until you do, the "Preflight" Flight reports the old name as `stale` and the new one as `undeclared`, as after the "Enable" action. | `test_follow_rename.py` (followed with no resync, and each refusal), `test_table_hold.py::test_a_rename_holds_then_relabels_in_place_without_a_resync` |
 | DROP + CREATE under the same name | the old table holds (`replaced`); once published, the new one is logged as `unmanaged`; `add-table` adopts it, and its backfill replaces the old mirror under the same name | `test_table_hold.py::test_a_recreated_table_is_adopted_and_replaces_the_old_mirror` |
 | New table | logged as `unmanaged` once published; `add-table`, then backfill | `test_table_hold.py::test_a_new_table_is_added_and_an_unregistered_one_is_refused` |
+
+## Release manifests and the stub contract
+
+`test_release_manifest.py`: the stub template and every bake line are contract 1
+([releases.md](releases.md)), this version has a manifest, committed manifests are frozen, the
+tier table matches them, and `scripts/release_manifest.py` writes once and names what differs.
+The release workflow checks the tag's manifest against the built wheel.
+`test_deploy_release_facts.py`: a deploy of an older release takes its commands, settings,
+defaults, Owner fields and levels from that release's facts; `test_record_releases_writes_the_levels_in_the_sources_change_log`
+fails if the deploy records this code's level instead, per command.
+`test_release_interface.py` (CI's `release-interface` job; skipped without the releases'
+environments): each older release the tool may deploy matches its manifest and accepts the
+stubs this code renders for it.
+`test_inspect_installed.py`: an installed tool inspects a source of any pin without its manifest,
+and refuses to deploy it.

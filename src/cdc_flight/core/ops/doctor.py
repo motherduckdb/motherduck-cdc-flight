@@ -630,46 +630,87 @@ def check_rebuilds(src):
     return [Check("rebuilds", NOTE, f"tables being rebuilt: {listed}", details=active)]
 
 
-def check_releases(src):
+def expected_levels(src, levels_of):
+    """{command: (level, release)} a redeploy of the source's own release would record, from
+    the pin each Flight was last deployed at. `levels_of(package)` gives a release's levels,
+    or None when this tool can't know them (a commit pin, an unknown release): those commands
+    get (None, package). Without `levels_of`, and for a command with no recorded pin, this
+    package's level."""
+    pins = {}
+    if levels_of is not None:
+        pins = {
+            r["command"]: r["package"]
+            for r in src.rows("flights", "command, package")
+            if r["package"]
+        }
+    found = {}
+    for command in releases.LOG_READERS:
+        # One source's Flights deploy from one file: a command with no recorded pin (opted
+        # out, or never registered) has its apply's, else its ingest's.
+        package = pins.get(command) or pins.get("apply") or pins.get("ingest")
+        if package is None:
+            found[command] = (releases.STAMP[command], None)
+            continue
+        levels = levels_of(package)
+        found[command] = (None if levels is None else levels.get(command), package)
+    return found
+
+
+def check_releases(src, levels_of=None):
     rows = read(
         src.con,
         "SELECT command AS c, keyless_guard AS g, not_deployed_by AS n "
         f"FROM {quoted(src.database)}.{quoted(src.source)}.releases",
     )
     by_command = {r["c"]: r for r in rows}
-    old = []
+    expected = expected_levels(src, levels_of)
+    old, unjudged = [], set()
     for command in releases.LOG_READERS:
         row = by_command.get(command)
+        level, package = expected[command]
         if row is None or (row["g"] is None and row["n"] is None):
             old.append(f"{command} (no level recorded)")
-        elif row["g"] is not None and row["g"] < releases.STAMP[command]:
+        elif level is None:
+            unjudged |= {package} if package else set()
+        elif row["g"] is not None and row["g"] < level:
             old.append(f"{command} (level {row['g']})")
-    if not old:
-        return [
-            Check(
-                "release_levels",
-                OK,
-                "every Flight records this package's release level or a newer one",
-            )
-        ]
+    # The source runs a release other than this package's (only known with `levels_of`).
+    other = any(level not in (None, releases.STAMP[c]) for c, (level, _) in expected.items())
     waiting = [name for name, level in FEATURES if not releases.log_readers_at(rows, level)]
-    summary = f"Flights below this package's release level {releases.STAMP['apply']}: " + ", ".join(
-        old
-    )
-    if waiting:
-        summary += ". Not available until they run this release: " + ", ".join(waiting)
+    until = "they are upgraded to this package's release" if other else "they run this release"
+    not_yet = f". Not available until {until}: " + ", ".join(waiting) if waiting else ""
+    whose = "the release they're deployed at" if other else "this package"
+    if old:
+        summary = (
+            "Flights below the level of the release they're deployed at: "
+            if other
+            else f"Flights below this package's release level {releases.STAMP['apply']}: "
+        )
+        summary += ", ".join(old) + not_yet
+        step = (
+            "redeploy this source's Flights (upgrading.md)"
+            if other
+            else "redeploy this source's Flights from this release (upgrading.md)"
+        )
+        return [Check("release_levels", NOTE, summary, step, old)]
+    if unjudged:
+        pins = ", ".join(sorted(p[:12] for p in unjudged))
+        summary = f"release levels not judged: this package doesn't know those of {pins}"
+        return [Check("release_levels", NOTE, summary + not_yet)]
+    if other:
+        summary = f"every Flight records the level of {whose}, or a newer one{not_yet}"
+        step = "upgrade the source (upgrading.md)" if waiting else None
+        return [Check("release_levels", NOTE if waiting else OK, summary, step)]
     return [
         Check(
             "release_levels",
-            NOTE,
-            summary,
-            "redeploy this source's Flights from this release (upgrading.md)",
-            old,
+            OK,
+            "every Flight records this package's release level or a newer one",
         )
     ]
 
 
-def diagnose(con, source, database, ops_database):
+def diagnose(con, source, database, ops_database, levels_of=None):
     """Every check for `source` on an open connection that has both databases."""
     src = Source(con, source, database, ops_database)
     known, deleted, unreadable = known_source(src)
@@ -695,7 +736,7 @@ def diagnose(con, source, database, ops_database):
         ("tables", lambda: check_tables(src)),
         ("rebuilds", lambda: check_rebuilds(src)),
         ("queue", lambda: check_queue(src)),
-        ("release_levels", lambda: check_releases(src)),
+        ("release_levels", lambda: check_releases(src, levels_of)),
     ]
     for check_id, check in wanted:
         try:

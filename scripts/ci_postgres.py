@@ -201,6 +201,7 @@ PARTIAL_PG16_FILES = tuple(
         "pgoutput",
         "pgoutput_fast",
         "protocols",
+        "release_manifest",
         "replica_mode",
         "soft_deletes",
         "spool2",

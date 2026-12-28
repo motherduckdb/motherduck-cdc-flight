@@ -82,6 +82,32 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   once the viewer is known to be the owner. Until it answers, the buttons are disabled and
   the agent guides are hidden (the injected ids may be stale); if the query fails (an ops db without the
   table), the injected ids stand.
+- **A deployed Dive can be inspected without changing it.** `deploy_dive.inspect` returns, as
+  fields, the Dive of a title (its id, owner, whether that is the expected one, description and share), fingerprints of its
+  source and of what this release would deploy, and every action Flight it can run for every
+  source of the status database, the org-wide Setup Flight included: the registry's ids, else
+  the ids injected into the live source and the ones a deploy was given (`--flights`), each
+  with the inputs that Flight declares and how they differ from this release's. It only runs SELECTs, on an already attached database.
+  A Flight id that isn't a UUID reaches no
+  statement. What couldn't be read is unknown, not absent (a live source that can't be read
+  leaves every source's mappings unknown, since it may inject some): an inspection made as anyone but the expected
+  owner doesn't list that owner's Dive. `deploy_dive.problems` turns the result into report lines (`inspection.Problem`, codes starting `dive:`),
+  which name sources and commands, never a share, Flight id or user. `deploy_dive.planned` is the Dive's
+  step of an installation upgrade (`inspection.PlannedStep`): unchanged, update (naming source,
+  description or share), blocked where the deploy would refuse, or unknown. It compares the
+  action buttons shown now with those shown after the upgrade (a source upgraded first shows
+  only what its step registers), blocks on any lost one unless the installation file's
+  `[dive] remove_buttons` names it, and names each in `changes`.
+  The sources the same plan upgrades first don't block on their inputs. No command prints either
+  yet; `--apply` keeps its own
+  checks, which cover the source Flights' rows and `--flights`.
+- **Packages are what the deployment recorded.** `queries.sourcePackages` returns a row per
+  source and command; `release.sourcePackage` compares a source's rows as a set of
+  (package, version): registered, mixed or unknown. A package is never paired with another
+  row's version. Nothing is shown as verified: that needs a projection of a live check, with
+  its time, that the owner authorizes, and none exists. The query reads only columns
+  `cdc_ops.flights` has always had; without the table there is no package line. Live checks
+  and upgrades belong to the owner's CLI, never to a Dive button.
 - **The Setup view reads only public progress.** The Setup Flight is one per org, so its
   registry row in `cdc_ops.flights` has `source_id = '*'`, like the Notifier's. `flightIn`
   finds it there for the `setup` kind, and every list of sources skips `'*'` (`sourceIds`,

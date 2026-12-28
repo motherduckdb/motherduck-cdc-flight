@@ -18,9 +18,12 @@ correctness protocols are in [dev-docs/design.md](dev-docs/design.md).
 - `src/cdc_flight/`: the package every Flight installs (module map below).
 - `src/cdc_flight/deploy/`: the deploy tools (building and deploying Flights, the Dive and the
   notifier, and the Flight Explainer charts), shipped as the `cdc-flight-deploy` command. `origin.py`
-  decides between a checkout (any merged commit or tag) and an installed release (that release only).
-  `installation_file.py` (the installation descriptor) and `installation_identity.py` (is this the
-  connection it describes?) are not used by a command yet ([installation.md](dev-docs/installation.md)).
+  decides between a checkout (any merged commit or tag) and an installed release (that release, and the older ones `support.py` lists).
+  `manifest.py`, `manifests/` and `support.py` record what each release needs from a deploy tool
+  ([dev-docs/releases.md](dev-docs/releases.md)).
+  `installation_file.py` (the installation descriptor), `installation_identity.py` (is this the
+  connection it describes?) and `installation_doctor.py` (`cdc-flight-doctor --installation`, and
+  that command's entry point): [installation.md](dev-docs/installation.md).
 - `scripts/`: the deploy tools' checkout form (`build_flight.py`, `deploy_flights.py`,
   `deploy_dive.py`, `deploy_notifier.py`: shims over `cdc_flight.deploy`), `dive_preview.py`, package
   checks and performance tools (`scripts/perf/`).
@@ -168,10 +171,16 @@ It uses PyPI's trusted publishing (OIDC), so no token is stored anywhere.
    [CHANGELOG.md](CHANGELOG.md). Merge it. A release candidate is `X.Y.ZrcN`, spelled exactly
    so (PEP 440's canonical form, as in `0.3.0rc1`, never `0.3.0-rc1` or `0.3.0RC1`): the
    workflow compares the tag with this string, and the deploy tools accept only that form.
+   In the same PR, write the release's manifest with
+   `.venv/bin/python scripts/release_manifest.py write X.Y.Z`, add its hash to `FROZEN` in
+   `tests/test_release_manifest.py`, and add it to the tier table in
+   `src/cdc_flight/deploy/support.py` ([dev-docs/releases.md](dev-docs/releases.md)), keeping the
+   owners' table in `docs/upgrading.md` in step with it.
 2. **Tag the merge commit** on `main` and push the tag:
    `git tag -a vX.Y.Z -m "vX.Y.Z" <merge commit>` then `git push origin vX.Y.Z`.
 3. **The workflow builds** the wheel and sdist with uv, runs `twine check --strict`, and refuses a
-   tag that isn't `v` + the version or isn't on a commit merged into `main`.
+   tag that isn't `v` + the version or isn't on a commit merged into `main`, or whose release
+   manifest doesn't match the built wheel.
 4. **Approve the publish.** The `pypi` job waits on the `pypi` environment's required reviewer.
    It publishes with attestations.
 5. **Check** <https://pypi.org/project/motherduck-cdc-flight/> shows X.Y.Z.

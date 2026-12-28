@@ -7,8 +7,9 @@ source file). To move a source to a new release:
 
 1. **Read what changed:** the release's section in [CHANGELOG.md](../CHANGELOG.md), and the sections
    below for any step a release needs before or after it.
-2. **Use the release's deploy command.** Each release ships its own `cdc-flight-deploy`, which deploys
-   that release only. No checkout is needed: run it with
+2. **Use the release's deploy command.** Each release ships its own `cdc-flight-deploy`; which other
+   releases' Flights it can also deploy is in [What a deploy command can deploy](#what-a-deploy-command-can-deploy).
+   The Dive, the notifier and the "Setup" Flight it deploys are always its own. No checkout is needed: run it with
    `uvx --env-file .env --from motherduck-cdc-flight==X.Y.Z cdc-flight-deploy …`
    (the token, `motherduck_token`, comes from `.env`), or install it (`pip install -U
    motherduck-cdc-flight==X.Y.Z`) and run `cdc-flight-deploy …`. Below, `cdc-flight-deploy` is either
@@ -33,6 +34,11 @@ source file). To move a source to a new release:
 7. **Check the next scheduled run:** its log shows `+ motherduck-cdc-flight==X.Y.Z` and
    `version_check ok version=X.Y.Z`, and the Dive shows the source healthy.
 
+**Previewing several sources at once.** With the new release, `cdc-flight-deploy upgrade
+installation.toml` shows what it would change for the whole installation
+([operations.md](operations.md#preview-an-upgrade-of-the-installation)). It only plans: apply and
+resume are not in this release, so apply with the steps above.
+
 **Rolling back** is the same steps with the earlier release, within the limits below: stores only gain
 tables and columns, so earlier code keeps working except where a section says otherwise. A release
 before 0.3.0 has no `cdc-flight-deploy`: deploy it from a checkout of its tag
@@ -43,9 +49,38 @@ up to 0.3.0 are named `motherduck-pg-cdc-flight`: roll back to one with
 **A commit pin** (`package = "<SHA>"`) always needs a checkout of that commit and the `scripts/`
 form; `cdc-flight-deploy` refuses it.
 
+## What a deploy command can deploy
+
+`cdc-flight-deploy flights` looks at the `package` your source file pins:
+
+| `package` | What the command does |
+| --- | --- |
+| its own release | deploys it |
+| `0.6.1` or `0.6.0` | deploys that release's Flights, with that release's settings, defaults and Flight charts, and records that release's level. A setting the release doesn't have is refused by name |
+| `0.5.3` | refuses to deploy it: set `package` to the command's own release to upgrade, or run 0.5.3's command to change its Flights as they are |
+| any other release, older or newer | refuses: run that release's command |
+
+Each refusal prints the command to run.
+
 ## Notes for specific releases
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
+
+### Upgrading to 0.7.0
+
+From 0.6.0 or 0.6.1. Sources can be upgraded one at a time, in any order and with nothing paused: there is no new
+release level, and nothing changes on the source database. You don't have to upgrade every source: 0.7.0's
+`cdc-flight-deploy` still deploys one that stays on 0.6.x ([what it can deploy](#what-a-deploy-command-can-deploy)).
+From 0.5.3, follow the 0.6.0 steps below with this release's `cdc-flight-deploy`.
+
+1. **Plan and apply each source** with this release's `cdc-flight-deploy`.
+2. **Upgrade the org's "Setup" Flight,** if it has one, with `cdc-flight-deploy setup bootstrap`. It now refuses to
+   start a draft made for another release: after the upgrade, run `draft` and `check` again for a source you
+   haven't started.
+3. **Redeploy the operations Dive** (`cdc-flight-deploy dive --share md:_share/cdc_ops/<id> --expect-user <owner>
+   --apply`). It now says **Mixed packages** when a source's Flights don't all record the same release.
+
+The notifier doesn't change: don't redeploy it.
 
 ### Upgrading to 0.6.1
 

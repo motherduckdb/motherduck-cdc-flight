@@ -262,6 +262,69 @@ def test_release_levels_name_what_waits(db):
     assert "soft deletes" in found.summary
 
 
+def pinned(db, package):
+    """The registry's pin of every deployed Flight."""
+    db.con.execute("UPDATE cdc_ops.main.flights SET package = ?", [package])
+
+
+def levels_of(package):
+    older = {c: releases.STAMP[c] - 2 for c in releases.LOG_READERS}
+    return {"1.0.0": older, "1.1.0": dict(releases.STAMP)}.get(package)
+
+
+def checked(db):
+    [found] = [c for c in doctor.check_releases(source_of(db), levels_of)]
+    return found
+
+
+def source_of(db):
+    return doctor.Source(db.con, "s", "cdc_internal", "cdc_ops")
+
+
+def test_release_levels_are_compared_with_the_deployed_releases(db):
+    healthy(db)
+    pinned(db, "1.0.0")
+    older = releases.STAMP["apply"] - 2
+    db.con.execute("UPDATE cdc_internal.s.releases SET keyless_guard = ?", [older])
+    found = checked(db)
+    # What that release records: not behind, though below this package's level.
+    assert "level of the release they're deployed at, or a newer one" in found.summary
+    db.con.execute(
+        "UPDATE cdc_internal.s.releases SET keyless_guard = ? WHERE command = 'apply'", [older - 1]
+    )
+    found = checked(db)
+    assert found.state == doctor.NOTE and found.details == [f"apply (level {older - 1})"]
+    assert found.summary.startswith("Flights below the level of the release they're deployed at")
+    pinned(db, "1.1.0")
+    assert f"apply (level {older - 1})" in checked(db).details and len(checked(db).details) > 1
+
+
+def test_a_release_it_cannot_know_is_not_judged_and_a_missing_level_still_shows(db):
+    healthy(db)
+    pinned(db, "0123456789abcdef0123456789abcdef01234567")
+    db.con.execute("UPDATE cdc_internal.s.releases SET keyless_guard = 1")
+    found = checked(db)
+    assert found.state == doctor.NOTE and found.details == []
+    assert found.summary.startswith(
+        "release levels not judged: this package doesn't know those of 0123456789ab."
+    )
+    db.con.execute("DELETE FROM cdc_internal.s.releases WHERE command = 'apply'")
+    assert checked(db).details == ["apply (no level recorded)"]
+
+
+def test_an_older_release_says_what_waits_for_an_upgrade(db, monkeypatch):
+    healthy(db)
+    pinned(db, "1.0.0")
+    level = releases.STAMP["apply"] - 2
+    db.con.execute("UPDATE cdc_internal.s.releases SET keyless_guard = ?", [level])
+    monkeypatch.setattr(doctor, "FEATURES", (("a newer thing", level + 1),))
+    found = checked(db)
+    assert found.state == doctor.NOTE and found.summary.endswith(
+        "until they are upgraded to this package's release: a newer thing"
+    )
+    assert found.next_step == "upgrade the source (upgrading.md)"
+
+
 def test_an_older_view_and_no_view_are_unchecked(db, monkeypatch):
     healthy(db)
     monkeypatch.setattr(alert_view, "VERSION", alert_view.VERSION + 1)

@@ -1,5 +1,5 @@
 """cdc-flight-deploy from an installed release (cdc_flight/deploy/origin.py): the built wheel,
-unpacked as an index install would leave it (no direct_url.json), deploys only its own release,
+unpacked as an index install would leave it (no direct_url.json), deploys only the releases support.py allows,
 and builds exactly what the checkout builds (charts, notifier, Dive, plan digest)."""
 
 import json
@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from cdc_flight.deploy import build_notifier, origin
+from cdc_flight.deploy import build_notifier, origin, support
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tests"))
@@ -96,12 +96,13 @@ def test_the_installed_copy_is_installed_mode_and_what_imports(installed, tmp_pa
     assert f"from this release ({VERSION})" in found["usage"]
 
 
-def test_installed_mode_deploys_only_its_own_release(installed, tmp_path):
+def test_installed_mode_deploys_the_releases_it_supports(installed, tmp_path):
+    older = sorted(r for r, tier in support.TIERS.items() if tier == support.DEPLOY)
     found = probe(
         installed,
         "from cdc_flight.deploy import origin\n"
         "out = {}\n"
-        f"for package in ({VERSION!r}, '0.0.9', {t.SHA!r}):\n"
+        f"for package in ({VERSION!r}, *{older!r}, '0.5.3', '0.0.9', {t.SHA!r}):\n"
         "    try:\n"
         "        out[package] = origin.release(package, 'shop.toml')\n"
         "    except origin.OriginError as exc:\n"
@@ -109,10 +110,16 @@ def test_installed_mode_deploys_only_its_own_release(installed, tmp_path):
         "print(json.dumps(out))\n",
         tmp_path,
     )
-    assert found[VERSION] == VERSION
+    assert [found[r] for r in (VERSION, *older)] == [VERSION, *older]
+    assert found["0.5.3"] == (
+        f'refused: shop.toml pins package = "0.5.3", and cdc-flight-deploy {VERSION} can inspect '
+        "release 0.5.3 and upgrade from it, but not deploy it. "
+        f'Set package = "{VERSION}", or run release 0.5.3\'s command: '
+        "uvx --from motherduck-cdc-flight==0.5.3 cdc-flight-deploy flights shop.toml"
+    )
     assert found["0.0.9"] == (
-        f'refused: this is cdc-flight-deploy {VERSION}, but shop.toml pins package = "0.0.9". '
-        f'Set package = "{VERSION}", or run release 0.0.9\'s command: '
+        f'refused: shop.toml pins package = "0.0.9", and cdc-flight-deploy {VERSION} doesn\'t '
+        f'know release 0.0.9. Set package = "{VERSION}", or run release 0.0.9\'s command: '
         # 0.0.9 predates the rename: its command is under the former name.
         "uvx --from motherduck-pg-cdc-flight==0.0.9 cdc-flight-deploy flights shop.toml"
     )
@@ -240,7 +247,7 @@ def test_the_console_script_dispatches_each_subcommand(capsys):
     from cdc_flight.deploy import main
 
     assert main.main([]) == 2
-    assert "{flights,dive,notifier,file,setup}" in capsys.readouterr().out
+    assert "{flights,dive,notifier,file,setup,upgrade}" in capsys.readouterr().out
     assert main.main(["deploy"]) == 2
     assert "unknown command 'deploy'" in capsys.readouterr().err
     for name in main.COMMANDS:
@@ -267,7 +274,7 @@ def test_installed_mode_takes_a_release_candidate_as_a_release(monkeypatch):
     monkeypatch.setattr(origin, "installed_version", lambda: "0.3.0rc1")
     assert origin.release("0.3.0rc1", "shop.toml") == "0.3.0rc1"
     with pytest.raises(
-        origin.OriginError, match='pins package = "0.3.0". Set package = "0.3.0rc1"'
+        origin.OriginError, match='pins package = "0.3.0".*Set package = "0.3.0rc1"'
     ):
         origin.release("0.3.0", "shop.toml")
     monkeypatch.setattr(origin, "installed_version", lambda: "0.3.0")

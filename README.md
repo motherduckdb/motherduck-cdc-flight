@@ -37,18 +37,21 @@ ingest, apply and backfill Flights (secret, config, schedules, chaining and size
 recommended for ingest and apply), see [docs/flights.md](docs/flights.md):
 
 For a published release, check out its tag and build with the same version. For example,
-`git fetch origin --tags && git switch --detach v0.6.1`, then `uv sync --dev` and use
-`--package 0.6.1`.
+`git fetch origin --tags && git switch --detach v0.7.0`, then `uv sync --dev` and use
+`--package 0.7.0`.
 
 ```sh
-git fetch origin --tags && git switch --detach v0.6.1
+git fetch origin --tags && git switch --detach v0.7.0
 uv sync --dev
-for c in preflight ingest apply backfill; do uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.6.1; done
+for c in preflight ingest apply backfill; do uv run python scripts/build_flight.py $c artifacts/${c}_flight.py --package 0.7.0; done
 ```
 
 For a remote source, add `--pg-ca rds-global` to the PostgreSQL Flights (preflight, ingest, backfill) to force `verify-full`
 TLS; see [PostgreSQL TLS](docs/flights.md#postgresql-tls-verify-full). To move a source to a new release, see
-[upgrading](docs/upgrading.md#upgrading-to-a-new-release).
+[upgrading](docs/upgrading.md#upgrading-to-a-new-release). `cdc-flight-deploy upgrade <installation file>`
+([operations](docs/operations.md#preview-an-upgrade-of-the-installation)) previews an upgrade of several
+sources and the shared Flights and Dive at once. It changes nothing; there is no apply or resume for it in
+this release.
 
 ## License
 
