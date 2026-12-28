@@ -35,7 +35,7 @@ ADAPTERS = {
 class Env:
     """What the components write through, and how they wait."""
 
-    md: object
+    motherduck: object
     store: object
     installation: object
     clock: object = time.monotonic
@@ -81,7 +81,7 @@ class Source(Component):
         first, later = transitions.waited_for(self._gates())
         self._wait(journal, first)
         source_adapter.apply(
-            guard(self.env.md),
+            guard(self.env.motherduck),
             guard(self.env.store),
             self.approved,
             _BeforeReleases(journal, lambda: self._wait(journal, later)),
@@ -96,7 +96,7 @@ class Source(Component):
             step = self.approved.steps.get(command)
             if not (step and step["flight_id"]):
                 continue
-            current = self.env.md.state(step["flight_id"])[0]["current_version"]
+            current = self.env.motherduck.state(step["flight_id"])[0]["current_version"]
             waiting = step["action"] == "update" and current == step["version"]
             out[step["flight_id"]] = None if waiting else current
         return out
@@ -107,7 +107,7 @@ class Source(Component):
             return
         try:
             transitions.wait_for_old_runs(
-                self.env.md.runs,
+                self.env.motherduck.runs,
                 flights,
                 clock=self.env.clock,
                 sleep=self.env.sleep,
@@ -136,19 +136,19 @@ class _BeforeReleases:
 class Setup(Component):
     def _apply(self, journal, guard):
         dive = self.env.installation.dive
-        setup_adapter.apply(guard(self.env.md), self.approved, journal, dive, guard=guard)
+        setup_adapter.apply(guard(self.env.motherduck), self.approved, journal, dive, guard=guard)
 
 
 class Notifier(Component):
     def _apply(self, journal, guard):
         nf = deploy_notifier.load(self.env.installation.notifier.file)
-        notifier_adapter.apply(guard(self.env.md), self.approved, journal, nf)
+        notifier_adapter.apply(guard(self.env.motherduck), self.approved, journal, nf)
 
 
 class Dive(Component):
     def _apply(self, journal, guard):
         dive, owner = self.env.installation.dive, self.env.installation.owner
-        md = guard(self.env.md)
+        md = guard(self.env.motherduck)
         dive_adapter.apply(md, self.approved, journal, dive, owner, guard=guard)
 
 
@@ -199,7 +199,7 @@ def build(con, installation, version, **waiting):
     A part the plan doesn't update gets no component. An unapprovable plan has none."""
     identity = installation_identity.check(con, installation)
     env = Env(deploy_flights.MD(con), deploy_store.Store(con), installation, **waiting)
-    md, store = env.md, env.store
+    md, store = env.motherduck, env.store
     sources, registers, unselected = installation_plan.source_steps(
         md, store, installation, version
     )
