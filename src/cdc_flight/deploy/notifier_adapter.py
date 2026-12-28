@@ -35,11 +35,13 @@ class Planned:
     """What the upgrade's preview shows of the notifier step. `step`: deploy_notifier.planned()'s,
     made BLOCKED where its apply would refuse, and "update" while `registry` is true. `registry`:
     the notifier's row or the alert settings will be written. `alerts`: the file's alert lines,
-    which that write makes every source's defaults."""
+    which that write makes every source's defaults. `schedule_off`: the live Flight's schedule is
+    off, and the upgrade leaves it off."""
 
     step: inspection.PlannedStep
     registry: bool = False
     alerts: tuple = ()
+    schedule_off: bool = False
 
 
 @dataclasses.dataclass(frozen=True)
@@ -51,6 +53,8 @@ class Approval:
     before: dict  # the Flight's {version, fingerprint} as approved
     package: str  # the registry row's: "notifier:<build digest>"
     registry: str  # fingerprint of the notifier's row and the '*' alert settings
+    alerts: str  # fingerprint of the file's alert settings, which the apply writes
+    schedule_off: bool  # the schedule was off: the apply neither turns it on nor off
 
 
 def _package():
@@ -95,6 +99,17 @@ def _recorded(md, nf, flight_id):
     return _hash(_rows(md)) == _hash(([wanted], _alerts(nf.alerts)))
 
 
+def _differences(nf, now, schedule_off):
+    """The fields an upgrade would update: never the schedule of a Flight whose schedule is off
+    (deploy_notifier's own apply turns it on)."""
+    fields = df.differences(dn.desired(nf), now)
+    return [f for f in fields if not (schedule_off and f == "schedule")]
+
+
+def _schedule_off(md, flight_id):
+    return df.observed(*md.state(flight_id))["schedule"] is None
+
+
 def _refusals(md, nf):
     """Why `deploy_notifier.main` would refuse this file before planning anything."""
     if nf.database != OPS_DATABASE:
@@ -117,6 +132,11 @@ def _step(md, nf):
     if step.action == "create":
         reason = "no notifier Flight was found, and an upgrade creates none"
         return dataclasses.replace(step, action=inspection.BLOCKED, reason=reason)
+    recorded = [r["flight_id"] for r in _rows(md)[0]]
+    if step.id and recorded and recorded != [step.id]:
+        # Source Flights start the recorded id: recording this one wouldn't change what they do.
+        reason = "cdc_ops records another notifier Flight than the one found"
+        return dataclasses.replace(step, action=inspection.BLOCKED, reason=reason)
     return step
 
 
@@ -126,6 +146,11 @@ def planned(md, nf):
         step = _step(md, nf)
         if step.action not in (inspection.UPDATE, inspection.UNCHANGED):
             return Planned(step)
+        off = _schedule_off(md, step.id)
+        if off:
+            changes = tuple(c for c in step.changes if c != "schedule")
+            action = inspection.UPDATE if changes else inspection.UNCHANGED
+            step = dataclasses.replace(step, action=action, changes=changes)
         # An update moves the Flight's version, which the row records.
         registry = step.action == inspection.UPDATE or not _recorded(md, nf, step.id)
     except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
@@ -133,7 +158,7 @@ def planned(md, nf):
         return Planned(inspection.PlannedStep(inspection.UNKNOWN, reason))
     if registry:
         step = dataclasses.replace(step, action=inspection.UPDATE)
-    return Planned(step, registry, tuple(df.alert_lines(nf.alerts)))
+    return Planned(step, registry, tuple(df.alert_lines(nf.alerts)), off)
 
 
 def approve(md, nf):
@@ -150,6 +175,8 @@ def approve(md, nf):
         before=dict(step.before),
         package=_package(),
         registry=_hash(_rows(md)),
+        alerts=_hash(_alerts(nf.alerts)),
+        schedule_off=_schedule_off(md, step.id),
     )
 
 
@@ -163,11 +190,13 @@ def _flight(md, approval, nf):
         return CONFLICT, "it's another Flight than the approved one"
     if step.content != approval.content or _package() != approval.package:
         return CONFLICT, "this tool or the file would deploy something else than was approved"
+    if _hash(_alerts(nf.alerts)) != approval.alerts:
+        return CONFLICT, "the file's alert settings aren't the approved ones"
     summary, live = md.state(step.id)
     if str(summary.get("status", "ACTIVE")) != "ACTIVE":
         return CONFLICT, "the notifier Flight isn't ACTIVE"
     now = df.observed(summary, live)
-    if not df.differences(dn.desired(nf), now):
+    if not _differences(nf, now, approval.schedule_off):
         return DONE, None
     if inspection.before(summary, now) == approval.before:
         return TODO, None
@@ -220,7 +249,7 @@ def _apply(md, approval, journal, nf):
     def update():
         desired = dn.desired(nf)
         summary, live = md.state(approval.flight_id)
-        fields = df.differences(desired, df.observed(summary, live))
+        fields = _differences(nf, df.observed(summary, live), approval.schedule_off)
         md.update(approval.flight_id, desired, fields)
 
     if flight.state == TODO and _write(journal, flight, lambda: _flight(md, approval, nf), update):

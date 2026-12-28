@@ -354,3 +354,56 @@ def test_the_row_is_to_do_while_the_flight_is(md, tmp_path, nf):
     other = load(tmp_path, FILE.replace("digest_hour_utc = 7", "digest_hour_utc = 3"))
     approval = na.approve(md, other)
     assert states(na.compare(md, approval, other)) == dict(flight="todo", registry="todo")
+
+
+def test_alert_settings_edited_in_the_file_after_approval_are_not_written(md, tmp_path, nf):
+    approval = na.approve(md, nf)
+    other = load(tmp_path, FILE.replace("threshold = 30", "threshold = 30000"))
+    with pytest.raises(na.Stopped, match="alert settings aren't the approved"):
+        na.apply(md, approval, Journal(), other)
+    assert md.writes == []
+
+
+def disable(md):
+    md.flights_[md.fid]["summary"]["schedule_status"] = "DISABLED"
+
+
+def schedule(md):
+    return md.flights_[md.fid]["summary"]["schedule_status"]
+
+
+def test_a_schedule_that_is_off_stays_off(md, nf):
+    disable(md)
+    plan = na.planned(md, nf)
+    assert plan.schedule_off and "schedule" not in plan.step.changes
+    result = na.apply(md, na.approve(md, nf), Journal(), nf)
+    assert states(result.phases) == dict(flight="done", registry="done")
+    assert schedule(md) == "DISABLED" and md.writes == ["update", "registry", "view"]
+    again = na.planned(md, nf)
+    assert again.step.action == "unchanged" and again.schedule_off and not again.registry
+
+
+def test_a_schedule_turned_off_after_approval_is_a_conflict(md, nf):
+    approval = na.approve(md, nf)
+    disable(md)
+    with pytest.raises(na.Stopped, match="neither as before nor as approved"):
+        na.apply(md, approval, Journal(), nf)
+    assert md.writes == [] and schedule(md) == "DISABLED"
+
+
+def test_a_schedule_turned_off_after_the_update_stays_off_on_a_resume(md, nf):
+    approval = na.approve(md, nf)
+    md.fail = ("registry", "before")
+    with pytest.raises(na.Stopped):
+        na.apply(md, approval, Journal(), nf)
+    disable(md)
+    with pytest.raises(na.Stopped, match="neither as before nor as approved"):
+        na.apply(md, approval, Journal(), nf)
+    assert md.writes == ["update"] and schedule(md) == "DISABLED"
+
+
+def test_a_row_naming_another_flight_than_the_one_found_blocks(md, nf):
+    md.con.execute("UPDATE cdc_ops.main.flights SET flight_id = 'gone' WHERE command = 'notify'")
+    assert na.planned(md, nf).step.action == "blocked"
+    with pytest.raises(na.Refused, match="records another notifier Flight"):
+        na.approve(md, nf)
