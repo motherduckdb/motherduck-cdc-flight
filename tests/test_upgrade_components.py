@@ -46,7 +46,7 @@ class Both(Con):
         self.dive.flights = {}
 
     def execute(self, sql, params=()):
-        if "count(*) FROM MD_LIST_D" in sql:
+        if "MD_" not in sql or "count(*) FROM MD_LIST_D" in sql:
             return super().execute(sql, params)
         self.ran.append(sql)
         return self.dive.execute(sql, list(params or ()))
@@ -63,7 +63,6 @@ def md(tmp_path, monkeypatch):
     deploy_dive.create_schema(built.con.real, "cdc_ops")
     monkeypatch.setattr(installation_identity, "check", lambda con, installation: IDENTITY)
     monkeypatch.setattr(uc.deploy_flights, "MD", lambda con: built)
-    monkeypatch.setattr(uc.deploy_store, "Store", lambda con: None)
     monkeypatch.setattr(plans, "source_steps", lambda *args: ([], {}, ()))
     return built
 
