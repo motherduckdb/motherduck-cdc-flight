@@ -5,7 +5,10 @@ import pytest
 from test_backfill_queue import ask, outcomes, store  # noqa: F401 (fixture)
 
 from cdc_flight.core.backfill import intents, queue, wake
+from cdc_flight.core.log import retention_common
+from cdc_flight.core.ops import releases
 from cdc_flight.core.ops.releases import FIRST_COPY_INTENT, STAMP
+from cdc_flight.deploy import manifest
 
 
 @pytest.fixture
@@ -213,3 +216,26 @@ def test_one_failing_intent_does_not_hold_back_the_next(approved, monkeypatch):
     monkeypatch.setattr(queue, "enqueue", failing)
     wake.replay_intents(approved, "log", "src")
     assert [row[1] for row in states(approved)] == ["pending", "queued"]
+
+
+def test_a_rollback_to_0_7_0_closes_the_gate_and_keeps_the_intents(approved):
+    """A 0.7.0 deploy records 0.7.0's level (its manifest's, whichever tool deploys it) over this
+    one: nothing is replayed, the intent stays, and upgrading again replays it."""
+    older = manifest.load("0.7.0")["levels"]
+    assert set(older.values()) == {FIRST_COPY_INTENT - 1}
+    approved.execute("DROP TABLE {s}releases")
+    approved.execute(retention_common.TABLES["releases"])
+    for command, level in STAMP.items():
+        releases.record_deployed(approved.execute, command, "f", level)
+    assert intents.ready(approved.execute)
+
+    for command, level in older.items():
+        releases.record_deployed(approved.execute, command, "f", level)
+    assert not intents.ready(approved.execute)
+    replay(approved)
+    assert [row[1] for row in states(approved)] == ["pending"]
+
+    for command, level in STAMP.items():
+        releases.record_deployed(approved.execute, command, "f", level)
+    replay(approved)
+    assert [row[1] for row in states(approved)] == ["queued"]
