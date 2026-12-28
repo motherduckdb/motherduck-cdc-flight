@@ -3,7 +3,7 @@
 import pytest
 
 from cdc_flight.core.ops import releases
-from cdc_flight.deploy import manifest, support
+from cdc_flight.deploy import manifest, origin, support
 from cdc_flight.deploy import transitions as tr
 from cdc_flight.deploy import upgrade_apply as ua
 
@@ -23,9 +23,14 @@ def test_every_origin_is_an_older_release_this_tool_can_still_deploy():
         assert number(origin) <= number(own)
 
 
-@pytest.mark.parametrize("origin", [*tr.ORIGINS, "9.9.9"])
-def test_a_supported_origin_upgrades_to_the_tools_release(origin):
-    tr.check(origin, "9.9.9", "9.9.9")
+def test_a_release_cannot_forget_to_list_the_one_before_it():
+    deployable = {r for r, tier in support.TIERS.items() if tier == support.DEPLOY}
+    assert deployable - {origin.version()} <= set(tr.ORIGINS)
+
+
+@pytest.mark.parametrize("start", [*tr.ORIGINS, "9.9.9"])
+def test_a_supported_origin_upgrades_to_the_tools_release(start):
+    tr.check(start, "9.9.9", "9.9.9")
 
 
 @pytest.mark.parametrize(
