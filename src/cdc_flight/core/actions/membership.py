@@ -29,6 +29,7 @@ import json
 from dataclasses import dataclass, field, replace
 
 from cdc_flight.core.actions.action_types import Refused
+from cdc_flight.core.backfill import intents
 from cdc_flight.core.backfill import lifecycle_commands as lc
 from cdc_flight.core.errors import PreflightError
 from cdc_flight.core.log.ingest_common import append_refusal
@@ -177,6 +178,7 @@ def remove_table(
                 if consume is not None:
                     consume(observed)
                 _release_pins(log, [relation_id])
+                _drop_intents(log, [relation_id], "removed")
                 log.execute(
                     "UPDATE {s}tables SET held_reason='removed',held_detail=?,"
                     "held_since=coalesce(held_since,current_timestamp),"
@@ -237,6 +239,7 @@ def add_table(
     consume=None,
     wait=0,
     exclude=(),
+    intent=None,
     adapter,
 ):
     """As remove_table: `check` before any write (the relabel's mirror rename included),
@@ -247,7 +250,11 @@ def add_table(
 
     `mode="append"`: insert-only capture of a keyless table (`ignore_deletes` only
     there): registered with no key, never backfilled; its mirror starts from the log
-    (table-action start-from-log). Checked in the order the owner fixes things
+    (table-action start-from-log).
+
+    `intent`: (operation_id, actor) of an approval that promised a keyed table its first
+    copy; recorded with the registration once the source's Flights know intents
+    (backfill.intents). Checked in the order the owner fixes things
     (_append_refusal), the version stamps last."""
     schema, name = table_name(table)
     if mode not in MODES:
@@ -385,12 +392,18 @@ def add_table(
 
                 with log.transaction():
                     ensure_objects(log.execute)  # add-only DDL, before the guarded write
+            record = intent is not None and intents.ready(log.execute)
+            if record:
+                with log.transaction():
+                    intents.ensure(log.execute)
             with log.transaction():
                 log.guard()
                 _require_boundary(log)
                 if consume is not None:
                     consume(observed)
                 _add(log, relation_id, schema, name, keys, row, current, retire)
+                if record:
+                    intents.record(log.execute, intent[0], relation_id, intent[1])
                 if exclusion is not None:  # with the registration: before any capture
                     log.execute(
                         "UPDATE {s}tables SET excluded_columns=?,exclusion_baseline=?,"
@@ -510,6 +523,7 @@ def _add_append(
             log.activate_member(
                 oid, schema, name, "[]", current, append=True, ignore_deletes=ignore_deletes
             )
+            _drop_intents(log, [oid], "added again")
             # A removed same-name table: retired for this one, as a keyed add does.
             log.execute(
                 "UPDATE {s}tables SET retired_by=? WHERE schema_name=? AND table_name=? "
@@ -531,8 +545,18 @@ def _add_append(
     )
 
 
+def _drop_intents(log, relation_ids, reason):
+    """A remove or an add ends what was approved for the relation before it (backfill.intents)."""
+    if not intents.exists(log.execute, log.config.database, log.config.source_id):
+        return
+    for relation_id in relation_ids:
+        if relation_id is not None:
+            intents.obsolete(log.execute, relation_id, reason, "membership")
+
+
 def _add(log, relation_id, schema, name, keys, row, current, retire):
     """add-table's registry writes, inside its guarded transaction."""
+    _drop_intents(log, [relation_id, retire], "added again")
     if retire is not None:
         _release_pins(log, [retire])
         log.execute(

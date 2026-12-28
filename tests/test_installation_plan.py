@@ -14,6 +14,7 @@ from cdc_flight.deploy import (
     deploy_dive,
     deploy_notifier,
     inspection,
+    installation_doctor,
     installation_file,
     installation_identity,
     setup_flight,
@@ -320,3 +321,25 @@ def test_a_shared_change_names_the_unlisted_sources_it_reaches(tmp_path):
     same = [("notifier", "managed", dataclasses.replace(step, action="unchanged"), {})]
     out = plans.assemble(IDENTITY, installation(tmp_path), "1.2.3", [("s", STEP, {})], same)
     assert "reaches sources" not in plans.as_text(out)
+
+
+def test_another_operations_database_is_said_to_be_the_reason(world, tmp_path):
+    """0.7.0 read the other database and called a deployed source unrecorded, advising a
+    deploy, which writes cdc_ops."""
+    world.con.execute("ATTACH ':memory:' AS other_ops")
+    extra = 'ops_database = "other_ops"\n'
+    out = planned(world, tmp_path, extra)
+    (source,) = out["sources"]
+    assert source["action"] == "blocked" and plans.exit_code(out) == 2 and out["digest"] is None
+    assert "record in cdc_ops only" in source["reason"]
+    assert "registry doesn't name" not in plans.as_text(out)
+    text = FILE_TEXT.replace('["s"]', '["shop"]').split("[source.s]")[0]
+    found = installation_file.load_text(text + extra, str(tmp_path))
+    report = installation_doctor.report(Guarded(world.con), found, TARGET)
+    (checked,) = report["sources"]
+    (line,) = checked["checks"]
+    assert (line["id"], line["state"]) == ("source:ops_database", "problem")
+    assert line["next_step"] == "remove ops_database from [installation]"
+    said = installation_doctor.as_text(report)
+    assert "record in cdc_ops only" in said and "deploy it" not in said
+    assert installation_doctor.exit_code(report) == 2

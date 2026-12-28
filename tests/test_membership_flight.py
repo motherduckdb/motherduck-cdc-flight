@@ -30,10 +30,10 @@ from test_table_hold import add_to_publication, ingest_once, recreate
 from cdc_flight import membership_flight as mf
 from cdc_flight.core.actions import action_flight as af
 from cdc_flight.core.actions import membership
-from cdc_flight.core.backfill import queue
+from cdc_flight.core.backfill import intents, queue, wake
 from cdc_flight.core.backfill.backfill import Backfill
 from cdc_flight.core.log.ingest_log import IngestLog, LeaseBusy
-from cdc_flight.core.ops.releases import QUEUE
+from cdc_flight.core.ops.releases import FIRST_COPY_INTENT, QUEUE
 from cdc_flight.core.runtime.chain import FLIGHT_CONFIG
 from cdc_flight.core.runtime.config import BackfillConfig
 from cdc_flight.core.runtime.flightlog import Run
@@ -1022,3 +1022,153 @@ def test_removing_a_table_with_a_queued_rebuild_says_to_cancel_it(
     out = go(schema_source, action="remove", table=table, preview_id=str(uuid.uuid4()))
     assert out["status"] == "refused", out
     assert ('"Cancel queued rebuilds"' in out["detail"]) is requested, out
+
+
+@LOCAL
+@PG
+def test_a_remove_and_an_add_end_the_intent_approved_before_them(stores, schema_source):  # noqa: F811
+    source, ingest, log, _, _ = schema_source
+    table = new_published_table(schema_source)
+    add = dry(schema_source, action="add", table=table)
+    assert go(schema_source, action="add", table=table, preview_id=add)["result"] == "added"
+    oid = registry(schema_source, table)[0][0]
+    intents.ensure(log.execute)
+
+    def approve(operation):
+        intents.record(log.execute, operation, oid, "owner")
+
+    def state(operation):
+        return log.execute(
+            "SELECT state,state_reason FROM {s}first_copy_intents WHERE operation_id=?",
+            [operation],
+        ).fetchone()
+
+    approve("op-1")
+    removed = dry(schema_source, action="remove", table=table, force="1", confirm=f"REMOVE {table}")
+    out = go(
+        schema_source,
+        action="remove",
+        table=table,
+        force="1",
+        confirm=f"REMOVE {table}",
+        preview_id=removed,
+    )
+    assert out["result"] == "removed", out
+    assert state("op-1") == ("obsolete", "removed")
+    approve("op-2")
+    again = dry(schema_source, action="add", table=table)
+    assert go(schema_source, action="add", table=table, preview_id=again)["result"] == "reactivated"
+    assert state("op-2") == ("obsolete", "added again")
+
+
+def knows_intents(fixture):
+    log = fixture[2]
+    for command in ("apply", "table-action", "table-membership"):
+        log.execute("DELETE FROM {s}releases WHERE command=?", [command])
+        log.execute(
+            "INSERT INTO {s}releases (command,keyless_guard,recorded_at) "
+            "VALUES (?,?,current_timestamp)",
+            [command, FIRST_COPY_INTENT],
+        )
+
+
+@LOCAL
+@PG
+def test_an_add_whose_request_was_lost_is_queued_by_apply_once(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+):
+    queue_on(schema_source)
+    knows_intents(schema_source)
+    table = new_published_table(schema_source)
+    preview = dry(schema_source, action="add", table=table)
+
+    def lost(*args, **kwargs):
+        raise RuntimeError("lost")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(queue, "enqueue", lost)
+        out = go(schema_source, action="add", table=table, preview_id=preview)
+    assert out["status"] == "failed" and mf.RETRIED in out["detail"], out
+    assert queued(schema_source, table) == []
+    apply = schema_source[4]
+    c = apply.config
+    assert c.tables and table not in c.tables  # CDC_TABLES still names only the old ones
+    wake.after_apply(apply.con, c, "no_ops", None, None)
+    assert queued(schema_source, table) == []
+    for _ in range(2):
+        wake.after_apply(apply.con, replace(c, tables=()), "no_ops", None, None)
+    assert queued(schema_source, table) == [("queued", "first_copy", preview)]
+
+
+def seeded_intent(log, operation, oid):
+    log.execute(
+        "INSERT INTO {s}first_copy_intents (operation_id,relation_id,state) VALUES (?,?,'pending')",
+        [operation, oid],
+    )
+
+
+def intent_state(log, operation):
+    return intents.state(log.execute, log.config.database, log.config.source_id, operation)
+
+
+@LOCAL
+@PG
+def test_a_retiring_add_ends_the_dropped_tables_intent(stores, schema_source):  # noqa: F811
+    source, ingest, log, _, _ = schema_source
+    table = f"{source.schema}.t_drop"
+    source.execute("DROP TABLE t_drop")
+    ingest_once(ingest, log)
+    recreate(source, "t_drop")
+    add_to_publication(source, ingest, "t_drop")
+    ((dropped, held, _),) = registry(schema_source, table)
+    assert held == "dropped"
+    intents.ensure(log.execute)
+    seeded_intent(log, "old", dropped)
+    preview = dry(schema_source, action="add", table=table)
+    out = go(schema_source, action="add", table=table, preview_id=preview)
+    assert "retired the dropped table" in out["detail"], out
+    assert intent_state(log, "old") == "obsolete"
+
+
+@LOCAL
+@PG
+def test_an_append_add_ends_an_earlier_intent(stores, schema_source):  # noqa: F811
+    from test_append_snapshot import declare_all
+
+    source, ingest, log, _, _ = schema_source
+    table = f"{source.schema}.t_log"
+    source.execute("CREATE TABLE t_log (msg text)")
+    source.execute("ALTER TABLE t_log REPLICA IDENTITY FULL")
+    add_to_publication(source, ingest, "t_log")
+    ingest_once(ingest, log)
+    declare_all(log)
+    ((oid,),) = source.execute(f"SELECT '{table}'::regclass::oid::bigint")
+    intents.ensure(log.execute)
+    seeded_intent(log, "old", oid)
+    preview = dry(schema_source, action="add", table=table, mode="append")
+    out = go(schema_source, action="add", table=table, mode="append", preview_id=preview)
+    assert out["status"] == "done", out
+    assert intent_state(log, "old") == "obsolete"
+
+
+@LOCAL
+@PG
+def test_an_add_whose_copy_was_cancelled_first_names_the_next_step(
+    stores,
+    schema_source,  # noqa: F811
+    monkeypatch,
+):
+    queue_on(schema_source)
+    knows_intents(schema_source)
+    table = new_published_table(schema_source)
+    preview = dry(schema_source, action="add", table=table)
+    with monkeypatch.context() as patch:
+        patch.setattr(queue, "enqueue", lambda *a, **k: [])  # a cancel consumed the id
+        out = go(schema_source, action="add", table=table, preview_id=preview)
+    assert (out["status"], out["result"]) == ("done", "added"), out
+    assert out["detail"].endswith(mf.BACKFILL_CANCELLED), out
+    assert out["next_steps"] == ['use the "Start first copy" action on the table']
+    log = schema_source[2]
+    assert intent_state(log, preview) == "cancelled"

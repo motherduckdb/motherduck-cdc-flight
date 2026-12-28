@@ -17,7 +17,7 @@ org = "example"              # md_user_info()'s org_name
 owner = "expected-owner"     # md_user_info()'s username
 region = "us-east-1"         # optional
 database = "cdc_internal"    # optional: the change-log database
-ops_database = "cdc_ops"     # optional
+ops_database = "cdc_ops"     # optional; sources need cdc_ops (their commands record there only)
 sources = ["orders", "billing"]
 
 [source.billing]             # optional: a file for a source with no stored revision
