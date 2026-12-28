@@ -157,6 +157,7 @@ def _deploy_flights_calls():
             ("MD_GET_FLIGHT(", Result([("n", 1, "", "", "", "me")], ["flight_name",
              "current_version", "schedule_cron", "schedule_status", "status", "owner_name"])),
             ("MD_LIST_FLIGHT_GRANTEES", Result([(0,)], ["n"])),
+            ("MD_LIST_FLIGHT_RUNS", Result([], ["run_number", "status", "flight_version"])),
         ]
     )  # fmt: skip
     md = deploy_flights.MD(con)
@@ -167,6 +168,7 @@ def _deploy_flights_calls():
     md.state(ZERO)
     md.flights(True)
     md.grantees(ZERO)
+    md.runs(ZERO)
     return con.calls
 
 
@@ -238,6 +240,7 @@ COVERED = {
     ("deploy_flights", "MD.flights"): "deploy_flights",
     ("deploy_flights", "MD.state"): "deploy_flights",
     ("deploy_flights", "MD.grantees"): "deploy_flights",
+    ("deploy_flights", "MD.runs"): "deploy_flights",
     ("deploy_flights", "MD.create"): "deploy_flights",
     ("deploy_flights", "MD.update"): "deploy_flights",
     ("flight_schedules", "_get"): "flight_schedules",

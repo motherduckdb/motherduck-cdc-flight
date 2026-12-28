@@ -70,6 +70,10 @@ class ComponentJournal:
     def __init__(self, claim, component):
         self.claim, self.component = claim, component
 
+    def beat(self):
+        """Keep the claim while a component waits."""
+        self.claim.renew()
+
     def intent(self, phase):
         command = phase.command or ""
         if phase.name == "flight" and self._done(phase.name, command):

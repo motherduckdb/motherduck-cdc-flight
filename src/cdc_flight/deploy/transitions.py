@@ -108,7 +108,7 @@ def wait_for_old_runs(runs, flights, *, clock, sleep, beat, say):
         if clock() >= deadline:
             raise StillRunning(left)
         if left != said:
-            say(f"waiting for {StillRunning(left)} to end (old code)")
+            say(f"waiting for {StillRunning(left)} to end (still running the old code)")
             said = left
         sleep(POLL_S)
         beat()
