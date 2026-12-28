@@ -26,7 +26,7 @@ COMMANDS = {
     "notifier": ("deploy_notifier", "the notifier"),
     "file": ("deploy_file", "a source's saved deploy file (print or --out)"),
     "setup": ("setup_cli", 'set up a source with the org\'s "Setup" Flight'),
-    "upgrade": ("installation_plan", "preview an upgrade of the whole installation"),
+    "upgrade": ("upgrade_cli", "preview or apply an upgrade of the whole installation"),
 }
 
 

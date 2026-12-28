@@ -7,9 +7,7 @@ safe strings are printed."""
 import dataclasses
 import hashlib
 import json
-from pathlib import Path
 
-from cdc_flight.core.ops import doctor_cli
 from cdc_flight.deploy import (
     deploy_dive,
     deploy_flights,
@@ -20,7 +18,6 @@ from cdc_flight.deploy import (
     installation_identity,
     manifest,
     notifier_adapter,
-    origin,
     setup_adapter,
     source_inventory,
     support,
@@ -404,36 +401,3 @@ def plan(con, installation, version):
     sources, registers, unselected = source_steps(md, store, installation, version)
     shared = shared_steps(md, installation, version, version, registers)
     return assemble(identity, installation, version, sources, shared, unselected)
-
-
-def main(argv=None):
-    """`cdc-flight-deploy upgrade`: the plan, exit 0 complete, 2 blocked, 3 unknown, 1 error."""
-    parser = doctor_cli.Parser(  # a usage error is exit 1: 2 means blocked
-        description="Preview an upgrade of an installation to this release. Changes nothing."
-    )
-    parser.add_argument("file", type=Path, help="the installation file (TOML)")
-    parser.add_argument("--json", action="store_true", help="print the plan as JSON")
-    args = parser.parse_args(argv)
-    if origin.checkout_root() is not None:
-        raise SystemExit("upgrade: run it from an installed release, not a checkout")
-    try:
-        described = installation_file.load(args.file)
-    except installation_file.DescriptorError as exc:
-        raise SystemExit(f"upgrade: {exc}") from None
-    doctor_cli.require_token()
-    try:
-        con = doctor_cli.connect(described.database, described.ops_database)
-    except Exception as exc:
-        raise SystemExit(
-            f"upgrade: could not open the status database ({type(exc).__name__})"
-        ) from None
-    try:
-        out = plan(con, described, origin.version())
-    except installation_identity.IdentityError as exc:
-        raise SystemExit(f"upgrade: {exc}") from None
-    except Exception as exc:  # the type only: a message can name a connection
-        raise SystemExit(f"upgrade: could not plan ({type(exc).__name__})") from None
-    finally:
-        con.close()
-    print(json.dumps(out) if args.json else as_text(out))
-    return exit_code(out)

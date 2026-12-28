@@ -142,7 +142,8 @@ def ordered(components):
     return sorted(components, key=lambda c: ORDER.index(c.name.split(":")[0]))
 
 
-def _refused(exc, upgrade_id=None):
+def refusal(exc, upgrade_id=None):
+    """The Stop of a journal's refusal."""
     state, reason = _REFUSED[exc.code]
     return Stop(state, reason, exc.upgrade_id or upgrade_id)
 
@@ -209,7 +210,7 @@ def apply(journal, plan, components, *, expect, databases, say=print):
     try:
         claim = journal.open(upgrade_id, record, names)
     except jn.Refused as exc:
-        raise _refused(exc) from None
+        raise refusal(exc) from None
     say(f"upgrade {upgrade_id}: approved")
     _run(journal, claim, components, first_seen, say)
     return upgrade_id
@@ -222,7 +223,7 @@ def resume(journal, upgrade_id, build, *, expect, identity, databases, target, s
     try:
         row = journal.upgrade(upgrade_id) if journal.exists() else None
     except jn.Refused as exc:
-        raise _refused(exc, upgrade_id) from None
+        raise refusal(exc, upgrade_id) from None
     if row is None:
         raise Stop(CONFLICT, "there is no such upgrade", upgrade_id)
     if row["state"] != "open":
@@ -253,7 +254,7 @@ def resume(journal, upgrade_id, build, *, expect, identity, databases, target, s
     try:
         claim = journal.take(upgrade_id)
     except jn.Refused as exc:
-        raise _refused(exc, upgrade_id) from None
+        raise refusal(exc, upgrade_id) from None
     _run(journal, claim, [c for c in components if c.name in row["approvals"]], first_seen, say)
 
 
@@ -261,10 +262,12 @@ def abandon(journal, upgrade_id):
     """Close an open upgrade without finishing it. It writes only the journal and undoes
     nothing. Returns its `done` events, what had been carried out."""
     try:
+        if not journal.exists():
+            raise jn.Refused("unknown_upgrade")
         claim = journal.take(upgrade_id)
         claim.close("abandoned")
     except jn.Refused as exc:
-        raise _refused(exc, upgrade_id) from None
+        raise refusal(exc, upgrade_id) from None
     except jn.Lost:
         state, reason = _REFUSED["held"]
         raise Stop(state, reason, upgrade_id) from None
