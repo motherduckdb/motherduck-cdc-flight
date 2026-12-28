@@ -8,7 +8,11 @@ table; retiring a family moves its rows to RECOGNISED and cuts its manifests dow
 
 DEPLOY, RECOGNISED, UNKNOWN = "deploy", "recognised", "unknown"
 
+# 0.7.0 is the tool's own. 0.6.x, the previous family, stays deployable (the same stub contract
+# and release levels, proved by CI's release-interface job), so owners needn't upgrade every
+# source at once. 0.5.3 stays recognised: enough to inspect it and upgrade from it.
 TIERS = {
+    "0.7.0": DEPLOY,
     "0.6.1": DEPLOY,
     "0.6.0": DEPLOY,
     "0.5.3": RECOGNISED,
