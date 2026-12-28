@@ -22,6 +22,11 @@ ROW = ("command", "flight_id", "flight_name", "flight_version", "package", "pack
        "schedule", "interval_s", "max_runtime_sec", "logs_enabled", "logs_days")  # fmt: skip
 
 
+# The only operations database a source's deploy writes (md.register, the alerts view): a
+# caller with an installation on another one must refuse before approving.
+OPS_DATABASE = "cdc_ops"
+
+
 class Refused(ValueError):
     """There is nothing to approve: the reason holds no value of a file or secret."""
 
@@ -87,18 +92,18 @@ def _alerts(rows):
     return sorted(out, key=lambda row: row[0])
 
 
-def _registry(md, source, ops_database):
+def _registry(md, source):
     """(rows, alert rows) of the source as compared."""
     rows = [
         {column: r.get(column) for column in ROW}
-        for r in md.flight_registry(ops_database)
+        for r in md.flight_registry(OPS_DATABASE)
         if r["source_id"] == source
     ]
     rows = sorted(rows, key=lambda r: r["command"])
-    return rows, _alerts(md.alert_settings(source, ops_database))
+    return rows, _alerts(md.alert_settings(source, OPS_DATABASE))
 
 
-def approve(md, store, found, version, *, ops_database="cdc_ops"):
+def approve(md, store, found, version):
     """The Approval of a SourceInventory's upgrade to `version`; Refused unless its planned step
     can be approved and creates no Flight."""
     step, plan, before = source_inventory.planning(md, found, version)
@@ -125,8 +130,8 @@ def approve(md, store, found, version, *, ops_database="cdc_ops"):
         revision=found.revision,
     )
     registry = None
-    if md.database_exists(ops_database):
-        registry = _hash(_registry(md, found.source, ops_database))
+    if md.database_exists(OPS_DATABASE):
+        registry = _hash(_registry(md, found.source))
     levels = md.release_levels(found.source)
     old = manifest.load(found.package)
     return Approval(
@@ -184,13 +189,13 @@ def _file(store, approval):
     return CONFLICT, "another revision of the deploy file was saved"
 
 
-def _registry_state(md, approval, src, plan, flights, ops_database):
-    exists = md.database_exists(ops_database)
+def _registry_state(md, approval, src, plan, flights):
+    exists = md.database_exists(OPS_DATABASE)
     if approval.registry is None or not exists:
         if approval.registry is None and not exists:
             return NOT_APPLICABLE, None
         return CONFLICT, "the operations database appeared or disappeared"
-    rows, alerts = _registry(md, approval.source, ops_database)
+    rows, alerts = _registry(md, approval.source)
     if all(state == DONE for state in flights.values()):
         ids = {s.command: s.flight_id for s in plan.steps if s.command in flights}
         read = [
@@ -260,24 +265,24 @@ def _releases(md, approval, flights, plan):
     return (TODO, None) if todo else (DONE, None)
 
 
-def compare(md, store, approval, *, org, override=None, ops_database="cdc_ops"):
+def compare(md, store, approval, *, org, override=None):
     """The Phases of an approved source upgrade, in the deploy's order, as things are now.
     `override`: the source's override file, when the installation file names one. A CONFLICT
     or UNKNOWN anywhere means nothing more may be written."""
-    return _looked(md, store, approval, org, override, ops_database)[0]
+    return _looked(md, store, approval, org, override)[0]
 
 
-def _looked(md, store, approval, org, override, ops_database):
+def _looked(md, store, approval, org, override):
     """(compare()'s phases, the plan, {command: replanned step}); the last two None when
     something stopped the comparison."""
     try:
-        return _compare(md, store, approval, org, override, ops_database)
+        return _compare(md, store, approval, org, override)
     except (Exception, SystemExit) as exc:  # the type only: a message can hold a value
         stop = Phase("inventory", None, UNKNOWN, f"couldn't compare ({type(exc).__name__})")
         return (stop,), None, None
 
 
-def _compare(md, store, approval, org, override, ops_database):
+def _compare(md, store, approval, org, override):
     source = approval.source
     # An override file is for a source with nothing saved; once the file phase has run, the
     # saved revision is the file.
@@ -288,7 +293,6 @@ def _compare(md, store, approval, org, override, ops_database):
         [source],
         org=org,
         target=approval.version,
-        ops_database=ops_database,
         overrides={source: override} if override and not saved else {},
     ).sources[0]
     stops = [
@@ -330,7 +334,7 @@ def _compare(md, store, approval, org, override, ops_database):
     for command in sorted(set(replanned) - set(approval.steps)):
         phases.append(Phase("flight", command, CONFLICT, "it wasn't in the approved plan"))
     phases.append(Phase("file", None, *_file(store, approval)))
-    registry = _registry_state(md, approval, plan.src, plan, flights, ops_database)
+    registry = _registry_state(md, approval, plan.src, plan, flights)
     phases.append(Phase("registry", None, *registry))
     phases.append(Phase("releases", None, *_releases(md, approval, flights, plan)))
     return tuple(phases), plan, replanned
@@ -430,13 +434,13 @@ class _Told:
         self._call(self.journal.done, phase, evidence)
 
 
-def apply(md, store, approval, journal, *, org, override=None, ops_database="cdc_ops"):
+def apply(md, store, approval, journal, *, org, override=None):
     """Do what compare() says is still to do, in the deploy's order, and return the Result.
     `journal.intent(phase)` is told before each write and `journal.done(phase, evidence)` once
     it is read back, or for a phase found already done (no intent need precede it). Stopped on
     anything that isn't as approved, or any read or write that fails, before writing more. A
     first apply and a resume are the same call."""
-    look = dict(org=org, override=override, ops_database=ops_database)
+    look = dict(org=org, override=override)
     told = _Told(journal)
     try:
         return _apply(md, store, approval, told, look)
@@ -455,7 +459,6 @@ def _apply(md, store, approval, journal, look):
     if stops:
         raise Stopped(stops)
     src, version = plan.src, approval.version
-    ops_database = look["ops_database"]
     states = {(p.name, p.command): p for p in phases}
     found = dict(found=True)
     for command in [s.command for s in plan.steps if s.command in approval.steps]:
@@ -488,7 +491,7 @@ def _apply(md, store, approval, journal, look):
     summary = dict(result="ok")
 
     def registry():
-        return _registry_state(md, approval, src, plan, flights, ops_database)
+        return _registry_state(md, approval, src, plan, flights)
 
     # Each of these is judged again at its turn, and again after intent: a conflict stops
     # everything after it.

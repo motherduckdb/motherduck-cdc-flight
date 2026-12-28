@@ -650,3 +650,17 @@ def test_a_flight_rolled_back_while_intent_blocks_has_nothing_recorded(world, ph
     assert stopped.value.phases[0].state == "conflict"
     written = dict(file=[], registry=["file"], releases=["file", "registry"])[phase]
     assert [w for w in md.writes if w != "update"] == written
+
+
+def test_an_alerts_view_that_fails_is_reported_and_does_not_stop(world):
+    deployed(world)
+    approval = approve(world)
+
+    class NoView(Live):
+        def install_alerts_view(self, database="cdc_ops"):
+            raise OSError("postgres://user:pw@host")
+
+    md = NoView(world)
+    result = sa.apply(md, deploy_store.Store(md.con), approval, Journal(), org=ORG)
+    assert result.alerts_view == "failed:OSError"
+    assert {p.state for p in result.phases} <= {"done", "not_applicable"}

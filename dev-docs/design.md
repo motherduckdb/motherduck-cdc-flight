@@ -281,7 +281,8 @@ and the owned Flights, under the rules above, and returns one result per source 
 ### Source adapter
 
 `deploy/source_adapter.py` is what an upgrade's apply and resume judge one source by; no command calls it yet.
-`approve()` and `compare()` are read only.
+`approve()` and `compare()` are read only. The adapter works on the operations database `cdc_ops` only, the
+one a source's deploy writes; a caller with an installation on another must refuse first.
 
 - **`approve()`** records, from the same pass as `planned()`, the states the source starts from and must end
   in: each Flight's step, version and fingerprint, the saved revision and the target file's digest, the
