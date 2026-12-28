@@ -336,3 +336,59 @@ def test_the_actions_a_source_gains_in_the_same_upgrade_do_not_stop_the_dive(md)
     )
     apply(md, approval)
     assert md.writes == ["content", "metadata"]
+
+
+@pytest.mark.parametrize(
+    "component", [COMPONENT, dataclasses.replace(COMPONENT, remove_buttons=("legacy:epoch",))]
+)
+def test_an_approval_a_journal_stored_applies(md, component):
+    approval = approve(md, component, upgrading={"billing": {"epoch"}})
+    stored = da.Approval(**json.loads(json.dumps(dataclasses.asdict(approval))))
+    apply(md, stored, component=component)
+    assert md.writes == ["content", "metadata"]
+
+
+def test_another_releases_description_is_a_conflict(md, monkeypatch):
+    approval = approve(md)
+    monkeypatch.setattr(deploy_dive, "description", lambda path=None: "newer")
+    with pytest.raises(da.Stopped, match="something else than was approved"):
+        apply(md, approval)
+    assert md.writes == []
+
+
+@pytest.mark.parametrize(
+    "statements",
+    [
+        ["SELECT id FROM MD_CREATE_DIVE(title = 'CDC operations')"],
+        [f"SELECT count(*) FROM MD_UPDATE_DIVE_{p}(id = '{uuid.uuid4()}'::UUID)" for p in "CM"],
+    ],
+    ids=["create", "another-dive"],
+)
+def test_a_statement_that_does_not_name_the_approved_dive_is_not_run(md, monkeypatch, statements):
+    """The Dive renamed between the check and dive_statements()'s own lookup."""
+    approval, ran = approve(md), []
+    monkeypatch.setattr(deploy_dive, "dive_statements", lambda *a: statements)
+
+    class Guarded:
+        def __init__(self, con):
+            self.execute = ran.append
+
+    with pytest.raises(da.Stopped, match="no longer the approved one"):
+        apply(md, approval, guard=Guarded)
+    assert ran == [] and md.writes == []
+
+
+def test_a_write_that_does_not_read_back_is_not_recorded_done(md):
+    journal = Journal()
+
+    class Dropped:
+        def __init__(self, con):
+            pass
+
+        def execute(self, sql):
+            return duckdb.connect().execute("SELECT 1")
+
+    with pytest.raises(da.Stopped, match="doesn't read back") as stopped:
+        apply(md, approve(md), journal, guard=Dropped)
+    assert stopped.value.phases[0].state == "conflict"
+    assert journal.entries == [("intent", "content")]

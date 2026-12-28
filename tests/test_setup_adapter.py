@@ -515,3 +515,10 @@ def test_what_changed_after_approval_is_a_conflict(md, change, approved, reason)
     with pytest.raises(sa.Stopped, match=reason) as stopped:
         sa.apply(md, approval, Journal(), MANAGED)
     assert stopped.value.phases[0].state == "conflict" and md.updates == 0
+
+
+def test_an_approval_a_journal_stored_applies(md):
+    drop_column(md)
+    stored = sa.Approval(**json.loads(json.dumps(dataclasses.asdict(approve(md)))))
+    sa.apply(md, stored, Journal(), MANAGED)
+    assert md.updates == 1 and sa.missing_schema(md) == ()

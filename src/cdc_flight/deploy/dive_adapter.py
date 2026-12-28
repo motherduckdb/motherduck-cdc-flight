@@ -100,6 +100,9 @@ def approve(md, component, owner, *, database=OPS_DATABASE, upgrading=None):
     step = _planned(md, component, owner, database, upgrading)
     if step.action not in (inspection.UPDATE, inspection.UNCHANGED):
         raise Refused(step.reason or "the Dive step isn't one to approve")
+    mappings = _mappings(md, component, owner, upgrading or ())
+    if mappings is None:
+        raise Refused("couldn't read the action Flights")
     return Approval(
         dive_id=step.id,
         rendered=_rendered(component, owner),
@@ -107,7 +110,7 @@ def approve(md, component, owner, *, database=OPS_DATABASE, upgrading=None):
         share=deploy_dive._digest(component.share),
         remove_buttons=tuple(component.remove_buttons),
         upgrading=tuple(sorted(upgrading or ())),
-        mappings=_mappings(md, component, owner, upgrading or ()),
+        mappings=mappings,
         before={k: step.before[k] for k in BEFORE},
     )
 
@@ -123,12 +126,10 @@ def _live(md, approval, component, owner):
     reason = None
     if step.id != approval.dive_id:
         reason = "it's another Dive than the approved one"
-    elif tuple(component.remove_buttons) != approval.remove_buttons:
+    elif tuple(component.remove_buttons) != tuple(approval.remove_buttons):  # a list once stored
         reason = "[dive] remove_buttons isn't as approved"
-    elif (
-        _rendered(component, owner) != approval.rendered
-        or _description() != approval.description
-        or deploy_dive._digest(component.share) != approval.share
+    elif (  # the rendered source holds the share
+        _rendered(component, owner) != approval.rendered or _description() != approval.description
     ):
         reason = "this tool or the file would deploy something else than was approved"
     else:
