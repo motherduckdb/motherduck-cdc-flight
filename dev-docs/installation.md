@@ -105,3 +105,10 @@ never creates the database, and without one it creates nothing.
   120 seconds after its last renewal. Stored times are for a person and are never compared.
 - DuckDB doesn't report every pair of writes to one row as a conflict (none for a delete against an update),
   so each transaction that changes claims first adds one to the upgrade row's `guard` column.
+
+`deploy/upgrade_apply.py` carries an approved upgrade out over components: sources in the file's order, then
+Setup, the notifier and the Dive, stopping at the first that can't. It refuses before creating any table a
+plan that is blocked, unread, unlike the approved digest, would create something, or has sources while
+`ops_database` isn't `cdc_ops`. Every call a component makes on MotherDuck first checks the claim. An effect
+an earlier attempt left open is watched for 5 minutes before anything is written. Resuming needs the
+originally approved digest and compares no new one: each component proves what is left, or stops.
