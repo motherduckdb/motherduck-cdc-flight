@@ -202,5 +202,10 @@
     "nodeid": "tests/test_backfill_queue_md.py::test_a_resume_claim_against_the_old_runs_late_renewal[motherduck-resume]",
     "observed_seconds": 15.24,
     "reason": "A resume claim and the old run's late renewal cannot both own one request."
+  },
+  {
+    "nodeid": "tests/test_lease_fence.py::test_motherduck_refuses_a_takeover_beside_a_guarded_write[motherduck]",
+    "observed_seconds": 7.79,
+    "reason": "No worker lease lets a takeover and the holder's guarded write both commit."
   }
 ]

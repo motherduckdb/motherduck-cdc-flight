@@ -21,8 +21,9 @@ POLICY = Path(__file__).with_name("md_allowlist.json")
 # commit, or roll back, as one MotherDuck transaction. 41 since the backfill queue's two claim
 # nodes (test_backfill_queue_md: its slot limit and claim tokens rest on MotherDuck's conflicts)
 # and the claim guard's two (test_claim_guard: the fence rules behind them, against a second
-# client).
-BUDGET = 41
+# client). 42 since the lease fence's node (test_lease_fence: take against guarded write for
+# each worker lease, which rests on MotherDuck's conflicts).
+BUDGET = 42
 PASSED = set()
 # Functions whose [motherduck] variant pytest_generate_tests left out; the remote cases any
 # plugin deselected (the budget here, -k, -m, --deselect); the remote cases in the final
