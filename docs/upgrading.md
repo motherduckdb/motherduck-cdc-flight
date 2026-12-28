@@ -66,6 +66,22 @@ Each refusal prints the command to run.
 
 Steps that a store or a source created by an earlier version needs before or after an upgrade.
 
+### Upgrading to 0.7.0
+
+From 0.6.0 or 0.6.1. Sources can be upgraded one at a time, in any order and with nothing paused: there is no new
+release level, and nothing changes on the source database. You don't have to upgrade every source: 0.7.0's
+`cdc-flight-deploy` still deploys one that stays on 0.6.x ([what it can deploy](#what-a-deploy-command-can-deploy)).
+From 0.5.3, follow the 0.6.0 steps below with this release's `cdc-flight-deploy`.
+
+1. **Plan and apply each source** with this release's `cdc-flight-deploy`.
+2. **Upgrade the org's "Setup" Flight,** if it has one, with `cdc-flight-deploy setup bootstrap`. It now refuses to
+   start a draft made for another release: after the upgrade, run `draft` and `check` again for a source you
+   haven't started.
+3. **Redeploy the operations Dive** (`cdc-flight-deploy dive --share md:_share/cdc_ops/<id> --expect-user <owner>
+   --apply`). It now says **Mixed packages** when a source's Flights don't all record the same release.
+
+The notifier doesn't change: don't redeploy it.
+
 ### Upgrading to 0.6.1
 
 From 0.6.0, in this order. Sources can be upgraded one at a time, with nothing paused. It changes the Flight charts,
