@@ -33,13 +33,25 @@ def commands(upgrade_id, digest):
 
 
 def _written(events):
-    """What an upgrade's `done` events say it has written, in owner words."""
-    out = []
+    """What an upgrade's `done` events say it has written, a line per component."""
+    flights, others, order = {}, {}, {}
     for event in events:
-        name = upgrade_apply.named(event["component"])
-        of = upgrade_apply.thing(event["component"], event["phase"], event["command"])
-        out.append(": ".join(filter(None, (name, of))))
-    return list(dict.fromkeys(out))
+        component, phase = event["component"], event["phase"]
+        order[component] = None
+        if phase == "flight" and component.startswith("source:"):
+            flights.setdefault(component, {})[event["command"]] = None
+        else:
+            thing = upgrade_apply.thing(component, phase, event["command"])
+            others.setdefault(component, {})[thing] = None
+    out = []
+    for component in order:
+        said = []
+        if component in flights:
+            said.append(f"Flights {', '.join(flights[component])}")
+        said += [thing for thing in others.get(component, ()) if thing]
+        name = upgrade_apply.named(component)
+        out.append(f"{name} ({', '.join(said)})" if said else name)
+    return out
 
 
 def unfinished(con):
@@ -74,6 +86,7 @@ def upgrade_lines(found):
         )
         yield f"Unfinished upgrade {one['id']} to {one['target']}: {', '.join(one['covers'])}."
         yield f"  written so far: {'; '.join(one['written']) or 'nothing'} ({held})"
+        yield "  a source it left part way shows as blocked above: resume, don't deploy it by hand"
         yield from commands(one["id"], one["digest"])
 
 
@@ -153,6 +166,8 @@ def _abandon(con, journal, described, args):
     _say(f"upgrade {args.abandon}: abandoned.")
     _say("Nothing was undone, so the installation may be partly upgraded.")
     _say(f"Written before it was abandoned: {'; '.join(_written(done)) or 'nothing'}.")
+    _say("A source left part way shows as blocked in the preview: upgrade that one by hand")
+    _say("(docs/upgrading.md).")
     _say(f"See what is left to do: {COMMAND}")
 
 

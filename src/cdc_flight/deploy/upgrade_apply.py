@@ -30,10 +30,11 @@ THINGS = {
     "content": "its source and share",
     "metadata": "its title and description",
 }
-# What to do about a stop. No command spells these yet.
+# What to do about a stop. The command prints what to run under it.
 CLOSING = {
     CONFLICT: "Nothing more will be written. Put it back as approved and resume, or abandon this "
-    "upgrade, preview and apply again.",
+    "upgrade and preview again (a source left part way is then upgraded by hand, "
+    "docs/upgrading.md).",
     UNKNOWN: "Nothing more will be written. Resume to check again.",
 }
 _REFUSED = {
