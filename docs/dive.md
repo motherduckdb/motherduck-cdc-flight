@@ -113,7 +113,9 @@ link opens that release’s PyPI page; ‘How to upgrade’ opens the [upgrade g
 then, and whenever the packages are mixed. The Overview card shows only "mixed packages" and the newer release.
 
 Above the cards, the Overview says **Sources are registered with different packages**, with the
-sources on each, when they don't all record the same one (a rollout that is only partly done). Both
+sources on each, when they don't all record the same one (a rollout that is only partly done).
+Sources whose own Flights are mixed count as one group, "mixed": if every source is mixed there
+is no line, and each card says "mixed packages". Both
 pages say **Couldn’t read the registered packages** when the read fails: that isn't the same as a
 source with no package.
 
