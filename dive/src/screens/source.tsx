@@ -485,7 +485,7 @@ function SetupCard({ s }: { s: SourceRow }) {
 /** The registered packages (src/release.ts): "Registered package 0.1.0 · commit 4d8002f",
  * "· 0.2.0 is available" when PyPI has a newer release, and "· How to upgrade" then or when
  * the Flights' packages are mixed. */
-function PackageLine({ p }: { p: SourcePackage }) {
+export function PackageLine({ p }: { p: SourcePackage }) {
   return (
     <span>
       {packageHead(p)}
