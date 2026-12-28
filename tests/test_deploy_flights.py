@@ -1640,3 +1640,21 @@ def test_plan_source_is_the_plan_a_deploy_prints(tmp_path, capsys, monkeypatch, 
     planned = df.plan_source(md, df.load_source(path), VERSION)
     assert f"plan digest: {planned.digest}\n" in out
     assert planned.src.notify_flight == notify
+
+
+def test_execute_writes_only_the_steps_it_is_given_and_stops_at_its_guard(tmp_path):
+    md = FakeMD()
+    src = df.load_source(source_file(tmp_path))
+    steps = df.plan_source(md, src, "0.0.1").steps
+    two = [s for s in steps if s.action == "create"][:2]
+    seen = []
+
+    def guard(step, d):
+        seen.append((step.command, d.name))
+        if len(seen) == 2:
+            raise RuntimeError("stop")
+
+    with pytest.raises(RuntimeError, match="stop"):
+        df.execute(md, src, "0.0.1", two, guard=guard)
+    assert seen == [(s.command, s.name) for s in two]
+    assert [f["summary"]["flight_name"] for f in md.flights_.values()] == [two[0].name]
