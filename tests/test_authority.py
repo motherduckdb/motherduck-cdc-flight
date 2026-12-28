@@ -822,6 +822,7 @@ NOT_REACHED = {
     "deploy.installation_file": "the installation descriptor, read outside a Flight",
     "deploy.installation_identity": "the installation's identity check, run outside a Flight",
     "deploy.journal": "the upgrade journal, written by the deploy CLI only (no command yet)",
+    "deploy.transitions": "the upgrade transition table, data and a read-only wait (no command yet)",
     "deploy.upgrade_apply": "carries out an approved upgrade, for the deploy CLI only (no command yet)",
     "deploy.installation_plan": "an installation upgrade's plan and digest, made outside a Flight",
     "deploy.build_notifier": "builds the notifier Flight's self-contained source, run by the deploy CLI",
@@ -829,6 +830,7 @@ NOT_REACHED = {
     "deploy.deploy_file": "the deploy file's export and diff, run by the deploy CLI",
     "deploy.source_inventory": "the source inventory, run by the deploy CLI, never by a Flight",
     "deploy.source_adapter": "a source's upgrade approval and comparison, never run by a Flight",
+    "deploy.setup_adapter": "the Setup step of an upgrade, never run by a Flight",
     "deploy.main": "cdc-flight-deploy's command dispatch, run outside a Flight",
     "deploy.setup_cli": "cdc-flight-deploy setup, the Setup Flight's client, run outside a Flight",
 }
