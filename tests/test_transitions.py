@@ -113,5 +113,5 @@ def test_the_wait_renews_and_is_bounded(ends_at, gives_up):
         wait()
         assert now[0] == ends_at
     assert len(beats) == now[0] / tr.POLL_S and said == [
-        "waiting for run 7 of Flight f to end (old code)"
+        "waiting for run 7 of Flight f to end (still running the old code)"
     ]

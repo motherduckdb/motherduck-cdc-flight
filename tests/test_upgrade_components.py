@@ -3,6 +3,7 @@ approvals, the executor carrying them out, and the wait for runs of the old code
 own rules are in their tests."""
 
 import collections
+import dataclasses
 
 import duckdb
 import pytest
@@ -74,7 +75,8 @@ def journal():
 
 
 def test_a_missing_column_is_shown_bound_added_and_then_read_by_the_dive(md, tmp_path):
-    installed = installation_file.load_text(FILE, str(tmp_path))
+    # No sources: their adapter's own tests and test_upgrade_source.py hold that half.
+    installed = dataclasses.replace(installation_file.load_text(FILE, str(tmp_path)), sources=())
     md.con.real.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN logs_days")
 
     plan, components = uc.build(md.con, installed, NEW)

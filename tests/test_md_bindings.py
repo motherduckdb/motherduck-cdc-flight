@@ -240,6 +240,7 @@ COVERED = {
     ("deploy_flights", "MD.flights"): "deploy_flights",
     ("deploy_flights", "MD.state"): "deploy_flights",
     ("deploy_flights", "MD.grantees"): "deploy_flights",
+    ("deploy_flights", "MD.runs"): "deploy_flights",
     ("deploy_flights", "MD.create"): "deploy_flights",
     ("deploy_flights", "MD.update"): "deploy_flights",
     ("flight_schedules", "_get"): "flight_schedules",
