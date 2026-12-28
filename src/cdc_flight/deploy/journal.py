@@ -168,7 +168,8 @@ class Journal:
                     if found:
                         raise Refused("claimed", found[0][0])
                     self.con.execute(
-                        f"INSERT INTO {self.table(CLAIMS)} VALUES (?, ?, ?, 1, 0)",
+                        f"INSERT INTO {self.table(CLAIMS)} (resource, upgrade_id, holder, token, beat) "
+                        "VALUES (?, ?, ?, 1, 0)",
                         [resource, upgrade_id, holder],
                     )
                 self.con.execute(
@@ -323,7 +324,9 @@ class Claim:
                 if event is not None:
                     component, phase, command, kind, evidence = event
                     journal.con.execute(
-                        f"INSERT INTO {journal.table(EVENTS)} SELECT ?, coalesce(max(seq), 0) + 1, "
+                        f"INSERT INTO {journal.table(EVENTS)} (upgrade_id, seq, component, phase, "
+                        "command, kind, evidence, holder, token, recorded_at) "
+                        "SELECT ?, coalesce(max(seq), 0) + 1, "
                         "?, ?, ?, ?, ?, ?, ?, current_timestamp "
                         f"FROM {journal.table(EVENTS)} WHERE upgrade_id = ?",
                         [self.upgrade_id, component, phase, command, kind,
