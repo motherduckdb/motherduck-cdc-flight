@@ -165,7 +165,7 @@ def approve(md, nf):
     """The Approval of the notifier step of an upgrade; Refused unless it can be applied."""
     step = planned(md, nf).step
     if step.action not in (inspection.UPDATE, inspection.UNCHANGED):
-        raise Refused(step.reason or "the notifier step isn't one to approve")
+        raise Refused(step.reason or "the notifier can't be upgraded: preview shows why")
     summary, _ = md.state(step.id)
     if str(summary.get("status", "ACTIVE")) != "ACTIVE":
         raise Refused("the notifier Flight isn't ACTIVE")
@@ -254,7 +254,7 @@ def _apply(md, approval, journal, nf):
 
     if flight.state == TODO and _write(journal, flight, lambda: _flight(md, approval, nf), update):
         state, reason = _flight(md, approval, nf)
-        _read_back(flight, state == DONE, reason or "it doesn't read back as approved")
+        _read_back(flight, state == DONE, reason or "reading it back doesn't show what was written")
         summary, live = md.state(approval.flight_id)
         journal.done(
             flight,
@@ -285,7 +285,9 @@ def _apply(md, approval, journal, nf):
 
     if _still_to_do(registry, *judged()) and _write(journal, registry, judged, register):
         state, reason = judged()
-        _read_back(registry, state == DONE, reason or "the rows don't read back")
+        _read_back(
+            registry, state == DONE, reason or "reading it back doesn't show what was written"
+        )
         journal.done(registry, dict(alerts=len(nf.alerts)))
     else:
         journal.done(registry, dict(found=True))

@@ -165,7 +165,10 @@ def test_only_runs_of_the_old_code_are_waited_for(current, run_version, waits):
         return
     with pytest.raises(ua.ComponentStopped) as stopped:
         component._wait(beats, ("apply",))
-    assert stopped.value.state == ua.CONFLICT and "run 7 of Flight f" in stopped.value.reason
+    assert (
+        stopped.value.state == ua.CONFLICT
+        and "run 7 of source shop's apply Flight" in stopped.value.reason
+    )
     assert beats.count == transitions.RUN_WAIT_S // transitions.POLL_S
 
 
@@ -239,7 +242,7 @@ def test_an_approval_that_holds_other_than_the_plan_showed_stops_the_build(
     monkeypatch.setattr(uc.setup_adapter, "approve", other)
     with pytest.raises(ua.Stop) as stopped:
         uc.build(md.con, installed, NEW)
-    assert "setup changed while it was being approved" in str(stopped.value)
+    assert 'the "Setup" Flight changed while it was being approved' in str(stopped.value)
 
 
 class Told:
@@ -278,6 +281,22 @@ def test_a_sources_upgrade_waits_before_its_first_write_and_before_the_releases_
     assert {ids["apply"], ids["backfill"]} <= later
     assert "update" in before_releases and "releases" not in before_releases
     assert "releases" in writes.writes
+
+
+def test_an_adapters_stop_names_what_it_stopped_on():
+    phases = [
+        uc.source_adapter.Phase("flight", "apply", ua.CONFLICT, "it differs"),
+        uc.source_adapter.Phase("inventory", None, ua.UNKNOWN, "a read failed"),
+    ]
+
+    class Stops(uc.Component):
+        def _apply(self, journal, guard):
+            raise uc.source_adapter.Stopped(phases)
+
+    with pytest.raises(ua.ComponentStopped) as stopped:
+        Stops(None, "source:shop", {}, None).apply(None, None)
+    assert stopped.value.reason == "its apply Flight: it differs; a read failed"
+    assert stopped.value.state == ua.CONFLICT
 
 
 @pytest.mark.parametrize(

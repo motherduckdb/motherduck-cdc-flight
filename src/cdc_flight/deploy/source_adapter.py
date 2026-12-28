@@ -26,6 +26,12 @@ ROW = ("command", "flight_id", "flight_name", "flight_version", "package", "pack
 # caller with an installation on another one must refuse before approving.
 OPS_DATABASE = "cdc_ops"
 
+REFUSED_NOW = (
+    "the deploy's checks now refuse this source: run `cdc-flight-deploy flights <its deploy "
+    "file>` (without --apply) to see why"
+)
+NOT_READ_BACK = "reading it back doesn't show what was written"
+
 
 class Refused(ValueError):
     """There is nothing to approve: the reason holds no value of a file or secret."""
@@ -109,7 +115,7 @@ def approve(md, store, found, version):
     can be approved and creates no Flight."""
     step, plan, before = source_inventory.planning(md, found, version)
     if step.action not in (inspection.UPDATE, inspection.UNCHANGED):
-        raise Refused(step.reason or "the source's step isn't one to approve")
+        raise Refused(step.reason or "the source can't be upgraded: preview shows why")
     if any(s.action == "create" for s in plan.steps):
         raise Refused("an upgrade creates no Flight, and this plan would")
     src = plan.src
@@ -154,7 +160,7 @@ def approve(md, store, found, version):
 def _flight(md, approved, step):
     """(state, reason) of one Flight against its approved step and the replanned one."""
     if step is None or step.flight_id is None or step.action not in ("update", "unchanged"):
-        return CONFLICT, "its plan is no longer the approved update"
+        return CONFLICT, "a deploy would no longer update it as approved"
     if step.content != approved["content"]:
         return CONFLICT, "this tool would deploy something else than was approved"
     summary, live = md.state(step.flight_id)
@@ -177,7 +183,10 @@ def _file(store, approval):
     if not approval.file["database"] or not exists:
         if approval.file["database"] == exists:
             return NOT_APPLICABLE, None
-        return CONFLICT, "the deploy file database appeared or disappeared"
+        return (
+            CONFLICT,
+            "the deploy file database (cdc_deploy) was created or dropped since the approval",
+        )
     saved = store.latest(approval.source)
     if (
         saved is not None
@@ -196,7 +205,10 @@ def _registry_state(md, approval, src, plan, flights):
     if approval.registry is None or not exists:
         if approval.registry is None and not exists:
             return NOT_APPLICABLE, None
-        return CONFLICT, "the operations database appeared or disappeared"
+        return (
+            CONFLICT,
+            "the operations database (cdc_ops) was created or dropped since the approval",
+        )
     rows, alerts = _registry(md, approval.source)
     if all(state == DONE for state in flights.values()):
         ids = {s.command: s.flight_id for s in plan.steps if s.command in flights}
@@ -233,7 +245,7 @@ def _releases(md, approval, flights, plan):
     if approval.releases is None or levels is None:
         if approval.releases is None and levels is None:
             return NOT_APPLICABLE, None
-        return CONFLICT, "the release records appeared or disappeared"
+        return CONFLICT, "the release records were created or dropped since the approval"
     todo, odd = False, []
     for step in plan.steps:
         command = step.command
@@ -263,7 +275,7 @@ def _releases(md, approval, flights, plan):
         else:
             odd.append(command)
     if odd:
-        return CONFLICT, f"another release is recorded for: {', '.join(sorted(odd))}"
+        return CONFLICT, f"another release is recorded for these Flights: {', '.join(sorted(odd))}"
     return (TODO, None) if todo else (DONE, None)
 
 
@@ -325,7 +337,7 @@ def _compare(md, store, approval, org, override):
         if source_inventory.failed_read(exc):
             stop = Phase("inventory", None, UNKNOWN, "a read the source's plan needs failed")
         else:
-            stop = Phase("inventory", None, CONFLICT, "the deploy's checks now refuse the source")
+            stop = Phase("inventory", None, CONFLICT, REFUSED_NOW)
         return (stop,), None, None
     replanned = {s.command: s for s in plan.steps if s.action != "opted out"}
     phases, flights = [], {}
@@ -411,7 +423,7 @@ def _apply_flight(md, approval, journal, src, step, phase):
         and str(summary.get("status", "ACTIVE")) == "ACTIVE"
         and md.grantees(step.flight_id) == 0
     )
-    _read_back(phase, ok, "it doesn't read back as approved")
+    _read_back(phase, ok, NOT_READ_BACK)
     source_sha = deploy_store.sha256(live.get("source_code") or "")
     journal.done(phase, dict(version=int(summary["current_version"]), source_sha256=source_sha))
 
@@ -484,7 +496,7 @@ def _apply(md, store, approval, journal, look):
                 for c, approved in approval.steps.items()
             )
         if not ok:
-            reason = "the Flights don't read back as approved"
+            reason = NOT_READ_BACK
             raise Stopped([dataclasses.replace(phase, state=CONFLICT, reason=reason)])
         rows[:] = read
 
@@ -523,7 +535,7 @@ def _apply(md, store, approval, journal, look):
     )
     if wrote:
         state, reason = _file(store, approval)
-        _read_back(phase, state == DONE, reason or "the saved revision doesn't read back")
+        _read_back(phase, state == DONE, reason or NOT_READ_BACK)
         journal.done(phase, dict(revision=store.latest(approval.source).revision))
     elif phase.state != NOT_APPLICABLE:
         journal.done(phase, found)
@@ -539,7 +551,7 @@ def _apply(md, store, approval, journal, look):
     )
     if wrote:
         state, reason = registry()
-        _read_back(phase, state == DONE, reason or "the rows don't read back")
+        _read_back(phase, state == DONE, reason or NOT_READ_BACK)
         journal.done(phase, dict(rows=len(rows)))
     elif approval.registry is not None:
         journal.done(phase, found)
@@ -554,7 +566,7 @@ def _apply(md, store, approval, journal, look):
     )
     if wrote:
         state, reason = _releases(md, approval, flights, plan)
-        _read_back(phase, state == DONE, reason or "the release records don't read back")
+        _read_back(phase, state == DONE, reason or NOT_READ_BACK)
         journal.done(phase, dict(releases=summary["releases"]))
     elif approval.releases is not None:
         journal.done(phase, found)
