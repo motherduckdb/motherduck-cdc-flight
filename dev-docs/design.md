@@ -296,7 +296,9 @@ and the owned Flights, under the rules above, and returns one result per source 
 - **`apply()`** refuses unless every phase is as approved, then does only what is still to do, in the deploy's
   order: the approved Flight updates, the deploy file, the registry, the release records, the alerts view. It
   re-reads each target just before its write and reads each write back. A journal is told `intent` before a
-  write and `done` after its read-back; one that raises stops before the write. A write that raises leaves its
+  write and `done` after its read-back, or for a phase found already done (so a lost reply leaves no intent
+  open); one that raises stops before the write. Each later phase is judged again at its turn, and a conflict
+  or a failed read stops every write after it. A write that raises leaves its
   intent open and is never repeated in the same run: the next run compares again, and repeats it only if the
   target is still exactly as before. An operation that lands after that re-read can leave the registry one
   Flight version behind, which the inventory then reports.

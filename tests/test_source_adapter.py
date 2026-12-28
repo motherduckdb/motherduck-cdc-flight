@@ -398,11 +398,13 @@ def test_an_apply_does_each_write_once_and_ends_where_the_deploy_would(world):
     assert md.writes.count("update") == len(approval.steps)
     assert [w for w in md.writes if w != "update"] == ["file", "registry", "releases", "view"]
     intents = [e[1:] for e in journal.entries if e[0] == "intent"]
-    assert intents == [e[1:] for e in journal.entries if e[0] == "done"]
+    dones = [e[1:] for e in journal.entries if e[0] == "done"]
+    assert set(intents) <= set(dones) and len(dones) == len(set(dones))
     assert [n for n, c in intents if c is None] == ["file", "registry", "releases"]
     mine = final(world)
-    again, _, _ = upgrade(world, approval)
+    again, told, _ = upgrade(world, approval)
     assert again.writes == ["view"] and final(world) == mine
+    assert [e[1:] for e in told.entries] == dones and {e[0] for e in told.entries} == {"done"}
 
 
 FAILURES = [(n, i, when) for when in ("before", "after") for n, i in (
@@ -418,7 +420,10 @@ def test_a_failure_around_every_write_resumes_with_each_effect_once(world, fail)
         sa.apply(md, deploy_store.Store(md.con), approval, journal, org=ORG)
     assert stopped.value.phases[0].state == "unknown" and "pw@host" not in str(stopped.value)
     assert journal.entries[-1][0] == "intent"
-    second, _, result = upgrade(world, approval)
+    second, told, result = upgrade(world, approval)
+    # No intent stays open: the resume reports every phase of the first run's intents done.
+    opened = {e[1:] for e in journal.entries if e[0] == "intent"}
+    assert opened <= {e[1:] for e in told.entries if e[0] == "done"}
     assert {p.state for p in result.phases} == {"done"}
     name, _, when = fail
     total = md.writes.count(name) + second.writes.count(name)
@@ -509,3 +514,75 @@ def test_an_override_source_applies_and_resumes(world):
     assert {p.name: p.state for p in result.phases if p.command is None} == dict(
         file="done", registry="done", releases="not_applicable"
     )
+
+
+@pytest.mark.parametrize(
+    "after, edit, written",
+    [
+        ("file", "UPDATE cdc_ops.main.flights SET max_runtime_sec = 7", ["file"]),
+        ("file", "UPDATE cdc_ops.main.alert_settings SET enabled = false", ["file"]),
+        ("flight", "DELETE FROM cdc_deploy.deploy_files", []),
+        (
+            "registry",
+            "UPDATE cdc_internal.shop.releases SET keyless_guard = 99",
+            ["file", "registry"],
+        ),
+    ],
+    ids=["rows", "alerts", "file", "releases"],
+)
+def test_a_conflict_between_two_records_stops_every_later_write(world, after, edit, written):
+    deployed(world, **{"[logs]": "[alerts]\nmuted_until = 2027-01-01T00:00:00Z\n[logs]"})
+    approval = approve(world)
+    last = list(approval.steps)[-1]
+
+    class Races(Journal):
+        def done(self, phase, evidence):
+            super().done(phase, evidence)
+            if phase.name == after and phase.command in (None, last):
+                if "deploy_files" in edit:  # another deploy saved a newer revision
+                    world.store.store("shop", ORG, "other = 1", {}, "d", PIN, PIN, "owner")
+                else:
+                    world.con.execute(edit)
+
+    md = Live(world)
+    with pytest.raises(sa.Stopped) as stopped:
+        sa.apply(md, deploy_store.Store(md.con), approval, Races(), org=ORG)
+    assert stopped.value.phases[0].state == "conflict"
+    assert [w for w in md.writes if w != "update"] == written
+
+
+def test_a_read_that_fails_while_applying_stops_without_its_message(world, monkeypatch):
+    deployed(world)
+    approval = approve(world)
+
+    class Breaks(Journal):
+        def done(self, phase, evidence):
+            super().done(phase, evidence)
+
+            def boom(*a, **k):
+                raise OSError("postgres://user:pw@host")
+
+            monkeypatch.setattr(df.MD, "grantees", boom)
+
+    md = Live(world)
+    with pytest.raises(sa.Stopped) as stopped:
+        sa.apply(md, deploy_store.Store(md.con), approval, Breaks(), org=ORG)
+    assert stopped.value.phases[0].state == "unknown" and "pw@host" not in str(stopped.value)
+    assert md.writes == ["update"]
+
+
+def test_a_done_the_journal_loses_is_told_again_and_not_rewritten(world):
+    deployed(world)
+    approval = approve(world)
+
+    class Loses(Journal):
+        def done(self, phase, evidence):
+            raise RuntimeError("the journal is gone")
+
+    md = Live(world)
+    with pytest.raises(RuntimeError, match="the journal is gone"):
+        sa.apply(md, deploy_store.Store(md.con), approval, Loses(), org=ORG)
+    assert md.writes == ["update"]
+    second, journal, _ = upgrade(world, approval)
+    assert second.writes.count("update") == len(approval.steps) - 1
+    assert ("done", "flight", list(approval.steps)[0]) in journal.entries
