@@ -176,8 +176,7 @@ class Dive(Component):
 
 
 def _override(installation, source):
-    path = installation.overrides.get(source)
-    return None if path is None else path.read_text()
+    return installation.overrides.get(source)  # the file's path, which the adapter loads
 
 
 def _source(env, name, record):

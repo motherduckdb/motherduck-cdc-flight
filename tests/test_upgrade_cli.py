@@ -129,6 +129,18 @@ def test_apply_carries_out_the_previewed_plan(command):
     assert command.live.writes == writes
 
 
+def test_an_override_source_is_told_to_drop_its_entry(command):
+    saved = command.world.path("shop")
+    command.world.con.execute("DELETE FROM cdc_deploy.main.deploy_files")
+    command.path.write_text(f'{FILE}[source.shop]\nfile = "{saved}"\n')
+    code, out = command("--apply", "--expect", command.digest())
+    assert code == 0 and "remove its [source.shop] entry" in out, out
+    assert str(saved) not in out
+    command.path.write_text(FILE)
+    code, out = command("--apply", "--expect", command.digest())
+    assert code == 0 and "Nothing to upgrade" in out, out
+
+
 def test_a_lost_upgrade_is_listed_and_resumed_from_another_directory(
     command, tmp_path, monkeypatch
 ):

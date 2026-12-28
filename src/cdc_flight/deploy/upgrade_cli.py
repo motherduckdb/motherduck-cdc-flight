@@ -82,6 +82,19 @@ def _watching(journal, upgrade_id):
                 _say(f"watching upgrade {upgrade_id} for {jn.TTL_S} s: nobody released it")
 
 
+def _finished(journal, described, upgrade_id):
+    """Say that it finished, and which override entries are now in the way: the upgrade saved
+    those sources' files."""
+    _say(f"upgrade {upgrade_id}: finished")
+    for name in journal.upgrade(upgrade_id)["approvals"]:
+        source = name.removeprefix("source:")
+        if source != name and source in described.overrides:
+            _say(
+                f"source {source}: its deploy file is saved now: remove its [source.{source}] "
+                "entry from the installation file"
+            )
+
+
 def _apply(con, journal, described, args):
     version = origin.version()
     plan, components = upgrade_components.build(con, described, version, say=_say)
@@ -92,7 +105,7 @@ def _apply(con, journal, described, args):
     if upgrade_id is None:
         _say("Nothing to upgrade. Nothing was written.")
     else:
-        _say(f"upgrade {upgrade_id}: finished")
+        _finished(journal, described, upgrade_id)
 
 
 def _resume(con, journal, described, args):
@@ -111,7 +124,7 @@ def _resume(con, journal, described, args):
         target=origin.version(),
         say=_say,
     )
-    _say(f"upgrade {args.resume}: finished")
+    _finished(journal, described, args.resume)
 
 
 def _abandon(con, journal, described, args):
