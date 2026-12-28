@@ -1,7 +1,7 @@
 """The upgrade's four components, over the adapters that carry each part out.
 
-build() makes the plan and the approvals from one look at the installation; rebuild() makes the
-same components again from the approvals the journal stored. Nothing here is a command."""
+build() makes the plan and the approvals, and plans once more to see that nothing moved meanwhile;
+rebuild() makes the same components again from the approvals the journal stored. Nothing here is a command."""
 
 import dataclasses
 import time
@@ -97,7 +97,8 @@ class Source(Component):
             if not (step and step["flight_id"]):
                 continue
             current = self.env.motherduck.state(step["flight_id"])[0]["current_version"]
-            waiting = step["action"] == "update" and current == step["version"]
+            # The approval holds the version as text (inspection.before), md.state an int.
+            waiting = step["action"] == "update" and str(current) == step["version"]
             out[step["flight_id"]] = None if waiting else current
         return out
 
@@ -200,11 +201,18 @@ def build(con, installation, version, **waiting):
     identity = installation_identity.check(con, installation)
     env = Env(deploy_flights.MD(con), deploy_store.Store(con), installation, **waiting)
     md, store = env.motherduck, env.store
-    sources, registers, unselected = installation_plan.source_steps(
-        md, store, installation, version
-    )
-    shared = installation_plan.shared_steps(md, installation, version, version, registers)
-    plan = installation_plan.assemble(identity, installation, version, sources, shared, unselected)
+
+    def look():
+        sources, registers, unselected = installation_plan.source_steps(
+            md, store, installation, version
+        )
+        shared = installation_plan.shared_steps(md, installation, version, version, registers)
+        plan = installation_plan.assemble(
+            identity, installation, version, sources, shared, unselected
+        )
+        return plan, sources, registers, shared
+
+    plan, sources, registers, shared = look()
     if not plan["digest"]:
         return plan, []
     ops = installation.ops_database
@@ -256,4 +264,7 @@ def build(con, installation, version, **waiting):
         approved = _approval(name, step, approvers[kind])
         record = dict(approval=dataclasses.asdict(approved))
         out.append(SHARED[kind](env, name, record, approved))
+    # An approval reads again: an edit made meanwhile would be approved without being shown.
+    if look()[0]["digest"] != plan["digest"]:
+        raise Stop(CONFLICT, "the installation changed while it was being approved: preview again")
     return plan, out

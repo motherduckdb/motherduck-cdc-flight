@@ -7,9 +7,11 @@ import dataclasses
 
 import duckdb
 import pytest
+import test_source_inventory as ts
 from test_dive_adapter import Md as DiveMd
 from test_dive_inspect import BUNDLE, OWNER, SHARE
 from test_setup_adapter import NEW, TITLE, Con, Live
+from test_source_adapter import approve, deployed
 
 from cdc_flight.deploy import deploy_dive, installation_file, installation_identity, transitions
 from cdc_flight.deploy import installation_plan as plans
@@ -31,6 +33,9 @@ mode = "managed"
 title = "{TITLE}"
 share = "{SHARE}"
 """
+world = ts.world
+deployable = ts.deployable
+
 DATABASES = dict(database="cdc_internal", ops_database="cdc_ops")
 IDENTITY = installation_identity.Identity(
     username=OWNER, org_id="org-1", org_name="my-org", region="r1"
@@ -136,7 +141,7 @@ def source(md, steps, clock):
 
 
 def step(flight_id, action="update", version=1):
-    return dict(flight_id=flight_id, action=action, version=version)
+    return dict(flight_id=flight_id, action=action, version=str(version))  # as approve() holds it
 
 
 @pytest.mark.parametrize(
@@ -182,4 +187,31 @@ def test_every_run_is_listed_over_pages(monkeypatch):
     pages = [[dict(run_number=n) for n in range(500, 0, -1)], [dict(run_number=1)], []]
     offsets = []
     monkeypatch.setattr(md, "_rows", lambda sql, params: offsets.append(params[1]) or pages.pop(0))
-    assert len(md.runs("f")) == 500 and offsets == [0, 500]
+    assert len(md.runs("f")) == 500 and offsets == [0, 500, 501]
+
+
+def test_a_flight_of_a_real_approval_counts_as_not_updated(deployable, world):
+    """The approval's version is text and the live one a number."""
+    deployed(world)
+    approved = approve(world)
+    reads = uc.deploy_flights.MD(ts.Guard(world.con))
+    env = uc.Env(reads, None, None)
+    component = uc.Source(env, "source:shop", {}, approved, None)
+    updating = {s["flight_id"] for s in approved.steps.values() if s["action"] == "update"}
+    new = component._new_code(tuple(approved.steps))
+    assert updating and {new[flight] for flight in updating} == {None}
+
+
+def test_an_edit_made_while_approving_stops_the_build(md, tmp_path, monkeypatch):
+    installed = dataclasses.replace(installation_file.load_text(FILE, str(tmp_path)), sources=())
+    md.con.real.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN logs_days")
+    real = uc.setup_adapter.approve
+
+    def edited(*args):
+        md.con.real.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN package")
+        return real(*args)
+
+    monkeypatch.setattr(uc.setup_adapter, "approve", edited)
+    with pytest.raises(ua.Stop) as stopped:
+        uc.build(md.con, installed, NEW)
+    assert "changed while it was being approved" in str(stopped.value)
