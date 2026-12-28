@@ -12,7 +12,7 @@ from cdc_flight.deploy import upgrade_apply as ua
 
 Phase = collections.namedtuple("Phase", "name command")
 DATABASES = dict(database="cdc_internal", ops_database="cdc_ops")
-IDENTITY = SimpleNamespace(org_id="o1", region="r1")
+IDENTITY = SimpleNamespace(org_id="o1", region="r1", username="owner")
 SOURCE = (("flight", "apply"), ("file", None), ("registry", None), ("releases", None))
 # Every kind of write the proposal's failure matrix names, in two sources and the rest.
 COMPONENTS = {
@@ -91,7 +91,7 @@ def fakes(world, **kwargs):
 def a_plan(digest="u1:approved", **changes):
     plan = dict(
         blocked=[], unknown=[], digest=digest, target="9.9.9",
-        observed=dict(org_id=IDENTITY.org_id, region=IDENTITY.region),
+        observed=dict(org_id=IDENTITY.org_id, region=IDENTITY.region, user=IDENTITY.username),
         sources=[dict(source="a", action="update")], shared=[],
     )  # fmt: skip
     return {**plan, **changes}
@@ -114,7 +114,7 @@ def run(mine, components, **kwargs):
     kwargs.setdefault("expect", "u1:approved")
     plan = kwargs.pop("plan", a_plan())
     return ua.apply(
-        mine, plan, components, databases=DATABASES, actor="owner", say=lambda _: None, **kwargs
+        mine, plan, components, databases=DATABASES, say=kwargs.pop("say", lambda _: None), **kwargs
     )
 
 
@@ -150,7 +150,7 @@ def test_an_approved_upgrade_runs_once_in_order(mine):
         for phase, _ in COMPONENTS[name]
     ]  # sources in the order given, then Setup, the notifier, the Dive
     assert mine.upgrade(upgrade_id)["state"] == "finished" and mine.unfinished() == []
-    assert run(mine, []) is None
+    assert run(mine, [], plan=a_plan(sources=[])) is None
 
 
 @pytest.mark.parametrize(
@@ -172,7 +172,7 @@ def test_sources_need_the_operations_database_their_deploy_writes(stores, mine):
     world, before = World(), tables(stores[0])
     other = dict(database="cdc_internal", ops_database="elsewhere")
     call = lambda: ua.apply(  # noqa: E731
-        mine, a_plan(), fakes(world), expect="u1:approved", databases=other, actor="o"
+        mine, a_plan(), fakes(world), expect="u1:approved", databases=other
     )
     assert stopped(call).code == 2 and world.writes == [] and tables(stores[0]) == before
 
@@ -250,11 +250,12 @@ def test_live_state_wins_over_the_journal(mine):
     [
         dict(expect="u1:other"),
         dict(target="9.9.10"),
-        dict(identity=SimpleNamespace(org_id="o2", region="r1")),
+        dict(identity=SimpleNamespace(org_id="o2", region="r1", username="owner")),
         dict(databases=dict(database="other", ops_database="cdc_ops")),
         dict(components=1),
+        dict(identity=SimpleNamespace(org_id="o1", region="r1", username="someone")),
     ],
-    ids=["digest", "release", "organization", "databases", "component removed"],
+    ids=["digest", "release", "organization", "databases", "component removed", "user"],
 )
 def test_resume_refuses_and_sends_nothing(mine, change):
     world = World()
@@ -274,7 +275,7 @@ def test_two_clients_on_a_shared_component_one_proceeds_one_stops(clients):
     def second(effect):
         if not outcome:
             only_setup = [Fake(theirs, "setup")]
-            outcome.append(stopped(lambda: run(other, only_setup)))
+            outcome.append(stopped(lambda: run(other, only_setup, plan=a_plan(sources=[]))))
 
     run(mine, fakes(world, on_before_write=second))
     assert done(world) and theirs.writes == []
@@ -313,3 +314,39 @@ def test_a_guarded_object_checks_before_every_call():
     with pytest.raises(jn.Lost):
         guarded.write(("setup", "run"))
     assert world.writes == []
+
+
+@pytest.mark.parametrize("part", [
+    dict(sources=[dict(source="c", action="update")]),
+    dict(shared=[dict(component="dive", action="update")]),
+    dict(shared=[dict(component="setup", action="update")]),
+])  # fmt: skip
+def test_an_update_without_a_component_refuses_the_whole_plan(stores, mine, part):
+    world, before = World(), tables(stores[0])
+    only_source = [Fake(world, "source:a")]
+    assert stopped(lambda: run(mine, only_source, plan=a_plan(**part))).code == 2
+    assert world.writes == [] and tables(stores[0]) == before
+
+
+def test_a_component_named_twice_is_refused(stores, mine):
+    world, before = World(), tables(stores[0])
+    twice = [Fake(world, "setup"), Fake(world, "setup")]
+    assert stopped(lambda: run(mine, twice, plan=a_plan(sources=[]))).code == 2
+    assert world.writes == [] and tables(stores[0]) == before
+
+
+def test_a_component_that_swallows_a_lost_claim_is_not_reported_done(mine):
+    class Swallows(Fake):
+        def apply(self, journal, guard):
+            try:
+                super().apply(journal, guard)
+            except jn.Lost:  # as a write whose failure is only a warning might
+                pass
+
+    world, said = World(), []
+    lose = lambda _: mine.sleep(jn.TTL_S)  # noqa: E731
+    dive = Swallows(world, "dive:cdc_ops", on_before_write=lose)
+    stop = stopped(lambda: run(mine, [dive], plan=a_plan(sources=[]), say=said.append))
+    assert stop.state == "unknown" and "lost its claim" in stop.reason
+    assert world.writes == [] and "dive:cdc_ops: done" not in said
+    assert mine.upgrade(only_upgrade(mine))["state"] == "open"
