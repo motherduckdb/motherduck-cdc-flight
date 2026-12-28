@@ -211,8 +211,9 @@ def test_an_edit_made_while_approving_stops_the_build(md, tmp_path, monkeypatch)
     real = uc.setup_adapter.approve
 
     def edited(*args):
+        approved = real(*args)  # as shown: only the second plan sees what follows
         md.con.real.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN package")
-        return real(*args)
+        return approved
 
     monkeypatch.setattr(uc.setup_adapter, "approve", edited)
     with pytest.raises(ua.Stop) as stopped:
@@ -277,3 +278,13 @@ def test_a_sources_upgrade_waits_before_its_first_write_and_before_the_releases_
     assert {ids["apply"], ids["backfill"]} <= later
     assert "update" in before_releases and "releases" not in before_releases
     assert "releases" in writes.writes
+
+
+@pytest.mark.parametrize(
+    "version, fingerprint, shown", [("1", "f", True), ("2", "f", False), ("1", "g", False)]
+)
+def test_a_source_approval_holds_the_state_the_plan_showed(version, fingerprint, shown):
+    steps = {"apply": dict(version=version, fingerprint=fingerprint)}
+    approved = types.SimpleNamespace(steps=steps)
+    step = types.SimpleNamespace(before={"apply:version": "1", "apply:live": "f"})
+    assert uc._as_shown(approved, step, {}) is shown
