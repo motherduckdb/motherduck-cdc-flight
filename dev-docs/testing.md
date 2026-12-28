@@ -1,12 +1,12 @@
 # Testing policy and ten-minute budget
 
-The full routine suite is all local/unit/PostgreSQL tests plus exactly **41 mandatory
+The full routine suite is all local/unit/PostgreSQL tests plus exactly **42 mandatory
 MotherDuck nodes**, tracked with one-line reasons in
 [`tests/md_allowlist.json`](../tests/md_allowlist.json). New `stores` tests default
 to local only. Adding a remote case requires replacing an entry in that fixed budget, or an approved raise
 of the budget (31 to 32 for the Setup Flight's MotherDuck binding node, to 37 for the BC-era and type
 widening nodes, to 39 for the
-backfill queue's claim nodes, to 41 for the claim guard's two).
+backfill queue's claim nodes, to 41 for the claim guard's two, to 42 for the worker leases' fence).
 No `--full` tier, `CDC_TEST_MD_FULL`, gate flag or marker expression restores the old
 remote matrix. `md_gate` marks are historical evidence labels, not another tier.
 
@@ -20,8 +20,8 @@ python3 scripts/md_suite.py artifacts/md-suite.log
 The tracked runner uses `.venv/bin/python` and runs two phases at the same time, each a
 pytest process with one-case scheduler chunks, under one supervisor and one deadline:
 
-- **Remote:** the 41 allowlisted node ids on four xdist workers, with `--md-suite` to
-  require that all 41 are collected and pass. It enables MotherDuck, loads token
+- **Remote:** the 42 allowlisted node ids on four xdist workers, with `--md-suite` to
+  require that all 42 are collected and pass. It enables MotherDuck, loads token
   authentication from the environment or the ignored `.env`, and refuses browser
   authentication.
 - **Local:** every other test on six xdist workers, with MotherDuck disabled. The runner
