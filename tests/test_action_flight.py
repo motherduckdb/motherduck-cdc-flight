@@ -263,7 +263,7 @@ def test_the_decision_fields_are_the_reviewed_table():
             "dropped_columns",
         ),
         "compact-now": (),
-        "cancel-rebuilds": ("scope", "asked_through"),
+        "cancel-rebuilds": ("scope", "asked_through", "intents"),
         "quarantine": ("state", "generation", "epoch", "blocked", *af.UNIT_FIELDS),
     }
 

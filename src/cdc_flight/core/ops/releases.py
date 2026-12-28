@@ -51,8 +51,12 @@ QUEUE_IN_USE_SQL = (
     "SELECT count(*) = 2 AS on_queue FROM {releases} "
     f"WHERE command IN ('backfill', 'apply') AND keyless_guard >= {QUEUE}"
 )
-# The levels are cumulative: this build has every guard up to QUEUE, so it records it.
-STAMP = {command: QUEUE for command in LOG_READERS}
+# Durable first-copy intents (core.backfill.intents, 11): recorded and replayed only when the
+# Flights that write, replay and cancel them record it.
+FIRST_COPY_INTENT = 11
+# The levels are cumulative: this build has every guard up to FIRST_COPY_INTENT, so it
+# records it.
+STAMP = {command: FIRST_COPY_INTENT for command in LOG_READERS}
 
 
 # The log readers a deploy file's `[destructive] enabled = false` leaves undeployed

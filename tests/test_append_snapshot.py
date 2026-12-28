@@ -25,6 +25,7 @@ from cdc_flight.core.ops.releases import (
     APPEND_SNAPSHOT,
     COLUMN_RETIRE,
     EXCLUSION,
+    FIRST_COPY_INTENT,
     FORMAT3,
     IDENTITY_DEFAULT,
     KEYLESS_GUARD,
@@ -50,7 +51,7 @@ def test_lsn_text_and_stamps():
     assert snapshot.lsn_int("1/9C4FF18") == (1 << 32) + 0x9C4FF18
     # Levels are cumulative: every stamped command records the current one, which passes
     # both the add rule (>= KEYLESS_GUARD) and the append snapshot's (>= APPEND_SNAPSHOT).
-    assert set(STAMP.values()) == {QUEUE}
+    assert set(STAMP.values()) == {FIRST_COPY_INTENT}
     assert (
         QUEUE
         > SCHEMA_FOLLOW
