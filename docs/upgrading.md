@@ -38,7 +38,8 @@ source file). To move a source to a new release:
 **Several sources at once.** With the new release, `cdc-flight-deploy upgrade installation.toml` shows
 what it would change for the whole installation, and `--apply --expect <digest>` carries that out: the
 sources, then the "Setup" Flight, the notifier and the Dive that the file marks `managed`. It takes the
-place of steps 3 to 6 for them; the steps of a release's own section below still apply. It needs the
+place of steps 3 to 6 for them. Follow a release's own section below too, for what the upgrade
+doesn't do. It needs the
 database `cdc_deploy`, and doesn't upgrade a source from 0.5.3. If it stops, resume or abandon it as
 [operations.md](operations.md#upgrade-the-installation) says.
 
