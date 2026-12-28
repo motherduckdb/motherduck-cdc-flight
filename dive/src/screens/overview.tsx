@@ -3,14 +3,14 @@
 import { useState, type ReactNode } from 'react';
 import { useDiveState } from '@motherduck/react-sql-query';
 import { formatInt, formatTs } from '../format';
-import { CopyLink, LAG_NOTE, NameLink, ReadOnlyNotice, SOURCE_CLOCK, SourcePill, StatusPill, TickLegend, Ticks, useReadOnly, useRows, usePackages, useSourceStandby, Available, useTableStatus, useView, waitFor } from '../kit';
+import { CopyLink, LAG_NOTE, NameLink, ReadOnlyNotice, SOURCE_CLOCK, SourcePill, StatusPill, TickLegend, Ticks, useReadOnly, useRows, usePackages, useSourceStandby, Available, useTableStatus, useView, waitFor, OutLink } from '../kit';
 import { LeftoverGuide } from './agent';
 import { SetupCards } from '../setup/view';
 import { byProblem, details, isIssue, lastUpdated, shownStatus, sourceHeadline, sourceName, sourceRow, tableRow, ticksOf, usually, visible, wal, type SourceRow, type TableRow } from '../model';
 import * as Q from '../queries';
 import { ActionText } from '../action';
 import { actionsOf } from '../fixes';
-import { type SourcePackage } from '../release';
+import { PACKAGES_UNREADABLE, rolloutText, UPGRADE_URL, type SourcePackage } from '../release';
 import { caps, card, CARD, INK, LABEL, MONO, MUTED, PAGE, RULE, STATUS, toggle, walColor, type Tick } from '../theme';
 
 
@@ -28,10 +28,10 @@ export function useSources() {
   const marks = new Map(mk.rows.map((r) => [`${r.source_id}\u0000${r.table_name}`, ticksOf(r.marks)]));
   const list = src.rows.map(sourceRow).map((s) => {
     const own = tables.filter((t) => t.source_id === s.source_id);
-    return { s, tables: own.filter(visible).sort(byProblem), head: sourceHeadline(s, own), replica: standby.bySource.has(s.source_id), pkg: packages.get(s.source_id) ?? null };
+    return { s, tables: own.filter(visible).sort(byProblem), head: sourceHeadline(s, own), replica: standby.bySource.has(s.source_id), pkg: packages.bySource.get(s.source_id) ?? null };
   });
   list.sort((a, b) => a.head.rank - b.head.rank || sourceName(a.s).localeCompare(sourceName(b.s)));
-  return { list: fallback ? [] : list, marks, fallback, loading: fallback !== null };
+  return { list: fallback ? [] : list, marks, packages, fallback, loading: fallback !== null };
 }
 
 export function StatusAsOf() {
@@ -47,7 +47,8 @@ export function StatusAsOf() {
 
 export function Overview() {
   const reason = useReadOnly();
-  const { list, marks, fallback } = useSources();
+  const { list, marks, packages, fallback } = useSources();
+  const rollout = rolloutText(packages.bySource);
   const [pick, setPick] = useDiveState<string>('pick', 'all');
   const [only, setOnly] = useDiveState<boolean>('only', false);
   const shown = list.filter((x) => pick === 'all' || x.s.source_id === pick);
@@ -70,6 +71,8 @@ export function Overview() {
         </div>
       </div>
       <ReadOnlyNotice reason={reason} what="row" />
+      {packages.unreadable ? <p style={{ margin: 0, fontSize: 14, color: MUTED }}>{PACKAGES_UNREADABLE}</p> : null}
+      {rollout ? <p style={{ margin: 0, fontSize: 14 }}>{rollout}{' · '}<OutLink href={UPGRADE_URL}>How to upgrade</OutLink></p> : null}
       <SetupCards />
       {fallback}
       {!fallback && !list.length ? <p style={{ margin: 0, color: MUTED }}>No source has reported status yet.</p> : null}

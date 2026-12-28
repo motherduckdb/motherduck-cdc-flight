@@ -104,7 +104,8 @@ The reasons behind choices the code alone doesn't explain. What each screen show
 - **Packages are what the deployment recorded.** `queries.sourcePackages` returns a row per
   source and command; `release.sourcePackage` compares a source's rows as a set of
   (package, version): registered, mixed or unknown. A package is never paired with another
-  row's version. Nothing is shown as verified: that needs a projection of a live check, with
+  row's version. A failed read is said (the `opsColumns` probe tells it from an ops db with no
+  `flights` table), and sources on different packages get one Overview line. Nothing is shown as verified: that needs a projection of a live check, with
   its time, that the owner authorizes, and none exists. The query reads only columns
   `cdc_ops.flights` has always had; without the table there is no package line. Live checks
   and upgrades belong to the owner's CLI, never to a Dive button.

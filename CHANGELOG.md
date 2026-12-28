@@ -3,6 +3,12 @@
 Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc-flight`), newest first. A release's version is
 `pyproject.toml`'s, and its tag is `v<version>` ([DEVELOPING.md](DEVELOPING.md#releasing)).
 
+## Unreleased
+
+- **The operations Dive says when sources are on different packages**, above the Overview's cards, and when it
+  couldn't read the registered packages instead of showing none. Redeploy the Dive to get it
+  ([docs/dive.md](docs/dive.md#package-version)).
+
 ## 0.7.0
 
 A minor release for owners with several sources: one command checks them all, another previews their
