@@ -1,6 +1,5 @@
 """Which upgrades the installation upgrade carries out, what each one switches on, and the
-runs of the old code it waits for (dev-docs/releases.md, "Upgrade transitions"). No command
-calls it yet.
+runs of the old code it waits for (dev-docs/releases.md, "Upgrade transitions").
 
 The target is always the tool's own release. A release PR edits ORIGINS, and GATES when it
 raises the release level."""

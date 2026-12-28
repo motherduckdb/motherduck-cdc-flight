@@ -440,7 +440,9 @@ gate:** go on to step 7 only when it passes. Otherwise preflight (with
    `CREATE DATABASE IF NOT EXISTS cdc_deploy`. A run never creates them. The database
    `cdc_ops` gets its share in step 10. Never share the database `cdc_deploy`: each `--apply`
    saves a copy of the deploy file in its table `cdc_deploy.deploy_files`
-   ([flights.md](flights.md#the-deploy-file-in-motherduck)), and only the owner reads it.
+   ([flights.md](flights.md#the-deploy-file-in-motherduck)), and only the owner reads it. An upgrade of
+   the installation keeps what was approved there too, and `--apply` refuses without that database
+   ([operations.md](operations.md#upgrade-the-installation)).
 2. **Write the source file** outside the repository (it names the org), from
    [deploy_flights.example.toml](deploy_flights.example.toml):
    - `org`: the org name step 1 confirmed; `source`; `package`: a PyPI release `X.Y.Z`

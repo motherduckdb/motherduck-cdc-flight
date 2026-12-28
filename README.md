@@ -49,9 +49,8 @@ for c in preflight ingest apply backfill; do uv run python scripts/build_flight.
 For a remote source, add `--pg-ca rds-global` to the PostgreSQL Flights (preflight, ingest, backfill) to force `verify-full`
 TLS; see [PostgreSQL TLS](docs/flights.md#postgresql-tls-verify-full). To move a source to a new release, see
 [upgrading](docs/upgrading.md#upgrading-to-a-new-release). `cdc-flight-deploy upgrade <installation file>`
-([operations](docs/operations.md#preview-an-upgrade-of-the-installation)) previews an upgrade of several
-sources and the shared Flights and Dive at once. It changes nothing; there is no apply or resume for it in
-this release.
+([operations](docs/operations.md#upgrade-the-installation)) previews an upgrade of several sources and the
+shared Flights and Dive at once, and with `--apply` carries it out.
 
 ## License
 

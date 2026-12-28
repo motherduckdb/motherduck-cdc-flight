@@ -1,7 +1,7 @@
 """The upgrade journal in the owner-only MotherDuck database `cdc_deploy`: each approved
 upgrade, what it has attempted, and which process may act on it. Its schema version is
-SCHEMA; a tool refuses a journal of another one. No command uses it yet
-(dev-docs/installation.md, "The upgrade journal").
+SCHEMA; a tool refuses a journal of another one (dev-docs/installation.md, "The upgrade
+journal").
 
 The journal says what was attempted, never what is true: decisions read live state.
 

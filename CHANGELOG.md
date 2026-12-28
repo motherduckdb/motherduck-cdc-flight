@@ -5,6 +5,12 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **`cdc-flight-deploy upgrade` can carry out the upgrade it previews.** `--apply --expect <digest>` upgrades
+  the sources in your installation file, then the "Setup" Flight, the notifier and the Dive it marks
+  `managed`, and records what you approved in `cdc_deploy`. An upgrade that stops can be finished with
+  `--resume`, or closed with `--abandon`, which undoes nothing. The preview and
+  `cdc-flight-doctor --installation` list unfinished upgrades. A source on 0.5.3 is still upgraded by hand
+  ([docs/operations.md](docs/operations.md#upgrade-the-installation)).
 - **The upgrade preview (`cdc-flight-deploy upgrade`) says more about what an upgrade would do.** For each
   source it names what the upgrade switches on. It lists the operations columns the "Setup" step adds and when
   the notifier's alert settings are written. For a source on 0.5.3 it still shows the plan and notes
@@ -44,7 +50,7 @@ redeploy.
   It also names the sources with records that your file leaves out. A plan that would take an action button away
   from the Dive is blocked and names it, unless the file's `[dive] remove_buttons` accepts that loss. It changes
   nothing; there is no apply or resume yet
-  ([docs/operations.md](docs/operations.md#preview-an-upgrade-of-the-installation)).
+  ([docs/operations.md](docs/operations.md#upgrade-the-installation)).
 - **`cdc-flight-deploy` can deploy a source that stays on 0.6.0 or 0.6.1.** You no longer need that release's own
   command to change such a source's deploy file. The Flights get that release's settings, defaults and charts
   ([docs/upgrading.md](docs/upgrading.md#what-a-deploy-command-can-deploy)). `cdc-flight-doctor` now compares a
