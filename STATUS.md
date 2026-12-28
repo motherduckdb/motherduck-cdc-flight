@@ -43,7 +43,7 @@ experimental release without official support. How to work in the repository is 
   (`routes = "none"`), with per-source settings in the deploy file and immediate kicks from the Flights.
 - **Releases**: published to PyPI (`motherduck-cdc-flight`) from a `v*` tag by trusted publishing
   ([DEVELOPING.md](DEVELOPING.md#releasing)); 0.2.0 adds format 3, column exclusion, native types, alerting
-  and run logs; the latest is 0.6.1, released 2026-12-27 ([CHANGELOG.md](CHANGELOG.md)).
+  and run logs; the latest is 0.7.0, released 2026-12-28 ([CHANGELOG.md](CHANGELOG.md)).
 - **Flights**: every Flight is a package stub pinned to a PyPI release or a merged commit; `deploy_flights.py` plans and
   applies a source's Flights; ingest chains apply, and backfill chains itself
   ([docs/flights.md](docs/flights.md)). Verify-full TLS with pinned RDS CAs (`--pg-ca`).
@@ -147,6 +147,18 @@ the replication slot to its WAL limit ([CHANGELOG.md](CHANGELOG.md), [docs/upgra
 - the docs, the Flight charts, and the Dive's Agent guide and Help tab describe the rebuild queue;
 - fixed: after "add" adds a table but its backfill doesn't start (a source not yet on the rebuild queue), the next
   step is "Start first copy" for a table with no replica table, and "Resync" for one that has a replica table.
+
+**0.7.0, released 2026-12-28:** no new release level; nothing changes on the source database
+([docs/upgrading.md](docs/upgrading.md#upgrading-to-070)):
+
+- `cdc-flight-doctor --installation <file>` checks several sources, the "Setup" Flight, the notifier and the Dive
+  at once, from an installation file, and changes nothing ([docs/operations.md](docs/operations.md));
+- `cdc-flight-deploy upgrade <file>` previews an upgrade of the whole installation with one digest; it changes
+  nothing, and there is no apply or resume yet;
+- an installed `cdc-flight-deploy flights` deploys a source that stays on 0.6.0 or 0.6.1, from that release's
+  manifest; each release now ships a manifest, and CI installs the older releases to check them;
+- the operations Dive says when a source's Flights record mixed packages;
+- fixed: the "Setup" Flight's `start` refuses a draft made for another release.
 
 **Planned for a later release** (roadmap only: each needs a design first):
 
