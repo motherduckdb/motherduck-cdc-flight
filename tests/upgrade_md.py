@@ -91,6 +91,9 @@ class MD(df.MD):
     def secret_names(self):
         return self.fake.secret_names()
 
+    def runs(self, flight_id):
+        return []  # nothing runs the old code
+
     def create(self, d):
         raise AssertionError("an upgrade creates no Flight")
 

@@ -7,6 +7,7 @@ import os
 import sys
 import uuid
 from pathlib import Path
+from types import SimpleNamespace
 
 import duckdb
 import pytest
@@ -24,6 +25,7 @@ from cdc_flight.deploy import deploy_store  # noqa: E402
 from cdc_flight.deploy import journal as jn  # noqa: E402
 from cdc_flight.deploy import source_adapter as sa  # noqa: E402
 from cdc_flight.deploy import source_inventory as si  # noqa: E402
+from cdc_flight.deploy import upgrade_components as uc  # noqa: E402
 
 world = ts.world
 deployable = ts.deployable
@@ -40,6 +42,36 @@ class OnMotherDuck(um.MD):
         return us.Source._effect(self, name, call)
 
 
+class Source(uc.Source):
+    """The product's source component, telling the test of each intent it records."""
+
+    def __init__(self, run, approval):
+        live = OnMotherDuck(run.world, run)
+        env = uc.Env(live, deploy_store.Store(live.con), SimpleNamespace(org=us.ORG), say=str)
+        record = dataclasses.asdict(approval)  # what us.finish rebuilds from
+        super().__init__(env, us.NAME, record, approval, None)
+        self.run = run
+
+    def apply(self, journal, guard):
+        run = self.run
+
+        class Told:
+            def intent(self, phase):
+                journal.intent(phase)
+                if run.after_intent:
+                    run.after_intent(phase)
+
+            done = staticmethod(journal.done)
+            beat = staticmethod(journal.beat)
+
+        super().apply(Told(), guard)
+
+
+class Run(us.Run):
+    def component(self, approval):
+        return Source(self, approval)
+
+
 @dataclasses.dataclass
 class Installation:
     con: object
@@ -51,7 +83,7 @@ class Installation:
         return um.Renamed(self.con.cursor(), self.names, lambda: run.dead)
 
     def run(self):
-        return us.Run(self, OnMotherDuck)
+        return Run(self, OnMotherDuck)
 
     def journal(self, run, clock):
         return jn.Journal(self.connection(run), clock=clock, sleep=clock.sleep)
