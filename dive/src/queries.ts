@@ -375,6 +375,8 @@ export const HOLD_CODE_KIND: Record<string, string> = {
  * failing to bind. A deploy adds them (the writers' DDL); a preview or another db may not.
  */
 export const OPTIONAL_COLUMNS: Record<string, string> = {
+  // not substituted: says whether there are packages to read at all (kit.tsx usePackages)
+  'flights.package_version': 'VARCHAR',
   'apply_status.hold_code': 'VARCHAR',
   'apply_status.capture_mode': 'VARCHAR',
   'apply_status.ignore_deletes': 'BOOLEAN',

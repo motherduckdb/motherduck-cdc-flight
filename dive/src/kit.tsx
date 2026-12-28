@@ -171,7 +171,8 @@ export const Available = ({ newer }: { newer: string }) => <OutLink href={releas
  * (src/release.ts). Never part of a screen's wait or error: without the flights rows a
  * source shows no package, and without PyPI's answer no flag. PyPI is read once per page,
  * without the refresh tick. */
-export function usePackages(): Map<string, SourcePackage> {
+export function usePackages(): { bySource: Map<string, SourcePackage>; unreadable: boolean } {
+  const probe = useSQLQuery(Q.opsColumns());
   const rows = useRows(Q.sourcePackages(Q.ALL));
   const pypi = useSQLQuery(Q.latestRelease());
   // the first of PyPI's answer and the give-up wins (src/release.ts pypiStep)
@@ -189,14 +190,17 @@ export function usePackages(): Map<string, SourcePackage> {
   }, [latch.state, answered]);
   const latest = latchedLatest(now);
   const out = new Map<string, SourcePackage>();
-  if (rows.error !== null) return out;
+  // without the column there is nothing to read (an ops db from before cdc_ops.flights); any
+  // other failed read is said, never shown as "no package"
+  const recorded = probe.isError || rowsOf<{ col: unknown }>(probe.data).some((r) => String(r.col) === 'flights.package_version');
+  if (rows.error !== null) return { bySource: out, unreadable: recorded };
   const bySource = new Map<string, PackageRow[]>();
   for (const r of rows.rows as PackageRow[]) bySource.set(r.source_id, [...(bySource.get(r.source_id) ?? []), r]);
   for (const [source, own] of bySource) {
     const p = sourcePackage(own, latest);
     if (p) out.set(source, p);
   }
-  return out;
+  return { bySource: out, unreadable: false };
 }
 
 /** Read replica sources' diagnostics, by source (queries.ts sourceStandby), after the same

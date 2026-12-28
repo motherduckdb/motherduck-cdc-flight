@@ -112,6 +112,11 @@ package unknown** when none records a version. When a newer release is available
 link opens that release’s PyPI page; ‘How to upgrade’ opens the [upgrade guide](upgrading.md)
 then, and whenever the packages are mixed. The Overview card shows only "mixed packages" and the newer release.
 
+Above the cards, the Overview says **Sources are registered with different packages**, with the
+sources on each, when they don't all record the same one (a rollout that is only partly done). Both
+pages say **Couldn’t read the registered packages** when the read fails: that isn't the same as a
+source with no package.
+
 - This is the deployment's record, not a check of the live Flights: an upgrade interrupted
   before it was recorded still shows the old packages.
 - **Newer** means a greater X.Y.Z than a registered `package_version`, so a commit that already
