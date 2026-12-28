@@ -75,11 +75,13 @@ def _schema_wanted():
     return {OPS: ops, DEPLOY: dict.fromkeys(setup_store.TABLES)}
 
 
-def missing_schema(md):
-    """The missing "database.table" and "database.table.column" names, sorted. Read only; a
-    database that doesn't exist, or a failed read, raises."""
+def missing_schema(md, only=None):
+    """The missing "database.table" and "database.table.column" names, sorted, of both databases
+    or of `only`. Read only; a database that doesn't exist, or a failed read, raises."""
     out = []
     for database, tables in _schema_wanted().items():
+        if only not in (None, database):
+            continue
         if not setup_flight._attach(md.con, database):
             raise LookupError(database)
         have = {}

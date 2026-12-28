@@ -367,3 +367,20 @@ def test_a_flight_recorded_done_is_never_written_again(mine):
     assert "abandon" in stop.reason
     assert world.writes == writes and world.state["notifier:cdc_ops", "flight"] == "before"
     assert mine.upgrade(upgrade_id)["state"] == "open"
+
+
+@pytest.mark.parametrize(
+    "plan, expect, said",
+    [
+        (a_plan("u2:approved"), "u1:approved", "another release's preview: preview again"),
+        (
+            a_plan(sources=[dict(source="shop", action="update", by_hand="0.5.3")]),
+            "u1:approved",
+            "upgrade by hand first (docs/upgrading.md): shop",
+        ),
+    ],
+)
+def test_an_older_releases_digest_or_source_is_refused(plan, expect, said):
+    with pytest.raises(ua.Stop) as raised:
+        ua.apply(None, plan, [], expect=expect, databases=DATABASES)
+    assert raised.value.code == 2 and said in str(raised.value)

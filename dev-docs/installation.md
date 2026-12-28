@@ -90,7 +90,8 @@ and columns are in the digest, a part's `notes` are only printed. A source step 
 `deploy/transitions.py` (a recognised release keeps its plan with a note; any other unsupported one is blocked)
 and names the gates it opens. There is a digest only when no step is
 blocked or unknown; a `managed` component without a planner is unknown. The input is UTF-8 JSON with
-sorted keys, no spaces and ASCII escapes, pinned by a golden; a change to it is a new `u1:` prefix.
+sorted keys, no spaces and ASCII escapes, pinned by a golden; a change to it, or to what goes into it, is a new prefix
+(now `u2:`), so digests of different releases are never compared.
 Exit codes: 0 complete, 2 blocked, 3 unknown.
 The recorded sources the file doesn't list are named and digested (a source registered after the review
 changes it), and each shared step shows which of them depend on it. Sources are in the file's order, then Setup, the notifier and the Dive. A source's override file is
@@ -112,7 +113,8 @@ never creates the database, and without one it creates nothing.
 
 `deploy/upgrade_apply.py` carries an approved upgrade out over components: sources in the file's order, then
 Setup, the notifier and the Dive, stopping at the first that can't. It refuses before creating any table a
-plan that is blocked, unread, unlike the approved digest, would create something, or has sources while
+plan that is blocked, unread, unlike the approved digest (or approved under another prefix), would create
+something, has a source upgraded by hand (a recognised release), or has sources while
 `ops_database` isn't `cdc_ops`. Every call a component makes on MotherDuck first checks the claim. An effect
 an earlier attempt left open is watched for 5 minutes before anything is written. Resuming needs the
 originally approved digest and compares no new one: each component proves what is left, or stops.
