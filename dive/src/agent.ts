@@ -84,8 +84,12 @@ export const REBUILDS_ADVICE = (db: string): string =>
 /** Where the deployed package and the latest release are, then the user's sentence, exactly
  * (USER-APPROVED 2026-11-30). */
 export const PACKAGE_ADVICE = (db: string): string =>
-  `The source's deployed package is package_version (and package, a release or a commit) in ${db}.main.flights; `
-  + `the latest release is info.version at ${PYPI_JSON}. `
+  `The source's registered package is package_version (and package, a release or a commit) in ${db}.main.flights, `
+  + 'one row per command: compare all of the source\'s rows, and call them mixed when they differ. It is what the '
+  + 'deployment recorded, not a check of the live Flights, so never call it verified. '
+  + `The latest release is info.version at ${PYPI_JSON}. `
+  + 'For an upgrade, identify the installation owner and point them to How to upgrade: a package version does not '
+  + 'authorize a deployment, and never change schedules, grants, bindings or release records to clear a warning. '
   + 'When a newer release is available, see docs/upgrading.md for upgrade instructions';
 
 type SpecAction = {

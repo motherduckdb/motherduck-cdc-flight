@@ -101,6 +101,13 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   The sources the same plan upgrades first don't block on their inputs. No command prints either
   yet; `--apply` keeps its own
   checks, which cover the source Flights' rows and `--flights`.
+- **Packages are what the deployment recorded.** `queries.sourcePackages` returns a row per
+  source and command; `release.sourcePackage` compares a source's rows as a set of
+  (package, version): registered, mixed or unknown. A package is never paired with another
+  row's version. Nothing is shown as verified: that needs a projection of a live check, with
+  its time, that the owner authorizes, and none exists. The query reads only columns
+  `cdc_ops.flights` has always had; without the table there is no package line. Live checks
+  and upgrades belong to the owner's CLI, never to a Dive button.
 - **The Setup view reads only public progress.** The Setup Flight is one per org, so its
   registry row in `cdc_ops.flights` has `source_id = '*'`, like the Notifier's. `flightIn`
   finds it there for the `setup` kind, and every list of sources skips `'*'` (`sourceIds`,
