@@ -74,7 +74,7 @@ to recognition records.
 tool's own release only, from the releases in `ORIGINS`; anything else is refused, 0.5.3 included. `GATES`
 lists what a source switches on at each release level, and which commands have to record it. When an upgrade
 opens a gate, runs of the old code end first: backfill runs before the first write where the rebuild queue
-opens, and apply, table-action and table-membership runs before the release records. The wait is 15 minutes,
+opens, and apply, table-action and table-membership runs (and those backfill runs again) before the release records. The wait is 15 minutes,
 after which the upgrade stops to be resumed. A release PR adds the previous release to `ORIGINS`, and a gate
 when it raises the level.
 

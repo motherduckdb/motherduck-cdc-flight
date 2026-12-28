@@ -18,9 +18,9 @@ def number(release):
 
 def test_every_origin_is_an_older_release_this_tool_can_still_deploy():
     own = max(support.TIERS, key=number)
-    for origin in tr.ORIGINS:
-        assert support.TIERS[origin] == support.DEPLOY and manifest.load(origin)
-        assert number(origin) <= number(own)
+    for release in tr.ORIGINS:
+        assert support.TIERS[release] == support.DEPLOY and manifest.load(release)
+        assert number(release) <= number(own)
 
 
 def test_a_release_cannot_forget_to_list_the_one_before_it():
@@ -48,7 +48,10 @@ def test_the_0_5_3_to_0_6_0_graph():
     older backfill runs end first, and the shared components follow the sources."""
     gates = tr.crossed(levels("0.5.3"), levels("0.6.0"))
     assert [g.level for g in gates] == [releases.SCHEMA_FOLLOW, releases.QUEUE]
-    assert tr.waited_for(gates) == (("backfill",), tr.BEFORE_RELEASES)
+    assert tr.waited_for(gates) == (
+        ("backfill",),
+        ("apply", "backfill", "table-action", "table-membership"),
+    )
     assert ua.ORDER == ("source", "setup", "notifier", "dive")
     with pytest.raises(tr.Unsupported):
         tr.check("0.5.3", "0.6.0", "0.6.0")

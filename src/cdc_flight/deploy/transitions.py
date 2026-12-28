@@ -79,7 +79,9 @@ def crossed(before, after):
 def waited_for(gates):
     """(commands whose old runs end before the first write, and before the releases records)."""
     first = sorted({command for gate in gates for command in gate.before_first_write})
-    return tuple(first), BEFORE_RELEASES if gates else ()
+    # An old run can also start between the first write and its Flight's update.
+    later = tuple(sorted({*BEFORE_RELEASES, *first})) if gates else ()
+    return tuple(first), later
 
 
 def old_runs(runs, flights):
