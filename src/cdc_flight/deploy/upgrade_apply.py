@@ -71,7 +71,23 @@ class ComponentJournal:
         self.claim, self.component = claim, component
 
     def intent(self, phase):
-        self.claim.record("intent", self.component, phase.name, phase.command or "")
+        command = phase.command or ""
+        if phase.name == "flight" and self._done(phase.name, command):
+            # Someone changed it back after this upgrade wrote it (a schedule makes no new
+            # version, so it can read as not yet done): the owner decides. The journal never
+            # lets anything pass; it may only make a decision stricter.
+            what = f"the {command} Flight" if command else "its Flight"
+            raise ComponentStopped(
+                CONFLICT, f"{what} was upgraded and has since been changed back: check it"
+            )
+        self.claim.record("intent", self.component, phase.name, command)
+
+    def _done(self, phase, command):
+        return any(
+            (e["component"], e["phase"], e["command"], e["kind"])
+            == (self.component, phase, command, "done")
+            for e in self.claim.journal.events(self.claim.upgrade_id)
+        )
 
     def done(self, phase, evidence):
         self.claim.record("done", self.component, phase.name, phase.command or "", evidence)

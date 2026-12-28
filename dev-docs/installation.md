@@ -112,3 +112,6 @@ plan that is blocked, unread, unlike the approved digest, would create something
 `ops_database` isn't `cdc_ops`. Every call a component makes on MotherDuck first checks the claim. An effect
 an earlier attempt left open is watched for 5 minutes before anything is written. Resuming needs the
 originally approved digest and compares no new one: each component proves what is left, or stops.
+A Flight the upgrade has already recorded as written is never written again: if it reads as before (a schedule
+switched off makes no new version), the run stops with a conflict. A schedule write that landed without being
+recorded can't be told apart, and is carried out again on resume.

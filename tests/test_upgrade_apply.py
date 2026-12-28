@@ -18,7 +18,7 @@ SOURCE = (("flight", "apply"), ("file", None), ("registry", None), ("releases", 
 COMPONENTS = {
     "source:a": SOURCE,
     "source:b": SOURCE,
-    "setup": (("flight", "setup"), ("run", None)),
+    "setup": (("flight", "setup"), ("schema", None)),
     "notifier:cdc_ops": (("flight", "notifier"),),
     "dive:cdc_ops": (("dive", None),),
 }
@@ -195,7 +195,9 @@ def test_resume_converges_after_a_failure_at_every_write(clients, monkeypatch, e
         real = getattr(jn.Claim, method)
 
         def alive(self, *args, real=real, **kwargs):
-            if not world.dead:
+            if world.dead:
+                self.stop()  # a dead process beats no more
+            else:
                 real(self, *args, **kwargs)
 
         monkeypatch.setattr(jn.Claim, method, alive)
@@ -221,14 +223,14 @@ def test_resume_converges_after_a_failure_at_every_write(clients, monkeypatch, e
 
 def test_a_clean_resume_neither_waits_nor_repeats(mine):
     world = World()
-    world.state["setup", "run"] = "changed by someone"
+    world.state["setup", "schema"] = "changed by someone"
     assert stopped(lambda: run(mine, fakes(world))).code == 2
     upgrade_id, writes = only_upgrade(mine), list(world.writes)
     assert mine.unfinished() == [(upgrade_id, "9.9.9", True)]  # released
     # Still neither: a conflict again, and nothing further is sent.
     assert stopped(lambda: again(mine, upgrade_id, fakes(world))).code == 2
     assert world.writes == writes
-    world.state["setup", "run"] = "before"
+    world.state["setup", "schema"] = "before"
     started = mine.clock()
     again(mine, upgrade_id, fakes(world))
     assert done(world) and mine.clock() == started and len(set(world.writes)) == len(world.writes)
@@ -309,10 +311,10 @@ def test_a_guarded_object_checks_before_every_call():
 
     claim, world = Claim(), World()
     guarded = ua.Guarded(world, claim)
-    assert guarded.read(("setup", "run")) == "before" and guarded.writes == []
+    assert guarded.read(("setup", "schema")) == "before" and guarded.writes == []
     claim.held = False
     with pytest.raises(jn.Lost):
-        guarded.write(("setup", "run"))
+        guarded.write(("setup", "schema"))
     assert world.writes == []
 
 
@@ -350,3 +352,17 @@ def test_a_component_that_swallows_a_lost_claim_is_not_reported_done(mine):
     assert stop.state == "unknown" and "lost its claim" in stop.reason
     assert world.writes == [] and "dive:cdc_ops: done" not in said
     assert mine.upgrade(only_upgrade(mine))["state"] == "open"
+
+
+def test_a_flight_recorded_done_is_never_written_again(mine):
+    """A schedule-only step: switched off again by the owner, the Flight reads as before."""
+    world = World()
+    world.fault = (("dive:cdc_ops", "dive"), "raises before the call")
+    stopped(lambda: run(mine, fakes(world)))
+    upgrade_id, writes = only_upgrade(mine), list(world.writes)
+    world.state["notifier:cdc_ops", "flight"] = "before"
+    stop = stopped(lambda: again(mine, upgrade_id, fakes(world)))
+    assert (stop.state, stop.code) == ("conflict", 2)
+    assert "notifier:cdc_ops" in stop.reason and "notifier Flight" in stop.reason
+    assert world.writes == writes and world.state["notifier:cdc_ops", "flight"] == "before"
+    assert mine.upgrade(upgrade_id)["state"] == "open"
