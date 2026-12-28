@@ -2075,8 +2075,15 @@ def apply(md, src, version, expect, *, adopt=False, disable_ingest=False, reuse=
     again = plan(md, src, version, adopt=adopt, disable_ingest=disable_ingest)
     if digest(src.org, again, src.alerts, reuse, src.kind) != expect:
         raise SystemExit("refused: the plan differs from the approved one (digest); plan again")
+    return execute(md, src, version, again)
+
+
+def execute(md, src, version, steps, *, guard=None):
+    """The writes of an already approved plan: create or update each of `steps`' Flights, in
+    order, and return their commands. It checks no digest: the caller approves `steps`.
+    `guard(step, d)`: called with the desired Flight before its write; raising stops there."""
     done = []
-    for step in again:
+    for step in steps:
         if step.action not in ("create", "update"):
             continue
         mine = {f["flight_name"]: f for f in md.flights(True)}
@@ -2086,6 +2093,8 @@ def apply(md, src, version, expect, *, adopt=False, disable_ingest=False, reuse=
         d = desired(src, step.command, ids, version)
         if d.pending:
             raise SystemExit(f"refused: {step.command} needs {', '.join(d.pending)} first")
+        if guard is not None:
+            guard(step, d)
         if step.action == "create":
             md.create(d)
         else:
@@ -2333,8 +2342,26 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
     )
     ok, rows = read_back(md, src, version)
     summary.update(read_back=rows, result="ok" if ok else "read_back_failed")
-    # The deploy file (cdc_deploy), only from a clean read-back, and before the registry: a
-    # registry row never lacks its file (MotherDuck writes one database per transaction).
+    ok = record_file(md, src, expect, version, user, summary, ok)
+    ok = record_registry(md, src, rows, version, user, reuse, summary, ok)
+    ok = record_levels(md, src, steps, rows, summary, ok)
+    record_view(md, summary)
+    if summary["registry"] == "skipped:no_database":
+        lines.append(
+            "cdc_ops doesn't exist: create it (docs/setup-manual.md, step 7), then plan and apply "
+            "again (an all-unchanged apply writes the rows)"
+        )
+    return Report(lines, summary, 0 if ok else 1)
+
+
+# --- what an apply records after a clean read-back, in this order -----------------------
+# Each takes the apply's summary and whether everything so far succeeded, writes its own keys
+# and returns whether it still does.
+
+
+def record_file(md, src, expect, version, user, summary, ok):
+    """The deploy file (cdc_deploy), only from a clean read-back, and before the registry: a
+    registry row never lacks its file (MotherDuck writes one database per transaction)."""
     summary["deploy_file"] = "skipped:read_back_failed"
     if ok:
         try:
@@ -2342,7 +2369,12 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
         except Exception as exc:
             summary.update(deploy_file=f"failed:{type(exc).__name__}", result="deploy_file_failed")
             ok = False
-    # The Flight ids for the Dive and agents (cdc_ops.flights), only from a clean read-back.
+    return ok
+
+
+def record_registry(md, src, rows, version, user, reuse, summary, ok):
+    """The Flight ids for the Dive and agents (cdc_ops.flights), only from a clean
+    read-back."""
     summary["registry"] = (
         "skipped:read_back_failed" if summary["deploy_file"] == "skipped:read_back_failed"
         else "skipped:deploy_file_failed"
@@ -2361,8 +2393,12 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
         except Exception as exc:
             summary.update(registry=f"failed:{type(exc).__name__}", result="registry_failed")
             ok = False
-    # Each deployed Flight's release level, so a gated feature activates on the deploy
-    # (releases.record_deployed); only from a clean read-back, only the Flights read back.
+    return ok
+
+
+def record_levels(md, src, steps, rows, summary, ok):
+    """Each deployed Flight's release level, so a gated feature activates on the deploy
+    (releases.record_deployed); only from a clean read-back, only the Flights read back."""
     summary["releases"] = {
         "read_back_failed": "skipped:read_back_failed",
         "deploy_file_failed": "skipped:deploy_file_failed",
@@ -2389,20 +2425,18 @@ def run(md, src, version, *, apply=False, expect=None, adopt=False, disable_inge
         except Exception as exc:
             summary.update(releases=f"failed:{type(exc).__name__}", result="releases_failed")
             ok = False
-    # The alerts view (docs/alerting.md): derived from the tables, so best effort; a failure
-    # is reported and never fails the deploy (the notifier installs it too).
+    return ok
+
+
+def record_view(md, summary):
+    """The alerts view (docs/alerting.md): derived from the tables, so best effort; a failure
+    is reported and never fails the deploy (the notifier installs it too)."""
     summary["alerts_view"] = "skipped"
     if summary["registry"] == "written":
         try:
             summary["alerts_view"] = md.install_alerts_view()
         except Exception as exc:
             summary["alerts_view"] = f"failed:{type(exc).__name__}"
-    if summary["registry"] == "skipped:no_database":
-        lines.append(
-            "cdc_ops doesn't exist: create it (docs/setup-manual.md, step 7), then plan and apply "
-            "again (an all-unchanged apply writes the rows)"
-        )
-    return Report(lines, summary, 0 if ok else 1)
 
 
 def resolve_version(src, file_name, *, check_index=True):
