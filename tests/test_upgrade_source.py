@@ -196,7 +196,9 @@ def test_resume_converges_after_a_failure_at_every_write(
         real = getattr(jn.Claim, method)
 
         def alive(self, *args, real=real, **kwargs):
-            if not run.dead:
+            if run.dead:
+                self.stop()  # a dead process beats no more
+            else:
                 real(self, *args, **kwargs)
 
         monkeypatch.setattr(jn.Claim, method, alive)
