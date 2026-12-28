@@ -105,7 +105,7 @@
         "resync-all": {"required": [], "optional": [], "confirm": "none", "triggers": "backfill",
           "decision_fields": ["needs_resync", "queued"]},
         "cancel-rebuilds": {"required": [], "optional": ["CDC_TABLE"], "confirm": "none", "triggers": null,
-          "decision_fields": ["scope", "asked_through"]},
+          "decision_fields": ["scope", "asked_through", "intents"]},
         "compact-now": {"required": [], "optional": [], "confirm": "none", "triggers": "compact",
           "decision_fields": []}
       }
