@@ -489,6 +489,13 @@ codes: 0 complete, 2 something is blocked, 3 something couldn't be determined, 1
 unknown plan has no digest and names each cause. Fix them, or take sources out of the file and set the
 shared components you leave for later to `mode = "inspect-only"`.
 
+A source's plan says what its upgrade switches on, and is blocked when this release doesn't upgrade from
+the release it's on (it upgrades from 0.6.0, 0.6.1 and 0.7.0; upgrade an older source by hand first). The
+"Setup" step lists the operations tables and columns it adds, and is blocked, naming the command to run, when
+something only `setup bootstrap` makes is missing. The notifier's step says when it writes the alert settings,
+and that it leaves a switched-off schedule off. The preview creates no Flight: a missing one is blocked. While
+the operations database lacks a column the Dive reads and `[setup]` isn't `managed`, the Dive is blocked.
+
 The plan also names the sources with records that your file doesn't list, and, for each shared part it
 would change, which of them that part serves. They aren't planned, and one added after your review
 changes the digest.

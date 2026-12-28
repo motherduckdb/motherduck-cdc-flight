@@ -5,6 +5,11 @@ Each release of `motherduck-cdc-flight` on PyPI (up to 0.3.0, `motherduck-pg-cdc
 
 ## Unreleased
 
+- **The upgrade preview (`cdc-flight-deploy upgrade`) says more about what an upgrade would do.** For each
+  source it names what the upgrade switches on. It lists the operations columns the "Setup" step adds and when
+  the notifier's alert settings are written. It now blocks what the upgrade can't do: a source on a release
+  before 0.6.0, a missing notifier Flight, something only `setup bootstrap` makes, and a Dive that would read
+  a missing column. It still only reads.
 - **On a source that uses the rebuild queue, a newly added table's first copy isn't lost when storing it fails.**
   The "add" action records the approval with the table, and apply runs retry it for 7 days. "Cancel queued
   rebuilds" cancels such a copy too. This raises the release level: it needs the apply, table-action and

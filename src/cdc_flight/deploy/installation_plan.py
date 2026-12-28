@@ -4,6 +4,7 @@ apply yet. Each component's step comes from that component's own
 planner; this puts them in one envelope. Only source ids, the org, the user and the steps'
 safe strings are printed."""
 
+import dataclasses
 import hashlib
 import json
 from pathlib import Path
@@ -17,9 +18,12 @@ from cdc_flight.deploy import (
     inspection,
     installation_file,
     installation_identity,
+    manifest,
+    notifier_adapter,
     origin,
-    setup_cli,
+    setup_adapter,
     source_inventory,
+    transitions,
 )
 
 VERSION = 1  # of the envelope and of the digest's input
@@ -53,7 +57,30 @@ def _notifier(md, component, installation):
         return _unplanned(
             inspection.BLOCKED, "the notifier file names another org than the installation file"
         ), binds
-    return deploy_notifier.planned(md, nf), binds
+    planned = notifier_adapter.planned(md, nf)
+    step, notes = planned.step, []
+    if planned.registry:
+        row = "writes its row in cdc_ops and every source's default alert settings"
+        step = dataclasses.replace(step, changes=(*step.changes, row))
+        notes += planned.alerts
+    if planned.schedule_off:
+        notes.append("its schedule is off, and the upgrade leaves it off")
+    return step, dict(binds, notes=notes)
+
+
+def _setup(md, component, installation, dive, package, version):
+    """(step, binds) of a managed Setup, from the adapter that applies it: it also says the
+    operations tables and columns the upgrade adds."""
+    planned = setup_adapter.planned(md, package, version, dive, installation.ops_database)
+    step, notes = planned.step, list(planned.unchecked)
+    if planned.schema:
+        added = tuple(f"adds {name}" for name in planned.schema)
+        step = dataclasses.replace(step, changes=(*step.changes, *added))
+    if planned.open_setups and step.action == inspection.UPDATE:
+        names = ", ".join(planned.open_setups)
+        notes.append(f"run its `draft` and `check` again for the unfinished setup of: {names}")
+    binds = dict(visibility=component.visibility, schema=list(planned.schema))
+    return step, dict(binds, notes=notes)
 
 
 def _moves(step):
@@ -67,6 +94,28 @@ def _override(installation, source):
     if path is None:
         return {}
     return dict(override=hashlib.sha256(path.read_bytes()).hexdigest())
+
+
+def _checked(md, installation, one, step, commands, version):
+    """A source's step, BLOCKED where the upgrade from its release isn't supported, and naming
+    what it switches on."""
+    if step.action != inspection.UPDATE:
+        return step
+    pins = {one.package, *(flight.package for flight in one.flights)} - {None}
+    for pin in sorted(pins) or [None]:
+        try:
+            transitions.check(pin, version, version)
+        except transitions.Unsupported as exc:
+            reason = f"{exc}: upgrade this source by hand first (docs/upgrading.md)"
+            return dataclasses.replace(step, action=inspection.BLOCKED, reason=reason)
+    recorded = md.release_levels(one.source, installation.database)
+    if recorded is None:  # no store yet: nothing runs that a level would switch
+        return step
+    levels = manifest.facts(version)["levels"]
+    after = {command: levels[command] for command in commands if command in levels}
+    before = {command: level for command, (level, _) in recorded.items()}
+    lines = tuple(f"this switches on {g.feature}" for g in transitions.crossed(before, after))
+    return dataclasses.replace(step, changes=(*step.changes, *lines))
 
 
 def source_steps(md, store, installation, version):
@@ -91,6 +140,8 @@ def source_steps(md, store, installation, version):
         steps, registers = [], {}
         for one in found.sources:
             step = source_inventory.planned(md, one, version)
+            commands = one.desired.commands() if _moves(step) else ()
+            step = _checked(md, installation, one, step, commands, version)
             binds = {}
             if _moves(step):
                 try:
@@ -123,6 +174,22 @@ def _dive(md, component, installation, upgrading):
     )
 
 
+def _readable(md, step):
+    """The Dive's step, BLOCKED while it would read an operations column nothing here adds."""
+    try:
+        missing = setup_adapter.missing_schema(md)
+    except LookupError:  # no cdc_deploy: nothing there for the Dive to read
+        return step
+    ops = [name for name in missing if name.startswith("cdc_ops.")]
+    if not ops:
+        return step
+    reason = (
+        f"it would read what is missing: {', '.join(ops)} (mark [setup] managed, so the upgrade "
+        "adds it)"
+    )
+    return dataclasses.replace(step, action=inspection.BLOCKED, reason=reason)
+
+
 def shared_steps(md, installation, package, version, registers=None):
     """[(component, mode, PlannedStep or None, binds)] of Setup, the notifier and the Dive,
     in that order. Only a `managed` component has a step. `registers`: source_steps()'s second
@@ -135,12 +202,15 @@ def shared_steps(md, installation, package, version, registers=None):
         if component.mode == installation_file.MANAGED:
             try:
                 if name == "setup":
-                    step = setup_cli.planned(md, package, version, installation.ops_database)
-                    binds = dict(visibility=component.visibility)
+                    step, binds = _setup(
+                        md, component, installation, installation.dive, package, version
+                    )
                 elif name == "notifier":
                     step, binds = _notifier(md, component, installation)
                 else:
                     step = _dive(md, component, installation, upgrading)
+                    if _moves(step) and "*" not in upgrading:
+                        step = _readable(md, step)
             except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
                 step = _unplanned(inspection.UNKNOWN, f"couldn't plan it ({type(exc).__name__})")
         if name == "setup" and step is not None and _moves(step):
@@ -150,7 +220,8 @@ def shared_steps(md, installation, package, version, registers=None):
 
 
 def _bound(name, step, binds):
-    """One step as the digest's input holds it."""
+    """One step as the digest's input holds it. `binds["notes"]` is only printed."""
+    binds = {key: value for key, value in binds.items() if key != "notes"}
     return dict(
         component=name,
         action=step.action,
@@ -225,6 +296,7 @@ def assemble(identity, installation, version, sources, shared, unselected=()):
                 component=name,
                 mode=mode,
                 **(_said(step) if step else dict(action=None, reason=None, changes=[])),
+                notes=list(binds.get("notes", ())),
                 dependents=None
                 if step is None or step.dependents is None
                 else sorted(step.dependents),
@@ -233,7 +305,7 @@ def assemble(identity, installation, version, sources, shared, unselected=()):
                 if step is None or step.dependents is None
                 else sorted(set(step.dependents) - set(installation.sources)),
             )
-            for name, mode, step, _ in shared
+            for name, mode, step, binds in shared
         ],
         blocked=[dict(component=n, reason=r) for n, r in blocked],
         unknown=[dict(component=n, reason=r) for n, r in unknown],
@@ -274,6 +346,7 @@ def as_text(plan):
             lines.append(f"{name}: left as it is ({said})")
             continue
         lines += _lines(name, part)
+        lines += [f"  note: {note}" for note in part["notes"]]
         if part["dependents"]:
             lines.append(f"  used by: {', '.join(part['dependents'])}")
         if part["unlisted_dependents"] and part["action"] != inspection.UNCHANGED:

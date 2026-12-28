@@ -84,7 +84,10 @@ component's own read-only planner) in one envelope. The approval digest covers t
 region, user), the two database names, the target release, each shared component's mode and, per step,
 its action, the content the tool would deploy, the live state before, ids, dependents, changes and the
 inputs the step doesn't hold (the notifier file, Setup's visibility). The tool's own version is not an
-input: a tool that renders the same bytes keeps the digest. There is a digest only when no step is
+input: a tool that renders the same bytes keeps the digest. Setup's and the notifier's steps come from the
+adapters that apply them (`setup_adapter.planned`, `notifier_adapter.planned`); the missing operations tables
+and columns are in the digest, a part's `notes` are only printed. A source step that updates is checked against
+`deploy/transitions.py` (refused origins are blocked) and names the gates it opens. There is a digest only when no step is
 blocked or unknown; a `managed` component without a planner is unknown. The input is UTF-8 JSON with
 sorted keys, no spaces and ASCII escapes, pinned by a golden; a change to it is a new `u1:` prefix.
 Exit codes: 0 complete, 2 blocked, 3 unknown.
