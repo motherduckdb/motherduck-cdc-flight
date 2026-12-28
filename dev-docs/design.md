@@ -318,6 +318,17 @@ fails when it gains an effect an upgrade neither requires nor makes, and pins th
 which `store.ensure()` never adds to an existing table. As for the source adapter, a caller with another
 operations database than `cdc_ops` refuses first (`planned()` does; `approve()` takes no such argument).
 
+### Dive adapter
+
+`deploy/dive_adapter.py` is the operations Dive's step of an upgrade in the same terms; no command calls it yet.
+A Dive is updated in two statements, so two phases, each judged alone: the content (source and share), then the
+title and description. It never creates a Dive: the approval binds the id, and a statement that doesn't name it
+is not run. Before each write `deploy_dive.planned()` must allow it with nothing left to upgrade (the action
+Flights' inputs, owner and grants), and the release's source and description, the share (held only as a
+fingerprint), `[dive] remove_buttons`, and the action Flights of what the same upgrade doesn't move must be as
+approved. The content is not written while an operations table or column the Dive reads is missing (the Setup
+step makes them).
+
 ## Data model
 
 Three kinds of MotherDuck database, chosen so that every correctness-critical transaction writes exactly one of them: cdc_internal (change log, batch manifests, ingestion checkpoints, schema history, retention pins; shared across sources), one `<source>_mirror` database per source (mirror tables, apply checkpoints, generation state, fencing state), and cdc_ops (derived status for the Dive; eventually consistent).
