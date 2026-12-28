@@ -33,8 +33,8 @@ THINGS = {
 # What to do about a stop. The command prints what to run under it.
 CLOSING = {
     CONFLICT: "Nothing more will be written. Put it back as approved and resume, or abandon this "
-    "upgrade and preview again (a source left part way is then upgraded by hand, "
-    "docs/upgrading.md).",
+    "upgrade and preview again (a source left part way that then shows as blocked is upgraded "
+    "by hand, docs/upgrading.md).",
     UNKNOWN: "Nothing more will be written. Resume to check again.",
 }
 _REFUSED = {

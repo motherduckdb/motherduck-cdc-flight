@@ -527,7 +527,7 @@ It can sit and wait, and says why:
 
 **When it stops,** it prints why and the command to resume or abandon. The preview lists every unfinished
 upgrade, with what it covers, what is confirmed done and both commands; `cdc-flight-doctor --installation`
-lists them too. A source left part way shows as blocked in the preview until the upgrade is resumed: don't
+lists them too. A source left part way can show as blocked in the preview until the upgrade is resumed: don't
 deploy it by hand meanwhile.
 
 - **`--resume <id>`** finishes the approved upgrade. It takes the digest that was approved, not a new one,
@@ -535,8 +535,10 @@ deploy it by hand meanwhile.
   already done and does the rest, or stops if something was changed since. If you disable a schedule while
   an upgrade is stopped, check it after resuming.
 - **`--abandon <id>`** closes the upgrade. **It undoes nothing**, so it can leave the installation partly
-  upgraded. It lists what is confirmed done; a write that was under way may also have arrived. A source left part way stays blocked in the preview: upgrade it by hand
-  ([upgrading](upgrading.md#upgrading-to-a-new-release)), then preview again.
+  upgraded. It lists what is confirmed done; a write that was under way may also have arrived. A source left part way can then
+  show as blocked in the preview: upgrade it by hand
+  ([upgrading](upgrading.md#upgrading-to-a-new-release)), then preview again. One that shows as an update
+  is finished by a new `--apply`.
 
 Exit codes of `--apply` and `--resume`: 0 finished or nothing to do, 2 a conflict or a block, 3 something
 couldn't be determined, 1 a usage or other error. `--abandon`: 0 closed, 2 refused, 3 unknown, 1 an error.

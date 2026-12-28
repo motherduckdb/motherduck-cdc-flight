@@ -41,7 +41,7 @@ def upgrade_lines(found):
         )
         yield f"Unfinished upgrade {one['id']} to {one['target']}: {', '.join(one['covers'])}."
         yield f"  done so far: {'; '.join(one['done']) or 'nothing confirmed'} ({held})"
-        yield "  a source it left part way shows as blocked above: resume, don't deploy it by hand"
+        yield "  a source it left part way can show as blocked above: resume, don't deploy it by hand"
         yield from commands(one["id"], one["digest"])
 
 
@@ -142,8 +142,8 @@ def _abandon(con, journal, described, args):
     found = "; ".join(upgrade_apply.confirmed(done)) or "nothing"
     _say(f"Confirmed done before it was abandoned: {found}.")
     _say("A write that was under way may also have arrived.")
-    _say("A source left part way shows as blocked in the preview: upgrade that one by hand")
-    _say("(docs/upgrading.md).")
+    _say("A source left part way can show as blocked in the preview: upgrade that one by hand")
+    _say("(docs/upgrading.md). One that shows as an update is finished by a new --apply.")
     _say(f"See what is left to do: {COMMAND}")
 
 

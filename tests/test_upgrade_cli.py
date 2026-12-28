@@ -193,7 +193,7 @@ def test_a_stopped_upgrade_says_how_to_go_on_and_can_be_abandoned(command):
     assert "Confirmed done before it was abandoned: source shop (Flights " in out
     assert "A write that was under way may also have arrived." in out
     assert command.live.writes == writes
-    # What the abandon's output says is so: the source is left blocked, and listed no more.
+    # Lost among the Flights or the registry: the source is left blocked, and listed no more.
     code, out = command()
     assert code == 2 and "Unfinished upgrade" not in out, out
     assert "changed since the last recorded deploy" in out
@@ -303,3 +303,16 @@ def test_a_closed_upgrade_gets_no_commands(command):
     assert command("--abandon", found)[0] == 0
     code, out = command("--resume", found, "--expect", digest)
     assert code == 2 and "--resume" not in out and "--abandon" not in out, out
+
+
+def test_a_source_left_before_its_release_records_is_finished_by_a_new_apply(command):
+    """The other half of what abandon says: not every part-done source is blocked."""
+    digest = command.digest()
+    command.live.fail = ("releases", 1, "before")
+    found = upgrade_id(command("--apply", "--expect", digest)[1])
+    command.live.fail = None
+    code, out = command("--abandon", found)
+    assert code == 0 and "finished by a new --apply" in out, out
+    code, out = command("--apply", "--expect", command.digest())
+    assert code == 0 and "finished" in out, out
+    assert "releases" in command.live.writes
