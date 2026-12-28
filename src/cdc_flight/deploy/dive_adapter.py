@@ -99,7 +99,7 @@ def approve(md, component, owner, *, database=OPS_DATABASE, upgrading=None):
     sources the same upgrade moves first."""
     step = _planned(md, component, owner, database, upgrading)
     if step.action not in (inspection.UPDATE, inspection.UNCHANGED):
-        raise Refused(step.reason or "the Dive step isn't one to approve")
+        raise Refused(step.reason or "the Dive can't be upgraded: preview shows why")
     mappings = _mappings(md, component, owner, upgrading or ())
     if mappings is None:
         raise Refused("couldn't read the action Flights")
@@ -236,7 +236,9 @@ def _apply(md, approval, journal, component, owner, guard):
             wrote = _write(journal, phase, judged, write)
         if wrote:
             state, reason = judged()
-            _read_back(phase, state == DONE, reason or "it doesn't read back as approved")
+            _read_back(
+                phase, state == DONE, reason or "reading it back doesn't show what was written"
+            )
             journal.done(phase, dict(dive_id=approval.dive_id))
         else:
             journal.done(phase, dict(found=True))

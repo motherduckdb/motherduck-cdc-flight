@@ -388,7 +388,7 @@ def test_a_write_that_does_not_read_back_is_not_recorded_done(md):
         def execute(self, sql):
             return duckdb.connect().execute("SELECT 1")
 
-    with pytest.raises(da.Stopped, match="doesn't read back") as stopped:
+    with pytest.raises(da.Stopped, match="doesn't show what was written") as stopped:
         apply(md, approve(md), journal, guard=Dropped)
     assert stopped.value.phases[0].state == "conflict"
     assert journal.entries == [("intent", "content")]

@@ -21,7 +21,14 @@ from cdc_flight.deploy import (
     source_inventory,
     transitions,
 )
-from cdc_flight.deploy.upgrade_apply import CONFLICT, UNKNOWN, ComponentStopped, Stop
+from cdc_flight.deploy.upgrade_apply import (
+    CONFLICT,
+    UNKNOWN,
+    ComponentStopped,
+    Stop,
+    named,
+    thing,
+)
 
 ADAPTERS = {
     "source": source_adapter,
@@ -58,7 +65,12 @@ class Component:
             dive_adapter.Stopped,
         ) as exc:
             state = CONFLICT if any(p.state == CONFLICT for p in exc.phases) else UNKNOWN
-            raise ComponentStopped(state, str(exc)) from None
+            reason = "; ".join(self._said(phase) for phase in exc.phases)
+            raise ComponentStopped(state, reason) from None
+
+    def _said(self, phase):
+        what = thing(self.name, phase.name, phase.command)
+        return f"{what}: {phase.reason}" if what else phase.reason
 
 
 class Source(Component):
@@ -106,6 +118,10 @@ class Source(Component):
         flights = self._new_code(commands)
         if not flights:
             return
+        of = {
+            step["flight_id"]: f"{named(self.name)}'s {command} Flight"
+            for command, step in self.approved.steps.items()
+        }
         try:
             transitions.wait_for_old_runs(
                 self.env.motherduck.runs,
@@ -114,9 +130,14 @@ class Source(Component):
                 sleep=self.env.sleep,
                 beat=journal.beat,
                 say=self.env.say,
+                name=of.__getitem__,
             )
         except transitions.StillRunning as exc:
-            raise ComponentStopped(CONFLICT, f"{exc} still runs the old code") from None
+            raise ComponentStopped(
+                CONFLICT,
+                f"old code is still running: {exc}",
+                closing="Nothing more will be written. Resume when it has ended.",
+            ) from None
 
 
 class _BeforeReleases:
@@ -204,9 +225,9 @@ def _approval(name, step, binds, approve):
         approved = approve()
     except (source_adapter.Refused, setup_adapter.Refused, notifier_adapter.Refused,
             dive_adapter.Refused) as exc:  # fmt: skip
-        raise Stop(CONFLICT, f"{name}: {exc}") from None
+        raise Stop(CONFLICT, f"{named(name)}: {exc}") from None
     if not _as_shown(approved, step, binds):
-        raise Stop(CONFLICT, f"{name} changed while it was being approved: preview again")
+        raise Stop(CONFLICT, f"{named(name)} changed while it was being approved: preview again")
     return approved
 
 

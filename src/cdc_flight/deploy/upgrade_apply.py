@@ -18,13 +18,37 @@ EXITS = {CONFLICT: 2, UNKNOWN: 3}
 # How long an effect another attempt left open is watched before anything writes there.
 SETTLE_S = 300
 ORDER = ("source", "setup", "notifier", "dive")
+CONNECT = "{}: connect as that user, in that organization"
+RESTORE = "{}: put the file back as it was, or abandon"
+# A component and a phase of its adapter in the owner's words.
+NAMES = {"setup": 'the "Setup" Flight', "notifier": "the notifier", "dive": "the Dive"}
+THINGS = {
+    "file": "its saved deploy file",
+    "registry": "its rows in cdc_ops",
+    "releases": "its release records",
+    "schema": "the operations tables and columns",
+    "content": "its source and share",
+    "metadata": "its title and description",
+}
+# What to do about a stop. No command spells these yet.
+CLOSING = {
+    CONFLICT: "Nothing more will be written. Put it back as approved and resume, or abandon this "
+    "upgrade, preview and apply again.",
+    UNKNOWN: "Nothing more will be written. Resume to check again.",
+}
 _REFUSED = {
     "no_database": (CONFLICT, "there is no cdc_deploy database (docs/setup-manual.md, step 7)"),
-    "unknown_schema": (CONFLICT, "another release wrote the upgrade journal"),
-    "unknown_upgrade": (CONFLICT, "there is no such upgrade"),
-    "closed": (CONFLICT, "the upgrade is already closed"),
-    "claimed": (CONFLICT, "an unfinished upgrade has one of these components"),
-    "held": (UNKNOWN, "another process is working on it"),
+    "unknown_schema": (
+        CONFLICT,
+        "another release wrote the upgrade journal: run the release that wrote it",
+    ),
+    "unknown_upgrade": (CONFLICT, "there is no such upgrade: preview shows what is left to do"),
+    "closed": (CONFLICT, "the upgrade is already closed: preview shows what is left to do"),
+    "claimed": (
+        CONFLICT,
+        "an unfinished upgrade has one of these components: resume or abandon it first",
+    ),
+    "held": (UNKNOWN, "another process is working on it: run again when it has ended"),
 }
 
 
@@ -38,11 +62,25 @@ class Stop(Exception):
 
 
 class ComponentStopped(Exception):
-    """A component couldn't go on: `state` conflict or unknown, and why, in our own words."""
+    """A component couldn't go on: `state` conflict or unknown, and why, in our own words.
+    `closing` replaces the state's line on what to do."""
 
-    def __init__(self, state, reason):
+    def __init__(self, state, reason, closing=None):
         super().__init__(reason)
-        self.state, self.reason = state, reason
+        self.state, self.reason, self.closing = state, reason, closing
+
+
+def named(component):
+    """A component by its object kind: "source orders", "the Dive"."""
+    kind, _, rest = component.partition(":")
+    return f"source {rest}" if kind == "source" else NAMES.get(kind, component)
+
+
+def thing(component, phase, command):
+    """What of `component` a phase writes, or "" where its name already says it."""
+    if phase == "flight":
+        return f"its {command} Flight" if component.startswith("source:") else ""
+    return THINGS.get(phase, "")
 
 
 class Guarded:
@@ -80,11 +118,11 @@ class ComponentJournal:
             # Someone changed it back after this upgrade wrote it (a schedule makes no new
             # version, so it can read as not yet done): the owner decides. The journal never
             # lets anything pass; it may only make a decision stricter.
-            what = f"the {command} Flight" if command else "its Flight"
+            what = thing(self.component, phase.name, command) or "its Flight"
             raise ComponentStopped(
                 CONFLICT,
-                f"{what} was upgraded and has since been changed back: put it back as upgraded "
-                "and resume, or abandon this upgrade, preview and apply again",
+                f"{what} was upgraded and has since been changed back",
+                closing=CLOSING[CONFLICT].replace("as approved", "as upgraded"),
             )
         self.claim.record("intent", self.component, phase.name, command)
 
@@ -126,9 +164,9 @@ def apply(journal, plan, components, *, expect, databases, say=print):
     installation's {database, ops_database}. Every refusal here creates no table. Returns the
     upgrade's id, or None when there was nothing to upgrade."""
     if plan["blocked"]:
-        raise Stop(CONFLICT, "the plan has blocked components")
+        raise Stop(CONFLICT, "the plan has blocked components: the preview names them")
     if plan["unknown"] or not plan["digest"]:
-        raise Stop(UNKNOWN, "the plan has components it couldn't read")
+        raise Stop(UNKNOWN, "the plan has components it couldn't read: the preview names them")
     if expect and expect.split(":")[0] != plan["digest"].split(":")[0]:
         reason = "that digest is from another release's preview: preview again"
         raise Stop(CONFLICT, reason)
@@ -138,18 +176,24 @@ def apply(journal, plan, components, *, expect, databases, say=print):
     if any(part["action"] == "create" for part in parts):
         raise Stop(CONFLICT, "an upgrade creates nothing: install what the plan would create first")
     if by_hand := [p["source"] for p in plan["sources"] if p.get("by_hand")]:
-        raise Stop(CONFLICT, f"upgrade by hand first (docs/upgrading.md): {', '.join(by_hand)}")
+        raise Stop(
+            CONFLICT,
+            f"upgrade these sources by hand first (docs/upgrading.md): {', '.join(by_hand)}",
+        )
     names = [c.name for c in components]
     if len(set(names)) != len(names):
         raise Stop(CONFLICT, "a component is named twice")
     if missing := _uncovered(plan, names, databases["ops_database"]):
-        raise Stop(CONFLICT, f"this release can't carry out: {', '.join(missing)}")
+        raise Stop(CONFLICT, f"this release can't carry out: {', '.join(map(named, missing))}")
     if not components:
         return None
     if databases["ops_database"] != "cdc_ops" and any(
         c.name.startswith("source:") for c in components
     ):
-        raise Stop(CONFLICT, "a source's deploy writes cdc_ops only: ops_database names another")
+        raise Stop(
+            CONFLICT,
+            "a source's deploy writes cdc_ops only: remove ops_database from [installation]",
+        )
     upgrade_id = uuid.uuid4().hex[:12]
     seen = plan["observed"]
     record = dict(
@@ -188,15 +232,22 @@ def resume(journal, upgrade_id, build, *, expect, identity, databases, target, s
     if row["target"] != target:
         raise Stop(CONFLICT, f"it upgrades to {row['target']}: run that release", upgrade_id)
     if (row["org_id"], row["region"]) != (identity.org_id, identity.region):
-        raise Stop(CONFLICT, "it was approved in another organization or region", upgrade_id)
+        raise Stop(
+            CONFLICT,
+            CONNECT.format("it was approved in another organization or region"),
+            upgrade_id,
+        )
     if row["actor"] != identity.username:
-        raise Stop(CONFLICT, "another user approved it", upgrade_id)
+        raise Stop(CONFLICT, CONNECT.format("another user approved it"), upgrade_id)
     if row["plan"]["databases"] != databases:
-        raise Stop(CONFLICT, "the installation file names other databases", upgrade_id)
+        raise Stop(
+            CONFLICT, RESTORE.format("the installation file names other databases"), upgrade_id
+        )
     components = build(row["approvals"])
     missing = sorted(set(row["approvals"]) - {c.name for c in components})
     if missing:
-        reason = f"the installation file no longer manages: {', '.join(missing)}"
+        reason = f"the installation file no longer manages: {', '.join(map(named, missing))}"
+        reason = RESTORE.format(reason)
         raise Stop(CONFLICT, reason, upgrade_id)
     first_seen = journal.clock()
     try:
@@ -215,7 +266,8 @@ def abandon(journal, upgrade_id):
     except jn.Refused as exc:
         raise _refused(exc, upgrade_id) from None
     except jn.Lost:
-        raise Stop(UNKNOWN, "another process is working on it", upgrade_id) from None
+        state, reason = _REFUSED["held"]
+        raise Stop(state, reason, upgrade_id) from None
     return [e for e in journal.events(upgrade_id) if e["kind"] == "done"]
 
 
@@ -225,10 +277,14 @@ def _settle(journal, claim, names, first_seen, say):
     if not intents:
         return
     for e in intents:
-        what = " ".join(filter(None, (e["component"], e["phase"], e["command"])))
-        say(f"waiting: {what} was left open at {e['recorded_at']} (its writer's clock)")
+        of = thing(e["component"], e["phase"], e["command"])
+        what = ", ".join(filter(None, (named(e["component"]), of)))
+        say(
+            f"waiting: an earlier attempt's write to {what} (at {e['recorded_at']}, that "
+            "computer's clock) may still arrive"
+        )
     while (left := first_seen + SETTLE_S - journal.clock()) > 0:
-        say(f"waiting {int(left)} s more for it to settle")
+        say(f"waiting {int(left)} more seconds before writing")
         journal.sleep(min(jn.BEAT_S, left))
         claim.renew()
     for e in intents:
@@ -241,7 +297,8 @@ def _run(journal, claim, components, first_seen, say):
 
     def lost():
         claim.stop()
-        return Stop(UNKNOWN, "this process lost its claim; nothing more was sent", upgrade_id)
+        reason = f"this process lost its claim. {CLOSING[UNKNOWN]}"
+        return Stop(UNKNOWN, reason, upgrade_id)
 
     def stop(evidence):
         """Record why and give the claims up, so the next run needn't wait for them."""
@@ -260,7 +317,7 @@ def _run(journal, claim, components, first_seen, say):
             component.apply(ComponentJournal(claim, current), lambda t: Guarded(t, claim))
             if claim.lost:  # a component may report a refused write as its own stop
                 raise jn.Lost(upgrade_id)
-            say(f"{current}: done")
+            say(f"{named(current)}: done")
         claim.close("finished")
     except jn.Lost:
         raise lost() from None
@@ -268,12 +325,14 @@ def _run(journal, claim, components, first_seen, say):
         if claim.lost:
             raise lost() from None
         stop(dict(state=exc.state, reason=exc.reason))
-        raise Stop(exc.state, f"{current}: {exc.reason}", upgrade_id) from None
+        reason = f"{named(current)}: {exc.reason}. {exc.closing or CLOSING[exc.state]}"
+        raise Stop(exc.state, reason, upgrade_id) from None
     except BaseException as exc:
         if claim.lost:
             raise lost() from None
         stop(dict(error=type(exc).__name__))
         if not isinstance(exc, Exception):
             raise
-        reason = f"{current or 'the upgrade'}: failed ({type(exc).__name__})"
+        what = named(current) if current else "the upgrade"
+        reason = f"{what}: failed ({type(exc).__name__}). {CLOSING[UNKNOWN]}"
         raise Stop(UNKNOWN, reason, upgrade_id) from None

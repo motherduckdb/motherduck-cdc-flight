@@ -363,7 +363,7 @@ def test_a_flight_recorded_done_is_never_written_again(mine):
     world.state["notifier:cdc_ops", "flight"] = "before"
     stop = stopped(lambda: again(mine, upgrade_id, fakes(world)))
     assert (stop.state, stop.code) == ("conflict", 2)
-    assert "notifier:cdc_ops" in stop.reason and "notifier Flight" in stop.reason
+    assert stop.reason.startswith("the notifier: its Flight was upgraded")
     assert "abandon" in stop.reason
     assert world.writes == writes and world.state["notifier:cdc_ops", "flight"] == "before"
     assert mine.upgrade(upgrade_id)["state"] == "open"
@@ -376,7 +376,7 @@ def test_a_flight_recorded_done_is_never_written_again(mine):
         (
             a_plan(sources=[dict(source="shop", action="update", by_hand="0.5.3")]),
             "u1:approved",
-            "upgrade by hand first (docs/upgrading.md): shop",
+            "upgrade these sources by hand first (docs/upgrading.md): shop",
         ),
     ],
 )
@@ -384,3 +384,33 @@ def test_an_older_releases_digest_or_source_is_refused(plan, expect, said):
     with pytest.raises(ua.Stop) as raised:
         ua.apply(None, plan, [], expect=expect, databases=DATABASES)
     assert raised.value.code == 2 and said in str(raised.value)
+
+
+@pytest.mark.parametrize(
+    "component, phase, command, said",
+    [
+        ("source:orders", "flight", "apply", "source orders: its apply Flight"),
+        ("source:orders", "file", None, "source orders: its saved deploy file"),
+        ("source:orders", "releases", None, "source orders: its release records"),
+        ("setup", "flight", "setup", 'the "Setup" Flight'),
+        ("setup", "schema", None, 'the "Setup" Flight: the operations tables and columns'),
+        ("notifier:cdc_ops", "registry", None, "the notifier: its rows in cdc_ops"),
+        ("dive:cdc_ops", "content", None, "the Dive: its source and share"),
+        ("dive:cdc_ops", "inventory", None, "the Dive"),
+    ],
+)
+def test_a_component_and_a_phase_are_named_in_owner_words(component, phase, command, said):
+    of = ua.thing(component, phase, command)
+    assert ": ".join(filter(None, (ua.named(component), of))) == said
+
+
+@pytest.mark.parametrize(
+    "state, line",
+    [
+        (ua.CONFLICT, "Put it back as approved and resume, or abandon this upgrade"),
+        (ua.UNKNOWN, "Resume to check again."),
+    ],
+)
+def test_a_stop_ends_by_saying_what_to_do(state, line):
+    assert ua.CLOSING[state].startswith("Nothing more will be written. ")
+    assert line in ua.CLOSING[state]

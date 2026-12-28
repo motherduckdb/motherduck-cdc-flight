@@ -162,7 +162,7 @@ def _usable(md, flight_id, summary):
     if str(summary.get("status", "ACTIVE")) != "ACTIVE":
         return "the Flight isn't ACTIVE"
     if md.grantees(flight_id):
-        return "the Flight has grantees (owner-only)"
+        return "others are granted access to the Flight: revoke those grants"
     return None
 
 
@@ -171,7 +171,7 @@ def approve(md, package, version, dive):
     plan = planned(md, package, version, dive)
     step = plan.step
     if step.action not in (inspection.UPDATE, inspection.UNCHANGED):
-        raise Refused(step.reason or "the Setup step isn't one to approve")
+        raise Refused(step.reason or 'the "Setup" Flight can\'t be upgraded: preview shows why')
     summary, live = md.state(step.id)
     reason = _usable(md, step.id, summary)
     if reason:
@@ -265,7 +265,7 @@ def _apply(md, approval, journal, dive, guard):
 
     if flight.state == TODO and _write(journal, flight, lambda: _flight(md, approval), update):
         state, reason = _flight(md, approval)
-        _read_back(flight, state == DONE, reason or "it doesn't read back as approved")
+        _read_back(flight, state == DONE, reason or "reading it back doesn't show what was written")
         summary, live = md.state(approval.flight_id)
         journal.done(
             flight,

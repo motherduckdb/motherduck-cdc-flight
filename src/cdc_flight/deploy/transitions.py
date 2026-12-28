@@ -49,10 +49,11 @@ class Unsupported(Exception):
 
 
 class StillRunning(Exception):
-    """Old runs outlived the wait. `runs`: [(flight_id, run_number)]."""
+    """Old runs outlived the wait. `runs`: [(flight_id, run_number)]; `name(flight_id)` says
+    which Flight that is."""
 
-    def __init__(self, runs):
-        super().__init__(", ".join(f"run {number} of Flight {flight}" for flight, number in runs))
+    def __init__(self, runs, name="Flight {}".format):
+        super().__init__(", ".join(f"run {number} of {name(flight)}" for flight, number in runs))
         self.runs = runs
 
 
@@ -100,15 +101,15 @@ def old_runs(runs, flights):
     return found
 
 
-def wait_for_old_runs(runs, flights, *, clock, sleep, beat, say):
+def wait_for_old_runs(runs, flights, *, clock, sleep, beat, say, name="Flight {}".format):
     """Wait until no run of the old code is left, renewing the claim with `beat()`; after
     RUN_WAIT_S raise StillRunning, with nothing written."""
     deadline, said = clock() + RUN_WAIT_S, None
     while left := old_runs(runs, flights):
         if clock() >= deadline:
-            raise StillRunning(left)
+            raise StillRunning(left, name)
         if left != said:
-            say(f"waiting for {StillRunning(left)} to end (still running the old code)")
+            say(f"waiting for {StillRunning(left, name)} to end (still running the old code)")
             said = left
         sleep(POLL_S)
         beat()
