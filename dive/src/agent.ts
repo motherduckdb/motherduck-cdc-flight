@@ -147,7 +147,7 @@ export const NAMING_ACTIONS =
 const QUEUES = ' (with the rebuild queue it queues the rebuild: see the "Table rebuilds" row)';
 
 const NOTES: Record<string, string> = {
-  'cancel-rebuilds': 'with no CDC_TABLE it cancels every unfinished rebuild of the source, running ones included: send CDC_TABLE unless the user asked to cancel them all',
+  'cancel-rebuilds': 'with no CDC_TABLE it cancels every unfinished rebuild of the source, running ones included, and every approved first copy not yet queued: send CDC_TABLE unless the user asked to cancel them all',
   remove: 'with the rebuild queue, refused while the table\'s rebuild is running or stopped partway: use the "Cancel queued rebuilds" action first, then "Remove" once it has stopped',
   add: 'CDC_MODE and CDC_IGNORE_DELETES need a table-membership Flight built with insert-only support, and CDC_EXCLUDE one built with column exclusion (an older one refuses them)',
 };

@@ -33,6 +33,22 @@ class DescriptorError(ValueError):
     """The descriptor (printed as the installation file) is invalid."""
 
 
+# Where this release's source commands record a source, whatever ops_database names.
+SOURCE_OPS_DATABASE = "cdc_ops"
+
+
+def source_ops_refusal(installation):
+    """(why, what to do) when the file's sources can't be looked at, or upgraded, because it
+    names another operations database than the one source commands record in; else None."""
+    if installation.ops_database == SOURCE_OPS_DATABASE:
+        return None
+    return (
+        f"this release's source commands record in {SOURCE_OPS_DATABASE} only, and the "
+        "installation file names another operations database",
+        "remove ops_database from [installation]",
+    )
+
+
 @dataclasses.dataclass(frozen=True)
 class Component:
     """An optional component. The inputs are private: kept out of repr."""

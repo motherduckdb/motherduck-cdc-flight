@@ -76,6 +76,7 @@ FEATURES = (
     ("the default replica identity for tables with large values", releases.IDENTITY_DEFAULT),
     ("soft deletes", releases.SOFT_DELETES),
     ("following type widenings and table renames", releases.SCHEMA_FOLLOW),
+    ("retrying a newly added table's first copy", releases.FIRST_COPY_INTENT),
 )
 NOT_CHECKED = (
     "anything on PostgreSQL itself: this report is as old as each Flight's last run",

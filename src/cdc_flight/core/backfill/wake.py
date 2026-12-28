@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import duckdb
 
-from cdc_flight.core.backfill import queue, queue_spec
+from cdc_flight.core.backfill import intents, queue, queue_spec
 from cdc_flight.core.backfill.queue import QueueRead
 from cdc_flight.core.ops import ops_queue
 from cdc_flight.core.runtime.chain import emit
@@ -69,6 +69,100 @@ def blocked(store) -> set:
         return set()
 
 
+def asked_since(store, relation_id, since) -> bool:
+    """Whether the relation got a generation or a queue request at or after `since`: the
+    approved copy was asked for, by whoever. False with no queue tables yet."""
+    for table, column in (("generations", "created_at"), ("backfill_requests", "asked_at")):
+        try:
+            found = store.execute(
+                f"SELECT count(*) FROM {{m}}{table} WHERE relation_id=? AND {column}>=?",
+                [relation_id, since],
+            ).fetchone()[0]
+        except (duckdb.CatalogException, duckdb.BinderException):
+            continue
+        if found:
+            return True
+    return False
+
+
+def _decide(store, intent, epoch, deleting, selected):
+    """(state to settle, reason), (PENDING, None) to wait, or (None, None) to ask."""
+    if deleting:
+        return intents.OBSOLETE, "source deleted"
+    if intent["expired"]:
+        return intents.EXPIRED, "not queued in time"
+    if intent["epoch"] != epoch:
+        return intents.OBSOLETE, "source epoch changed"
+    row = store.execute(
+        "SELECT schema_name,table_name,held_reason,capture_mode,key_version FROM {s}tables "
+        "WHERE relation_id=?",
+        [intent["relation_id"]],
+    ).fetchone()
+    if (
+        row is None
+        or row[2] == "removed"
+        or (row[0], row[1]) != (intent["schema_name"], intent["table_name"])
+        or row[3] is not None
+        or row[4] != intent["key_version"]
+    ):
+        return intents.OBSOLETE, "the registration changed"
+    if asked_since(store, intent["relation_id"], intent["created_at"]):
+        return intents.SATISFIED, "asked for"
+    if row[2] or (selected and f"{row[0]}.{row[1]}" not in selected):
+        return intents.PENDING, None
+    return None, None
+
+
+def replay_intents(store, database, source_id, selected=()) -> None:
+    """Turn each pending first-copy intent (backfill.intents) into its request, at most once,
+    or end it. Does nothing until the source's Flights know intents. `selected`: CDC_TABLES."""
+    if not intents.exists(store.execute, database, source_id):
+        return
+    found = intents.pending(store.execute)
+    if not found or not intents.ready(store.execute):
+        return
+    cursor = store.execute("SELECT * FROM {s}source WHERE id=1")
+    source = dict(zip([d[0] for d in cursor.description], cursor.fetchone()))
+    deleting = source.get("lifecycle") is not None
+    for intent in found:
+        try:  # one intent that keeps failing mustn't hold back the newer ones
+            _replay(store, intent, source["epoch"], deleting, selected)
+        except Exception as exc:
+            emit(
+                event="first_copy_replay_failed",
+                operation=intent["operation_id"],
+                error=type(exc).__name__,
+            )
+
+
+def _replay(store, intent, epoch, deleting, selected) -> None:
+    operation = intent["operation_id"]
+    state, reason = _decide(store, intent, epoch, deleting, selected)
+    table = f"{intent['schema_name']}.{intent['table_name']}"
+    if state is None:
+        queue.initialize(store)
+        items = queue.enqueue(
+            store,
+            [queue.Ask(table)],
+            batch_id=operation,
+            action="add",
+            actor=intent["actor"],
+            priority=queue.SINGLE,
+            keep_refused=False,
+        )
+        if not items:
+            state, reason = intents.CANCELLED, "cancelled"
+        elif items[0].outcome in ("refused", "cancelling"):
+            return
+        else:
+            state, reason = intents.QUEUED, ""
+    if state == intents.PENDING:
+        return
+    intents.settle(store.execute, operation, state, reason, "apply")
+    if state == intents.EXPIRED:
+        emit(event="first_copy_expired", table=table, operation=operation)
+
+
 def after_apply(con, config, database, flight_id, run_flight) -> None:
     """Never raises: the queue is not apply's work. Does nothing until the source uses the
     queue (queue.enabled). `run_flight(con, flight_id, config)` starts a Flight."""
@@ -76,6 +170,14 @@ def after_apply(con, config, database, flight_id, run_flight) -> None:
         store = queue.QueueStore(con, config.database, config.source_id, config.mirror_database)
         if not queue.enabled(store):
             return
+    except Exception as exc:
+        emit(event="queue_wake_failed", step="read", error=type(exc).__name__)
+        return
+    try:  # before the read, so this run's wake sees what it asks for
+        replay_intents(store, config.database, config.source_id, config.tables)
+    except Exception as exc:  # pending intents stay; the next apply tries again
+        emit(event="queue_wake_failed", step="intents", error=type(exc).__name__)
+    try:
         read = queue.read_for_wake(store)
     except Exception as exc:
         emit(event="queue_wake_failed", step="read", error=type(exc).__name__)

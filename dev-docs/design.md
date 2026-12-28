@@ -281,7 +281,8 @@ and the owned Flights, under the rules above, and returns one result per source 
 ### Source adapter
 
 `deploy/source_adapter.py` is what an upgrade's apply and resume judge one source by; no command calls it yet.
-Both functions are read only.
+`approve()` and `compare()` are read only. The adapter works on the operations database `cdc_ops` only, the
+one a source's deploy writes; a caller with an installation on another must refuse first.
 
 - **`approve()`** records, from the same pass as `planned()`, the states the source starts from and must end
   in: each Flight's step, version and fingerprint, the saved revision and the target file's digest, the
@@ -293,6 +294,17 @@ Both functions are read only.
   steps to be exactly the approved remainder, with the approved content: another tool build is a conflict. It
   never compares a new plan digest. The alerts view has no read, so it has no state. An override source that
   resumes after its file was saved still has a `[source.<id>]` entry to remove: the command that applies says so.
+- **`apply()`** refuses unless every phase is as approved, then does only what is still to do, in the deploy's
+  order: the approved Flight updates, the deploy file, the registry, the release records, the alerts view. It
+  re-reads each target just before its write, again after `intent` returns (a journal may wait there), and
+  reads each write back. A record (file, registry, release levels) is written only while every Flight still
+  reads back as approved, and the levels only with the registry as approved. A journal is told `intent` before a
+  write and `done` after its read-back, or for a phase found already done (so a lost reply leaves no intent
+  open); one that raises stops before the write. Each later phase is judged again at its turn, and a conflict
+  or a failed read stops every write after it. A write that raises leaves its
+  intent open and is never repeated in the same run: the next run compares again, and repeats it only if the
+  target is still exactly as before. An operation that lands after that re-read can leave the registry one
+  Flight version behind, which the inventory then reports.
 
 ## Data model
 

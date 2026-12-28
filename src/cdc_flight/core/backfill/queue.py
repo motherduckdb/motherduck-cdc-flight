@@ -265,6 +265,7 @@ def enqueue(
     priority: int = BATCH,
     before: Callable[[], None] | None = None,
     deadline: float | None = None,
+    keep_refused: bool = True,
 ) -> list[Enqueued]:
     """enqueue_in in its own transaction, retried on a write-write conflict. `before` runs first
     in it; raising rolls everything back."""
@@ -274,7 +275,13 @@ def enqueue(
             if before:
                 before()
             return enqueue_in(
-                store, asks, batch_id=batch_id, action=action, actor=actor, priority=priority
+                store,
+                asks,
+                batch_id=batch_id,
+                action=action,
+                actor=actor,
+                priority=priority,
+                keep_refused=keep_refused,
             )
 
     return initializing(step, deadline=deadline)
@@ -288,11 +295,14 @@ def enqueue_in(
     action: str,
     actor: str,
     priority: int = BATCH,
+    keep_refused: bool = True,
 ) -> list[Enqueued]:
     """Inside the caller's open mirror transaction: take the guard and store every ask, so all of
     it is recorded before anything is dispatched. A `batch_id` seen before returns what it
     returned then and writes nothing else. A conflict raises duckdb.TransactionException: the
-    caller retries its whole transaction. `initialize` comes first."""
+    caller retries its whole transaction. `initialize` comes first. With `keep_refused` False, a call
+    in which no ask was accepted stores no batch, so the same id can ask again (first-copy
+    intents)."""
     for ask in asks:
         if ask.types not in (None, "text"):
             raise ValueError("types must be None or 'text'")
@@ -320,6 +330,8 @@ def enqueue_in(
             continue
         seen.add(ask.table)
         out.append(_ask(store, ask, epoch, registry, mirrors, live_rows, batch_id, actor, priority))
+    if not keep_refused and all(e.outcome in ("refused", "cancelling") for e in out):
+        return out
     store.execute(
         "INSERT INTO {m}backfill_batches (batch_id,action,tables,created_at,created_by) "
         "VALUES (?,?,?,current_timestamp,?)",
@@ -1329,24 +1341,32 @@ def cancel(
     asked_through: int | None = None,
     before: Callable[[], None] | None = None,
     deadline: float | None = None,
+    operations: Sequence[str] = (),
+    by_time: bool = True,
 ) -> list[Cancelled]:
     """Cancel the live requests of `tables` (schema.table; None: all). A request no run is
     working on is cancelled now, its generation ended first. One with a live claim or lease
     reads `cancelling` until its worker stops. `asked_through` (Live.asked): leave requests asked
-    for after it, so a preview's scope holds. `before` runs in the first transaction."""
+    for after it, so a preview's scope holds. `before` runs in the first transaction.
+
+    `operations`: first-copy intent ids (core.backfill.intents). Each is consumed as a batch id,
+    so no later ask with it stores a request, and what it already asked for is cancelled
+    whenever it was asked. `by_time` False: nothing else is."""
     wanted = None if tables is None else set(tables)
 
     def mark():
         if before:
             before()
+        named = _consume(store, operations)
         view = _view(store)
         out, to_end = [], []
         for request in view.requests:
             table = f"{request['schema_name']}.{request['table_name']}"
-            if wanted is not None and table not in wanted:
-                continue
-            if asked_through is not None and request["asked"] > asked_through:
-                continue
+            if request["request_id"] not in named:
+                if not by_time or (wanted is not None and table not in wanted):
+                    continue
+                if asked_through is not None and request["asked"] > asked_through:
+                    continue
             relation_id = request["relation_id"]
             active = view.active.get(relation_id)
             held = request["claim_live"] or _lease_live(view, relation_id)
@@ -1377,6 +1397,41 @@ def cancel(
     return [
         Cancelled(c.table, c.request_id, "cancelled") if c.request_id in done else c for c in out
     ]
+
+
+def _consume(store, operations) -> set:
+    """Store each operation id as an empty batch unless it has one (inside the caller's guarded
+    transaction): the ids of the requests it asked for."""
+    named: set = set()
+    for operation in operations:
+        row = store.execute(
+            "SELECT tables FROM {m}backfill_batches WHERE batch_id=?", [operation]
+        ).fetchone()
+        if row is None:
+            store.execute(
+                "INSERT INTO {m}backfill_batches (batch_id,action,tables,created_at,created_by) "
+                "VALUES (?,'cancelled','[]',current_timestamp,'cancel')",
+                [operation],
+            )
+        named |= asked_by(store, operation)
+    return named
+
+
+def asked_by(store, operation) -> set:
+    """The ids of the requests a batch id asked for: those its stored batch names (an ask that
+    joined another's request) and those it made. Read only."""
+    row = store.execute(
+        "SELECT tables FROM {m}backfill_batches WHERE batch_id=?", [operation]
+    ).fetchone()
+    named = (
+        {item["request_id"] for item in json.loads(row[0]) if item["request_id"]} if row else set()
+    )
+    return named | {
+        r[0]
+        for r in store.execute(
+            "SELECT request_id FROM {m}backfill_requests WHERE batch_id=?", [operation]
+        ).fetchall()
+    }
 
 
 def _finish_cancel(store, request_id):
