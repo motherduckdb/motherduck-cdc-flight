@@ -1471,6 +1471,21 @@ class MD:
         )[0]
         return f, v
 
+    def runs(self, flight_id):
+        """Every run of a Flight as {run_number, status, flight_version}: all pages, since an
+        old run that hasn't ended can be behind newer ones."""
+        found, offset = {}, 0
+        while True:
+            page = self._rows(
+                "SELECT run_number, status::VARCHAR AS status, flight_version "
+                'FROM MD_LIST_FLIGHT_RUNS(flight_id := ?::UUID, "limit" := 500, "offset" := ?)',
+                [flight_id, offset],
+            )
+            if not page:  # not a short page: the service may cap "limit" lower
+                return list(found.values())
+            found.update({row["run_number"]: row for row in page})
+            offset += len(page)
+
     def grantees(self, flight_id):
         return self._rows(
             "SELECT count(*) AS n FROM MD_LIST_FLIGHT_GRANTEES(?::UUID)", [flight_id]

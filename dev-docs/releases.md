@@ -67,3 +67,14 @@ Inspecting a source never needs a manifest: listing its commands falls back to t
 included) or only inspect it and upgrade from it (`RECOGNISED`). A release in neither is unknown
 to the tool. Retiring a release family moves its rows to `RECOGNISED` and cuts its manifests down
 to recognition records.
+
+## Upgrade transitions
+
+`deploy/transitions.py` is what the installation upgrade may do (no command calls it yet). It upgrades to the
+tool's own release only, from the releases in `ORIGINS`; anything else is refused, 0.5.3 included. `GATES`
+lists what a source switches on at each release level, and which commands have to record it. When an upgrade
+opens a gate, runs of the old code end first: backfill runs before the first write where the rebuild queue
+opens, and apply, table-action and table-membership runs (and those backfill runs again) before the release records. The wait is 15 minutes,
+after which the upgrade stops to be resumed. A release PR adds the previous release to `ORIGINS`, and a gate
+when it raises the level.
+

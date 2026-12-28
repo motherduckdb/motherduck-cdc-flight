@@ -14,7 +14,7 @@ import test_source_inventory as ts  # noqa: E402
 from test_journal import Clock, journal  # noqa: E402
 from test_source_adapter import Live, approve, deployed, final  # noqa: E402
 
-from cdc_flight.deploy import deploy_store  # noqa: E402
+from cdc_flight.deploy import deploy_store, source_inventory  # noqa: E402
 from cdc_flight.deploy import journal as jn  # noqa: E402
 from cdc_flight.deploy import source_adapter as sa  # noqa: E402
 from cdc_flight.deploy import upgrade_apply as ua  # noqa: E402
@@ -236,7 +236,7 @@ def test_resume_converges_after_a_failure_at_every_write(
         assert mine.clock() - resumed >= ua.SETTLE_S
 
 
-def test_a_flight_put_back_by_hand_after_done_is_updated_again(world, clients):
+def test_a_flight_put_back_by_hand_after_done_is_a_conflict(world, clients):
     mine, _ = clients
     deployed(world)
     approval, run = approve(world), Run(world)
@@ -245,7 +245,8 @@ def test_a_flight_put_back_by_hand_after_done_is_updated_again(world, clients):
     before = dict(flight["versions"][-1])
     run.fault = ("file", 1, "raises before the call")
     stopped(lambda: start(mine, run, approval))
-    # The journal says done; live says as before. Live wins.
+    # The journal says done; live has the old content under a new version number, which is
+    # neither as approved nor as before. Live wins over the journal.
     flight["versions"].append(before)
     flight["summary"]["current_version"] += 1
     world.sync()
@@ -266,6 +267,32 @@ def test_an_owners_edit_after_a_stop_is_a_conflict_and_stays_open(world, clients
     flight["summary"]["current_version"] += 1
     world.sync()
     conflict = stopped(lambda: finish(mine, run))
-    assert conflict.state == "conflict" and third not in str(run.effects)
+    assert conflict.state == "conflict"
     assert run.effects == dict(update=2)
     assert mine.upgrade(only(mine))["state"] == "open"
+
+
+@pytest.mark.parametrize("done", [False, True], ids=["before its update", "after it"])
+def test_a_schedule_the_owner_disables_while_stopped_stays_disabled(world, clients, done):
+    mine, _ = clients
+    deployed(world)
+    approval, run = approve(world), Run(world)
+    run.fault = ("registry", 1, "raises before the call") if done else (
+        "update", 1, "raises before the call"
+    )  # fmt: skip
+    stopped(lambda: start(mine, run, approval))
+    updates = run.effects["update"]
+    summary = world.fake.flights_[world.id("shop", "compact")]["summary"]
+    assert summary["schedule_status"] == "ACTIVE"
+    summary["schedule_status"] = "DISABLED"
+    world.sync()
+    conflict = stopped(lambda: finish(mine, run))
+    assert (conflict.state, conflict.code) == ("conflict", 2)
+    assert run.effects["update"] == updates and summary["schedule_status"] == "DISABLED"
+    assert mine.upgrade(only(mine))["state"] == "open"
+    # The next preview names it.
+    found = source_inventory.inventory(
+        run.live(world, run),
+        deploy_store.Store(world.con), ["shop"], org=ORG, target=ts.TARGET,
+    ).sources[0]  # fmt: skip
+    assert any(p.command == "compact" for p in found.problems)

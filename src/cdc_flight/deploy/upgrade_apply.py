@@ -70,8 +70,30 @@ class ComponentJournal:
     def __init__(self, claim, component):
         self.claim, self.component = claim, component
 
+    def beat(self):
+        """Keep the claim while a component waits."""
+        self.claim.renew()
+
     def intent(self, phase):
-        self.claim.record("intent", self.component, phase.name, phase.command or "")
+        command = phase.command or ""
+        if phase.name == "flight" and self._done(phase.name, command):
+            # Someone changed it back after this upgrade wrote it (a schedule makes no new
+            # version, so it can read as not yet done): the owner decides. The journal never
+            # lets anything pass; it may only make a decision stricter.
+            what = f"the {command} Flight" if command else "its Flight"
+            raise ComponentStopped(
+                CONFLICT,
+                f"{what} was upgraded and has since been changed back: put it back as upgraded "
+                "and resume, or abandon this upgrade, preview and apply again",
+            )
+        self.claim.record("intent", self.component, phase.name, command)
+
+    def _done(self, phase, command):
+        return any(
+            (e["component"], e["phase"], e["command"], e["kind"])
+            == (self.component, phase, command, "done")
+            for e in self.claim.journal.events(self.claim.upgrade_id)
+        )
 
     def done(self, phase, evidence):
         self.claim.record("done", self.component, phase.name, phase.command or "", evidence)
@@ -107,11 +129,16 @@ def apply(journal, plan, components, *, expect, databases, say=print):
         raise Stop(CONFLICT, "the plan has blocked components")
     if plan["unknown"] or not plan["digest"]:
         raise Stop(UNKNOWN, "the plan has components it couldn't read")
+    if expect and expect.split(":")[0] != plan["digest"].split(":")[0]:
+        reason = "that digest is from another release's preview: preview again"
+        raise Stop(CONFLICT, reason)
     if plan["digest"] != expect:
         raise Stop(CONFLICT, "the plan differs from the approved digest: review it again")
     parts = [*plan["sources"], *plan["shared"]]
     if any(part["action"] == "create" for part in parts):
         raise Stop(CONFLICT, "an upgrade creates nothing: install what the plan would create first")
+    if by_hand := [p["source"] for p in plan["sources"] if p.get("by_hand")]:
+        raise Stop(CONFLICT, f"upgrade by hand first (docs/upgrading.md): {', '.join(by_hand)}")
     names = [c.name for c in components]
     if len(set(names)) != len(names):
         raise Stop(CONFLICT, "a component is named twice")

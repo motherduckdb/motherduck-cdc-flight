@@ -84,9 +84,14 @@ component's own read-only planner) in one envelope. The approval digest covers t
 region, user), the two database names, the target release, each shared component's mode and, per step,
 its action, the content the tool would deploy, the live state before, ids, dependents, changes and the
 inputs the step doesn't hold (the notifier file, Setup's visibility). The tool's own version is not an
-input: a tool that renders the same bytes keeps the digest. There is a digest only when no step is
+input: a tool that renders the same bytes keeps the digest. Setup's and the notifier's steps come from the
+adapters that apply them (`setup_adapter.planned`, `notifier_adapter.planned`); the missing operations tables
+and columns are in the digest, a part's `notes` are only printed. A source step that updates is checked against
+`deploy/transitions.py` (a recognised release keeps its plan with a note; any other unsupported one is blocked)
+and names the gates it opens. There is a digest only when no step is
 blocked or unknown; a `managed` component without a planner is unknown. The input is UTF-8 JSON with
-sorted keys, no spaces and ASCII escapes, pinned by a golden; a change to it is a new `u1:` prefix.
+sorted keys, no spaces and ASCII escapes, pinned by a golden; a change to it, or to what goes into it, is a new prefix
+(now `u2:`), so digests of different releases are never compared.
 Exit codes: 0 complete, 2 blocked, 3 unknown.
 The recorded sources the file doesn't list are named and digested (a source registered after the review
 changes it), and each shared step shows which of them depend on it. Sources are in the file's order, then Setup, the notifier and the Dive. A source's override file is
@@ -108,7 +113,18 @@ never creates the database, and without one it creates nothing.
 
 `deploy/upgrade_apply.py` carries an approved upgrade out over components: sources in the file's order, then
 Setup, the notifier and the Dive, stopping at the first that can't. It refuses before creating any table a
-plan that is blocked, unread, unlike the approved digest, would create something, or has sources while
+plan that is blocked, unread, unlike the approved digest (or approved under another prefix), would create
+something, has a source upgraded by hand (a recognised release), or has sources while
 `ops_database` isn't `cdc_ops`. Every call a component makes on MotherDuck first checks the claim. An effect
 an earlier attempt left open is watched for 5 minutes before anything is written. Resuming needs the
 originally approved digest and compares no new one: each component proves what is left, or stops.
+A Flight the upgrade has already recorded as written is never written again: if it reads as before (a schedule
+switched off makes no new version), the run stops with a conflict. A schedule write that landed without being
+recorded can't be told apart, and is carried out again on resume.
+
+`deploy/upgrade_components.py` builds those components; no command calls it yet. `build()` plans and approves,
+one component per part the plan updates, then plans again: it stops if an approval holds other content,
+live state before or Setup columns than the plan showed, or if anything the digest covers moved meanwhile. `rebuild()` makes them again from the approvals the journal holds.
+Where the upgrade opens a gate (`deploy/transitions.py`, from the approved release records), a source's
+component waits for runs of the old code to end: of the gate's `before_first_write` Flights before anything is
+written, and of the rest before the release records. A run still going after 15 minutes stops the upgrade.
