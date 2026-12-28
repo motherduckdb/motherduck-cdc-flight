@@ -125,11 +125,16 @@ def apply(journal, plan, components, *, expect, databases, say=print):
         raise Stop(CONFLICT, "the plan has blocked components")
     if plan["unknown"] or not plan["digest"]:
         raise Stop(UNKNOWN, "the plan has components it couldn't read")
+    if expect and expect.split(":")[0] != plan["digest"].split(":")[0]:
+        reason = "that digest is from another release's preview: preview again"
+        raise Stop(CONFLICT, reason)
     if plan["digest"] != expect:
         raise Stop(CONFLICT, "the plan differs from the approved digest: review it again")
     parts = [*plan["sources"], *plan["shared"]]
     if any(part["action"] == "create" for part in parts):
         raise Stop(CONFLICT, "an upgrade creates nothing: install what the plan would create first")
+    if by_hand := [p["source"] for p in plan["sources"] if p.get("by_hand")]:
+        raise Stop(CONFLICT, f"upgrade by hand first (docs/upgrading.md): {', '.join(by_hand)}")
     names = [c.name for c in components]
     if len(set(names)) != len(names):
         raise Stop(CONFLICT, "a component is named twice")

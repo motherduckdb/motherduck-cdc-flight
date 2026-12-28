@@ -7,8 +7,10 @@ import pytest
 from readonly_connection import ReadOnlyQueries
 from test_deploy_notifier import FILE, write
 from test_inspection import ReadOnly, deployed_notifier, registered, setup_deployed
-from test_source_inventory import PIN, TARGET, World
+from test_setup_adapter import NEW, Live
+from test_source_inventory import PIN, TARGET, World, t
 
+from cdc_flight.core.ops import releases
 from cdc_flight.deploy import (
     build_notifier,
     deploy_dive,
@@ -17,8 +19,12 @@ from cdc_flight.deploy import (
     installation_doctor,
     installation_file,
     installation_identity,
+    manifest,
+    notifier_adapter,
+    setup_adapter,
     setup_flight,
     support,
+    transitions,
 )
 from cdc_flight.deploy import deploy_flights as df
 from cdc_flight.deploy import installation_plan as plans
@@ -35,6 +41,30 @@ FILE_TEXT = '[installation]\norg = "my-org"\nowner = "owner"\nsources = ["s"]\n'
 FILE_TEXT += '[source.s]\nfile = "s.toml"\n'
 
 
+class Fake(ReadOnly):
+    con = None  # only the stubbed catalog reads would use it
+
+    def database_exists(self, name):
+        return True
+
+    def alert_settings(self, source, database="cdc_ops"):
+        return []
+
+
+@pytest.fixture
+def real_catalog():
+    """A test that reads a real catalog: nothing of the Setup adapter's reads is stubbed."""
+
+
+@pytest.fixture(autouse=True)
+def setup_reads(monkeypatch, request):
+    """FakeMD has no catalog or listings: the Setup adapter finds everything there."""
+    if not {"world", "real_catalog"} & set(request.fixturenames):
+        monkeypatch.setattr(setup_adapter, "missing_effects", lambda md, dive: ((), ()))
+        monkeypatch.setattr(setup_adapter, "missing_schema", lambda md, only=None: ())
+        monkeypatch.setattr(setup_flight, "setup_rows", lambda con: {})
+
+
 def installation(tmp_path, extra=""):
     return installation_file.load_text(FILE_TEXT + extra, str(tmp_path))
 
@@ -42,7 +72,7 @@ def installation(tmp_path, extra=""):
 def managed_notifier(tmp_path, md=None):
     write(tmp_path, FILE)
     found = installation(tmp_path, '[notifier]\nmode = "managed"\nfile = "notifier.toml"\n')
-    md = md or ReadOnly()
+    md = md or Fake()
     fid = deployed_notifier(md, deploy_notifier.load(found.notifier.file))
     md.rows = [registered("*", "notify", fid)]
     return found, md, fid
@@ -50,19 +80,19 @@ def managed_notifier(tmp_path, md=None):
 
 def plan(tmp_path, step=STEP, installed=None, md=None, identity=IDENTITY, version="1.2.3"):
     installed = installed or installation(tmp_path)
-    shared = plans.shared_steps(md or ReadOnly().freeze(), installed, version, version)
+    shared = plans.shared_steps(md or Fake().freeze(), installed, version, version)
     return plans.assemble(identity, installed, version, [("s", step, {})], shared)
 
 
 def test_the_encoding_is_pinned():
     document = {"schema": 1, "b": [1, None], "a": {"é": "x"}}
     assert plans.encoded(document) == b'{"a":{"\\u00e9":"x"},"b":[1,null],"schema":1}'
-    assert plans.digest(document) == "u1:d63b8a509cb25da95fc524e8232910ac"
+    assert plans.digest(document) == "u2:d63b8a509cb25da95fc524e8232910ac"
 
 
 def test_a_complete_plan_has_a_digest_that_is_stable(tmp_path):
     first = plan(tmp_path)
-    assert plans.exit_code(first) == 0 and first["digest"].startswith("u1:")
+    assert plans.exit_code(first) == 0 and first["digest"].startswith("u2:")
     assert plan(tmp_path)["digest"] == first["digest"]
     assert f"installation digest: {first['digest']}" in plans.as_text(first)
 
@@ -106,9 +136,15 @@ def test_a_managed_dive_is_never_covered_yet(tmp_path):
     assert plans.exit_code(out) == 3 and out["digest"] is None
 
 
-def test_a_managed_notifier_is_planned_and_its_file_is_bound(tmp_path):
+def test_a_managed_notifier_is_planned_and_its_file_is_bound(tmp_path, monkeypatch):
     installed, md, fid = managed_notifier(tmp_path)
     md.freeze()
+    out = plan(tmp_path, installed=installed, md=md)
+    (part,) = [p for p in out["shared"] if p["component"] == "notifier"]
+    assert part["action"] == "update"  # its row isn't as this release records it
+    assert any("default alert settings" in c for c in part["changes"])
+    assert any(n.startswith("alerts: ") for n in part["notes"])
+    monkeypatch.setattr(notifier_adapter, "_recorded", lambda md, nf, flight: True)
     out = plan(tmp_path, installed=installed, md=md)
     (part,) = [p for p in out["shared"] if p["component"] == "notifier"]
     assert part["action"] == "unchanged" and out["digest"]
@@ -133,7 +169,7 @@ def test_an_absent_managed_setup_flight_blocks(tmp_path):
 
 def test_the_digest_of_a_known_plan_is_pinned(tmp_path):
     """The whole input document, so a renamed or added key is noticed: a new PREFIX."""
-    assert plan(tmp_path)["digest"] == "u1:db491426b2b9725abb31df0d5baf8883"
+    assert plan(tmp_path)["digest"] == "u2:75a3a9934de74a64d534345f415b7647"
 
 
 def test_the_text_says_what_the_file_says_of_a_component(tmp_path):
@@ -162,6 +198,7 @@ class Guarded(ReadOnlyQueries):
 def world(tmp_path, monkeypatch):
     for version in (PIN, TARGET):
         monkeypatch.setitem(support.TIERS, version, support.DEPLOY)
+    monkeypatch.setattr(transitions, "ORIGINS", (PIN,))
     built = World(tmp_path)
     built.deploy("shop")
     built.con.execute(
@@ -225,7 +262,7 @@ def test_other_tool_content_moves_the_digest_and_names_the_source(
 
 @pytest.mark.parametrize("component", ["notifier", "setup"])
 def test_other_tool_content_of_a_shared_component_names_it(tmp_path, monkeypatch, component):
-    md = ReadOnly()
+    md = Fake()
     installed, md, _ = managed_notifier(tmp_path, md)
     setup_deployed(md, version="1.2.3")
     extra = '[setup]\nmode = "managed"\n[notifier]\nmode = "managed"\nfile = "notifier.toml"\n'
@@ -270,6 +307,8 @@ def test_the_dive_is_planned_with_what_the_plan_moves_first(world, tmp_path, mon
         return inspection.PlannedStep("unchanged", content="c", before={}, dependents=())
 
     monkeypatch.setattr(deploy_dive, "planned", planned_dive)
+    # World's status database holds only the tables a source's inventory reads.
+    monkeypatch.setattr(setup_adapter, "missing_schema", lambda md, only=None: ())
     dive = '[dive]\nmode = "managed"\ntitle = "t"\nshare = "md:_share/x/y"\n'
     out = planned(world, tmp_path, dive + 'remove_buttons = ["shop:delete-source"]\n')
     assert plans.exit_code(out) == 0
@@ -343,3 +382,114 @@ def test_another_operations_database_is_said_to_be_the_reason(world, tmp_path):
     said = installation_doctor.as_text(report)
     assert "record in cdc_ops only" in said and "deploy it" not in said
     assert installation_doctor.exit_code(report) == 2
+
+
+def test_a_missing_operations_column_is_a_setup_step_the_digest_binds(tmp_path, real_catalog):
+    """The real missing_schema(), on a database an older release left a column short."""
+    md = Live(tmp_path)
+    installed = installation_file.load_text(
+        FILE_TEXT + '[setup]\nmode = "managed"\n', str(tmp_path)
+    )
+
+    def shown():
+        shared = plans.shared_steps(md, installed, NEW, NEW)
+        return plans.assemble(IDENTITY, installed, NEW, [("s", STEP, {})], shared)
+
+    complete = shown()
+    md.con.real.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN logs_days")
+    older = shown()
+    (part,) = [p for p in older["shared"] if p["component"] == "setup"]
+    assert part["action"] == "update" and "adds cdc_ops.flights.logs_days" in part["changes"]
+    assert older["digest"] != complete["digest"]
+    assert "adds cdc_ops.flights.logs_days" in plans.as_text(older)
+    # Without a managed Setup nothing adds it, so the Dive can't be approved.
+    step = inspection.PlannedStep("update", before={}, dependents=())
+    blocked = plans._readable(md, step)
+    assert blocked.action == "blocked" and "cdc_ops.flights.logs_days" in blocked.reason
+
+
+def test_an_unsupported_upgrade_blocks_the_source(world, tmp_path, monkeypatch):
+    monkeypatch.setattr(transitions, "ORIGINS", ())
+    out = planned(world, tmp_path)
+    (source,) = out["sources"]
+    assert source["action"] == "blocked" and out["digest"] is None
+    assert f"upgrading from {PIN} to {TARGET} isn't supported" in source["reason"]
+    assert "(docs/upgrading.md)" in source["reason"]
+
+
+@pytest.mark.parametrize(
+    "level, said", [(releases.QUEUE, True), (releases.FIRST_COPY_INTENT, False)]
+)
+def test_a_source_says_what_its_upgrade_switches_on(world, tmp_path, monkeypatch, level, said):
+    recorded = {command: (level, False) for command in releases.STAMP}
+    monkeypatch.setattr(df.MD, "release_levels", lambda self, source, database=None: recorded)
+    (source,) = planned(world, tmp_path)["sources"]
+    line = "this switches on retrying a new table's first copy"
+    assert source["action"] == "update" and (line in source["changes"]) is said
+
+
+@pytest.mark.parametrize(
+    "release, action, note",
+    [
+        ("0.5.3", "update", "follow the 0.6.0 steps in docs/upgrading.md"),
+        ("0.6.1", "update", None),
+        ("0.7.0", "update", None),
+        ("0.5.2", "blocked", None),  # a release this tool doesn't know
+    ],
+)
+def test_what_the_preview_shows_of_each_releases_source(
+    world, tmp_path, monkeypatch, release, action, note
+):
+    monkeypatch.setattr(transitions, "ORIGINS", ("0.6.0", "0.6.1", "0.7.0"))
+    world.con.execute("DELETE FROM cdc_ops.main.flights")  # deploy() adds the rows again
+    world.deploy("shop", **{f'package = "{t.SHA}"': f'package = "{release}"'})
+    if release != "0.5.2":
+        levels = manifest.load(release)["levels"]
+        recorded = {command: (level, False) for command, level in levels.items()}
+        monkeypatch.setattr(df.MD, "release_levels", lambda self, source, database=None: recorded)
+    out = planned(world, tmp_path)
+    (source,) = out["sources"]
+    assert source["action"] == action
+    assert note in source["notes"][0] if note else source["notes"] == [], source["notes"]
+    text = plans.as_text(out)
+    if action == "blocked":
+        assert release in source["reason"] and out["digest"] is None
+        return
+    assert out["digest"] and ("by hand" in text) is bool(note)
+    assert source["by_hand"] == (release if note else None)
+    switched = [c for c in source["changes"] if c.startswith("this switches on")]
+    assert "this switches on retrying a new table's first copy" in switched
+    assert ("this switches on the rebuild queue" in switched) is (release == "0.5.3")
+    if note:
+        assert "settings not compared" in source["changes"][0]
+
+
+@pytest.mark.parametrize("managed", [True, False])
+def test_the_dive_waits_for_a_column_only_when_nothing_here_adds_it(
+    tmp_path, monkeypatch, real_catalog, managed
+):
+    """Without cdc_deploy too: the installation whose Setup was never managed."""
+    md = Live(tmp_path)
+    md.con.real.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN logs_days")
+    if not managed:
+        md.con.real.execute("DETACH cdc_deploy")
+    step = inspection.PlannedStep("update", before={}, dependents=())
+    monkeypatch.setattr(plans, "_dive", lambda *args: step)
+    extra = '[dive]\nmode = "managed"\ntitle = "CDC operations"\nshare = "md:_share/x/y"\n'
+    if managed:
+        extra = '[setup]\nmode = "managed"\n' + extra
+    installed = installation_file.load_text(FILE_TEXT + extra, str(tmp_path))
+    shared = {name: s for name, _, s, _ in plans.shared_steps(md, installed, NEW, NEW)}
+    assert shared["dive"].action == ("update" if managed else "blocked")
+    if not managed:
+        assert "cdc_ops.flights.logs_days" in shared["dive"].reason
+
+
+def test_notes_are_printed_and_not_digested(tmp_path):
+    installed = installation_file.load_text(FILE_TEXT, str(tmp_path))
+
+    def shown(note):
+        sources = [("s", STEP, {"notes": [note]})]
+        return plans.assemble(IDENTITY, installed, NEW, sources, [])
+
+    assert shown("a")["digest"] == shown("b")["digest"]
