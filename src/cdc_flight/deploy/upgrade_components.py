@@ -182,15 +182,30 @@ def rebuild(env, approvals):
     return out
 
 
-def _approval(name, step, approve):
+def _as_shown(approved, step, binds):
+    """Whether an approval holds what the plan showed: the content and the live state before,
+    of each Flight or of the Dive, and the columns Setup adds."""
+    if hasattr(approved, "content") and approved.content != step.content:
+        return False
+    if hasattr(approved, "schema") and list(approved.schema) != list(binds["schema"]):
+        return False
+    if hasattr(approved, "steps"):  # a source: a version and a fingerprint of each Flight
+        return all(
+            (one["version"], one["fingerprint"])
+            == (step.before.get(f"{command}:version"), step.before.get(f"{command}:live"))
+            for command, one in approved.steps.items()
+        )
+    return all(step.before.get(key) == value for key, value in approved.before.items())
+
+
+def _approval(name, step, binds, approve):
     """approve(), Stop when it refuses or approves other than what the plan showed."""
     try:
         approved = approve()
     except (source_adapter.Refused, setup_adapter.Refused, notifier_adapter.Refused,
             dive_adapter.Refused) as exc:  # fmt: skip
         raise Stop(CONFLICT, f"{name}: {exc}") from None
-    content = getattr(approved, "content", None)
-    if content is not None and content != step.content:
+    if not _as_shown(approved, step, binds):
         raise Stop(CONFLICT, f"{name} changed while it was being approved: preview again")
     return approved
 
@@ -237,11 +252,12 @@ def build(con, installation, version, **waiting):
     for source in moving:
         name, one = f"source:{source}", found[source]
         approved = _approval(
-            name, steps[source], lambda one=one: source_adapter.approve(md, store, one, version)
+            name, steps[source], {}, lambda one=one: source_adapter.approve(md, store, one, version)
         )
         out.append(_source(env, name, dict(approval=dataclasses.asdict(approved))))
     upgrading = dict(registers)
     parts = {name: step for name, _, step, _ in shared if step is not None}
+    bound = {name: binds for name, _, _, binds in shared}
     if "setup" in parts and parts["setup"].action != "unchanged":
         upgrading["*"] = {"setup"}
     approvers = {
@@ -261,7 +277,7 @@ def build(con, installation, version, **waiting):
         if step.action != "update":
             continue
         name = kind if kind == "setup" else f"{kind}:{ops}"
-        approved = _approval(name, step, approvers[kind])
+        approved = _approval(name, step, bound[kind], approvers[kind])
         record = dict(approval=dataclasses.asdict(approved))
         out.append(SHARED[kind](env, name, record, approved))
     # An approval reads again: an edit made meanwhile would be approved without being shown.

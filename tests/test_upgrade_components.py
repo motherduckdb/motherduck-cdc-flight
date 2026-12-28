@@ -4,6 +4,7 @@ own rules are in their tests."""
 
 import collections
 import dataclasses
+import types
 
 import duckdb
 import pytest
@@ -11,8 +12,10 @@ import test_source_inventory as ts
 from test_dive_adapter import Md as DiveMd
 from test_dive_inspect import BUNDLE, OWNER, SHARE
 from test_setup_adapter import NEW, TITLE, Con, Live
+from test_source_adapter import Live as SourceLive
 from test_source_adapter import approve, deployed
 
+from cdc_flight.core.ops import releases
 from cdc_flight.deploy import deploy_dive, installation_file, installation_identity, transitions
 from cdc_flight.deploy import installation_plan as plans
 from cdc_flight.deploy import journal as jn
@@ -215,3 +218,62 @@ def test_an_edit_made_while_approving_stops_the_build(md, tmp_path, monkeypatch)
     with pytest.raises(ua.Stop) as stopped:
         uc.build(md.con, installed, NEW)
     assert "changed while it was being approved" in str(stopped.value)
+
+
+@pytest.mark.parametrize(
+    "changed",
+    [dict(content="other"), dict(before={"current_version": "9"}), dict(schema=("cdc_ops.x.y",))],
+    ids=["content", "before", "schema"],
+)
+def test_an_approval_that_holds_other_than_the_plan_showed_stops_the_build(
+    md, tmp_path, monkeypatch, changed
+):
+    installed = dataclasses.replace(installation_file.load_text(FILE, str(tmp_path)), sources=())
+    md.con.real.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN logs_days")
+    real = uc.setup_adapter.approve
+
+    def other(*args):
+        return dataclasses.replace(real(*args), **changed)
+
+    monkeypatch.setattr(uc.setup_adapter, "approve", other)
+    with pytest.raises(ua.Stop) as stopped:
+        uc.build(md.con, installed, NEW)
+    assert "setup changed while it was being approved" in str(stopped.value)
+
+
+class Told:
+    def intent(self, phase):
+        pass
+
+    def done(self, phase, evidence):
+        pass
+
+    def beat(self):
+        pass
+
+
+def test_a_sources_upgrade_waits_before_its_first_write_and_before_the_releases_records(
+    deployable, world, monkeypatch
+):
+    """The queue gate, with a backfill Flight: its runs end before anything is written, the
+    apply Flight's before the release records."""
+    world.deploy("shop", **ts.ENABLED)
+    ts.releases_table(world, **{command.replace("-", "_"): 0 for command in releases.STAMP})
+    approved = approve(world)
+    writes = SourceLive(world)
+    writes.runs = lambda flight_id: []
+    waited = []
+
+    def wait(runs, flights, **kwargs):
+        waited.append((set(flights), list(writes.writes)))
+
+    monkeypatch.setattr(transitions, "wait_for_old_runs", wait)
+    env = uc.Env(writes, uc.deploy_store.Store(writes.con), types.SimpleNamespace(org=ts.ORG))
+    uc.Source(env, "source:shop", {}, approved, None).apply(Told(), lambda target: target)
+
+    ids = {command: step["flight_id"] for command, step in approved.steps.items()}
+    (first, before_any), (later, before_releases) = waited
+    assert first == {ids["backfill"]} and before_any == []
+    assert {ids["apply"], ids["backfill"]} <= later
+    assert "update" in before_releases and "releases" not in before_releases
+    assert "releases" in writes.writes

@@ -123,8 +123,8 @@ switched off makes no new version), the run stops with a conflict. A schedule wr
 recorded can't be told apart, and is carried out again on resume.
 
 `deploy/upgrade_components.py` builds those components; no command calls it yet. `build()` plans and approves,
-one component per part the plan updates, then plans again: it stops if an approval would write other Flight
-content than the plan showed, or if anything the digest covers moved meanwhile. `rebuild()` makes them again from the approvals the journal holds.
+one component per part the plan updates, then plans again: it stops if an approval holds other content,
+live state before or Setup columns than the plan showed, or if anything the digest covers moved meanwhile. `rebuild()` makes them again from the approvals the journal holds.
 Where the upgrade opens a gate (`deploy/transitions.py`, from the approved release records), a source's
 component waits for runs of the old code to end: of the gate's `before_first_write` Flights before anything is
 written, and of the rest before the release records. A run still going after 15 minutes stops the upgrade.
