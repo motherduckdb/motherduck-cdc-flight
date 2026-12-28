@@ -73,6 +73,10 @@ def source_steps(md, store, installation, version):
     """([(source id, PlannedStep, binds)] in the file's order, each from the source inventory,
     {source: the commands its step registers} for the sources that step moves, the recorded
     sources the file doesn't list)."""
+    refusal = installation_file.source_ops_refusal(installation)
+    if refusal:  # reading another database would call deployed sources unrecorded
+        step = _unplanned(inspection.BLOCKED, ": ".join(refusal))
+        return [(source, step, {}) for source in installation.sources], {}, ()
     try:
         found = source_inventory.inventory(
             md,
