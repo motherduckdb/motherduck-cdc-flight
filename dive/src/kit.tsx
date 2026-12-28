@@ -167,7 +167,7 @@ export const OutLink = ({ href, children }: { href: string; children: ReactNode 
 /** "0.2.0 is available", linked to that release's PyPI page (approved text). */
 export const Available = ({ newer }: { newer: string }) => <OutLink href={releaseUrl(newer)}>{availableLabel(newer)}</OutLink>;
 
-/** Each source's deployed package, with PyPI's newer release when there is one
+/** Each source's registered packages, with PyPI's newer release when there is one
  * (src/release.ts). Never part of a screen's wait or error: without the flights rows a
  * source shows no package, and without PyPI's answer no flag. PyPI is read once per page,
  * without the refresh tick. */
@@ -190,9 +190,11 @@ export function usePackages(): Map<string, SourcePackage> {
   const latest = latchedLatest(now);
   const out = new Map<string, SourcePackage>();
   if (rows.error !== null) return out;
-  for (const r of rows.rows as PackageRow[]) {
-    const p = sourcePackage(r, latest);
-    if (p) out.set(r.source_id, p);
+  const bySource = new Map<string, PackageRow[]>();
+  for (const r of rows.rows as PackageRow[]) bySource.set(r.source_id, [...(bySource.get(r.source_id) ?? []), r]);
+  for (const [source, own] of bySource) {
+    const p = sourcePackage(own, latest);
+    if (p) out.set(source, p);
   }
   return out;
 }
