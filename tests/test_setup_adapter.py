@@ -442,3 +442,40 @@ def test_the_plan_names_the_sources_whose_setup_is_not_finished(md):
             [source, json.dumps(dict(stop=stop))],
         )
     assert sa.planned(md, NEW, NEW, MANAGED).open_setups == ("erp", "web")
+
+
+@pytest.mark.parametrize("nth, when", [(1, "before"), (1, "after"), (2, "before"), (2, "after")])
+def test_a_schema_phase_cut_short_resumes(md, nth, when):
+    """A column in cdc_ops and a setup table: two writes, cut before or after each."""
+    drop_column(md)
+    md.con.real.execute("DROP TABLE cdc_deploy.main.setup_leases")
+    approval = approve(md)
+    seen = []
+
+    class Cuts:
+        def __init__(self, con):
+            self.con = con
+
+        def execute(self, sql, *args):
+            # The writes that change something here: the column, then the table.
+            writes = "ADD COLUMN" in sql or "cdc_deploy" in sql and "setup_leases" in sql
+            if not writes:
+                return self.con.execute(sql, *args)
+            seen.append(sql)
+            if len(seen) == nth and when == "before":
+                raise OSError("postgres://user:pw@host")
+            out = self.con.execute(sql, *args)
+            if len(seen) == nth:
+                raise OSError("postgres://user:pw@host")
+            return out
+
+    journal = Journal()
+    with pytest.raises(sa.Stopped) as stopped:
+        sa.apply(md, approval, journal, MANAGED, guard=Cuts)
+    assert stopped.value.phases[0].state == "unknown" and "pw@host" not in str(stopped.value)
+    assert ("intent", "schema", None) in journal.entries
+    assert not [e for e in journal.entries if e[:2] == ("done", "schema")]
+    again = Journal()
+    sa.apply(md, approval, again, MANAGED)
+    assert sa.missing_schema(md) == () and md.updates == 1
+    assert [e[1] for e in again.entries if e[0] == "done"] == ["flight", "schema"]
