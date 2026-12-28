@@ -258,3 +258,48 @@ def test_the_doctor_lists_an_unfinished_upgrade(command):
     assert "another release wrote the upgrade journal" in lines[0]["summary"]
     code, out = command()
     assert "Unfinished upgrades: unknown: another release wrote" in out, out
+
+
+def stopped_before_any_write(command):
+    """An upgrade approved and left open with nothing changed; returns (digest, id)."""
+    digest = command.digest()
+    command.live.fail = ("update", 1, "before")
+    found = upgrade_id(command("--apply", "--expect", digest)[1])
+    command.live.fail = None
+    return digest, found
+
+
+def state_of(command, found):
+    return command.world.con.execute(
+        "SELECT state FROM cdc_deploy.main.upgrades WHERE id = ?", [found]
+    ).fetchone()[0]
+
+
+def test_abandon_checks_who_is_asking(command, monkeypatch):
+    _, found = stopped_before_any_write(command)
+
+    def refuse(con, described):
+        raise installation_identity.IdentityError("connected as another user")
+
+    monkeypatch.setattr(installation_identity, "check", refuse)
+    with pytest.raises(SystemExit, match="another user"):
+        command("--abandon", found)
+    assert state_of(command, found) == "open"
+
+
+def test_an_unreadable_journal_is_unknown_and_named(command):
+    digest, found = stopped_before_any_write(command)
+    assert command()[0] == 0  # the plan itself is complete
+    command.world.con.execute("UPDATE cdc_deploy.main.upgrades SET schema_version = 99")
+    code, out = command()
+    assert code == 3 and "Unfinished upgrades: unknown: another release wrote" in out, out
+    for args in (("--resume", found, "--expect", digest), ("--abandon", found)):
+        code, out = command(*args)
+        assert code == 2 and "another release wrote the upgrade journal" in out, out
+
+
+def test_a_closed_upgrade_gets_no_commands(command):
+    digest, found = stopped_before_any_write(command)
+    assert command("--abandon", found)[0] == 0
+    code, out = command("--resume", found, "--expect", digest)
+    assert code == 2 and "--resume" not in out and "--abandon" not in out, out

@@ -172,7 +172,7 @@ NOT_DUCKDB = {
     "tests/test_table_hold.py": {"log"},
     "tests/test_source_inventory.py": {"df.MD(guard)"},  # the registry writer
     "tests/test_unit_keys.py": {"log"},
-    "tests/upgrade_md.py": {"md", "df.MD"},  # the registry writer
+    "tests/upgrade_md.py": {"md", "df.MD", "BASE"},  # the registry writer; BASE is df.MD
     "tests/test_unit_lifecycle.py": {"fresh"},
     "tests/test_unit_store.py": {"log"},
     "tests/test_unit_store_shape.py": {"log"},

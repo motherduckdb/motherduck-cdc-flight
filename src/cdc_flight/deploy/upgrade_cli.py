@@ -76,13 +76,16 @@ def _databases(described):
 
 def _watching(journal, upgrade_id):
     """Say why nothing happens for a while: a claim nobody released is watched first."""
-    if journal.exists():
-        for found, _, released in journal.unfinished():
-            if found == upgrade_id and not released:
-                _say(
-                    f"upgrade {upgrade_id}: its last process didn't say it had ended; waiting "
-                    f"{jn.TTL_S} s to see that nothing is working on it"
-                )
+    try:
+        found_ones = journal.unfinished() if journal.exists() else []
+    except jn.Refused:
+        return  # the step that follows gives the reason
+    for found, _, released in found_ones:
+        if found == upgrade_id and not released:
+            _say(
+                f"upgrade {upgrade_id}: its last process didn't say it had ended; waiting "
+                f"{jn.TTL_S} s to see that nothing is working on it"
+            )
 
 
 def _finished(journal, described, upgrade_id):
@@ -213,6 +216,9 @@ def main(argv=None):
         return exc.code
     except installation_identity.IdentityError as exc:
         raise SystemExit(f"upgrade: {exc}") from None
+    except KeyboardInterrupt:
+        after = ": the preview shows any unfinished upgrade" if writes else ""
+        raise SystemExit(f"upgrade: interrupted{after}") from None
     except Exception as exc:  # the type only: a message can name a connection
         what = "plan" if not writes else "run"
         after = ": the preview shows any unfinished upgrade" if writes else ""
