@@ -78,7 +78,9 @@ class ComponentJournal:
             # lets anything pass; it may only make a decision stricter.
             what = f"the {command} Flight" if command else "its Flight"
             raise ComponentStopped(
-                CONFLICT, f"{what} was upgraded and has since been changed back: check it"
+                CONFLICT,
+                f"{what} was upgraded and has since been changed back: put it back as upgraded "
+                "and resume, or abandon this upgrade, preview and apply again",
             )
         self.claim.record("intent", self.component, phase.name, command)
 

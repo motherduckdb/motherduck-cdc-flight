@@ -364,5 +364,6 @@ def test_a_flight_recorded_done_is_never_written_again(mine):
     stop = stopped(lambda: again(mine, upgrade_id, fakes(world)))
     assert (stop.state, stop.code) == ("conflict", 2)
     assert "notifier:cdc_ops" in stop.reason and "notifier Flight" in stop.reason
+    assert "abandon" in stop.reason
     assert world.writes == writes and world.state["notifier:cdc_ops", "flight"] == "before"
     assert mine.upgrade(upgrade_id)["state"] == "open"
