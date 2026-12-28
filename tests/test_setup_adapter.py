@@ -1,6 +1,7 @@
 """The Setup step's approve / compare / apply (deploy/setup_adapter.py), over a fake MotherDuck:
 Flights in FakeMD, the two databases' catalogs in DuckDB."""
 
+import dataclasses
 import hashlib
 import json
 import re
@@ -479,3 +480,38 @@ def test_a_schema_phase_cut_short_resumes(md, nth, when):
     sa.apply(md, approval, again, MANAGED)
     assert sa.missing_schema(md) == () and md.updates == 1
     assert [e[1] for e in again.entries if e[0] == "done"] == ["flight", "schema"]
+
+
+def _edited(md, **summary):
+    md.flights_[md.fid]["summary"].update(summary)
+
+
+def _someone_elses_edit(md):
+    version = dict(md.flights_[md.fid]["versions"][-1], max_runtime_sec=7)
+    md.flights_[md.fid]["versions"].append(version)
+    _edited(md, current_version=md.flights_[md.fid]["summary"]["current_version"] + 1)
+
+
+def _another_flight_is_recorded(md):
+    md.create(setup_flight.definition(OLD, OLD))
+    other = next(f for f in md.flights_ if f != md.fid)
+    md.rows = [dict(source_id="*", command="setup", flight_id=other)]
+
+
+@pytest.mark.parametrize(
+    "change, approved, reason",
+    [
+        (_someone_elses_edit, {}, "neither as before nor as approved"),
+        (_another_flight_is_recorded, {}, "another Flight than the approved one"),
+        (None, {"content": "x" * 64}, "something else than was approved"),
+        (lambda md: _edited(md, status="PAUSED"), {}, "isn't ACTIVE"),
+    ],
+    ids=["edited", "another-flight", "content", "not-active"],
+)
+def test_what_changed_after_approval_is_a_conflict(md, change, approved, reason):
+    approval = dataclasses.replace(approve(md), **approved)
+    if change:
+        change(md)
+    with pytest.raises(sa.Stopped, match=reason) as stopped:
+        sa.apply(md, approval, Journal(), MANAGED)
+    assert stopped.value.phases[0].state == "conflict" and md.updates == 0
