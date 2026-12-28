@@ -683,7 +683,7 @@ def test_the_deploy_ddl_makes_every_query_run_on_an_empty_or_old_cdc_ops(tmp_pat
         assert again == []  # idempotent: nothing on a current schema
     screens = every(path)
     assert screens.pop("statusAsOf") == [{"as_of_at_s": None}]  # an aggregate: no status yet
-    assert len(screens.pop("opsColumns")) == 22  # the probe: every optional column exists
+    assert len(screens.pop("opsColumns")) == 23  # the probe: every optional column exists
     assert all(rows == [] for rows in screens.values())
 
 
@@ -2582,7 +2582,7 @@ def test_the_status_reads_an_ops_db_without_the_newer_columns(tmp_path):
             deploy_dive.create_schema(con)
     _, rows = read(full, "opsColumns")
     names = {r["col"] for r in rows}
-    assert len(names) == 22  # every optional column is one the deploy creates
+    assert len(names) == 23  # every optional column is one the deploy creates
     with duckdb.connect() as con:
         con.execute(f"ATTACH '{old}' AS cdc_ops")
         con.execute("USE cdc_ops")

@@ -1,0 +1,314 @@
+"""One source's upgrade as an approval and a comparison with it (dev-docs/design.md, "Source
+adapter"). Read only: `approve()` records what an owner approves, the states a source starts
+from and the ones it must end in; `compare()` says of each phase of the deploy, in its order,
+whether it is done, still to do, or neither. A partly applied source is judged by that record,
+never by a new plan's digest. The record holds no file text, setting value or secret."""
+
+import dataclasses
+import hashlib
+import json
+
+from cdc_flight.deploy import deploy_flights as df
+from cdc_flight.deploy import deploy_store, inspection, manifest, source_inventory
+
+DONE, TODO, CONFLICT, UNKNOWN = "done", "todo", "conflict", "unknown"
+NOT_APPLICABLE = "not_applicable"  # its database or table didn't exist at approval
+# The inventory's findings a partly applied upgrade produces: each value they are about is
+# judged by a phase below. So are the ones marked `partial`; every other one stops.
+PARTIAL_CODES = (source_inventory.UNRECORDED, source_inventory.DRIFT)
+# cdc_ops.flights' columns a deploy writes, but for its timestamps and its writer.
+ROW = ("command", "flight_id", "flight_name", "flight_version", "package", "package_version",
+       "schedule", "interval_s", "max_runtime_sec", "logs_enabled", "logs_days")  # fmt: skip
+
+
+class Refused(ValueError):
+    """There is nothing to approve: the reason holds no value of a file or secret."""
+
+
+@dataclasses.dataclass(frozen=True)
+class Phase:
+    name: str  # inventory, flight, file, registry or releases
+    command: str | None
+    state: str
+    reason: str | None = None
+
+
+@dataclasses.dataclass(frozen=True)
+class Approval:
+    """Plain values only: the upgrade journal stores it as JSON."""
+
+    source: str
+    version: str  # the target release
+    digest: str  # plan_source()'s
+    content: str  # planned()'s
+    package: str  # the release the source was on
+    # {command: {key, action, content, version, fingerprint}}; the last two None for no Flight.
+    steps: dict
+    # The target file: {sha256, ca, database (cdc_deploy exists), revision (the saved one it
+    # was rebuilt from; None: an override file)}.
+    file: dict
+    registry: str | None  # fingerprint of the rows and alert settings; None with no database
+    releases: dict | None  # {command: [level, declared]}; None with no releases table
+    levels: dict  # {command: level} of the release the source was on
+    target_levels: dict
+
+
+def _hash(value):
+    text = json.dumps(value, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _ca(src):
+    return {path: deploy_store.sha256(pem) for path, pem in src.ca_files.items()}
+
+
+def _key(step):
+    return json.loads(json.dumps(step.key(), default=str))  # as the journal reads it back
+
+
+def _alerts(rows):
+    """alert_settings rows in one form: a file's muted_until is a datetime, the table's (as
+    md.alert_settings reads it) epoch seconds."""
+    out = []
+    for rule, threshold, enabled, muted in rows:
+        if muted is not None:
+            muted = float(muted.timestamp() if hasattr(muted, "timestamp") else muted)
+        out.append([rule, None if threshold is None else float(threshold), bool(enabled), muted])
+    return sorted(out, key=lambda row: row[0])
+
+
+def _registry(md, source, ops_database):
+    """(rows, alert rows) of the source as compared."""
+    rows = [
+        {column: r.get(column) for column in ROW}
+        for r in md.flight_registry(ops_database)
+        if r["source_id"] == source
+    ]
+    rows = sorted(rows, key=lambda r: r["command"])
+    return rows, _alerts(md.alert_settings(source, ops_database))
+
+
+def approve(md, store, found, version, *, ops_database="cdc_ops"):
+    """The Approval of a SourceInventory's upgrade to `version`; Refused unless its planned step
+    can be approved and creates no Flight."""
+    step, plan, before = source_inventory.planning(md, found, version)
+    if step.action not in (inspection.UPDATE, inspection.UNCHANGED):
+        raise Refused(step.reason or "the source's step isn't one to approve")
+    if any(s.action == "create" for s in plan.steps):
+        raise Refused("an upgrade creates no Flight, and this plan would")
+    src = plan.src
+    steps = {}
+    for s in plan.steps:
+        if s.action == "opted out":
+            continue
+        steps[s.command] = dict(
+            key=_key(s),
+            action=s.action,
+            content=s.content,
+            version=before.get(f"{s.command}:version"),
+            fingerprint=before.get(f"{s.command}:live"),
+        )
+    file = dict(
+        sha256=deploy_store.sha256(src.text),
+        ca=_ca(src),
+        database=bool(store.attach()),
+        revision=found.revision,
+    )
+    registry = None
+    if md.database_exists(ops_database):
+        registry = _hash(_registry(md, found.source, ops_database))
+    levels = md.release_levels(found.source)
+    old = manifest.load(found.package)
+    return Approval(
+        source=found.source,
+        version=version,
+        digest=plan.digest,
+        content=step.content,
+        package=found.package,
+        steps=steps,
+        file=file,
+        registry=registry,
+        releases=None if levels is None else {c: list(v) for c, v in levels.items()},
+        levels=old["levels"] if old else {},
+        target_levels=manifest.facts(src.package)["levels"],
+    )
+
+
+def _flight(md, approved, step):
+    """(state, reason) of one Flight against its approved step and the replanned one."""
+    if step is None or step.flight_id is None or step.action not in ("update", "unchanged"):
+        return CONFLICT, "its plan is no longer the approved update"
+    if step.content != approved["content"]:
+        return CONFLICT, "this tool would deploy something else than was approved"
+    summary, live = md.state(step.flight_id)
+    healthy = str(summary.get("status", "ACTIVE")) == "ACTIVE" and md.grantees(step.flight_id) == 0
+    if step.action == "unchanged":
+        return (DONE, None) if healthy else (CONFLICT, "it isn't active, or has grantees")
+    state = inspection.before(summary, df.observed(summary, live))
+    before = (state["current_version"], state["fingerprint"])
+    if (
+        healthy
+        and _key(step) == approved["key"]
+        and before == (approved["version"], approved["fingerprint"])
+    ):
+        return TODO, None
+    return CONFLICT, "it is neither as approved nor as it was before"
+
+
+def _file(store, approval):
+    exists = bool(store.attach())
+    if not approval.file["database"] or not exists:
+        if approval.file["database"] == exists:
+            return NOT_APPLICABLE, None
+        return CONFLICT, "the deploy file database appeared or disappeared"
+    saved = store.latest(approval.source)
+    if (
+        saved is not None
+        and saved.toml_sha256 == approval.file["sha256"]
+        and {p: deploy_store.sha256(pem) for p, pem in saved.ca_files.items()}
+        == approval.file["ca"]
+    ):
+        return DONE, None
+    if (None if saved is None else saved.revision) == approval.file["revision"]:
+        return TODO, None
+    return CONFLICT, "another revision of the deploy file was saved"
+
+
+def _registry_state(md, approval, src, plan, flights, ops_database):
+    exists = md.database_exists(ops_database)
+    if approval.registry is None or not exists:
+        if approval.registry is None and not exists:
+            return NOT_APPLICABLE, None
+        return CONFLICT, "the operations database appeared or disappeared"
+    rows, alerts = _registry(md, approval.source, ops_database)
+    if all(state == DONE for state in flights.values()):
+        ids = {s.command: s.flight_id for s in plan.steps if s.command in flights}
+        read = [
+            dict(
+                command=c,
+                name=src.flights[c].name,
+                id=ids[c],
+                version=int(md.state(ids[c])[0]["current_version"]),
+            )
+            for c in flights
+        ]
+        wanted = [
+            {
+                **{column: r.get(column) for column in ROW},
+                "flight_id": r["id"],
+                "flight_name": r["name"],
+                "flight_version": r["version"],
+                "package": src.package,
+                "package_version": approval.version,
+            }
+            for r in df.registry_rows(src, read)
+        ]
+        wanted = sorted(wanted, key=lambda r: r["command"])
+        if _hash((rows, alerts)) == _hash((wanted, _alerts(src.alerts))):
+            return DONE, None
+    if _hash((rows, alerts)) == approval.registry:
+        return TODO, None
+    return CONFLICT, "its rows or alert settings are neither as before nor as approved"
+
+
+def _releases(md, approval, flights, plan):
+    levels = md.release_levels(approval.source)
+    if approval.releases is None or levels is None:
+        if approval.releases is None and levels is None:
+            return NOT_APPLICABLE, None
+        return CONFLICT, "the release records appeared or disappeared"
+    todo, odd = False, []
+    for step in plan.steps:
+        command = step.command
+        level, declared = levels.get(command, (None, False))
+        before = tuple(approval.releases.get(command, (None, False)))
+        if step.action == "opted out":
+            # An apply declares a log reader with no Flight as not deployed.
+            if command not in df.manifest.facts(plan.src.package)["log_readers"]:
+                continue
+            if step.flight_id or level is not None or declared:
+                continue
+            if before == (None, False):
+                todo = True
+            else:
+                odd.append(command)
+            continue
+        target = approval.target_levels.get(command)
+        if target is None:
+            continue
+        old = approval.levels.get(command)
+        # A Flight that ran records its own level: the target's once it is updated, and before
+        # that the level of the release it was on.
+        if level == target and (flights.get(command) == DONE or target in (before[0], old)):
+            continue
+        if (level, declared) == before or (level is not None and level == old):
+            todo = True
+        else:
+            odd.append(command)
+    if odd:
+        return CONFLICT, f"another release is recorded for: {', '.join(sorted(odd))}"
+    return (TODO, None) if todo else (DONE, None)
+
+
+def compare(md, store, approval, *, org, override=None, ops_database="cdc_ops",
+            database="cdc_internal"):  # fmt: skip
+    """The Phases of an approved source upgrade, in the deploy's order, as things are now.
+    `override`: the source's override file, when the installation file names one. A CONFLICT
+    or UNKNOWN anywhere means nothing more may be written."""
+    try:
+        return _compare(md, store, approval, org, override, ops_database, database)
+    except (Exception, SystemExit) as exc:  # the type only: a message can hold a value
+        return (Phase("inventory", None, UNKNOWN, f"couldn't compare ({type(exc).__name__})"),)
+
+
+def _compare(md, store, approval, org, override, ops_database, database):
+    source = approval.source
+    # An override file is for a source with nothing saved; once the file phase has run, the
+    # saved revision is the file.
+    saved = store.attach() and store.latest(source) is not None
+    found = source_inventory.inventory(
+        md,
+        store,
+        [source],
+        org=org,
+        target=approval.version,
+        ops_database=ops_database,
+        database=database,
+        overrides={source: override} if override and not saved else {},
+    ).sources[0]
+    stops = [
+        p for p in found.problems if p.blocks and not p.partial and p.code not in PARTIAL_CODES
+    ]
+    if stops:
+        return tuple(
+            Phase(
+                "inventory",
+                p.command,
+                UNKNOWN if p.code == source_inventory.UNREADABLE else CONFLICT,
+                p.detail,
+            )
+            for p in stops
+        )
+    src = found.desired
+    target = (approval.file["sha256"], approval.file["ca"])
+    if src is None or (deploy_store.sha256(src.text), _ca(src)) != target:
+        return (Phase("inventory", None, CONFLICT, "the deploy file isn't the approved one"),)
+    try:
+        plan = df.plan_source(md, src, approval.version)
+    except SystemExit as exc:  # the deploy's own refusals; their text can hold values
+        if source_inventory.failed_read(exc):
+            return (Phase("inventory", None, UNKNOWN, "a read the source's plan needs failed"),)
+        return (Phase("inventory", None, CONFLICT, "the deploy's checks now refuse the source"),)
+    replanned = {s.command: s for s in plan.steps if s.action != "opted out"}
+    phases, flights = [], {}
+    for command, approved in approval.steps.items():
+        state, reason = _flight(md, approved, replanned.get(command))
+        flights[command] = state
+        phases.append(Phase("flight", command, state, reason))
+    for command in sorted(set(replanned) - set(approval.steps)):
+        phases.append(Phase("flight", command, CONFLICT, "it wasn't in the approved plan"))
+    phases.append(Phase("file", None, *_file(store, approval)))
+    registry = _registry_state(md, approval, plan.src, plan, flights, ops_database)
+    phases.append(Phase("registry", None, *registry))
+    phases.append(Phase("releases", None, *_releases(md, approval, flights, plan)))
+    return tuple(phases)

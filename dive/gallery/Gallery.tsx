@@ -13,7 +13,10 @@ import { flightLiteral, reduce, typedConfirmation, type AuditResult, type Event,
 import { excludeSpec, finishRecovery, fixOptions } from '../src/fixes';
 import type { SourceRow, TableRow } from '../src/model';
 import { OptionCard } from '../src/screens/drawer';
-import { compactSpec, DangerCard, dangerCards, resyncNextSpec } from '../src/screens/source';
+import { compactSpec, DangerCard, dangerCards, PackageLine, resyncNextSpec } from '../src/screens/source';
+import { Available, OutLink } from '../src/kit';
+import { PACKAGES_UNREADABLE, rolloutText, sourcePackage, UPGRADE_URL, type PackageRow, type SourcePackage } from '../src/release';
+import { LastSync } from '../src/screens/overview';
 import { caps, CSS, INK, MONO, MUTED, PAGE } from '../src/theme';
 import { doneText, NAME, resultNameOf, runningTitle } from '../src/panel';
 
@@ -271,6 +274,56 @@ const BLOCKED = [
 ] as const;
 export const cardId = (code: string, n: number) => `G-${code}-${String(n).padStart(2, '0')}`;
 
+// ── Packages: every state of the package lines ─────────────────────────────────────────
+// The Source page's line is the Dive's own component and every sentence comes from
+// src/release.ts; the few lines of markup around the Overview's are copied from
+// screens/overview.tsx (exporting them would change the Dive's bundle).
+
+const SHA = '4d8002f0123456789abcdef0123456789abcdef0';
+const pkgRow = (version: string | null, command = 'apply', pkg: string | null = version, source_id = 'logs'): PackageRow => ({ source_id, command, package: pkg, package_version: version });
+const pkg = (rows: PackageRow[], latest: string | null = null) => sourcePackage(rows, latest)!;
+
+const PACKAGE_STATES: { n: number; label: string; p: SourcePackage }[] = [
+  { n: 1, label: 'Registered, nothing newer', p: pkg([pkgRow('0.7.0')]) },
+  { n: 2, label: 'Registered commit, a newer release', p: pkg([pkgRow('0.7.0', 'apply', SHA)], '0.8.0') },
+  { n: 3, label: 'Mixed: the Flights are recorded with different packages', p: pkg([pkgRow('0.6.1'), pkgRow('0.7.0', 'ingest'), pkgRow('0.7.0', 'compact')], '0.7.0') },
+  { n: 4, label: 'Unknown: the rows record no version', p: pkg([pkgRow(null)]) },
+];
+const ROLLOUT = rolloutText(new Map([['logs', pkg([pkgRow('0.7.0')])], ['orders', pkg([pkgRow('0.6.1')])], ['billing', pkg([pkgRow('0.6.1')])]]))!;
+const PACKAGE_EXTRA: [number, string, string][] = [
+  [5, 'Overview: a partial rollout across sources', 'packages.rollout'],
+  [6, 'Both pages: the packages couldn’t be read', 'packages.unreadable'],
+  [7, 'Older ops database (no flights table): no package line', '(nothing)'],
+];
+const pkgId = (n: number) => `G-PKG-0${n}`;
+
+function Packages() {
+  return (
+    <section id="packages" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <h2 style={{ margin: 0, ...caps(15, 0.12) }}>Packages: Source page line and Overview card</h2>
+      <Row_ min={300}>
+        {PACKAGE_STATES.map(({ n, label, p }) => (
+          <Shot key={n} cid={pkgId(n)} label={label} ids={['packages.line', 'packages.card']} width={420}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, fontSize: 13, color: MUTED }}>
+              <PackageLine p={p} />
+              <LastSync s={SOURCE} extra={p.newer || p.state === 'mixed' ? <>{p.state === 'mixed' ? ' · mixed packages' : null}{p.newer ? <>{' · '}<Available newer={p.newer} /></> : null}</> : null} />
+            </div>
+          </Shot>
+        ))}
+        <Shot cid={pkgId(5)} label={PACKAGE_EXTRA[0][1]} ids={[PACKAGE_EXTRA[0][2]]} width={420}>
+          <p style={{ margin: 0, fontSize: 14 }}>{ROLLOUT}{' · '}<OutLink href={UPGRADE_URL}>How to upgrade</OutLink></p>
+        </Shot>
+        <Shot cid={pkgId(6)} label={PACKAGE_EXTRA[1][1]} ids={[PACKAGE_EXTRA[1][2]]} width={420}>
+          <p style={{ margin: 0, fontSize: 14, color: MUTED }}>{PACKAGES_UNREADABLE}</p>
+        </Shot>
+        <Shot cid={pkgId(7)} label={PACKAGE_EXTRA[2][1]} ids={[PACKAGE_EXTRA[2][2]]} width={420}>
+          <div style={{ fontSize: 13, color: MUTED }}><LastSync s={SOURCE} /></div>
+        </Shot>
+      </Row_>
+    </section>
+  );
+}
+
 /** Every card: ID → section, title, string IDs (the index at the bottom). */
 export function cardIndex(): [string, string, string, string][] {
   const rows: [string, string, string, string][] = [];
@@ -285,6 +338,8 @@ export function cardIndex(): [string, string, string, string][] {
   for (const o of fixOptions(T.blocked)) rows.push([`G-CARD-RO-${OPT_NO[o.name]}`, 'Option cards: as a non-owner sees them', o.name, `${CARD_ID[o.name] ?? 'card.*'}, readonly.card`]);
   for (const [label, lost, code] of [['Slot lost', true, 'LOST'], ['Slot fine', false, 'OK']] as const)
     for (const d of dangerCards(SOURCE, lost)) rows.push([`G-DANGER-${code}-${DANGER_NO[d.name]}`, `Danger zone: ${label}`, d.name, d.name === 'Recover slot' ? 'danger.recover' : d.name === 'Skip to LSN' ? 'danger.skip' : 'danger.delete']);
+  for (const { n, label } of PACKAGE_STATES) rows.push([pkgId(n), 'Packages', label, 'packages.line, packages.card']);
+  for (const [n, label, id] of PACKAGE_EXTRA) rows.push([pkgId(n), 'Packages', label, id]);
   return rows;
 }
 
@@ -308,6 +363,7 @@ export default function Gallery() {
             <a href="#buttons" style={{ color: INK }}>Buttons</a>
             <a href="#cards" style={{ color: INK }}>Option cards</a>
             <a href="#danger" style={{ color: INK }}>Danger zone</a>
+            <a href="#packages" style={{ color: INK }}>Packages</a>
             <a href="#index" style={{ color: INK }}>Card ID index</a>
           </nav>
         </header>
@@ -386,6 +442,7 @@ export default function Gallery() {
             </div>
           ))}
         </section>
+        <Packages />
         <section id="index" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
           <h2 style={{ margin: 0, ...caps(15, 0.12) }}>Card ID index</h2>
           <p style={{ margin: 0, fontSize: 13 }}>Write edits as “G-REMOVE-04: change … to …”. IDs are fixed: a new stage gets a new number, existing ones never change.</p>
