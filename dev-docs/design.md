@@ -295,7 +295,8 @@ and the owned Flights, under the rules above, and returns one result per source 
   resumes after its file was saved still has a `[source.<id>]` entry to remove: the command that applies says so.
 - **`apply()`** refuses unless every phase is as approved, then does only what is still to do, in the deploy's
   order: the approved Flight updates, the deploy file, the registry, the release records, the alerts view. It
-  re-reads each target just before its write and reads each write back. A journal is told `intent` before a
+  re-reads each target just before its write, again after `intent` returns (a journal may wait there), and
+  reads each write back. A journal is told `intent` before a
   write and `done` after its read-back, or for a phase found already done (so a lost reply leaves no intent
   open); one that raises stops before the write. Each later phase is judged again at its turn, and a conflict
   or a failed read stops every write after it. A write that raises leaves its

@@ -344,15 +344,20 @@ class Result:
     alerts_view: str  # what installing it returned; "skipped" or "failed:<type>" is a warning
 
 
-def _write(journal, phase, call):
-    """call() after journal.intent(phase). A journal that raises stops before the write and
-    passes through; a write that raises leaves the intent open."""
+def _write(journal, phase, judge, call):
+    """call() after journal.intent(phase), and True; False when the target turned out done
+    meanwhile. intent() may block (a journal can wait there), so `judge` reads the target
+    again after it. A journal that raises stops before the write and passes through; a write
+    that raises leaves the intent open."""
     journal.intent(phase)
+    if not _still_to_do(phase, *judge()):
+        return False
     try:
-        return call()
+        call()
     except (Exception, SystemExit) as exc:  # the type only: a message can hold a value
         reason = f"the write failed or its reply was lost ({type(exc).__name__})"
         raise Stopped([dataclasses.replace(phase, state=UNKNOWN, reason=reason)]) from None
+    return True
 
 
 def _still_to_do(phase, state, reason):
@@ -374,15 +379,19 @@ def _apply_flight(md, approval, journal, src, step, phase):
     approved = approval.steps[phase.command]
     sent = []
 
-    def guard(step, d):
+    def judged():
         state, reason = _flight(md, approved, step)
         if state != TODO:
             reason = reason or "it changed while applying"
             raise Stopped([dataclasses.replace(phase, state=CONFLICT, reason=reason)])
+
+    def guard(step, d):
+        judged()
         if df.content(d) != approved["content"]:
             reason = "this tool would deploy something else than was approved"
             raise Stopped([dataclasses.replace(phase, state=CONFLICT, reason=reason)])
         journal.intent(phase)
+        judged()  # intent() may block: read the Flight again after it
         sent.append(d)
 
     try:
@@ -468,7 +477,12 @@ def _apply(md, store, approval, journal, look):
     # Each of these is judged again at its turn: a conflict stops everything after it.
     phase = states[("file", None)]
     if _still_to_do(phase, *_file(store, approval)):
-        _write(journal, phase, lambda: md.store_deploy_file(src, approval.digest, version, user))
+        _write(
+            journal,
+            phase,
+            lambda: _file(store, approval),
+            lambda: md.store_deploy_file(src, approval.digest, version, user),
+        )
         state, reason = _file(store, approval)
         _read_back(phase, state == DONE, reason or "the saved revision doesn't read back")
         journal.done(phase, dict(revision=store.latest(approval.source).revision))
@@ -483,7 +497,7 @@ def _apply(md, store, approval, journal, look):
         write = lambda: md.register(  # noqa: E731
             approval.source, df.registry_rows(src, rows), src.package, version, user, src.alerts
         )
-        _write(journal, phase, write)
+        _write(journal, phase, registry, write)
         state, reason = registry()
         _read_back(phase, state == DONE, reason or "the rows don't read back")
         journal.done(phase, dict(rows=len(rows)))
@@ -497,10 +511,10 @@ def _apply(md, store, approval, journal, look):
             if not df.record_levels(md, src, plan.steps, rows, summary, True):
                 raise RuntimeError(summary["releases"])
 
-        _write(journal, phase, record)
+        wrote = _write(journal, phase, lambda: _releases(md, approval, flights, plan), record)
         state, reason = _releases(md, approval, flights, plan)
         _read_back(phase, state == DONE, reason or "the release records don't read back")
-        journal.done(phase, dict(releases=summary["releases"]))
+        journal.done(phase, dict(releases=summary["releases"]) if wrote else found)
     elif approval.releases is not None:
         journal.done(phase, found)
 

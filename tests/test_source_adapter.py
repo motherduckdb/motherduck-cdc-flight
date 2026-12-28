@@ -586,3 +586,42 @@ def test_a_done_the_journal_loses_is_told_again_and_not_rewritten(world):
     second, journal, _ = upgrade(world, approval)
     assert second.writes.count("update") == len(approval.steps) - 1
     assert ("done", "flight", list(approval.steps)[0]) in journal.entries
+
+
+@pytest.mark.parametrize("phase", ["flight", "registry", "releases"])
+def test_what_changes_while_intent_blocks_is_seen_before_the_write(world, phase):
+    deployed(world, **{"[logs]": "[alerts]\nmuted_until = 2027-01-01T00:00:00Z\n[logs]"})
+    approval = approve(world)
+    first = list(approval.steps)[0]
+
+    class Waits(Journal):
+        def intent(self, wanted):
+            super().intent(wanted)
+            if wanted.name != phase:
+                return
+            if phase == "flight":
+                world.fake.grants[world.id("shop", first)] = 1
+                world.sync()
+            elif phase == "registry":
+                world.con.execute("UPDATE cdc_ops.main.alert_settings SET enabled = false")
+            else:
+                world.con.execute("UPDATE cdc_internal.shop.releases SET keyless_guard = 99")
+
+    md = Live(world)
+    with pytest.raises(sa.Stopped) as stopped:
+        sa.apply(md, deploy_store.Store(md.con), approval, Waits(), org=ORG)
+    assert stopped.value.phases[0].state == "conflict"
+    written = dict(flight=[], registry=["file"], releases=["file", "registry"])[phase]
+    assert [w for w in md.writes if w != "update"] == written
+    assert phase != "flight" or md.writes == []
+
+
+def test_a_journal_that_refuses_the_releases_intent_leaves_them_unwritten(world):
+    deployed(world)
+    approval = approve(world)
+    md = Live(world)
+    with pytest.raises(RuntimeError, match="the journal is gone"):
+        sa.apply(md, deploy_store.Store(md.con), approval, Journal(("releases", None)), org=ORG)
+    assert "releases" not in md.writes
+    second, _, _ = upgrade(world, approval)
+    assert second.writes == ["releases", "view"]
