@@ -214,8 +214,9 @@ def test_an_edit_made_while_approving_stops_the_build(md, tmp_path, monkeypatch)
     real = uc.setup_adapter.approve
 
     def edited(*args):
+        approved = real(*args)  # as shown: only the second plan sees what follows
         md.con.real.execute("ALTER TABLE cdc_ops.main.flights DROP COLUMN package")
-        return real(*args)
+        return approved
 
     monkeypatch.setattr(uc.setup_adapter, "approve", edited)
     with pytest.raises(ua.Stop) as stopped:
@@ -296,3 +297,13 @@ def test_an_adapters_stop_names_what_it_stopped_on():
         Stops(None, "source:shop", {}, None).apply(None, None)
     assert stopped.value.reason == "its apply Flight: it differs; a read failed"
     assert stopped.value.state == ua.CONFLICT
+
+
+@pytest.mark.parametrize(
+    "version, fingerprint, shown", [("1", "f", True), ("2", "f", False), ("1", "g", False)]
+)
+def test_a_source_approval_holds_the_state_the_plan_showed(version, fingerprint, shown):
+    steps = {"apply": dict(version=version, fingerprint=fingerprint)}
+    approved = types.SimpleNamespace(steps=steps)
+    step = types.SimpleNamespace(before={"apply:version": "1", "apply:live": "f"})
+    assert uc._as_shown(approved, step, {}) is shown
