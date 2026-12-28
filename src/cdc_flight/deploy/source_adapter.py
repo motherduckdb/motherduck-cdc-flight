@@ -260,25 +260,24 @@ def _releases(md, approval, flights, plan):
     return (TODO, None) if todo else (DONE, None)
 
 
-def compare(md, store, approval, *, org, override=None, ops_database="cdc_ops",
-            database="cdc_internal"):  # fmt: skip
+def compare(md, store, approval, *, org, override=None, ops_database="cdc_ops"):
     """The Phases of an approved source upgrade, in the deploy's order, as things are now.
     `override`: the source's override file, when the installation file names one. A CONFLICT
     or UNKNOWN anywhere means nothing more may be written."""
-    return _looked(md, store, approval, org, override, ops_database, database)[0]
+    return _looked(md, store, approval, org, override, ops_database)[0]
 
 
-def _looked(md, store, approval, org, override, ops_database, database):
+def _looked(md, store, approval, org, override, ops_database):
     """(compare()'s phases, the plan, {command: replanned step}); the last two None when
     something stopped the comparison."""
     try:
-        return _compare(md, store, approval, org, override, ops_database, database)
+        return _compare(md, store, approval, org, override, ops_database)
     except (Exception, SystemExit) as exc:  # the type only: a message can hold a value
         stop = Phase("inventory", None, UNKNOWN, f"couldn't compare ({type(exc).__name__})")
         return (stop,), None, None
 
 
-def _compare(md, store, approval, org, override, ops_database, database):
+def _compare(md, store, approval, org, override, ops_database):
     source = approval.source
     # An override file is for a source with nothing saved; once the file phase has run, the
     # saved revision is the file.
@@ -290,7 +289,6 @@ def _compare(md, store, approval, org, override, ops_database, database):
         org=org,
         target=approval.version,
         ops_database=ops_database,
-        database=database,
         overrides={source: override} if override and not saved else {},
     ).sources[0]
     stops = [
@@ -432,14 +430,13 @@ class _Told:
         self._call(self.journal.done, phase, evidence)
 
 
-def apply(md, store, approval, journal, *, org, override=None, ops_database="cdc_ops",
-          database="cdc_internal"):  # fmt: skip
+def apply(md, store, approval, journal, *, org, override=None, ops_database="cdc_ops"):
     """Do what compare() says is still to do, in the deploy's order, and return the Result.
     `journal.intent(phase)` is told before each write and `journal.done(phase, evidence)` once
     it is read back, or for a phase found already done (no intent need precede it). Stopped on
     anything that isn't as approved, or any read or write that fails, before writing more. A
     first apply and a resume are the same call."""
-    look = dict(org=org, override=override, ops_database=ops_database, database=database)
+    look = dict(org=org, override=override, ops_database=ops_database)
     told = _Told(journal)
     try:
         return _apply(md, store, approval, told, look)
