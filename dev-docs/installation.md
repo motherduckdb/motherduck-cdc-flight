@@ -92,3 +92,16 @@ The recorded sources the file doesn't list are named and digested (a source regi
 changes it), and each shared step shows which of them depend on it. Sources are in the file's order, then Setup, the notifier and the Dive. A source's override file is
 bound by its sha256. The envelope's `fingerprints` (also in the text) holds one short hash per step's part
 of the input and one, `installation`, for the rest, so two plans show which part moved.
+
+## The upgrade journal
+
+`deploy/journal.py` keeps approved upgrades in the owner-only `cdc_deploy` database (tables `upgrades`,
+`upgrade_events`, `upgrade_claims`; schema version 1, and a tool refuses another). No command uses it yet. It
+never creates the database, and without one it creates nothing.
+
+- An open upgrade's resources are never free to another upgrade.
+- Clients share no clock. A claim row carries a heartbeat counter; the same upgrade's next process takes a
+  claim that wasn't released only after watching it unchanged for 120 seconds, and a holder stops by itself
+  120 seconds after its last renewal. Stored times are for a person and are never compared.
+- DuckDB doesn't report every pair of writes to one row as a conflict (none for a delete against an update),
+  so each transaction that changes claims first adds one to the upgrade row's `guard` column.
