@@ -20,7 +20,9 @@ from cdc_flight.deploy import (
     origin,
     setup_cli,
     source_inventory,
+    upgrade_apply,
 )
+from cdc_flight.deploy import journal as jn
 
 VERSION = 1
 RETRY, APPROVAL, VERIFICATION, INCOMPATIBLE, DECISION = (
@@ -92,7 +94,6 @@ COMPONENTS = {
 }
 UNCHECKED_ALWAYS = (
     *doctor.NOT_CHECKED,
-    "unfinished upgrades: nothing records an upgrade yet",
     "whether a database was dropped and created again: databases are matched by name and the "
     "connected owner (Flights and Dives by id)",
 )
@@ -274,6 +275,31 @@ def _lines_of(problems):
     return [_line(p.code, p.state, p.summary, p.next_step, p.kind) for p in problems]
 
 
+def _upgrades(con):
+    """(the unfinished upgrades of the journal, their lines). None when it can't be read."""
+    try:
+        found = upgrade_apply.unfinished(con)
+    except doctor.ReadOnlyError:
+        raise
+    except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
+        reason = f"{type(exc).__name__}"
+        if isinstance(exc, jn.Refused):
+            reason = upgrade_apply.refusal(exc).reason
+        summary = f"unfinished upgrades could not be read ({reason})"
+        return None, [_line("upgrade", doctor.UNCHECKED, summary, READ_AGAIN, RETRY)]
+    step = "see `cdc-flight-deploy upgrade <installation file>`, which prints how to resume it"
+    return found, [
+        _line(
+            f"upgrade:{one['id']}",
+            doctor.PROBLEM,
+            f"upgrade {one['id']} to {one['target']} is unfinished: {', '.join(one['covers'])}",
+            step,
+            DECISION,
+        )
+        for one in found
+    ]
+
+
 def report(con, installation, md=None):
     """The envelope, on an open connection that has the status, change-log and mirror
     databases. installation_identity.IdentityError before anything else is read."""
@@ -298,6 +324,7 @@ def report(con, installation, md=None):
         if part["state"] == "absent":  # already said by the line about the status database
             lines = [c for c in lines if c["id"] != "inventory:absent"]
         part["checks"] += lines
+    upgrades, upgrade_checks = _upgrades(con)
     return dict(
         installation=VERSION,
         observed=dict(
@@ -306,13 +333,13 @@ def report(con, installation, md=None):
             region=identity.region,
             user=identity.username,
         ),
-        checks=shared_lines,
+        checks=[*shared_lines, *upgrade_checks],
         sources=sources,
         shared=[
             shared_report(name, getattr(installation, name), md, installation)
             for name in installation_file.OPTIONAL
         ],
-        upgrades=[],
+        upgrades=upgrades,
         unchecked=list(UNCHECKED_ALWAYS),
     )
 

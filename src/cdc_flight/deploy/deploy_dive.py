@@ -17,7 +17,7 @@ Dive is built for: only that user can act from it, and everyone else sees it rea
    and the share as its only resource.
 
 `inspect` reads what is deployed and returns it as fields, changing nothing
-(dev-docs/dive.md); no command prints it yet.
+(dev-docs/dive.md); `cdc-flight-doctor --installation` reports its problems.
 
 Making the Dive and the share viewable by the whole org is a separate owner step (docs/dive.md).
 Mirrors motherduckdb/md-migration-assessment's `publish.py` (MD_CREATE_DIVE /

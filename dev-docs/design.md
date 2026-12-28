@@ -215,7 +215,7 @@ notifier Flight pushes alerts (docs/alerting.md).
 
 `deploy/setup_cli.py` and `deploy/deploy_notifier.py` each have an `inspect()` that reads the org's Setup Flight
 and the notifier without changing anything, returning `deploy/inspection.py`'s `Component`. It is the groundwork
-for planning an upgrade of a whole installation; no command calls it yet. Its rules:
+for planning an upgrade of a whole installation. Its rules:
 
 - **Read only.** No bootstrap (which creates or updates the Setup Flight before its run), no create or update,
   no registry write, no Flight start.
@@ -237,8 +237,7 @@ blocked where the file names another Flight than the deployed one, and `unknown`
 
 ### Source inventory
 
-`deploy/source_inventory.py`'s `inventory()` does the same for an explicit list of sources; no command calls
-it yet. It reads the saved deploy files (`cdc_deploy`), the registry (`cdc_ops.flights`), the deletion records
+`deploy/source_inventory.py`'s `inventory()` does the same for an explicit list of sources. It reads the saved deploy files (`cdc_deploy`), the registry (`cdc_ops.flights`), the deletion records
 and the owned Flights, under the rules above, and returns one result per source with its problems.
 
 - **The approved revision** is the latest saved one: the last apply that read back clean and stored its file.
@@ -280,7 +279,7 @@ and the owned Flights, under the rules above, and returns one result per source 
 
 ### Source adapter
 
-`deploy/source_adapter.py` is what an upgrade's apply and resume judge one source by; no command calls it yet.
+`deploy/source_adapter.py` is what an upgrade's apply and resume judge one source by.
 `approve()` and `compare()` are read only. The adapter works on the operations database `cdc_ops` only, the
 one a source's deploy writes; a caller with an installation on another must refuse first.
 
@@ -308,8 +307,7 @@ one a source's deploy writes; a caller with an installation on another must refu
 
 ### Setup adapter
 
-`deploy/setup_adapter.py` is the Setup step of an upgrade in the source adapter's terms; no command calls it
-yet. An upgrade starts no Setup run. What `setup bootstrap` would make is either required (the two databases,
+`deploy/setup_adapter.py` is the Setup step of an upgrade in the source adapter's terms. An upgrade starts no Setup run. What `setup bootstrap` would make is either required (the two databases,
 the `cdc_ops` share, the registry row, and the operations Dive when the installation file manages it: refused
 when missing) or made by the step's `schema` phase, `create_schema()` and `store.ensure()`, which only create
 tables and add columns. The plan prints what is missing and reads as an update while anything is, and apply
@@ -320,7 +318,7 @@ operations database than `cdc_ops` refuses first (`planned()` does; `approve()` 
 
 ### Notifier adapter
 
-`deploy/notifier_adapter.py` is the notifier step of an upgrade in the same terms; no command calls it yet.
+`deploy/notifier_adapter.py` is the notifier step of an upgrade in the same terms.
 A deploy of the notifier file writes its Flight, then (even for an unchanged Flight) the `('*','notify')`
 registry row with the alert settings every source defaults to, then the alerts view. So the approval holds the
 Flight's before, its content and a fingerprint of the row and those settings: an owner's edit of either since
@@ -333,7 +331,7 @@ Flight than the one found by name, which source Flights wouldn't start.
 
 ### Dive adapter
 
-`deploy/dive_adapter.py` is the operations Dive's step of an upgrade in the same terms; no command calls it yet.
+`deploy/dive_adapter.py` is the operations Dive's step of an upgrade in the same terms.
 A Dive is updated in two statements, so two phases, each judged alone: the content (source and share), then the
 title and description. It never creates a Dive: the approval binds the id, and a statement that doesn't name it
 is not run. Before each write `deploy_dive.planned()` must allow it with nothing left to upgrade (the action

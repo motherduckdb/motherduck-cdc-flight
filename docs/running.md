@@ -4,9 +4,8 @@ The Flights run these commands for you (see [flights.md](flights.md)). This page
 them locally or by hand: the ingest side, then apply and backfill.
 
 To preview what a new release would change across several sources without running or changing
-anything: `cdc-flight-deploy upgrade <installation file>`
-([operations.md](operations.md#preview-an-upgrade-of-the-installation)). It only plans; apply and
-resume are not in this release.
+anything: `cdc-flight-deploy upgrade <installation file>`; `--apply` then carries the plan out
+([operations.md](operations.md#upgrade-the-installation)).
 
 ## Run locally or build a Flight
 

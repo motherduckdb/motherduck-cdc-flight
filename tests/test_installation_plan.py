@@ -25,6 +25,7 @@ from cdc_flight.deploy import (
     setup_flight,
     support,
     transitions,
+    upgrade_cli,
 )
 from cdc_flight.deploy import deploy_flights as df
 from cdc_flight.deploy import installation_plan as plans
@@ -292,10 +293,10 @@ def test_a_checkout_and_a_bad_file_are_refused(tmp_path, monkeypatch):
     path = tmp_path / "installation.toml"
     path.write_text("private-broken =")
     with pytest.raises(SystemExit, match="installed release"):
-        plans.main([str(path)])
-    monkeypatch.setattr(plans.origin, "checkout_root", lambda: None)
+        upgrade_cli.main([str(path)])
+    monkeypatch.setattr(upgrade_cli.origin, "checkout_root", lambda: None)
     with pytest.raises(SystemExit) as stopped:
-        plans.main([str(path)])
+        upgrade_cli.main([str(path)])
     assert "private-broken" not in str(stopped.value)
 
 
@@ -336,7 +337,7 @@ def test_an_override_file_is_bound_whole(world, tmp_path):
 
 def test_a_usage_error_is_not_the_blocked_exit_code():
     with pytest.raises(SystemExit) as stopped:
-        plans.main(["--bogus"])
+        upgrade_cli.main(["--bogus"])
     assert isinstance(stopped.value.code, str)  # a SystemExit message exits 1
 
 

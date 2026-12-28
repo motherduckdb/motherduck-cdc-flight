@@ -467,25 +467,27 @@ For each source it also compares the live Flights with what was last deployed (t
 or the `file` you give under `[source.<id>]` when none was saved), so a change made by hand shows.
 It looks at the "Setup" Flight, the notifier and the Dive when the file marks them `managed` or
 `inspect-only` (for the notifier, give `file` to compare the Flight with it; for the Dive, its `title`
-and `share`): one that isn't there is a problem. It changes nothing. Its
+and `share`): one that isn't there is a problem. An [upgrade of the installation](#upgrade-the-installation)
+that isn't finished is a problem too. It changes nothing. Its
 `--json` output has its own version (`"installation": 1`); the `--source` output is unchanged.
 
-### Preview an upgrade of the installation
+### Upgrade the installation
 
 ```sh
-cdc-flight-deploy upgrade installation.toml      # --json for scripts
+cdc-flight-deploy upgrade installation.toml      # preview; --json for scripts
+cdc-flight-deploy upgrade installation.toml --apply --expect <digest>
+cdc-flight-deploy upgrade installation.toml --resume <id> --expect <digest>
+cdc-flight-deploy upgrade installation.toml --abandon <id>
 ```
 
-This takes the same file and shows what the release you run it from would change: for each source,
-and for the "Setup" Flight, the notifier and the Dive that the file marks `managed`. It only reads.
-**This release has no apply and no resume for it:** apply each part with its own command
-([upgrading](upgrading.md#upgrading-to-a-new-release)). Run it from the installed release, not a
-checkout.
+This takes the same file and upgrades to the release you run it from: each source, and the "Setup"
+Flight, the notifier and the Dive that the file marks `managed`. Run it from the installed release, not a
+checkout. Without `--apply`, `--resume` or `--abandon` it only reads.
 
 A complete plan ends with an `installation digest`, which stays the same while nothing it covers
 changes; a short fingerprint per part, and one for the installation itself (identity, databases, release,
 what is managed), shows which moved between two plans. Exit
-codes: 0 complete, 2 something is blocked, 3 something couldn't be determined, 1 an error. A blocked or
+codes of the preview: 0 complete, 2 something is blocked, 3 something couldn't be determined, 1 an error. A blocked or
 unknown plan has no digest and names each cause. Fix them, or take sources out of the file and set the
 shared components you leave for later to `mode = "inspect-only"`.
 
@@ -504,6 +506,42 @@ changes the digest.
 
 A plan that would take an action button away from the Dive is blocked and names it, such as
 `orders:delete-source`; to accept the loss, set `remove_buttons = ["orders:delete-source"]` in `[dive]`.
+
+#### Apply, resume and abandon
+
+`--apply` carries out the plan you previewed: `--expect` is its digest, and a plan that has changed since
+is refused. It upgrades the sources in the file's order, then the "Setup" Flight, the notifier and the Dive,
+and stops at the first it can't, writing nothing after it. Before writing anything it refuses a plan that is
+blocked or unknown, one that would create something, a source that is upgraded by hand (0.5.3), and sources
+in an installation whose `ops_database` isn't `cdc_ops`. It records the approved upgrade in the database
+`cdc_deploy`, which must exist ([setup-manual.md](setup-manual.md#7-the-flights), step 7). A source
+deployed from a `[source.<id>]` file has that file saved by the upgrade: remove the entry afterwards, as
+the command says.
+
+It can sit and wait, and says why:
+
+- **Runs of the old code,** where the upgrade switches a feature on: up to 15 minutes, then it stops.
+- **A write an earlier attempt may still deliver:** 5 minutes before it writes anything there.
+- **An upgrade whose last process didn't say it had ended:** 2 minutes, to see that nothing is working
+  on it.
+
+**When it stops,** it prints why and the command to resume or abandon. The preview lists every unfinished
+upgrade, with what it covers, what is confirmed done and both commands; `cdc-flight-doctor --installation`
+lists them too. A source left part way can show as blocked in the preview until the upgrade is resumed: don't
+deploy it by hand meanwhile.
+
+- **`--resume <id>`** finishes the approved upgrade. It takes the digest that was approved, not a new one,
+  and the same installation file and override files, from any directory or computer. It checks what is
+  already done and does the rest, or stops if something was changed since. If you disable a schedule while
+  an upgrade is stopped, check it after resuming.
+- **`--abandon <id>`** closes the upgrade. **It undoes nothing**, so it can leave the installation partly
+  upgraded. It lists what is confirmed done; a write that was under way may also have arrived. A source left part way can then
+  show as blocked in the preview: upgrade it by hand
+  ([upgrading](upgrading.md#upgrading-to-a-new-release)), then preview again. One that shows as an update
+  is finished by a new `--apply`.
+
+Exit codes of `--apply` and `--resume`: 0 finished or nothing to do, 2 a conflict or a block, 3 something
+couldn't be determined, 1 a usage or other error. `--abandon`: 0 closed, 2 refused, 3 unknown, 1 an error.
 
 ## Deploying
 

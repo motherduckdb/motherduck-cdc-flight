@@ -3,8 +3,9 @@
 An installation is a set of sources one owner runs in one MotherDuck organization, with one
 operations database. This page describes what is built so far: the descriptor that selects it,
 the identity check, the report of `cdc-flight-doctor --installation`, and the
-[source inventory](design.md#source-inventory), which takes the selected sources and their override files and
-which no command calls yet.
+[source inventory](design.md#source-inventory), which takes the selected sources and their override files.
+`cdc-flight-deploy upgrade` (`deploy/upgrade_cli.py`) previews, applies, resumes and abandons an upgrade, and
+it and the doctor's report list the unfinished ones.
 
 ## The descriptor
 
@@ -101,7 +102,7 @@ of the input and one, `installation`, for the rest, so two plans show which part
 ## The upgrade journal
 
 `deploy/journal.py` keeps approved upgrades in the owner-only `cdc_deploy` database (tables `upgrades`,
-`upgrade_events`, `upgrade_claims`; schema version 1, and a tool refuses another). No command uses it yet. It
+`upgrade_events`, `upgrade_claims`; schema version 1, and a tool refuses another). It
 never creates the database, and without one it creates nothing.
 
 - An open upgrade's resources are never free to another upgrade.
@@ -122,7 +123,7 @@ A Flight the upgrade has already recorded as written is never written again: if 
 switched off makes no new version), the run stops with a conflict. A schedule write that landed without being
 recorded can't be told apart, and is carried out again on resume.
 
-`deploy/upgrade_components.py` builds those components; no command calls it yet. `build()` plans and approves,
+`deploy/upgrade_components.py` builds those components. `build()` plans and approves,
 one component per part the plan updates, then plans again: it stops if an approval holds other content,
 live state before or Setup columns than the plan showed, or if anything the digest covers moved meanwhile. `rebuild()` makes them again from the approvals the journal holds.
 Where the upgrade opens a gate (`deploy/transitions.py`, from the approved release records), a source's

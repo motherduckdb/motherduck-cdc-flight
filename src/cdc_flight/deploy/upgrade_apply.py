@@ -1,6 +1,6 @@
 """Carry out an approved installation upgrade, finish one, or close one, over the upgrade
-journal (deploy/journal.py). No command calls it yet (dev-docs/installation.md, "The upgrade
-journal").
+journal (deploy/journal.py), for `cdc-flight-deploy upgrade` (deploy/upgrade_cli.py;
+dev-docs/installation.md, "The upgrade journal").
 
 A component is one thing that is upgraded: `name` ("source:<id>", "setup", "notifier:<db>"
 or "dive:<db>", which is also the resource it claims) and `apply(journal, guard)`. It writes
@@ -30,10 +30,11 @@ THINGS = {
     "content": "its source and share",
     "metadata": "its title and description",
 }
-# What to do about a stop. No command spells these yet.
+# What to do about a stop. The command prints what to run under it.
 CLOSING = {
     CONFLICT: "Nothing more will be written. Put it back as approved and resume, or abandon this "
-    "upgrade, preview and apply again.",
+    "upgrade and preview again (a source left part way that then shows as blocked is upgraded "
+    "by hand, docs/upgrading.md).",
     UNKNOWN: "Nothing more will be written. Resume to check again.",
 }
 _REFUSED = {
@@ -81,6 +82,52 @@ def thing(component, phase, command):
     if phase == "flight":
         return f"its {command} Flight" if component.startswith("source:") else ""
     return THINGS.get(phase, "")
+
+
+def confirmed(events):
+    """What an upgrade's `done` events confirm, a line per component. A phase found already
+    done is one; a write whose reply was lost is not, though it may have arrived."""
+    flights, others, order = {}, {}, {}
+    for event in events:
+        component, phase = event["component"], event["phase"]
+        order[component] = None
+        if phase == "flight" and component.startswith("source:"):
+            flights.setdefault(component, {})[event["command"]] = None
+        else:
+            of = thing(component, phase, event["command"])
+            others.setdefault(component, {})[of] = None
+    out = []
+    for component in order:
+        said = []
+        if component in flights:
+            said.append(f"Flights {', '.join(flights[component])}")
+        said += [of for of in others.get(component, ()) if of]
+        name = named(component)
+        out.append(f"{name} ({', '.join(said)})" if said else name)
+    return out
+
+
+def unfinished(con):
+    """The open upgrades of the journal, read only; [] without a journal. jn.Refused or a
+    failed read raises."""
+    journal = jn.Journal(con)
+    if not journal.exists():
+        return []
+    out = []
+    for upgrade_id, target, released in journal.unfinished():
+        row = journal.upgrade(upgrade_id)
+        done = [e for e in journal.events(upgrade_id) if e["kind"] == "done"]
+        out.append(
+            dict(
+                id=upgrade_id,
+                target=target,
+                digest=row["digest"],
+                released=bool(released),
+                covers=[named(name) for name in row["approvals"]],
+                done=confirmed(done),
+            )
+        )
+    return out
 
 
 class Guarded:
@@ -142,7 +189,8 @@ def ordered(components):
     return sorted(components, key=lambda c: ORDER.index(c.name.split(":")[0]))
 
 
-def _refused(exc, upgrade_id=None):
+def refusal(exc, upgrade_id=None):
+    """The Stop of a journal's refusal."""
     state, reason = _REFUSED[exc.code]
     return Stop(state, reason, exc.upgrade_id or upgrade_id)
 
@@ -209,7 +257,7 @@ def apply(journal, plan, components, *, expect, databases, say=print):
     try:
         claim = journal.open(upgrade_id, record, names)
     except jn.Refused as exc:
-        raise _refused(exc) from None
+        raise refusal(exc) from None
     say(f"upgrade {upgrade_id}: approved")
     _run(journal, claim, components, first_seen, say)
     return upgrade_id
@@ -222,7 +270,7 @@ def resume(journal, upgrade_id, build, *, expect, identity, databases, target, s
     try:
         row = journal.upgrade(upgrade_id) if journal.exists() else None
     except jn.Refused as exc:
-        raise _refused(exc, upgrade_id) from None
+        raise refusal(exc, upgrade_id) from None
     if row is None:
         raise Stop(CONFLICT, "there is no such upgrade", upgrade_id)
     if row["state"] != "open":
@@ -253,7 +301,7 @@ def resume(journal, upgrade_id, build, *, expect, identity, databases, target, s
     try:
         claim = journal.take(upgrade_id)
     except jn.Refused as exc:
-        raise _refused(exc, upgrade_id) from None
+        raise refusal(exc, upgrade_id) from None
     _run(journal, claim, [c for c in components if c.name in row["approvals"]], first_seen, say)
 
 
@@ -261,10 +309,12 @@ def abandon(journal, upgrade_id):
     """Close an open upgrade without finishing it. It writes only the journal and undoes
     nothing. Returns its `done` events, what had been carried out."""
     try:
+        if not journal.exists():
+            raise jn.Refused("unknown_upgrade")
         claim = journal.take(upgrade_id)
         claim.close("abandoned")
     except jn.Refused as exc:
-        raise _refused(exc, upgrade_id) from None
+        raise refusal(exc, upgrade_id) from None
     except jn.Lost:
         state, reason = _REFUSED["held"]
         raise Stop(state, reason, upgrade_id) from None

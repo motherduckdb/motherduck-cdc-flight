@@ -70,7 +70,7 @@ to recognition records.
 
 ## Upgrade transitions
 
-`deploy/transitions.py` is what the installation upgrade may do (no command calls it yet). It upgrades to the
+`deploy/transitions.py` is what the installation upgrade may do. It upgrades to the
 tool's own release only, from the releases in `ORIGINS`; anything else is refused, 0.5.3 included. `GATES`
 lists what a source switches on at each release level, and which commands have to record it. When an upgrade
 opens a gate, runs of the old code end first: backfill runs before the first write where the rebuild queue

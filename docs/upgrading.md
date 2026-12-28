@@ -29,15 +29,19 @@ source file). To move a source to a new release:
    ([alerting.md](alerting.md#deploy-the-notifier)).
 6. **Upgrade the "Setup" Flight,** if the org has one: run `cdc-flight-deploy setup bootstrap` with the
    new release's client, with the same `--visibility` and `--confirm` as before. It brings the Flight to
-   that release and never downgrades it. No other action changes the Flight. It's one per org, outside
-   any source's deploy file.
+   that release and never downgrades it. No other `setup` action changes the Flight; an upgrade of the
+   installation with `[setup]` marked `managed` (below) updates it too. It's one per org, outside any source's
+   deploy file.
 7. **Check the next scheduled run:** its log shows `+ motherduck-cdc-flight==X.Y.Z` and
    `version_check ok version=X.Y.Z`, and the Dive shows the source healthy.
 
-**Previewing several sources at once.** With the new release, `cdc-flight-deploy upgrade
-installation.toml` shows what it would change for the whole installation
-([operations.md](operations.md#preview-an-upgrade-of-the-installation)). It only plans: apply and
-resume are not in this release, so apply with the steps above.
+**Several sources at once.** With the new release, `cdc-flight-deploy upgrade installation.toml` shows
+what it would change for the whole installation, and `--apply --expect <digest>` carries that out: the
+sources, then the "Setup" Flight, the notifier and the Dive that the file marks `managed`. It takes the
+place of steps 3 to 6 for them. Follow a release's own section below too, for what the upgrade
+doesn't do. It needs the
+database `cdc_deploy`, and doesn't upgrade a source from 0.5.3. If it stops, resume or abandon it as
+[operations.md](operations.md#upgrade-the-installation) says.
 
 **Rolling back** is the same steps with the earlier release, within the limits below: stores only gain
 tables and columns, so earlier code keeps working except where a section says otherwise. A release

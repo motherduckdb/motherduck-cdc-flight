@@ -98,8 +98,8 @@ The reasons behind choices the code alone doesn't explain. What each screen show
   action buttons shown now with those shown after the upgrade (a source upgraded first shows
   only what its step registers), blocks on any lost one unless the installation file's
   `[dive] remove_buttons` names it, and names each in `changes`.
-  The sources the same plan upgrades first don't block on their inputs. No command prints either
-  yet; `--apply` keeps its own
+  The sources the same plan upgrades first don't block on their inputs. `cdc-flight-deploy upgrade` prints them; the Dive command's
+  `--apply` keeps its own
   checks, which cover the source Flights' rows and `--flights`.
 - **Packages are what the deployment recorded.** `queries.sourcePackages` returns a row per
   source and command; `release.sourcePackage` compares a source's rows as a set of

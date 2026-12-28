@@ -41,6 +41,9 @@ class ReadOnlyQueries(ReadOnlyConnection):
     def __init__(self, con):
         super().__init__(con, ())
 
+    def cursor(self):
+        return self  # the same guard: a journal reads over its own cursor
+
     def execute(self, sql, params=()):
         attach = re.fullmatch(r"""ATTACH IF NOT EXISTS 'md:(\w+)' AS "\1\"""", sql)
         if attach:  # nothing to do for an attached database; never forwarded to md:
