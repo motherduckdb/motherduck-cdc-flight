@@ -128,6 +128,7 @@ NOT_DUCKDB = {
     "src/cdc_flight/core/tunnel/ssh.py": {"atexit"},
     "src/cdc_flight/deploy/source_adapter.py": {"md"},  # MD.register: the registry writer
     "src/cdc_flight/deploy/notifier_adapter.py": {"md"},
+    "tests/test_notifier_adapter.py": {"df.MD"},
     "src/cdc_flight/sources/postgres/ca.py": {"atexit"},
     "src/cdc_flight/deploy/deploy_flights.py": {"md"},  # the MotherDuck API client
     "src/cdc_flight/deploy/deploy_notifier.py": {"md"},
