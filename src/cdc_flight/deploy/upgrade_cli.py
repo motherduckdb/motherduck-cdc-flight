@@ -35,12 +35,12 @@ def commands(upgrade_id, digest):
 def upgrade_lines(found):
     for one in found:
         held = (
-            "no process holds it"
+            "no process is working on it"
             if one["released"]
             else "a process may be working on it, or one ended without saying so"
         )
         yield f"Unfinished upgrade {one['id']} to {one['target']}: {', '.join(one['covers'])}."
-        yield f"  written so far: {'; '.join(one['written']) or 'nothing'} ({held})"
+        yield f"  done so far: {'; '.join(one['done']) or 'nothing confirmed'} ({held})"
         yield "  a source it left part way shows as blocked above: resume, don't deploy it by hand"
         yield from commands(one["id"], one["digest"])
 
@@ -79,7 +79,10 @@ def _watching(journal, upgrade_id):
     if journal.exists():
         for found, _, released in journal.unfinished():
             if found == upgrade_id and not released:
-                _say(f"watching upgrade {upgrade_id} for {jn.TTL_S} s: nobody released it")
+                _say(
+                    f"upgrade {upgrade_id}: its last process didn't say it had ended; waiting "
+                    f"{jn.TTL_S} s to see that nothing is working on it"
+                )
 
 
 def _finished(journal, described, upgrade_id):
@@ -133,7 +136,9 @@ def _abandon(con, journal, described, args):
     done = upgrade_apply.abandon(journal, args.abandon)
     _say(f"upgrade {args.abandon}: abandoned.")
     _say("Nothing was undone, so the installation may be partly upgraded.")
-    _say(f"Written before it was abandoned: {'; '.join(upgrade_apply.written(done)) or 'nothing'}.")
+    found = "; ".join(upgrade_apply.confirmed(done)) or "nothing"
+    _say(f"Confirmed done before it was abandoned: {found}.")
+    _say("A write that was under way may also have arrived.")
     _say("A source left part way shows as blocked in the preview: upgrade that one by hand")
     _say("(docs/upgrading.md).")
     _say(f"See what is left to do: {COMMAND}")
@@ -210,6 +215,7 @@ def main(argv=None):
         raise SystemExit(f"upgrade: {exc}") from None
     except Exception as exc:  # the type only: a message can name a connection
         what = "plan" if not writes else "run"
-        raise SystemExit(f"upgrade: could not {what} ({type(exc).__name__})") from None
+        after = ": the preview shows any unfinished upgrade" if writes else ""
+        raise SystemExit(f"upgrade: could not {what} ({type(exc).__name__}){after}") from None
     finally:
         con.close()

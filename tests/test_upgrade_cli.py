@@ -155,7 +155,7 @@ def test_a_lost_upgrade_is_listed_and_resumed_from_another_directory(
 
     code, out = command()
     assert "Unfinished upgrade" in out and "a process may be working on it" in out, out
-    assert re.search(r"written so far: source shop \(Flights preflight, [^)]*apply", out), out
+    assert re.search(r"done so far: source shop \(Flights preflight, [^)]*apply", out), out
     assert f"--expect {digest}" in out
     found = upgrade_id(out)
 
@@ -165,7 +165,7 @@ def test_a_lost_upgrade_is_listed_and_resumed_from_another_directory(
     (other / "installation.toml").write_text(FILE)
     code, out = command("--resume", found, "--expect", digest, path="installation.toml")
     assert code == 0 and f"upgrade {found}: finished" in out, out
-    assert "watching upgrade" in out and "waiting: an earlier attempt's write" in out
+    assert "didn't say it had ended" in out and "waiting: an earlier attempt's write" in out
     assert command.live.writes.count("file") == 1
     assert "Unfinished upgrade" not in command()[1]
 
@@ -190,7 +190,8 @@ def test_a_stopped_upgrade_says_how_to_go_on_and_can_be_abandoned(command):
     code, out = command("--abandon", found)
     assert code == 0 and f"upgrade {found}: abandoned." in out, out
     assert "Nothing was undone, so the installation may be partly upgraded." in out
-    assert "Written before it was abandoned: source shop (Flights " in out
+    assert "Confirmed done before it was abandoned: source shop (Flights " in out
+    assert "A write that was under way may also have arrived." in out
     assert command.live.writes == writes
     # What the abandon's output says is so: the source is left blocked, and listed no more.
     code, out = command()

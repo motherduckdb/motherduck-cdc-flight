@@ -84,8 +84,9 @@ def thing(component, phase, command):
     return THINGS.get(phase, "")
 
 
-def written(events):
-    """What an upgrade's `done` events say it has written, a line per component."""
+def confirmed(events):
+    """What an upgrade's `done` events confirm, a line per component. A phase found already
+    done is one; a write whose reply was lost is not, though it may have arrived."""
     flights, others, order = {}, {}, {}
     for event in events:
         component, phase = event["component"], event["phase"]
@@ -123,7 +124,7 @@ def unfinished(con):
                 digest=row["digest"],
                 released=bool(released),
                 covers=[named(name) for name in row["approvals"]],
-                written=written(done),
+                done=confirmed(done),
             )
         )
     return out
