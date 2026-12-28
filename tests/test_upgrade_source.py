@@ -28,10 +28,10 @@ DATABASES = dict(database="cdc_internal", ops_database="cdc_ops")
 DIGEST = "u1:approved"
 PLAN = dict(
     blocked=[], unknown=[], digest=DIGEST, target=ts.TARGET,
-    observed=dict(org_id=ORG, region="r1"),
+    observed=dict(org_id=ORG, region="r1", user="owner"),
     sources=[dict(source="shop", action="update")], shared=[],
 )  # fmt: skip
-IDENTITY = type("Identity", (), dict(org_id=ORG, region="r1"))
+IDENTITY = type("Identity", (), dict(org_id=ORG, region="r1", username="owner"))
 
 
 class Died(BaseException):
@@ -112,8 +112,7 @@ def clients(stores):
 
 def start(mine, run, approval):
     ua.apply(
-        mine, PLAN, [run.component(approval)], expect=DIGEST, databases=DATABASES,
-        actor="owner", say=lambda line: None,
+        mine, PLAN, [run.component(approval)], expect=DIGEST, databases=DATABASES, say=lambda line: None,
     )  # fmt: skip
 
 
