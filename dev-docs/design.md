@@ -306,6 +306,17 @@ one a source's deploy writes; a caller with an installation on another must refu
   target is still exactly as before. An operation that lands after that re-read can leave the registry one
   Flight version behind, which the inventory then reports.
 
+### Setup adapter
+
+`deploy/setup_adapter.py` is the Setup step of an upgrade in the source adapter's terms; no command calls it
+yet. An upgrade starts no Setup run. What `setup bootstrap` would make is either required (the two databases,
+the `cdc_ops` share, the registry row, and the operations Dive when the installation file manages it: refused
+when missing) or made by the step's `schema` phase, `create_schema()` and `store.ensure()`, which only create
+tables and add columns. The plan prints what is missing and reads as an update while anything is, and apply
+stops if more is missing than was approved. `tests/test_setup_adapter.py` records what a bootstrap writes and
+fails when it gains an effect an upgrade neither requires nor makes, and pins the setup tables' columns,
+which `store.ensure()` never adds to an existing table.
+
 ## Data model
 
 Three kinds of MotherDuck database, chosen so that every correctness-critical transaction writes exactly one of them: cdc_internal (change log, batch manifests, ingestion checkpoints, schema history, retention pins; shared across sources), one `<source>_mirror` database per source (mirror tables, apply checkpoints, generation state, fencing state), and cdc_ops (derived status for the Dive; eventually consistent).
