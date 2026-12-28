@@ -441,7 +441,7 @@ sources = ["orders", "billing"]
 
 `SELECT org_name, username FROM md_user_info()` shows what to put for `org` and `owner`. Optional keys are `region`, `database` and `ops_database`. Leave `ops_database`
 at its default, `cdc_ops`: this release's source commands record there only, so with another one the doctor
-and the preview check no source. It holds names only, never a password or
+and the preview check no source. The file holds names only, never a password or
 token; [the installation file's keys](../dev-docs/installation.md#the-descriptor) are all listed there.
 You can also say what there is besides the sources, in `[setup]`, `[notifier]` and `[dive]` tables:
 
