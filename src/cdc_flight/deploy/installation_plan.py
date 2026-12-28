@@ -27,8 +27,8 @@ from cdc_flight.deploy import (
     transitions,
 )
 
-VERSION = 1  # of the envelope and of the digest's input
-PREFIX = "u1:"
+VERSION = 2  # of the envelope and of the digest's input
+PREFIX = "u2:"
 NARROW = (
     "fix each cause, or plan part of the installation: take sources out of the installation "
     'file and set the shared components you leave for later to mode = "inspect-only"'
@@ -61,7 +61,7 @@ def _notifier(md, component, installation):
     planned = notifier_adapter.planned(md, nf)
     step, notes = planned.step, []
     if planned.registry:
-        row = "writes its row in cdc_ops and every source's default alert settings"
+        row = "writes the notifier's registry row in cdc_ops and every source's default alert settings"
         step = dataclasses.replace(step, changes=(*step.changes, row))
         notes += planned.alerts
     if planned.schedule_off:
@@ -79,7 +79,10 @@ def _setup(md, component, installation, dive, package, version):
         step = dataclasses.replace(step, changes=(*step.changes, *added))
     if planned.open_setups and step.action == inspection.UPDATE:
         names = ", ".join(planned.open_setups)
-        notes.append(f"run its `draft` and `check` again for the unfinished setup of: {names}")
+        notes.append(
+            'after the "Setup" Flight is upgraded, run its `draft` and `check` again for the '
+            f"unfinished setup of: {names}"
+        )
     binds = dict(visibility=component.visibility, schema=list(planned.schema))
     return step, dict(binds, notes=notes)
 
@@ -98,33 +101,39 @@ def _override(installation, source):
 
 
 def _checked(md, installation, one, step, commands, version):
-    """(a source's step, its notes): the step names what the upgrade switches on, and is BLOCKED
-    where its release can't be upgraded from. A recognised release keeps its plan, with a note
-    that it is upgraded by hand."""
-    notes = []
+    """(a source's step, its notes, the recognised release it is on or None): the step names what
+    the upgrade switches on, and is BLOCKED where its release can't be upgraded from. A
+    recognised release keeps its plan, with a note that it is upgraded by hand."""
+    notes, by_hand = [], None
     if step.action != inspection.UPDATE:
-        return step, notes
-    pins = {one.package, *(flight.package for flight in one.flights)} - {None}
+        return step, notes, by_hand
+    # A Flight the source no longer deploys keeps an old pin: only the ones it moves count.
+    pins = {one.package, *(f.package for f in one.flights if f.command in commands)} - {None}
     for pin in sorted(pins) or [None]:
         if pin and support.tier(pin, version) == support.RECOGNISED:
+            by_hand = pin
             notes.append(
-                f"`upgrade --apply` won't carry out an upgrade from {pin}: follow the 0.6.0 steps "
-                "in docs/upgrading.md"
+                f"upgrade this source by hand from {pin}: follow the 0.6.0 steps in "
+                "docs/upgrading.md"
             )
             continue
         try:
             transitions.check(pin, version, version)
         except transitions.Unsupported as exc:
             reason = f"{exc}: upgrade this source by hand first (docs/upgrading.md)"
-            return dataclasses.replace(step, action=inspection.BLOCKED, reason=reason), notes
+            return (
+                dataclasses.replace(step, action=inspection.BLOCKED, reason=reason),
+                notes,
+                by_hand,
+            )
     recorded = md.release_levels(one.source, installation.database)
     if recorded is None:  # no store yet: nothing runs that a level would switch
-        return step, notes
+        return step, notes, by_hand
     levels = manifest.facts(version)["levels"]
     after = {command: levels[command] for command in commands if command in levels}
     before = {command: level for command, (level, _) in recorded.items()}
     lines = tuple(f"this switches on {g.feature}" for g in transitions.crossed(before, after))
-    return dataclasses.replace(step, changes=(*step.changes, *lines)), notes
+    return dataclasses.replace(step, changes=(*step.changes, *lines)), notes, by_hand
 
 
 def source_steps(md, store, installation, version):
@@ -150,7 +159,7 @@ def source_steps(md, store, installation, version):
         for one in found.sources:
             step = source_inventory.planned(md, one, version)
             commands = one.desired.commands() if _moves(step) else ()
-            step, notes = _checked(md, installation, one, step, commands, version)
+            step, notes, by_hand = _checked(md, installation, one, step, commands, version)
             binds = {}
             if _moves(step):
                 try:
@@ -158,6 +167,8 @@ def source_steps(md, store, installation, version):
                 except OSError as exc:
                     reason = f"couldn't read its override file ({type(exc).__name__})"
                     step = _unplanned(inspection.UNKNOWN, reason)
+            if by_hand:
+                binds = dict(binds, by_hand=by_hand)
             steps.append((one.source, step, dict(binds, notes=notes)))
             if _moves(step):
                 registers[one.source] = set(one.desired.commands())
@@ -186,15 +197,14 @@ def _dive(md, component, installation, upgrading):
 def _readable(md, step):
     """The Dive's step, BLOCKED while it would read an operations column nothing here adds."""
     try:
-        missing = setup_adapter.missing_schema(md)
-    except LookupError:  # no cdc_deploy: nothing there for the Dive to read
+        ops = setup_adapter.missing_schema(md, only=setup_adapter.OPS)
+    except LookupError:  # no cdc_ops: the Dive's own step says so
         return step
-    ops = [name for name in missing if name.startswith("cdc_ops.")]
     if not ops:
         return step
     reason = (
-        f"it would read what is missing: {', '.join(ops)} (mark [setup] managed, so the upgrade "
-        "adds it)"
+        f"it would read what is missing: {', '.join(ops)} "
+        "(`cdc-flight-deploy dive … --apply` adds it)"
     )
     return dataclasses.replace(step, action=inspection.BLOCKED, reason=reason)
 
@@ -218,7 +228,8 @@ def shared_steps(md, installation, package, version, registers=None):
                     step, binds = _notifier(md, component, installation)
                 else:
                     step = _dive(md, component, installation, upgrading)
-                    if _moves(step) and "*" not in upgrading:
+                    ours = installation.ops_database == setup_adapter.OPS
+                    if _moves(step) and "*" not in upgrading and ours:
                         step = _readable(md, step)
             except (Exception, SystemExit) as exc:  # the type only: a message can name a connection
                 step = _unplanned(inspection.UNKNOWN, f"couldn't plan it ({type(exc).__name__})")
@@ -299,7 +310,12 @@ def assemble(identity, installation, version, sources, shared, unselected=()):
             user=identity.username,
         ),
         sources=[
-            dict(source=source, **_said(step), notes=list(binds.get("notes", ())))
+            dict(
+                source=source,
+                **_said(step),
+                notes=list(binds.get("notes", ())),
+                by_hand=binds.get("by_hand"),
+            )
             for source, step, binds in sources
         ],
         unselected=sorted(unselected),
